@@ -25,6 +25,7 @@
     "test:kiosk-photo": "node ./test/run-test.mjs kiosk-photo.test.ts",
     "test:passwords": "node ./test/run-test.mjs passwords.test.ts",
     "test:reminders": "node ./test/run-test.mjs reminders.test.ts",
+    "test:voice-commands": "node ./test/run-test.mjs voice-commands.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
   "dependencies": {

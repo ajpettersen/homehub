@@ -2,12 +2,11 @@ import { Router, type Response } from "express";
 import { db, familyMembersTable, kioskRemindersTable, type KioskReminder } from "@workspace/db";
 import { and, asc, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
-import { parseReminderInput, type ReminderInput } from "../lib/reminders";
+import { MAX_REMINDERS, parseReminderInput, type ReminderInput } from "../lib/reminders";
 
 // Reminders the wall screen says out loud. Anyone in the household can see
 // them; only a linked parent can change them.
 const router = Router();
-const MAX_REMINDERS = 100;
 
 function toJson(reminder: KioskReminder) {
   return {
