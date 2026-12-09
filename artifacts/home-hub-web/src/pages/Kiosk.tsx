@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  BellRing, Droplets, Home, ListChecks, Loader2, Moon, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
+  BellRing, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -10,6 +10,7 @@ import {
   ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
 } from "@/components/kiosk/KioskReminders";
 import { TimerLayer, TimerSheet, useKioskTimers } from "@/components/kiosk/KioskTimers";
+import { MusicTab } from "@/components/kiosk/KioskMusic";
 
 interface KioskWeather {
   temperatureF: number;
@@ -45,7 +46,7 @@ interface KioskSummary {
   calendar: { configured: boolean; events: KioskEvent[]; failedCalendars: string[] };
 }
 
-type Tab = "home" | "calendar" | "chores" | "meals";
+type Tab = "home" | "calendar" | "chores" | "meals" | "music";
 type LoadState =
   | { kind: "loading" }
   | { kind: "needsPairing"; message?: string }
@@ -66,6 +67,7 @@ const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: "calendar", label: "Calendar", Icon: CalendarDays },
   { id: "chores", label: "Chores", Icon: ListChecks },
   { id: "meals", label: "Meals", Icon: UtensilsCrossed },
+  { id: "music", label: "Music", Icon: Music },
 ];
 
 function weatherIcon(code: number, isDay = true): LucideIcon {
@@ -810,8 +812,9 @@ export default function Kiosk() {
         {tab === "calendar" && <CalendarTab summary={summary} />}
         {tab === "chores" && <ChoresTab summary={summary} />}
         {tab === "meals" && <MealsTab summary={summary} />}
+        {tab === "music" && <MusicTab />}
       </main>
-      <nav className="mx-6 mb-[max(1.25rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-2 rounded-[2rem] border border-border/70 bg-card p-2 shadow-xl shadow-black/10" aria-label="Screens">
+      <nav className="mx-6 mb-[max(1.25rem,env(safe-area-inset-bottom))] grid grid-cols-6 gap-2 rounded-[2rem] border border-border/70 bg-card p-2 shadow-xl shadow-black/10" aria-label="Screens">
         {TABS.map(({ id, label, Icon }) => (
           <button
             key={id}

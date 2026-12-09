@@ -55,6 +55,7 @@ import {
 
 import { YourProfile } from "@/components/settings/YourProfile";
 import { WallScreenPhotoSection } from "@/components/settings/WallScreenPhotoSection";
+import { WallScreenSpotifySection, cameBackFromSpotify } from "@/components/settings/WallScreenSpotifySection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { MaintenanceSuggestions } from "@/pages/Maintenance";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -2614,10 +2615,13 @@ export default function Settings() {
         <AccordionSection
           icon={<Monitor className="w-4 h-4" />}
           title="Wall Screen"
-          summary={<span className="text-xs text-muted-foreground">Background photo for the screen on the wall</span>}
-          defaultOpen={false}
+          summary={<span className="text-xs text-muted-foreground">Background photo and Spotify for the screen on the wall</span>}
+          defaultOpen={cameBackFromSpotify()}
         >
-          <WallScreenPhotoSection />
+          <div className="space-y-6">
+            <WallScreenPhotoSection />
+            <WallScreenSpotifySection />
+          </div>
         </AccordionSection>
       )}
 

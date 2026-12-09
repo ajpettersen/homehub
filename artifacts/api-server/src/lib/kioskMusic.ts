@@ -1,0 +1,161 @@
+// What the wall screen's Music tab can see and do, on top of spotifyClient.
+// Only playback: nothing here follows, saves, edits playlists or changes the
+// Spotify account, because /api/kiosk/* has no sign-in.
+
+import {
+  SpotifyError,
+  parsePlayer,
+  parsePlaylists,
+  parseSpeakers,
+  spotifySession,
+  type MusicNowPlaying,
+  type MusicPlaylist,
+  type MusicSpeaker,
+  type SpotifyAppConfig,
+  type SpotifyTokenStore,
+} from "./spotifyClient";
+
+const PLAYER_FRESH_MS = 2_500;
+const PLAYLISTS_FRESH_MS = 10 * 60_000;
+const PLAYLIST_LIMIT = 12;
+const COMMAND_WINDOW_MS = 60_000;
+const MAX_COMMANDS_PER_WINDOW = 40;
+
+export type MusicCommand =
+  | { kind: "play"; playlistId: string | null; deviceId: string | null }
+  | { kind: "pause" }
+  | { kind: "next" }
+  | { kind: "previous" }
+  | { kind: "volume"; percent: number }
+  | { kind: "transfer"; deviceId: string };
+
+const ID = /^[A-Za-z0-9_-]{1,128}$/;
+const PLAYLIST_ID = /^[A-Za-z0-9]{1,64}$/;
+
+function optionalId(value: unknown, pattern: RegExp): string | null | undefined {
+  if (value === undefined || value === null || value === "") return null;
+  return typeof value === "string" && pattern.test(value) ? value : undefined;
+}
+
+/** Validates a command from the screen. Null means "bad request". */
+export function parseMusicCommand(action: string, body: unknown): MusicCommand | null {
+  const input = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  switch (action) {
+    case "play": {
+      const playlistId = optionalId(input.playlistId, PLAYLIST_ID);
+      const deviceId = optionalId(input.deviceId, ID);
+      if (playlistId === undefined || deviceId === undefined) return null;
+      return { kind: "play", playlistId, deviceId };
+    }
+    case "pause":
+    case "next":
+    case "previous":
+      return { kind: action };
+    case "volume": {
+      const percent = input.percent;
+      if (typeof percent !== "number" || !Number.isFinite(percent)) return null;
+      return { kind: "volume", percent: Math.max(0, Math.min(100, Math.round(percent))) };
+    }
+    case "transfer": {
+      const deviceId = optionalId(input.deviceId, ID);
+      return deviceId ? { kind: "transfer", deviceId } : null;
+    }
+    default:
+      return null;
+  }
+}
+
+export interface MusicState {
+  nowPlaying: MusicNowPlaying | null;
+  speakers: MusicSpeaker[];
+  playlists: MusicPlaylist[];
+}
+
+const playerCache = new Map<number, { at: number; value: Promise<Pick<MusicState, "nowPlaying" | "speakers">> }>();
+const playlistCache = new Map<number, { at: number; playlists: MusicPlaylist[] }>();
+const commandTimes = new Map<number, number[]>();
+
+export function forgetMusicCache(householdId: number): void {
+  playerCache.delete(householdId);
+  playlistCache.delete(householdId);
+  commandTimes.delete(householdId);
+}
+
+async function loadPlaylists(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicPlaylist[]> {
+  const cached = playlistCache.get(householdId);
+  if (cached && Date.now() - cached.at < PLAYLISTS_FRESH_MS) return cached.playlists;
+  try {
+    const body = await spotifySession(householdId, config, store).request("GET", `/me/playlists?limit=${PLAYLIST_LIMIT * 2}`);
+    const playlists = parsePlaylists(body, PLAYLIST_LIMIT);
+    playlistCache.set(householdId, { at: Date.now(), playlists });
+    return playlists;
+  } catch (error) {
+    // Playlists are a nice-to-have; keep showing the last list we had.
+    if (cached) return cached.playlists;
+    throw error;
+  }
+}
+
+export async function getMusicState(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicState> {
+  let cached = playerCache.get(householdId);
+  if (!cached || Date.now() - cached.at > PLAYER_FRESH_MS) {
+    const session = spotifySession(householdId, config, store);
+    const value = (async () => {
+      // Sequential, not parallel: the first call may refresh the token, and the second then reuses it.
+      const player = parsePlayer(await session.request("GET", "/me/player?additional_types=episode"));
+      const speakers = parseSpeakers(await session.request("GET", "/me/player/devices"));
+      return { nowPlaying: player, speakers };
+    })();
+    cached = { at: Date.now(), value };
+    playerCache.set(householdId, cached);
+    value.catch(() => { if (playerCache.get(householdId) === cached) playerCache.delete(householdId); });
+  }
+  const { nowPlaying, speakers } = await cached.value;
+  const playlists = await loadPlaylists(householdId, config, store).catch(() => []);
+  return { nowPlaying, speakers, playlists };
+}
+
+/** Sends one command to Spotify. Throws SpotifyError with a problem the screen can explain. */
+export async function runMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<void> {
+  const now = Date.now();
+  const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
+  if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
+    throw new SpotifyError("rate_limited", "Too many music commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
+  }
+  commandTimes.set(householdId, [...recent, now]);
+
+  const session = spotifySession(householdId, config, store);
+  switch (command.kind) {
+    case "play": {
+      let body: { context_uri: string } | undefined;
+      if (command.playlistId) {
+        // Only the household's own playlists, as listed on the screen.
+        const playlists = await loadPlaylists(householdId, config, store);
+        if (!playlists.some(playlist => playlist.id === command.playlistId)) {
+          throw new SpotifyError("restricted", "That playlist isn't one of the household's");
+        }
+        body = { context_uri: `spotify:playlist:${command.playlistId}` };
+      }
+      const query = command.deviceId ? `?device_id=${encodeURIComponent(command.deviceId)}` : "";
+      await session.request("PUT", `/me/player/play${query}`, body);
+      break;
+    }
+    case "pause":
+      await session.request("PUT", "/me/player/pause");
+      break;
+    case "next":
+      await session.request("POST", "/me/player/next");
+      break;
+    case "previous":
+      await session.request("POST", "/me/player/previous");
+      break;
+    case "volume":
+      await session.request("PUT", `/me/player/volume?volume_percent=${command.percent}`);
+      break;
+    case "transfer":
+      await session.request("PUT", "/me/player", { device_ids: [command.deviceId], play: true });
+      break;
+  }
+  // The next look at the player should show the change, not a cached copy.
+  playerCache.delete(householdId);
+}
