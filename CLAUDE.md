@@ -94,8 +94,9 @@ A read-only, portrait, touch-first display for a screen mounted in the house
 It has no sign-in. It is "paired" once with a secret key, which hands the
 browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 *before* `requireApprovedHousehold`, so it must stay limited to showing things
-plus actions that genuinely happen at the screen: today that's only checking off
-a chore (paid chores still wait for a parent's approval in the app). Settings,
+plus actions that genuinely happen at the screen: today that's checking off
+a chore (paid chores still wait for a parent's approval in the app) and tapping
+Done on today's reminder. Settings,
 including the wall screen's background photo (Settings → Wall Screen, stored in
 `kiosk_photos`), belong in the signed-in app. The screen is light by day and
 dark from sunset to sunrise. Railway env vars:
@@ -113,11 +114,43 @@ dark from sunset to sunrise. Railway env vars:
 - `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional) — turns on the weather
   (Open-Meteo, no key).
 
+Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
+`components/kiosk/`, `lib/kioskAudio.ts`):
+
+- Parents set reminders in Settings → Wall Screen Reminders. Each one either
+  repeats on weekdays (`days` bit mask, Sunday = 1) or happens once (`on_date`).
+  Times are the *screen's* wall-clock time. The server only says which
+  reminders are on today; the screen decides when each is due, chimes and
+  speaks it (the browser's own speech), and remembers what it already said in
+  localStorage so a reload doesn't repeat it.
+- Timers never touch the server; they live in the screen's localStorage.
+- Browsers keep sound off until the page is tapped once. Fully Kiosk
+  Browser's autoplay setting avoids that; otherwise the screen shows "Sound is
+  off" until someone taps it.
+
 **Don't gate it by visitor IP address.** That was tried and abandoned: behind
 Railway's edge the address the server sees is not reliably the visitor's (the
 last `X-Forwarded-For` entry was a CDN address that is the same for many
 visitors, and the number of hops varies), so an IP allow-list could let
 strangers in.
+
+## Agents (replacing Alexa with the wall screen)
+
+The goal is for the wall screen to replace an Amazon Alexa on a framed
+Android tablet: reminders and timers (done), Spotify as a remote for the
+speakers, then voice (tap-to-talk, then a wake word). The main session acts
+as project manager; the helpers live in `.claude/agents/`:
+
+- `spotify-builder`: Spotify connection and controls.
+- `voice-builder`: voice commands, after Spotify lands.
+- `kiosk-security-reviewer`: reviews every pull request that touches
+  `/api/kiosk/*`, sign-in or stored logins, before merging.
+- `kiosk-tester`: checks the wall screen at tablet size before merging.
+
+Ground rules: one agent at a time edits `pages/Kiosk.tsx`. Every agent works
+on its own branch and ends with a pull request; nobody merges or applies
+production migrations except the owner, or the project manager on the
+owner's say-so.
 
 ## Hatch alarms (Kids → Alarms)
 

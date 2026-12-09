@@ -4,6 +4,7 @@ import {
   choresTable,
   familyMembersTable,
   kioskPhotosTable,
+  kioskRemindersTable,
   maintenanceTasksTable,
   mealPlansTable,
   propertiesTable,
@@ -25,6 +26,7 @@ import { loadHatchAccount } from "../lib/hatchCredentials";
 import { getKioskCalendar, getKioskWeather, parseCalendarSources } from "../lib/kioskFeeds";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete } from "./chores";
+import { reminderIsOn } from "../lib/reminders";
 
 const router = Router();
 
@@ -59,7 +61,8 @@ router.post("/kiosk/pair", (req, res) => {
   res.json({ ok: true });
 });
 
-// The wall screen can show household info and check off chores, nothing else.
+// The wall screen can show household info, check off chores and dismiss
+// today's reminders, nothing else.
 // Settings and every other change belong in the app, so a stolen or shared
 // screen can't do much damage.
 router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
@@ -82,7 +85,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       && !!process.env.KIOSK_LATITUDE && !!process.env.KIOSK_LONGITUDE;
 
     const noProperties = scope.propertyIds.length === 0;
-    const [members, chores, maintenance, meals, calendar, weather, photo, hatch] = await Promise.all([
+    const [members, chores, maintenance, meals, calendar, weather, photo, hatch, reminders] = await Promise.all([
       db.select({
         id: familyMembersTable.id,
         name: familyMembersTable.name,
@@ -137,6 +140,12 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
           ? getHatchSnapshot(found.account).then(snapshot => ({ configured: true, snapshot }))
           : { configured: false, snapshot: null })
         .catch(() => ({ configured: false, snapshot: null })),
+      db.select().from(kioskRemindersTable).where(and(
+        eq(kioskRemindersTable.householdId, scope.householdId),
+        eq(kioskRemindersTable.enabled, true),
+      )).orderBy(kioskRemindersTable.time)
+        // Like the photo: a reminders problem should never take the screen down.
+        .catch(err => { req.log.warn({ err }, "Couldn't load wall screen reminders"); return []; }),
     ]);
 
     const memberById = new Map(members.map(member => [member.id, member]));
@@ -183,6 +192,19 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         }))),
         unsupportedDevices: (hatch.snapshot?.devices ?? []).filter(device => !device.alarmsSupported).map(device => device.name),
       },
+      // Today's reminders; the screen itself decides when each one is due.
+      reminders: reminders.filter(reminder => reminderIsOn(reminder, today)).map(reminder => {
+        const member = reminder.familyMemberId ? memberById.get(reminder.familyMemberId) : undefined;
+        return {
+          id: String(reminder.id),
+          title: reminder.title,
+          time: reminder.time,
+          personName: member?.name ?? null,
+          personColor: member?.color ?? null,
+          personInitials: member?.initials ?? null,
+          doneToday: reminder.lastDoneOn === today,
+        };
+      }),
       calendar: calendar === null
         ? { configured: false, events: [], failedCalendars: [] }
         : { configured: true, events: calendar.events, failedCalendars: calendar.errors },
@@ -224,6 +246,33 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
     res.json({ ok: true, status: result.status });
   } catch (err) {
     req.log.error({ err }, "Failed to complete chore from the wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Tapping "Done" on a reminder at the screen. This only hides it for the
+// rest of the day; changing reminders still happens in the signed-in app.
+router.post("/kiosk/reminders/:id/done", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const id = Number(req.params.id);
+    const timeZone = resolveMaintenanceTimeZone(req.body?.timezone);
+    if (!Number.isInteger(id) || !timeZone) {
+      res.status(400).json({ error: "Invalid request" });
+      return;
+    }
+    const today = dateInMaintenanceTimeZone(timeZone);
+    const updated = await db.update(kioskRemindersTable)
+      .set({ lastDoneOn: today })
+      .where(and(eq(kioskRemindersTable.id, id), eq(kioskRemindersTable.householdId, scope.householdId)))
+      .returning({ id: kioskRemindersTable.id });
+    if (updated.length === 0) {
+      res.status(404).json({ error: "That reminder is gone." });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    req.log.error({ err }, "Failed to mark reminder done from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });

@@ -41,7 +41,7 @@ import {
   Home, Users, Plus, Pencil, Trash2, X, Check, MapPin, Image, Mountain,
   CalendarDays, Wrench, Droplets, Filter, Leaf, Repeat, ChevronDown,
   ClipboardList, Brain, Sparkles, Bell, BellOff, Smartphone,
-  SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound
+  SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound, BellRing
 } from "lucide-react";
 import { postAuth, useAuth } from "@/context/AuthContext";
 import { usePreferences } from "@/context/PreferencesContext";
@@ -55,6 +55,7 @@ import {
 
 import { YourProfile } from "@/components/settings/YourProfile";
 import { WallScreenPhotoSection } from "@/components/settings/WallScreenPhotoSection";
+import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { MaintenanceSuggestions } from "@/pages/Maintenance";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 
@@ -2617,6 +2618,17 @@ export default function Settings() {
           defaultOpen={false}
         >
           <WallScreenPhotoSection />
+        </AccordionSection>
+      )}
+
+      {me?.role === "family" && (
+        <AccordionSection
+          icon={<BellRing className="w-4 h-4" />}
+          title="Wall Screen Reminders"
+          summary={<span className="text-xs text-muted-foreground">Routines and reminders the screen says out loud</span>}
+          defaultOpen={false}
+        >
+          <WallScreenRemindersSection members={familyMembers ?? []} canEdit={!!me.linkedFamilyMemberId} />
         </AccordionSection>
       )}
 

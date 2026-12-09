@@ -32,3 +32,4 @@ export * from "./chatAttachmentBlobs";
 export * from "./kioskPhotos";
 export * from "./hatchConnections";
 export * from "./userCredentials";
+export * from "./kioskReminders";

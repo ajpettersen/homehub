@@ -1,10 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  Droplets, Home, ListChecks, Loader2, Moon, Sun, Sunrise, Sunset, UtensilsCrossed, Wind, Wrench, WifiOff,
+  BellRing, Droplets, Home, ListChecks, Loader2, Moon, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
+import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
+import {
+  ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
+} from "@/components/kiosk/KioskReminders";
+import { TimerLayer, TimerSheet, useKioskTimers } from "@/components/kiosk/KioskTimers";
 
 interface KioskWeather {
   temperatureF: number;
@@ -36,6 +41,7 @@ interface KioskSummary {
   meals: KioskMeal[];
   chores: KioskChore[];
   maintenance: KioskMaintenance[];
+  reminders: KioskReminder[];
   calendar: { configured: boolean; events: KioskEvent[]; failedCalendars: string[] };
 }
 
@@ -49,6 +55,7 @@ type LoadState =
 
 const REFRESH_MS = 60_000;
 const BACK_TO_HOME_MS = 2 * 60_000;
+const NO_REMINDERS: KioskReminder[] = [];
 const NIGHT_PEEK_MS = 2 * 60_000;
 const MEAL_ORDER = ["breakfast", "lunch", "dinner"];
 // Meal plans store 0 = Sunday; the screen lists weeks starting Monday.
@@ -374,6 +381,28 @@ function HomeTab({ summary, now }: { summary: KioskSummary; now: Date }) {
           )}
         </Card>
 
+        {summary.reminders.length > 0 && (
+          <Card title="Reminders" Icon={BellRing} tone="violet" className="col-span-2">
+            <ul className="space-y-2">
+              {summary.reminders.map(reminder => {
+                const due = !reminder.doneToday && minutesSince(reminder.time, now) >= 0;
+                return (
+                  <li key={reminder.id} className={`flex items-center gap-4 rounded-2xl px-4 py-3 ${reminder.doneToday ? "bg-muted/50 opacity-45" : due ? "bg-violet-500/10 ring-1 ring-violet-500/30" : "bg-muted/50"}`}>
+                    <span className="w-28 shrink-0 text-xl font-bold tabular-nums text-violet-600 dark:text-violet-400">{reminderTimeLabel(reminder.time)}</span>
+                    <span className={`min-w-0 flex-1 text-2xl font-semibold leading-snug ${reminder.doneToday ? "line-through" : ""}`}>{reminder.title}</span>
+                    {reminder.personName && (
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white" style={{ backgroundColor: reminder.personColor ?? "#9ca3af" }} aria-label={reminder.personName}>
+                        {reminder.personInitials}
+                      </span>
+                    )}
+                    {reminder.doneToday && <Check className="h-6 w-6 shrink-0 text-emerald-600" aria-label="Done" />}
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
+        )}
+
         <Card title="Chores" Icon={ListChecks} tone="green" className="col-span-2" aside={summary.chores.length > 0 ? count(summary.chores.length) : undefined}>
           {summary.chores.length === 0 ? <Empty>All caught up. 🎉</Empty> : (
             <ul className="divide-y divide-border">
@@ -624,6 +653,10 @@ export default function Kiosk() {
   const loadedDay = useRef<string | null>(null);
   const lastTouch = useRef(Date.now());
   const timeZone = useMemo(() => getResolvedTimeZone(), []);
+  const { timers, start: startTimer, remove: removeTimer, addMinute } = useKioskTimers();
+  const [timerSheetOpen, setTimerSheetOpen] = useState(false);
+  // Reminders tapped Done here, hidden right away before the next refresh confirms it.
+  const [doneHere, setDoneHere] = useState<Set<string>>(() => new Set());
 
   const load = useCallback(async () => {
     try {
@@ -702,6 +735,34 @@ export default function Kiosk() {
     }
   }, [load]);
 
+  /** Marks a reminder done for today, then refreshes. Returns a message if it didn't work. */
+  const completeReminder = useCallback(async (id: string): Promise<string | null> => {
+    try {
+      const response = await fetch(`/api/kiosk/reminders/${encodeURIComponent(id)}/done`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ timezone: timeZone }),
+      });
+      if (!response.ok && response.status !== 404) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        return body?.error ?? "Couldn't save that. Try again.";
+      }
+      setDoneHere(current => new Set(current).add(id));
+      void load();
+      return null;
+    } catch {
+      return "No connection. Try again in a moment.";
+    }
+  }, [load, timeZone]);
+
+  const serverReminders = state.kind === "ready" ? state.summary.reminders ?? NO_REMINDERS : NO_REMINDERS;
+  const reminders = useMemo(
+    () => serverReminders.map(reminder => doneHere.has(reminder.id) ? { ...reminder, doneToday: true } : reminder),
+    [serverReminders, doneHere],
+  );
+  const dueReminders = useMemo(() => activeReminders(reminders, now), [reminders, now]);
+  useReminderAnnouncements(dueReminders, now, state.kind === "ready" ? state.summary.today : "");
+
   if (state.kind === "loading") return <Notice title="Loading…"><p>Getting the house ready.</p></Notice>;
   if (state.kind === "needsPairing") return <PairingScreen initialMessage={state.message} onPaired={() => void load()} />;
   if (state.kind === "notConfigured") {
@@ -716,29 +777,41 @@ export default function Kiosk() {
 
   const hour = now.getHours();
   const isNight = hour >= 22 || hour < 6;
-  if (isNight && now.getTime() > peekUntil) {
-    return <NightClock now={now} onWake={() => setPeekUntil(Date.now() + NIGHT_PEEK_MS)} />;
+  // A reminder or timer wakes the screen up, even at night.
+  if (isNight && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0) {
+    return <NightClock now={now} onWake={() => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); }} />;
   }
 
-  const { summary } = state;
+  const summary = { ...state.summary, reminders };
+  const soundOff = kioskAudioLocked() && (reminders.length > 0 || timers.length > 0);
   // Light by day, dark from sunset to sunrise (by the clock if there's no weather).
   const isDark = summary.weather ? !summary.weather.isDay : hour < 7 || hour >= 19;
   return (
     <CompleteChoreContext.Provider value={completeChore}>
-    <div className={`flex h-screen select-none flex-col bg-background text-foreground ${isDark ? "dark" : ""}`} onPointerDown={touch}>
+    <div className={`flex h-screen select-none flex-col bg-background text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); }}>
       {tab !== "home" && <Header summary={summary} now={now} />}
+      {/* Home has no header, so give these room from the top edge. */}
+      <div className={tab === "home" ? "pt-6 empty:hidden" : ""}>
       {offline && (
         <p className="mx-8 mb-2 flex items-center gap-2 rounded-2xl bg-amber-100 px-5 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
           <WifiOff className="h-5 w-5" /> Offline. Showing the last update.
         </p>
       )}
+      {soundOff && (
+        <p className="mx-8 mb-2 flex items-center gap-2 rounded-2xl bg-sky-100 px-5 py-2 text-lg font-semibold text-sky-900 dark:bg-sky-500/20 dark:text-sky-200">
+          <Volume2 className="h-5 w-5" /> Sound is off until someone taps the screen.
+        </p>
+      )}
+      <ReminderAlerts reminders={dueReminders} onDone={completeReminder} />
+      <TimerLayer timers={timers} onRemove={removeTimer} onAddMinute={addMinute} />
+      </div>
       <main className={`flex-1 overflow-y-auto overscroll-contain px-6 pb-6 ${tab === "home" ? "pt-6" : "pt-2"} [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}>
         {tab === "home" && <HomeTab summary={summary} now={now} />}
         {tab === "calendar" && <CalendarTab summary={summary} />}
         {tab === "chores" && <ChoresTab summary={summary} />}
         {tab === "meals" && <MealsTab summary={summary} />}
       </main>
-      <nav className="mx-6 mb-[max(1.25rem,env(safe-area-inset-bottom))] grid grid-cols-4 gap-2 rounded-[2rem] border border-border/70 bg-card p-2 shadow-xl shadow-black/10" aria-label="Screens">
+      <nav className="mx-6 mb-[max(1.25rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-2 rounded-[2rem] border border-border/70 bg-card p-2 shadow-xl shadow-black/10" aria-label="Screens">
         {TABS.map(({ id, label, Icon }) => (
           <button
             key={id}
@@ -751,7 +824,16 @@ export default function Kiosk() {
             {label}
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setTimerSheetOpen(true)}
+          className="flex min-h-20 flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold text-muted-foreground active:bg-muted"
+        >
+          <Timer className="h-7 w-7" />
+          Timer
+        </button>
       </nav>
+      {timerSheetOpen && <TimerSheet onStart={startTimer} onClose={() => setTimerSheetOpen(false)} full={timers.length >= 6} />}
     </div>
     </CompleteChoreContext.Provider>
   );
