@@ -17,6 +17,14 @@ import {
   type VoiceContext,
 } from "../src/lib/voiceCommands";
 import { SlidingWindowLimiter, takeVoiceSlot } from "../src/lib/voiceLimits";
+import {
+  AUDIO_UPLOAD_MAX_BYTES,
+  COMPRESSED_MAX_BYTES,
+  WAV_MAX_SECONDS,
+  checkVoiceClip,
+  readWavHeader,
+  sniffAudioFormat,
+} from "../src/lib/voiceAudio";
 
 let failures = 0;
 function check(name: string, fn: () => void) {
@@ -262,6 +270,88 @@ check("rate limits", () => {
   assert.equal(takeVoiceSlot(rules, 2, t + 3), true, "household 2 has its own bucket");
   assert.equal(takeVoiceSlot(rules, 3, t + 4), false, "the overall bucket is full");
   assert.equal(takeVoiceSlot(rules, 1, t + 60_001), true, "the window slides");
+});
+
+
+// --- Audio clip checks (they bound what the paid transcription can cost) -----------
+function wav(seconds: number, { sampleRate = 16000, channels = 1, bits = 16, byteRate, blockAlign, format = 1 }: {
+  sampleRate?: number; channels?: number; bits?: number; byteRate?: number; blockAlign?: number; format?: number;
+} = {}): Buffer {
+  const align = blockAlign ?? channels * bits / 8;
+  const rate = byteRate ?? sampleRate * channels * bits / 8;
+  const dataBytes = Math.round(seconds * sampleRate * channels * bits / 8);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "latin1");
+  header.writeUInt32LE(36 + dataBytes, 4);
+  header.write("WAVE", 8, "latin1");
+  header.write("fmt ", 12, "latin1");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(format, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(rate, 28);
+  header.writeUInt16LE(align, 32);
+  header.writeUInt16LE(bits, 34);
+  header.write("data", 36, "latin1");
+  header.writeUInt32LE(dataBytes, 40);
+  return Buffer.concat([header, Buffer.alloc(dataBytes)]);
+}
+function webm(bytes: number): Buffer {
+  const buffer = Buffer.alloc(bytes);
+  Buffer.from([0x1a, 0x45, 0xdf, 0xa3]).copy(buffer);
+  return buffer;
+}
+function withPrefix(prefix: string, offset: number, bytes = 4000): Buffer {
+  const buffer = Buffer.alloc(bytes);
+  buffer.write(prefix, offset, "latin1");
+  return buffer;
+}
+
+check("sniffs audio formats from the bytes", () => {
+  assert.equal(sniffAudioFormat(webm(2000)), "webm");
+  assert.equal(sniffAudioFormat(withPrefix("OggS", 0)), "ogg");
+  assert.equal(sniffAudioFormat(withPrefix("ftyp", 4)), "mp4");
+  assert.equal(sniffAudioFormat(withPrefix("ID3", 0)), "mp3");
+  assert.equal(sniffAudioFormat(wav(1)), "wav");
+  assert.equal(sniffAudioFormat(withPrefix("<html>", 0)), null);
+  assert.equal(sniffAudioFormat(Buffer.alloc(4)), null);
+});
+
+check("WAV header must be honest", () => {
+  const info = readWavHeader(wav(5));
+  assert.ok(info);
+  assert.equal(info.sampleRate, 16000);
+  assert.ok(Math.abs(info.seconds - 5) < 0.01);
+  // A made-up byte rate that would make a long clip look short.
+  assert.equal(readWavHeader(wav(5, { byteRate: 16000 * 2 * 1000 })), null);
+  assert.equal(readWavHeader(wav(5, { byteRate: 1 })), null);
+  assert.equal(readWavHeader(wav(5, { blockAlign: 7 })), null);
+  // Odd values are refused outright.
+  assert.equal(readWavHeader(wav(1, { sampleRate: 4000 })), null);
+  assert.equal(readWavHeader(wav(1, { sampleRate: 96000 })), null);
+  assert.equal(readWavHeader(wav(1, { channels: 6 })), null);
+  assert.equal(readWavHeader(wav(1, { bits: 12 })), null);
+  assert.equal(readWavHeader(wav(1, { format: 2 })), null);
+  assert.ok(readWavHeader(wav(1, { sampleRate: 48000, channels: 2, bits: 16 })));
+  assert.ok(readWavHeader(wav(1, { sampleRate: 8000, bits: 8 })));
+});
+
+check("clip size and length limits", () => {
+  assert.deepEqual(checkVoiceClip(webm(40_000)), { ok: true, format: "webm" });
+  assert.deepEqual(checkVoiceClip(webm(COMPRESSED_MAX_BYTES)), { ok: true, format: "webm" });
+  assert.equal((checkVoiceClip(webm(COMPRESSED_MAX_BYTES + 1)) as { status: number }).status, 413);
+  assert.equal((checkVoiceClip(withPrefix("OggS", 0, COMPRESSED_MAX_BYTES + 1)) as { status: number }).status, 413);
+  assert.equal((checkVoiceClip(withPrefix("ID3", 0, COMPRESSED_MAX_BYTES + 1)) as { status: number }).status, 413);
+  assert.equal((checkVoiceClip(webm(AUDIO_UPLOAD_MAX_BYTES + 1)) as { status: number }).status, 413);
+  assert.equal((checkVoiceClip(webm(500)) as { status: number }).status, 400);
+  assert.equal((checkVoiceClip(withPrefix("<html>", 0)) as { status: number }).status, 415);
+  // WAV is judged by its (checked) length: 12 s of 16 kHz mono is bigger than the
+  // compressed cap but fine; 13 s isn't; neither is a header that lies.
+  assert.deepEqual(checkVoiceClip(wav(10)), { ok: true, format: "wav" });
+  assert.deepEqual(checkVoiceClip(wav(WAV_MAX_SECONDS)), { ok: true, format: "wav" });
+  assert.equal((checkVoiceClip(wav(WAV_MAX_SECONDS + 1)) as { status: number }).status, 413);
+  assert.equal((checkVoiceClip(wav(3, { sampleRate: 48000, channels: 2 })) as { status: number }).status, 413, "too big to read");
+  assert.equal((checkVoiceClip(wav(15, { byteRate: 16000 * 2 * 100 })) as { status: number }).status, 415);
 });
 
 if (failures > 0) {

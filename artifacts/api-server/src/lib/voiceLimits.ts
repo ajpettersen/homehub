@@ -47,13 +47,18 @@ export function takeVoiceSlot(rules: LimitRule[], householdId: number, now = Dat
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
-// About 10 seconds of audio each with gpt-4o-mini-transcribe: even the
-// whole-server daily cap is well under a dollar a day.
+// gpt-4o-mini-transcribe bills by audio length, roughly $0.003 a minute
+// (check current pricing). lib/voiceAudio.ts caps WAV at 12 seconds and
+// compressed clips at 256 KB. A normal 10-second clip costs about $0.0005.
+// The worst case is someone deliberately encoding at opus's lowest bitrate
+// (6 kbps), which fits about 5.8 minutes into 256 KB, or about $0.017 a clip.
+// With the daily caps below that is at most about $1.70 a day per household
+// and $5 a day for the whole server. Normal use costs cents.
 export const TRANSCRIBE_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(10, MINUTE), perHousehold: true },
-  { limiter: new SlidingWindowLimiter(150, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(100, DAY), perHousehold: true },
   { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: false },
-  { limiter: new SlidingWindowLimiter(500, DAY), perHousehold: false },
+  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
 ];
 
 // Commands are free (no AI) but can write reminders and check off chores.

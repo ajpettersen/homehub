@@ -2,7 +2,7 @@ import express, { Router, type NextFunction, type Request, type Response } from 
 import { db, choresTable, familyMembersTable, kioskRemindersTable, mealPlansTable } from "@workspace/db";
 import { and, eq, inArray, isNull, lte } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { detectAudioFormat } from "@workspace/integrations-openai-ai-server/audio";
+import { AUDIO_MIME, AUDIO_UPLOAD_MAX_BYTES, checkVoiceClip } from "../lib/voiceAudio";
 import { getKioskScope, requireKioskPairing, type KioskScope } from "../lib/kioskAccess";
 import { getKioskCalendar, getKioskWeather, parseCalendarSources } from "../lib/kioskFeeds";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
@@ -35,34 +35,16 @@ import { markChoreComplete } from "./chores";
 
 const router = Router();
 
-const AUDIO_MAX_BYTES = 1024 * 1024;
-const AUDIO_MIN_BYTES = 1000;
-const AUDIO_MAX_SECONDS = 12;
 const TRANSCRIBE_TIMEOUT_MS = 15_000;
 const TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe";
-
-const AUDIO_TYPES: Record<string, { extension: string; mime: string }> = {
-  webm: { extension: "webm", mime: "audio/webm" },
-  ogg: { extension: "ogg", mime: "audio/ogg" },
-  mp4: { extension: "mp4", mime: "audio/mp4" },
-  wav: { extension: "wav", mime: "audio/wav" },
-  mp3: { extension: "mp3", mime: "audio/mpeg" },
-};
 
 function limitReached(res: Response) {
   res.status(429).json({ error: "The wall screen is listening too often. Try again in a minute." });
 }
 
-/** WAV says its own length in the header; other formats rely on the size cap and the screen's 10-second stop. */
-function wavSeconds(buffer: Buffer): number | null {
-  if (buffer.length < 44) return null;
-  const byteRate = buffer.readUInt32LE(28);
-  return byteRate > 0 ? (buffer.length - 44) / byteRate : null;
-}
-
 // Reads the clip only after pairing and the rate limit have passed, and turns
 // an oversized body into a JSON error instead of Express's HTML page.
-const readAudio = express.raw({ type: () => true, limit: AUDIO_MAX_BYTES });
+const readAudio = express.raw({ type: () => true, limit: AUDIO_UPLOAD_MAX_BYTES });
 function readAudioBody(req: Request, res: Response, next: NextFunction) {
   readAudio(req, res, err => {
     if (!err) return next();
@@ -83,24 +65,18 @@ function checkTranscribeLimit(_req: Request, res: Response, next: NextFunction) 
 router.post("/kiosk/voice/transcribe", requireKioskPairing, checkTranscribeLimit, readAudioBody, async (req, res) => {
   try {
     const audio = req.body;
-    if (!Buffer.isBuffer(audio) || audio.length < AUDIO_MIN_BYTES) {
+    if (!Buffer.isBuffer(audio)) {
       res.status(400).json({ error: "I didn't hear anything. Try again." });
       return;
     }
-    const format = AUDIO_TYPES[detectAudioFormat(audio)];
-    if (!format) {
-      res.status(415).json({ error: "That recording format isn't supported." });
+    // Size and WAV-length checks bound what the paid call can cost (lib/voiceAudio.ts).
+    const clip = checkVoiceClip(audio);
+    if (!clip.ok) {
+      res.status(clip.status).json({ error: clip.error });
       return;
     }
-    if (format.extension === "wav") {
-      const seconds = wavSeconds(audio);
-      if (seconds === null || seconds > AUDIO_MAX_SECONDS) {
-        res.status(413).json({ error: "That recording is too long. Keep it under 10 seconds." });
-        return;
-      }
-    }
     const result = await openai.audio.transcriptions.create({
-      file: new File([new Uint8Array(audio)], `clip.${format.extension}`, { type: format.mime }),
+      file: new File([new Uint8Array(audio)], `clip.${clip.format}`, { type: AUDIO_MIME[clip.format] }),
       model: TRANSCRIBE_MODEL,
       language: "en",
       prompt: "A family talking to their kitchen wall screen: timers, reminders, chores, meals, weather, calendar.",
