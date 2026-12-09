@@ -24,6 +24,7 @@ import inventoryRouter from "./inventory";
 import walletsRouter from "./wallets";
 import kioskRouter from "./kiosk";
 import hatchRouter from "./hatch";
+import remindersRouter from "./reminders";
 import { requireApprovedHousehold } from "../middlewares/requireApprovedHousehold";
 
 const router: IRouter = Router();
@@ -42,6 +43,7 @@ router.use(propertiesRouter);
 router.use(choresRouter);
 router.use(walletsRouter);
 router.use(hatchRouter);
+router.use(remindersRouter);
 router.use(groceryRouter);
 router.use(storesRouter);
 router.use(inventoryRouter);
