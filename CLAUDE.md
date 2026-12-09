@@ -134,6 +134,24 @@ last `X-Forwarded-For` entry was a CDN address that is the same for many
 visitors, and the number of hops varies), so an IP allow-list could let
 strangers in.
 
+## Agents (replacing Alexa with the wall screen)
+
+The goal is for the wall screen to replace an Amazon Alexa on a framed
+Android tablet: reminders and timers (done), Spotify as a remote for the
+speakers, then voice (tap-to-talk, then a wake word). The main session acts
+as project manager; the helpers live in `.claude/agents/`:
+
+- `spotify-builder`: Spotify connection and controls.
+- `voice-builder`: voice commands, after Spotify lands.
+- `kiosk-security-reviewer`: reviews every pull request that touches
+  `/api/kiosk/*`, sign-in or stored logins, before merging.
+- `kiosk-tester`: checks the wall screen at tablet size before merging.
+
+Ground rules: one agent at a time edits `pages/Kiosk.tsx`. Every agent works
+on its own branch and ends with a pull request; nobody merges or applies
+production migrations except the owner, or the project manager on the
+owner's say-so.
+
 ## Hatch alarms (Kids → Alarms)
 
 Read-only so far. Hatch has no public API; `lib/hatchClient.ts` is a port of the
