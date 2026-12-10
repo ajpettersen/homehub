@@ -31,7 +31,17 @@ export interface KioskWeather {
 
 const CACHE_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 8_000;
+/** Busy calendars (a work account with years of history) can take a while to export. */
+const CALENDAR_TIMEOUT_MS = 20_000;
 const calendarCache = new Map<string, { at: number; events: KioskCalendarEvent[] }>();
+const calendarFetches = new Map<string, Promise<KioskCalendarEvent[]>>();
+const calendarFailures = new Map<string, { at: number; error: unknown }>();
+const FAILURE_COOLDOWN_MS = 5 * 60_000;
+
+/** A parent pressing "Add calendar" again should really try again. */
+export function forgetCalendarFailure(url: string): void {
+  calendarFailures.delete(url);
+}
 let weatherCache: { at: number; key: string; value: KioskWeather } | null = null;
 
 /** KIOSK_CALENDAR_ICS_URLS: comma-separated, each either `https://…` or `Label|https://…`. */
@@ -95,7 +105,17 @@ export function normalizeCalendarUrl(value: unknown): string | null {
   return url.toString();
 }
 
-const MAX_CALENDAR_BYTES = 2 * 1024 * 1024;
+// A Google Workspace calendar exports its whole history, which for a busy
+// account is several megabytes; parsing is still bounded by the event cap.
+const MAX_CALENDAR_BYTES = 15 * 1024 * 1024;
+
+/** Why a calendar couldn't be read, in words Settings can show a parent. */
+export type CalendarProblem = "not_found" | "denied" | "too_large" | "timeout" | "not_ical" | "blocked" | "unreachable" | "failed";
+export class CalendarFetchError extends Error {
+  constructor(readonly problem: CalendarProblem, message: string) {
+    super(message);
+  }
+}
 const MAX_EVENTS_PER_CALENDAR = 500;
 const MAX_REDIRECTS = 3;
 
@@ -112,18 +132,19 @@ const publicOnlyLookup: LookupFunction = (hostname, options, callback) => {
       return callback(Object.assign(new Error("Calendar host is not a public address"), { code: "ENOTPUBLIC" }), "", 0);
     }
     if ((options as { all?: boolean }).all) return (callback as unknown as (e: null, a: typeof list) => void)(null, list);
-    callback(null, list[0].address, list[0].family);
+    const first = list.find(entry => entry.family === 4) ?? list[0];
+    callback(null, first.address, first.family);
   });
 };
 
 /**
- * GET a calendar link: public https hosts only, at most 2 MB, a few
- * redirects (each one checked like the original link), 8 seconds overall.
+ * GET a calendar link: public https hosts only, at most 15 MB, a few
+ * redirects (each one checked like the original link), 20 seconds overall.
  */
-function fetchCalendarText(url: string, deadline = Date.now() + FETCH_TIMEOUT_MS, redirects = 0): Promise<string> {
+function fetchCalendarText(url: string, deadline = Date.now() + CALENDAR_TIMEOUT_MS, redirects = 0): Promise<string> {
   return new Promise((resolve, reject) => {
     const remaining = deadline - Date.now();
-    if (remaining <= 0) return reject(new Error("Calendar took too long"));
+    if (remaining <= 0) return reject(new CalendarFetchError("timeout", "Calendar took too long"));
     const req = request(url, {
       method: "GET",
       lookup: publicOnlyLookup,
@@ -134,16 +155,17 @@ function fetchCalendarText(url: string, deadline = Date.now() + FETCH_TIMEOUT_MS
       if (status >= 300 && status < 400 && response.headers.location) {
         response.resume();
         const next = normalizeCalendarUrl(new URL(response.headers.location, url).toString());
-        if (!next || redirects >= MAX_REDIRECTS) return reject(new Error("Calendar redirected somewhere HomeHub won't follow"));
+        if (!next || redirects >= MAX_REDIRECTS) return reject(new CalendarFetchError("blocked", "Calendar redirected somewhere HomeHub won't follow"));
         return resolve(fetchCalendarText(next, deadline, redirects + 1));
       }
       if (status < 200 || status >= 300) {
         response.resume();
-        return reject(new Error(`Calendar returned ${status}`));
+        const problem: CalendarProblem = status === 404 || status === 410 ? "not_found" : status === 401 || status === 403 ? "denied" : "failed";
+        return reject(new CalendarFetchError(problem, `Calendar returned ${status}`));
       }
       if (Number(response.headers["content-length"]) > MAX_CALENDAR_BYTES) {
         response.destroy();
-        return reject(new Error("Calendar is too large"));
+        return reject(new CalendarFetchError("too_large", "Calendar is too large"));
       }
       const chunks: Buffer[] = [];
       let size = 0;
@@ -151,7 +173,7 @@ function fetchCalendarText(url: string, deadline = Date.now() + FETCH_TIMEOUT_MS
         size += chunk.length;
         if (size > MAX_CALENDAR_BYTES) {
           response.destroy();
-          reject(new Error("Calendar is too large"));
+          reject(new CalendarFetchError("too_large", "Calendar is too large"));
           return;
         }
         chunks.push(chunk);
@@ -159,8 +181,10 @@ function fetchCalendarText(url: string, deadline = Date.now() + FETCH_TIMEOUT_MS
       response.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
       response.on("error", reject);
     });
-    req.on("timeout", () => req.destroy(new Error("Calendar took too long")));
-    req.on("error", reject);
+    req.on("timeout", () => req.destroy(new CalendarFetchError("timeout", "Calendar took too long")));
+    req.on("error", error => reject(error instanceof CalendarFetchError ? error
+      : (error as { code?: string }).code === "ENOTPUBLIC" ? new CalendarFetchError("blocked", error.message)
+      : new CalendarFetchError("unreachable", error.message)));
     req.end();
   });
 }
@@ -178,10 +202,37 @@ function localDateOnly(date: Date): string {
 export async function fetchCalendarEvents(label: string, url: string, from: Date, to: Date): Promise<KioskCalendarEvent[]> {
   const cached = calendarCache.get(url);
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.events;
+  const failure = calendarFailures.get(url);
+  if (failure && Date.now() - failure.at < FAILURE_COOLDOWN_MS) {
+    // Don't refetch a failing or oversized calendar on every poll.
+    if (cached && Date.now() - cached.at < 24 * 60 * 60_000) return cached.events;
+    throw failure.error;
+  }
+  // Join a fetch of the same link that's already running instead of starting another.
+  let running = calendarFetches.get(url);
+  if (!running) {
+    running = readCalendarEvents(label, url, from, to).finally(() => calendarFetches.delete(url));
+    calendarFetches.set(url, running);
+  }
+  try {
+    const events = await running;
+    calendarFailures.delete(url);
+    return events;
+  } catch (err) {
+    if (calendarFailures.size >= 50) calendarFailures.delete(calendarFailures.keys().next().value!);
+    calendarFailures.set(url, { at: Date.now(), error: err });
+    // A site that's briefly down shouldn't empty the wall screen: keep showing
+    // what it last said for up to a day.
+    if (cached && Date.now() - cached.at < 24 * 60 * 60_000) return cached.events;
+    throw err;
+  }
+}
 
-  if (!normalizeCalendarUrl(url)) throw new Error(`Calendar "${label}" has a link HomeHub won't fetch`);
+async function readCalendarEvents(label: string, url: string, from: Date, to: Date): Promise<KioskCalendarEvent[]> {
+
+  if (!normalizeCalendarUrl(url)) throw new CalendarFetchError("blocked", `Calendar "${label}" has a link HomeHub won't fetch`);
   const text = await fetchCalendarText(url);
-  if (!text.slice(0, 2048).includes("BEGIN:VCALENDAR")) throw new Error(`Calendar "${label}" isn't an iCal calendar`);
+  if (!text.slice(0, 2048).includes("BEGIN:VCALENDAR")) throw new CalendarFetchError("not_ical", `Calendar "${label}" isn't an iCal calendar`);
   const parsed = ical.parseICS(text);
 
   const events: KioskCalendarEvent[] = [];
@@ -222,7 +273,12 @@ export async function getKioskCalendar(
 ): Promise<{ events: KioskCalendarEvent[]; errors: string[] }> {
   const from = new Date(Date.now() - 24 * 60 * 60_000);
   const to = new Date(Date.now() + days * 24 * 60 * 60_000);
-  const results = await Promise.allSettled(sources.map(source => fetchCalendarEvents(source.label, source.url, from, to)));
+  // One calendar at a time, so a few big calendars never sit in memory together.
+  const results: PromiseSettledResult<KioskCalendarEvent[]>[] = [];
+  for (const source of sources) {
+    results.push(await fetchCalendarEvents(source.label, source.url, from, to)
+      .then(value => ({ status: "fulfilled" as const, value }), reason => ({ status: "rejected" as const, reason })));
+  }
   const events: KioskCalendarEvent[] = [];
   const errors: string[] = [];
   results.forEach((result, index) => {
