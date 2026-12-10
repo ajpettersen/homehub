@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
 import {
   Cast, Check, Laptop, ListMusic, Loader2, Music, Pause, Play, SkipBack, SkipForward, Smartphone, Speaker, Tv,
   Volume1, Volume2, type LucideIcon,
@@ -92,7 +93,53 @@ function useProgress(nowPlaying: MusicNowPlaying | null): number | null {
   return Math.min(base.current.progress + moved, nowPlaying?.durationMs ?? Infinity);
 }
 
-export function MusicTab() {
+/**
+ * "Play on this computer", only for a browser that is also signed in to
+ * HomeHub (a parent's computer showing the wall screen), never the paired
+ * tablet. It uses the signed-in app's player routes, not /api/kiosk.
+ */
+function PlayHereButton({ web, playingHere, onPlayed }: { web: WebPlayback; playingHere: boolean; onPlayed: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  if (playingHere) return null;
+  const playHere = async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const deviceId = await web.start();
+      if (!deviceId) return;
+      const response = await fetch("/api/spotify/player/command/transfer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId }),
+      });
+      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      if (!response.ok || answer?.ok !== true) setNote(answer?.error ?? "Spotify isn't available right now.");
+    } catch {
+      setNote("No connection. Try again in a moment.");
+    } finally {
+      setBusy(false);
+      window.setTimeout(onPlayed, 700);
+    }
+  };
+  const problem = note ?? (web.problem ? WEB_PLAYBACK_MESSAGES[web.problem] : null);
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        onClick={() => void playHere()}
+        disabled={busy || web.status === "starting"}
+        className="flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl border-2 border-primary/40 text-xl font-bold text-primary active:bg-primary/10 disabled:opacity-60"
+      >
+        {busy || web.status === "starting" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Laptop className="h-6 w-6" />}
+        Play on this computer
+      </button>
+      {problem && <p role="alert" className="mt-2 text-lg font-semibold text-destructive">{problem}</p>}
+    </div>
+  );
+}
+
+export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } = {}) {
   const [state, setState] = useState<MusicState | null>(null);
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -293,6 +340,10 @@ export function MusicTab() {
           </span>
           {!outage && <span className="text-base font-bold text-primary">{pickingSpeaker ? "Close" : "Change"}</span>}
         </button>
+
+        {webPlayback && !outage && (
+          <PlayHereButton web={webPlayback} playingHere={!!webPlayback.deviceId && activeSpeaker?.id === webPlayback.deviceId} onPlayed={() => void load()} />
+        )}
 
         {pickingSpeaker && !outage && (
           <ul className="mt-3 space-y-2">
