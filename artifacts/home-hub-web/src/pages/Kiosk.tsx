@@ -5,6 +5,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
+import { openWallScreen } from "@/lib/wallScreen";
 import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
 import { isKioskPreset, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
 import {
@@ -644,6 +645,26 @@ function PairingScreen({ initialMessage, onPaired }: { initialMessage?: string; 
           {busy ? "Pairing…" : "Pair this screen"}
         </button>
       </form>
+      <div className="flex w-full max-w-xl items-center gap-4 text-lg text-muted-foreground">
+        <span className="h-px flex-1 bg-border" />or<span className="h-px flex-1 bg-border" />
+      </div>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setMessage("");
+          const problem = await openWallScreen({ signOutAfter: true });
+          // On success openWallScreen reloads /kiosk, now paired.
+          if (problem) { setMessage(problem); setBusy(false); }
+        }}
+        className="min-h-20 w-full max-w-xl rounded-2xl border-2 border-primary/40 text-2xl font-bold text-primary active:bg-primary/10 disabled:opacity-50"
+      >
+        Use my HomeHub sign-in
+      </button>
+      <p className="max-w-xl text-center text-lg text-muted-foreground">
+        For a household admin who is signed in on this device. It signs you out of HomeHub here afterwards; the wall screen stays paired.
+      </p>
       {message && <p role="alert" className="text-xl font-semibold text-destructive">{message}</p>}
     </div>
   );

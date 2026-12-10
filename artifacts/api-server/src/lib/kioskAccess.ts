@@ -78,7 +78,8 @@ export function recordPairingFailure(now = Date.now()): void {
   failures.push(now);
 }
 
-async function resolveHousehold(): Promise<{ id: number; name: string } | null> {
+/** The household the wall screen shows: KIOSK_HOUSEHOLD_ID, or the only one there is. */
+export async function resolveKioskHousehold(): Promise<{ id: number; name: string } | null> {
   const configured = Number(process.env.KIOSK_HOUSEHOLD_ID);
   if (Number.isInteger(configured) && configured > 0) {
     const [household] = await db.select().from(householdsTable).where(eq(householdsTable.id, configured)).limit(1);
@@ -102,7 +103,7 @@ export async function requireKioskPairing(req: Request, res: Response, next: Nex
       res.status(401).json({ code: "needs_pairing", error: "This screen isn't paired yet." });
       return;
     }
-    const household = await resolveHousehold();
+    const household = await resolveKioskHousehold();
     if (!household) {
       res.status(503).json({ code: "no_household", error: "Couldn't tell which household this screen belongs to. Set KIOSK_HOUSEHOLD_ID." });
       return;

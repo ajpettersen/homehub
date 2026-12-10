@@ -107,6 +107,12 @@ dark from sunset to sunrise. Railway env vars:
   and the page removes it from the address bar). Changing the key un-pairs
   every screen. Wrong keys are limited globally (10 misses locks pairing for
   10 minutes).
+  A signed-in household admin can also pair without the key: the sidebar's
+  "Wall screen" button, Settings → Wall screen → Open, and "Use my HomeHub
+  sign-in" on the key screen all call `POST /api/household/kiosk-pair`, which
+  sets the same cookie (only for the household the screen shows). The key
+  screen's button then signs that browser out of HomeHub, so the wall tablet
+  never keeps a parent session.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
 - `KIOSK_CALENDAR_ICS_URLS` (optional) — Google Calendar "secret address in
   iCal format" links, comma-separated, each `https://…` or `Label|https://…`.
