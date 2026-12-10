@@ -497,6 +497,7 @@ type TodayItem =
   | { kind: "maintenance"; key: string; sort: string; task: KioskMaintenance };
 
 const TODAY_ROW = 60;
+const HOME_UPCOMING = 3;
 function TodayRow({ item, now, today }: { item: TodayItem; now: Date; today: string }) {
   if (item.kind === "event") {
     const isPast = !item.event.allDay && new Date(item.event.end ?? item.event.start) <= now;
@@ -540,14 +541,23 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
   const dinner = summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner");
   const upNext = nextEvent(todayEvents, now);
 
-  // Today's events and reminders in time order, then home jobs due this week.
-  const items: TodayItem[] = [
-    ...todayEvents.map(event => ({ kind: "event" as const, key: `e${event.id}`, sort: event.allDay ? "00:00" : localClock(event.start), event })),
-    ...summary.reminders.map(reminder => ({ kind: "reminder" as const, key: `r${reminder.id}`, sort: reminder.time, reminder })),
-  ].sort((a, b) => a.sort.localeCompare(b.sort));
-  items.push(...summary.maintenance.filter(task => task.nextDueDate <= addDays(today, 7))
-    .map(task => ({ kind: "maintenance" as const, key: `m${task.id}`, sort: "", task })));
-  const count = (n: number) => <span className="rounded-full bg-muted px-3 py-0.5 text-base font-bold tabular-nums normal-case tracking-normal text-foreground">{n}</span>;
+  // A glance, not everything: only what's still to come today, at most three.
+  // The full lists live on their own tabs.
+  const upcoming: TodayItem[] = [
+    ...todayEvents.filter(event => event.allDay || new Date(event.end ?? event.start) > now)
+      .map(event => ({ kind: "event" as const, key: `e${event.id}`, sort: event.allDay ? "00:00" : localClock(event.start), event })),
+    ...summary.reminders.filter(reminder => !reminder.doneToday)
+      .map(reminder => ({ kind: "reminder" as const, key: `r${reminder.id}`, sort: reminder.time, reminder })),
+  ].sort((a, b) => a.sort.localeCompare(b.sort)).slice(0, HOME_UPCOMING);
+
+  // Chores as who still has some, not every chore.
+  const choresByPerson = [...summary.chores.reduce((map, chore) => {
+    const key = chore.assigneeName ?? "Anyone";
+    const entry = map.get(key) ?? { name: key, initials: chore.assigneeInitials, color: chore.assigneeColor, count: 0 };
+    entry.count += 1;
+    return map.set(key, entry);
+  }, new Map<string, { name: string; initials: string | null; color: string | null; count: number }>()).values()]
+    .sort((a, b) => (a.name === "Anyone" ? 1 : b.name === "Anyone" ? -1 : a.name.localeCompare(b.name)));
 
   return (
     <div className="flex h-full flex-col gap-3">
@@ -560,36 +570,42 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
         </GlassChip>
       </div>
 
-      <div className={shape.wide ? "grid min-h-0 flex-1 grid-cols-2 gap-3" : "flex min-h-0 flex-1 flex-col gap-3"}>
-      <Card title="Today" Icon={CalendarDays} className={shape.wide ? "" : "flex-[3] shrink"} rows={{ count: items.length, height: TODAY_ROW, cap: !shape.wide }} aside={todayEvents.length > 0 ? count(todayEvents.length) : undefined}>
-        {items.length === 0 ? (
-          <Empty>{summary.calendar.configured ? "Nothing scheduled today." : "No calendar yet. Add one in Settings → Calendar & weather."}</Empty>
-        ) : (
-          <FitList
-            items={items}
-            rowHeight={TODAY_ROW}
-            keyOf={item => item.key}
-            render={item => <TodayRow item={item} now={now} today={today} />}
-            more={hidden => <MoreButton hidden={hidden} label="Calendar" onClick={() => onOpen("calendar")} />}
-          />
-        )}
-      </Card>
+      <div className={shape.wide ? "grid shrink-0 grid-cols-2 items-start gap-3" : "flex shrink-0 flex-col gap-3"}>
+        <Card title="Coming up" Icon={CalendarDays} rows={{ count: upcoming.length, height: TODAY_ROW }}>
+          {upcoming.length === 0 ? (
+            <Empty>{summary.calendar.configured ? "Nothing else today." : "No calendar yet. Add one in Settings → Calendar & weather."}</Empty>
+          ) : (
+            <FitList
+              items={upcoming}
+              rowHeight={TODAY_ROW}
+              keyOf={item => item.key}
+              render={item => <TodayRow item={item} now={now} today={today} />}
+              more={hidden => <MoreButton hidden={hidden} label="Calendar" onClick={() => onOpen("calendar")} />}
+            />
+          )}
+        </Card>
 
-      <Card title="Chores" Icon={ListChecks} tone="green" className={shape.wide ? "" : "flex-[2] shrink"} rows={{ count: summary.chores.length, height: CHORE_ROW, cap: !shape.wide }} aside={summary.chores.length > 0 ? count(summary.chores.length) : undefined}>
-        {summary.chores.length === 0 ? <Empty>All caught up. 🎉</Empty> : (
-          <FitList
-            items={summary.chores}
-            rowHeight={CHORE_ROW}
-            keyOf={chore => chore.id}
-            render={chore => <ChoreRow chore={chore} />}
-            more={hidden => <MoreButton hidden={hidden} label="Chores" onClick={() => onOpen("chores")} />}
-          />
-        )}
-      </Card>
+        <button type="button" onClick={() => onOpen("chores")} className={`flex min-h-[4.5rem] items-center gap-3 rounded-[1.75rem] px-5 py-3 text-left active:opacity-80 ${GLASS}`}>
+          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES.green}`}><ListChecks className="h-5 w-5" /></span>
+          {choresByPerson.length === 0 ? (
+            <span className="flex-1 text-xl font-semibold">Chores all done 🎉</span>
+          ) : (
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2">
+              {choresByPerson.map(person => (
+                <span key={person.name} className="flex items-center gap-2 text-xl font-semibold">
+                  <Avatar name={person.name} initials={person.initials} color={person.color} size="h-9 w-9 text-sm" />
+                  {person.count}
+                </span>
+              ))}
+              <span className="text-lg text-muted-foreground">chores left</span>
+            </span>
+          )}
+          <ChevronRight className="h-6 w-6 shrink-0 text-muted-foreground" />
+        </button>
       </div>
 
       {/* On a short screen the forecast gives its room to today's lists. */}
-      {summary.weather && !shape.short && <ForecastStrip weather={summary.weather} today={today} />}
+      {summary.weather && !shape.short && <div className="mt-auto"><ForecastStrip weather={summary.weather} today={today} /></div>}
     </div>
   );
 }
