@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  BellRing, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
+  ArrowLeft, BellRing, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -671,8 +671,42 @@ function PairingScreen({ initialMessage, onPaired }: { initialMessage?: string; 
   );
 }
 
+/**
+ * True when this browser is also signed in to HomeHub (a parent's computer or
+ * phone), never on the wall tablet, which pairing signs out. Only then does
+ * the screen offer a way back to the app: on the tablet, "Exit" would just
+ * strand the kids on a sign-in page.
+ */
+function useSignedInToApp(): boolean {
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    const check = () => fetch("/api/auth/session", { credentials: "include", cache: "no-store" })
+      .then(response => response.ok ? response.json() as Promise<{ signedIn?: boolean }> : { signedIn: false })
+      .then(body => { if (!cancelled) setSignedIn(body.signedIn === true); })
+      .catch(() => undefined);
+    void check();
+    const timer = window.setInterval(() => void check(), 5 * 60_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, []);
+  return signedIn;
+}
+
+function ExitToApp() {
+  return (
+    <a
+      href="/"
+      className="fixed left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border/70 bg-card/90 px-4 py-2 text-base font-bold text-foreground shadow-lg shadow-black/10 backdrop-blur transition-colors hover:bg-card"
+      data-testid="kiosk-exit"
+    >
+      <ArrowLeft className="h-5 w-5" /> Back to HomeHub
+    </a>
+  );
+}
+
 export default function Kiosk() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
+  const signedInToApp = useSignedInToApp();
   const [tab, setTab] = useState<Tab>("home");
   const [offline, setOffline] = useState(false);
   const [peekUntil, setPeekUntil] = useState(0);
@@ -823,6 +857,7 @@ export default function Kiosk() {
   return (
     <CompleteChoreContext.Provider value={completeChore}>
     <div className={`flex h-screen select-none flex-col bg-background text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); }}>
+      {signedInToApp && <ExitToApp />}
       {tab !== "home" && <Header summary={summary} now={now} />}
       {/* Home has no header, so give these room from the top edge. */}
       <div className={tab === "home" ? "pt-6 empty:hidden" : ""}>

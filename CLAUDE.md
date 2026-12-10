@@ -114,6 +114,9 @@ dark from sunset to sunrise. Railway env vars:
   sets the same cookie (only for the household the screen shows). The key
   screen's button then signs that browser out of HomeHub, so the wall tablet
   never keeps a parent session.
+  The wall screen shows a "Back to HomeHub" button only when the browser is
+  also signed in to the app (`/api/auth/session`), so it appears on a parent's
+  computer and never on the paired tablet.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
 - Calendars and weather are set in Settings → Calendar & weather
   (`lib/kioskFeedSettings.ts`, columns on `kiosk_settings`, migration 0047).
