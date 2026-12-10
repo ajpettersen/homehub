@@ -24,6 +24,7 @@ const allowedTests = new Set([
     "hatch-crypto.test.ts",
     "passwords.test.ts",
     "reminders.test.ts",
+    "spotify-client.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

@@ -27,6 +27,9 @@ import { getKioskCalendar, getKioskWeather, parseCalendarSources } from "../lib/
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete } from "./chores";
 import { reminderIsOn } from "../lib/reminders";
+import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
+import { spotifyTokenStore } from "../lib/spotifyConnection";
+import { getMusicState, parseMusicCommand, runMusicCommand } from "../lib/kioskMusic";
 
 const router = Router();
 
@@ -61,8 +64,8 @@ router.post("/kiosk/pair", (req, res) => {
   res.json({ ok: true });
 });
 
-// The wall screen can show household info, check off chores and dismiss
-// today's reminders, nothing else.
+// The wall screen can show household info, check off chores, dismiss today's
+// reminders and work the household's Spotify speakers, nothing else.
 // Settings and every other change belong in the app, so a stolen or shared
 // screen can't do much damage.
 router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
@@ -274,6 +277,48 @@ router.post("/kiosk/reminders/:id/done", requireKioskPairing, async (req, res) =
   } catch (err) {
     req.log.error({ err }, "Failed to mark reminder done from the wall screen");
     res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Music: the screen is a remote for the household's Spotify speakers. It sees
+// what's playing and can play, pause, skip, change volume and pick a speaker
+// or one of the household's playlists. Nothing that changes the account.
+// Spotify problems come back as 200 with a `problem` so the screen can say
+// what's wrong; they never affect the rest of the wall screen.
+
+router.get("/kiosk/music", requireKioskPairing, async (req, res) => {
+  const scope = getKioskScope(res);
+  const config = spotifyConfig();
+  if (!config) {
+    res.json({ problem: "not_set_up", message: "Spotify isn't set up for this screen yet.", nowPlaying: null, speakers: [], playlists: [] });
+    return;
+  }
+  const { error, ...state } = await getMusicState(scope.householdId, config, spotifyTokenStore);
+  if (error?.problem === "unavailable") req.log.warn({ err: error.message }, "Spotify unavailable for the wall screen");
+  res.json({ problem: error?.problem ?? null, message: error ? problemMessage(error.problem) : null, ...state });
+});
+
+// Expected Spotify problems (Premium, no speaker, outage…) answer 200 with
+// ok: false, so the screen's console doesn't fill with errors while it polls.
+router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
+  const scope = getKioskScope(res);
+  const command = parseMusicCommand(String(req.params.action), req.body);
+  if (!command) {
+    res.status(400).json({ error: "Invalid request" });
+    return;
+  }
+  const config = spotifyConfig();
+  if (!config) {
+    res.json({ ok: false, problem: "not_set_up", error: "Spotify isn't set up for this screen yet." });
+    return;
+  }
+  try {
+    await runMusicCommand(scope.householdId, command, config, spotifyTokenStore);
+    res.json({ ok: true });
+  } catch (err) {
+    const known = err instanceof SpotifyError ? err.problem : "unavailable";
+    if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
+    res.json({ ok: false, problem: known, error: problemMessage(known) });
   }
 });
 
