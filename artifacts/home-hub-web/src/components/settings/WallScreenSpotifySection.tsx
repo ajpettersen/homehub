@@ -87,10 +87,9 @@ export function WallScreenSpotifySection() {
   };
 
   return (
-    <div className="space-y-4 border-t border-border pt-5">
+    <div className="space-y-4">
       <div>
-        <h3 className="flex items-center gap-2 font-bold text-foreground"><Music className="h-4 w-4 text-primary" /> Spotify</h3>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           Lets the wall screen's Music tab show what's playing and control your speakers (Spotify Connect):
           play, pause, skip, volume, which speaker, and your playlists. The music plays on your speakers, not the screen.
           Controlling playback needs Spotify Premium.

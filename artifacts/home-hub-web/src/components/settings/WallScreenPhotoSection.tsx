@@ -1,5 +1,6 @@
-import React, { useRef, useState } from "react";
-import { ImagePlus, Loader2, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, ImagePlus, Loader2, Trash2 } from "lucide-react";
+import { KIOSK_PRESETS, KIOSK_PRESET_IDS, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
 import { Button } from "@/components/ui/button";
 
 const MAX_EDGE = 2400;
@@ -44,13 +45,52 @@ async function errorFrom(response: Response, fallback: string): Promise<string> 
   return body?.error ?? fallback;
 }
 
-/** Settings: the background photo on the wall screen's Home tab (/kiosk). */
+type Busy = "upload" | "remove" | KioskBackground | null;
+
+/**
+ * Settings → Wall screen: pick one of the built-in backgrounds or upload a
+ * photo. Shown behind the clock on the wall screen's Home tab.
+ */
 export function WallScreenPhotoSection() {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [version, setVersion] = useState(() => Date.now());
-  const [hasPhoto, setHasPhoto] = useState<boolean | null>(null);
-  const [busy, setBusy] = useState<"upload" | "remove" | null>(null);
+  const [selected, setSelected] = useState<KioskBackground | null>(null);
+  const [photoVersion, setPhotoVersion] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const response = await fetch("/api/household/kiosk-background", { cache: "no-store" });
+      if (!response.ok) throw new Error(await errorFrom(response, "Couldn't load the background."));
+      const body = await response.json() as { background: KioskBackground; photoVersion: string | null };
+      setSelected(body.background);
+      setPhotoVersion(body.photoVersion);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't load the background.");
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const choose = async (background: KioskBackground) => {
+    if (background === selected || busy) return;
+    const before = selected;
+    setSelected(background);
+    setBusy(background);
+    setError(null);
+    try {
+      const response = await fetch("/api/household/kiosk-background", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ background }),
+      });
+      if (!response.ok) throw new Error(await errorFrom(response, "Couldn't save that."));
+    } catch (err) {
+      setSelected(before);
+      setError(err instanceof Error ? err.message : "Couldn't save that.");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const upload = async (file: File) => {
     setBusy("upload");
@@ -63,8 +103,7 @@ export function WallScreenPhotoSection() {
         body: JSON.stringify({ image }),
       });
       if (!response.ok) throw new Error(await errorFrom(response, "Couldn't save the photo."));
-      setVersion(Date.now());
-      setHasPhoto(null);
+      await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't save the photo.");
     } finally {
@@ -73,12 +112,13 @@ export function WallScreenPhotoSection() {
   };
 
   const remove = async () => {
+    if (!window.confirm("Remove your photo from the wall screen?")) return;
     setBusy("remove");
     setError(null);
     try {
       const response = await fetch("/api/household/kiosk-photo", { method: "DELETE" });
       if (!response.ok) throw new Error(await errorFrom(response, "Couldn't remove the photo."));
-      setHasPhoto(false);
+      await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't remove the photo.");
     } finally {
@@ -86,33 +126,67 @@ export function WallScreenPhotoSection() {
     }
   };
 
+  const tileClass = (active: boolean) => `group relative aspect-[3/4] overflow-hidden rounded-2xl text-left shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${active
+    ? "ring-4 ring-primary ring-offset-2 ring-offset-card"
+    : "ring-1 ring-border hover:-translate-y-0.5 hover:shadow-md"}`;
+  const label = (text: string, active: boolean, spinning: boolean) => (
+    <span className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/60 to-transparent px-3 pb-2.5 pt-6 text-sm font-bold text-white">
+      {text}
+      {spinning ? <Loader2 className="h-5 w-5 animate-spin" /> : active && (
+        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground"><Check className="h-4 w-4" /></span>
+      )}
+    </span>
+  );
+
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Shown behind the clock on the wall screen's Home tab. A wide photo with sky at the top works best.
-        Without one, the screen shows a day-and-night sky.
+        Shown behind the clock on the wall screen's Home tab. The built-in ones change from day to night on their own.
       </p>
 
-      <div className="relative aspect-[4/3] overflow-hidden rounded-2xl border border-border bg-gradient-to-br from-sky-300 via-sky-200 to-orange-200">
-        {hasPhoto !== false && (
-          <img
-            key={version}
-            src={`/api/household/kiosk-photo?v=${version}`}
-            alt="Wall screen background"
-            className={`h-full w-full object-cover ${hasPhoto ? "" : "invisible"}`}
-            onLoad={() => setHasPhoto(true)}
-            onError={() => setHasPhoto(false)}
-          />
-        )}
-        {hasPhoto === false && (
-          <p className="absolute inset-0 flex items-center justify-center text-sm font-semibold text-sky-900/70">No photo yet</p>
-        )}
-        {busy === "upload" && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-            <Loader2 className="h-8 w-8 animate-spin text-white" />
-          </div>
-        )}
-      </div>
+      {selected === null && !error ? (
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      ) : (
+        <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+          {KIOSK_PRESET_IDS.map(preset => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => void choose(preset)}
+              aria-pressed={selected === preset}
+              aria-label={`${KIOSK_PRESETS[preset].label} background`}
+              className={tileClass(selected === preset)}
+            >
+              <span className="absolute inset-0" style={presetStyle(preset, true)} />
+              <span className="absolute inset-x-0 bottom-0 top-1/2" style={{ ...presetStyle(preset, false), clipPath: "polygon(0 35%, 100% 0, 100% 100%, 0 100%)" }} />
+              {label(KIOSK_PRESETS[preset].label, selected === preset, busy === preset)}
+            </button>
+          ))}
+
+          {photoVersion ? (
+            <button
+              type="button"
+              onClick={() => void choose("photo")}
+              aria-pressed={selected === "photo"}
+              aria-label="Your photo as the background"
+              className={tileClass(selected === "photo")}
+            >
+              <img src={`/api/household/kiosk-photo?v=${photoVersion}`} alt="" className="absolute inset-0 h-full w-full object-cover" />
+              {label("Your photo", selected === "photo", busy === "photo" || busy === "upload")}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              disabled={busy !== null}
+              className="relative flex aspect-[3/4] flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border bg-muted/40 text-sm font-bold text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
+            >
+              {busy === "upload" ? <Loader2 className="h-7 w-7 animate-spin" /> : <ImagePlus className="h-7 w-7" />}
+              Your photo
+            </button>
+          )}
+        </div>
+      )}
 
       <input
         ref={inputRef}
@@ -126,19 +200,19 @@ export function WallScreenPhotoSection() {
         }}
       />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" onClick={() => inputRef.current?.click()} disabled={busy !== null}>
-          <ImagePlus className="mr-2 h-4 w-4" />
-          {hasPhoto ? "Replace photo" : "Choose photo"}
+        <Button type="button" variant="outline" onClick={() => inputRef.current?.click()} disabled={busy !== null}>
+          {busy === "upload" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ImagePlus className="mr-2 h-4 w-4" />}
+          {photoVersion ? "Upload a different photo" : "Upload your own photo"}
         </Button>
-        {hasPhoto && (
-          <Button type="button" variant="outline" onClick={() => void remove()} disabled={busy !== null}>
+        {photoVersion && (
+          <Button type="button" variant="ghost" onClick={() => void remove()} disabled={busy !== null}>
             {busy === "remove" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
-            Remove
+            Remove photo
           </Button>
         )}
       </div>
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
-      <p className="text-xs text-muted-foreground">The wall screen picks up a new photo within a minute.</p>
+      <p className="text-xs text-muted-foreground">The wall screen picks up a change within a minute. A wide photo with sky at the top works best.</p>
     </div>
   );
 }

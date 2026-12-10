@@ -1,0 +1,20 @@
+import assert from "node:assert/strict";
+import { isKioskBackground, resolveKioskBackground } from "../src/lib/kioskBackgrounds";
+
+assert.equal(isKioskBackground("ocean"), true);
+assert.equal(isKioskBackground("photo"), true);
+assert.equal(isKioskBackground("lava"), false);
+assert.equal(isKioskBackground(undefined), false);
+
+// No saved choice: keep an older uploaded photo, otherwise the sky.
+assert.equal(resolveKioskBackground(null, true), "photo");
+assert.equal(resolveKioskBackground(null, false), "sky");
+// A saved preset wins even when a photo exists.
+assert.equal(resolveKioskBackground("forest", true), "forest");
+// "photo" with the photo gone falls back to the sky.
+assert.equal(resolveKioskBackground("photo", false), "sky");
+assert.equal(resolveKioskBackground("photo", true), "photo");
+// Anything unknown is treated like no choice.
+assert.equal(resolveKioskBackground("lava", false), "sky");
+
+console.log("kiosk background tests passed");
