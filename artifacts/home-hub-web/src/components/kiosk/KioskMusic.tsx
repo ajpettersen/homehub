@@ -105,7 +105,7 @@ function useRowsThatFit(): [React.RefObject<HTMLDivElement | null>, number] {
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    const measure = () => setRows(Math.max(1, Math.floor((element.clientHeight + GAP_PX) / (TILE_PX + GAP_PX))));
+    const measure = () => setRows(Math.max(0, Math.floor((element.clientHeight + GAP_PX) / (TILE_PX + GAP_PX))));
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -131,12 +131,12 @@ function Tile({ label, onClick, disabled, selected, busy, image, round, Icon, ti
       <span className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden bg-muted ${round ? "rounded-full" : "rounded-xl"}`}>
         {image
           ? <img src={image} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" />
-          : <Icon className="h-7 w-7 text-muted-foreground" />}
+          : <Icon className="h-7 w-7 text-foreground/75" />}
       </span>
       <span className="min-w-0 flex-1">
         <span className={`${detail ? "line-clamp-1" : "line-clamp-2"} text-lg font-bold leading-snug text-foreground`}>{title}</span>
         {detail && (
-          <span className="flex items-center gap-1.5 text-base text-muted-foreground">
+          <span className="flex items-center gap-1.5 text-base text-foreground/75">
             {badge && <span className="shrink-0 rounded bg-muted px-1.5 text-sm font-bold text-foreground">{badge}</span>}
             <span className="truncate">{detail}</span>
           </span>
@@ -157,7 +157,7 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
 }) {
   const [gridRef, rows] = useRowsThatFit();
   const perPage = rows * 2;
-  const pages = Math.max(1, Math.ceil(items.length / perPage));
+  const pages = perPage === 0 ? 1 : Math.max(1, Math.ceil(items.length / perPage));
   const [page, setPage] = useState(0);
   useEffect(() => { setPage(0); }, [resetKey]);
   const current = Math.min(page, pages - 1);
@@ -165,38 +165,42 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
   return (
     <Panel className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="mb-3 flex min-h-12 shrink-0 items-center gap-3">
-        <div className="min-w-0 flex-1 text-base font-bold uppercase tracking-[0.12em] text-muted-foreground">{title}</div>
+        <div className="min-w-0 flex-1 text-base font-bold uppercase tracking-[0.12em] text-foreground/75">{title}</div>
         {extra}
       </div>
       {message && (
-        <p role={alert ? "alert" : undefined} className={`mb-3 line-clamp-2 shrink-0 rounded-2xl px-4 py-2 text-lg font-semibold ${alert ? "bg-destructive/10 text-destructive" : "bg-muted/60 text-muted-foreground"}`}>
+        <p role={alert ? "alert" : undefined} className={`mb-3 line-clamp-2 shrink-0 rounded-2xl px-4 py-2 text-lg font-semibold ${alert ? "bg-destructive/10 text-destructive dark:bg-red-500/20 dark:text-red-200" : "bg-muted/60 text-foreground/80"}`}>
           {message}
         </p>
       )}
       <div ref={gridRef} className="min-h-0 flex-1 overflow-hidden">
-        {items.length === 0 ? empty : (
+        {items.length === 0 ? empty : rows === 0 ? (
+          <p className="text-lg text-foreground/75">Not enough room to show these. Close the keyboard to see them.</p>
+        ) : (
           <ul className="grid grid-cols-2" style={{ gap: GAP_PX }}>
             {shown.map(item => <li key={keyOf(item)}>{render(item)}</li>)}
           </ul>
         )}
       </div>
-      <div className="mt-3 flex shrink-0 items-center gap-3">
+      <div className={`mt-3 flex shrink-0 items-center gap-3 ${pages > 1 ? "" : "invisible"}`} aria-hidden={pages > 1 ? undefined : true}>
         <button
           type="button"
           onClick={() => setPage(current - 1)}
           disabled={current === 0}
-          className="flex h-16 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-border text-xl font-bold active:bg-muted disabled:opacity-30"
+          aria-label="Previous page"
+          className="flex h-16 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-border text-xl font-bold active:bg-muted disabled:opacity-40"
         >
           <ChevronLeft className="h-7 w-7" /> Previous
         </button>
-        <span className="w-28 text-center text-lg font-semibold tabular-nums text-muted-foreground">
+        <span className="w-28 text-center text-lg font-semibold tabular-nums text-foreground/75">
           {pages > 1 ? `${current + 1} of ${pages}` : ""}
         </span>
         <button
           type="button"
           onClick={() => setPage(current + 1)}
           disabled={current >= pages - 1}
-          className="flex h-16 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-border text-xl font-bold active:bg-muted disabled:opacity-30"
+          aria-label="Next page"
+          className="flex h-16 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-border text-xl font-bold active:bg-muted disabled:opacity-40"
         >
           Next <ChevronRight className="h-7 w-7" />
         </button>
@@ -223,6 +227,18 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const draggingVolume = useRef(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const search = useMusicSearch("/api/kiosk/music/search");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const tabRef = useRef<HTMLDivElement | null>(null);
+  const [tabHeight, setTabHeight] = useState(1000);
+  useLayoutEffect(() => {
+    const element = tabRef.current;
+    if (!element) return;
+    const measure = () => setTabHeight(element.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
 
   const load = useCallback(async () => {
     try {
@@ -289,14 +305,14 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   if (state === null) {
     return offline
-      ? <Panel><p className="py-3 text-xl text-muted-foreground">Spotify isn't available right now.</p></Panel>
-      : <Panel><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></Panel>;
+      ? <Panel><p className="py-3 text-xl text-foreground/75">Spotify isn't available right now.</p></Panel>
+      : <Panel><Loader2 className="h-8 w-8 animate-spin text-foreground/75" /></Panel>;
   }
 
   if (state.problem && BLOCKING.has(state.problem)) {
     return (
       <Panel className="flex flex-col items-center gap-4 py-12 text-center">
-        <Music className="h-14 w-14 text-muted-foreground" />
+        <Music className="h-14 w-14 text-foreground/75" />
         <p className="max-w-lg text-2xl font-semibold text-foreground">{state.message}</p>
       </Panel>
     );
@@ -358,6 +374,17 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     }
   };
 
+  const togglePlay = () => {
+    if (nowPlaying?.isPlaying) {
+      setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: false } } : current);
+      void send("pause");
+    } else {
+      if (!targetSpeaker) { setNote("No speakers are on. Open Spotify on a speaker or phone first."); return; }
+      setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: true } } : current);
+      void send("play", { deviceId: deviceFor() });
+    }
+  };
+
   const setVolumeTo = (percent: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(percent)));
     setVolume(clamped);
@@ -377,11 +404,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         items={options}
         keyOf={item => (item === "here" ? "here" : item.id)}
         extra={(
-          <button type="button" onClick={() => setPickingSpeaker(false)} className="flex h-12 items-center gap-2 rounded-2xl px-4 text-lg font-bold text-primary active:bg-primary/10">
+          <button type="button" onClick={() => setPickingSpeaker(false)} className="flex h-14 items-center gap-2 rounded-2xl bg-primary px-5 text-lg font-bold text-primary-foreground active:scale-95">
             <X className="h-6 w-6" /> Close
           </button>
         )}
-        empty={<p className="px-2 py-3 text-xl text-muted-foreground">Open Spotify on a speaker, TV or phone and it will show up here.</p>}
+        empty={<p className="px-2 py-3 text-xl text-foreground/75">Open Spotify on a speaker, TV or phone and it will show up here.</p>}
         render={item => {
           if (item === "here") {
             return (
@@ -420,7 +447,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     const hidden = hiddenExplicitNote(results, search.allowExplicit);
     area = (
       <PagedArea
-        title={(
+        title={!results || search.empty ? <span className="flex items-center gap-2"><Search className="h-5 w-5" /> Search</span> : (
           <span className="flex gap-2 normal-case tracking-normal" role="tablist" aria-label="Kind of result">
             {RESULT_KINDS.map(kind => {
               const count = results?.[kind.id].length ?? 0;
@@ -432,7 +459,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
                   aria-selected={resultKind === kind.id}
                   disabled={count === 0}
                   onClick={() => setResultKind(kind.id)}
-                  className={`h-12 rounded-2xl px-4 text-lg font-bold disabled:opacity-35 ${resultKind === kind.id ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground active:bg-muted"}`}
+                  className={`h-14 rounded-2xl px-4 text-lg font-bold disabled:opacity-35 ${resultKind === kind.id ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground active:bg-muted"}`}
                 >
                   {kind.label}
                 </button>
@@ -445,12 +472,16 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         resetKey={`${search.query}|${resultKind}`}
         items={items}
         keyOf={item => `${item.type}:${item.id}`}
-        empty={search.loading || !results
-          ? <Loader2 className="m-4 h-8 w-8 animate-spin text-muted-foreground" />
-          : null}
+        empty={search.loading
+          ? <Loader2 className="m-4 h-8 w-8 animate-spin text-foreground/60" />
+          : search.message ? (
+            <button type="button" onClick={search.search} className="flex h-16 items-center gap-3 rounded-2xl bg-primary px-6 text-xl font-bold text-primary-foreground active:scale-95">
+              <Search className="h-6 w-6" /> Try again
+            </button>
+          ) : null}
         render={item => (
           <Tile
-            label={`Play ${resultKindLabel(item.type).toLowerCase()} ${item.name}${item.subtitle && item.type !== "artist" ? ` by ${item.subtitle}` : ""}`}
+            label={`Play ${resultKindLabel(item.type).toLowerCase()} ${item.name}${item.type === "track" || item.type === "album" ? ` by ${item.subtitle}` : ""}`}
             Icon={resultIcon(item.type)}
             image={item.imageUrl}
             round={item.type === "artist"}
@@ -473,7 +504,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         resetKey="playlists"
         items={state.playlists}
         keyOf={playlist => playlist.id}
-        empty={<p className="px-2 py-3 text-xl text-muted-foreground">{outage ? "Playlists will be back when Spotify is." : "No playlists yet."}</p>}
+        empty={<p className="px-2 py-3 text-xl text-foreground/75">{outage ? "Playlists will be back when Spotify is." : "No playlists yet."}</p>}
         render={playlist => (
           <Tile
             label={`Play ${playlist.name}`}
@@ -490,10 +521,13 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     );
   }
 
+  // Searching (or the keyboard is up, or the screen is short): the player
+  // shrinks to one strip so results get the room, and nothing ever scrolls.
+  const compact = searching || searchFocused || pickingSpeaker || tabHeight < 900;
   const SpeakerIcon = playingHere ? Laptop : speakerIcon(activeSpeaker?.type ?? "speaker");
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div ref={tabRef} className="flex h-full min-h-0 flex-col gap-3">
       {outage ? (
         <p className="shrink-0 rounded-2xl bg-amber-100 px-5 py-3 text-xl font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
           {offline ? "Spotify isn't available right now." : state.message}
@@ -501,10 +535,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       ) : (
         <form
           role="search"
-          onSubmit={event => { event.preventDefault(); search.search(); }}
+          onSubmit={event => { event.preventDefault(); search.search(); searchInput.current?.blur(); }}
           className={`flex shrink-0 items-center gap-3 rounded-2xl px-4 ring-2 ring-transparent focus-within:ring-primary ${GLASS}`}
         >
-          <Search className="h-7 w-7 shrink-0 text-muted-foreground" />
+          <Search className="h-7 w-7 shrink-0 text-foreground/75" />
           <input
             ref={searchInput}
             type="search"
@@ -516,32 +550,72 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             maxLength={search.maxLength}
             value={search.query}
             onChange={event => { search.setQuery(event.target.value); setPickingSpeaker(false); }}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => setSearchFocused(false)}
             placeholder="Search songs, artists, albums"
             aria-label="Search Spotify"
             disabled={noSpeakers}
-            className="h-16 min-w-0 flex-1 bg-transparent text-2xl font-semibold text-foreground outline-none placeholder:text-muted-foreground/70 [&::-webkit-search-cancel-button]:hidden"
+            className="h-16 min-w-0 flex-1 bg-transparent text-2xl font-semibold text-foreground outline-none placeholder:text-foreground/75/70 [&::-webkit-search-cancel-button]:hidden"
           />
-          {search.loading && <Loader2 className="h-7 w-7 shrink-0 animate-spin text-muted-foreground" />}
+          {search.loading && <Loader2 className="h-7 w-7 shrink-0 animate-spin text-foreground/75" />}
           {search.query && !search.loading && (
-            <button type="button" aria-label="Clear search" onClick={() => { search.clear(); searchInput.current?.blur(); }} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full active:bg-muted">
+            <button type="button" aria-label="Clear search" onClick={() => { search.clear(); searchInput.current?.blur(); }} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted">
               <X className="h-7 w-7" />
             </button>
           )}
         </form>
       )}
 
+      {compact ? (
+        <Panel className="shrink-0 !p-3">
+          <div className="flex items-center gap-4">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-muted">
+              {nowPlaying?.imageUrl
+                ? <img src={nowPlaying.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                : <Music className="h-8 w-8 text-foreground/60" />}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xl font-bold text-foreground">{nowPlaying ? nowPlaying.title : outage ? "Can't see what's playing" : "Nothing playing"}</p>
+              <p className="truncate text-lg text-foreground/75">
+                {playingHere ? "On this computer" : activeSpeaker ? `On ${activeSpeaker.name}` : nowPlaying?.subtitle ?? ""}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPickingSpeaker(open => !open)}
+              disabled={outage}
+              aria-expanded={pickingSpeaker && !outage}
+              aria-label="Choose a speaker"
+              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-2 border-foreground/20 active:bg-muted disabled:opacity-40"
+            >
+              <SpeakerIcon className="h-7 w-7" />
+            </button>
+            <button
+              type="button"
+              aria-label={nowPlaying?.isPlaying ? "Pause" : "Play"}
+              onClick={togglePlay}
+              disabled={outage || noSpeakers || busy !== null}
+              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md active:scale-95 disabled:opacity-40"
+            >
+              {busy === "play" || busy === "pause"
+                ? <Loader2 className="h-8 w-8 animate-spin" />
+                : nowPlaying?.isPlaying ? <Pause className="h-8 w-8" fill="currentColor" /> : <Play className="ml-1 h-8 w-8" fill="currentColor" />}
+            </button>
+          </div>
+        </Panel>
+      ) : (
       <Panel className="shrink-0">
         <div className="flex items-center gap-5">
           <div className="flex h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-3xl bg-muted shadow-md">
             {nowPlaying?.imageUrl
               ? <img src={nowPlaying.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-              : <Music className="h-12 w-12 text-muted-foreground" />}
+              : <Music className="h-12 w-12 text-foreground/75" />}
           </div>
           <div className="min-w-0 flex-1">
             <p className="line-clamp-1 font-serif text-3xl font-bold leading-tight text-foreground">
               {nowPlaying ? nowPlaying.title : outage ? "Can't see what's playing" : "Nothing playing"}
             </p>
-            <p className="mt-1 truncate text-xl font-semibold text-muted-foreground">
+            <p className="mt-1 truncate text-xl font-semibold text-foreground/75">
               {nowPlaying ? nowPlaying.subtitle : outage ? "Try again in a moment." : noSpeakers ? "Open Spotify on a speaker or phone first." : "Search, or pick a playlist below."}
             </p>
             {nowPlaying?.durationMs && progress !== null ? (
@@ -549,7 +623,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
                 <div className="h-2.5 overflow-hidden rounded-full bg-muted">
                   <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, (progress / nowPlaying.durationMs) * 100)}%` }} />
                 </div>
-                <div className="mt-1 flex justify-between text-base font-semibold tabular-nums text-muted-foreground">
+                <div className="mt-1 flex justify-between text-base font-semibold tabular-nums text-foreground/75">
                   <span>{clockOf(progress)}</span><span>{clockOf(nowPlaying.durationMs)}</span>
                 </div>
               </div>
@@ -558,29 +632,20 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         </div>
 
         <div className="mt-4 flex items-center justify-center gap-8">
-          <RoundButton label="Previous" onClick={() => void send("previous")} disabled={outage || !nowPlaying || busy !== null}>
+          <RoundButton label="Previous song" onClick={() => void send("previous")} disabled={outage || !nowPlaying || busy !== null}>
             <SkipBack className="h-8 w-8" />
           </RoundButton>
           <RoundButton
             big
             label={nowPlaying?.isPlaying ? "Pause" : "Play"}
-            onClick={() => {
-              if (nowPlaying?.isPlaying) {
-                setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: false } } : current);
-                void send("pause");
-              } else {
-                if (!targetSpeaker) { setNote("No speakers are on. Open Spotify on a speaker or phone first."); return; }
-                setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: true } } : current);
-                void send("play", { deviceId: deviceFor() });
-              }
-            }}
+            onClick={togglePlay}
             disabled={outage || noSpeakers || busy !== null}
           >
             {busy === "play" || busy === "pause"
               ? <Loader2 className="h-11 w-11 animate-spin" />
               : nowPlaying?.isPlaying ? <Pause className="h-11 w-11" fill="currentColor" /> : <Play className="ml-1.5 h-11 w-11" fill="currentColor" />}
           </RoundButton>
-          <RoundButton label="Next" onClick={() => void send("next")} disabled={outage || !nowPlaying || !nowPlaying.canSkip || busy !== null}>
+          <RoundButton label="Next song" onClick={() => void send("next")} disabled={outage || !nowPlaying || !nowPlaying.canSkip || busy !== null}>
             <SkipForward className="h-8 w-8" />
           </RoundButton>
         </div>
@@ -607,7 +672,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             <button type="button" aria-label="Louder" onClick={() => setVolumeTo((volume ?? 0) + 10)} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-border active:bg-muted">
               <Volume2 className="h-7 w-7" />
             </button>
-            <span className="w-12 text-right text-xl font-bold tabular-nums text-muted-foreground">{volume}</span>
+            <span className="w-12 text-right text-xl font-bold tabular-nums text-foreground/75">{volume}</span>
           </div>
         )}
 
@@ -625,9 +690,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               : activeSpeaker ? <>Playing on <strong>{activeSpeaker.name}</strong></>
               : speakers.length ? "Choose a speaker" : "No speakers are on"}
           </span>
-          {!outage && <span className="text-base font-bold text-primary">{pickingSpeaker ? "Close" : "Change"}</span>}
+          {!outage && <span className="rounded-xl bg-primary px-4 py-2 text-base font-bold text-primary-foreground">{pickingSpeaker ? "Close" : "Change"}</span>}
         </button>
       </Panel>
+      )}
 
       {area}
     </div>
