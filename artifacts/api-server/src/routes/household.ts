@@ -321,7 +321,9 @@ router.put("/household/kiosk-exit-pin", async (req, res) => {
     await saveExitPin(scope.householdId, req.body.pin as string);
     res.json({ set: true });
   } catch (err) {
-    req.log.error({ err }, "Failed to save the wall screen exit PIN");
+    // Never log `err` itself: Drizzle puts the query's values, the PIN's hash, in its message.
+    req.log.error({ code: (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? (err as Error)?.name },
+      "Failed to save the wall screen exit PIN");
     res.status(500).json({ error: "Internal server error" });
   }
 });
