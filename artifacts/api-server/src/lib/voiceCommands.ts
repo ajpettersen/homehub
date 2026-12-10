@@ -497,6 +497,14 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
 // ---------------------------------------------------------------------------
 // Checking off a chore ("I finished the dishes", "mark take out the trash as done")
 
+const PAST_TENSE: Record<string, string> = {
+  fed: "feed", walked: "walk", cleaned: "clean", emptied: "empty", "took out": "take out", made: "make",
+  vacuumed: "vacuum", swept: "sweep", mopped: "mop", folded: "fold", washed: "wash", unloaded: "unload",
+  loaded: "load", cleared: "clear", watered: "water", practiced: "practice", practised: "practise",
+  brushed: "brush", tidied: "tidy", wiped: "wipe", dusted: "dust", mowed: "mow", raked: "rake",
+  scooped: "scoop", changed: "change", picked: "pick", put: "put", read: "read",
+};
+
 function parseChoreComplete(text: string): VoiceAction | null {
   const clean = (name: string) => name
     .replace(/\b(chore|as done|as finished|as complete|as completed|done|off|complete|completed|finished|now|already)\b/g, " ")
@@ -510,6 +518,9 @@ function parseChoreComplete(text: string): VoiceAction | null {
     [/^(?:i'm|i am|we're|we are)\s+(?:all\s+)?(?:done|finished) (?:with )?(.+)$/, m => ({ name: m[1], person: null })],
     [/^([a-z']+)\s+(?:just\s+)?(?:finished|did|completed|has done|has finished|is done with)\s+(.+)$/, m => ({ name: m[2], person: m[1] })],
     [/^(.+?)\s+(?:is|are)\s+(?:all\s+)?(?:done|finished|complete)$/, m => ({ name: m[1], person: null })],
+    // "I fed the dog", "Grandma walked the dog": the chore's own verb, in the past tense.
+    [new RegExp(`^([a-z']+)\\s+(?:just\\s+|already\\s+)?(${Object.keys(PAST_TENSE).join("|")})\\s+(.+)$`),
+      m => ({ name: `${PAST_TENSE[m[2]]} ${m[3]}`, person: ["i", "we"].includes(m[1]) ? null : m[1] })],
   ];
   for (const [pattern, pick] of patterns) {
     const match = pattern.exec(text);

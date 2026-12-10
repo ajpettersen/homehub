@@ -1,6 +1,6 @@
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import { db, choresTable, familyMembersTable, kioskRemindersTable, mealPlansTable } from "@workspace/db";
-import { and, eq, inArray, isNull, lte } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { AUDIO_MIME, AUDIO_UPLOAD_MAX_BYTES, checkVoiceClip } from "../lib/voiceAudio";
 import { getKioskScope, requireKioskPairing, type KioskScope } from "../lib/kioskAccess";
@@ -127,6 +127,24 @@ async function loadOpenChores(scope: KioskScope, today: string) {
     .limit(40);
 }
 
+/** Chores due by today that are already done, to answer "I finished…" said a second time. */
+async function loadDoneChores(scope: KioskScope, today: string) {
+  if (scope.propertyIds.length === 0) return [];
+  return db.select({
+    id: choresTable.id,
+    title: choresTable.title,
+    assigneeName: familyMembersTable.name,
+  }).from(choresTable)
+    .leftJoin(familyMembersTable, eq(choresTable.assigneeId, familyMembersTable.id))
+    .where(and(
+      inArray(choresTable.propertyId, scope.propertyIds),
+      isNotNull(choresTable.completedAt),
+      lte(choresTable.dueDate, today),
+    ))
+    .orderBy(desc(choresTable.completedAt))
+    .limit(40);
+}
+
 async function loadMeals(scope: KioskScope, today: string) {
   if (scope.propertyIds.length === 0) return [];
   const dayOfWeek = new Date(`${today}T00:00:00Z`).getUTCDay();
@@ -238,6 +256,13 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
   const chores = await loadOpenChores(scope, today);
   const found = matchChore(action.choreName, action.person, chores);
   if (found.kind === "none") {
+    // Said twice? Then say it's done rather than that it doesn't exist.
+    const done = await loadDoneChores(scope, today);
+    const already = matchChore(action.choreName, action.person, done);
+    if (already.kind !== "none") {
+      const chore = already.kind === "match" ? already.chore : already.options[0];
+      return { ok: false as const, reply: `${chore.title} is already checked off.` };
+    }
     return { ok: false as const, reply: `I couldn't find a chore called "${action.choreName}" for today.` };
   }
   if (found.kind === "ambiguous") {

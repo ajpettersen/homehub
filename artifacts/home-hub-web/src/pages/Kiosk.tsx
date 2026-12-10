@@ -811,7 +811,8 @@ export default function Kiosk() {
   const hour = now.getHours();
   const isNight = hour >= 22 || hour < 6;
   // A reminder or timer wakes the screen up, even at night.
-  if (isNight && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0) {
+  // So does talking to it: the clock never takes over mid-sentence.
+  if (isNight && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle") {
     return <NightClock now={now} onWake={() => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); }} />;
   }
 

@@ -137,6 +137,11 @@ expectAction("I'm done with the laundry", { type: "chore.complete", choreName: "
 expectAction("the dishes are done", { type: "chore.complete", choreName: "dishes" });
 expectAction("I've finished feeding the cat", { type: "chore.complete", choreName: "feeding the cat" });
 expectType("I did it", "not_understood");
+expectAction("I fed the dog", { type: "chore.complete", choreName: "feed the dog", person: null });
+expectAction("Grandma fed the dog", { type: "chore.complete", choreName: "feed the dog", person: "grandma" });
+expectAction("we took out the trash", { type: "chore.complete", choreName: "take out the trash", person: null });
+expectAction("Sam just vacuumed the living room", { type: "chore.complete", choreName: "vacuum the living room", person: "sam" });
+expectType("I set a timer", "not_understood");
 expectType("finish all the chores", "not_understood");
 
 // --- Reading things out --------------------------------------------------------
@@ -299,6 +304,7 @@ check("matches chores", () => {
   assert.equal(pick("trash"), 4);
   assert.equal(pick("feeding the cat"), 5);
   assert.equal(pick("homework", "ella"), 6);
+  assert.equal(pick("feed the cat"), 5);
   assert.equal(pick("dishes"), "ambiguous");
   assert.equal(pick("dishes", "sam"), 2);
   assert.equal(pick("dishes", "ella"), 3);

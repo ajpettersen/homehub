@@ -16,6 +16,7 @@ const SILENCE_STOP_MS = 1_400;
 const NO_SPEECH_MS = 6_000;
 const SPEECH_LEVEL = 0.035;
 const RESULT_CLOSE_MS = 10_000;
+const ERROR_CLOSE_MS = 45_000;
 
 type VoiceAction = { type: string; [key: string]: unknown };
 interface CommandResponse { heard: string; action: VoiceAction; reply: string }
@@ -124,6 +125,9 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   const meter = useRef<{ context: AudioContext; frame: number } | null>(null);
   const stopTimer = useRef<number | null>(null);
   const cancelled = useRef(false);
+  /** Each listen gets a number; anything finishing for an older one is dropped. */
+  const run = useRef(0);
+  const inFlight = useRef<AbortController | null>(null);
   /** Set when the screen gave up because nobody spoke, so the clip isn't sent. */
   const gaveUp = useRef(false);
   const musicPaused = useRef<Promise<boolean> | null>(null);
@@ -162,10 +166,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
 
   const finish = useCallback((next: Phase, action: VoiceAction | null) => {
     setPhase(next);
-    if (next.kind === "result" && next.reply) {
-      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-      speak(next.reply);
-    }
+    // Queued after anything already being said (a reminder, say), not over it.
+    if (next.kind === "result" && next.reply) speak(next.reply);
     void resumeMusic(action);
   }, [resumeMusic]);
 
@@ -203,7 +205,9 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     const matches = label ? findTimers(running, label) : ringing.length ? ringing : running;
     if (matches.length === 0) return { reply: `There's no ${label} timer.`, action };
     if (matches.length > 1 && !label && ringing.length === 0) {
-      return { reply: `There are ${matches.length} timers. Say which one, like "cancel the ${matches[0].label.toLowerCase()} timer", or "cancel all timers".`, action };
+      const named = matches.find(timer => timer.label !== "Timer");
+      const example = named ? `"cancel the ${named.label.toLowerCase()} timer", ` : "";
+      return { reply: `There are ${matches.length} timers running. Say ${example}"cancel all timers", or tap the X on the one you want to stop.`, action };
     }
     matches.forEach(timer => remove(timer.id));
     return { reply: matches.length === 1 ? `${timerName(matches[0])} is cancelled.` : "Timers cancelled.", action };
@@ -211,6 +215,11 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
 
   const handleClip = useCallback(async (blob: Blob) => {
     if (cancelled.current) return;
+    const myRun = run.current;
+    const controller = new AbortController();
+    inFlight.current = controller;
+    // Closed (or started over) while waiting: do nothing more for this clip.
+    const stale = () => cancelled.current || run.current !== myRun;
     setPhase({ kind: "thinking", heard: null });
     let action: VoiceAction | null = null;
     try {
@@ -218,8 +227,10 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         method: "POST",
         headers: { "Content-Type": blob.type || "application/octet-stream" },
         body: blob,
+        signal: controller.signal,
       });
       const transcript = await transcribed.json().catch(() => null) as { text?: string; error?: string } | null;
+      if (stale()) return;
       if (!transcribed.ok) {
         finish({ kind: "error", title: "Sorry", message: transcript?.error ?? "I couldn't understand that. Try again." }, null);
         return;
@@ -229,15 +240,21 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         finish({ kind: "error", title: "I didn't catch that", message: "Tap the microphone and try again, a little closer to the screen." }, null);
         return;
       }
-      if (cancelled.current) return;
+      if (stale()) return;
       // Show what was heard before anything happens.
       setPhase({ kind: "thinking", heard: text });
       const commanded = await fetch("/api/kiosk/voice/command", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, timezone: timeZone }),
+        signal: controller.signal,
       });
       const result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
+      if (stale()) {
+        // It may already have happened on the server; show the change, but say nothing.
+        if (result?.action?.done === true) onChanged();
+        return;
+      }
       if (!commanded.ok || !result) {
         finish({ kind: "error", title: "Sorry", message: result?.error ?? "Something went wrong. Try again." }, null);
         return;
@@ -249,18 +266,21 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       const ok = !["refused", "not_understood"].includes(action.type) && action.done !== false;
       finish({ kind: "result", heard: result.heard || text, reply, ok }, action);
     } catch {
+      if (stale()) return;
       finish({ kind: "error", title: "No connection", message: "I couldn't reach HomeHub. Check the internet and try again." }, action);
+    } finally {
+      if (inFlight.current === controller) inFlight.current = null;
     }
   }, [finish, onChanged, runTimerAction, timeZone]);
 
-  const stop = useCallback(() => {
-    if (recorder.current?.state === "recording") recorder.current.stop();
-  }, []);
+  const stopRef = useRef<() => void>(() => undefined);
+  const stop = useCallback(() => stopRef.current(), []);
 
   const listen = useCallback(async () => {
     if (phase.kind === "starting" || phase.kind === "listening" || phase.kind === "thinking") return;
     cancelled.current = false;
     gaveUp.current = false;
+    run.current += 1;
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setPhase({ kind: "error", micProblem: true, title: "Voice isn't available here", message: "This browser can't record from the microphone. Voice needs a secure (https) page in a current browser." });
@@ -296,7 +316,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       recorder.current = null;
       if (cancelled.current) return;
       if (gaveUp.current) {
-        finish({ kind: "error", title: "I didn't hear anything", message: "Tap the microphone and speak after the tone." }, null);
+        finish({ kind: "error", title: "I didn't hear anything", message: "Tap Talk and start speaking right away, close to the screen." }, null);
         return;
       }
       void handleClip(new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" }));
@@ -324,7 +344,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         }
         if ((speechSeen && now - lastLoud > SILENCE_STOP_MS) || (!speechSeen && now - startedAt > NO_SPEECH_MS)) {
           gaveUp.current = !speechSeen;
-          stop();
+          if (recorder.current?.state === "recording") recorder.current.stop();
           return;
         }
         if (meter.current) meter.current.frame = requestAnimationFrame(check);
@@ -335,23 +355,33 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     }
 
     rec.start();
-    stopTimer.current = window.setTimeout(stop, MAX_RECORD_MS);
+    stopTimer.current = window.setTimeout(() => { if (rec.state === "recording") rec.stop(); }, MAX_RECORD_MS);
     setPhase({ kind: "listening", startedAt, heardSound: false });
-  }, [finish, handleClip, phase.kind, releaseMic, stop]);
+  }, [finish, handleClip, phase.kind, releaseMic]);
 
   const close = useCallback(() => {
     const wasBusy = phase.kind === "starting" || phase.kind === "listening";
     cancelled.current = true;
+    run.current += 1;
+    inFlight.current?.abort();
+    inFlight.current = null;
     if (recorder.current?.state === "recording") recorder.current.stop();
     releaseMic();
     setPhase({ kind: "idle" });
     if (wasBusy) void resumeMusic(null);
   }, [phase.kind, releaseMic, resumeMusic]);
 
+  // Done talking: send the clip. Still getting the mic ready: there's nothing to send, so cancel.
+  stopRef.current = () => {
+    if (recorder.current?.state === "recording") recorder.current.stop();
+    else if (phase.kind === "starting") close();
+  };
+
   // Results close themselves after a while so the screen goes back to normal.
+  // Problems stay up longer, so there's time to read them.
   useEffect(() => {
     if (phase.kind !== "result" && phase.kind !== "error") return;
-    const timer = window.setTimeout(() => setPhase({ kind: "idle" }), RESULT_CLOSE_MS);
+    const timer = window.setTimeout(() => setPhase({ kind: "idle" }), phase.kind === "error" ? ERROR_CLOSE_MS : RESULT_CLOSE_MS);
     return () => window.clearTimeout(timer);
   }, [phase]);
 
@@ -402,7 +432,7 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry }: { phase: Phase; 
   if (phase.kind === "idle") return null;
   const listening = phase.kind === "listening" || phase.kind === "starting";
   return (
-    <div className="fixed inset-0 z-40 flex items-end bg-black/50 backdrop-blur-sm" onClick={listening ? onStop : onClose}>
+    <div className="fixed inset-0 z-40 flex items-end bg-black/50 backdrop-blur-sm" onClick={onClose}>
       <div
         role="dialog"
         aria-label="Voice"
@@ -456,7 +486,7 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry }: { phase: Phase; 
           <div className="flex flex-col items-center gap-5 py-2">
             <p className="text-xl font-bold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
             <p className="font-serif text-4xl font-semibold leading-tight text-muted-foreground">“{phase.heard}”</p>
-            <p className={`max-w-3xl font-serif text-5xl font-bold leading-tight ${phase.ok ? "" : "text-amber-700 dark:text-amber-400"}`}>{phase.reply}</p>
+            <p className={`max-w-3xl font-serif font-bold leading-tight ${phase.reply.length > 140 ? "text-3xl" : "text-5xl"} ${phase.ok ? "" : "text-amber-700 dark:text-amber-400"}`}>{phase.reply}</p>
             <div className="mt-4 flex gap-4">
               <button type="button" onClick={onRetry} className="flex min-h-20 items-center gap-3 rounded-full bg-primary px-10 text-2xl font-bold text-primary-foreground shadow-lg shadow-primary/30">
                 <Mic className="h-8 w-8" /> Ask again
