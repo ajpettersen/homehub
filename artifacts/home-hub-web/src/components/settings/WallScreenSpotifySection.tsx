@@ -9,6 +9,8 @@ interface SpotifyConnection {
   connected: boolean;
   connectedAs: string | null;
   needsReconnect: boolean;
+  /** Connected before "Play on this computer" existed; the wall screen still works. */
+  playerNeedsReconnect?: boolean;
 }
 
 /** What /api/spotify/callback reports back in ?spotify=… */
@@ -94,6 +96,10 @@ export function WallScreenSpotifySection() {
           play, pause, skip, volume, which speaker, and your playlists. The music plays on your speakers, not the screen.
           Controlling playback needs Spotify Premium.
         </p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Parents can also play music through a computer's own speakers from the music player in HomeHub's sidebar.
+          That works in a desktop browser, not on phones or tablets.
+        </p>
       </div>
 
       {result && (
@@ -130,11 +136,17 @@ export function WallScreenSpotifySection() {
               Spotify stopped accepting HomeHub's access. Connect it again to bring music back to the wall screen.
             </p>
           )}
+          {connection.connected && !connection.needsReconnect && connection.playerNeedsReconnect && (
+            <p className="flex items-start gap-2 rounded-xl bg-sky-500/10 px-4 py-3 text-sm font-semibold text-sky-800 dark:text-sky-300" data-testid="spotify-player-reconnect">
+              <Music className="mt-0.5 h-4 w-4 shrink-0" />
+              Reconnect Spotify to play on this computer. The wall screen keeps working while you do.
+            </p>
+          )}
           {connection.canManage ? (
             <div className="flex flex-wrap gap-2">
               <Button type="button" onClick={() => void connect()} disabled={busy !== null}>
                 {busy === "connect" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Music className="mr-2 h-4 w-4" />}
-                {connection.connected ? (connection.needsReconnect ? "Reconnect Spotify" : "Connect a different account") : "Connect Spotify"}
+                {connection.connected ? (connection.needsReconnect || connection.playerNeedsReconnect ? "Reconnect Spotify" : "Connect a different account") : "Connect Spotify"}
               </Button>
               {connection.connected && (
                 <Button type="button" variant="outline" onClick={() => void disconnect()} disabled={busy !== null}>

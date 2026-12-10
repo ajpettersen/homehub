@@ -13,6 +13,8 @@ export interface SpotifyConnectionInfo {
   displayName: string | null;
   spotifyUserId: string;
   needsReconnect: boolean;
+  /** Spotify's granted scopes, space-separated, as saved at connect time. */
+  scopes: string;
   updatedAt: Date;
 }
 
@@ -22,6 +24,7 @@ export async function getSpotifyConnectionInfo(householdId: number): Promise<Spo
     displayName: spotifyConnectionsTable.displayName,
     spotifyUserId: spotifyConnectionsTable.spotifyUserId,
     needsReconnect: spotifyConnectionsTable.needsReconnect,
+    scopes: spotifyConnectionsTable.scopes,
     updatedAt: spotifyConnectionsTable.updatedAt,
   }).from(spotifyConnectionsTable).where(eq(spotifyConnectionsTable.householdId, householdId)).limit(1);
   return row ?? null;

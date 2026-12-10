@@ -238,6 +238,17 @@ sees a token. Things to know:
   testing and are ignored in production. Test: `test:spotify-client`.
 - Pairing cookies are per host, not per port: two local HomeHub servers on
   `127.0.0.1` with different `KIOSK_PAIRING_KEY`s un-pair each other's screens.
+- **"Play on this computer"** (desktop sidebar, `components/music/`,
+  `routes/spotifyPlayer.ts`) uses Spotify's Web Playback SDK, which needs a
+  real access token in the browser. `POST /api/spotify/player/token` gives one
+  (about an hour) to approved adults linked to a parent record only, rate
+  limited, `no-store`. Whoever holds it can call Spotify's Web API directly
+  with every granted scope, skipping HomeHub's checks, so **never add a scope
+  that changes the account**. Connections from before the player lack
+  `streaming`, `user-read-email`, `user-read-private` (`missingScopes`), and
+  Settings asks for a reconnect; the wall screen works either way. The SDK
+  script (`sdk.scdn.co`) loads only when someone presses play. Test:
+  `test:spotify-player`.
 
 ## Data model gotchas
 
