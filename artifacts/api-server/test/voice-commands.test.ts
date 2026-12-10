@@ -8,6 +8,7 @@ import {
   normalizeTranscript,
   parseDuration,
   parseVoiceCommand,
+  planMusic,
   remindersReply,
   speakTime,
   timerReply,
@@ -192,6 +193,90 @@ for (const text of ["", "   ", "blah blah", "sing me a song", "what's the meanin
 }
 check("non-string input", () => assert.equal(parseVoiceCommand(undefined as unknown as string).type, "not_understood"));
 check("very long input is cut, not crashed on", () => assert.ok(parse("set a timer for 5 minutes ".repeat(100))));
+
+
+// --- Music ---------------------------------------------------------------------------
+expectAction("pause", { type: "music.control", command: "pause", speaker: null });
+expectAction("Pause the music", { type: "music.control", command: "pause" });
+expectAction("stop the music", { type: "music.control", command: "pause" });
+expectAction("turn off the music", { type: "music.control", command: "pause" });
+expectAction("pause the music in the kitchen", { type: "music.control", command: "pause", speaker: "kitchen" });
+expectAction("play", { type: "music.control", command: "play", speaker: null });
+expectAction("resume", { type: "music.control", command: "play" });
+expectAction("play some music", { type: "music.control", command: "play" });
+expectAction("turn on the music", { type: "music.control", command: "play", speaker: null });
+expectAction("play music in the living room", { type: "music.control", command: "play", speaker: "living" });
+expectAction("play music on the kitchen speaker", { type: "music.control", command: "play", speaker: "kitchen" });
+expectAction("skip", { type: "music.control", command: "next" });
+expectAction("Next song", { type: "music.control", command: "next" });
+expectAction("skip this song", { type: "music.control", command: "next" });
+expectAction("change the song", { type: "music.control", command: "next" });
+expectAction("go back", { type: "music.control", command: "previous" });
+expectAction("play the previous song", { type: "music.control", command: "previous" });
+expectAction("turn it up", { type: "music.volume", change: "up", percent: 10, speaker: null });
+expectAction("louder", { type: "music.volume", change: "up" });
+expectAction("turn it up a lot", { type: "music.volume", change: "up", percent: 20 });
+expectAction("turn the music down", { type: "music.volume", change: "down", percent: 10 });
+expectAction("quieter please", { type: "music.volume", change: "down" });
+expectAction("turn it down in the kitchen", { type: "music.volume", change: "down", speaker: "kitchen" });
+expectAction("set the volume to 5", { type: "music.volume", change: "set", percent: 50, speaker: null });
+expectAction("volume 30 percent", { type: "music.volume", change: "set", percent: 30 });
+expectAction("volume seventy", { type: "music.volume", change: "set", percent: 70 });
+expectAction("mute", { type: "music.volume", change: "set", percent: 0 });
+expectType("set the volume to 500", "not_understood");
+expectAction("play the dinner playlist", { type: "music.playlist", name: "dinner", speaker: null });
+expectAction("Play my road trip playlist in the kitchen", { type: "music.playlist", name: "road trip", speaker: "kitchen" });
+expectAction("put on chill vibes", { type: "music.playlist", name: "chill vibes" });
+expectAction("play the playlist called focus on spotify", { type: "music.playlist", name: "focus" });
+expectAction("listen to jazz", { type: "music.playlist", name: "jazz", speaker: null });
+expectAction("what's playing", { type: "music.status" });
+expectAction("what song is this", { type: "music.status" });
+// Bare "stop" is still a timer stop; the screen pauses music if no timer is running.
+expectAction("stop", { type: "timer.cancel" });
+expectAction("set a timer for 5 minutes", { type: "timer.start", seconds: 300 });
+// Never anything that changes the Spotify account.
+for (const text of [
+  "like this song", "save this song", "add this song to my playlist", "create a new playlist",
+  "delete the dinner playlist", "follow this artist", "change my spotify password", "play jazz and delete the chores",
+]) {
+  expectType(text, "refused");
+}
+
+check("plans music commands", () => {
+  const kitchen = { id: "k1", name: "Kitchen Speaker", isActive: true, volumePercent: 40, supportsVolume: true };
+  const den = { id: "d1", name: "Den TV", isActive: false, volumePercent: 20, supportsVolume: false };
+  const state = {
+    nowPlaying: { isPlaying: true, title: "Here Comes the Sun", subtitle: "The Beatles", speaker: kitchen },
+    speakers: [kitchen, den],
+    playlists: [{ id: "p1", name: "Dinner Jazz" }, { id: "p2", name: "Road Trip 2026" }, { id: "p3", name: "Kids Dance Party" }],
+  };
+  const nothing = { nowPlaying: null, speakers: [{ ...kitchen, isActive: false }, den], playlists: state.playlists };
+  const plan = (text: string, s = state) => {
+    const action = parseVoiceCommand(text, afternoon);
+    assert.ok(action.type.startsWith("music."), `${text}: ${JSON.stringify(action)}`);
+    return planMusic(action as Parameters<typeof planMusic>[0], s);
+  };
+  assert.deepEqual(plan("pause"), { kind: "command", command: { kind: "pause" }, reply: "Paused." });
+  assert.deepEqual(plan("turn it up"), { kind: "command", command: { kind: "volume", percent: 50 }, reply: "Volume 5." });
+  assert.deepEqual(plan("turn it down a lot"), { kind: "command", command: { kind: "volume", percent: 20 }, reply: "Volume 2." });
+  assert.deepEqual(plan("set the volume to 10"), { kind: "command", command: { kind: "volume", percent: 100 }, reply: "Volume 10." });
+  assert.deepEqual(plan("play the jazz playlist"), { kind: "command", command: { kind: "play", playlistId: "p1", deviceId: null }, reply: "Playing Dinner Jazz." });
+  assert.deepEqual(plan("play road trip in the den"), { kind: "command", command: { kind: "play", playlistId: "p2", deviceId: "d1" }, reply: "Playing Road Trip 2026 on Den TV." });
+  assert.deepEqual(plan("play music in the den"), { kind: "command", command: { kind: "play", playlistId: null, deviceId: "d1" }, reply: "Playing on Den TV." });
+  assert.equal(plan("play heavy metal").kind, "reply", "not one of the household's playlists");
+  assert.match((plan("play heavy metal") as { reply: string }).reply, /couldn't find a playlist called heavy metal\. The playlists I can see are Dinner Jazz/);
+  assert.match((plan("play music in the garage") as { reply: string }).reply, /couldn't find a speaker called garage/);
+  assert.deepEqual(plan("pause the music in the den"), { kind: "reply", reply: "Music isn't playing on Den TV right now." });
+  assert.deepEqual(plan("skip", nothing), { kind: "reply", reply: "Nothing is playing right now." });
+  assert.match((plan("play", nothing) as { reply: string }).reply, /^Which speaker\?/);
+  assert.match((plan("play dinner jazz", nothing) as { reply: string }).reply, /^Which speaker\?/);
+  assert.deepEqual(plan("what's playing"), { kind: "reply", reply: "This is Here Comes the Sun by The Beatles on Kitchen Speaker." });
+  assert.deepEqual(plan("what's playing", nothing), { kind: "reply", reply: "Nothing is playing right now." });
+  const loud = { ...state, nowPlaying: { ...state.nowPlaying, speaker: { ...kitchen, volumePercent: 100 } } };
+  assert.deepEqual(plan("louder", loud), { kind: "reply", reply: "It's already as loud as it goes." });
+  const onTv = { ...state, nowPlaying: { ...state.nowPlaying, speaker: den } };
+  assert.deepEqual(plan("turn it up", onTv), { kind: "reply", reply: "Den TV doesn't let me change its volume." });
+});
 
 // --- Matching a spoken chore to a real one -----------------------------------------
 const chores = [

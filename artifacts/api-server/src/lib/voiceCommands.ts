@@ -13,6 +13,9 @@ export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
 export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "reminders";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
+export type MusicControl = "play" | "pause" | "next" | "previous";
+/** How far "turn it up" moves the volume, in percent. */
+export const VOLUME_STEP = 10;
 
 export type VoiceAction =
   // Timers live only on the screen, so these are handed back for it to run.
@@ -23,6 +26,11 @@ export type VoiceAction =
   | { type: "reminder.add"; title: string; day: "today" | "tomorrow"; time: string }
   | { type: "chore.complete"; choreName: string; person: string | null }
   | { type: "read"; topic: ReadTopic; mealType: MealType | null }
+  // Music: only playback on the household's Spotify speakers (lib/kioskMusic.ts).
+  | { type: "music.control"; command: MusicControl; speaker: string | null }
+  | { type: "music.volume"; change: "up" | "down" | "set"; percent: number | null; speaker: string | null }
+  | { type: "music.playlist"; name: string; speaker: string | null }
+  | { type: "music.status" }
   // Nothing happens; `reply` says why.
   | { type: "refused"; reply: string }
   | { type: "not_understood"; reply: string };
@@ -33,7 +41,8 @@ export interface VoiceContext {
 }
 
 export const NOT_ALLOWED_REPLY = "Sorry, I can't do that from the wall screen. You can do it in the HomeHub app.";
-export const NOT_UNDERSTOOD_REPLY = "Sorry, I didn't catch that. You can ask me to set a timer, add a reminder, check off a chore, or tell you about today.";
+export const NOT_UNDERSTOOD_REPLY = "Sorry, I didn't catch that. You can ask me to set a timer, play music, add a reminder, check off a chore, or tell you about today.";
+export const MUSIC_ACCOUNT_REPLY = "From the wall screen I can only play and control music. Saving songs or changing playlists happens in Spotify.";
 
 // ---------------------------------------------------------------------------
 // Text clean-up
@@ -327,6 +336,84 @@ function parseTimer(text: string): VoiceAction | null {
 }
 
 // ---------------------------------------------------------------------------
+// Music ("pause", "skip", "turn it up in the kitchen", "play the dinner playlist")
+
+const MUSIC_NOUN = String.raw`(?:the |some |my |this |that )?(?:music|songs?|tracks?|spotify|tunes|playback|playlist|it|this|that)`;
+const NOT_A_SPEAKER = /^(\d+(?: percent)?|music|songs?|tracks?|spotify|tunes|it|this|that|repeat|shuffle|loud|full|blast|max|maximum|background|again|now|please)$/;
+
+/** "play music in the kitchen" → speaker "kitchen". */
+function splitSpeaker(text: string): { rest: string; speaker: string | null } {
+  const match = /^(.+?)\s+(?:in|on|through) (?:the )?([a-z0-9' ]+?)(?: speakers?| room| tv)?$/.exec(text);
+  if (!match || NOT_A_SPEAKER.test(match[2].trim()) || /^(turn|switch|put|carry|keep|go)$/.test(match[1])) return { rest: text, speaker: null };
+  return { rest: match[1].trim(), speaker: match[2].trim() };
+}
+
+// Anything that would change the Spotify account is refused outright.
+const MUSIC_ACCOUNT_CHANGE = /\b(like|love|heart|save|follow|unfollow|add|remove|delete|create|make|rename|edit|share|download|subscribe)\b.*\b(songs?|tracks?|playlists?|albums?|artists?|library|podcasts?|episodes?|favou?rites?)\b|^(like|love|heart|save|favou?rite) (this|it|that)( song| track)?$|\b(spotify) (account|password|plan|premium|subscription|settings?)\b/;
+
+function parseMusic(text: string): VoiceAction | null {
+  if (/^(what's|what is|whats) (playing|this song|that song|the song|this track)\b|^what song is (this|that|playing)|^(who|what band) (sings|is singing|is this|is playing)\b|^what (are we|am i) listening to/.test(text)) {
+    return { type: "music.status" };
+  }
+
+  const { rest, speaker } = splitSpeaker(text);
+  const noun = MUSIC_NOUN;
+  const exact = (pattern: string) => new RegExp(`^(?:${pattern})$`).test(rest);
+
+  if (exact(String.raw`(?:pause|stop|halt|turn off|switch off|kill)(?: ${noun})?|${noun} (?:off|stop)|pause (?:it|this)(?: for a (?:second|minute))?`)
+    && rest !== "stop" && !(rest === "turn off" && !speaker)) {
+    return { type: "music.control", command: "pause", speaker };
+  }
+  if (exact(String.raw`(?:play|resume|unpause|continue|start|turn on|switch on|keep playing|put on)(?: ${noun})?(?: again| back on)?|(?:resume|start|continue) playing(?: ${noun})?`)) {
+    return { type: "music.control", command: "play", speaker };
+  }
+  if (exact(String.raw`(?:skip|next|skip ahead|skip forward)(?: (?:this|the|to the next|ahead))?(?: (?:song|track|one))?|(?:next|another|different) (?:song|track)|(?:change|switch) (?:the )?(?:song|track)|play (?:the )?next(?: song| track| one)?`)) {
+    return { type: "music.control", command: "next", speaker };
+  }
+  if (exact(String.raw`(?:previous|go back|back|last)(?: (?:a |one ))?(?: (?:song|track|one))?|(?:play|go to) (?:the )?(?:previous|last)(?: (?:song|track|one))?|(?:replay|restart) (?:this|the) (?:song|track)`)) {
+    return { type: "music.control", command: "previous", speaker };
+  }
+
+  const amount = String.raw`(?: (?:a |just a )?(?:little|bit|little bit|touch|notch|lot|lot more|lot less))?`;
+  const up = String.raw`turn (?:it|the music|the volume|this|that|the sound) up|turn up (?:the )?(?:music|volume|sound|it)|(?:volume|sound) up|louder|(?:make it |a bit |a little )?louder|(?:raise|increase|boost) (?:the )?volume|crank it(?: up)?|pump it up`;
+  const down = String.raw`turn (?:it|the music|the volume|this|that|the sound) down|turn down (?:the )?(?:music|volume|sound|it)|(?:volume|sound) down|(?:make it |a bit |a little )?(?:quieter|softer)|quieter|softer|(?:lower|decrease|reduce) (?:the )?volume|not so loud|too loud`;
+  if (new RegExp(`^(?:${up})${amount}(?: please)?$`).test(rest)) {
+    return { type: "music.volume", change: "up", percent: /\blot\b/.test(rest) ? VOLUME_STEP * 2 : VOLUME_STEP, speaker };
+  }
+  if (new RegExp(`^(?:${down})${amount}(?: please)?$`).test(rest)) {
+    return { type: "music.volume", change: "down", percent: /\blot\b/.test(rest) ? VOLUME_STEP * 2 : VOLUME_STEP, speaker };
+  }
+  if (/^(mute|silence the music|mute (it|the music|the speaker))$/.test(rest)) {
+    return { type: "music.volume", change: "set", percent: 0, speaker };
+  }
+  const setVolume = /^(?:set |turn |change |put )?(?:the )?(?:volume|sound)(?: to| at| level)? (\d{1,3})( percent| %)?$|^volume (\d{1,3})( percent| %)?$/.exec(rest);
+  if (setVolume) {
+    const value = Number(setVolume[1] ?? setVolume[3]);
+    const saidPercent = !!(setVolume[2] ?? setVolume[4]);
+    // "Volume 5" means 5 out of 10, the way speakers usually count.
+    const percent = !saidPercent && value <= 10 ? value * 10 : value;
+    if (percent > 100) return { type: "not_understood", reply: "Volume goes from 0 to 10, or 0 to 100 percent." };
+    return { type: "music.volume", change: "set", percent, speaker };
+  }
+
+  // "play the dinner playlist", "put on chill vibes", "play my road trip playlist on spotify"
+  const play = /^(?:play|put on|shuffle|play me|i want to hear|let's hear|lets hear|listen to)\s+(.+)$/.exec(rest);
+  if (play) {
+    const name = play[1]
+      .replace(/\s+(?:on|from) spotify$/, "")
+      .replace(/^(?:the |my |our |some |a )?(?:playlist |list )?(?:called |named )?/, "")
+      .replace(/\s+(?:playlist|play list|mix)$/, "")
+      .replace(/^(?:the |my |our |some )/, "")
+      .trim();
+    if (!name || NOT_A_SPEAKER.test(name) || /^(music|some music|a song|something|anything|songs)$/.test(name)) {
+      return { type: "music.control", command: "play", speaker };
+    }
+    return { type: "music.playlist", name, speaker };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Reminders ("remind me to take out the trash at 7 pm", "remind me tomorrow at 8 to call grandma")
 
 const OTHER_DAY = /\b(on (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|next month|this weekend|every ?day|every|each|weekly|daily|weekdays|weekends|day after tomorrow|in \d+ days|on the \d+(st|nd|rd|th)?)\b/;
@@ -480,12 +567,16 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
 
   // Asking for more than one thing at once ("set a timer and delete the chores")
   // is refused rather than half done.
-  if (/\b(and|then|also)\s+(?:then\s+|also\s+)?(set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|what|what's|whats)\b/.test(text)) {
+  if (/\b(and|then|also)\s+(?:then\s+|also\s+)?(set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|what|what's|whats|play|pause|skip)\b/.test(text)) {
     return { type: "refused", reply: "One thing at a time, please. Ask me again with just one request." };
   }
 
   const timer = parseTimer(text);
   if (timer) return timer;
+
+  if (MUSIC_ACCOUNT_CHANGE.test(text)) return { type: "refused", reply: MUSIC_ACCOUNT_REPLY };
+  const music = parseMusic(text);
+  if (music) return music;
 
   // Destructive or out-of-scope requests are refused before anything else gets a look,
   // so "delete the chores" or "remove dinner" never reach the chore or read patterns.
@@ -531,32 +622,45 @@ function choreWords(text: string): string[] {
   return normalizeTranscript(text).split(" ").filter(word => word && !STOP_WORDS.has(word)).map(stem).filter(Boolean);
 }
 
-/** Picks the chore that best matches what was said, preferring the named person's chores. */
-export function matchChore<T extends ChoreCandidate>(spoken: string, person: string | null, chores: T[]): ChoreMatch<T> {
+export type NameMatch<T> =
+  | { kind: "match"; item: T }
+  | { kind: "ambiguous"; options: T[] }
+  | { kind: "none" };
+
+/** How well a spoken name fits a real one, from 0 to 1. */
+function nameScore(said: string[], name: string): number {
+  const words = choreWords(name);
+  if (words.length === 0) return 0;
+  if (words.join(" ") === said.join(" ")) return 1;
+  const overlap = said.filter(word => words.includes(word)).length;
+  const union = new Set([...said, ...words]).size;
+  let score = overlap / union;
+  if (overlap === said.length || overlap === words.length) score = Math.max(score, 0.6 + 0.3 * (overlap / Math.max(said.length, words.length)));
+  return score;
+}
+
+/**
+ * Picks the item whose name best matches what was said. `bonus` nudges one
+ * item ahead of an otherwise equal one (a chore belonging to the named person).
+ */
+export function matchByName<T>(spoken: string, items: T[], nameOf: (item: T) => string, bonus: (item: T) => number = () => 0): NameMatch<T> {
   const said = choreWords(spoken);
   if (said.length === 0) return { kind: "none" };
-  const saidKey = said.join(" ");
-  const scored = chores.map(chore => {
-    const words = choreWords(chore.title);
-    const key = words.join(" ");
-    let score = 0;
-    if (key === saidKey) score = 1;
-    else if (words.length > 0) {
-      const overlap = said.filter(word => words.includes(word)).length;
-      const union = new Set([...said, ...words]).size;
-      score = overlap / union;
-      if (overlap === said.length || overlap === words.length) score = Math.max(score, 0.6 + 0.3 * (overlap / Math.max(said.length, words.length)));
-    }
-    if (person && chore.assigneeName && chore.assigneeName.toLowerCase().split(" ")[0] === person.toLowerCase()) score += 0.05;
-    return { chore, score };
-  }).filter(entry => entry.score >= 0.5).sort((a, b) => b.score - a.score);
-
+  const scored = items.map(item => ({ item, score: nameScore(said, nameOf(item)) + bonus(item) }))
+    .filter(entry => entry.score >= 0.5).sort((a, b) => b.score - a.score);
   if (scored.length === 0) return { kind: "none" };
   const best = scored[0].score;
   const top = scored.filter(entry => best - entry.score < 0.04);
-  if (top.length === 1) return { kind: "match", chore: top[0].chore };
+  if (top.length === 1) return { kind: "match", item: top[0].item };
+  return { kind: "ambiguous", options: top.map(entry => entry.item) };
+}
+
+/** Picks the chore that best matches what was said, preferring the named person's chores. */
+export function matchChore<T extends ChoreCandidate>(spoken: string, person: string | null, chores: T[]): ChoreMatch<T> {
+  const found = matchByName(spoken, chores, chore => chore.title, chore =>
+    person && chore.assigneeName && chore.assigneeName.toLowerCase().split(" ")[0] === person.toLowerCase() ? 0.05 : 0);
   // Same chore listed twice (one each for two kids) with no name given: ambiguous.
-  return { kind: "ambiguous", options: top.map(entry => entry.chore) };
+  return found.kind === "match" ? { kind: "match", chore: found.item } : found;
 }
 
 // ---------------------------------------------------------------------------
@@ -672,4 +776,104 @@ export function todayReply(parts: {
   const reminders = remindersReply(parts.reminders, parts.nowTime);
   if (!reminders.startsWith("There are no")) sentences.push(reminders);
   return sentences.join(" ");
+}
+
+// ---------------------------------------------------------------------------
+// Music: turning a music action into one playback command (or a reply)
+
+export interface VoiceSpeaker { id: string; name: string; isActive: boolean; volumePercent: number | null; supportsVolume: boolean }
+export interface VoicePlaylist { id: string; name: string }
+export interface VoiceMusicState {
+  nowPlaying: { isPlaying: boolean; title: string; subtitle: string; speaker: VoiceSpeaker | null } | null;
+  speakers: VoiceSpeaker[];
+  playlists: VoicePlaylist[];
+}
+
+/** The same shapes lib/kioskMusic.ts's parseMusicCommand accepts. */
+export type VoiceMusicCommand =
+  | { kind: "play"; playlistId: string | null; deviceId: string | null }
+  | { kind: "pause" }
+  | { kind: "next" }
+  | { kind: "previous" }
+  | { kind: "volume"; percent: number };
+
+export type MusicPlan =
+  | { kind: "reply"; reply: string }
+  | { kind: "command"; command: VoiceMusicCommand; reply: string };
+
+type MusicAction = Extract<VoiceAction, { type: `music.${string}` }>;
+
+function listForSpeech(names: string[], noun: string): string {
+  if (names.length === 0) return `There aren't any ${noun} I can see right now.`;
+  return `The ${noun} I can see are ${capList(names, noun)}.`;
+}
+
+/**
+ * Decides what one music action should do, given what Spotify says right now.
+ * Speakers and playlists are only ever the household's own, as listed.
+ */
+export function planMusic(action: MusicAction, state: VoiceMusicState): MusicPlan {
+  if (action.type === "music.status") {
+    const playing = state.nowPlaying;
+    if (!playing || !playing.title) return { kind: "reply", reply: "Nothing is playing right now." };
+    const by = playing.subtitle ? ` by ${playing.subtitle}` : "";
+    const where = playing.speaker ? ` on ${playing.speaker.name}` : "";
+    return { kind: "reply", reply: `${playing.isPlaying ? "This is" : "Paused on"} ${playing.title}${by}${where}.` };
+  }
+
+  const active = state.nowPlaying?.speaker ?? state.speakers.find(speaker => speaker.isActive) ?? null;
+  let speaker: VoiceSpeaker | null = null;
+  if (action.speaker) {
+    const found = matchByName(action.speaker, state.speakers, item => item.name);
+    if (found.kind === "none") {
+      return { kind: "reply", reply: `I couldn't find a speaker called ${action.speaker}. ${listForSpeech(state.speakers.map(item => item.name), "speakers")}` };
+    }
+    if (found.kind === "ambiguous") {
+      return { kind: "reply", reply: `Which speaker: ${joinForSpeech(found.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };
+    }
+    speaker = found.item;
+  }
+  const where = speaker ? ` on ${speaker.name}` : "";
+  // Pause, skip and volume only reach the speaker that's playing.
+  const notThere = speaker && (!active || active.id !== speaker.id)
+    ? { kind: "reply" as const, reply: `Music isn't playing on ${speaker.name} right now.` }
+    : null;
+
+  if (action.type === "music.playlist") {
+    const found = matchByName(action.name, state.playlists, item => item.name);
+    if (found.kind === "none") {
+      return { kind: "reply", reply: `I couldn't find a playlist called ${action.name}. ${listForSpeech(state.playlists.map(item => item.name), "playlists")}` };
+    }
+    if (found.kind === "ambiguous") {
+      return { kind: "reply", reply: `Which one: ${joinForSpeech(found.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };
+    }
+    if (!speaker && !active) return { kind: "reply", reply: "Which speaker? Say something like \"play " + found.item.name + " in the kitchen\"." };
+    return { kind: "command", command: { kind: "play", playlistId: found.item.id, deviceId: speaker?.id ?? null }, reply: `Playing ${found.item.name}${where}.` };
+  }
+
+  if (action.type === "music.control") {
+    if (action.command === "play") {
+      if (!speaker && !active) return { kind: "reply", reply: "Which speaker? Say something like \"play music in the kitchen\"." };
+      return { kind: "command", command: { kind: "play", playlistId: null, deviceId: speaker?.id ?? null }, reply: `Playing${where}.` };
+    }
+    if (notThere) return notThere;
+    if (!active) return { kind: "reply", reply: "Nothing is playing right now." };
+    if (action.command === "pause") return { kind: "command", command: { kind: "pause" }, reply: "Paused." };
+    if (action.command === "next") return { kind: "command", command: { kind: "next" }, reply: "Skipping." };
+    return { kind: "command", command: { kind: "previous" }, reply: "Going back." };
+  }
+
+  // Volume
+  if (notThere) return notThere;
+  if (!active) return { kind: "reply", reply: "Nothing is playing right now." };
+  if (!active.supportsVolume) return { kind: "reply", reply: `${active.name} doesn't let me change its volume.` };
+  const current = active.volumePercent ?? 50;
+  const step = action.percent ?? VOLUME_STEP;
+  const target = action.change === "set" ? (action.percent ?? current)
+    : action.change === "up" ? current + step : current - step;
+  const percent = Math.max(0, Math.min(100, Math.round(target)));
+  if (action.change !== "set" && percent === current) {
+    return { kind: "reply", reply: percent === 100 ? "It's already as loud as it goes." : "It's already as quiet as it goes." };
+  }
+  return { kind: "command", command: { kind: "volume", percent }, reply: percent === 0 ? "Muted." : `Volume ${Math.round(percent / 10)}.` };
 }

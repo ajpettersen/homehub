@@ -21,9 +21,13 @@ import {
   weatherReply,
   type SpokenEvent,
   type VoiceAction,
+  planMusic,
 } from "../lib/voiceCommands";
 import { COMMAND_LIMITS, TRANSCRIBE_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { markChoreComplete } from "./chores";
+import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
+import { spotifyTokenStore } from "../lib/spotifyConnection";
+import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
@@ -253,6 +257,31 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
   };
 }
 
+/**
+ * Music by voice: the same playback-only commands as the Music tab, through
+ * lib/kioskMusic.ts (its playlist check and command limit still apply).
+ */
+async function runVoiceMusic(action: Extract<VoiceAction, { type: `music.${string}` }>, scope: KioskScope) {
+  const config = spotifyConfig();
+  if (!config) return { done: false, reply: "Spotify isn't set up for this screen yet." };
+  const state = await getMusicState(scope.householdId, config, spotifyTokenStore);
+  if (state.error) return { done: false, reply: voiceProblem(state.error.problem) };
+  const plan = planMusic(action, state);
+  if (plan.kind === "reply") return { done: false, reply: plan.reply };
+  try {
+    await runMusicCommand(scope.householdId, plan.command, config, spotifyTokenStore);
+    return { done: true, reply: plan.reply };
+  } catch (err) {
+    return { done: false, reply: voiceProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
+  }
+}
+
+function voiceProblem(problem: SpotifyError["problem"]): string {
+  // The Music tab's words say "pick a speaker", which you can't do by voice.
+  if (problem === "no_device") return "Nothing is playing right now. Say which speaker, like \"play music in the kitchen\".";
+  return problemMessage(problem);
+}
+
 router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
@@ -300,6 +329,14 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             : { ...action, done: false },
           reply: result.reply,
         });
+        return;
+      }
+      case "music.control":
+      case "music.volume":
+      case "music.playlist":
+      case "music.status": {
+        const result = await runVoiceMusic(action, scope);
+        res.json({ heard, action: { ...action, done: result.done }, reply: result.reply });
         return;
       }
       case "read":
