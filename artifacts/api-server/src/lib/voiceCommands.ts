@@ -31,6 +31,9 @@ export type VoiceAction =
   | { type: "music.volume"; change: "up" | "down" | "set"; percent: number | null; speaker: string | null }
   | { type: "music.playlist"; name: string; speaker: string | null }
   | { type: "music.status" }
+  // Only from the AI (lib/voiceAi.ts): a short spoken answer, about the
+  // household's own day or (if a parent allows it) a simple general question.
+  | { type: "answer"; reply: string; general: boolean }
   // Nothing happens; `reply` says why.
   | { type: "refused"; reply: string }
   | { type: "not_understood"; reply: string };
@@ -601,6 +604,34 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   if (read) return read;
 
   return { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };
+}
+
+// Words that make a read-out question "plain": asking for a topic as a whole,
+// which the fixed answers already cover. Anything else in a question ("is it
+// cold enough for a jacket", "what's on tomorrow") is a reason to ask the AI.
+const PLAIN_READ_WORDS = new Set([
+  "what", "what's", "whats", "is", "are", "the", "for", "on", "today", "today's", "todays", "tonight",
+  "me", "my", "our", "us", "tell", "read", "give", "show", "check", "any", "there", "there's", "how", "how's", "hows",
+  "like", "outside", "left", "we", "having", "going", "happening", "this", "morning", "good", "do", "have",
+  "it", "a", "of", "all", "now", "to", "eat", "brief", "briefing", "day", "plan", "plans",
+  "weather", "forecast", "temperature", "chore", "chores", "job", "jobs", "reminder", "reminders",
+  "calendar", "schedule", "agenda", "event", "events", "dinner", "lunch", "breakfast", "snack", "supper",
+  "meal", "meals", "menu",
+]);
+
+/**
+ * True when the pattern matcher's answer may be a guess, so the AI should
+ * have a go first: nothing matched, or a read-out question asked more than
+ * "what's the weather", or a playlist asked for by mood. Timers, other
+ * music, reminders, chores and refusals are always kept as matched.
+ */
+export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
+  if (action.type === "not_understood") return true;
+  // "Put on something relaxing" names a mood, not one of the playlists.
+  if (action.type === "music.playlist") return /\b(something|anything|some|music|songs?|tunes)\b/.test(action.name);
+  if (action.type !== "read") return false;
+  const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
+  return words.some(word => !PLAIN_READ_WORDS.has(word));
 }
 
 // ---------------------------------------------------------------------------

@@ -25,6 +25,7 @@ const allowedTests = new Set([
     "passwords.test.ts",
     "reminders.test.ts",
     "voice-commands.test.ts",
+    "voice-ai.test.ts",
     "kiosk-background.test.ts",
     "kiosk-feeds.test.ts",
     "spotify-client.test.ts",

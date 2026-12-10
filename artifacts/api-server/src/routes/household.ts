@@ -10,6 +10,7 @@ import {
 } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
+import { getVoiceGeneralQuestions, saveVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { fetchCalendarEvents, normalizeCalendarUrl } from "../lib/kioskFeeds";
 import {
@@ -285,6 +286,36 @@ function describeCalendar(source: { label: string; url: string }) {
   try { host = new URL(source.url).hostname; } catch { /* keep the default */ }
   return { label: source.label, host };
 }
+
+/** GET /api/household/kiosk-voice — the wall screen's voice choices. */
+router.get("/household/kiosk-voice", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    res.json({ generalQuestions: await getVoiceGeneralQuestions(scope.householdId) });
+  } catch (err) {
+    req.log.error({ err }, "Failed to load wall screen voice settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-voice {generalQuestions} — whether voice answers general questions with AI (admin only). */
+router.put("/household/kiosk-voice", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const generalQuestions = req.body?.generalQuestions;
+    if (typeof generalQuestions !== "boolean") {
+      res.status(400).json({ error: "Send { generalQuestions: true or false }." });
+      return;
+    }
+    await saveVoiceGeneralQuestions(scope.householdId, generalQuestions);
+    res.json({ generalQuestions });
+  } catch (err) {
+    req.log.error({ err }, "Failed to save wall screen voice settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
 
 /** GET /api/household/kiosk-feeds — the wall screen's calendars and weather place. */
 router.get("/household/kiosk-feeds", async (req, res) => {

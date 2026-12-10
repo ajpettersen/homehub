@@ -73,3 +73,17 @@ export const COMMAND_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(20, MINUTE), perHousehold: true },
   { limiter: new SlidingWindowLimiter(60, MINUTE), perHousehold: false },
 ];
+
+// The AI step (lib/voiceAi.ts), only for requests the pattern matcher didn't
+// understand or questions it can't answer well. Each call is one
+// gpt-5.6-luna request of roughly 2,000 input tokens (rules, tool list and
+// today's household data) and at most 400 output tokens, never retried; the
+// moderation check on spoken answers is free. See the pull request for the
+// current price per call. Every AI call needs a transcript first, so the
+// transcribe caps above also bound it.
+export const AI_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(10, MINUTE), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(100, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: false },
+  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
+];

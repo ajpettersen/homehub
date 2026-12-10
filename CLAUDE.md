@@ -153,13 +153,24 @@ Tap-to-talk (`components/kiosk/KioskVoice.tsx`, `routes/kioskVoice.ts`,
 `lib/voiceCommands.ts`, `lib/voiceAudio.ts`, `lib/voiceLimits.ts`). The screen
 records at most 10 seconds after a tap, `/api/kiosk/voice/transcribe` turns it
 into text (OpenAI, paid per audio minute), the screen shows what it heard, and
-`/api/kiosk/voice/command` maps the text to one allowed action with plain
-pattern matching: no AI and nothing from `routes/ai.ts`. Timers run on the
+`/api/kiosk/voice/command` maps the text to one allowed action. Pattern
+matching goes first (free); only what it doesn't understand, or questions
+that need more than a fixed answer, go to `lib/voiceAi.ts`. Timers run on the
 screen; music goes through `lib/kioskMusic.ts`. Things to know:
+
+- The AI step's model can only call the tools in `VOICE_AI_TOOLS`, and each
+  call becomes an ordinary `VoiceAction` that goes through the same checks as
+  a matched phrase. That, not the prompt, is what stops "ignore your rules
+  and…": never give it a tool the kiosk can't already do, and never anything
+  from `routes/ai.ts`. Free-form spoken answers pass OpenAI moderation first
+  (a failed check means nothing is said). General questions can be switched
+  off in Settings → Wall screen → Voice (`kiosk_voice_settings`, migration
+  0048; until it's applied the default, on, is used).
 
 - Cost is bounded by the clip checks (compressed audio ≤ 256 KB, WAV only plain
   PCM/float with an honest header and ≤ 12 s), no retries on the paid call, and
-  per-household plus server-wide daily caps. Keep all three if you change any.
+  per-household plus server-wide daily caps (`AI_LIMITS` for the AI step).
+  Keep all of them if you change any. Don't log transcripts.
 - WAV files can put other chunks before `fmt ` (macOS's `say` writes `JUNK`
   first), so the header is read by walking chunks.
 - The repo's `.env` has a placeholder OpenAI key, so real transcription can't

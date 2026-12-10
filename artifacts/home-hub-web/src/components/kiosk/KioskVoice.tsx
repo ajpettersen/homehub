@@ -422,7 +422,7 @@ function Countdown({ startedAt }: { startedAt: number }) {
   );
 }
 
-const EXAMPLES = ["“Set a timer for 10 minutes”", "“Pause the music”", "“Play the dinner playlist”", "“What's on today?”"];
+const EXAMPLES = ["“Set a timer for 10 minutes”", "“Pause the music”", "“What's on today?”", "“Do I need a jacket?”"];
 
 /**
  * The sheet that says, unmistakably, when the screen is listening, what it

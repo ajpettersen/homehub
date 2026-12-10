@@ -41,7 +41,7 @@ import {
   Home, Users, Plus, Pencil, Trash2, X, Check, MapPin, Image, Mountain,
   CalendarDays, Wrench, Droplets, Filter, Leaf, Repeat, ChevronDown,
   ClipboardList, Brain, Sparkles, Bell, BellOff, Smartphone,
-  SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound, BellRing, Music, ArrowLeft, Palette, UserRound, Sparkle, CloudSun
+  SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound, BellRing, Music, ArrowLeft, Palette, UserRound, Sparkle, CloudSun, Mic
 } from "lucide-react";
 import { postAuth, useAuth } from "@/context/AuthContext";
 import { usePreferences } from "@/context/PreferencesContext";
@@ -59,6 +59,7 @@ import { openWallScreen } from "@/lib/wallScreen";
 import { WallScreenSpotifySection, cameBackFromSpotify } from "@/components/settings/WallScreenSpotifySection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
+import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
 import { MaintenanceSuggestions } from "@/pages/Maintenance";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 
@@ -2665,11 +2666,14 @@ export default function Settings() {
       <AppearanceAndTabsSection />
 
       </> },
-    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, Spotify and the background picture",
+    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, voice, Spotify and the background picture",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
         <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen">
           <OpenWallScreenCard />
+        </AccordionSection>
+        <AccordionSection icon={<Mic className="w-4 h-4" />} title="Voice">
+          <WallScreenVoiceSection />
         </AccordionSection>
         <AccordionSection icon={<Music className="w-4 h-4" />} title="Spotify">
           <WallScreenSpotifySection />

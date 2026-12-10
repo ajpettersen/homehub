@@ -35,3 +35,4 @@ export * from "./spotifyConnections";
 export * from "./userCredentials";
 export * from "./kioskReminders";
 export * from "./kioskSettings";
+export * from "./kioskVoiceSettings";
