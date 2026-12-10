@@ -96,7 +96,11 @@ async function loadPlaylists(householdId: number, config: SpotifyAppConfig, stor
   }
 }
 
-export async function getMusicState(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicState> {
+/**
+ * What the Music tab shows. Never throws: a Spotify problem comes back as
+ * `error`, alongside whatever is still worth showing (the last playlists).
+ */
+export async function getMusicState(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicState & { error: SpotifyError | null }> {
   let cached = playerCache.get(householdId);
   if (!cached || Date.now() - cached.at > PLAYER_FRESH_MS) {
     const session = spotifySession(householdId, config, store);
@@ -110,9 +114,15 @@ export async function getMusicState(householdId: number, config: SpotifyAppConfi
     playerCache.set(householdId, cached);
     value.catch(() => { if (playerCache.get(householdId) === cached) playerCache.delete(householdId); });
   }
-  const { nowPlaying, speakers } = await cached.value;
-  const playlists = await loadPlaylists(householdId, config, store).catch(() => []);
-  return { nowPlaying, speakers, playlists };
+  try {
+    const { nowPlaying, speakers } = await cached.value;
+    const playlists = await loadPlaylists(householdId, config, store).catch(() => []);
+    return { nowPlaying, speakers, playlists, error: null };
+  } catch (err) {
+    const error = err instanceof SpotifyError ? err : new SpotifyError("unavailable", err instanceof Error ? err.message : "Spotify request failed");
+    // Don't call Spotify again while it's failing; the last list we had is still useful.
+    return { nowPlaying: null, speakers: [], playlists: playlistCache.get(householdId)?.playlists ?? [], error };
+  }
 }
 
 /** Sends one command to Spotify. Throws SpotifyError with a problem the screen can explain. */
@@ -132,7 +142,7 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
         // Only the household's own playlists, as listed on the screen.
         const playlists = await loadPlaylists(householdId, config, store);
         if (!playlists.some(playlist => playlist.id === command.playlistId)) {
-          throw new SpotifyError("restricted", "That playlist isn't one of the household's");
+          throw new SpotifyError("unknown_playlist", "That playlist isn't one of the household's");
         }
         body = { context_uri: `spotify:playlist:${command.playlistId}` };
       }

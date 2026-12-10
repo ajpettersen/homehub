@@ -138,8 +138,8 @@ export function MusicTab() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!response.ok) {
-        const answer = await response.json().catch(() => null) as { error?: string } | null;
+      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      if (!response.ok || answer?.ok !== true) {
         setNote(answer?.error ?? "Spotify isn't available right now.");
         return false;
       }
@@ -175,8 +175,10 @@ export function MusicTab() {
   const speakers = state.speakers;
   const activeSpeaker = nowPlaying?.speaker ?? speakers.find(speaker => speaker.isActive) ?? null;
   const targetSpeaker = activeSpeaker ?? speakers[0] ?? null;
-  const unavailable = state.problem !== null; // e.g. Spotify down or rate-limited: show what we can, say why.
-  const canVolume = !!activeSpeaker?.supportsVolume && volume !== null;
+  // Spotify down or rate-limited: say so, and don't offer controls that can't work.
+  const outage = state.problem !== null || offline;
+  const noSpeakers = !outage && speakers.length === 0;
+  const canVolume = !outage && !!activeSpeaker?.supportsVolume && volume !== null;
 
   const playPlaylist = (playlist: MusicPlaylist) => {
     if (!targetSpeaker) { setNote("No speakers are on. Open Spotify on a speaker or phone first."); return; }
@@ -191,8 +193,8 @@ export function MusicTab() {
 
   return (
     <div className="space-y-5">
-      {(unavailable || offline) && (
-        <p className="rounded-2xl bg-amber-100 px-5 py-3 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+      {outage && (
+        <p className="rounded-2xl bg-amber-100 px-5 py-3 text-xl font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
           {offline ? "Spotify isn't available right now." : state.message}
         </p>
       )}
@@ -206,10 +208,10 @@ export function MusicTab() {
           </div>
           <div className="min-w-0 flex-1">
             <p className="line-clamp-2 font-serif text-4xl font-bold leading-tight text-foreground">
-              {nowPlaying ? nowPlaying.title : unavailable || offline ? "Can't see what's playing" : "Nothing playing"}
+              {nowPlaying ? nowPlaying.title : outage ? "Can't see what's playing" : "Nothing playing"}
             </p>
             <p className="mt-2 truncate text-2xl font-semibold text-muted-foreground">
-              {nowPlaying ? nowPlaying.subtitle : unavailable || offline ? "Try again in a moment." : "Pick a playlist below to start."}
+              {nowPlaying ? nowPlaying.subtitle : outage ? "Try again in a moment." : noSpeakers ? "Open Spotify on a speaker or phone first." : "Pick a playlist below to start."}
             </p>
             {nowPlaying?.durationMs && progress !== null ? (
               <div className="mt-4">
@@ -225,7 +227,7 @@ export function MusicTab() {
         </div>
 
         <div className="mt-6 flex items-center justify-center gap-8">
-          <RoundButton label="Previous" onClick={() => void send("previous")} disabled={!nowPlaying || busy !== null}>
+          <RoundButton label="Previous" onClick={() => void send("previous")} disabled={outage || !nowPlaying || busy !== null}>
             <SkipBack className="h-9 w-9" />
           </RoundButton>
           <RoundButton
@@ -241,13 +243,13 @@ export function MusicTab() {
                 void send("play", { deviceId: activeSpeaker ? null : targetSpeaker.id });
               }
             }}
-            disabled={busy !== null}
+            disabled={outage || noSpeakers || busy !== null}
           >
             {busy === "play" || busy === "pause"
               ? <Loader2 className="h-12 w-12 animate-spin" />
               : nowPlaying?.isPlaying ? <Pause className="h-12 w-12" fill="currentColor" /> : <Play className="ml-1.5 h-12 w-12" fill="currentColor" />}
           </RoundButton>
-          <RoundButton label="Next" onClick={() => void send("next")} disabled={!nowPlaying || !nowPlaying.canSkip || busy !== null}>
+          <RoundButton label="Next" onClick={() => void send("next")} disabled={outage || !nowPlaying || !nowPlaying.canSkip || busy !== null}>
             <SkipForward className="h-9 w-9" />
           </RoundButton>
         </div>
@@ -268,7 +270,8 @@ export function MusicTab() {
               onChange={event => setVolume(Number(event.target.value))}
               onPointerUp={event => { draggingVolume.current = false; setVolumeTo(Number((event.target as HTMLInputElement).value)); }}
               onKeyUp={event => setVolumeTo(Number((event.target as HTMLInputElement).value))}
-              className="h-14 flex-1 cursor-pointer accent-[hsl(var(--primary))]"
+              style={{ background: `linear-gradient(to right, hsl(var(--primary)) ${volume ?? 0}%, hsl(var(--muted)) ${volume ?? 0}%)` }}
+              className="h-3 flex-1 cursor-pointer appearance-none rounded-full [&::-moz-range-thumb]:h-9 [&::-moz-range-thumb]:w-9 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-4 [&::-moz-range-thumb]:border-card [&::-moz-range-thumb]:bg-primary [&::-webkit-slider-thumb]:h-9 [&::-webkit-slider-thumb]:w-9 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-4 [&::-webkit-slider-thumb]:border-card [&::-webkit-slider-thumb]:bg-primary [&::-webkit-slider-thumb]:shadow-md"
             />
             <button type="button" aria-label="Louder" onClick={() => setVolumeTo((volume ?? 0) + 10)} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-border active:bg-muted">
               <Volume2 className="h-7 w-7" />
@@ -280,17 +283,18 @@ export function MusicTab() {
         <button
           type="button"
           onClick={() => setPickingSpeaker(open => !open)}
-          aria-expanded={pickingSpeaker}
-          className="mt-5 flex min-h-14 w-full items-center gap-3 rounded-2xl bg-muted/60 px-5 text-left text-xl font-semibold active:bg-muted"
+          disabled={outage}
+          aria-expanded={pickingSpeaker && !outage}
+          className="mt-5 flex min-h-14 w-full items-center gap-3 rounded-2xl bg-muted/60 px-5 text-left text-xl font-semibold active:bg-muted disabled:opacity-60"
         >
           {(() => { const Icon = speakerIcon(activeSpeaker?.type ?? "speaker"); return <Icon className="h-7 w-7 shrink-0 text-primary" />; })()}
           <span className="flex-1 truncate">
-            {activeSpeaker ? <>Playing on <strong>{activeSpeaker.name}</strong></> : speakers.length ? "Choose a speaker" : "No speakers are on"}
+            {outage ? "Can't reach Spotify right now" : activeSpeaker ? <>Playing on <strong>{activeSpeaker.name}</strong></> : speakers.length ? "Choose a speaker" : "No speakers are on"}
           </span>
-          <span className="text-base font-bold text-primary">{pickingSpeaker ? "Close" : "Change"}</span>
+          {!outage && <span className="text-base font-bold text-primary">{pickingSpeaker ? "Close" : "Change"}</span>}
         </button>
 
-        {pickingSpeaker && (
+        {pickingSpeaker && !outage && (
           <ul className="mt-3 space-y-2">
             {speakers.length === 0 && (
               <li className="px-2 py-3 text-lg text-muted-foreground">Open Spotify on a speaker, TV or phone and it will show up here.</li>
@@ -325,14 +329,14 @@ export function MusicTab() {
       <Panel>
         <Heading Icon={ListMusic}>Playlists</Heading>
         {state.playlists.length === 0 ? (
-          <p className="py-3 text-xl text-muted-foreground">No playlists yet.</p>
+          <p className="py-3 text-xl text-muted-foreground">{outage ? "Playlists will be back when Spotify is." : "No playlists yet."}</p>
         ) : (
           <ul className="grid grid-cols-2 gap-3">
             {state.playlists.map(playlist => (
               <li key={playlist.id}>
                 <button
                   type="button"
-                  disabled={busy !== null}
+                  disabled={outage || busy !== null}
                   onClick={() => playPlaylist(playlist)}
                   className="flex min-h-20 w-full items-center gap-4 rounded-2xl border border-border/70 bg-background p-2 pr-4 text-left active:bg-muted disabled:opacity-60"
                 >

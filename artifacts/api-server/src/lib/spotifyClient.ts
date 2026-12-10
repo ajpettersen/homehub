@@ -59,6 +59,7 @@ export type SpotifyProblem =
   | "premium" // playback control needs Spotify Premium
   | "no_device" // nothing is playing anywhere, so there's nothing to pause/skip
   | "restricted" // the speaker refused this command (e.g. skipping during an ad)
+  | "unknown_playlist" // the screen asked for a playlist that isn't one of the household's
   | "rate_limited"
   | "unavailable";
 
@@ -77,6 +78,7 @@ export function problemMessage(problem: SpotifyProblem): string {
     case "premium": return "Playing music from here needs Spotify Premium, and the connected Spotify account doesn't have it.";
     case "no_device": return "Nothing is playing right now. Pick a speaker to play on.";
     case "restricted": return "That speaker didn't allow that right now.";
+    case "unknown_playlist": return "That playlist isn't on this screen's list anymore. Pick another one.";
     case "rate_limited": return "Spotify asked us to slow down. Try again in a moment.";
     case "unavailable": return "Spotify isn't available right now.";
   }

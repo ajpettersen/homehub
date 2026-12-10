@@ -264,21 +264,32 @@ assert.equal(commands[0].url.pathname + commands[0].url.search, "/v1/me/player/v
 assert.deepEqual(JSON.parse(commands[1].body), { device_ids: ["kitchen"], play: true });
 assert.equal(commands[2].url.pathname + commands[2].url.search, "/v1/me/player/play?device_id=kitchen");
 assert.deepEqual(JSON.parse(commands[2].body), { context_uri: "spotify:playlist:abc123" });
-await assert.rejects(runMusicCommand(1, { kind: "play", playlistId: "someoneElses", deviceId: null }, config, store), (error: unknown) => error instanceof SpotifyError && error.problem === "restricted", "only the household's own playlists can be started");
+await assert.rejects(runMusicCommand(1, { kind: "play", playlistId: "someoneElses", deviceId: null }, config, store), (error: unknown) => error instanceof SpotifyError && error.problem === "unknown_playlist", "only the household's own playlists can be started");
+assert.match(problemMessage("unknown_playlist"), /playlist/);
 
 // The music state the screen gets.
 playerAnswer = () => json({ is_playing: true, device: { id: "kitchen", name: "Kitchen", type: "Speaker", volume_percent: 30 }, item: { type: "track", name: "Song", artists: [{ name: "Band" }], album: { images: [] } } });
 forgetMusicCache(1);
 const state = await getMusicState(1, config, store);
+assert.equal(state.error, null);
 assert.equal(state.nowPlaying?.title, "Song");
 assert.deepEqual(state.speakers.map(speaker => speaker.name), ["Kitchen"]);
 assert.deepEqual(state.playlists.map(playlist => playlist.name), ["Dinner"]);
 assert.ok(!JSON.stringify(state).includes("access-"), "no token ever reaches the screen's data");
 
+// When Spotify is down the screen still gets the playlists it already had, and a problem instead of a crash.
+playerAnswer = () => json({ error: { status: 503, message: "Service unavailable" } }, 503);
+await new Promise(resolve => setTimeout(resolve, 2_600)); // let the short player cache lapse
+const down = await getMusicState(1, config, store);
+assert.equal(down.error?.problem, "unavailable");
+assert.equal(down.nowPlaying, null);
+assert.deepEqual(down.speakers, []);
+assert.deepEqual(down.playlists.map(playlist => playlist.name), ["Dinner"], "cached playlists survive an outage");
+
 // Spotify's rate limit pauses this household's calls instead of hammering it.
 forgetMusicCache(1);
 playerAnswer = () => json({ error: { status: 429, message: "API rate limit exceeded" } }, 429, { "Retry-After": "30" });
-await assert.rejects(getMusicState(1, config, store), (error: unknown) => error instanceof SpotifyError && error.problem === "rate_limited");
+assert.equal((await getMusicState(1, config, store)).error?.problem, "rate_limited");
 calls.length = 0;
 await assert.rejects(spotifySession(1, config, store).request("GET", "/me/player"), (error: unknown) => error instanceof SpotifyError && error.problem === "rate_limited");
 assert.equal(calls.length, 0, "no calls while paused");

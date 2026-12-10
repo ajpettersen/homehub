@@ -285,10 +285,6 @@ router.post("/kiosk/reminders/:id/done", requireKioskPairing, async (req, res) =
 // or one of the household's playlists. Nothing that changes the account.
 // Spotify problems come back as 200 with a `problem` so the screen can say
 // what's wrong; they never affect the rest of the wall screen.
-function musicProblem(error: unknown): { problem: string; message: string } | null {
-  if (!(error instanceof SpotifyError)) return null;
-  return { problem: error.problem, message: problemMessage(error.problem) };
-}
 
 router.get("/kiosk/music", requireKioskPairing, async (req, res) => {
   const scope = getKioskScope(res);
@@ -297,16 +293,13 @@ router.get("/kiosk/music", requireKioskPairing, async (req, res) => {
     res.json({ problem: "not_set_up", message: "Spotify isn't set up for this screen yet.", nowPlaying: null, speakers: [], playlists: [] });
     return;
   }
-  try {
-    const state = await getMusicState(scope.householdId, config, spotifyTokenStore);
-    res.json({ problem: null, message: null, ...state });
-  } catch (err) {
-    const known = musicProblem(err);
-    if (!known || known.problem === "unavailable") req.log.warn({ err: err instanceof SpotifyError ? err.message : err }, "Spotify unavailable for the wall screen");
-    res.json({ ...(known ?? { problem: "unavailable", message: problemMessage("unavailable") }), nowPlaying: null, speakers: [], playlists: [] });
-  }
+  const { error, ...state } = await getMusicState(scope.householdId, config, spotifyTokenStore);
+  if (error?.problem === "unavailable") req.log.warn({ err: error.message }, "Spotify unavailable for the wall screen");
+  res.json({ problem: error?.problem ?? null, message: error ? problemMessage(error.problem) : null, ...state });
 });
 
+// Expected Spotify problems (Premium, no speaker, outage…) answer 200 with
+// ok: false, so the screen's console doesn't fill with errors while it polls.
 router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
   const scope = getKioskScope(res);
   const command = parseMusicCommand(String(req.params.action), req.body);
@@ -316,17 +309,16 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
   }
   const config = spotifyConfig();
   if (!config) {
-    res.status(409).json({ problem: "not_set_up", error: "Spotify isn't set up for this screen yet." });
+    res.json({ ok: false, problem: "not_set_up", error: "Spotify isn't set up for this screen yet." });
     return;
   }
   try {
     await runMusicCommand(scope.householdId, command, config, spotifyTokenStore);
     res.json({ ok: true });
   } catch (err) {
-    const known = musicProblem(err);
-    if (!known || known.problem === "unavailable") req.log.warn({ err: err instanceof SpotifyError ? err.message : err }, "Spotify command failed");
-    const problem = known ?? { problem: "unavailable", message: problemMessage("unavailable") };
-    res.status(problem.problem === "rate_limited" ? 429 : 409).json({ problem: problem.problem, error: problem.message });
+    const known = err instanceof SpotifyError ? err.problem : "unavailable";
+    if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
+    res.json({ ok: false, problem: known, error: problemMessage(known) });
   }
 });
 
