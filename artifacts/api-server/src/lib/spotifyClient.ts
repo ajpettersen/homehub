@@ -364,7 +364,8 @@ export function parsePlaylists(body: unknown, limit = 12): MusicPlaylist[] {
 
 /** Where the refresh token lives (the database in the app; a fake in tests). */
 export interface SpotifyTokenStore {
-  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean } | null>;
+  /** `spotifyUserId`: the connected account's id, to tell its own playlists from others'. */
+  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean; spotifyUserId?: string | null } | null>;
   /** Called when Spotify rotates the refresh token. */
   saveRefreshToken(householdId: number, refreshToken: string): Promise<void>;
   markNeedsReconnect(householdId: number): Promise<void>;

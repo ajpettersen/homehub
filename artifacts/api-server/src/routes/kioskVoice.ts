@@ -349,7 +349,8 @@ async function runVoiceMusic(action: Extract<VoiceAction, { type: `music.${strin
     }
   }
   try {
-    await runMusicCommand(scope.householdId, plan.command, config, spotifyTokenStore);
+    const allowExplicit = plan.command.kind === "play" ? await getAllowExplicit(scope.householdId) : false;
+    await runMusicCommand(scope.householdId, plan.command, config, spotifyTokenStore, allowExplicit);
     return { done: true, reply: plan.reply };
   } catch (err) {
     return { done: false, reply: voiceProblem(err instanceof SpotifyError ? err.problem : "unavailable") };

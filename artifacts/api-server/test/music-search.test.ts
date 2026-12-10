@@ -27,10 +27,10 @@ const TRACKS: Record<string, ReturnType<typeof track>> = {
   dirty1: track("dirty1", "Rude Song", true),
 };
 const SEARCH = {
-  tracks: { items: [TRACKS.clean1, TRACKS.dirty1, track("dirty2", "Another Rude One", true), null, { id: "bad id", name: "x" }] },
+  tracks: { items: [TRACKS.clean1, TRACKS.dirty1, track("dirty2", "Another Rude One", true), null, { id: "bad id", name: "x" }, { ...track("noflag", "No Flag", false), explicit: undefined }] },
   artists: { items: [{ id: "tswift", name: "Taylor Swift", images: [] }] },
   albums: { items: [{ id: "moana", name: "Moana (Original Motion Picture Soundtrack)", artists: [{ name: "Various Artists" }], images: [] }] },
-  playlists: { items: [null, { id: "pl1", name: "Kids Party", owner: { display_name: "Spotify" }, images: [] }] },
+  playlists: { items: [null, { id: "pl1", name: "Kids Party", owner: { id: "spotify", display_name: "Spotify" }, images: [] }, { id: "mine1", name: "Our Mix", owner: { id: "me", display_name: "AJ" }, images: [] }] },
 };
 
 type Call = { method: string; path: string; search: URLSearchParams; body: unknown };
@@ -60,13 +60,14 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
   if (path === "/albums/moana/tracks") return json({ total: 3, items: [TRACKS.clean1, { ...TRACKS.dirty1 }, { ...track("clean3", "You're Welcome", false), is_playable: true }] });
   if (path === "/albums/allrude/tracks") return json({ total: 1, items: [TRACKS.dirty1] });
   if (path === "/artists/tswift") return json({ id: "tswift", name: "Taylor Swift" });
-  if (path === "/playlists/pl1/items") return playlistItems();
+  if (/^\/playlists\/\w+\/items$/.test(path)) return playlistItems();
+  if (path === "/me/playlists") return json({ items: [{ id: "mine1", name: "Our Mix", tracks: { total: 2 } }] });
   if (path === "/me/player/play") return new Response(null, { status: 204 });
   return json({ error: { status: 404, message: "Not found" } }, 404);
 }) as typeof fetch;
 
 class MemoryStore implements SpotifyTokenStore {
-  async load() { return { refreshToken: "refresh", needsReconnect: false }; }
+  async load() { return { refreshToken: "refresh", needsReconnect: false, spotifyUserId: "me" }; }
   async saveRefreshToken() {}
   async markNeedsReconnect() {}
 }
@@ -80,14 +81,16 @@ assert.equal(cleanSearchQuery(42), null);
 assert.equal(cleanSearchQuery("x".repeat(500))?.length, 100, "long searches are cut");
 
 // ── explicit songs are left out unless allowed ─────────────────────────────────
-const clean = parseSearchResults(SEARCH, false);
+const clean = parseSearchResults(SEARCH, false, "me");
 assert.deepEqual(clean.tracks.map(result => result.id), ["clean1"], "explicit songs are hidden by default");
-assert.equal(clean.hiddenExplicit, 2);
-assert.deepEqual(clean.playlists.map(result => result.id), ["pl1"], "nulls in Spotify's lists are skipped");
-assert.equal(clean.playlists[0].subtitle, "Playlist · Spotify");
+assert.equal(clean.hiddenExplicit, 3, "a song without the explicit flag counts as explicit");
+assert.deepEqual(clean.playlists.map(result => result.id), ["mine1"], "other people's playlists are hidden (and nulls skipped)");
+assert.equal(clean.playlists[0].subtitle, "Playlist · AJ");
+assert.deepEqual(parseSearchResults(SEARCH, false, null).playlists, [], "no account id: no playlists at all");
 assert.equal(clean.artists[0].subtitle, "Artist");
 const everything = parseSearchResults(SEARCH, true);
-assert.deepEqual(everything.tracks.map(result => result.id), ["clean1", "dirty1", "dirty2"], "with explicit music allowed, all songs show");
+assert.deepEqual(everything.tracks.map(result => result.id), ["clean1", "dirty1", "dirty2", "noflag"], "with explicit music allowed, all songs show");
+assert.deepEqual(everything.playlists.map(result => result.id), ["pl1", "mine1"]);
 assert.equal(everything.tracks[1].explicit, true);
 assert.equal(everything.hiddenExplicit, 0);
 assert.deepEqual(parseSearchResults(null, false), { tracks: [], artists: [], albums: [], playlists: [], hiddenExplicit: 0 });
@@ -97,13 +100,14 @@ forgetSearchCache();
 calls.length = 0;
 const found = await searchMusic(1, "Taylor Swift", false, config, store);
 assert.equal(found.tracks.length, 1);
+assert.deepEqual(found.playlists.map(result => result.id), ["mine1"], "the connected account's id comes from the store");
 const searchCall = calls.find(call => call.path === "/search")!;
 assert.equal(searchCall.search.get("type"), "track,artist,album,playlist");
 assert.ok(Number(searchCall.search.get("limit")) <= 10, "Spotify allows at most 10 per type");
 await searchMusic(1, "taylor swift", false, config, store);
 assert.equal(calls.filter(call => call.path === "/search").length, 1, "the same search is remembered");
 const allowed = await searchMusic(1, "taylor swift", true, config, store);
-assert.equal(allowed.tracks.length, 3, "the setting is part of what's remembered, so turning it on shows more");
+assert.equal(allowed.tracks.length, 4, "the setting is part of what's remembered, so turning it on shows more");
 assert.equal(calls.filter(call => call.path === "/search").length, 2);
 for (let i = 0; i < 30; i++) await searchMusic(2, `search ${i}`, false, config, store);
 await assert.rejects(searchMusic(2, "one too many", false, config, store),
@@ -161,7 +165,18 @@ assert.deepEqual(lastPlay()?.body, { uris: ["spotify:track:clean1", "spotify:tra
 await play("playlist", "pl1", true);
 assert.deepEqual(lastPlay()?.body, { context_uri: "spotify:playlist:pl1" });
 playlistItems = () => json({ error: { status: 503, message: "Service unavailable" } }, 503);
-await assert.rejects(play("playlist", "pl1", false), refusedWith("unavailable"), "an outage isn't reported as an unfilterable playlist");
+await assert.rejects(play("playlist", "pl1", false, 12), refusedWith("unavailable"), "an outage isn't reported as an unfilterable playlist");
+
+// The household's own playlist tiles follow the setting too.
+playlistItems = () => json({ total: 2, items: [{ item: TRACKS.clean1 }, { item: TRACKS.dirty1 }] });
+await runMusicCommand(13, { kind: "play", playlistId: "mine1", deviceId: null }, config, store, false);
+assert.deepEqual(lastPlay()?.body, { uris: ["spotify:track:clean1"] }, "a household playlist plays without its explicit songs");
+await runMusicCommand(13, { kind: "play", playlistId: "mine1", deviceId: null }, config, store, true);
+assert.deepEqual(lastPlay()?.body, { context_uri: "spotify:playlist:mine1" }, "and in full when allowed");
+
+calls.length = 0;
+for (let i = 0; i < 2; i++) await play("track", "clean1", false, 14);
+assert.equal(calls.filter(call => call.path === "/tracks/clean1").length, 1, "what a result plays is remembered briefly");
 
 for (const problem of ["explicit", "cant_filter", "not_found"] as const) assert.ok(problemMessage(problem).length > 20);
 assert.match(problemMessage("explicit"), /parent/);

@@ -38,8 +38,9 @@ export interface MusicSearchResults {
 }
 
 export const EXPLICIT_LIMITS =
-  "Songs Spotify marks explicit are left out of search, and albums, artists and playlists play only their other songs. " +
-  "Spotify doesn't let HomeHub look inside playlists made by others, so those won't play while this is off. " +
+  "Songs Spotify marks explicit are left out of search, and albums, artists and playlists (the household's own too) play only their other songs. " +
+  "Spotify doesn't let HomeHub look inside playlists made by others, so those don't show up in search and won't play while this is off. " +
+  "Album and artist names and cover pictures in search results can't be checked. " +
   "When the music runs out, Spotify's Autoplay may keep going with similar songs, which HomeHub can't check: " +
   "to block explicit songs there too, turn off \"Allow explicit content\" in the Spotify account's settings.";
 
@@ -76,15 +77,20 @@ function id(raw: Record<string, unknown>): string | null {
   return typeof raw.id === "string" && ITEM_ID.test(raw.id) ? raw.id : null;
 }
 
-/** Turns Spotify's search answer into results, leaving out explicit songs unless they're allowed. */
-export function parseSearchResults(body: unknown, allowExplicit: boolean): MusicSearchResults {
+/**
+ * Turns Spotify's search answer into results. Unless explicit music is
+ * allowed, explicit songs are left out (a song without the flag counts as
+ * explicit), and so are playlists other people made: their names and covers
+ * are anyone's to write, and they couldn't be played anyway.
+ */
+export function parseSearchResults(body: unknown, allowExplicit: boolean, accountId: string | null = null): MusicSearchResults {
   const root = (body ?? {}) as Record<string, unknown>;
   const results: MusicSearchResults = { tracks: [], artists: [], albums: [], playlists: [], hiddenExplicit: 0 };
   for (const entry of items(root.tracks)) {
     const raw = entry as Record<string, unknown> | null;
     const trackId = raw && id(raw);
     if (!raw || !trackId || raw.is_playable === false) continue;
-    const explicit = raw.explicit === true;
+    const explicit = raw.explicit !== false;
     if (explicit && !allowExplicit) {
       results.hiddenExplicit += 1;
       continue;
@@ -109,6 +115,8 @@ export function parseSearchResults(body: unknown, allowExplicit: boolean): Music
     const raw = entry as Record<string, unknown> | null;
     const playlistId = raw && id(raw);
     if (!raw || !playlistId) continue;
+    const ownerId = (raw.owner as { id?: unknown } | null)?.id;
+    if (!allowExplicit && (!accountId || ownerId !== accountId)) continue;
     const owner = text((raw.owner as { display_name?: unknown } | null)?.display_name);
     results.playlists.push({ type: "playlist", id: playlistId, name: text(raw.name) || "Untitled playlist", subtitle: owner ? `Playlist · ${owner}` : "Playlist", imageUrl: pickImage(raw.images, 64), explicit: false });
   }
@@ -147,7 +155,8 @@ export async function searchMusic(householdId: number, query: string, allowExpli
 
   const params = new URLSearchParams({ q: query, type: "track,artist,album,playlist", limit: String(SEARCH_LIMIT) });
   const body = await spotifySession(householdId, config, store).request("GET", `/search?${params}`);
-  const results = parseSearchResults(body, allowExplicit);
+  const accountId = allowExplicit ? null : (await store.load(householdId).catch(() => null))?.spotifyUserId ?? null;
+  const results = parseSearchResults(body, allowExplicit, accountId);
   searchCache.set(key, { at: now, results });
   if (searchCache.size > 200) {
     for (const [k, entry] of searchCache) if (now - entry.at >= SEARCH_FRESH_MS) searchCache.delete(k);
@@ -170,7 +179,8 @@ function cleanTrackUri(raw: unknown, allowExplicit: boolean, stats: { explicit: 
   if (track.type !== undefined && track.type !== "track") return null;
   const trackId = id(track);
   if (!trackId) return null;
-  if (track.explicit === true && !allowExplicit) {
+  // A song without the flag counts as explicit: kid-safe if Spotify ever drops the field.
+  if (track.explicit !== false && !allowExplicit) {
     stats.explicit += 1;
     return null;
   }

@@ -303,7 +303,12 @@ sees a token. Things to know:
   word is never trusted). Other people's playlists can't be checked, so they
   don't play while it's off. Spotify's Autoplay after the list ends can't be
   filtered; Settings tells parents to turn off explicit content in Spotify
-  itself for that. The household's own playlist tiles play as they are.
+  itself for that. The household's own playlists are filtered the same way,
+  other people's playlists are left out of search, and a song without
+  Spotify's `explicit` flag counts as explicit.
+- The Music tab never scrolls (no wall-screen tab does): the area under the
+  player shows playlists, search results or speakers a page at a time, with
+  the page size measured to fit.
 - Voice: "play X" plays a household playlist if the name matches one,
   otherwise the best search result ("the album…", "songs by…", "the song…"
   pick the kind). The AI's `play_music` tool becomes the same action. Test:

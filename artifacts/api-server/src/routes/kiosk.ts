@@ -368,7 +368,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     return;
   }
   try {
-    const allowExplicit = command.kind === "play_item" ? await getAllowExplicit(scope.householdId) : false;
+    const allowExplicit = command.kind === "play_item" || command.kind === "play" ? await getAllowExplicit(scope.householdId) : false;
     await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
     res.json({ ok: true });
   } catch (err) {

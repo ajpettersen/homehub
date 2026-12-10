@@ -14,7 +14,7 @@ import {
   type SpotifyAppConfig,
   type SpotifyTokenStore,
 } from "./spotifyClient";
-import { ITEM_ID, MUSIC_ITEM_TYPES, playBodyFor, type MusicItemRef, type MusicItemType } from "./musicSearch";
+import { ITEM_ID, MUSIC_ITEM_TYPES, playBodyFor, type MusicItemRef, type MusicItemType, type PlayBody } from "./musicSearch";
 
 const PLAYER_FRESH_MS = 2_500;
 const PLAYLISTS_FRESH_MS = 10 * 60_000;
@@ -84,11 +84,29 @@ export interface MusicState {
 const playerCache = new Map<number, { at: number; value: Promise<Pick<MusicState, "nowPlaying" | "speakers">> }>();
 const playlistCache = new Map<number, { at: number; playlists: MusicPlaylist[] }>();
 const commandTimes = new Map<number, number[]>();
+/** What a picked result plays, remembered briefly so tapping it again doesn't re-read it from Spotify. */
+const playBodyCache = new Map<string, { at: number; body: PlayBody }>();
+const PLAY_BODY_FRESH_MS = 2 * 60_000;
+
+async function cachedPlayBody(householdId: number, item: MusicItemRef, allowExplicit: boolean, session: ReturnType<typeof spotifySession>): Promise<PlayBody> {
+  const key = `${householdId}|${allowExplicit ? 1 : 0}|${item.type}:${item.id}`;
+  const now = Date.now();
+  const cached = playBodyCache.get(key);
+  if (cached && now - cached.at < PLAY_BODY_FRESH_MS) return cached.body;
+  const body = await playBodyFor(item, allowExplicit, session);
+  playBodyCache.set(key, { at: now, body });
+  if (playBodyCache.size > 300) {
+    for (const [k, entry] of playBodyCache) if (now - entry.at >= PLAY_BODY_FRESH_MS) playBodyCache.delete(k);
+    if (playBodyCache.size > 300) playBodyCache.delete(playBodyCache.keys().next().value!);
+  }
+  return body;
+}
 
 export function forgetMusicCache(householdId: number): void {
   playerCache.delete(householdId);
   playlistCache.delete(householdId);
   commandTimes.delete(householdId);
+  for (const key of playBodyCache.keys()) if (key.startsWith(`${householdId}|`)) playBodyCache.delete(key);
 }
 
 async function loadPlaylists(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicPlaylist[]> {
@@ -138,7 +156,7 @@ export async function getMusicState(householdId: number, config: SpotifyAppConfi
 /**
  * Sends one command to Spotify. Throws SpotifyError with a problem the screen
  * can explain. `allowExplicit` is the household's setting (off unless an admin
- * turned it on); it only matters for search results (`play_item`).
+ * turned it on); it matters for search results (`play_item`) and playlists.
  */
 export async function runMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore, allowExplicit = false): Promise<void> {
   const now = Date.now();
@@ -151,7 +169,7 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
   const session = spotifySession(householdId, config, store);
   switch (command.kind) {
     case "play": {
-      let body: { context_uri: string } | undefined;
+      let body: PlayBody | undefined;
       if (command.playlistId) {
         // Only the household's own playlists, as listed on the screen.
         const playlists = await loadPlaylists(householdId, config, store);
@@ -159,13 +177,17 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
           throw new SpotifyError("unknown_playlist", "That playlist isn't one of the household's");
         }
         body = { context_uri: `spotify:playlist:${command.playlistId}` };
+        // Explicit music off: the household's own playlists play without their explicit songs too.
+        if (!allowExplicit) body = await cachedPlayBody(householdId, { type: "playlist", id: command.playlistId }, false, session);
       }
       const query = command.deviceId ? `?device_id=${encodeURIComponent(command.deviceId)}` : "";
       await session.request("PUT", `/me/player/play${query}`, body);
       break;
     }
     case "play_item": {
-      const body = await playBodyFor(command.item, allowExplicit, session);
+      // Filtering an artist reads several pages of their songs: count those too.
+      if (!allowExplicit && command.item.type === "artist") commandTimes.set(householdId, [...(commandTimes.get(householdId) ?? []), now, now, now]);
+      const body = await cachedPlayBody(householdId, command.item, allowExplicit, session);
       const query = command.deviceId ? `?device_id=${encodeURIComponent(command.deviceId)}` : "";
       await session.request("PUT", `/me/player/play${query}`, body);
       break;

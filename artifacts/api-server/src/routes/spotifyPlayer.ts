@@ -121,7 +121,7 @@ router.post("/spotify/player/command/:action", async (req: Request, res: Respons
       return;
     }
     try {
-      const allowExplicit = command.kind === "play_item" ? await getAllowExplicit(householdId) : false;
+      const allowExplicit = command.kind === "play_item" || command.kind === "play" ? await getAllowExplicit(householdId) : false;
       await runMusicCommand(householdId, command, config, spotifyTokenStore, allowExplicit);
       res.json({ ok: true });
     } catch (err) {

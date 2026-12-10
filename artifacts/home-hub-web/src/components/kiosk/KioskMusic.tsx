@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
 import {
-  Cast, Check, Disc3, Laptop, ListMusic, Loader2, Mic2, Music, Pause, Play, Search, SkipBack, SkipForward, Smartphone, Speaker, Tv,
-  Volume1, Volume2, X, type LucideIcon,
+  Cast, Check, ChevronLeft, ChevronRight, Disc3, Laptop, ListMusic, Loader2, Mic2, Music, Pause, Play, Search, SkipBack,
+  SkipForward, Smartphone, Speaker, Tv, Volume1, Volume2, X, type LucideIcon,
 } from "lucide-react";
 
 // The wall screen's Music tab: a remote for the household's Spotify speakers.
 // It talks only to /api/kiosk/music*; the server holds the Spotify login.
 // Anything going wrong here stays inside this tab.
+//
+// Nothing on the wall screen scrolls. The tab is a search box, the player,
+// and one area below that shows playlists, search results or speakers, a
+// page at a time, sized to however much room the screen has.
 
 interface MusicSpeaker { id: string; name: string; type: string; isActive: boolean; volumePercent: number | null; supportsVolume: boolean }
 interface MusicNowPlaying {
@@ -28,6 +32,9 @@ const POLL_MS = 4_000;
 const NOTE_MS = 6_000;
 /** Problems that mean there's nothing to control at all; the tab just explains. */
 const BLOCKING = new Set(["not_set_up", "not_connected", "reconnect"]);
+/** One tile in the paged area, and the gap between rows (px). */
+const TILE_PX = 80;
+const GAP_PX = 12;
 
 function speakerIcon(type: string): LucideIcon {
   switch (type.toLowerCase()) {
@@ -39,6 +46,10 @@ function speakerIcon(type: string): LucideIcon {
   }
 }
 
+function resultIcon(type: MusicSearchResult["type"]): LucideIcon {
+  return type === "artist" ? Mic2 : type === "album" ? Disc3 : type === "playlist" ? ListMusic : Music;
+}
+
 function clockOf(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
@@ -46,18 +57,9 @@ function clockOf(ms: number): string {
 
 function Panel({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
-    <section className={`rounded-[1.75rem] border border-border/70 bg-card p-6 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-12px_rgb(0_0_0/0.12)] ${className}`}>
+    <section className={`rounded-[1.75rem] border border-border/70 bg-card p-5 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-12px_rgb(0_0_0/0.12)] ${className}`}>
       {children}
     </section>
-  );
-}
-
-function Heading({ Icon, children }: { Icon: LucideIcon; children: React.ReactNode }) {
-  return (
-    <h2 className="mb-4 flex items-center gap-3 text-base font-bold uppercase tracking-[0.12em] text-muted-foreground">
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"><Icon className="h-5 w-5" /></span>
-      {children}
-    </h2>
   );
 }
 
@@ -71,8 +73,8 @@ function RoundButton({ label, onClick, disabled, big, children }: {
       onClick={onClick}
       disabled={disabled}
       className={`flex shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 disabled:opacity-35 ${big
-        ? "h-28 w-28 bg-primary text-primary-foreground shadow-lg shadow-primary/30"
-        : "h-20 w-20 border-2 border-border bg-background text-foreground active:bg-muted"}`}
+        ? "h-24 w-24 bg-primary text-primary-foreground shadow-lg shadow-primary/30"
+        : "h-[4.5rem] w-[4.5rem] border-2 border-border bg-background text-foreground active:bg-muted"}`}
     >
       {children}
     </button>
@@ -94,181 +96,117 @@ function useProgress(nowPlaying: MusicNowPlaying | null): number | null {
   return Math.min(base.current.progress + moved, nowPlaying?.durationMs ?? Infinity);
 }
 
-/**
- * "Play on this computer", only for a browser that is also signed in to
- * HomeHub (a parent's computer showing the wall screen), never the paired
- * tablet. It uses the signed-in app's player routes, not /api/kiosk.
- */
-function PlayHereButton({ web, playingHere, onPlayed }: { web: WebPlayback; playingHere: boolean; onPlayed: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
-  if (playingHere) return null;
-  const playHere = async () => {
-    setBusy(true);
-    setNote(null);
-    try {
-      const deviceId = await web.start();
-      if (!deviceId) return;
-      const response = await fetch("/api/spotify/player/command/transfer", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deviceId }),
-      });
-      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string } | null;
-      if (!response.ok || answer?.ok !== true) setNote(answer?.error ?? "Spotify isn't available right now.");
-    } catch {
-      setNote("No connection. Try again in a moment.");
-    } finally {
-      setBusy(false);
-      window.setTimeout(onPlayed, 700);
-    }
-  };
-  const problem = note ?? (web.problem ? WEB_PLAYBACK_MESSAGES[web.problem] : null);
-  return (
-    <div className="mt-3">
-      <button
-        type="button"
-        onClick={() => void playHere()}
-        disabled={busy || web.status === "starting"}
-        className="flex min-h-14 w-full items-center justify-center gap-3 rounded-2xl border-2 border-primary/40 text-xl font-bold text-primary active:bg-primary/10 disabled:opacity-60"
-      >
-        {busy || web.status === "starting" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Laptop className="h-6 w-6" />}
-        Play on this computer
-      </button>
-      {problem && <p role="alert" className="mt-2 text-lg font-semibold text-destructive">{problem}</p>}
-    </div>
-  );
+/** How many two-column rows of tiles fit in an element, measured as the screen resizes (or the keyboard opens). */
+function useRowsThatFit(): [React.RefObject<HTMLDivElement | null>, number] {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [rows, setRows] = useState(3);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => setRows(Math.max(1, Math.floor((element.clientHeight + GAP_PX) / (TILE_PX + GAP_PX))));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, rows];
 }
 
-function resultIcon(type: MusicSearchResult["type"]): LucideIcon {
-  return type === "artist" ? Mic2 : type === "album" ? Disc3 : type === "playlist" ? ListMusic : Music;
-}
-
-/** One search result, sized for a finger on a wall tablet. */
-function ResultButton({ result, onPlay, disabled, playing }: { result: MusicSearchResult; onPlay: () => void; disabled: boolean; playing: boolean }) {
-  const Icon = resultIcon(result.type);
+/** A tile in the paged area: a picture or icon, a name, a line under it. */
+function Tile({ label, onClick, disabled, selected, busy, image, round, Icon, title, detail, badge }: {
+  label: string; onClick: () => void; disabled?: boolean; selected?: boolean; busy?: boolean;
+  image?: string | null; round?: boolean; Icon: LucideIcon; title: string; detail?: string; badge?: string;
+}) {
   return (
     <button
       type="button"
-      onClick={onPlay}
+      aria-label={label}
+      onClick={onClick}
       disabled={disabled}
-      aria-label={`Play ${resultKindLabel(result.type).toLowerCase()} ${result.name}${result.subtitle && result.type !== "artist" ? ` by ${result.subtitle}` : ""}`}
-      className="flex min-h-20 w-full items-center gap-4 rounded-2xl border border-border/70 bg-background p-2 pr-4 text-left active:bg-muted disabled:opacity-60"
+      style={{ height: TILE_PX }}
+      className={`flex w-full items-center gap-3 rounded-2xl border-2 p-2 pr-3 text-left disabled:opacity-60 ${selected ? "border-primary bg-primary/10" : "border-border/70 bg-background active:bg-muted"}`}
     >
-      <span className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden bg-muted ${result.type === "artist" ? "rounded-full" : "rounded-xl"}`}>
-        {result.imageUrl
-          ? <img src={result.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" />
+      <span className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden bg-muted ${round ? "rounded-full" : "rounded-xl"}`}>
+        {image
+          ? <img src={image} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" />
           : <Icon className="h-7 w-7 text-muted-foreground" />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="line-clamp-2 text-lg font-bold leading-snug text-foreground">{result.name}</span>
-        <span className="block truncate text-base text-muted-foreground">
-          {result.type === "artist" ? "Artist" : `${resultKindLabel(result.type)}${result.subtitle ? ` · ${result.subtitle.replace(/^Playlist · /, "")}` : ""}`}
-          {result.explicit && <span className="ml-2 rounded bg-muted px-1.5 text-sm font-bold">E</span>}
-        </span>
+        <span className={`${detail ? "line-clamp-1" : "line-clamp-2"} text-lg font-bold leading-snug text-foreground`}>{title}</span>
+        {detail && (
+          <span className="flex items-center gap-1.5 text-base text-muted-foreground">
+            {badge && <span className="shrink-0 rounded bg-muted px-1.5 text-sm font-bold text-foreground">{badge}</span>}
+            <span className="truncate">{detail}</span>
+          </span>
+        )}
       </span>
-      {playing ? <Loader2 className="h-7 w-7 shrink-0 animate-spin text-primary" /> : <Play className="h-7 w-7 shrink-0 text-primary" fill="currentColor" />}
+      {busy ? <Loader2 className="h-6 w-6 shrink-0 animate-spin text-primary" /> : selected ? <Check className="h-7 w-7 shrink-0 text-primary" /> : null}
     </button>
   );
 }
 
 /**
- * Search Spotify and tap a result to play it on the speaker that's playing
- * (or the first one). Explicit songs are left out by the server unless a
- * parent allows them in Settings.
+ * The area under the player: a title row, a page of tiles that always fits,
+ * and big Previous / Next buttons. Never a scrolling list.
  */
-function SearchPanel({ disabled, onPlay }: { disabled: boolean; onPlay: (result: MusicSearchResult, showError: (message: string) => void) => Promise<boolean> }) {
-  const search = useMusicSearch("/api/kiosk/music/search");
-  const [playing, setPlaying] = useState<string | null>(null);
-  const [playError, setPlayError] = useState<string | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { setPlayError(null); }, [search.query]);
-  const play = async (result: MusicSearchResult) => {
-    setPlaying(`${result.type}:${result.id}`);
-    setPlayError(null);
-    try {
-      if (await onPlay(result, setPlayError)) {
-        search.clear();
-        input.current?.blur(); // put the tablet's keyboard away
-      }
-    } finally {
-      setPlaying(null);
-    }
-  };
-  const results = search.results;
-  const groups: Array<{ title: string; items: MusicSearchResult[] }> = results ? [
-    { title: "Songs", items: results.tracks.slice(0, 6) },
-    { title: "Artists", items: results.artists.slice(0, 4) },
-    { title: "Albums", items: results.albums.slice(0, 4) },
-    { title: "Playlists", items: results.playlists.slice(0, 4) },
-  ].filter(group => group.items.length > 0) : [];
-  const hiddenNote = hiddenExplicitNote(results, search.allowExplicit);
-
+function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extra, resetKey }: {
+  title: React.ReactNode; message?: string | null; alert?: boolean; items: T[]; render: (item: T) => React.ReactNode;
+  keyOf: (item: T) => string; empty: React.ReactNode; extra?: React.ReactNode; resetKey: string;
+}) {
+  const [gridRef, rows] = useRowsThatFit();
+  const perPage = rows * 2;
+  const pages = Math.max(1, Math.ceil(items.length / perPage));
+  const [page, setPage] = useState(0);
+  useEffect(() => { setPage(0); }, [resetKey]);
+  const current = Math.min(page, pages - 1);
+  const shown = items.slice(current * perPage, current * perPage + perPage);
   return (
-    <Panel>
-      <form
-        role="search"
-        onSubmit={event => { event.preventDefault(); search.search(); }}
-        className="flex items-center gap-3 rounded-2xl border-2 border-border bg-background px-4 focus-within:border-primary"
-      >
-        <Search className="h-7 w-7 shrink-0 text-muted-foreground" />
-        <input
-          ref={input}
-          type="search"
-          inputMode="search"
-          enterKeyHint="search"
-          autoComplete="off"
-          autoCorrect="off"
-          spellCheck={false}
-          maxLength={search.maxLength}
-          value={search.query}
-          onChange={event => search.setQuery(event.target.value)}
-          placeholder="Search songs, artists, albums"
-          aria-label="Search Spotify"
-          disabled={disabled}
-          className="min-h-16 min-w-0 flex-1 bg-transparent text-2xl font-semibold text-foreground outline-none placeholder:text-muted-foreground/70 [&::-webkit-search-cancel-button]:hidden"
-        />
-        {search.loading && <Loader2 className="h-7 w-7 shrink-0 animate-spin text-muted-foreground" />}
-        {search.query && !search.loading && (
-          <button type="button" aria-label="Clear search" onClick={() => { search.clear(); input.current?.focus(); }} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full active:bg-muted">
-            <X className="h-7 w-7" />
-          </button>
-        )}
-      </form>
-
-      {(playError ?? search.message) && (
-        <p role="alert" className="mt-4 rounded-2xl bg-destructive/10 px-5 py-3 text-lg font-semibold text-destructive">{playError ?? search.message}</p>
-      )}
-      {search.empty && !search.loading && (
-        <p className="mt-4 text-xl text-muted-foreground">
-          Nothing found for "{search.query.trim()}".{hiddenNote ? " Explicit songs are hidden." : ""}
+    <Panel className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="mb-3 flex min-h-12 shrink-0 items-center gap-3">
+        <div className="min-w-0 flex-1 text-base font-bold uppercase tracking-[0.12em] text-muted-foreground">{title}</div>
+        {extra}
+      </div>
+      {message && (
+        <p role={alert ? "alert" : undefined} className={`mb-3 line-clamp-2 shrink-0 rounded-2xl px-4 py-2 text-lg font-semibold ${alert ? "bg-destructive/10 text-destructive" : "bg-muted/60 text-muted-foreground"}`}>
+          {message}
         </p>
       )}
-      {groups.length > 0 && (
-        <div className="mt-5 space-y-5">
-          {groups.map(group => (
-            <div key={group.title}>
-              <h3 className="mb-2 text-base font-bold uppercase tracking-[0.12em] text-muted-foreground">{group.title}</h3>
-              <ul className={group.title === "Songs" ? "space-y-2" : "grid grid-cols-2 gap-3"}>
-                {group.items.map(result => (
-                  <li key={`${result.type}:${result.id}`}>
-                    <ResultButton
-                      result={result}
-                      disabled={disabled || playing !== null}
-                      playing={playing === `${result.type}:${result.id}`}
-                      onPlay={() => void play(result)}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-          {hiddenNote && <p className="text-lg text-muted-foreground">{hiddenNote}</p>}
-        </div>
-      )}
+      <div ref={gridRef} className="min-h-0 flex-1 overflow-hidden">
+        {items.length === 0 ? empty : (
+          <ul className="grid grid-cols-2" style={{ gap: GAP_PX }}>
+            {shown.map(item => <li key={keyOf(item)}>{render(item)}</li>)}
+          </ul>
+        )}
+      </div>
+      <div className="mt-3 flex shrink-0 items-center gap-3">
+        <button
+          type="button"
+          onClick={() => setPage(current - 1)}
+          disabled={current === 0}
+          className="flex h-16 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-border text-xl font-bold active:bg-muted disabled:opacity-30"
+        >
+          <ChevronLeft className="h-7 w-7" /> Previous
+        </button>
+        <span className="w-28 text-center text-lg font-semibold tabular-nums text-muted-foreground">
+          {pages > 1 ? `${current + 1} of ${pages}` : ""}
+        </span>
+        <button
+          type="button"
+          onClick={() => setPage(current + 1)}
+          disabled={current >= pages - 1}
+          className="flex h-16 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-border text-xl font-bold active:bg-muted disabled:opacity-30"
+        >
+          Next <ChevronRight className="h-7 w-7" />
+        </button>
+      </div>
     </Panel>
   );
 }
+
+type ResultKind = "tracks" | "artists" | "albums" | "playlists";
+const RESULT_KINDS: Array<{ id: ResultKind; label: string }> = [
+  { id: "tracks", label: "Songs" }, { id: "artists", label: "Artists" }, { id: "albums", label: "Albums" }, { id: "playlists", label: "Playlists" },
+];
 
 export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } = {}) {
   const [state, setState] = useState<MusicState | null>(null);
@@ -277,7 +215,12 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const [note, setNote] = useState<string | null>(null);
   const [volume, setVolume] = useState<number | null>(null);
   const [pickingSpeaker, setPickingSpeaker] = useState(false);
+  const [resultKind, setResultKind] = useState<ResultKind>("tracks");
+  const [playingResult, setPlayingResult] = useState<string | null>(null);
+  const [playHereBusy, setPlayHereBusy] = useState(false);
   const draggingVolume = useRef(false);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const search = useMusicSearch("/api/kiosk/music/search");
 
   const load = useCallback(async () => {
     try {
@@ -307,8 +250,14 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     return () => window.clearTimeout(timer);
   }, [note]);
 
-  // `showError` puts a failure somewhere else than the player's note (the search panel's).
-  const send = useCallback(async (action: string, body: object = {}, showError: (message: string) => void = setNote): Promise<boolean> => {
+  // New results: show the first kind that has any.
+  useEffect(() => {
+    const results = search.results;
+    if (!results) return;
+    setResultKind(RESULT_KINDS.find(kind => results[kind.id].length > 0)?.id ?? "tracks");
+  }, [search.results]);
+
+  const send = useCallback(async (action: string, body: object = {}): Promise<boolean> => {
     setBusy(action);
     setNote(null);
     try {
@@ -319,12 +268,12 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       });
       const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string } | null;
       if (!response.ok || answer?.ok !== true) {
-        showError(answer?.error ?? "Spotify isn't available right now.");
+        setNote(answer?.error ?? "Spotify isn't available right now.");
         return false;
       }
       return true;
     } catch {
-      showError("No connection. Try again in a moment.");
+      setNote("No connection. Try again in a moment.");
       return false;
     } finally {
       setBusy(null);
@@ -358,15 +307,53 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const outage = state.problem !== null || offline;
   const noSpeakers = !outage && speakers.length === 0;
   const canVolume = !outage && !!activeSpeaker?.supportsVolume && volume !== null;
+  const playingHere = !!webPlayback?.deviceId && activeSpeaker?.id === webPlayback.deviceId;
+  const searching = search.query.trim().length >= 2;
+  const webMessage = webPlayback?.problem ? WEB_PLAYBACK_MESSAGES[webPlayback.problem] : null;
+  const message = note ?? webMessage;
+
+  const deviceFor = () => (activeSpeaker ? null : targetSpeaker?.id ?? null);
 
   const playPlaylist = (playlist: MusicPlaylist) => {
     if (!targetSpeaker) { setNote("No speakers are on. Open Spotify on a speaker or phone first."); return; }
-    void send("play", { playlistId: playlist.id, deviceId: activeSpeaker ? null : targetSpeaker.id });
+    void send("play", { playlistId: playlist.id, deviceId: deviceFor() });
   };
 
-  const playResult = async (result: MusicSearchResult, showError: (message: string) => void): Promise<boolean> => {
-    if (!targetSpeaker) { showError("No speakers are on. Open Spotify on a speaker or phone first."); return false; }
-    return send("play-item", { type: result.type, id: result.id, deviceId: activeSpeaker ? null : targetSpeaker.id }, showError);
+  const playResult = async (result: MusicSearchResult) => {
+    if (!targetSpeaker) { setNote("No speakers are on. Open Spotify on a speaker or phone first."); return; }
+    setPlayingResult(`${result.type}:${result.id}`);
+    try {
+      if (await send("play-item", { type: result.type, id: result.id, deviceId: deviceFor() })) {
+        search.clear();
+        searchInput.current?.blur(); // put the tablet's keyboard away
+      }
+    } finally {
+      setPlayingResult(null);
+    }
+  };
+
+  /** "Play on this computer": only on a browser also signed in to HomeHub, through the signed-in player routes. */
+  const playHere = async () => {
+    if (!webPlayback) return;
+    setPlayHereBusy(true);
+    setNote(null);
+    try {
+      const deviceId = await webPlayback.start();
+      if (!deviceId) return;
+      const response = await fetch("/api/spotify/player/command/transfer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceId }),
+      });
+      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      if (!response.ok || answer?.ok !== true) setNote(answer?.error ?? "Spotify isn't available right now.");
+      else setPickingSpeaker(false);
+    } catch {
+      setNote("No connection. Try again in a moment.");
+    } finally {
+      setPlayHereBusy(false);
+      window.setTimeout(() => void load(), 700);
+    }
   };
 
   const setVolumeTo = (percent: number) => {
@@ -375,36 +362,192 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     void send("volume", { percent: clamped });
   };
 
+  // ── the paged area: speakers, search results or playlists ──
+  let area: React.ReactNode;
+  if (pickingSpeaker && !outage) {
+    const options: Array<MusicSpeaker | "here"> = webPlayback && !playingHere ? [...speakers, "here"] : speakers;
+    area = (
+      <PagedArea
+        title="Choose a speaker"
+        message={message}
+        alert
+        resetKey="speakers"
+        items={options}
+        keyOf={item => (item === "here" ? "here" : item.id)}
+        extra={(
+          <button type="button" onClick={() => setPickingSpeaker(false)} className="flex h-12 items-center gap-2 rounded-2xl px-4 text-lg font-bold text-primary active:bg-primary/10">
+            <X className="h-6 w-6" /> Close
+          </button>
+        )}
+        empty={<p className="px-2 py-3 text-xl text-muted-foreground">Open Spotify on a speaker, TV or phone and it will show up here.</p>}
+        render={item => {
+          if (item === "here") {
+            return (
+              <Tile
+                label="Play on this computer"
+                Icon={Laptop}
+                title="This computer"
+                detail={`Shows in Spotify as "${DEVICE_NAME}"`}
+                busy={playHereBusy || webPlayback?.status === "starting"}
+                disabled={busy !== null || playHereBusy}
+                onClick={() => void playHere()}
+              />
+            );
+          }
+          const current = item.id === activeSpeaker?.id;
+          return (
+            <Tile
+              label={current ? `${item.name}, playing now` : `Play on ${item.name}`}
+              Icon={speakerIcon(item.type)}
+              title={item.name}
+              selected={current}
+              busy={busy === "transfer"}
+              disabled={busy !== null}
+              onClick={async () => {
+                if (current) { setPickingSpeaker(false); return; }
+                if (await send("transfer", { deviceId: item.id })) setPickingSpeaker(false);
+              }}
+            />
+          );
+        }}
+      />
+    );
+  } else if (searching && !outage) {
+    const results = search.results;
+    const items = results ? results[resultKind] : [];
+    const hidden = hiddenExplicitNote(results, search.allowExplicit);
+    area = (
+      <PagedArea
+        title={(
+          <span className="flex gap-2 normal-case tracking-normal" role="tablist" aria-label="Kind of result">
+            {RESULT_KINDS.map(kind => {
+              const count = results?.[kind.id].length ?? 0;
+              return (
+                <button
+                  key={kind.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={resultKind === kind.id}
+                  disabled={count === 0}
+                  onClick={() => setResultKind(kind.id)}
+                  className={`h-12 rounded-2xl px-4 text-lg font-bold disabled:opacity-35 ${resultKind === kind.id ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground active:bg-muted"}`}
+                >
+                  {kind.label}
+                </button>
+              );
+            })}
+          </span>
+        )}
+        message={message ?? search.message ?? (search.empty && !search.loading ? `Nothing found for "${search.query.trim()}".${hidden ? " Explicit songs are hidden." : ""}` : hidden)}
+        alert={!!(message ?? search.message)}
+        resetKey={`${search.query}|${resultKind}`}
+        items={items}
+        keyOf={item => `${item.type}:${item.id}`}
+        empty={search.loading || !results
+          ? <Loader2 className="m-4 h-8 w-8 animate-spin text-muted-foreground" />
+          : null}
+        render={item => (
+          <Tile
+            label={`Play ${resultKindLabel(item.type).toLowerCase()} ${item.name}${item.subtitle && item.type !== "artist" ? ` by ${item.subtitle}` : ""}`}
+            Icon={resultIcon(item.type)}
+            image={item.imageUrl}
+            round={item.type === "artist"}
+            title={item.name}
+            detail={item.type === "artist" ? "Artist" : item.subtitle.replace(/^Playlist · /, "") || resultKindLabel(item.type)}
+            badge={item.explicit ? "E" : undefined}
+            busy={playingResult === `${item.type}:${item.id}`}
+            disabled={busy !== null || playingResult !== null}
+            onClick={() => void playResult(item)}
+          />
+        )}
+      />
+    );
+  } else {
+    area = (
+      <PagedArea
+        title={<span className="flex items-center gap-2"><ListMusic className="h-5 w-5" /> Playlists</span>}
+        message={message}
+        alert
+        resetKey="playlists"
+        items={state.playlists}
+        keyOf={playlist => playlist.id}
+        empty={<p className="px-2 py-3 text-xl text-muted-foreground">{outage ? "Playlists will be back when Spotify is." : "No playlists yet."}</p>}
+        render={playlist => (
+          <Tile
+            label={`Play ${playlist.name}`}
+            Icon={ListMusic}
+            image={playlist.imageUrl}
+            title={playlist.name}
+            detail={playlist.trackCount !== null ? `${playlist.trackCount} songs` : undefined}
+            busy={busy === "play"}
+            disabled={outage || busy !== null}
+            onClick={() => playPlaylist(playlist)}
+          />
+        )}
+      />
+    );
+  }
+
+  const SpeakerIcon = playingHere ? Laptop : speakerIcon(activeSpeaker?.type ?? "speaker");
+
   return (
-    <div className="space-y-5">
-      {outage && (
-        <p className="rounded-2xl bg-amber-100 px-5 py-3 text-xl font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      {outage ? (
+        <p className="shrink-0 rounded-2xl bg-amber-100 px-5 py-3 text-xl font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
           {offline ? "Spotify isn't available right now." : state.message}
         </p>
+      ) : (
+        <form
+          role="search"
+          onSubmit={event => { event.preventDefault(); search.search(); }}
+          className="flex shrink-0 items-center gap-3 rounded-2xl border-2 border-border bg-card px-4 focus-within:border-primary"
+        >
+          <Search className="h-7 w-7 shrink-0 text-muted-foreground" />
+          <input
+            ref={searchInput}
+            type="search"
+            inputMode="search"
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={search.maxLength}
+            value={search.query}
+            onChange={event => { search.setQuery(event.target.value); setPickingSpeaker(false); }}
+            placeholder="Search songs, artists, albums"
+            aria-label="Search Spotify"
+            disabled={noSpeakers}
+            className="h-16 min-w-0 flex-1 bg-transparent text-2xl font-semibold text-foreground outline-none placeholder:text-muted-foreground/70 [&::-webkit-search-cancel-button]:hidden"
+          />
+          {search.loading && <Loader2 className="h-7 w-7 shrink-0 animate-spin text-muted-foreground" />}
+          {search.query && !search.loading && (
+            <button type="button" aria-label="Clear search" onClick={() => { search.clear(); searchInput.current?.blur(); }} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full active:bg-muted">
+              <X className="h-7 w-7" />
+            </button>
+          )}
+        </form>
       )}
 
-      <SearchPanel disabled={outage || noSpeakers} onPlay={playResult} />
-
-      <Panel>
-        <div className="flex items-center gap-6">
-          <div className="flex h-44 w-44 shrink-0 items-center justify-center overflow-hidden rounded-3xl bg-muted shadow-md">
+      <Panel className="shrink-0">
+        <div className="flex items-center gap-5">
+          <div className="flex h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-3xl bg-muted shadow-md">
             {nowPlaying?.imageUrl
               ? <img src={nowPlaying.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-              : <Music className="h-16 w-16 text-muted-foreground" />}
+              : <Music className="h-12 w-12 text-muted-foreground" />}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="line-clamp-2 font-serif text-4xl font-bold leading-tight text-foreground">
+            <p className="line-clamp-1 font-serif text-3xl font-bold leading-tight text-foreground">
               {nowPlaying ? nowPlaying.title : outage ? "Can't see what's playing" : "Nothing playing"}
             </p>
-            <p className="mt-2 truncate text-2xl font-semibold text-muted-foreground">
-              {nowPlaying ? nowPlaying.subtitle : outage ? "Try again in a moment." : noSpeakers ? "Open Spotify on a speaker or phone first." : "Pick a playlist below to start."}
+            <p className="mt-1 truncate text-xl font-semibold text-muted-foreground">
+              {nowPlaying ? nowPlaying.subtitle : outage ? "Try again in a moment." : noSpeakers ? "Open Spotify on a speaker or phone first." : "Search, or pick a playlist below."}
             </p>
             {nowPlaying?.durationMs && progress !== null ? (
-              <div className="mt-4">
+              <div className="mt-3">
                 <div className="h-2.5 overflow-hidden rounded-full bg-muted">
                   <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, (progress / nowPlaying.durationMs) * 100)}%` }} />
                 </div>
-                <div className="mt-1.5 flex justify-between text-base font-semibold tabular-nums text-muted-foreground">
+                <div className="mt-1 flex justify-between text-base font-semibold tabular-nums text-muted-foreground">
                   <span>{clockOf(progress)}</span><span>{clockOf(nowPlaying.durationMs)}</span>
                 </div>
               </div>
@@ -412,9 +555,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           </div>
         </div>
 
-        <div className="mt-6 flex items-center justify-center gap-8">
+        <div className="mt-4 flex items-center justify-center gap-8">
           <RoundButton label="Previous" onClick={() => void send("previous")} disabled={outage || !nowPlaying || busy !== null}>
-            <SkipBack className="h-9 w-9" />
+            <SkipBack className="h-8 w-8" />
           </RoundButton>
           <RoundButton
             big
@@ -426,22 +569,22 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               } else {
                 if (!targetSpeaker) { setNote("No speakers are on. Open Spotify on a speaker or phone first."); return; }
                 setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: true } } : current);
-                void send("play", { deviceId: activeSpeaker ? null : targetSpeaker.id });
+                void send("play", { deviceId: deviceFor() });
               }
             }}
             disabled={outage || noSpeakers || busy !== null}
           >
             {busy === "play" || busy === "pause"
-              ? <Loader2 className="h-12 w-12 animate-spin" />
-              : nowPlaying?.isPlaying ? <Pause className="h-12 w-12" fill="currentColor" /> : <Play className="ml-1.5 h-12 w-12" fill="currentColor" />}
+              ? <Loader2 className="h-11 w-11 animate-spin" />
+              : nowPlaying?.isPlaying ? <Pause className="h-11 w-11" fill="currentColor" /> : <Play className="ml-1.5 h-11 w-11" fill="currentColor" />}
           </RoundButton>
           <RoundButton label="Next" onClick={() => void send("next")} disabled={outage || !nowPlaying || !nowPlaying.canSkip || busy !== null}>
-            <SkipForward className="h-9 w-9" />
+            <SkipForward className="h-8 w-8" />
           </RoundButton>
         </div>
 
         {canVolume && (
-          <div className="mt-6 flex items-center gap-4">
+          <div className="mt-4 flex items-center gap-4">
             <button type="button" aria-label="Quieter" onClick={() => setVolumeTo((volume ?? 0) - 10)} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-border active:bg-muted">
               <Volume1 className="h-7 w-7" />
             </button>
@@ -462,7 +605,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             <button type="button" aria-label="Louder" onClick={() => setVolumeTo((volume ?? 0) + 10)} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-border active:bg-muted">
               <Volume2 className="h-7 w-7" />
             </button>
-            <span className="w-14 text-right text-xl font-bold tabular-nums text-muted-foreground">{volume}</span>
+            <span className="w-12 text-right text-xl font-bold tabular-nums text-muted-foreground">{volume}</span>
           </div>
         )}
 
@@ -471,80 +614,20 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           onClick={() => setPickingSpeaker(open => !open)}
           disabled={outage}
           aria-expanded={pickingSpeaker && !outage}
-          className="mt-5 flex min-h-14 w-full items-center gap-3 rounded-2xl bg-muted/60 px-5 text-left text-xl font-semibold active:bg-muted disabled:opacity-60"
+          className="mt-4 flex min-h-14 w-full items-center gap-3 rounded-2xl bg-muted/60 px-5 text-left text-xl font-semibold active:bg-muted disabled:opacity-60"
         >
-          {(() => { const Icon = speakerIcon(activeSpeaker?.type ?? "speaker"); return <Icon className="h-7 w-7 shrink-0 text-primary" />; })()}
+          <SpeakerIcon className="h-7 w-7 shrink-0 text-primary" />
           <span className="flex-1 truncate">
-            {outage ? "Can't reach Spotify right now" : activeSpeaker ? <>Playing on <strong>{activeSpeaker.name}</strong></> : speakers.length ? "Choose a speaker" : "No speakers are on"}
+            {outage ? "Can't reach Spotify right now"
+              : playingHere ? <>Playing on <strong>this computer</strong></>
+              : activeSpeaker ? <>Playing on <strong>{activeSpeaker.name}</strong></>
+              : speakers.length ? "Choose a speaker" : "No speakers are on"}
           </span>
           {!outage && <span className="text-base font-bold text-primary">{pickingSpeaker ? "Close" : "Change"}</span>}
         </button>
-
-        {webPlayback && !outage && (
-          <PlayHereButton web={webPlayback} playingHere={!!webPlayback.deviceId && activeSpeaker?.id === webPlayback.deviceId} onPlayed={() => void load()} />
-        )}
-
-        {pickingSpeaker && !outage && (
-          <ul className="mt-3 space-y-2">
-            {speakers.length === 0 && (
-              <li className="px-2 py-3 text-lg text-muted-foreground">Open Spotify on a speaker, TV or phone and it will show up here.</li>
-            )}
-            {speakers.map(speaker => {
-              const Icon = speakerIcon(speaker.type);
-              const current = speaker.id === activeSpeaker?.id;
-              return (
-                <li key={speaker.id}>
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={async () => {
-                      if (current) { setPickingSpeaker(false); return; }
-                      if (await send("transfer", { deviceId: speaker.id })) setPickingSpeaker(false);
-                    }}
-                    className={`flex min-h-16 w-full items-center gap-4 rounded-2xl border-2 px-5 text-left text-xl font-semibold ${current ? "border-primary bg-primary/10" : "border-border active:bg-muted"}`}
-                  >
-                    <Icon className="h-7 w-7 shrink-0 text-muted-foreground" />
-                    <span className="flex-1 truncate">{speaker.name}</span>
-                    {busy === "transfer" ? null : current && <Check className="h-7 w-7 text-primary" />}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-
-        {note && <p role="alert" className="mt-4 rounded-2xl bg-destructive/10 px-5 py-3 text-lg font-semibold text-destructive">{note}</p>}
       </Panel>
 
-      <Panel>
-        <Heading Icon={ListMusic}>Playlists</Heading>
-        {state.playlists.length === 0 ? (
-          <p className="py-3 text-xl text-muted-foreground">{outage ? "Playlists will be back when Spotify is." : "No playlists yet."}</p>
-        ) : (
-          <ul className="grid grid-cols-2 gap-3">
-            {state.playlists.map(playlist => (
-              <li key={playlist.id}>
-                <button
-                  type="button"
-                  disabled={outage || busy !== null}
-                  onClick={() => playPlaylist(playlist)}
-                  className="flex min-h-20 w-full items-center gap-4 rounded-2xl border border-border/70 bg-background p-2 pr-4 text-left active:bg-muted disabled:opacity-60"
-                >
-                  <span className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted">
-                    {playlist.imageUrl
-                      ? <img src={playlist.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" />
-                      : <ListMusic className="h-7 w-7 text-muted-foreground" />}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="line-clamp-2 text-lg font-bold leading-snug text-foreground">{playlist.name}</span>
-                    {playlist.trackCount !== null && <span className="text-base text-muted-foreground">{playlist.trackCount} songs</span>}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Panel>
+      {area}
     </div>
   );
 }
