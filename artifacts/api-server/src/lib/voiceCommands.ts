@@ -20,7 +20,8 @@ export const VOLUME_STEP = 10;
 export type VoiceAction =
   // Timers live only on the screen, so these are handed back for it to run.
   | { type: "timer.start"; seconds: number; label: string | null }
-  | { type: "timer.cancel"; label: string | null; all: boolean }
+  // timerId: one exact timer, when the AI picked it from the screen's list.
+  | { type: "timer.cancel"; label: string | null; all: boolean; timerId?: string }
   | { type: "timer.check"; label: string | null }
   // These happen on the server.
   | { type: "reminder.add"; title: string; day: "today" | "tomorrow"; time: string }

@@ -50,7 +50,7 @@ const context: VoiceAiContext = {
     forecast: [{ dayLabel: "Today", highF: 31, lowF: 15, conditions: "cloudy", rainChancePct: 10 }],
   },
   music: { connected: true, nowPlaying: { title: "Song", by: "Band", speaker: "Kitchen", isPlaying: true }, speakers: ["Kitchen", "Living Room"], playlists: ["Dinner Jazz", "Morning Mix"] },
-  timers: [{ label: "Pasta", secondsLeft: 300 }],
+  timers: [{ id: "t-pasta", label: "Pasta", secondsLeft: 300 }],
   generalQuestions: true,
 };
 
@@ -191,7 +191,7 @@ check("the request: allowed tools only, data as quoted user content, no retries,
 check("the household data covers the week and the screen", () => {
   const text = describeHousehold(context);
   for (const part of ["Emmy, Sam, Alex", "Saturday Dec 12, 9 AM: Swim meet [Kids]", "Today dinner: Tacos", "Empty the dishwasher (for Emmy), to do",
-    "today 7 PM: Take vitamins", "Sunset 4:32 PM", "Today: high 31°F", "on Kitchen", "Dinner Jazz; Morning Mix", "Pasta (5 min 0 s left)", "4:50 PM"]) {
+    "today 7 PM: Take vitamins", "Sunset 4:32 PM", "Today: high 31°F", "on Kitchen", "Dinner Jazz; Morning Mix", "#1 Pasta (5 min 0 s left)", "4:50 PM"]) {
     assert.ok(text.includes(part), `missing ${part}\n${text}`);
   }
 });
@@ -218,7 +218,7 @@ const said = (words: string) => ({ localTime: context.localTime, said: words, ti
 
 check("each action tool becomes the matching ordinary action", () => {
   assert.deepEqual(aiCallToAction({ name: "start_timer", args: { seconds: 900, label: "pasta" } }, said("make it 15")), { type: "timer.start", seconds: 900, label: "pasta" });
-  assert.deepEqual(aiCallToAction({ name: "cancel_timer", args: { label: "Pasta", all: false } }, said("make it 15")), { type: "timer.cancel", label: "Pasta", all: false });
+  assert.deepEqual(aiCallToAction({ name: "cancel_timer", args: { timer: 1, all: false } }, said("make it 15")), { type: "timer.cancel", label: "Pasta", all: false, timerId: "t-pasta" });
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "leave for soccer", day: "today", time: "17:00" } }, said("remind us 30 minutes before practice")),
     { type: "reminder.add", title: "Leave for soccer", day: "today", time: "17:00" });
   assert.deepEqual(aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: "Emmy" } }, said("Emmy finished the dishwasher")),
@@ -250,7 +250,7 @@ check("ordinary questions don't count as asking for an action", () => {
   nope("complete_chore", { chore: "Feed the dog", person: null }, "did Sam have practice today");
   nope("complete_chore", { chore: "Feed the dog", person: null }, "I'm done with my homework");
   nope("start_timer", { seconds: 60, label: null }, "what's for dinner");
-  nope("cancel_timer", { label: null, all: true }, "is it cold outside");
+  nope("cancel_timer", { timer: null, all: true }, "is it cold outside");
   // Asked for plainly, they work.
   assert.equal(aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: null } }, said("I finished the dishes")).type, "chore.complete");
   assert.equal(aiCallToAction({ name: "complete_chore", args: { chore: "Feed the dog", person: null } }, said("Sam fed the dog")).type, "chore.complete");
@@ -259,9 +259,20 @@ check("ordinary questions don't count as asking for an action", () => {
   assert.equal(aiCallToAction({ name: "start_timer", args: { seconds: 900, label: null } }, said("make it 15")).type, "timer.start");
 });
 
-check("only a running timer can be cancelled by name", () => {
-  assert.equal(aiCallToAction({ name: "cancel_timer", args: { label: "Cookies", all: false } }, said("cancel the cookies timer")).type, "not_understood");
-  assert.deepEqual(aiCallToAction({ name: "cancel_timer", args: { label: "pasta", all: false } }, said("cancel the pasta timer")), { type: "timer.cancel", label: "Pasta", all: false });
+check("only one exact running timer is cancelled, by its number", () => {
+  const two = { ...said("cancel the timer"), timers: [
+    { id: "a", label: "Timer", secondsLeft: 400 },
+    { id: "b", label: "Timer", secondsLeft: 590 },
+  ] };
+  // Two timers with the same name: the number says which, and only that one goes.
+  assert.deepEqual(aiCallToAction({ name: "cancel_timer", args: { timer: 2, all: false } }, two), { type: "timer.cancel", label: "Timer", all: false, timerId: "b" });
+  // No number with two running, or a number that isn't there: not done.
+  assert.equal(aiCallToAction({ name: "cancel_timer", args: { timer: null, all: false } }, two).type, "not_understood");
+  assert.equal(aiCallToAction({ name: "cancel_timer", args: { timer: 3, all: false } }, two).type, "not_understood");
+  // With just one running, no number is needed.
+  assert.deepEqual(aiCallToAction({ name: "cancel_timer", args: { timer: null, all: false } }, said("cancel the timer")), { type: "timer.cancel", label: "Pasta", all: false, timerId: "t-pasta" });
+  // "All" only when there's something to cancel.
+  assert.equal(aiCallToAction({ name: "cancel_timer", args: { timer: null, all: true } }, { ...said("cancel all timers"), timers: [] }).type, "not_understood");
 });
 
 check("an earlier request's words don't allow a later action", async () => {
@@ -320,13 +331,13 @@ check("several actions in one request, then one spoken reply", async () => {
 check("a follow-up can change a timer", async () => {
   const { client } = fakeClient({
     rounds: [
-      [{ name: "cancel_timer", args: { label: "Pasta", all: false } }, { name: "start_timer", args: { seconds: 900, label: "Pasta" } }],
+      [{ name: "cancel_timer", args: { timer: 1, all: false } }, { name: "start_timer", args: { seconds: 900, label: "Pasta" } }],
       [say("Okay, the pasta timer is 15 minutes now.", "done")],
     ],
   });
   const r = runner();
   const result = await runVoiceAi(client, "make it 15", context, [{ heard: "set a pasta timer for 10 minutes", reply: "Pasta timer set for 10 minutes." }], r.run);
-  assert.deepEqual(r.ran, [{ type: "timer.cancel", label: "Pasta", all: false }, { type: "timer.start", seconds: 900, label: "Pasta" }]);
+  assert.deepEqual(r.ran, [{ type: "timer.cancel", label: "Pasta", all: false, timerId: "t-pasta" }, { type: "timer.start", seconds: 900, label: "Pasta" }]);
   assert.equal(result.reply, "Okay, the pasta timer is 15 minutes now.");
 });
 

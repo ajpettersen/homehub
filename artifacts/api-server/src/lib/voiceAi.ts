@@ -73,7 +73,7 @@ export interface AiMusic {
   speakers: string[];
   playlists: string[];
 }
-export interface ScreenTimer { label: string; secondsLeft: number }
+export interface ScreenTimer { id: string; label: string; secondsLeft: number }
 
 export interface VoiceAiContext {
   /** "Thursday, December 10, 2026" */
@@ -160,7 +160,7 @@ export function describeHousehold(context: VoiceAiContext): string {
 
   lines.push(context.timers.length === 0
     ? "Timers on this screen: none."
-    : `Timers on this screen: ${context.timers.slice(0, MAX_SCREEN_TIMERS).map(timer => `${clip(timer.label, 30)} (${timer.secondsLeft > 0 ? `${minutesAndSeconds(timer.secondsLeft)} left` : "ringing"})`).join("; ")}.`);
+    : `Timers on this screen (cancel by number): ${context.timers.slice(0, MAX_SCREEN_TIMERS).map((timer, index) => `#${index + 1} ${clip(timer.label, 30)} (${timer.secondsLeft > 0 ? `${minutesAndSeconds(timer.secondsLeft)} left` : "ringing"})`).join("; ")}.`);
   return lines.join("\n");
 }
 
@@ -198,8 +198,8 @@ export const VOICE_AI_TOOLS = [
     seconds: { type: "integer", description: "Length in seconds, 1 to 86400." },
     label: { ...NULLABLE_STRING, description: "Short name like \"pasta\", or null." },
   }),
-  tool("cancel_timer", "Cancel a timer on the screen, or all of them.", {
-    label: { ...NULLABLE_STRING, description: "The timer's name from the household data, or null." },
+  tool("cancel_timer", "Cancel one timer on the screen by its number, or all of them.", {
+    timer: { type: ["integer", "null"], description: "The timer's number (#1, #2…) from the household data; null only with all." },
     all: { type: "boolean" },
   }),
   tool("add_reminder", "Add a one-off reminder the screen says out loud, today or tomorrow only.", {
@@ -310,11 +310,12 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
     }
     case "cancel_timer": {
       if (!cueAllows("timer", context.said)) return notUnderstood();
-      // Only a timer that's actually running, by its own name.
-      const named = label();
-      const running = named ? context.timers.find(timer => timer.label.toLowerCase() === named.toLowerCase()) : null;
-      if (named && !running) return notUnderstood();
-      return { type: "timer.cancel", label: running?.label ?? null, all: a.all === true };
+      if (a.all === true) return context.timers.length ? { type: "timer.cancel", label: null, all: true } : notUnderstood();
+      // Exactly one running timer, by its number in the list the model was shown.
+      const index = typeof a.timer === "number" && Number.isInteger(a.timer) ? a.timer - 1 : context.timers.length === 1 ? 0 : -1;
+      const timer = context.timers[index];
+      if (!timer) return notUnderstood();
+      return { type: "timer.cancel", label: timer.label, all: false, timerId: timer.id };
     }
     case "add_reminder": {
       if (!cueAllows("reminder", context.said)) return notUnderstood();

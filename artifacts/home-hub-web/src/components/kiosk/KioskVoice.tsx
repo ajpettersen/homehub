@@ -31,14 +31,14 @@ type Phase =
   | { kind: "idle" }
   | { kind: "starting" }
   | { kind: "listening"; startedAt: number; heardSound: boolean }
-  | { kind: "thinking"; heard: string | null }
+  | { kind: "thinking"; heard: string | null; since: number }
   | { kind: "result"; heard: string; reply: string; ok: boolean }
   | { kind: "error"; title: string; message: string; micProblem?: boolean };
 
 /** What the server needs to know about this screen's timers. */
 function describeTimers(running: KioskTimer[]) {
   const now = Date.now();
-  return running.map(timer => ({ label: timer.label, secondsLeft: Math.max(0, Math.round((timer.endsAt - now) / 1000)) }));
+  return running.map(timer => ({ id: timer.id, label: timer.label, secondsLeft: Math.max(0, Math.round((timer.endsAt - now) / 1000)) }));
 }
 
 export interface VoiceTimerControls {
@@ -189,7 +189,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     const { timers: running, start, remove, max } = timers.current;
     const label = typeof action.label === "string" ? action.label : null;
     if (action.type === "timer.start") {
-      if (running.length >= max) return { reply: "That's the most timers this screen can run at once. Cancel one first.", action };
+      if (running.length >= max) return { reply: "That's the most timers this screen can run at once. Cancel one first.", action: { ...action, done: false } };
       start(Number(action.seconds) / 60, label ? capitalize(label) : "Timer");
       return { reply: response.reply, action };
     }
@@ -204,6 +204,13 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       };
     }
     // timer.cancel
+    if (typeof action.timerId === "string") {
+      // The AI picked one exact timer from the list this screen sent.
+      const timer = running.find(item => item.id === action.timerId);
+      if (!timer) return { reply: "That timer had already finished.", action: { ...action, done: false } };
+      remove(timer.id);
+      return { reply: `${timerName(timer)} is cancelled.`, action };
+    }
     if (action.all === true) {
       running.forEach(timer => remove(timer.id));
       return { reply: running.length ? "All timers cancelled." : "There's no timer running.", action };
@@ -232,7 +239,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     inFlight.current = controller;
     // Closed (or started over) while waiting: do nothing more for this clip.
     const stale = () => cancelled.current || run.current !== myRun;
-    setPhase({ kind: "thinking", heard: null });
+    setPhase({ kind: "thinking", heard: null, since: Date.now() });
     let actions: VoiceAction[] = [];
     try {
       const transcribed = await fetch("/api/kiosk/voice/transcribe", {
@@ -254,7 +261,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       }
       if (stale()) return;
       // Show what was heard before anything happens.
-      setPhase({ kind: "thinking", heard: text });
+      setPhase({ kind: "thinking", heard: text, since: Date.now() });
       const commanded = await fetch("/api/kiosk/voice/command", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -274,20 +281,27 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       }
       const action = result.action;
       let reply = result.reply;
+      let ok = !["refused", "not_understood"].includes(action.type) && action.done !== false;
       if (result.actions) {
-        // The AI step already worded the reply; the screen only runs its timers.
+        // The AI step already worded the reply; the screen only runs its
+        // timers, and adds a word if one of them couldn't be done after all.
         actions = [];
         for (const item of result.actions) {
-          actions.push(item.type.startsWith("timer.") ? (await runTimerAction({ ...result, action: item })).action : item);
+          if (!item.type.startsWith("timer.")) { actions.push(item); continue; }
+          const ran = await runTimerAction({ ...result, action: item });
+          actions.push(ran.action);
+          if (ran.action.done === false) {
+            reply = `${reply} ${ran.reply}`;
+            ok = false;
+          }
         }
-        if (action.done === true) onChanged();
+        if (actions.some(item => item.done === true)) onChanged();
       } else {
         let single = action;
         if (single.type.startsWith("timer.")) ({ reply, action: single } = await runTimerAction(result));
         if (single.done === true) onChanged();
         actions = [single];
       }
-      const ok = !["refused", "not_understood"].includes(action.type) && action.done !== false;
       finish({ kind: "result", heard: result.heard || text, reply, ok }, actions);
     } catch {
       if (stale()) return;
@@ -405,7 +419,9 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   // Problems stay up longer, so there's time to read them.
   useEffect(() => {
     if (phase.kind !== "result" && phase.kind !== "error") return;
-    const timer = window.setTimeout(() => setPhase({ kind: "idle" }), phase.kind === "error" ? ERROR_CLOSE_MS : RESULT_CLOSE_MS);
+    // Long answers stay up while they're read out (about 15 characters a second), plus a moment.
+    const closeAfter = phase.kind === "error" ? ERROR_CLOSE_MS : Math.max(RESULT_CLOSE_MS, 4_000 + phase.reply.length * 70);
+    const timer = window.setTimeout(() => setPhase({ kind: "idle" }), closeAfter);
     return () => window.clearTimeout(timer);
   }, [phase]);
 
@@ -444,6 +460,18 @@ function Countdown({ startedAt }: { startedAt: number }) {
       <div className="h-full rounded-full bg-white transition-[width] duration-100" style={{ width: `${(left / MAX_RECORD_MS) * 100}%` }} />
     </div>
   );
+}
+
+/** After a moment, says it's still working, so a slow answer doesn't look stuck from across the kitchen. */
+function ThinkingNote({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, []);
+  const waited = now - since;
+  if (waited < 1_200) return <p className="h-9" aria-hidden />;
+  return <p className="h-9 text-2xl font-semibold text-muted-foreground">{waited < 4_000 ? "Thinking…" : "Still thinking, one moment…"}</p>;
 }
 
 const EXAMPLES = ["“Set a timer for 10 minutes”", "“Pause the music”", "“What's on today?”", "“Do I need a jacket?”"];
@@ -499,6 +527,7 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry }: { phase: Phase; 
               <>
                 <p className="text-xl font-bold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
                 <p className="font-serif text-5xl font-semibold leading-tight">“{phase.heard}”</p>
+                <ThinkingNote since={phase.since} />
               </>
             ) : (
               <p className="font-serif text-5xl font-semibold">One moment…</p>
