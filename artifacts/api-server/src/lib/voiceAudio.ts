@@ -71,8 +71,9 @@ export function readWavHeader(buffer: Buffer): WavInfo | null {
   const byteRate = buffer.readUInt32LE(fmt + 8);
   const blockAlign = buffer.readUInt16LE(fmt + 12);
   const bitsPerSample = buffer.readUInt16LE(fmt + 14);
-  // 1 = PCM, 3 = float, 0xFFFE = extensible.
-  if (![1, 3, 0xfffe].includes(audioFormat)) return null;
+  // Only plain PCM (1) and float (3), whose length the header really gives.
+  // Extensible (0xFFFE) can wrap compressed audio, so it's refused.
+  if (audioFormat !== 1 && audioFormat !== 3) return null;
   if (channels < 1 || channels > 2) return null;
   if (sampleRate < 8000 || sampleRate > 48000) return null;
   if (![8, 16, 24, 32].includes(bitsPerSample)) return null;

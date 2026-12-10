@@ -23,8 +23,9 @@ import {
   type VoiceAction,
   planMusic,
 } from "../lib/voiceCommands";
-import { COMMAND_LIMITS, TRANSCRIBE_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { markChoreComplete } from "./chores";
+import { countLiveReminders } from "./reminders";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
@@ -84,7 +85,7 @@ router.post("/kiosk/voice/transcribe", requireKioskPairing, checkTranscribeLimit
       model: TRANSCRIBE_MODEL,
       language: "en",
       prompt: "A family talking to their kitchen wall screen: timers, reminders, chores, meals, weather, calendar.",
-    }, { timeout: TRANSCRIBE_TIMEOUT_MS, maxRetries: 1 });
+    }, { timeout: TRANSCRIBE_TIMEOUT_MS, maxRetries: 0 }); // A retry could be billed twice for one clip.
     res.json({ text: (result.text ?? "").trim().slice(0, VOICE_TEXT_MAX) });
   } catch (err) {
     req.log.error({ err }, "Failed to transcribe wall screen audio");
@@ -219,7 +220,11 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
   // Same checks as a reminder added in Settings, always one-off and for everyone.
   const parsed = parseReminderInput({ title: action.title, time: action.time, onDate, days: 0, familyMemberId: null }, null);
   if (!parsed.ok) return { ok: false as const, reply: `Sorry, I couldn't add that reminder. ${parsed.error}` };
-  const existing = await db.$count(kioskRemindersTable, eq(kioskRemindersTable.householdId, scope.householdId));
+  // Anyone at the screen can do this, so voice gets its own small daily allowance.
+  if (!takeVoiceSlot(VOICE_REMINDER_LIMITS, scope.householdId)) {
+    return { ok: false as const, reply: "That's enough new reminders from the wall screen for today. A parent can add more in the HomeHub app." };
+  }
+  const existing = await countLiveReminders(scope.householdId, today);
   if (existing >= MAX_REMINDERS) {
     return { ok: false as const, reply: `There are already ${MAX_REMINDERS} reminders. Remove some in the HomeHub app first.` };
   }

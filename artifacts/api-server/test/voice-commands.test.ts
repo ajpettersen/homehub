@@ -417,6 +417,7 @@ check("WAV header must be honest", () => {
   assert.equal(readWavHeader(wav(1, { channels: 6 })), null);
   assert.equal(readWavHeader(wav(1, { bits: 12 })), null);
   assert.equal(readWavHeader(wav(1, { format: 2 })), null);
+  assert.equal(readWavHeader(wav(1, { format: 0xfffe })), null, "extensible can hide compressed audio");
   assert.ok(readWavHeader(wav(1, { sampleRate: 48000, channels: 2, bits: 16 })));
   assert.ok(readWavHeader(wav(1, { sampleRate: 8000, bits: 8 })));
   // Other chunks before "fmt " (macOS's say writes a JUNK chunk first).

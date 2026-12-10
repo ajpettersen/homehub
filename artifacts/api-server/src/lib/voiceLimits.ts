@@ -52,6 +52,7 @@ const DAY = 24 * 60 * MINUTE;
 // compressed clips at 256 KB. A normal 10-second clip costs about $0.0005.
 // The worst case is someone deliberately encoding at opus's lowest bitrate
 // (6 kbps), which fits about 5.8 minutes into 256 KB, or about $0.017 a clip.
+// It holds because the call never retries and WAV must be plain PCM or float.
 // With the daily caps below that is at most about $1.70 a day per household
 // and $5 a day for the whole server. Normal use costs cents.
 export const TRANSCRIBE_LIMITS: LimitRule[] = [
@@ -59,6 +60,12 @@ export const TRANSCRIBE_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(100, DAY), perHousehold: true },
   { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: false },
   { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
+];
+
+// Reminders added by voice (anyone at the screen can do it), so a kid can't
+// fill the household's reminder list.
+export const VOICE_REMINDER_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(10, DAY), perHousehold: true },
 ];
 
 // Commands are free (no AI) but can write reminders and check off chores.
