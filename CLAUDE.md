@@ -95,8 +95,9 @@ It has no sign-in. It is "paired" once with a secret key, which hands the
 browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 *before* `requireApprovedHousehold`, so it must stay limited to showing things
 plus actions that genuinely happen at the screen: today that's checking off
-a chore (paid chores still wait for a parent's approval in the app) and tapping
-Done on today's reminder. Settings,
+a chore (paid chores still wait for a parent's approval in the app), tapping
+Done on today's reminder, controlling music playback, and, by voice only,
+adding a one-off reminder for today or tomorrow (at most 10 a day). Settings,
 including the wall screen's background photo (Settings → Wall Screen, stored in
 `kiosk_photos`), belong in the signed-in app. The screen is light by day and
 dark from sunset to sunrise. Railway env vars:
@@ -145,6 +146,28 @@ Railway's edge the address the server sees is not reliably the visitor's (the
 last `X-Forwarded-For` entry was a CDN address that is the same for many
 visitors, and the number of hops varies), so an IP allow-list could let
 strangers in.
+
+## Voice (wall screen → Talk)
+
+Tap-to-talk (`components/kiosk/KioskVoice.tsx`, `routes/kioskVoice.ts`,
+`lib/voiceCommands.ts`, `lib/voiceAudio.ts`, `lib/voiceLimits.ts`). The screen
+records at most 10 seconds after a tap, `/api/kiosk/voice/transcribe` turns it
+into text (OpenAI, paid per audio minute), the screen shows what it heard, and
+`/api/kiosk/voice/command` maps the text to one allowed action with plain
+pattern matching: no AI and nothing from `routes/ai.ts`. Timers run on the
+screen; music goes through `lib/kioskMusic.ts`. Things to know:
+
+- Cost is bounded by the clip checks (compressed audio ≤ 256 KB, WAV only plain
+  PCM/float with an honest header and ≤ 12 s), no retries on the paid call, and
+  per-household plus server-wide daily caps. Keep all three if you change any.
+- WAV files can put other chunks before `fmt ` (macOS's `say` writes `JUNK`
+  first), so the header is read by walking chunks.
+- The repo's `.env` has a placeholder OpenAI key, so real transcription can't
+  run locally. The browser pane also blocks the microphone. To test the screen
+  flow, override `getUserMedia` in the page with an oscillator stream and stub
+  the `/transcribe` response; `/command` works for real.
+- On the tablet, Fully Kiosk Browser needs Web Content Settings → Enable
+  Microphone Access, and Android's microphone permission for the app.
 
 ## Agents (replacing Alexa with the wall screen)
 

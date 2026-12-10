@@ -1,13 +1,13 @@
 import { Router, type Response } from "express";
 import { db, familyMembersTable, kioskRemindersTable, type KioskReminder } from "@workspace/db";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, gt, gte, isNull, or } from "drizzle-orm";
+import { addMaintenanceDays, dateInMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
-import { parseReminderInput, type ReminderInput } from "../lib/reminders";
+import { MAX_REMINDERS, parseReminderInput, type ReminderInput } from "../lib/reminders";
 
 // Reminders the wall screen says out loud. Anyone in the household can see
 // them; only a linked parent can change them.
 const router = Router();
-const MAX_REMINDERS = 100;
 
 function toJson(reminder: KioskReminder) {
   return {
@@ -26,6 +26,19 @@ async function memberIsInHousehold(memberId: number | null, householdId: number)
   const [member] = await db.select({ id: familyMembersTable.id }).from(familyMembersTable)
     .where(and(eq(familyMembersTable.id, memberId), eq(familyMembersTable.householdId, householdId)));
   return !!member;
+}
+
+/**
+ * Reminders that still count toward MAX_REMINDERS: repeating ones, and
+ * one-off ones that haven't passed. A one-off from last week never goes off
+ * again, so it shouldn't stop anyone adding a new one. `today` defaults to
+ * yesterday in UTC, which is never later than the household's own today.
+ */
+export function countLiveReminders(householdId: number, today = addMaintenanceDays(dateInMaintenanceTimeZone("UTC"), -1)): Promise<number> {
+  return db.$count(kioskRemindersTable, and(
+    eq(kioskRemindersTable.householdId, householdId),
+    or(gt(kioskRemindersTable.days, 0), isNull(kioskRemindersTable.onDate), gte(kioskRemindersTable.onDate, today)),
+  ));
 }
 
 function badRequest(res: Response, error: string) {
@@ -54,7 +67,7 @@ router.post("/reminders", async (req, res) => {
     if (!(await memberIsInHousehold(parsed.value.familyMemberId, scope.householdId))) {
       return badRequest(res, "That family member isn't in this household.");
     }
-    const existing = await db.$count(kioskRemindersTable, eq(kioskRemindersTable.householdId, scope.householdId));
+    const existing = await countLiveReminders(scope.householdId);
     if (existing >= MAX_REMINDERS) return badRequest(res, `You can have up to ${MAX_REMINDERS} reminders.`);
     const [created] = await db.insert(kioskRemindersTable)
       .values({ ...parsed.value, householdId: scope.householdId })

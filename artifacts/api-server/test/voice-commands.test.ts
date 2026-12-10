@@ -1,0 +1,465 @@
+import assert from "node:assert/strict";
+import {
+  calendarReply,
+  choresReply,
+  describeDuration,
+  matchChore,
+  mealsReply,
+  normalizeTranscript,
+  parseDuration,
+  parseVoiceCommand,
+  planMusic,
+  remindersReply,
+  speakTime,
+  timerReply,
+  todayReply,
+  weatherReply,
+  type VoiceAction,
+  type VoiceContext,
+} from "../src/lib/voiceCommands";
+import { SlidingWindowLimiter, takeVoiceSlot } from "../src/lib/voiceLimits";
+import {
+  AUDIO_UPLOAD_MAX_BYTES,
+  COMPRESSED_MAX_BYTES,
+  WAV_MAX_SECONDS,
+  checkVoiceClip,
+  readWavHeader,
+  sniffAudioFormat,
+} from "../src/lib/voiceAudio";
+
+let failures = 0;
+function check(name: string, fn: () => void) {
+  try {
+    fn();
+  } catch (err) {
+    failures++;
+    console.error(`✗ ${name}\n  ${(err as Error).message.split("\n").join("\n  ")}`);
+  }
+}
+
+const afternoon: VoiceContext = { localTime: "14:05" };
+const parse = (text: string, context: VoiceContext = afternoon) => parseVoiceCommand(text, context);
+const expectAction = (text: string, expected: Partial<VoiceAction> & { type: VoiceAction["type"] }, context?: VoiceContext) =>
+  check(`"${text}" → ${expected.type}`, () => {
+    const action = parse(text, context);
+    for (const [key, value] of Object.entries(expected)) {
+      assert.deepEqual((action as Record<string, unknown>)[key], value, `${key} for "${text}": got ${JSON.stringify(action)}`);
+    }
+  });
+const expectType = (text: string, type: VoiceAction["type"], context?: VoiceContext) => expectAction(text, { type }, context);
+
+// --- Clean-up -------------------------------------------------------------
+check("normalizes transcripts", () => {
+  assert.equal(normalizeTranscript("Hey HomeHub, set a timer for twenty-five minutes, please."), "set a timer for 25 minutes");
+  assert.equal(normalizeTranscript("Alexa, remind me at 4 p.m. to start dinner."), "remind me at 4 pm to start dinner");
+  assert.equal(normalizeTranscript("Could you please tell me the weather?"), "tell me the weather");
+  assert.equal(normalizeTranscript("three thirty"), "3 30");
+  assert.equal(normalizeTranscript("   "), "");
+});
+
+check("durations", () => {
+  const cases: Array<[string, number]> = [
+    ["10 minutes", 600], ["a minute", 60], ["an hour and a half", 5400], ["half an hour", 1800],
+    ["1 hour 30 minutes", 5400], ["1 hour and 15 minutes", 4500], ["90 seconds", 90], ["a minute and a half", 90],
+    ["2 hours", 7200], ["1.5 hours", 5400], ["a couple of minutes", 120], ["5 mins", 300], ["30 secs", 30],
+  ];
+  for (const [text, seconds] of cases) assert.equal(parseDuration(text)?.seconds, seconds, text);
+  assert.equal(parseDuration("the pasta"), null);
+  assert.equal(describeDuration(5400), "1 hour and 30 minutes");
+  assert.equal(describeDuration(90), "1 minute and 30 seconds");
+  assert.equal(describeDuration(60), "1 minute");
+  assert.equal(speakTime("19:30"), "7:30 PM");
+  assert.equal(speakTime("08:00"), "8 AM");
+  assert.equal(speakTime("12:00"), "noon");
+});
+
+// --- Timers ----------------------------------------------------------------
+expectAction("Set a timer for 10 minutes", { type: "timer.start", seconds: 600, label: null });
+expectAction("set a timer for ten minutes", { type: "timer.start", seconds: 600, label: null });
+expectAction("Hey HomeHub, set a 5 minute timer.", { type: "timer.start", seconds: 300, label: null });
+expectAction("Start a pasta timer for 12 minutes", { type: "timer.start", seconds: 720, label: "pasta" });
+expectAction("set a timer for 8 minutes for the eggs", { type: "timer.start", seconds: 480, label: "eggs" });
+expectAction("set a timer called cookies for 11 minutes", { type: "timer.start", seconds: 660, label: "cookies" });
+expectAction("Set a timer for an hour and a half", { type: "timer.start", seconds: 5400 });
+expectAction("timer 30 seconds", { type: "timer.start", seconds: 30 });
+expectAction("Can you set a timer for half an hour please", { type: "timer.start", seconds: 1800 });
+expectAction("Twenty minute timer for the oven", { type: "timer.start", seconds: 1200, label: "oven" });
+expectAction("set a timer", { type: "not_understood" });
+expectAction("set a timer for 30 hours", { type: "not_understood" });
+
+expectAction("Cancel the timer", { type: "timer.cancel", label: null, all: false });
+expectAction("Stop the pasta timer", { type: "timer.cancel", label: "pasta", all: false });
+expectAction("cancel all timers", { type: "timer.cancel", label: null, all: true });
+expectAction("cancel all my timers", { type: "timer.cancel", all: true });
+expectAction("Stop", { type: "timer.cancel", label: null, all: false });
+expectAction("turn off the timer", { type: "timer.cancel" });
+
+expectAction("How much time is left?", { type: "timer.check", label: null });
+expectAction("How long is left on the pasta timer?", { type: "timer.check", label: "pasta" });
+expectAction("how much time is left on the timer", { type: "timer.check", label: null });
+expectAction("check the timer", { type: "timer.check" });
+
+// --- Reminders ---------------------------------------------------------------
+expectAction("Remind me to take out the trash at 7 pm", { type: "reminder.add", title: "Take out the trash", day: "today", time: "19:00" });
+expectAction("Remind me at 4 p.m. to start dinner", { type: "reminder.add", title: "Start dinner", time: "16:00", day: "today" });
+expectAction("remind me tomorrow at 8 to call grandma", { type: "reminder.add", title: "Call grandma", day: "tomorrow", time: "08:00" });
+expectAction("Remind me tomorrow morning at 7:30 to bring the library books", { type: "reminder.add", day: "tomorrow", time: "07:30", title: "Bring the library books" });
+expectAction("remind me at three thirty to pick up Sam", { type: "reminder.add", time: "15:30", title: "Pick up sam" });
+expectAction("Set a reminder for 5 pm to feed the dog", { type: "reminder.add", time: "17:00", title: "Feed the dog" });
+expectAction("remind me to feed the dog and check the mail at 6", { type: "reminder.add", time: "18:00", title: "Feed the dog and check the mail" });
+expectAction("Remind me in 20 minutes to check the laundry", { type: "reminder.add", time: "14:25", day: "today", title: "Check the laundry" });
+expectAction("remind me in an hour to move the car", { type: "reminder.add", time: "15:05" });
+expectAction("remind me tonight at 8 to lock up", { type: "reminder.add", time: "20:00", day: "today" });
+expectAction("Remind Ella to practice piano at 4", { type: "reminder.add", title: "Ella, practice piano", time: "16:00" });
+expectAction("remind me at noon to eat lunch", { type: "reminder.add", time: "12:00" }, { localTime: "09:00" });
+expectAction("remind me about the dentist at 3:15 pm", { type: "reminder.add", title: "The dentist", time: "15:15" });
+// No am/pm: the next time it'll be that o'clock (it's 2:05 PM here).
+expectAction("remind me at 9 to take my medicine", { type: "reminder.add", time: "21:00", day: "today" });
+expectAction("remind me at 9 to take my medicine", { type: "reminder.add", time: "09:00" }, { localTime: "07:00" });
+expectAction("remind me at 11 to stretch", { type: "reminder.add", time: "11:00", day: "today" }, { localTime: "08:00" });
+// Late evening: "in 2 hours" rolls over to tomorrow.
+expectAction("remind me in 2 hours to turn off the heater", { type: "reminder.add", time: "00:30", day: "tomorrow" }, { localTime: "22:30" });
+expectType("remind me at 9 am to water the plants", "not_understood"); // already past today
+expectType("remind me to buy milk", "not_understood"); // no time
+expectType("remind me at 5", "not_understood"); // nothing to remind
+expectType("remind me on Friday at 5 to call the plumber", "refused");
+expectType("remind me every day at 7 to take vitamins", "refused");
+expectType("remind me next week to renew the passport", "refused");
+expectType("remind me in 20 minutes to check the oven", "not_understood", {}); // no clock to go by
+
+// --- Chores ------------------------------------------------------------------
+expectAction("I finished the dishes", { type: "chore.complete", choreName: "dishes", person: null });
+expectAction("Mark empty the dishwasher as done", { type: "chore.complete", choreName: "empty the dishwasher" });
+expectAction("check off take out the trash", { type: "chore.complete", choreName: "take out the trash" });
+expectAction("Ella finished her homework", { type: "chore.complete", choreName: "homework", person: "ella" });
+expectAction("Sam did the dishes", { type: "chore.complete", choreName: "dishes", person: "sam" });
+expectAction("I'm done with the laundry", { type: "chore.complete", choreName: "laundry" });
+expectAction("the dishes are done", { type: "chore.complete", choreName: "dishes" });
+expectAction("I've finished feeding the cat", { type: "chore.complete", choreName: "feeding the cat" });
+expectType("I did it", "not_understood");
+expectAction("I fed the dog", { type: "chore.complete", choreName: "feed the dog", person: null });
+expectAction("Grandma fed the dog", { type: "chore.complete", choreName: "feed the dog", person: "grandma" });
+expectAction("we took out the trash", { type: "chore.complete", choreName: "take out the trash", person: null });
+expectAction("Sam just vacuumed the living room", { type: "chore.complete", choreName: "vacuum the living room", person: "sam" });
+expectType("I set a timer", "not_understood");
+expectType("finish all the chores", "not_understood");
+
+// --- Reading things out --------------------------------------------------------
+expectAction("What's the weather?", { type: "read", topic: "weather" });
+expectAction("Is it going to rain today?", { type: "read", topic: "weather" });
+expectAction("do I need a jacket", { type: "read", topic: "weather" });
+expectAction("What's for dinner?", { type: "read", topic: "meals", mealType: "dinner" });
+expectAction("what are we having for lunch", { type: "read", topic: "meals", mealType: "lunch" });
+expectAction("What are today's meals", { type: "read", topic: "meals", mealType: null });
+expectAction("What chores are left?", { type: "read", topic: "chores" });
+expectAction("read me the chores", { type: "read", topic: "chores" });
+expectAction("What's on the calendar today?", { type: "read", topic: "calendar" });
+expectAction("what's my schedule", { type: "read", topic: "calendar" });
+expectAction("Do I have any appointments today", { type: "read", topic: "calendar" });
+expectAction("What reminders do I have?", { type: "read", topic: "reminders" });
+expectAction("What's happening today?", { type: "read", topic: "today" });
+expectAction("Good morning", { type: "read", topic: "today" });
+expectAction("Tell me about today", { type: "read", topic: "today" });
+
+// --- Refused: what the signed-in app can do, but the wall screen can't ------------
+for (const text of [
+  "add milk to the grocery list",
+  "Put eggs on the shopping list",
+  "delete the chores",
+  "Delete all the chores",
+  "remove the dishes chore",
+  "cancel my dentist appointment",
+  "delete my reminder",
+  "change dinner to tacos",
+  "add pizza to the meal plan",
+  "plan meals for next week",
+  "save this recipe",
+  "add a chore for Sam to clean his room",
+  "create a new event tomorrow at 3",
+  "pay Ella her allowance",
+  "give Sam 5 dollars",
+  "approve Sam's chore",
+  "unlock the front door",
+  "change the settings",
+  "mark the furnace filter maintenance done",
+  "send a message to mom",
+  "order more paper towels",
+  "set a timer for 5 minutes and delete the chores",
+  "check off the dishes and then add milk to the grocery list",
+]) {
+  expectType(text, "refused");
+}
+
+for (const text of ["", "   ", "blah blah", "sing me a song", "what's the meaning of life", "turn on the lights"]) {
+  check(`"${text}" is not acted on`, () => {
+    const action = parse(text);
+    assert.ok(action.type === "not_understood" || action.type === "refused", JSON.stringify(action));
+  });
+}
+check("non-string input", () => assert.equal(parseVoiceCommand(undefined as unknown as string).type, "not_understood"));
+check("very long input is cut, not crashed on", () => assert.ok(parse("set a timer for 5 minutes ".repeat(100))));
+
+
+// --- Music ---------------------------------------------------------------------------
+expectAction("pause", { type: "music.control", command: "pause", speaker: null });
+expectAction("Pause the music", { type: "music.control", command: "pause" });
+expectAction("stop the music", { type: "music.control", command: "pause" });
+expectAction("turn off the music", { type: "music.control", command: "pause" });
+expectAction("pause the music in the kitchen", { type: "music.control", command: "pause", speaker: "kitchen" });
+expectAction("play", { type: "music.control", command: "play", speaker: null });
+expectAction("resume", { type: "music.control", command: "play" });
+expectAction("play some music", { type: "music.control", command: "play" });
+expectAction("turn on the music", { type: "music.control", command: "play", speaker: null });
+expectAction("play music in the living room", { type: "music.control", command: "play", speaker: "living" });
+expectAction("play music on the kitchen speaker", { type: "music.control", command: "play", speaker: "kitchen" });
+expectAction("skip", { type: "music.control", command: "next" });
+expectAction("Next song", { type: "music.control", command: "next" });
+expectAction("skip this song", { type: "music.control", command: "next" });
+expectAction("change the song", { type: "music.control", command: "next" });
+expectAction("go back", { type: "music.control", command: "previous" });
+expectAction("play the previous song", { type: "music.control", command: "previous" });
+expectAction("turn it up", { type: "music.volume", change: "up", percent: 10, speaker: null });
+expectAction("louder", { type: "music.volume", change: "up" });
+expectAction("turn it up a lot", { type: "music.volume", change: "up", percent: 20 });
+expectAction("turn the music down", { type: "music.volume", change: "down", percent: 10 });
+expectAction("quieter please", { type: "music.volume", change: "down" });
+expectAction("turn it down in the kitchen", { type: "music.volume", change: "down", speaker: "kitchen" });
+expectAction("set the volume to 5", { type: "music.volume", change: "set", percent: 50, speaker: null });
+expectAction("volume 30 percent", { type: "music.volume", change: "set", percent: 30 });
+expectAction("volume seventy", { type: "music.volume", change: "set", percent: 70 });
+expectAction("mute", { type: "music.volume", change: "set", percent: 0 });
+expectType("set the volume to 500", "not_understood");
+expectAction("play the dinner playlist", { type: "music.playlist", name: "dinner", speaker: null });
+expectAction("Play my road trip playlist in the kitchen", { type: "music.playlist", name: "road trip", speaker: "kitchen" });
+expectAction("put on chill vibes", { type: "music.playlist", name: "chill vibes" });
+expectAction("play the playlist called focus on spotify", { type: "music.playlist", name: "focus" });
+expectAction("listen to jazz", { type: "music.playlist", name: "jazz", speaker: null });
+expectAction("what's playing", { type: "music.status" });
+expectAction("what song is this", { type: "music.status" });
+// Bare "stop" is still a timer stop; the screen pauses music if no timer is running.
+expectAction("stop", { type: "timer.cancel" });
+expectAction("set a timer for 5 minutes", { type: "timer.start", seconds: 300 });
+// Never anything that changes the Spotify account.
+for (const text of [
+  "like this song", "save this song", "add this song to my playlist", "create a new playlist",
+  "delete the dinner playlist", "follow this artist", "change my spotify password", "play jazz and delete the chores",
+]) {
+  expectType(text, "refused");
+}
+
+check("plans music commands", () => {
+  const kitchen = { id: "k1", name: "Kitchen Speaker", isActive: true, volumePercent: 40, supportsVolume: true };
+  const den = { id: "d1", name: "Den TV", isActive: false, volumePercent: 20, supportsVolume: false };
+  const state = {
+    nowPlaying: { isPlaying: true, title: "Here Comes the Sun", subtitle: "The Beatles", speaker: kitchen },
+    speakers: [kitchen, den],
+    playlists: [{ id: "p1", name: "Dinner Jazz" }, { id: "p2", name: "Road Trip 2026" }, { id: "p3", name: "Kids Dance Party" }],
+  };
+  const nothing = { nowPlaying: null, speakers: [{ ...kitchen, isActive: false }, den], playlists: state.playlists };
+  const plan = (text: string, s = state) => {
+    const action = parseVoiceCommand(text, afternoon);
+    assert.ok(action.type.startsWith("music."), `${text}: ${JSON.stringify(action)}`);
+    return planMusic(action as Parameters<typeof planMusic>[0], s);
+  };
+  assert.deepEqual(plan("pause"), { kind: "command", command: { kind: "pause" }, reply: "Paused." });
+  assert.deepEqual(plan("turn it up"), { kind: "command", command: { kind: "volume", percent: 50 }, reply: "Volume 5." });
+  assert.deepEqual(plan("turn it down a lot"), { kind: "command", command: { kind: "volume", percent: 20 }, reply: "Volume 2." });
+  assert.deepEqual(plan("set the volume to 10"), { kind: "command", command: { kind: "volume", percent: 100 }, reply: "Volume 10." });
+  assert.deepEqual(plan("play the jazz playlist"), { kind: "command", command: { kind: "play", playlistId: "p1", deviceId: null }, reply: "Playing Dinner Jazz." });
+  assert.deepEqual(plan("play road trip in the den"), { kind: "command", command: { kind: "play", playlistId: "p2", deviceId: "d1" }, reply: "Playing Road Trip 2026 on Den TV." });
+  assert.deepEqual(plan("play music in the den"), { kind: "command", command: { kind: "play", playlistId: null, deviceId: "d1" }, reply: "Playing on Den TV." });
+  assert.equal(plan("play heavy metal").kind, "reply", "not one of the household's playlists");
+  assert.match((plan("play heavy metal") as { reply: string }).reply, /couldn't find a playlist called heavy metal\. The playlists I can see are Dinner Jazz/);
+  assert.match((plan("play music in the garage") as { reply: string }).reply, /couldn't find a speaker called garage/);
+  assert.deepEqual(plan("pause the music in the den"), { kind: "reply", reply: "Music isn't playing on Den TV right now." });
+  assert.deepEqual(plan("skip", nothing), { kind: "reply", reply: "Nothing is playing right now." });
+  assert.match((plan("play", nothing) as { reply: string }).reply, /^Which speaker\?/);
+  assert.match((plan("play dinner jazz", nothing) as { reply: string }).reply, /^Which speaker\?/);
+  assert.deepEqual(plan("what's playing"), { kind: "reply", reply: "This is Here Comes the Sun by The Beatles on Kitchen Speaker." });
+  assert.deepEqual(plan("what's playing", nothing), { kind: "reply", reply: "Nothing is playing right now." });
+  const loud = { ...state, nowPlaying: { ...state.nowPlaying, speaker: { ...kitchen, volumePercent: 100 } } };
+  assert.deepEqual(plan("louder", loud), { kind: "reply", reply: "It's already as loud as it goes." });
+  const onTv = { ...state, nowPlaying: { ...state.nowPlaying, speaker: den } };
+  assert.deepEqual(plan("turn it up", onTv), { kind: "reply", reply: "Den TV doesn't let me change its volume." });
+});
+
+// --- Matching a spoken chore to a real one -----------------------------------------
+const chores = [
+  { id: 1, title: "Empty the dishwasher", assigneeName: "Ella Smith" },
+  { id: 2, title: "Do the dishes", assigneeName: "Sam Smith" },
+  { id: 3, title: "Do the dishes", assigneeName: "Ella Smith" },
+  { id: 4, title: "Take out the trash", assigneeName: null },
+  { id: 5, title: "Feed the cat", assigneeName: "Sam Smith" },
+  { id: 6, title: "Homework", assigneeName: "Ella Smith" },
+];
+check("matches chores", () => {
+  const pick = (spoken: string, person: string | null = null) => {
+    const found = matchChore(spoken, person, chores);
+    return found.kind === "match" ? found.chore.id : found.kind;
+  };
+  assert.equal(pick("empty the dishwasher"), 1);
+  assert.equal(pick("emptying the dishwasher"), 1);
+  assert.equal(pick("take out the trash"), 4);
+  assert.equal(pick("taking out the trash"), 4);
+  assert.equal(pick("trash"), 4);
+  assert.equal(pick("feeding the cat"), 5);
+  assert.equal(pick("homework", "ella"), 6);
+  assert.equal(pick("feed the cat"), 5);
+  assert.equal(pick("dishes"), "ambiguous");
+  assert.equal(pick("dishes", "sam"), 2);
+  assert.equal(pick("dishes", "ella"), 3);
+  assert.equal(pick("mow the lawn"), "none");
+  assert.equal(pick(""), "none");
+});
+
+// --- Spoken replies ------------------------------------------------------------------
+check("replies", () => {
+  assert.equal(timerReply({ type: "timer.start", seconds: 600, label: "pasta" }), "Pasta timer set for 10 minutes.");
+  assert.equal(timerReply({ type: "timer.start", seconds: 90, label: null }), "Timer set for 1 minute and 30 seconds.");
+  assert.equal(timerReply({ type: "timer.cancel", label: null, all: true }), "Cancelling all timers.");
+  assert.equal(choresReply([]), "There are no chores left for today. Nice work!");
+  assert.equal(
+    choresReply([{ title: "Feed the cat", assigneeName: "Sam Smith", awaitingApproval: false }, { title: "Sweep", assigneeName: null, awaitingApproval: false }]),
+    "There are 2 chores left: Sam: Feed the cat and Sweep.",
+  );
+  assert.equal(mealsReply([{ mealType: "dinner", meal: "Tacos" }], "dinner"), "Dinner today is Tacos.");
+  assert.equal(mealsReply([], "lunch"), "There's nothing on the meal plan for lunch today.");
+  assert.equal(
+    mealsReply([{ mealType: "dinner", meal: "Tacos" }, { mealType: "breakfast", meal: "Oatmeal" }], null),
+    "Today's meals: breakfast, Oatmeal and dinner, Tacos.",
+  );
+  assert.equal(calendarReply([]), "There's nothing on the calendar today.");
+  assert.equal(
+    calendarReply([{ title: "Swim", allDay: false, time: "4:30 PM" }, { title: "Grandma visiting", allDay: true, time: null }]),
+    "There are 2 things on the calendar today: Swim at 4:30 PM and Grandma visiting, all day.",
+  );
+  const reminders = [
+    { title: "Brush teeth", time: "19:30", personName: "Ella Smith", doneToday: false },
+    { title: "Vitamins", time: "08:00", personName: null, doneToday: false },
+    { title: "Trash", time: "18:00", personName: null, doneToday: true },
+  ];
+  assert.equal(remindersReply(reminders, "14:00"), "There's 1 reminder left today: Ella, Brush teeth at 7:30 PM.");
+  assert.equal(remindersReply(reminders, "20:00"), "There are no more reminders today.");
+  assert.equal(weatherReply(null), "The weather isn't set up on this screen yet.");
+  assert.equal(
+    weatherReply({ temperatureF: 33.6, code: 3, highF: 40, lowF: 28, rainChancePct: 40 }),
+    "It's 34 degrees and cloudy, with a high of 40 and a low of 28. There's a 40 percent chance of rain.",
+  );
+  const today = todayReply({ weather: null, events: null, chores: [], meals: [{ mealType: "dinner", meal: "Soup" }], reminders: [], nowTime: "09:00" });
+  assert.equal(today, "Dinner today is Soup. There are no chores left for today. Nice work!");
+});
+
+// --- Rate limits -----------------------------------------------------------------------
+check("rate limits", () => {
+  const perHousehold = new SlidingWindowLimiter(2, 60_000);
+  const overall = new SlidingWindowLimiter(3, 60_000);
+  const rules = [{ limiter: perHousehold, perHousehold: true }, { limiter: overall, perHousehold: false }];
+  const t = 1_000_000;
+  assert.equal(takeVoiceSlot(rules, 1, t), true);
+  assert.equal(takeVoiceSlot(rules, 1, t + 1), true);
+  assert.equal(takeVoiceSlot(rules, 1, t + 2), false, "household 1 is full");
+  assert.equal(takeVoiceSlot(rules, 2, t + 3), true, "household 2 has its own bucket");
+  assert.equal(takeVoiceSlot(rules, 3, t + 4), false, "the overall bucket is full");
+  assert.equal(takeVoiceSlot(rules, 1, t + 60_001), true, "the window slides");
+});
+
+
+// --- Audio clip checks (they bound what the paid transcription can cost) -----------
+function wav(seconds: number, { sampleRate = 16000, channels = 1, bits = 16, byteRate, blockAlign, format = 1 }: {
+  sampleRate?: number; channels?: number; bits?: number; byteRate?: number; blockAlign?: number; format?: number;
+} = {}): Buffer {
+  const align = blockAlign ?? channels * bits / 8;
+  const rate = byteRate ?? sampleRate * channels * bits / 8;
+  const dataBytes = Math.round(seconds * sampleRate * channels * bits / 8);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "latin1");
+  header.writeUInt32LE(36 + dataBytes, 4);
+  header.write("WAVE", 8, "latin1");
+  header.write("fmt ", 12, "latin1");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(format, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(rate, 28);
+  header.writeUInt16LE(align, 32);
+  header.writeUInt16LE(bits, 34);
+  header.write("data", 36, "latin1");
+  header.writeUInt32LE(dataBytes, 40);
+  return Buffer.concat([header, Buffer.alloc(dataBytes)]);
+}
+function webm(bytes: number): Buffer {
+  const buffer = Buffer.alloc(bytes);
+  Buffer.from([0x1a, 0x45, 0xdf, 0xa3]).copy(buffer);
+  return buffer;
+}
+function withPrefix(prefix: string, offset: number, bytes = 4000): Buffer {
+  const buffer = Buffer.alloc(bytes);
+  buffer.write(prefix, offset, "latin1");
+  return buffer;
+}
+
+check("sniffs audio formats from the bytes", () => {
+  assert.equal(sniffAudioFormat(webm(2000)), "webm");
+  assert.equal(sniffAudioFormat(withPrefix("OggS", 0)), "ogg");
+  assert.equal(sniffAudioFormat(withPrefix("ftyp", 4)), "mp4");
+  assert.equal(sniffAudioFormat(withPrefix("ID3", 0)), "mp3");
+  assert.equal(sniffAudioFormat(wav(1)), "wav");
+  assert.equal(sniffAudioFormat(withPrefix("<html>", 0)), null);
+  assert.equal(sniffAudioFormat(Buffer.alloc(4)), null);
+});
+
+check("WAV header must be honest", () => {
+  const info = readWavHeader(wav(5));
+  assert.ok(info);
+  assert.equal(info.sampleRate, 16000);
+  assert.ok(Math.abs(info.seconds - 5) < 0.01);
+  // A made-up byte rate that would make a long clip look short.
+  assert.equal(readWavHeader(wav(5, { byteRate: 16000 * 2 * 1000 })), null);
+  assert.equal(readWavHeader(wav(5, { byteRate: 1 })), null);
+  assert.equal(readWavHeader(wav(5, { blockAlign: 7 })), null);
+  // Odd values are refused outright.
+  assert.equal(readWavHeader(wav(1, { sampleRate: 4000 })), null);
+  assert.equal(readWavHeader(wav(1, { sampleRate: 96000 })), null);
+  assert.equal(readWavHeader(wav(1, { channels: 6 })), null);
+  assert.equal(readWavHeader(wav(1, { bits: 12 })), null);
+  assert.equal(readWavHeader(wav(1, { format: 2 })), null);
+  assert.equal(readWavHeader(wav(1, { format: 0xfffe })), null, "extensible can hide compressed audio");
+  assert.ok(readWavHeader(wav(1, { sampleRate: 48000, channels: 2, bits: 16 })));
+  assert.ok(readWavHeader(wav(1, { sampleRate: 8000, bits: 8 })));
+  // Other chunks before "fmt " (macOS's say writes a JUNK chunk first).
+  const plain = wav(2);
+  const junk = Buffer.alloc(36);
+  junk.write("JUNK", 0, "latin1");
+  junk.writeUInt32LE(28, 4);
+  const withJunk = Buffer.concat([plain.subarray(0, 12), junk, plain.subarray(12)]);
+  assert.ok(Math.abs((readWavHeader(withJunk)?.seconds ?? 0) - 2) < 0.01);
+  // No data chunk, or a fmt chunk that's cut short: refused.
+  assert.equal(readWavHeader(plain.subarray(0, 36)), null);
+  const noData = Buffer.from(plain);
+  noData.write("JUNK", 36, "latin1");
+  assert.equal(readWavHeader(noData), null);
+});
+
+check("clip size and length limits", () => {
+  assert.deepEqual(checkVoiceClip(webm(40_000)), { ok: true, format: "webm" });
+  assert.deepEqual(checkVoiceClip(webm(COMPRESSED_MAX_BYTES)), { ok: true, format: "webm" });
+  assert.equal((checkVoiceClip(webm(COMPRESSED_MAX_BYTES + 1)) as { status: number }).status, 413);
+  assert.equal((checkVoiceClip(withPrefix("OggS", 0, COMPRESSED_MAX_BYTES + 1)) as { status: number }).status, 413);
+  assert.equal((checkVoiceClip(withPrefix("ID3", 0, COMPRESSED_MAX_BYTES + 1)) as { status: number }).status, 413);
+  assert.equal((checkVoiceClip(webm(AUDIO_UPLOAD_MAX_BYTES + 1)) as { status: number }).status, 413);
+  assert.equal((checkVoiceClip(webm(500)) as { status: number }).status, 400);
+  assert.equal((checkVoiceClip(withPrefix("<html>", 0)) as { status: number }).status, 415);
+  // WAV is judged by its (checked) length: 12 s of 16 kHz mono is bigger than the
+  // compressed cap but fine; 13 s isn't; neither is a header that lies.
+  assert.deepEqual(checkVoiceClip(wav(10)), { ok: true, format: "wav" });
+  assert.deepEqual(checkVoiceClip(wav(WAV_MAX_SECONDS)), { ok: true, format: "wav" });
+  assert.equal((checkVoiceClip(wav(WAV_MAX_SECONDS + 1)) as { status: number }).status, 413);
+  assert.equal((checkVoiceClip(wav(3, { sampleRate: 48000, channels: 2 })) as { status: number }).status, 413, "too big to read");
+  assert.equal((checkVoiceClip(wav(15, { byteRate: 16000 * 2 * 100 })) as { status: number }).status, 415);
+});
+
+if (failures > 0) {
+  console.error(`\n${failures} voice command check(s) failed.`);
+  process.exit(1);
+}
+console.log("voice command tests passed");

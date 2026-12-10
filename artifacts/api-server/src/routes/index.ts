@@ -23,6 +23,7 @@ import storesRouter from "./stores";
 import inventoryRouter from "./inventory";
 import walletsRouter from "./wallets";
 import kioskRouter from "./kiosk";
+import kioskVoiceRouter from "./kioskVoice";
 import hatchRouter from "./hatch";
 import spotifyRouter from "./spotify";
 import remindersRouter from "./reminders";
@@ -35,6 +36,7 @@ router.use(authRouter);
 router.use(meRouter);
 // Mounted before requireApprovedHousehold: the wall screen is paired with a key, not signed in.
 router.use(kioskRouter);
+router.use(kioskVoiceRouter);
 router.use(requireApprovedHousehold);
 router.use(householdRouter);
 router.use(onboardingRouter);

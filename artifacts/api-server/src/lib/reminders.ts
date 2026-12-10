@@ -4,6 +4,8 @@
 import { isDateOnly } from "./maintenanceDates";
 
 export const REMINDER_TITLE_MAX = 120;
+/** Most reminders one household can have, however they were added. */
+export const MAX_REMINDERS = 100;
 /** Sunday = 1, Monday = 2, … Saturday = 64, as in `kiosk_reminders.days`. */
 export const ALL_DAYS = 127;
 

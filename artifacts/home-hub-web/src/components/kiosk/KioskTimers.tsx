@@ -13,7 +13,7 @@ export interface KioskTimer {
 }
 
 const STORAGE_KEY = "kiosk-timers";
-const MAX_TIMERS = 6;
+export const MAX_TIMERS = 6;
 /** A finished timer rings this long before giving up on its own. */
 const RING_FOR_MS = 2 * 60_000;
 const RING_EVERY_MS = 4_000;

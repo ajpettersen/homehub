@@ -1,0 +1,890 @@
+// Voice commands for the wall screen (/kiosk). Turns what someone said into
+// exactly one of the few things the screen is allowed to do, or a polite
+// refusal. Kept free of database imports so it can be unit tested on its own.
+//
+// The wall screen has no sign-in, so this is deliberately a small, separate
+// handler: plain pattern matching, no AI, and never the signed-in assistant's
+// tools in routes/ai.ts. Anything it doesn't recognise is refused.
+
+import { REMINDER_TITLE_MAX } from "./reminders";
+
+export const VOICE_TEXT_MAX = 300;
+export const MAX_TIMER_SECONDS = 24 * 60 * 60;
+
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "reminders";
+export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
+export type MusicControl = "play" | "pause" | "next" | "previous";
+/** How far "turn it up" moves the volume, in percent. */
+export const VOLUME_STEP = 10;
+
+export type VoiceAction =
+  // Timers live only on the screen, so these are handed back for it to run.
+  | { type: "timer.start"; seconds: number; label: string | null }
+  | { type: "timer.cancel"; label: string | null; all: boolean }
+  | { type: "timer.check"; label: string | null }
+  // These happen on the server.
+  | { type: "reminder.add"; title: string; day: "today" | "tomorrow"; time: string }
+  | { type: "chore.complete"; choreName: string; person: string | null }
+  | { type: "read"; topic: ReadTopic; mealType: MealType | null }
+  // Music: only playback on the household's Spotify speakers (lib/kioskMusic.ts).
+  | { type: "music.control"; command: MusicControl; speaker: string | null }
+  | { type: "music.volume"; change: "up" | "down" | "set"; percent: number | null; speaker: string | null }
+  | { type: "music.playlist"; name: string; speaker: string | null }
+  | { type: "music.status" }
+  // Nothing happens; `reply` says why.
+  | { type: "refused"; reply: string }
+  | { type: "not_understood"; reply: string };
+
+export interface VoiceContext {
+  /** The screen's wall-clock time, "HH:MM". Needed for "in 20 minutes" and for guessing am/pm. */
+  localTime?: string | null;
+}
+
+export const NOT_ALLOWED_REPLY = "Sorry, I can't do that from the wall screen. You can do it in the HomeHub app.";
+export const NOT_UNDERSTOOD_REPLY = "Sorry, I didn't catch that. You can ask me to set a timer, play music, add a reminder, check off a chore, or tell you about today.";
+export const MUSIC_ACCOUNT_REPLY = "From the wall screen I can only play and control music. Saving songs or changing playlists happens in Spotify.";
+
+// ---------------------------------------------------------------------------
+// Text clean-up
+
+const NUMBER_WORDS: Record<string, number> = {
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
+  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
+  seventeen: 17, eighteen: 18, nineteen: 19,
+};
+const TENS_WORDS: Record<string, number> = {
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+};
+
+/** "twenty five" → "25", "three thirty" → "3 30". Leaves "for", "to" and "a" alone. */
+export function numbersToDigits(text: string): string {
+  const words = text.split(" ");
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (word in TENS_WORDS) {
+      const next = words[i + 1];
+      const unit = next !== undefined ? NUMBER_WORDS[next] : undefined;
+      if (unit !== undefined && unit >= 1 && unit <= 9) {
+        out.push(String(TENS_WORDS[word] + unit));
+        i++;
+      } else {
+        out.push(String(TENS_WORDS[word]));
+      }
+    } else if (word in NUMBER_WORDS) {
+      out.push(String(NUMBER_WORDS[word]));
+    } else {
+      out.push(word);
+    }
+  }
+  return out.join(" ");
+}
+
+/** Lower-case, spell-out-free, punctuation-free text with wake words and "please" removed. */
+export function normalizeTranscript(raw: string): string {
+  let text = raw.toLowerCase().slice(0, VOICE_TEXT_MAX);
+  text = text.replace(/[’‘]/g, "'");
+  text = text.replace(/\b([ap])\.\s?m\.?/g, "$1m");
+  text = text.replace(/\b([ap]) m\b/g, "$1m");
+  text = text.replace(/-/g, " ");
+  // Keep ":" inside times like 3:30 and "'" inside words; drop everything else.
+  text = text.replace(/(\d):(\d)/g, "$1\u0000$2").replace(/[^a-z0-9'\u0000\s.]/g, " ").replace(/\u0000/g, ":");
+  text = text.replace(/(\d)\.(\d)/g, "$1\u0000$2").replace(/\./g, " ").replace(/\u0000/g, ".");
+  text = text.replace(/\s+/g, " ").trim();
+  text = numbersToDigits(text);
+  // Things people say around a command that don't change it.
+  const fillers = [
+    /^(hey |ok |okay |hi )?(home ?hub|alexa|computer)\b ?/,
+    /^(um+|uh+|so|ok|okay|hey|please|and)\b ?/,
+    /^(can|could|would|will) you (please )?/,
+    /^(i want you to|i'd like you to|i need you to|i want to|i'd like to|i need to|let's|lets) /,
+    /^please /,
+  ];
+  for (let pass = 0; pass < 3; pass++) {
+    for (const filler of fillers) text = text.replace(filler, "");
+  }
+  text = text.replace(/ (please|thanks|thank you)$/, "").replace(/ (please|thanks|thank you)$/, "");
+  return text.trim();
+}
+
+// ---------------------------------------------------------------------------
+// Durations ("10 minutes", "an hour and a half", "1 hour 30 minutes")
+
+const UNIT_SECONDS: Array<[RegExp, number]> = [
+  [/^(hours?|hrs?|h)$/, 3600],
+  [/^(minutes?|mins?|m)$/, 60],
+  [/^(seconds?|secs?|s)$/, 1],
+];
+
+function unitSeconds(word: string): number | null {
+  for (const [pattern, seconds] of UNIT_SECONDS) if (pattern.test(word)) return seconds;
+  return null;
+}
+
+const DURATION_PATTERN = new RegExp(
+  String.raw`(?:\b(?:\d+(?:\.\d+)?|a|an|a couple of|a couple|a few|half an?|half a)\s*(?:hours?|hrs?|minutes?|mins?|seconds?|secs?)\b(?:\s*and a half)?(?:\s*(?:and|,)?\s*)?)+`,
+  "g",
+);
+
+/** Finds a duration in the text. Returns its length and the exact words used, so they can be removed. */
+export function parseDuration(text: string): { seconds: number; matched: string } | null {
+  const candidates = text.match(DURATION_PATTERN);
+  if (!candidates) return null;
+  const matched = candidates.map(match => match.trim()).sort((a, b) => b.length - a.length)[0];
+  let seconds = 0;
+  const parts = matched.matchAll(
+    /(\d+(?:\.\d+)?|a couple of|a couple|a few|half an?|half a|an|a)\s*(hours?|hrs?|minutes?|mins?|seconds?|secs?)\b(\s*and a half)?/g,
+  );
+  for (const part of parts) {
+    const unit = unitSeconds(part[2]);
+    if (unit === null) continue;
+    const amountWord = part[1];
+    let amount: number;
+    if (/^half/.test(amountWord)) amount = 0.5;
+    else if (amountWord === "a" || amountWord === "an") amount = 1;
+    else if (amountWord.startsWith("a couple")) amount = 2;
+    else if (amountWord === "a few") amount = 3;
+    else amount = Number(amountWord);
+    if (part[3]) amount += 0.5;
+    seconds += amount * unit;
+  }
+  seconds = Math.round(seconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  return { seconds, matched };
+}
+
+/** "1 hour 30 minutes", "5 minutes", "45 seconds" for speaking. */
+export function describeDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.round(totalSeconds));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  const parts: string[] = [];
+  if (hours) parts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
+  if (minutes) parts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);
+  if (rest && hours === 0) parts.push(`${rest} ${rest === 1 ? "second" : "seconds"}`);
+  if (parts.length === 0) return "0 seconds";
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
+// ---------------------------------------------------------------------------
+// Clock times ("at 3:30 pm", "at 7 in the morning", "at noon")
+
+function toMinutes(time: string): number | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(time);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function formatHHMM(minutes: number): string {
+  const h = Math.floor(minutes / 60) % 24;
+  const m = minutes % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+/** "19:30" → "7:30 PM", for speaking. */
+export function speakTime(time: string): string {
+  const minutes = toMinutes(time);
+  if (minutes === null) return time;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 12 && m === 0) return "noon";
+  if (h === 0 && m === 0) return "midnight";
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return `${hour12}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
+}
+
+const CLOCK_PATTERN = /\b(?:at|for|by) (?:(noon|midday|midnight)|(\d{1,2})(?::(\d{2})| (\d{2})(?! (?:minutes?|mins?|hours?|seconds?)))?(?: ?(am|pm|o'?clock|in the morning|in the afternoon|in the evening|at night|tonight))?)(?=\s|$)/;
+
+interface ClockTime {
+  matched: string;
+  hour: number;
+  minute: number;
+  /** "am"/"pm" when the speaker said so, otherwise null. */
+  meridiem: "am" | "pm" | null;
+}
+
+function findClockTime(text: string): ClockTime | null {
+  for (const match of text.matchAll(new RegExp(CLOCK_PATTERN.source, "g"))) {
+    const clock = readClockMatch(match);
+    if (clock) return clock;
+  }
+  return null;
+}
+
+function readClockMatch(match: RegExpExecArray | RegExpMatchArray): ClockTime | null {
+  if (match[1]) {
+    return { matched: match[0], hour: match[1] === "midnight" ? 0 : 12, minute: 0, meridiem: match[1] === "midnight" ? "am" : "pm" };
+  }
+  const hour = Number(match[2]);
+  const minute = Number(match[3] ?? match[4] ?? 0);
+  if (hour > 23 || minute > 59) return null;
+  const suffix = match[5] ?? "";
+  let meridiem: "am" | "pm" | null = null;
+  if (suffix === "am" || suffix === "in the morning") meridiem = "am";
+  else if (suffix === "pm" || /afternoon|evening|night|tonight/.test(suffix)) meridiem = "pm";
+  if (hour > 12 || hour === 0) meridiem = null; // already 24-hour
+  // "for 5" without am/pm is more likely a quantity than a time.
+  if (match[0].startsWith("for ") && !suffix && match[3] === undefined) return null;
+  return { matched: match[0], hour, minute, meridiem };
+}
+
+/** Turns a spoken clock time into "HH:MM", guessing am/pm when it wasn't said. */
+function resolveClockTime(clock: ClockTime, day: "today" | "tomorrow", nowMinutes: number | null, saidTonight: boolean): string {
+  let hour = clock.hour;
+  if (clock.meridiem === "pm" && hour < 12) hour += 12;
+  else if (clock.meridiem === "am" && hour === 12) hour = 0;
+  else if (clock.meridiem === null && hour >= 1 && hour <= 12) {
+    const morning = (hour % 12) * 60 + clock.minute;
+    const afternoon = morning + 12 * 60;
+    if (saidTonight) hour = hour === 12 ? 12 : hour + 12;
+    else if (day === "today" && nowMinutes !== null) {
+      // The next time it'll be that o'clock today.
+      hour = morning > nowMinutes ? hour % 12 : afternoon > nowMinutes ? (hour % 12) + 12 : hour % 12;
+    } else {
+      // Tomorrow, or no clock to go by: 7–11 is morning, 12 is noon, 1–6 is afternoon.
+      hour = hour >= 7 && hour <= 11 ? hour : hour === 12 ? 12 : hour + 12;
+    }
+  }
+  return formatHHMM((hour % 24) * 60 + clock.minute);
+}
+
+// ---------------------------------------------------------------------------
+// Refusals: things the signed-in app can do but the wall screen must not.
+
+const REFUSALS: Array<[RegExp, string]> = [
+  [/\b(grocer(y|ies)|shopping|pantry|inventory)\b/, "I can't change the grocery list from the wall screen. You can do that in the HomeHub app."],
+  [/\b(recipes?|cookbook)\b/, "I can't change recipes from the wall screen. You can do that in the HomeHub app."],
+  [/\b(meal plan|meals?|dinner|lunch|breakfast)\b.*\b(add|change|swap|move|remove|delete|replace|make it)\b|\b(add|plan|change|swap|move|remove|delete|replace)\b.*\b(meal plan|meals?|dinner|lunch|breakfast)\b/,
+    "I can only read out the meal plan from the wall screen. You can change it in the HomeHub app."],
+  [/\b(maintenance|furnace|filter)\b/, "I can't change maintenance tasks from the wall screen. You can do that in the HomeHub app."],
+  [/\b(money|allowance|pay|paid|payment|wallet|cash|dollars?|cents|bank|transfer|reward)\b/, "I can't do anything with money from the wall screen. A parent can do that in the HomeHub app."],
+  [/\b(buy|order|purchase)\b/, NOT_ALLOWED_REPLY],
+  [/\b(lock|unlock|door|garage|alarm system|password|sign in|log in|settings?|pair|unpair)\b/, NOT_ALLOWED_REPLY],
+  [/\b(delete|remove|erase|clear|wipe|reset|undo|uncheck|cancel|turn off|edit|change|update|rename|move|reschedule|snooze|skip|assign|approve|reject)\b.*\b(chores?|reminders?|calendar|events?|appointments?|tasks?|to ?dos?|lists?)\b/,
+    "I can't change or remove that from the wall screen. You can do it in the HomeHub app."],
+  [/\b(add|create|make|new|schedule)\b.*\b(chores?|events?|appointments?|tasks?|to ?dos?|lists?)\b/,
+    "I can't add that from the wall screen. You can do it in the HomeHub app."],
+  [/^(add|put|create|delete|remove|send|text|email|message|call)\b/, NOT_ALLOWED_REPLY],
+];
+
+function refusalFor(text: string): string | null {
+  for (const [pattern, reply] of REFUSALS) if (pattern.test(text)) return reply;
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Timers
+
+const TIMER_WORD = /\b(timers?|countdown)\b/;
+
+function cleanLabel(words: string): string | null {
+  const label = words
+    .replace(/\b(the|my|a|an|all|of|called|named|labeled|labelled|for|one|timers?|countdown|please)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!label || label.length > 40 || /\d/.test(label)) return null;
+  return label;
+}
+
+function parseTimer(text: string): VoiceAction | null {
+  const mentionsTimer = TIMER_WORD.test(text);
+
+  // Cancel: "cancel the pasta timer", "stop all timers", "stop" (while one rings).
+  if (/^(stop|silence|quiet|shut up|enough|dismiss)( (it|that|the alarm|the timer|the beeping|the noise))?$/.test(text)) {
+    return { type: "timer.cancel", label: null, all: false };
+  }
+  const cancel = /^(?:cancel|stop|clear|delete|remove|turn off|end|dismiss|kill|reset)\s+(.*?)\b(timers?|countdown)\b(.*)$/.exec(text);
+  if (cancel) {
+    const all = /\ball\b|\btimers\b|\bevery\b/.test(cancel[1] + cancel[2]);
+    return { type: "timer.cancel", label: all ? null : cleanLabel(`${cancel[1]} ${cancel[3]}`), all };
+  }
+
+  // Check: "how much time is left", "how long on the pasta timer", "check the timer".
+  if (/^(how (much|long)|what's left|what is left|time left|check|is the .*timer)\b/.test(text)
+    && (mentionsTimer || /\b(time|left|remaining)\b/.test(text))
+    && !/\b(today|tomorrow|calendar|chores?|dinner|weather)\b/.test(text)) {
+    const labelMatch = /\b(?:on|for) (?:the |my )?(.+?) (?:timer|countdown)\b/.exec(text) ?? /\b(?:the|my) (.+?) (?:timer|countdown)\b/.exec(text);
+    return { type: "timer.check", label: labelMatch ? cleanLabel(labelMatch[1]) : null };
+  }
+
+  // Start: "set a timer for 10 minutes", "10 minute pasta timer", "timer 5 minutes for eggs".
+  if (!mentionsTimer) return null;
+  const duration = parseDuration(text);
+  if (!duration) {
+    if (mentionsTimer && /^(set|start|make|create|add|put|begin|timer)\b/.test(text)) {
+      return { type: "not_understood", reply: "How long should the timer be? Say something like \"set a timer for 10 minutes\"." };
+    }
+    return null;
+  }
+  if (duration.seconds > MAX_TIMER_SECONDS) {
+    return { type: "not_understood", reply: "Timers can be up to 24 hours long." };
+  }
+  // Label: whatever's left once the verb, duration and filler words are gone.
+  let rest = text.replace(duration.matched, " ");
+  rest = rest.replace(/^(?:please )?(?:set|start|make|create|add|put on|put|begin|give me|count ?down)\b/, " ");
+  rest = rest.replace(/\b(?:on|in)\b/g, " ");
+  let label: string | null = null;
+  const named = /\b(?:called|named|labeled|labelled)\s+(.+)$/.exec(rest);
+  if (named) label = cleanLabel(named[1]);
+  else {
+    const forWhat = /\bfor (?:the |my )?([a-z' ]+?)\s*$/.exec(rest);
+    const beforeTimer = /^(?:\s*(?:a|an|the|my)\s+)?([a-z' ]*?)\s*(?:timer|countdown)\b/.exec(rest.trim());
+    label = cleanLabel(forWhat?.[1] ?? "") ?? cleanLabel(beforeTimer?.[1] ?? "");
+  }
+  return { type: "timer.start", seconds: duration.seconds, label };
+}
+
+// ---------------------------------------------------------------------------
+// Music ("pause", "skip", "turn it up in the kitchen", "play the dinner playlist")
+
+const MUSIC_NOUN = String.raw`(?:the |some |my |this |that )?(?:music|songs?|tracks?|spotify|tunes|playback|playlist|it|this|that)`;
+const NOT_A_SPEAKER = /^(\d+(?: percent)?|music|songs?|tracks?|spotify|tunes|it|this|that|repeat|shuffle|loud|full|blast|max|maximum|background|again|now|please)$/;
+
+/** "play music in the kitchen" → speaker "kitchen". */
+function splitSpeaker(text: string): { rest: string; speaker: string | null } {
+  const match = /^(.+?)\s+(?:in|on|through) (?:the )?([a-z0-9' ]+?)(?: speakers?| room| tv)?$/.exec(text);
+  if (!match || NOT_A_SPEAKER.test(match[2].trim()) || /^(turn|switch|put|carry|keep|go)$/.test(match[1])) return { rest: text, speaker: null };
+  return { rest: match[1].trim(), speaker: match[2].trim() };
+}
+
+// Anything that would change the Spotify account is refused outright.
+const MUSIC_ACCOUNT_CHANGE = /\b(like|love|heart|save|follow|unfollow|add|remove|delete|create|make|rename|edit|share|download|subscribe)\b.*\b(songs?|tracks?|playlists?|albums?|artists?|library|podcasts?|episodes?|favou?rites?)\b|^(like|love|heart|save|favou?rite) (this|it|that)( song| track)?$|\b(spotify) (account|password|plan|premium|subscription|settings?)\b/;
+
+function parseMusic(text: string): VoiceAction | null {
+  if (/^(what's|what is|whats) (playing|this song|that song|the song|this track)\b|^what song is (this|that|playing)|^(who|what band) (sings|is singing|is this|is playing)\b|^what (are we|am i) listening to/.test(text)) {
+    return { type: "music.status" };
+  }
+
+  const { rest, speaker } = splitSpeaker(text);
+  const noun = MUSIC_NOUN;
+  const exact = (pattern: string) => new RegExp(`^(?:${pattern})$`).test(rest);
+
+  if (exact(String.raw`(?:pause|stop|halt|turn off|switch off|kill)(?: ${noun})?|${noun} (?:off|stop)|pause (?:it|this)(?: for a (?:second|minute))?`)
+    && rest !== "stop" && !(rest === "turn off" && !speaker)) {
+    return { type: "music.control", command: "pause", speaker };
+  }
+  if (exact(String.raw`(?:play|resume|unpause|continue|start|turn on|switch on|keep playing|put on)(?: ${noun})?(?: again| back on)?|(?:resume|start|continue) playing(?: ${noun})?`)) {
+    return { type: "music.control", command: "play", speaker };
+  }
+  if (exact(String.raw`(?:skip|next|skip ahead|skip forward)(?: (?:this|the|to the next|ahead))?(?: (?:song|track|one))?|(?:next|another|different) (?:song|track)|(?:change|switch) (?:the )?(?:song|track)|play (?:the )?next(?: song| track| one)?`)) {
+    return { type: "music.control", command: "next", speaker };
+  }
+  if (exact(String.raw`(?:previous|go back|back|last)(?: (?:a |one ))?(?: (?:song|track|one))?|(?:play|go to) (?:the )?(?:previous|last)(?: (?:song|track|one))?|(?:replay|restart) (?:this|the) (?:song|track)`)) {
+    return { type: "music.control", command: "previous", speaker };
+  }
+
+  const amount = String.raw`(?: (?:a |just a )?(?:little|bit|little bit|touch|notch|lot|lot more|lot less))?`;
+  const up = String.raw`turn (?:it|the music|the volume|this|that|the sound) up|turn up (?:the )?(?:music|volume|sound|it)|(?:volume|sound) up|louder|(?:make it |a bit |a little )?louder|(?:raise|increase|boost) (?:the )?volume|crank it(?: up)?|pump it up`;
+  const down = String.raw`turn (?:it|the music|the volume|this|that|the sound) down|turn down (?:the )?(?:music|volume|sound|it)|(?:volume|sound) down|(?:make it |a bit |a little )?(?:quieter|softer)|quieter|softer|(?:lower|decrease|reduce) (?:the )?volume|not so loud|too loud`;
+  if (new RegExp(`^(?:${up})${amount}(?: please)?$`).test(rest)) {
+    return { type: "music.volume", change: "up", percent: /\blot\b/.test(rest) ? VOLUME_STEP * 2 : VOLUME_STEP, speaker };
+  }
+  if (new RegExp(`^(?:${down})${amount}(?: please)?$`).test(rest)) {
+    return { type: "music.volume", change: "down", percent: /\blot\b/.test(rest) ? VOLUME_STEP * 2 : VOLUME_STEP, speaker };
+  }
+  if (/^(mute|silence the music|mute (it|the music|the speaker))$/.test(rest)) {
+    return { type: "music.volume", change: "set", percent: 0, speaker };
+  }
+  const setVolume = /^(?:set |turn |change |put )?(?:the )?(?:volume|sound)(?: to| at| level)? (\d{1,3})( percent| %)?$|^volume (\d{1,3})( percent| %)?$/.exec(rest);
+  if (setVolume) {
+    const value = Number(setVolume[1] ?? setVolume[3]);
+    const saidPercent = !!(setVolume[2] ?? setVolume[4]);
+    // "Volume 5" means 5 out of 10, the way speakers usually count.
+    const percent = !saidPercent && value <= 10 ? value * 10 : value;
+    if (percent > 100) return { type: "not_understood", reply: "Volume goes from 0 to 10, or 0 to 100 percent." };
+    return { type: "music.volume", change: "set", percent, speaker };
+  }
+
+  // "play the dinner playlist", "put on chill vibes", "play my road trip playlist on spotify"
+  const play = /^(?:play|put on|shuffle|play me|i want to hear|let's hear|lets hear|listen to)\s+(.+)$/.exec(rest);
+  if (play) {
+    const name = play[1]
+      .replace(/\s+(?:on|from) spotify$/, "")
+      .replace(/^(?:the |my |our |some |a )?(?:playlist |list )?(?:called |named )?/, "")
+      .replace(/\s+(?:playlist|play list|mix)$/, "")
+      .replace(/^(?:the |my |our |some )/, "")
+      .trim();
+    if (!name || NOT_A_SPEAKER.test(name) || /^(music|some music|a song|something|anything|songs)$/.test(name)) {
+      return { type: "music.control", command: "play", speaker };
+    }
+    return { type: "music.playlist", name, speaker };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Reminders ("remind me to take out the trash at 7 pm", "remind me tomorrow at 8 to call grandma")
+
+const OTHER_DAY = /\b(on (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|next month|this weekend|every ?day|every|each|weekly|daily|weekdays|weekends|day after tomorrow|in \d+ days|on the \d+(st|nd|rd|th)?)\b/;
+
+function parseReminder(text: string, context: VoiceContext): VoiceAction | null {
+  const start = /^(?:remind|set (?:a |an |up a )?reminder|add (?:a |an )?reminder|create (?:a |an )?reminder|make (?:a |an )?reminder|new reminder|reminder)\b\s*(.*)$/.exec(text);
+  if (!start) return null;
+  let rest = ` ${start[1]} `;
+
+  // Who it's for: "remind ella to …" becomes "Ella, …".
+  let person: string | null = null;
+  const who = /^ (me|us|everyone|everybody|the kids|the family|[a-z']+) (?=to |about |that |at |in |tomorrow|today|tonight|this )/.exec(rest);
+  if (who) {
+    if (!["me", "us", "everyone", "everybody", "the kids", "the family"].includes(who[1]) && text.startsWith("remind ")) person = who[1];
+    rest = rest.slice(who[0].length - 1);
+  }
+
+  if (OTHER_DAY.test(rest)) {
+    return { type: "refused", reply: "From the wall screen I can only set reminders for today or tomorrow. You can set others in the HomeHub app." };
+  }
+
+  let day: "today" | "tomorrow" = "today";
+  if (/\btomorrow\b/.test(rest)) day = "tomorrow";
+  const saidTonight = /\b(tonight|this evening)\b/.test(rest);
+  const saidMorning = /\b(in the morning|this morning|tomorrow morning)\b/.test(rest);
+  const saidAfternoon = /\b(this afternoon|tomorrow afternoon|in the afternoon|this evening|tomorrow evening|tomorrow night)\b/.test(rest);
+  rest = rest.replace(/\b(tomorrow|today|tonight)( (morning|afternoon|evening|night))?\b/g, " ")
+    .replace(/\bthis (morning|afternoon|evening)\b/g, " ");
+
+  const nowMinutes = context.localTime ? toMinutes(context.localTime) : null;
+  let time: string | null = null;
+
+  const relative = /\bin (\d+(?:\.\d+)?|a|an|half an?|a couple of|a few) ?(hours?|hrs?|minutes?|mins?)( and a half)?\b/.exec(rest);
+  if (relative) {
+    const duration = parseDuration(relative[0].replace(/^in /, ""));
+    if (!duration) return null;
+    if (nowMinutes === null) {
+      return { type: "not_understood", reply: "Tell me a time, like \"remind me at 4 PM to start dinner\"." };
+    }
+    const due = nowMinutes + Math.ceil(duration.seconds / 60);
+    if (day === "tomorrow" || due >= 24 * 60 * 2) {
+      return { type: "refused", reply: "From the wall screen I can only set reminders for today or tomorrow." };
+    }
+    if (due >= 24 * 60) day = "tomorrow";
+    time = formatHHMM(due % (24 * 60));
+    rest = rest.replace(relative[0], " ");
+  } else {
+    const clock = findClockTime(rest);
+    if (clock) {
+      if (clock.meridiem === null && clock.hour >= 1 && clock.hour <= 12) {
+        if (saidMorning) clock.meridiem = "am";
+        else if (saidAfternoon) clock.meridiem = "pm";
+      }
+      time = resolveClockTime(clock, day, nowMinutes, saidTonight);
+      rest = rest.replace(clock.matched, " ");
+    }
+  }
+
+  // What to be reminded of: after "to", "about" or "that".
+  rest = rest.replace(/\s+/g, " ").trim();
+  let title = rest.replace(/^(?:and\s+)?(?:to|about|that|of|for)\s+/, "").replace(/\s+(?:at|on|in|by)$/, "").trim();
+  title = title.replace(/^(?:me|us|i|we) (?:to |need to |have to |should )/, "");
+  title = title.replace(/^(?:to|about|that)\s+/, "").trim();
+
+  if (!title) {
+    return { type: "not_understood", reply: "What should I remind you about? Say something like \"remind me at 4 PM to start dinner\"." };
+  }
+  if (!time) {
+    return { type: "not_understood", reply: "What time? Say something like \"remind me at 4 PM to start dinner\"." };
+  }
+  if (day === "today" && nowMinutes !== null && toMinutes(time)! <= nowMinutes) {
+    return { type: "not_understood", reply: `It's already past ${speakTime(time)}. Say "tomorrow" if you mean tomorrow.` };
+  }
+  // A reminder is only ever spoken back, so any wording is safe to store.
+  let finalTitle = title.charAt(0).toUpperCase() + title.slice(1);
+  if (person) finalTitle = `${person.charAt(0).toUpperCase()}${person.slice(1)}, ${title}`;
+  finalTitle = finalTitle.slice(0, REMINDER_TITLE_MAX);
+  return { type: "reminder.add", title: finalTitle, day, time };
+}
+
+// ---------------------------------------------------------------------------
+// Checking off a chore ("I finished the dishes", "mark take out the trash as done")
+
+const PAST_TENSE: Record<string, string> = {
+  fed: "feed", walked: "walk", cleaned: "clean", emptied: "empty", "took out": "take out", made: "make",
+  vacuumed: "vacuum", swept: "sweep", mopped: "mop", folded: "fold", washed: "wash", unloaded: "unload",
+  loaded: "load", cleared: "clear", watered: "water", practiced: "practice", practised: "practise",
+  brushed: "brush", tidied: "tidy", wiped: "wipe", dusted: "dust", mowed: "mow", raked: "rake",
+  scooped: "scoop", changed: "change", picked: "pick", put: "put", read: "read",
+};
+
+function parseChoreComplete(text: string): VoiceAction | null {
+  const clean = (name: string) => name
+    .replace(/\b(chore|as done|as finished|as complete|as completed|done|off|complete|completed|finished|now|already)\b/g, " ")
+    .replace(/^\s*(the|my|our|her|his|their)\s+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const patterns: Array<[RegExp, (m: RegExpExecArray) => { name: string; person: string | null }]> = [
+    [/^(?:mark|check off|tick off|cross off|check)\s+(.+?)\s+(?:as\s+)?(?:done|finished|complete|completed|off)$/, m => ({ name: m[1], person: null })],
+    [/^(?:check off|tick off|cross off|complete|finish)\s+(.+)$/, m => ({ name: m[1], person: null })],
+    [/^(?:i|we)(?:'ve| have)?\s+(?:just\s+)?(?:finished|done|did|completed)\s+(.+)$/, m => ({ name: m[1], person: null })],
+    [/^(?:i'm|i am|we're|we are)\s+(?:all\s+)?(?:done|finished) (?:with )?(.+)$/, m => ({ name: m[1], person: null })],
+    [/^([a-z']+)\s+(?:just\s+)?(?:finished|did|completed|has done|has finished|is done with)\s+(.+)$/, m => ({ name: m[2], person: m[1] })],
+    [/^(.+?)\s+(?:is|are)\s+(?:all\s+)?(?:done|finished|complete)$/, m => ({ name: m[1], person: null })],
+    // "I fed the dog", "Grandma walked the dog": the chore's own verb, in the past tense.
+    [new RegExp(`^([a-z']+)\\s+(?:just\\s+|already\\s+)?(${Object.keys(PAST_TENSE).join("|")})\\s+(.+)$`),
+      m => ({ name: `${PAST_TENSE[m[2]]} ${m[3]}`, person: ["i", "we"].includes(m[1]) ? null : m[1] })],
+  ];
+  for (const [pattern, pick] of patterns) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const { name, person } = pick(match);
+    const choreName = clean(name);
+    if (!choreName || /\b(timers?|reminders?|calendar|weather)\b/.test(choreName)) return null;
+    if (/^(it|that|this|everything|all|all of them|them|chores|all chores|all my chores|all the chores)$/.test(choreName)) {
+      return { type: "not_understood", reply: "Which chore? Check them off one at a time, like \"I finished emptying the dishwasher\"." };
+    }
+    const personName = person && !["i", "we", "she", "he", "they", "it", "that", "this"].includes(person) ? person : null;
+    return { type: "chore.complete", choreName, person: personName };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Reading things out
+
+function parseRead(text: string): VoiceAction | null {
+  const asks = /^(what|what's|whats|what are|what is|which|who|when|is|are|do|does|will|how|any|read|tell|list|give|show|say|check|today's|todays|good morning|morning|brief|briefing|my day|today)\b/.test(text)
+    || /\?$/.test(text);
+  if (!asks) return null;
+
+  if (/\b(weather|temperature|forecast|degrees|outside|rain|raining|snow|snowing|sunny|cold|hot|warm|jacket|coat|umbrella)\b/.test(text)) {
+    return { type: "read", topic: "weather", mealType: null };
+  }
+  const meal = /\b(breakfast|lunch|dinner|supper|snack)\b/.exec(text);
+  if (meal || /\b(meals?|menu|eating|to eat|for food)\b/.test(text)) {
+    const mealType = meal ? (meal[1] === "supper" ? "dinner" : meal[1]) as MealType : null;
+    return { type: "read", topic: "meals", mealType };
+  }
+  if (/\bchores?\b|\bjobs?\b/.test(text)) return { type: "read", topic: "chores", mealType: null };
+  if (/\breminders?\b/.test(text)) return { type: "read", topic: "reminders", mealType: null };
+  if (/\b(calendar|schedule|events?|appointments?|agenda|plans)\b/.test(text)) {
+    return { type: "read", topic: "calendar", mealType: null };
+  }
+  if (/\b(today|my day|our day|going on|happening|good morning|briefing|brief me|morning)\b/.test(text)) {
+    return { type: "read", topic: "today", mealType: null };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+
+/** Turns a transcript into exactly one allowed action, or a refusal. */
+export function parseVoiceCommand(raw: string, context: VoiceContext = {}): VoiceAction {
+  const text = normalizeTranscript(typeof raw === "string" ? raw : "");
+  if (!text) return { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };
+
+  // A reminder's wording is only ever spoken back, so "remind me to feed the
+  // dog and check the mail" is fine as one reminder.
+  const reminder = parseReminder(text, context);
+  if (reminder) return reminder;
+
+  // Asking for more than one thing at once ("set a timer and delete the chores")
+  // is refused rather than half done.
+  if (/\b(and|then|also)\s+(?:then\s+|also\s+)?(set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|what|what's|whats|play|pause|skip)\b/.test(text)) {
+    return { type: "refused", reply: "One thing at a time, please. Ask me again with just one request." };
+  }
+
+  const timer = parseTimer(text);
+  if (timer) return timer;
+
+  if (MUSIC_ACCOUNT_CHANGE.test(text)) return { type: "refused", reply: MUSIC_ACCOUNT_REPLY };
+  const music = parseMusic(text);
+  if (music) return music;
+
+  // Destructive or out-of-scope requests are refused before anything else gets a look,
+  // so "delete the chores" or "remove dinner" never reach the chore or read patterns.
+  const refusal = refusalFor(text);
+  if (refusal) return { type: "refused", reply: refusal };
+
+  const chore = parseChoreComplete(text);
+  if (chore) return chore;
+
+  const read = parseRead(text);
+  if (read) return read;
+
+  return { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };
+}
+
+// ---------------------------------------------------------------------------
+// Finding the chore someone named
+
+export interface ChoreCandidate {
+  id: number;
+  title: string;
+  assigneeName: string | null;
+}
+
+export type ChoreMatch<T extends ChoreCandidate> =
+  | { kind: "match"; chore: T }
+  | { kind: "ambiguous"; options: T[] }
+  | { kind: "none" };
+
+const STOP_WORDS = new Set(["the", "a", "an", "my", "our", "to", "of", "and", "up", "out", "off", "in", "on", "with", "for", "her", "his", "their"]);
+
+function stem(word: string): string {
+  return word
+    .replace(/'s$/, "")
+    .replace(/ing$/, "")
+    .replace(/ies$/, "y")
+    .replace(/es$/, "")
+    .replace(/s$/, "")
+    .replace(/e$/, "");
+}
+
+function choreWords(text: string): string[] {
+  return normalizeTranscript(text).split(" ").filter(word => word && !STOP_WORDS.has(word)).map(stem).filter(Boolean);
+}
+
+export type NameMatch<T> =
+  | { kind: "match"; item: T }
+  | { kind: "ambiguous"; options: T[] }
+  | { kind: "none" };
+
+/** How well a spoken name fits a real one, from 0 to 1. */
+function nameScore(said: string[], name: string): number {
+  const words = choreWords(name);
+  if (words.length === 0) return 0;
+  if (words.join(" ") === said.join(" ")) return 1;
+  const overlap = said.filter(word => words.includes(word)).length;
+  const union = new Set([...said, ...words]).size;
+  let score = overlap / union;
+  if (overlap === said.length || overlap === words.length) score = Math.max(score, 0.6 + 0.3 * (overlap / Math.max(said.length, words.length)));
+  return score;
+}
+
+/**
+ * Picks the item whose name best matches what was said. `bonus` nudges one
+ * item ahead of an otherwise equal one (a chore belonging to the named person).
+ */
+export function matchByName<T>(spoken: string, items: T[], nameOf: (item: T) => string, bonus: (item: T) => number = () => 0): NameMatch<T> {
+  const said = choreWords(spoken);
+  if (said.length === 0) return { kind: "none" };
+  const scored = items.map(item => ({ item, score: nameScore(said, nameOf(item)) + bonus(item) }))
+    .filter(entry => entry.score >= 0.5).sort((a, b) => b.score - a.score);
+  if (scored.length === 0) return { kind: "none" };
+  const best = scored[0].score;
+  const top = scored.filter(entry => best - entry.score < 0.04);
+  if (top.length === 1) return { kind: "match", item: top[0].item };
+  return { kind: "ambiguous", options: top.map(entry => entry.item) };
+}
+
+/** Picks the chore that best matches what was said, preferring the named person's chores. */
+export function matchChore<T extends ChoreCandidate>(spoken: string, person: string | null, chores: T[]): ChoreMatch<T> {
+  const found = matchByName(spoken, chores, chore => chore.title, chore =>
+    person && chore.assigneeName && chore.assigneeName.toLowerCase().split(" ")[0] === person.toLowerCase() ? 0.05 : 0);
+  // Same chore listed twice (one each for two kids) with no name given: ambiguous.
+  return found.kind === "match" ? { kind: "match", chore: found.item } : found;
+}
+
+// ---------------------------------------------------------------------------
+// Spoken replies
+
+export function joinForSpeech(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
+export function timerReply(action: Extract<VoiceAction, { type: `timer.${string}` }>): string {
+  if (action.type === "timer.start") {
+    return `${action.label ? `${capitalize(action.label)} timer` : "Timer"} set for ${describeDuration(action.seconds)}.`;
+  }
+  if (action.type === "timer.cancel") {
+    if (action.all) return "Cancelling all timers.";
+    return action.label ? `Cancelling the ${action.label} timer.` : "Stopping the timer.";
+  }
+  return ""; // The screen knows how much time is left, so it fills this in.
+}
+
+export function reminderReply(title: string, day: "today" | "tomorrow", time: string): string {
+  return `Okay, I'll remind you ${day === "tomorrow" ? "tomorrow " : ""}at ${speakTime(time)}: ${title}.`;
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export interface SpokenChore { title: string; assigneeName: string | null; awaitingApproval: boolean }
+export interface SpokenMeal { mealType: string; meal: string }
+export interface SpokenEvent { title: string; allDay: boolean; time: string | null }
+export interface SpokenReminder { title: string; time: string; personName: string | null; doneToday: boolean }
+export interface SpokenWeather { temperatureF: number; code: number; highF: number; lowF: number; rainChancePct: number }
+
+const SPOKEN_LIST_MAX = 6;
+
+function capList(items: string[], noun: string): string {
+  if (items.length <= SPOKEN_LIST_MAX) return joinForSpeech(items);
+  return `${items.slice(0, SPOKEN_LIST_MAX).join(", ")}, and ${items.length - SPOKEN_LIST_MAX} more ${noun}`;
+}
+
+export function choresReply(chores: SpokenChore[]): string {
+  const open = chores.filter(chore => !chore.awaitingApproval);
+  if (open.length === 0) return "There are no chores left for today. Nice work!";
+  const items = open.map(chore => (chore.assigneeName ? `${chore.assigneeName.split(" ")[0]}: ${chore.title}` : chore.title));
+  return `${open.length === 1 ? "There's 1 chore" : `There are ${open.length} chores`} left: ${capList(items, "chores")}.`;
+}
+
+const MEAL_ORDER = ["breakfast", "lunch", "dinner", "snack"];
+
+export function mealsReply(meals: SpokenMeal[], mealType: MealType | null): string {
+  if (mealType) {
+    const found = meals.filter(meal => meal.mealType === mealType).map(meal => meal.meal);
+    if (found.length === 0) return `There's nothing on the meal plan for ${mealType} today.`;
+    return `${capitalize(mealType)} today is ${joinForSpeech(found)}.`;
+  }
+  if (meals.length === 0) return "There's nothing on the meal plan for today.";
+  const sorted = [...meals].sort((a, b) => MEAL_ORDER.indexOf(a.mealType) - MEAL_ORDER.indexOf(b.mealType));
+  return `Today's meals: ${joinForSpeech(sorted.map(meal => `${meal.mealType}, ${meal.meal}`))}.`;
+}
+
+export function calendarReply(events: SpokenEvent[]): string {
+  if (events.length === 0) return "There's nothing on the calendar today.";
+  const items = events.map(event => (event.allDay || !event.time ? `${event.title}, all day` : `${event.title} at ${event.time}`));
+  return `${events.length === 1 ? "There's 1 thing" : `There are ${events.length} things`} on the calendar today: ${capList(items, "events")}.`;
+}
+
+export function remindersReply(reminders: SpokenReminder[], nowTime: string | null): string {
+  const now = nowTime ? toMinutes(nowTime) : null;
+  const upcoming = reminders
+    .filter(reminder => !reminder.doneToday && (now === null || (toMinutes(reminder.time) ?? 0) >= now))
+    .sort((a, b) => a.time.localeCompare(b.time));
+  if (upcoming.length === 0) return "There are no more reminders today.";
+  const items = upcoming.map(reminder => `${reminder.personName ? `${reminder.personName.split(" ")[0]}, ` : ""}${reminder.title} at ${speakTime(reminder.time)}`);
+  return `${upcoming.length === 1 ? "There's 1 reminder" : `There are ${upcoming.length} reminders`} left today: ${capList(items, "reminders")}.`;
+}
+
+/** WMO weather codes, as Open-Meteo returns them. */
+export function weatherWords(code: number): string {
+  if (code === 0) return "clear";
+  if (code <= 2) return "partly cloudy";
+  if (code === 3) return "cloudy";
+  if (code === 45 || code === 48) return "foggy";
+  if (code >= 51 && code <= 57) return "drizzly";
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return "rainy";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snowy";
+  if (code >= 95) return "stormy";
+  return "mixed";
+}
+
+export function weatherReply(weather: SpokenWeather | null): string {
+  if (!weather) return "The weather isn't set up on this screen yet.";
+  const rain = weather.rainChancePct >= 20 ? ` There's a ${Math.round(weather.rainChancePct)} percent chance of rain.` : "";
+  return `It's ${Math.round(weather.temperatureF)} degrees and ${weatherWords(weather.code)}, with a high of ${Math.round(weather.highF)} and a low of ${Math.round(weather.lowF)}.${rain}`;
+}
+
+export function todayReply(parts: {
+  weather: SpokenWeather | null;
+  events: SpokenEvent[] | null;
+  chores: SpokenChore[];
+  meals: SpokenMeal[];
+  reminders: SpokenReminder[];
+  nowTime: string | null;
+}): string {
+  const sentences: string[] = [];
+  if (parts.weather) sentences.push(weatherReply(parts.weather));
+  if (parts.events) sentences.push(calendarReply(parts.events));
+  const dinner = parts.meals.filter(meal => meal.mealType === "dinner");
+  if (dinner.length > 0) sentences.push(mealsReply(parts.meals, "dinner"));
+  sentences.push(choresReply(parts.chores));
+  const reminders = remindersReply(parts.reminders, parts.nowTime);
+  if (!reminders.startsWith("There are no")) sentences.push(reminders);
+  return sentences.join(" ");
+}
+
+// ---------------------------------------------------------------------------
+// Music: turning a music action into one playback command (or a reply)
+
+export interface VoiceSpeaker { id: string; name: string; isActive: boolean; volumePercent: number | null; supportsVolume: boolean }
+export interface VoicePlaylist { id: string; name: string }
+export interface VoiceMusicState {
+  nowPlaying: { isPlaying: boolean; title: string; subtitle: string; speaker: VoiceSpeaker | null } | null;
+  speakers: VoiceSpeaker[];
+  playlists: VoicePlaylist[];
+}
+
+/** The same shapes lib/kioskMusic.ts's parseMusicCommand accepts. */
+export type VoiceMusicCommand =
+  | { kind: "play"; playlistId: string | null; deviceId: string | null }
+  | { kind: "pause" }
+  | { kind: "next" }
+  | { kind: "previous" }
+  | { kind: "volume"; percent: number };
+
+export type MusicPlan =
+  | { kind: "reply"; reply: string }
+  | { kind: "command"; command: VoiceMusicCommand; reply: string };
+
+type MusicAction = Extract<VoiceAction, { type: `music.${string}` }>;
+
+function listForSpeech(names: string[], noun: string): string {
+  if (names.length === 0) return `There aren't any ${noun} I can see right now.`;
+  return `The ${noun} I can see are ${capList(names, noun)}.`;
+}
+
+/**
+ * Decides what one music action should do, given what Spotify says right now.
+ * Speakers and playlists are only ever the household's own, as listed.
+ */
+export function planMusic(action: MusicAction, state: VoiceMusicState): MusicPlan {
+  if (action.type === "music.status") {
+    const playing = state.nowPlaying;
+    if (!playing || !playing.title) return { kind: "reply", reply: "Nothing is playing right now." };
+    const by = playing.subtitle ? ` by ${playing.subtitle}` : "";
+    const where = playing.speaker ? ` on ${playing.speaker.name}` : "";
+    return { kind: "reply", reply: `${playing.isPlaying ? "This is" : "Paused on"} ${playing.title}${by}${where}.` };
+  }
+
+  const active = state.nowPlaying?.speaker ?? state.speakers.find(speaker => speaker.isActive) ?? null;
+  let speaker: VoiceSpeaker | null = null;
+  if (action.speaker) {
+    const found = matchByName(action.speaker, state.speakers, item => item.name);
+    if (found.kind === "none") {
+      return { kind: "reply", reply: `I couldn't find a speaker called ${action.speaker}. ${listForSpeech(state.speakers.map(item => item.name), "speakers")}` };
+    }
+    if (found.kind === "ambiguous") {
+      return { kind: "reply", reply: `Which speaker: ${joinForSpeech(found.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };
+    }
+    speaker = found.item;
+  }
+  const where = speaker ? ` on ${speaker.name}` : "";
+  // Pause, skip and volume only reach the speaker that's playing.
+  const notThere = speaker && (!active || active.id !== speaker.id)
+    ? { kind: "reply" as const, reply: `Music isn't playing on ${speaker.name} right now.` }
+    : null;
+
+  if (action.type === "music.playlist") {
+    const found = matchByName(action.name, state.playlists, item => item.name);
+    if (found.kind === "none") {
+      return { kind: "reply", reply: `I couldn't find a playlist called ${action.name}. ${listForSpeech(state.playlists.map(item => item.name), "playlists")}` };
+    }
+    if (found.kind === "ambiguous") {
+      return { kind: "reply", reply: `Which one: ${joinForSpeech(found.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };
+    }
+    if (!speaker && !active) return { kind: "reply", reply: "Which speaker? Say something like \"play " + found.item.name + " in the kitchen\"." };
+    return { kind: "command", command: { kind: "play", playlistId: found.item.id, deviceId: speaker?.id ?? null }, reply: `Playing ${found.item.name}${where}.` };
+  }
+
+  if (action.type === "music.control") {
+    if (action.command === "play") {
+      if (!speaker && !active) return { kind: "reply", reply: "Which speaker? Say something like \"play music in the kitchen\"." };
+      return { kind: "command", command: { kind: "play", playlistId: null, deviceId: speaker?.id ?? null }, reply: `Playing${where}.` };
+    }
+    if (notThere) return notThere;
+    if (!active) return { kind: "reply", reply: "Nothing is playing right now." };
+    if (action.command === "pause") return { kind: "command", command: { kind: "pause" }, reply: "Paused." };
+    if (action.command === "next") return { kind: "command", command: { kind: "next" }, reply: "Skipping." };
+    return { kind: "command", command: { kind: "previous" }, reply: "Going back." };
+  }
+
+  // Volume
+  if (notThere) return notThere;
+  if (!active) return { kind: "reply", reply: "Nothing is playing right now." };
+  if (!active.supportsVolume) return { kind: "reply", reply: `${active.name} doesn't let me change its volume.` };
+  const current = active.volumePercent ?? 50;
+  const step = action.percent ?? VOLUME_STEP;
+  const target = action.change === "set" ? (action.percent ?? current)
+    : action.change === "up" ? current + step : current - step;
+  const percent = Math.max(0, Math.min(100, Math.round(target)));
+  if (action.change !== "set" && percent === current) {
+    return { kind: "reply", reply: percent === 100 ? "It's already as loud as it goes." : "It's already as quiet as it goes." };
+  }
+  return { kind: "command", command: { kind: "volume", percent }, reply: percent === 0 ? "Muted." : `Volume ${Math.round(percent / 10)}.` };
+}

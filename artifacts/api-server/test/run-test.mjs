@@ -24,6 +24,7 @@ const allowedTests = new Set([
     "hatch-crypto.test.ts",
     "passwords.test.ts",
     "reminders.test.ts",
+    "voice-commands.test.ts",
     "kiosk-background.test.ts",
     "kiosk-feeds.test.ts",
     "spotify-client.test.ts",
