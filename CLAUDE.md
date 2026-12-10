@@ -119,8 +119,9 @@ dark from sunset to sunrise. Railway env vars:
   Calendar links are secret iCal addresses, stored encrypted (same AES-GCM
   helper, purpose `kiosk-calendar-links-v1`) and never sent back to the
   browser. The server fetches them, so `normalizeCalendarUrl` and a DNS check
-  in `lib/kioskFeeds.ts` refuse anything but public https hosts (no Railway
-  private network, no redirects). The weather place is a town search
+  in `lib/kioskFeeds.ts` refuse anything but public https hosts: the address
+  is checked inside the connection's own lookup, each of up to 3 redirects is
+  re-checked, and bodies (2 MB) and events (500) are capped. The weather place is a town search
   (Open-Meteo geocoding) rounded to two decimals.
 - `KIOSK_CALENDAR_ICS_URLS` / `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional,
   older) — used only until a parent sets calendars or a place in Settings.
