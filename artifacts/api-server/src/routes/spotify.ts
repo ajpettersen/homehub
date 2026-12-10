@@ -77,7 +77,7 @@ router.post("/spotify/connection/start", (req, res) => {
 
 // Spotify sends the browser back here (the redirect URI) after the parent says yes or no.
 router.get("/spotify/callback", async (req, res) => {
-  const back = (result: string) => res.redirect(303, `/settings?spotify=${encodeURIComponent(result)}`);
+  const back = (result: string) => res.redirect(303, `/settings?section=wall-screen&spotify=${encodeURIComponent(result)}`);
   const state = typeof req.query.state === "string" ? req.query.state : "";
   const entry = state ? pending.get(state) : undefined;
   if (state) pending.delete(state);

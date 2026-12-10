@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
+import { isKioskPreset, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
 import {
   ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
 } from "@/components/kiosk/KioskReminders";
@@ -39,6 +40,8 @@ interface KioskSummary {
   weekStart: string;
   weather: KioskWeather | null;
   photoVersion: string | null;
+  /** Missing from servers older than the background presets. */
+  background?: KioskBackground;
   meals: KioskMeal[];
   chores: KioskChore[];
   maintenance: KioskMaintenance[];
@@ -265,16 +268,16 @@ function Hero({ summary, now, todayEvents, dinner }: { summary: KioskSummary; no
 
   return (
     <section className="relative isolate flex min-h-[60vh] flex-col overflow-hidden rounded-[2.25rem] text-white shadow-2xl shadow-black/20">
-      {summary.photoVersion ? (
+      {(summary.background ?? (summary.photoVersion ? "photo" : "sky")) === "photo" && summary.photoVersion ? (
         <img
           src={`/api/kiosk/photo?v=${encodeURIComponent(summary.photoVersion)}`}
           alt=""
           className="absolute inset-0 -z-20 h-full w-full object-cover motion-safe:animate-[kiosk-drift_60s_ease-in-out_infinite_alternate]"
         />
       ) : (
-        <div className={`absolute inset-0 -z-20 ${isDay
-          ? "bg-[radial-gradient(circle_at_80%_15%,#fff7d6_0,transparent_28%),linear-gradient(160deg,#6fb3e8_0%,#a9cfe9_45%,#f4c69a_100%)]"
-          : "bg-[radial-gradient(circle_at_78%_18%,#f5f3e7_0,#f5f3e7_3%,transparent_3.5%),radial-gradient(circle_at_30%_110%,#7a4a7e_0,transparent_55%),linear-gradient(170deg,#0d1b3a_0%,#1f2a5c_55%,#3d2f5e_100%)]"}`}
+        <div
+          className="absolute inset-0 -z-20"
+          style={presetStyle(isKioskPreset(summary.background) ? summary.background : "sky", isDay)}
         />
       )}
       {/* Shade the top and bottom so the text stays readable on any photo. */}

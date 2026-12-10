@@ -4,6 +4,7 @@ import {
   choresTable,
   familyMembersTable,
   kioskPhotosTable,
+  kioskSettingsTable,
   kioskRemindersTable,
   maintenanceTasksTable,
   mealPlansTable,
@@ -27,6 +28,7 @@ import { getKioskCalendar, getKioskWeather, parseCalendarSources } from "../lib/
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete } from "./chores";
 import { reminderIsOn } from "../lib/reminders";
+import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, parseMusicCommand, runMusicCommand } from "../lib/kioskMusic";
@@ -133,8 +135,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ? getKioskCalendar(calendarSources).catch(() => ({ events: [], errors: calendarSources.map(source => source.label) }))
         : Promise.resolve(null),
       hasLocation ? getKioskWeather(latitude, longitude) : Promise.resolve(null),
-      db.select({ updatedAt: kioskPhotosTable.updatedAt }).from(kioskPhotosTable)
-        .where(eq(kioskPhotosTable.householdId, scope.householdId)).then(rows => rows[0] ?? null)
+      Promise.all([
+        db.select({ updatedAt: kioskPhotosTable.updatedAt }).from(kioskPhotosTable)
+          .where(eq(kioskPhotosTable.householdId, scope.householdId)).then(rows => rows[0] ?? null),
+        db.select({ background: kioskSettingsTable.background }).from(kioskSettingsTable)
+          .where(eq(kioskSettingsTable.householdId, scope.householdId)).then(rows => rows[0]?.background ?? null)
+          // Before the kiosk_settings migration runs, fall back to the old behaviour.
+          .catch(() => null),
+      ]).then(([found, background]) => ({ found, background }))
         // A missing photo should never take the whole screen down.
         .catch(() => null),
       // Hatch is an unofficial service; a failure there must never take the screen down.
@@ -159,7 +167,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekEnd,
       weather,
       // Changes whenever the photo does, so the screen can cache it by URL.
-      photoVersion: photo ? String(photo.updatedAt.getTime()) : null,
+      background: resolveKioskBackground(photo?.background, !!photo?.found),
+      photoVersion: photo?.found ? String(photo.found.updatedAt.getTime()) : null,
       meals: meals.map(meal => ({ ...meal, id: String(meal.id) })),
       chores: chores.map(chore => {
         const assignee = chore.assigneeId ? memberById.get(chore.assigneeId) : undefined;
