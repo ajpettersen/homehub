@@ -31,6 +31,9 @@ export type VoiceAction =
   | { type: "music.volume"; change: "up" | "down" | "set"; percent: number | null; speaker: string | null }
   | { type: "music.playlist"; name: string; speaker: string | null }
   | { type: "music.status" }
+  // Only from the AI (lib/voiceAi.ts): a short spoken answer, about the
+  // household's own day or (if a parent allows it) a simple general question.
+  | { type: "answer"; reply: string; general: boolean }
   // Nothing happens; `reply` says why.
   | { type: "refused"; reply: string }
   | { type: "not_understood"; reply: string };
@@ -42,6 +45,7 @@ export interface VoiceContext {
 
 export const NOT_ALLOWED_REPLY = "Sorry, I can't do that from the wall screen. You can do it in the HomeHub app.";
 export const NOT_UNDERSTOOD_REPLY = "Sorry, I didn't catch that. You can ask me to set a timer, play music, add a reminder, check off a chore, or tell you about today.";
+export const ONE_AT_A_TIME_REPLY = "One thing at a time, please. Ask me again with just one request.";
 export const MUSIC_ACCOUNT_REPLY = "From the wall screen I can only play and control music. Saving songs or changing playlists happens in Spotify.";
 
 // ---------------------------------------------------------------------------
@@ -579,7 +583,7 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   // Asking for more than one thing at once ("set a timer and delete the chores")
   // is refused rather than half done.
   if (/\b(and|then|also)\s+(?:then\s+|also\s+)?(set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|what|what's|whats|play|pause|skip)\b/.test(text)) {
-    return { type: "refused", reply: "One thing at a time, please. Ask me again with just one request." };
+    return { type: "refused", reply: ONE_AT_A_TIME_REPLY };
   }
 
   const timer = parseTimer(text);
@@ -601,6 +605,36 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   if (read) return read;
 
   return { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };
+}
+
+// Words that make a read-out question "plain": asking for a topic as a whole,
+// which the fixed answers already cover. Anything else in a question ("is it
+// cold enough for a jacket", "what's on tomorrow") is a reason to ask the AI.
+const PLAIN_READ_WORDS = new Set([
+  "what", "what's", "whats", "is", "are", "the", "for", "on", "today", "today's", "todays", "tonight",
+  "me", "my", "our", "us", "tell", "read", "give", "show", "check", "any", "there", "there's", "how", "how's", "hows",
+  "like", "outside", "left", "we", "having", "going", "happening", "this", "morning", "good", "do", "have",
+  "it", "a", "of", "all", "now", "to", "eat", "brief", "briefing", "day", "plan", "plans",
+  "weather", "forecast", "temperature", "chore", "chores", "job", "jobs", "reminder", "reminders",
+  "calendar", "schedule", "agenda", "event", "events", "dinner", "lunch", "breakfast", "snack", "supper",
+  "meal", "meals", "menu",
+]);
+
+/**
+ * True when the pattern matcher's answer may be a guess, so the AI should
+ * have a go first: nothing matched, or a read-out question asked more than
+ * "what's the weather", or a playlist asked for by mood. Timers, other
+ * music, reminders, chores and refusals are always kept as matched.
+ */
+export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
+  if (action.type === "not_understood") return true;
+  // "Pause the music and set a timer": the AI can do a few allowed things in one go.
+  if (action.type === "refused") return action.reply === ONE_AT_A_TIME_REPLY;
+  // "Put on something relaxing" names a mood, not one of the playlists.
+  if (action.type === "music.playlist") return /\b(something|anything|some|music|songs?|tunes)\b/.test(action.name);
+  if (action.type !== "read") return false;
+  const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
+  return words.some(word => !PLAIN_READ_WORDS.has(word));
 }
 
 // ---------------------------------------------------------------------------

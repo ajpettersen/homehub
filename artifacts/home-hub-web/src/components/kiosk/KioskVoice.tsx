@@ -19,7 +19,13 @@ const RESULT_CLOSE_MS = 10_000;
 const ERROR_CLOSE_MS = 45_000;
 
 type VoiceAction = { type: string; [key: string]: unknown };
-interface CommandResponse { heard: string; action: VoiceAction; reply: string }
+interface CommandResponse {
+  heard: string;
+  action: VoiceAction;
+  /** From the AI step: everything it did, in order. Timers among them are for this screen to run. */
+  actions?: VoiceAction[];
+  reply: string;
+}
 
 type Phase =
   | { kind: "idle" }
@@ -28,6 +34,12 @@ type Phase =
   | { kind: "thinking"; heard: string | null }
   | { kind: "result"; heard: string; reply: string; ok: boolean }
   | { kind: "error"; title: string; message: string; micProblem?: boolean };
+
+/** What the server needs to know about this screen's timers. */
+function describeTimers(running: KioskTimer[]) {
+  const now = Date.now();
+  return running.map(timer => ({ label: timer.label, secondsLeft: Math.max(0, Math.round((timer.endsAt - now) / 1000)) }));
+}
 
 export interface VoiceTimerControls {
   timers: KioskTimer[];
@@ -153,22 +165,22 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   }, [releaseMic]);
 
   /** Puts paused music back on, unless what was said already took care of the music. */
-  const resumeMusic = useCallback(async (action: VoiceAction | null) => {
+  const resumeMusic = useCallback(async (actions: VoiceAction[]) => {
     const paused = musicPaused.current;
     musicPaused.current = null;
     if (!paused || !(await paused)) return;
-    const handledMusic = action && (
+    const handledMusic = actions.some(action => action.done !== false && (
       action.type === "music.playlist"
       || (action.type === "music.control" && (action.command === "pause" || action.command === "play"))
-      || (action.type === "timer.cancel" && action.pausedMusic === true));
+      || (action.type === "timer.cancel" && action.pausedMusic === true)));
     if (!handledMusic) await postMusic("play");
   }, []);
 
-  const finish = useCallback((next: Phase, action: VoiceAction | null) => {
+  const finish = useCallback((next: Phase, actions: VoiceAction[]) => {
     setPhase(next);
     // Queued after anything already being said (a reminder, say), not over it.
     if (next.kind === "result" && next.reply) speak(next.reply);
-    void resumeMusic(action);
+    void resumeMusic(actions);
   }, [resumeMusic]);
 
   /** Timers live on this screen, so the screen carries them out and words the reply. */
@@ -221,7 +233,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     // Closed (or started over) while waiting: do nothing more for this clip.
     const stale = () => cancelled.current || run.current !== myRun;
     setPhase({ kind: "thinking", heard: null });
-    let action: VoiceAction | null = null;
+    let actions: VoiceAction[] = [];
     try {
       const transcribed = await fetch("/api/kiosk/voice/transcribe", {
         method: "POST",
@@ -232,12 +244,12 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       const transcript = await transcribed.json().catch(() => null) as { text?: string; error?: string } | null;
       if (stale()) return;
       if (!transcribed.ok) {
-        finish({ kind: "error", title: "Sorry", message: transcript?.error ?? "I couldn't understand that. Try again." }, null);
+        finish({ kind: "error", title: "Sorry", message: transcript?.error ?? "I couldn't understand that. Try again." }, []);
         return;
       }
       const text = (transcript?.text ?? "").trim();
       if (!text) {
-        finish({ kind: "error", title: "I didn't catch that", message: "Tap the microphone and try again, a little closer to the screen." }, null);
+        finish({ kind: "error", title: "I didn't catch that", message: "Tap the microphone and try again, a little closer to the screen." }, []);
         return;
       }
       if (stale()) return;
@@ -246,28 +258,40 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       const commanded = await fetch("/api/kiosk/voice/command", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, timezone: timeZone }),
+        // The running timers, so "how long is left" or "make it 15" can be answered.
+        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers) }),
         signal: controller.signal,
       });
       const result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
       if (stale()) {
         // It may already have happened on the server; show the change, but say nothing.
-        if (result?.action?.done === true) onChanged();
+        if (result?.action?.done === true || result?.actions?.some(item => item.done === true)) onChanged();
         return;
       }
       if (!commanded.ok || !result) {
-        finish({ kind: "error", title: "Sorry", message: result?.error ?? "Something went wrong. Try again." }, null);
+        finish({ kind: "error", title: "Sorry", message: result?.error ?? "Something went wrong. Try again." }, []);
         return;
       }
-      action = result.action;
+      const action = result.action;
       let reply = result.reply;
-      if (action.type.startsWith("timer.")) ({ reply, action } = await runTimerAction(result));
-      if (action.done === true) onChanged();
+      if (result.actions) {
+        // The AI step already worded the reply; the screen only runs its timers.
+        actions = [];
+        for (const item of result.actions) {
+          actions.push(item.type.startsWith("timer.") ? (await runTimerAction({ ...result, action: item })).action : item);
+        }
+        if (action.done === true) onChanged();
+      } else {
+        let single = action;
+        if (single.type.startsWith("timer.")) ({ reply, action: single } = await runTimerAction(result));
+        if (single.done === true) onChanged();
+        actions = [single];
+      }
       const ok = !["refused", "not_understood"].includes(action.type) && action.done !== false;
-      finish({ kind: "result", heard: result.heard || text, reply, ok }, action);
+      finish({ kind: "result", heard: result.heard || text, reply, ok }, actions);
     } catch {
       if (stale()) return;
-      finish({ kind: "error", title: "No connection", message: "I couldn't reach HomeHub. Check the internet and try again." }, action);
+      finish({ kind: "error", title: "No connection", message: "I couldn't reach HomeHub. Check the internet and try again." }, actions);
     } finally {
       if (inFlight.current === controller) inFlight.current = null;
     }
@@ -292,7 +316,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     try {
       media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     } catch (error) {
-      finish(micErrorPhase(error), null);
+      finish(micErrorPhase(error), []);
       return;
     }
     if (cancelled.current) { media.getTracks().forEach(track => track.stop()); return; }
@@ -305,7 +329,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       rec = new MediaRecorder(media, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 32_000 });
     } catch (error) {
       releaseMic();
-      finish(micErrorPhase(error), null);
+      finish(micErrorPhase(error), []);
       return;
     }
     recorder.current = rec;
@@ -316,7 +340,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       recorder.current = null;
       if (cancelled.current) return;
       if (gaveUp.current) {
-        finish({ kind: "error", title: "I didn't hear anything", message: "Tap Talk and start speaking right away, close to the screen." }, null);
+        finish({ kind: "error", title: "I didn't hear anything", message: "Tap Talk and start speaking right away, close to the screen." }, []);
         return;
       }
       void handleClip(new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" }));
@@ -368,7 +392,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     if (recorder.current?.state === "recording") recorder.current.stop();
     releaseMic();
     setPhase({ kind: "idle" });
-    if (wasBusy) void resumeMusic(null);
+    if (wasBusy) void resumeMusic([]);
   }, [phase.kind, releaseMic, resumeMusic]);
 
   // Done talking: send the clip. Still getting the mic ready: there's nothing to send, so cancel.
@@ -422,7 +446,7 @@ function Countdown({ startedAt }: { startedAt: number }) {
   );
 }
 
-const EXAMPLES = ["“Set a timer for 10 minutes”", "“Pause the music”", "“Play the dinner playlist”", "“What's on today?”"];
+const EXAMPLES = ["“Set a timer for 10 minutes”", "“Pause the music”", "“What's on today?”", "“Do I need a jacket?”"];
 
 /**
  * The sheet that says, unmistakably, when the screen is listening, what it

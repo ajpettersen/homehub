@@ -4,10 +4,14 @@ import { and, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { AUDIO_MIME, AUDIO_UPLOAD_MAX_BYTES, checkVoiceClip } from "../lib/voiceAudio";
 import { getKioskScope, requireKioskPairing, type KioskScope } from "../lib/kioskAccess";
-import { getKioskCalendar, getKioskWeather, parseCalendarSources } from "../lib/kioskFeeds";
+import { getKioskCalendar, getKioskWeather } from "../lib/kioskFeeds";
+import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
+import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
+import { MAX_SCREEN_TIMERS, runVoiceAi, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
 import {
+  MAX_TIMER_SECONDS,
   VOICE_TEXT_MAX,
   calendarReply,
   choresReply,
@@ -22,8 +26,11 @@ import {
   type SpokenEvent,
   type VoiceAction,
   planMusic,
+  speakTime,
+  voiceNeedsAi,
+  weatherWords,
 } from "../lib/voiceCommands";
-import { COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { markChoreComplete } from "./chores";
 import { countLiveReminders } from "./reminders";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
@@ -175,28 +182,47 @@ async function loadReminders(scope: KioskScope, today: string) {
   }));
 }
 
-/** Today's events, or null when no calendar is set up. */
-async function loadEvents(today: string, timeZone: string): Promise<SpokenEvent[] | null> {
-  const sources = parseCalendarSources(process.env.KIOSK_CALENDAR_ICS_URLS);
-  if (sources.length === 0) return null;
-  const { events } = await getKioskCalendar(sources, 2);
+interface DayEvent { date: string; title: string; allDay: boolean; start: string | null; end: string | null; calendar: string }
+
+/**
+ * Events from today through `days - 1` days ahead, from the calendars set in
+ * Settings (or the older Railway variables), or null when no calendar is set up.
+ */
+async function loadCalendar(scope: KioskScope, today: string, timeZone: string, days: number): Promise<DayEvent[] | null> {
+  const { calendars } = await getKioskFeedConfig(scope.householdId);
+  if (calendars.length === 0) return null;
+  const { events } = await getKioskCalendar(calendars, days + 1);
+  const dates = Array.from({ length: days }, (_, index) => addMaintenanceDays(today, index));
   const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone });
-  return events.flatMap((event): SpokenEvent[] => {
+  const speak = (date: Date) => timeFormat.format(date).replace(":00", "");
+  return events.flatMap((event): DayEvent[] => {
     if (event.allDay) {
-      const endsAfterToday = event.end ? event.end > today : event.start === today;
-      return event.start <= today && endsAfterToday ? [{ title: event.title, allDay: true, time: null }] : [];
+      // All-day ends are exclusive dates.
+      return dates
+        .filter(day => event.start <= day && (event.end ? event.end > day : event.start === day))
+        .map(date => ({ date, title: event.title, allDay: true, start: null, end: null, calendar: event.calendar }));
     }
     const start = new Date(event.start);
-    if (Number.isNaN(start.getTime()) || dateInMaintenanceTimeZone(timeZone, start) !== today) return [];
-    return [{ title: event.title, allDay: false, time: timeFormat.format(start).replace(":00", "") }];
+    if (Number.isNaN(start.getTime())) return [];
+    const date = dateInMaintenanceTimeZone(timeZone, start);
+    if (!dates.includes(date)) return [];
+    const end = event.end ? new Date(event.end) : null;
+    return [{ date, title: event.title, allDay: false, start: speak(start), end: end && !Number.isNaN(end.getTime()) ? speak(end) : null, calendar: event.calendar }];
   });
 }
 
-async function loadWeather() {
-  const latitude = Number(process.env.KIOSK_LATITUDE);
-  const longitude = Number(process.env.KIOSK_LONGITUDE);
-  if (!process.env.KIOSK_LATITUDE || !process.env.KIOSK_LONGITUDE || !Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
-  return getKioskWeather(latitude, longitude);
+async function loadEvents(scope: KioskScope, today: string, timeZone: string): Promise<SpokenEvent[] | null> {
+  const events = await loadCalendar(scope, today, timeZone, 1);
+  if (events === null) return null;
+  return events.map(event => ({ title: event.title, allDay: event.allDay, time: event.start }));
+}
+
+/** The weather for the place set in Settings (or the Railway variables), or null. */
+async function loadWeather(scope: KioskScope) {
+  const { location } = await getKioskFeedConfig(scope.householdId);
+  if (!location) return null;
+  const weather = await getKioskWeather(location.latitude, location.longitude);
+  return weather ? { ...weather, place: location.name } : null;
 }
 
 async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: KioskScope, today: string, timeZone: string, nowTime: string): Promise<string> {
@@ -213,17 +239,17 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
     case "reminders":
       return remindersReply(await loadReminders(scope, today), nowTime);
     case "weather":
-      return weatherReply(await loadWeather().catch(() => null));
+      return weatherReply(await loadWeather(scope).catch(() => null));
     case "calendar": {
-      const events = await loadEvents(today, timeZone).catch(() => undefined);
+      const events = await loadEvents(scope, today, timeZone).catch(() => undefined);
       if (events === undefined) return "Sorry, I couldn't reach the calendar just now.";
       return events === null ? "The calendar isn't set up on this screen yet." : calendarReply(events);
     }
     case "today": {
       // One slow or broken feed shouldn't stop the rest from being read out.
       const [weather, events, chores, meals, reminders] = await Promise.all([
-        loadWeather().catch(() => null),
-        loadEvents(today, timeZone).catch(() => null),
+        loadWeather(scope).catch(() => null),
+        loadEvents(scope, today, timeZone).catch(() => null),
         loadOpenChores(scope, today).catch(() => []),
         loadMeals(scope, today).catch(() => []),
         loadReminders(scope, today).catch(() => []),
@@ -312,6 +338,203 @@ function voiceProblem(problem: SpotifyError["problem"]): string {
   return problemMessage(problem);
 }
 
+// ---------------------------------------------------------------------------
+// The AI step (lib/voiceAi.ts), for what the pattern matcher couldn't handle.
+
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function dayLabel(date: string, today: string): string {
+  if (date === today) return "Today";
+  if (date === addMaintenanceDays(today, 1)) return "Tomorrow";
+  const day = new Date(`${date}T00:00:00Z`);
+  return `${WEEKDAYS[day.getUTCDay()]} ${day.toLocaleString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`;
+}
+
+/** "2026-10-07T17:21" (the forecast place's own clock) → "5:21 PM". */
+function clockFromLocal(value: string | null): string | null {
+  const match = value ? /T(\d{2}):(\d{2})/.exec(value) : null;
+  return match ? speakTime(`${match[1]}:${match[2]}`) : null;
+}
+
+/** This week's meals (Monday-based, like everywhere else). */
+async function loadWeekMeals(scope: KioskScope, today: string) {
+  if (scope.propertyIds.length === 0) return [];
+  const weekStart = mondayOf(today);
+  const rows = await db.select({ dayOfWeek: mealPlansTable.dayOfWeek, mealType: mealPlansTable.mealType, meal: mealPlansTable.meal })
+    .from(mealPlansTable)
+    .where(and(inArray(mealPlansTable.propertyId, scope.propertyIds), eq(mealPlansTable.weekStart, weekStart)))
+    .limit(60);
+  // dayOfWeek is 0 = Sunday, like getUTCDay(); the week runs Monday to Sunday.
+  return rows
+    .map(row => ({ ...row, date: addMaintenanceDays(weekStart, (row.dayOfWeek + 6) % 7) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+async function loadFamily(scope: KioskScope) {
+  const rows = await db.select({ name: familyMembersTable.name }).from(familyMembersTable)
+    .where(eq(familyMembersTable.householdId, scope.householdId)).limit(20);
+  return rows.map(row => row.name);
+}
+
+/** The screen's timers, as it sent them. Anything malformed is dropped. */
+function parseScreenTimers(value: unknown): ScreenTimer[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, MAX_SCREEN_TIMERS).flatMap((item): ScreenTimer[] => {
+    const label = typeof item?.label === "string" ? item.label.slice(0, 40) : null;
+    const secondsLeft = Number(item?.secondsLeft);
+    if (!label || !Number.isFinite(secondsLeft)) return [];
+    return [{ label, secondsLeft: Math.max(0, Math.min(MAX_TIMER_SECONDS, Math.round(secondsLeft))) }];
+  });
+}
+
+/** Everything the screen knows, for the model to connect the dots. Each part fails on its own. */
+async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
+  const tomorrow = addMaintenanceDays(today, 1);
+  const config = spotifyConfig();
+  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions] = await Promise.all([
+    loadFamily(scope).catch(() => []),
+    loadCalendar(scope, today, timeZone, 7).catch(() => null),
+    loadWeekMeals(scope, today).catch(() => []),
+    loadOpenChores(scope, today).catch(() => []),
+    loadReminders(scope, today).catch(() => []),
+    loadReminders(scope, tomorrow).catch(() => []),
+    loadWeather(scope).catch(() => null),
+    config ? getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null) : Promise.resolve(null),
+    getVoiceGeneralQuestions(scope.householdId),
+  ]);
+  return {
+    dateLabel: new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone }).format(now),
+    localTime: nowTime,
+    family,
+    events: events?.map(event => ({
+      dayLabel: dayLabel(event.date, today),
+      title: event.title,
+      start: event.start,
+      end: event.end,
+      allDay: event.allDay,
+      calendar: event.calendar || null,
+    })) ?? null,
+    meals: meals.map(meal => ({ dayLabel: dayLabel(meal.date, today), mealType: meal.mealType, meal: meal.meal })),
+    chores: chores.map(chore => ({ title: chore.title, person: chore.assigneeName, waitingForApproval: chore.status === "pending" })),
+    reminders: [
+      ...remindersToday.map(reminder => ({ day: "today" as const, title: reminder.title, time: reminder.time, person: reminder.personName, done: reminder.doneToday })),
+      // Tomorrow's haven't happened yet, whatever was done today.
+      ...remindersTomorrow.map(reminder => ({ day: "tomorrow" as const, title: reminder.title, time: reminder.time, person: reminder.personName, done: false })),
+    ],
+    weather: weather ? {
+      place: weather.place,
+      temperatureF: weather.temperatureF,
+      feelsLikeF: weather.feelsLikeF,
+      windMph: weather.windMph,
+      conditions: weatherWords(weather.code),
+      sunrise: clockFromLocal(weather.sunrise),
+      sunset: clockFromLocal(weather.sunset),
+      forecast: weather.forecast.map(day => ({
+        dayLabel: dayLabel(day.date, today),
+        highF: day.highF,
+        lowF: day.lowF,
+        conditions: weatherWords(day.code),
+        rainChancePct: day.rainChancePct,
+      })),
+    } : null,
+    music: {
+      connected: !!music && !music.error,
+      nowPlaying: music?.nowPlaying ? {
+        title: music.nowPlaying.title,
+        by: music.nowPlaying.subtitle,
+        speaker: music.nowPlaying.speaker?.name ?? null,
+        isPlaying: music.nowPlaying.isPlaying,
+      } : null,
+      speakers: music?.speakers.map(speaker => speaker.name) ?? [],
+      playlists: music?.playlists.map(playlist => playlist.name) ?? [],
+    },
+    timers,
+    generalQuestions,
+  };
+}
+
+// lib/voiceAi.ts builds a plain Responses request (tested there); this only
+// adapts the SDK's overloaded types to it.
+const voiceAiClient: VoiceAiClient = {
+  responses: {
+    create: (body, options) => openai.responses.create(
+      body as unknown as Parameters<typeof openai.responses.create>[0] & { stream?: false },
+      options,
+    ) as unknown as Promise<{ output?: Array<{ type?: string }> }>,
+  },
+  moderations: { create: (body, options) => openai.moderations.create(body, options) },
+};
+
+// The last couple of exchanges per household, for follow-ups like "make it
+// 15" or "what about Saturday?". Only in this server's memory, for two
+// minutes; never in the database or the logs.
+const MEMORY_MS = 2 * 60_000;
+const memory = new Map<number, { at: number; turns: VoiceTurn[] }>();
+
+function recentTurns(householdId: number, now = Date.now()): VoiceTurn[] {
+  const entry = memory.get(householdId);
+  if (!entry || now - entry.at > MEMORY_MS) {
+    memory.delete(householdId);
+    return [];
+  }
+  return entry.turns;
+}
+
+function remember(householdId: number, turn: VoiceTurn, now = Date.now()) {
+  const turns = [...recentTurns(householdId, now), turn].slice(-2);
+  memory.set(householdId, { at: now, turns });
+  // Drop anything stale so the map can't grow.
+  for (const [id, entry] of memory) if (now - entry.at > MEMORY_MS) memory.delete(id);
+}
+
+// ---------------------------------------------------------------------------
+
+type Done = { action: Record<string, unknown>; reply: string; ok: boolean };
+
+/** Carries out one allowed action, with all its usual checks. */
+async function runOne(action: VoiceAction, scope: KioskScope, today: string, timeZone: string, nowTime: string): Promise<Done> {
+  switch (action.type) {
+    case "timer.start":
+    case "timer.cancel":
+    case "timer.check":
+      // Timers live only on the screen, which runs them. For a check, the
+      // screen knows how much time is left, so it writes the reply itself.
+      return { action, reply: timerReply(action), ok: true };
+    case "reminder.add": {
+      const result = await addReminder(action, scope, today);
+      return {
+        action: result.ok ? { ...action, done: true, reminderId: result.id, onDate: result.onDate } : { ...action, done: false },
+        reply: result.reply,
+        ok: result.ok,
+      };
+    }
+    case "chore.complete": {
+      const result = await completeChore(action, scope, today);
+      return {
+        action: result.ok
+          ? { ...action, done: true, choreId: result.choreId, choreTitle: result.choreTitle, status: result.status }
+          : { ...action, done: false },
+        reply: result.reply,
+        ok: result.ok,
+      };
+    }
+    case "music.control":
+    case "music.volume":
+    case "music.playlist":
+    case "music.status": {
+      const result = await runVoiceMusic(action, scope);
+      return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
+    }
+    case "read":
+      return { action, reply: await readOut(action, scope, today, timeZone, nowTime), ok: true };
+    case "answer":
+      return { action: { type: action.type, general: action.general }, reply: action.reply, ok: true };
+    case "refused":
+    case "not_understood":
+      return { action: { type: action.type }, reply: action.reply, ok: false };
+  }
+}
+
 router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
@@ -331,54 +554,54 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const now = new Date();
     const today = dateInMaintenanceTimeZone(timeZone, now);
     const nowTime = localTimeIn(timeZone, now);
-    const action = parseVoiceCommand(heard, { localTime: nowTime });
+    const timers = parseScreenTimers(req.body?.timers);
+    const matched = parseVoiceCommand(heard, { localTime: nowTime });
 
-    switch (action.type) {
-      case "timer.start":
-      case "timer.cancel":
-      case "timer.check":
-        // Timers live only on the screen, which runs them. For a check, the
-        // screen knows how much time is left, so it writes the reply itself.
-        res.json({ heard, action, reply: timerReply(action) });
-        return;
-      case "reminder.add": {
-        const result = await addReminder(action, scope, today);
+    if (voiceNeedsAi(matched, heard) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
+      const started = Date.now();
+      const done: Done[] = [];
+      try {
+        const context = await buildAiContext(scope, today, timeZone, nowTime, now, timers);
+        let screenTimers = timers.length;
+        const result = await runVoiceAi(voiceAiClient, heard, context, recentTurns(scope.householdId), async action => {
+          if (action.type === "timer.start" && screenTimers >= MAX_SCREEN_TIMERS) {
+            return { ok: false, result: "Not done: the screen already has the most timers it can run." };
+          }
+          const outcome = await runOne(action, scope, today, timeZone, nowTime);
+          if (action.type === "timer.start") screenTimers++;
+          done.push(outcome);
+          return { ok: outcome.ok, result: outcome.reply };
+        });
+        // Timing only: no transcript or reply in the log.
+        req.log.info({ ms: Date.now() - started, rounds: result.rounds, actions: result.actions.length, type: result.type }, "Wall screen voice AI");
+        remember(scope.householdId, { heard, reply: result.reply });
         res.json({
           heard,
-          action: result.ok ? { ...action, done: true, reminderId: result.id, onDate: result.onDate } : { ...action, done: false },
+          action: { type: result.type, general: result.general, done: done.some(item => item.ok) },
+          actions: done.map(item => item.action),
           reply: result.reply,
         });
         return;
+      } catch (err) {
+        // The first model call failed: fall back to the pattern matcher's
+        // answer. No transcript in the log, only what went wrong.
+        req.log.warn({ ms: Date.now() - started, errName: (err as Error)?.name, errStatus: (err as { status?: number })?.status }, "Wall screen voice AI step failed");
+        if (done.length > 0) {
+          // Some of it happened. Those replies can repeat names the model wrote, unchecked, so keep it plain.
+          remember(scope.householdId, { heard, reply: "Done." });
+          res.json({ heard, action: { type: "done", done: done.some(item => item.ok) }, actions: done.map(item => item.action), reply: "Done." });
+          return;
+        }
       }
-      case "chore.complete": {
-        const result = await completeChore(action, scope, today);
-        res.json({
-          heard,
-          action: result.ok
-            ? { ...action, done: true, choreId: result.choreId, choreTitle: result.choreTitle, status: result.status }
-            : { ...action, done: false },
-          reply: result.reply,
-        });
-        return;
-      }
-      case "music.control":
-      case "music.volume":
-      case "music.playlist":
-      case "music.status": {
-        const result = await runVoiceMusic(action, scope);
-        res.json({ heard, action: { ...action, done: result.done }, reply: result.reply });
-        return;
-      }
-      case "read":
-        res.json({ heard, action, reply: await readOut(action, scope, today, timeZone, nowTime) });
-        return;
-      case "refused":
-      case "not_understood":
-        res.json({ heard, action: { type: action.type }, reply: action.reply });
-        return;
     }
+
+    const outcome = await runOne(matched, scope, today, timeZone, nowTime);
+    // Read-outs repeat outside text (calendar titles); the model already gets those as data.
+    remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
+    res.json({ heard, action: outcome.action, reply: outcome.reply });
   } catch (err) {
-    req.log.error({ err }, "Failed to run wall screen voice command");
+    // Not the whole error: a database error's message includes the query's values (a spoken reminder title).
+    req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to run wall screen voice command");
     res.status(500).json({ error: "Internal server error" });
   }
 });

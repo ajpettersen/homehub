@@ -41,7 +41,7 @@ import {
   Home, Users, Plus, Pencil, Trash2, X, Check, MapPin, Image, Mountain,
   CalendarDays, Wrench, Droplets, Filter, Leaf, Repeat, ChevronDown,
   ClipboardList, Brain, Sparkles, Bell, BellOff, Smartphone,
-  SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound, BellRing, Music, ArrowLeft, Palette, UserRound, Sparkle, CloudSun
+  SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound, BellRing, Music, ArrowLeft, Palette, UserRound, Sparkle, CloudSun, Mic
 } from "lucide-react";
 import { postAuth, useAuth } from "@/context/AuthContext";
 import { usePreferences } from "@/context/PreferencesContext";
@@ -59,6 +59,7 @@ import { openWallScreen } from "@/lib/wallScreen";
 import { WallScreenSpotifySection, cameBackFromSpotify } from "@/components/settings/WallScreenSpotifySection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
+import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
 import { MaintenanceSuggestions } from "@/pages/Maintenance";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 
@@ -2676,6 +2677,13 @@ export default function Settings() {
         </AccordionSection>
         <AccordionSection icon={<Image className="w-4 h-4" />} title="Background">
           <WallScreenPhotoSection />
+        </AccordionSection>
+      </> },
+    { id: "voice", group: "Wall screen", title: "Voice", description: "What Talk on the wall screen can answer",
+      show: me?.role === "family" && !!me?.isAdmin,
+      icon: <Mic className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
+        <AccordionSection icon={<Mic className="w-4 h-4" />} title="Voice and AI">
+          <WallScreenVoiceSection />
         </AccordionSection>
       </> },
     { id: "calendar-weather", group: "Wall screen", title: "Calendar & weather", description: "Family calendars and the forecast on the wall screen",
