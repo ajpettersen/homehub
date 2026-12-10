@@ -21,13 +21,33 @@ const EXPIRY_MARGIN_MS = 60_000;
 const DEFAULT_RATE_PAUSE_MS = 30_000;
 const MAX_RATE_PAUSE_MS = 10 * 60_000;
 
-/** Only what the wall screen needs: see and control playback, list the household's playlists. */
-export const SPOTIFY_SCOPES = [
+/** What the wall screen's remote needs: see and control playback, list the household's playlists. */
+export const REMOTE_SCOPES = [
   "user-read-playback-state",
   "user-modify-playback-state",
   "user-read-currently-playing",
   "playlist-read-private",
 ];
+
+/**
+ * What the Web Playback SDK ("Play on this computer" in the signed-in app)
+ * needs on top. All read-only or playback-only; nothing changes the account.
+ */
+export const PLAYER_SCOPES = ["streaming", "user-read-email", "user-read-private"];
+
+/** Everything a new connection asks for. */
+export const SPOTIFY_SCOPES = [...REMOTE_SCOPES, ...PLAYER_SCOPES];
+
+/**
+ * Which of `required` the connection wasn't granted. `granted` is Spotify's
+ * space-separated `scope` from the token response, saved at connect time.
+ * Connections made before the player existed lack PLAYER_SCOPES and need
+ * reconnecting once; the remote keeps working meanwhile.
+ */
+export function missingScopes(granted: string | null | undefined, required: readonly string[] = PLAYER_SCOPES): string[] {
+  const have = new Set((granted ?? "").split(/\s+/).filter(Boolean));
+  return required.filter(scope => !have.has(scope));
+}
 
 export interface SpotifyAppConfig {
   clientId: string;
@@ -359,6 +379,27 @@ function notePause(householdId: number, error: unknown): void {
   if (error instanceof SpotifyError && error.problem === "rate_limited") {
     pausedUntil.set(householdId, Date.now() + (error.retryAfterMs ?? DEFAULT_RATE_PAUSE_MS));
   }
+}
+
+export interface SpotifyAccessToken { token: string; expiresAt: number }
+
+/** Forgets the cached access token (not the stored login), e.g. after Spotify rejected it early. */
+export function dropSpotifyAccessToken(householdId: number): void {
+  if (!refreshing.has(householdId)) accessTokens.delete(householdId);
+}
+
+/**
+ * A current access token for the household, refreshing it if needed. The
+ * stored refresh token never leaves the server; refreshes are serialized so a
+ * rotated refresh token is never used twice.
+ */
+export async function getSpotifyAccessToken(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<SpotifyAccessToken> {
+  const pause = pausedUntil.get(householdId) ?? 0;
+  if (pause > Date.now()) throw new SpotifyError("rate_limited", "Waiting out Spotify's rate limit", pause - Date.now());
+  await accessTokenFor(householdId, config, store);
+  const cached = accessTokens.get(householdId);
+  if (!cached) throw new SpotifyError("unavailable", "No access token");
+  return { token: cached.token, expiresAt: cached.expiresAt };
 }
 
 async function accessTokenFor(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<string> {

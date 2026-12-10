@@ -1,6 +1,7 @@
 import { Link, useLocation, useSearch } from "wouter";
 import { Home, CheckSquare, Settings, Utensils, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, type LucideIcon } from "lucide-react";
 import { openWallScreen } from "@/lib/wallScreen";
+import { DesktopMusicPlayer } from "@/components/music/DesktopMusicPlayer";
 import { useActiveMember } from "@/context/ActiveMemberContext";
 import { useHomeHubSignOut } from "@/hooks/useHomeHubSignOut";
 import {
@@ -69,7 +70,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <div className={`h-[100dvh] min-h-0 flex flex-col md:flex-row bg-background overflow-hidden ${preferences.appearance.density === "compact" ? "density-compact" : ""}`}>
 
       {/* ── Desktop sidebar ── */}
-      <aside className={`hidden md:flex w-64 h-[100dvh] sticky top-0 bg-card border-r border-border flex-col shadow-sm shrink-0 ${preferences.appearance.density === "compact" ? "p-3" : "p-4"}`}>
+      <aside className={`hidden md:flex w-64 h-[100dvh] sticky top-0 bg-card border-r border-border flex-col shadow-sm shrink-0 overflow-y-auto [scrollbar-width:thin] ${preferences.appearance.density === "compact" ? "p-3" : "p-4"}`}>
         <div className="flex items-center gap-3 px-2 mb-8 mt-2">
           <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-primary-foreground font-serif font-bold text-xl shadow-md rotate-[-3deg]">
             H
@@ -96,6 +97,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
+
+        {/* Spotify for parents: kept mounted here so music keeps going between pages. */}
+        {me?.role === "family" && me.linkedFamilyMemberId && <DesktopMusicPlayer canManageSpotify={me.isAdmin} />}
 
         {me?.role === "family" && me.isAdmin && (
           <div className="mb-1">

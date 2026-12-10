@@ -9,6 +9,8 @@ import {
   exchangeCode,
   fetchProfile,
   forgetSpotifySession,
+  missingScopes,
+  PLAYER_SCOPES,
   spotifyConfig,
   spotifyRedirectUri,
 } from "../lib/spotifyClient";
@@ -53,6 +55,9 @@ router.get("/spotify/connection", async (req, res) => {
       connected: connection !== null,
       connectedAs: connection ? connection.displayName ?? connection.spotifyUserId : null,
       needsReconnect: connection?.needsReconnect ?? false,
+      // Connected before "Play on this computer" existed: the remote still
+      // works, but the browser player needs the newer scopes.
+      playerNeedsReconnect: connection !== null && missingScopes(connection.scopes, PLAYER_SCOPES).length > 0,
     });
   } catch (err) {
     req.log.error({ err }, "Failed to load Spotify connection");
