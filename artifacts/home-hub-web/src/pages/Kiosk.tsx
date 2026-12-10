@@ -172,11 +172,13 @@ const CARD_CHROME = 78;
 function Card({ title, Icon, children, className = "", tone = "primary", aside, rows }: {
   title: string; Icon: LucideIcon; children: React.ReactNode; className?: string; tone?: Tone; aside?: React.ReactNode;
   /** For a card that grows into free space: never taller than these rows need, so the photo shows around it. */
-  rows?: { count: number; height: number };
+  rows?: { count: number; height: number; cap?: boolean };
 }) {
-  const maxHeight = rows ? CARD_CHROME + Math.max(1, rows.count) * rows.height : undefined;
+  const maxHeight = rows?.cap ? CARD_CHROME + Math.max(1, rows.count) * rows.height : undefined;
+  // Never squeezed below its first row (plus "+N more"), so a card can't end up all title.
+  const minHeight = rows ? CARD_CHROME + (rows.count === 0 ? 52 : rows.height + (rows.count > 1 ? MORE_ROW : 0)) : undefined;
   return (
-    <section className={`flex min-h-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS} ${className}`} style={maxHeight ? { maxHeight } : undefined}>
+    <section className={`flex min-h-0 shrink-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS} ${className}`} style={{ maxHeight, minHeight }}>
       <h2 className="mb-2 flex shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground">
         <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES[tone]}`}><Icon className="h-5 w-5" /></span>
         <span className="flex-1 uppercase tracking-[0.14em]">{title}</span>
@@ -189,6 +191,25 @@ function Card({ title, Icon, children, className = "", tone = "primary", aside, 
 
 function Empty({ children }: { children: React.ReactNode }) {
   return <p className="py-2 text-xl text-muted-foreground">{children}</p>;
+}
+
+/**
+ * The screen's shape. The wall tablet is tall, but the same page opens on
+ * laptops and wide monitors, so layouts check these instead of assuming.
+ */
+interface ScreenShape { short: boolean; wide: boolean }
+function useScreenShape(): ScreenShape {
+  const read = () => ({ short: window.innerHeight < 900, wide: window.innerWidth > window.innerHeight * 1.15 });
+  const [shape, setShape] = useState<ScreenShape>(read);
+  useEffect(() => {
+    const update = () => setShape(current => {
+      const next = read();
+      return next.short === current.short && next.wide === current.wide ? current : next;
+    });
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return shape;
 }
 
 /** The height of an element, kept current as the screen around it changes (banners, timers…). */
@@ -218,7 +239,7 @@ function FitList<T>({ items, rowHeight, keyOf, render, more }: {
 }) {
   const [ref, height] = useHeight<HTMLDivElement>();
   const overflow = height > 0 && items.length * rowHeight > height;
-  const shown = overflow ? items.slice(0, Math.max(0, Math.floor((height - MORE_ROW) / rowHeight))) : items;
+  const shown = overflow ? items.slice(0, Math.max(1, Math.floor((height - MORE_ROW) / rowHeight))) : items;
   return (
     <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
       <ul>
@@ -443,7 +464,7 @@ function TopBar({ summary, now, big, exit }: { summary: KioskSummary; now: Date;
 
 function ForecastStrip({ weather, today }: { weather: KioskWeather; today: string }) {
   return (
-    <section className={`mt-auto shrink-0 rounded-[1.75rem] px-3 py-3 ${GLASS}`} aria-label="Forecast">
+    <section className={`shrink-0 rounded-[1.75rem] px-3 py-3 ${GLASS}`} aria-label="Forecast">
       <ul className="grid grid-cols-5 gap-2 text-center">
         {weather.forecast.slice(0, 5).map(day => {
           const DayIcon = weatherIcon(day.code);
@@ -512,7 +533,7 @@ function TodayRow({ item, now, today }: { item: TodayItem; now: Date; today: str
   );
 }
 
-function HomeTab({ summary, now, onOpen }: { summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void }) {
+function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape }) {
   const today = summary.today;
   const todayEvents = eventsOnDay(summary.calendar.events, today);
   const todayDow = new Date(`${today}T12:00:00`).getDay();
@@ -539,7 +560,8 @@ function HomeTab({ summary, now, onOpen }: { summary: KioskSummary; now: Date; o
         </GlassChip>
       </div>
 
-      <Card title="Today" Icon={CalendarDays} className="flex-[3]" rows={{ count: items.length, height: TODAY_ROW }} aside={todayEvents.length > 0 ? count(todayEvents.length) : undefined}>
+      <div className={shape.wide ? "grid min-h-0 flex-1 grid-cols-2 gap-3" : "flex min-h-0 flex-1 flex-col gap-3"}>
+      <Card title="Today" Icon={CalendarDays} className={shape.wide ? "" : "flex-[3] shrink"} rows={{ count: items.length, height: TODAY_ROW, cap: !shape.wide }} aside={todayEvents.length > 0 ? count(todayEvents.length) : undefined}>
         {items.length === 0 ? (
           <Empty>{summary.calendar.configured ? "Nothing scheduled today." : "No calendar yet. Add one in Settings → Calendar & weather."}</Empty>
         ) : (
@@ -553,7 +575,7 @@ function HomeTab({ summary, now, onOpen }: { summary: KioskSummary; now: Date; o
         )}
       </Card>
 
-      <Card title="Chores" Icon={ListChecks} tone="green" className="flex-[2]" rows={{ count: summary.chores.length, height: CHORE_ROW }} aside={summary.chores.length > 0 ? count(summary.chores.length) : undefined}>
+      <Card title="Chores" Icon={ListChecks} tone="green" className={shape.wide ? "" : "flex-[2] shrink"} rows={{ count: summary.chores.length, height: CHORE_ROW, cap: !shape.wide }} aside={summary.chores.length > 0 ? count(summary.chores.length) : undefined}>
         {summary.chores.length === 0 ? <Empty>All caught up. 🎉</Empty> : (
           <FitList
             items={summary.chores}
@@ -564,8 +586,10 @@ function HomeTab({ summary, now, onOpen }: { summary: KioskSummary; now: Date; o
           />
         )}
       </Card>
+      </div>
 
-      {summary.weather && <ForecastStrip weather={summary.weather} today={today} />}
+      {/* On a short screen the forecast gives its room to today's lists. */}
+      {summary.weather && !shape.short && <ForecastStrip weather={summary.weather} today={today} />}
     </div>
   );
 }
@@ -652,8 +676,36 @@ function ChoresTab({ summary }: { summary: KioskSummary }) {
   );
 }
 
-function MealsTab({ summary }: { summary: KioskSummary }) {
+function MealsTab({ summary, wide }: { summary: KioskSummary; wide: boolean }) {
   const todayDow = new Date(`${summary.today}T12:00:00`).getDay();
+  // A wide screen has room across, not down: one column per day.
+  if (wide) {
+    return (
+      <section className={`grid h-full grid-cols-7 gap-2 rounded-[1.75rem] p-3 ${GLASS}`}>
+        {WEEK_DAY_ORDER.map((dow, index) => {
+          const date = addDays(summary.weekStart, index);
+          const isToday = dow === todayDow;
+          return (
+            <div key={dow} className={`flex min-h-0 min-w-0 flex-col gap-2 rounded-2xl p-3 ${isToday ? "bg-primary/12 ring-1 ring-primary/35" : "odd:bg-muted/40"}`}>
+              <p className="text-xl font-bold leading-tight">
+                {new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}
+                {isToday && <span className="ml-2 text-xs font-bold uppercase tracking-wide text-primary">Today</span>}
+              </p>
+              {MEAL_ORDER.map(type => {
+                const meal = summary.meals.find(item => item.dayOfWeek === dow && item.mealType === type);
+                return (
+                  <div key={type} className="min-h-0 flex-1 overflow-hidden">
+                    <p className="text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">{type}</p>
+                    <p className={`line-clamp-2 text-lg leading-snug ${meal ? "font-semibold" : "text-muted-foreground/70"}`}>{meal ? meal.meal : "—"}</p>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </section>
+    );
+  }
   return (
     <section className={`flex h-full flex-col rounded-[1.75rem] px-5 py-3 ${GLASS}`}>
       <div className="grid shrink-0 grid-cols-[7.5rem_repeat(3,minmax(0,1fr))] gap-3 px-3 pb-2 text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">
@@ -897,6 +949,7 @@ function useSignedInToApp(): boolean {
 export default function Kiosk() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const signedInToApp = useSignedInToApp();
+  const shape = useScreenShape();
   // Lives here, not in the Music tab, so music on this computer keeps playing
   // when someone switches tabs. Nothing loads until "Play on this computer".
   const webPlayback = useWebPlayback(() => undefined);
@@ -1057,7 +1110,7 @@ export default function Kiosk() {
       <TopBar
         summary={summary}
         now={now}
-        big={tab === "home"}
+        big={tab === "home" && !shape.short}
         exit={summary.exitPinSet || signedInToApp ? <ExitButton pinSet={summary.exitPinSet === true} onAsk={() => setPinPadOpen(true)} /> : null}
       />
       <div className="shrink-0 empty:hidden">
@@ -1076,10 +1129,10 @@ export default function Kiosk() {
       </div>
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
       <main className={`min-h-0 flex-1 px-4 pb-3 ${tab === "music" ? "overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : "overflow-hidden"}`}>
-        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} />}
+        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} />}
         {tab === "calendar" && <CalendarTab summary={summary} />}
         {tab === "chores" && <ChoresTab summary={summary} />}
-        {tab === "meals" && <MealsTab summary={summary} />}
+        {tab === "meals" && <MealsTab summary={summary} wide={shape.wide} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
       </main>
       <nav className={`mx-4 mb-[max(1rem,env(safe-area-inset-bottom))] grid shrink-0 grid-cols-[repeat(6,minmax(0,1fr))_minmax(0,1.35fr)] gap-1.5 rounded-[2rem] p-2 ${GLASS}`} aria-label="Screens">
