@@ -107,6 +107,12 @@ dark from sunset to sunrise. Railway env vars:
   and the page removes it from the address bar). Changing the key un-pairs
   every screen. Wrong keys are limited globally (10 misses locks pairing for
   10 minutes).
+  A signed-in household admin can also pair without the key: the sidebar's
+  "Wall screen" button, Settings → Wall screen → Open, and "Use my HomeHub
+  sign-in" on the key screen all call `POST /api/household/kiosk-pair`, which
+  sets the same cookie (only for the household the screen shows). The key
+  screen's button then signs that browser out of HomeHub, so the wall tablet
+  never keeps a parent session.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
 - `KIOSK_CALENDAR_ICS_URLS` (optional) — Google Calendar "secret address in
   iCal format" links, comma-separated, each `https://…` or `Label|https://…`.
@@ -178,6 +184,31 @@ fallback. Things that cost time to learn:
 - `HATCH_API_URL` points the client at a fake server for local testing and is
   ignored in production. (Port 5060 can't be used: `fetch` blocks it.)
 - Tests: `test:hatch-client`, `test:hatch-crypto` (api-server).
+
+## Spotify (wall screen → Music)
+
+A remote for the household's speakers (Spotify Connect); nothing plays in the
+page. A household admin connects once in Settings → Wall Screen (OAuth
+Authorization Code + PKCE, `routes/spotify.ts`); the refresh token is stored
+encrypted in `spotify_connections` (same AES-GCM helper as Hatch, its own key
+purpose). The screen uses `/api/kiosk/music*` (`lib/kioskMusic.ts`) and never
+sees a token. Things to know:
+
+- Env vars: `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`. The redirect URI is
+  `SPOTIFY_REDIRECT_URI`, else `HOMEHUB_APP_URL` (or the production URL) +
+  `/api/spotify/callback`; Settings shows the exact value. Spotify refuses
+  `localhost` redirect URIs, so test locally on `127.0.0.1`.
+- The kiosk may only control playback: play/pause/skip/volume/move speaker and
+  start one of the household's own playlists. Never add anything that changes
+  the account (follow, save, edit playlists).
+- Commands need Spotify Premium (403 `PREMIUM_REQUIRED`); reading what's
+  playing doesn't. Spotify may rotate refresh tokens, so refreshes run one at
+  a time per household and a new token is saved immediately. `invalid_grant`
+  sets `needs_reconnect` and stops retrying until a parent reconnects.
+- `SPOTIFY_ACCOUNTS_URL` / `SPOTIFY_API_URL` point at a fake Spotify for local
+  testing and are ignored in production. Test: `test:spotify-client`.
+- Pairing cookies are per host, not per port: two local HomeHub servers on
+  `127.0.0.1` with different `KIOSK_PAIRING_KEY`s un-pair each other's screens.
 
 ## Data model gotchas
 

@@ -4,6 +4,7 @@ import {
   choresTable,
   familyMembersTable,
   kioskPhotosTable,
+  kioskSettingsTable,
   kioskRemindersTable,
   maintenanceTasksTable,
   mealPlansTable,
@@ -27,6 +28,10 @@ import { getKioskCalendar, getKioskWeather, parseCalendarSources } from "../lib/
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete } from "./chores";
 import { reminderIsOn } from "../lib/reminders";
+import { resolveKioskBackground } from "../lib/kioskBackgrounds";
+import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
+import { spotifyTokenStore } from "../lib/spotifyConnection";
+import { getMusicState, parseMusicCommand, runMusicCommand } from "../lib/kioskMusic";
 
 const router = Router();
 
@@ -61,8 +66,8 @@ router.post("/kiosk/pair", (req, res) => {
   res.json({ ok: true });
 });
 
-// The wall screen can show household info, check off chores and dismiss
-// today's reminders, nothing else.
+// The wall screen can show household info, check off chores, dismiss today's
+// reminders and work the household's Spotify speakers, nothing else.
 // Settings and every other change belong in the app, so a stolen or shared
 // screen can't do much damage.
 router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
@@ -130,8 +135,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ? getKioskCalendar(calendarSources).catch(() => ({ events: [], errors: calendarSources.map(source => source.label) }))
         : Promise.resolve(null),
       hasLocation ? getKioskWeather(latitude, longitude) : Promise.resolve(null),
-      db.select({ updatedAt: kioskPhotosTable.updatedAt }).from(kioskPhotosTable)
-        .where(eq(kioskPhotosTable.householdId, scope.householdId)).then(rows => rows[0] ?? null)
+      Promise.all([
+        db.select({ updatedAt: kioskPhotosTable.updatedAt }).from(kioskPhotosTable)
+          .where(eq(kioskPhotosTable.householdId, scope.householdId)).then(rows => rows[0] ?? null),
+        db.select({ background: kioskSettingsTable.background }).from(kioskSettingsTable)
+          .where(eq(kioskSettingsTable.householdId, scope.householdId)).then(rows => rows[0]?.background ?? null)
+          // Before the kiosk_settings migration runs, fall back to the old behaviour.
+          .catch(() => null),
+      ]).then(([found, background]) => ({ found, background }))
         // A missing photo should never take the whole screen down.
         .catch(() => null),
       // Hatch is an unofficial service; a failure there must never take the screen down.
@@ -156,7 +167,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekEnd,
       weather,
       // Changes whenever the photo does, so the screen can cache it by URL.
-      photoVersion: photo ? String(photo.updatedAt.getTime()) : null,
+      background: resolveKioskBackground(photo?.background, !!photo?.found),
+      photoVersion: photo?.found ? String(photo.found.updatedAt.getTime()) : null,
       meals: meals.map(meal => ({ ...meal, id: String(meal.id) })),
       chores: chores.map(chore => {
         const assignee = chore.assigneeId ? memberById.get(chore.assigneeId) : undefined;
@@ -274,6 +286,48 @@ router.post("/kiosk/reminders/:id/done", requireKioskPairing, async (req, res) =
   } catch (err) {
     req.log.error({ err }, "Failed to mark reminder done from the wall screen");
     res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Music: the screen is a remote for the household's Spotify speakers. It sees
+// what's playing and can play, pause, skip, change volume and pick a speaker
+// or one of the household's playlists. Nothing that changes the account.
+// Spotify problems come back as 200 with a `problem` so the screen can say
+// what's wrong; they never affect the rest of the wall screen.
+
+router.get("/kiosk/music", requireKioskPairing, async (req, res) => {
+  const scope = getKioskScope(res);
+  const config = spotifyConfig();
+  if (!config) {
+    res.json({ problem: "not_set_up", message: "Spotify isn't set up for this screen yet.", nowPlaying: null, speakers: [], playlists: [] });
+    return;
+  }
+  const { error, ...state } = await getMusicState(scope.householdId, config, spotifyTokenStore);
+  if (error?.problem === "unavailable") req.log.warn({ err: error.message }, "Spotify unavailable for the wall screen");
+  res.json({ problem: error?.problem ?? null, message: error ? problemMessage(error.problem) : null, ...state });
+});
+
+// Expected Spotify problems (Premium, no speaker, outage…) answer 200 with
+// ok: false, so the screen's console doesn't fill with errors while it polls.
+router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
+  const scope = getKioskScope(res);
+  const command = parseMusicCommand(String(req.params.action), req.body);
+  if (!command) {
+    res.status(400).json({ error: "Invalid request" });
+    return;
+  }
+  const config = spotifyConfig();
+  if (!config) {
+    res.json({ ok: false, problem: "not_set_up", error: "Spotify isn't set up for this screen yet." });
+    return;
+  }
+  try {
+    await runMusicCommand(scope.householdId, command, config, spotifyTokenStore);
+    res.json({ ok: true });
+  } catch (err) {
+    const known = err instanceof SpotifyError ? err.problem : "unavailable";
+    if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
+    res.json({ ok: false, problem: known, error: problemMessage(known) });
   }
 });
 

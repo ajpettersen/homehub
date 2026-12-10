@@ -25,6 +25,8 @@ const allowedTests = new Set([
     "passwords.test.ts",
     "reminders.test.ts",
     "voice-commands.test.ts",
+    "kiosk-background.test.ts",
+    "spotify-client.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

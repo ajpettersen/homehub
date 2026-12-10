@@ -1,0 +1,435 @@
+// Spotify as a remote for the household's speakers (Spotify Connect). The
+// music plays on speakers and phones that already run Spotify; HomeHub only
+// shows what's playing and sends play/pause/skip/volume/"play on" commands.
+//
+// The server holds the tokens. The wall screen calls /api/kiosk/music*, never
+// Spotify directly, and never sees a token. Everything here fails into a
+// SpotifyError with a plain-language `problem` so a Spotify outage can never
+// take the rest of the screen down.
+
+import { createHash, randomBytes } from "node:crypto";
+
+// SPOTIFY_ACCOUNTS_URL / SPOTIFY_API_URL let local tests point at a pretend
+// Spotify; they are ignored in production.
+const DEV = process.env.NODE_ENV !== "production";
+const ACCOUNTS_URL = (DEV && process.env.SPOTIFY_ACCOUNTS_URL) || "https://accounts.spotify.com";
+const API_URL = (DEV && process.env.SPOTIFY_API_URL) || "https://api.spotify.com/v1";
+const DEFAULT_APP_URL = "https://homehub-production-5db0.up.railway.app";
+const REQUEST_TIMEOUT_MS = 8_000;
+/** Refresh this long before Spotify says the access token expires. */
+const EXPIRY_MARGIN_MS = 60_000;
+const DEFAULT_RATE_PAUSE_MS = 30_000;
+const MAX_RATE_PAUSE_MS = 10 * 60_000;
+
+/** Only what the wall screen needs: see and control playback, list the household's playlists. */
+export const SPOTIFY_SCOPES = [
+  "user-read-playback-state",
+  "user-modify-playback-state",
+  "user-read-currently-playing",
+  "playlist-read-private",
+];
+
+export interface SpotifyAppConfig {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+}
+
+/** The redirect URI Spotify must have on file, exactly. Shown in Settings so it can be copied. */
+export function spotifyRedirectUri(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.SPOTIFY_REDIRECT_URI?.trim();
+  if (explicit) return explicit;
+  const appUrl = (env.HOMEHUB_APP_URL?.trim() || DEFAULT_APP_URL).replace(/\/+$/, "");
+  return `${appUrl}/api/spotify/callback`;
+}
+
+/** Null until SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET are both set. */
+export function spotifyConfig(env: NodeJS.ProcessEnv = process.env): SpotifyAppConfig | null {
+  const clientId = env.SPOTIFY_CLIENT_ID?.trim();
+  const clientSecret = env.SPOTIFY_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret) return null;
+  return { clientId, clientSecret, redirectUri: spotifyRedirectUri(env) };
+}
+
+// ── errors ───────────────────────────────────────────────────────────────────
+
+export type SpotifyProblem =
+  | "not_connected" // nobody has connected Spotify yet
+  | "reconnect" // Spotify stopped accepting our login; a parent reconnects in Settings
+  | "premium" // playback control needs Spotify Premium
+  | "no_device" // nothing is playing anywhere, so there's nothing to pause/skip
+  | "restricted" // the speaker refused this command (e.g. skipping during an ad)
+  | "unknown_playlist" // the screen asked for a playlist that isn't one of the household's
+  | "rate_limited"
+  | "unavailable";
+
+export class SpotifyError extends Error {
+  constructor(public readonly problem: SpotifyProblem, message: string, public readonly retryAfterMs?: number) {
+    super(message);
+    this.name = "SpotifyError";
+  }
+}
+
+/** What the wall screen says for each problem. Plain words; read from across a kitchen. */
+export function problemMessage(problem: SpotifyProblem): string {
+  switch (problem) {
+    case "not_connected": return "Spotify isn't connected yet. A parent can connect it in Settings → Wall Screen.";
+    case "reconnect": return "Spotify needs to be connected again. A parent can do that in Settings → Wall Screen.";
+    case "premium": return "Playing music from here needs Spotify Premium, and the connected Spotify account doesn't have it.";
+    case "no_device": return "Nothing is playing right now. Pick a speaker to play on.";
+    case "restricted": return "That speaker didn't allow that right now.";
+    case "unknown_playlist": return "That playlist isn't on this screen's list anymore. Pick another one.";
+    case "rate_limited": return "Spotify asked us to slow down. Try again in a moment.";
+    case "unavailable": return "Spotify isn't available right now.";
+  }
+}
+
+function retryAfterMs(header: string | null): number {
+  const seconds = Number(header);
+  if (!Number.isFinite(seconds) || seconds <= 0) return DEFAULT_RATE_PAUSE_MS;
+  return Math.min(MAX_RATE_PAUSE_MS, Math.ceil(seconds) * 1000);
+}
+
+/**
+ * Turns a failed Web API response into a SpotifyError. Spotify's error body is
+ * `{ error: { status, message, reason? } }`; `reason` is the reliable part.
+ */
+export function classifyApiError(status: number, body: unknown, retryAfter: string | null = null): SpotifyError {
+  const error = (body as { error?: { message?: unknown; reason?: unknown } } | null)?.error;
+  const reason = typeof error?.reason === "string" ? error.reason : "";
+  const message = typeof error?.message === "string" ? error.message : `Spotify said ${status}`;
+  if (status === 429) return new SpotifyError("rate_limited", message, retryAfterMs(retryAfter));
+  if (status === 401) return new SpotifyError("reconnect", message);
+  if (status === 403) {
+    if (reason === "PREMIUM_REQUIRED" || /premium/i.test(message)) return new SpotifyError("premium", message);
+    // An app in development mode answers 403 for accounts not on its user list.
+    if (/not registered|user may not be registered|developer\.spotify\.com/i.test(message)) return new SpotifyError("reconnect", message);
+    return new SpotifyError("restricted", message);
+  }
+  if (status === 404 && (reason === "NO_ACTIVE_DEVICE" || /no active device|device not found/i.test(message))) {
+    return new SpotifyError("no_device", message);
+  }
+  return new SpotifyError("unavailable", message);
+}
+
+// ── sign-in (Authorization Code + PKCE) ───────────────────────────────────────
+
+export function createPkcePair(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(48).toString("base64url"); // 64 characters, inside the 43–128 allowed
+  return { verifier, challenge: pkceChallenge(verifier) };
+}
+
+export function pkceChallenge(verifier: string): string {
+  return createHash("sha256").update(verifier).digest("base64url");
+}
+
+export function buildAuthorizeUrl(config: SpotifyAppConfig, state: string, challenge: string): string {
+  const url = new URL(`${ACCOUNTS_URL}/authorize`);
+  url.search = new URLSearchParams({
+    client_id: config.clientId,
+    response_type: "code",
+    redirect_uri: config.redirectUri,
+    state,
+    scope: SPOTIFY_SCOPES.join(" "),
+    code_challenge_method: "S256",
+    code_challenge: challenge,
+    // Always show Spotify's screen, so a parent can tell which account they are connecting.
+    show_dialog: "true",
+  }).toString();
+  return url.toString();
+}
+
+export interface SpotifyTokens {
+  accessToken: string;
+  /** Spotify may hand back a new refresh token; when it does, the old one stops working. */
+  refreshToken: string | null;
+  expiresAt: number;
+  scope: string;
+}
+
+/** Parses a token endpoint response. Throws on anything that isn't a usable access token. */
+export function parseTokenResponse(body: unknown, now = Date.now()): SpotifyTokens {
+  const data = body as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown } | null;
+  if (!data || typeof data.access_token !== "string" || !data.access_token) {
+    throw new SpotifyError("unavailable", "Spotify's token response had no access token");
+  }
+  const expiresIn = typeof data.expires_in === "number" && data.expires_in > 0 ? data.expires_in : 3600;
+  return {
+    accessToken: data.access_token,
+    refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : null,
+    expiresAt: now + expiresIn * 1000,
+    scope: typeof data.scope === "string" ? data.scope : "",
+  };
+}
+
+async function timedFetch(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch {
+    throw new SpotifyError("unavailable", "Couldn't reach Spotify");
+  }
+}
+
+async function tokenRequest(config: SpotifyAppConfig, params: Record<string, string>): Promise<SpotifyTokens> {
+  const response = await timedFetch(`${ACCOUNTS_URL}/api/token`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Authorization: `Basic ${Buffer.from(`${config.clientId}:${config.clientSecret}`).toString("base64")}`,
+    },
+    body: new URLSearchParams({ ...params, client_id: config.clientId }).toString(),
+  });
+  const body = await response.json().catch(() => null) as { error?: unknown } | null;
+  if (response.ok) return parseTokenResponse(body);
+  if (response.status === 429) throw new SpotifyError("rate_limited", "Spotify rate-limited a token request", retryAfterMs(response.headers.get("retry-after")));
+  // invalid_grant: the refresh token was revoked or already used, or the code expired.
+  if (response.status === 400 && body?.error === "invalid_grant") throw new SpotifyError("reconnect", "Spotify no longer accepts this login");
+  throw new SpotifyError("unavailable", `Spotify's token endpoint said ${response.status}${typeof body?.error === "string" ? ` (${body.error})` : ""}`);
+}
+
+export function exchangeCode(config: SpotifyAppConfig, code: string, verifier: string): Promise<SpotifyTokens> {
+  return tokenRequest(config, { grant_type: "authorization_code", code, redirect_uri: config.redirectUri, code_verifier: verifier });
+}
+
+export function refreshAccessToken(config: SpotifyAppConfig, refreshToken: string): Promise<SpotifyTokens> {
+  return tokenRequest(config, { grant_type: "refresh_token", refresh_token: refreshToken });
+}
+
+/** Who just connected, for "Connected as …" in Settings. */
+export async function fetchProfile(accessToken: string): Promise<{ id: string; displayName: string | null }> {
+  const response = await timedFetch(`${API_URL}/me`, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const body = await response.json().catch(() => null) as { id?: unknown; display_name?: unknown } | null;
+  if (!response.ok) throw classifyApiError(response.status, body, response.headers.get("retry-after"));
+  if (!body || typeof body.id !== "string") throw new SpotifyError("unavailable", "Spotify's profile had no id");
+  return { id: body.id, displayName: typeof body.display_name === "string" && body.display_name.trim() ? body.display_name.trim() : null };
+}
+
+// ── response shapes for the wall screen ───────────────────────────────────────
+
+export interface MusicSpeaker {
+  id: string;
+  name: string;
+  /** Spotify's device type, e.g. "Speaker", "Smartphone", "Computer", "TV", "CastAudio". */
+  type: string;
+  isActive: boolean;
+  volumePercent: number | null;
+  supportsVolume: boolean;
+}
+
+export interface MusicNowPlaying {
+  isPlaying: boolean;
+  title: string;
+  /** Artists for a song, the show for a podcast. */
+  subtitle: string;
+  imageUrl: string | null;
+  durationMs: number | null;
+  progressMs: number | null;
+  speaker: MusicSpeaker | null;
+  canSkip: boolean;
+}
+
+export interface MusicPlaylist {
+  id: string;
+  name: string;
+  imageUrl: string | null;
+  trackCount: number | null;
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** Picks the smallest image that's still at least `minWidth` wide, so the screen doesn't download a 640px cover for a 64px tile. */
+export function pickImage(images: unknown, minWidth = 300): string | null {
+  if (!Array.isArray(images)) return null;
+  const usable = images
+    .filter((image): image is { url: string; width?: number | null } => !!image && typeof image.url === "string" && image.url.startsWith("https://"))
+    .map(image => ({ url: image.url, width: typeof image.width === "number" ? image.width : null }));
+  if (usable.length === 0) return null;
+  const sized = usable.filter(image => image.width !== null).sort((a, b) => a.width! - b.width!);
+  return (sized.find(image => image.width! >= minWidth) ?? sized[sized.length - 1] ?? usable[0]).url;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function parseSpeaker(raw: unknown): MusicSpeaker | null {
+  const device = raw as Record<string, unknown> | null;
+  if (!device || typeof device.id !== "string" || !device.id) return null;
+  // Restricted devices (some TVs, cars) can't be controlled through the Web API at all.
+  if (device.is_restricted === true) return null;
+  const volume = finiteNumber(device.volume_percent);
+  return {
+    id: device.id,
+    name: text(device.name) || "Speaker",
+    type: text(device.type) || "Speaker",
+    isActive: device.is_active === true,
+    volumePercent: volume === null ? null : Math.max(0, Math.min(100, Math.round(volume))),
+    supportsVolume: device.supports_volume !== false && volume !== null,
+  };
+}
+
+export function parseSpeakers(body: unknown): MusicSpeaker[] {
+  const devices = (body as { devices?: unknown } | null)?.devices;
+  if (!Array.isArray(devices)) return [];
+  return devices.map(parseSpeaker).filter((speaker): speaker is MusicSpeaker => speaker !== null);
+}
+
+/** GET /me/player. Spotify answers 204 (no body) when nothing is playing anywhere. */
+export function parsePlayer(body: unknown): MusicNowPlaying | null {
+  const player = body as Record<string, unknown> | null;
+  if (!player || typeof player !== "object") return null;
+  const item = player.item as Record<string, unknown> | null | undefined;
+  const speaker = parseSpeaker(player.device);
+  const disallows = ((player.actions as { disallows?: Record<string, unknown> } | undefined)?.disallows) ?? {};
+  let title = "";
+  let subtitle = "";
+  let imageUrl: string | null = null;
+  if (item && typeof item === "object") {
+    title = text(item.name);
+    if (item.type === "episode") {
+      const show = item.show as Record<string, unknown> | undefined;
+      subtitle = text(show?.name);
+      imageUrl = pickImage(item.images) ?? pickImage(show?.images);
+    } else {
+      subtitle = Array.isArray(item.artists)
+        ? item.artists.map(artist => text((artist as { name?: unknown } | null)?.name)).filter(Boolean).join(", ")
+        : "";
+      imageUrl = pickImage((item.album as { images?: unknown } | undefined)?.images);
+    }
+  } else if (player.currently_playing_type === "ad") {
+    title = "Advertisement";
+  }
+  if (!title && !speaker) return null;
+  return {
+    isPlaying: player.is_playing === true,
+    title: title || "Nothing playing",
+    subtitle,
+    imageUrl,
+    durationMs: finiteNumber(item?.duration_ms),
+    progressMs: finiteNumber(player.progress_ms),
+    speaker,
+    canSkip: disallows.skipping_next !== true && player.currently_playing_type !== "ad",
+  };
+}
+
+export function parsePlaylists(body: unknown, limit = 12): MusicPlaylist[] {
+  const items = (body as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items)) return [];
+  const playlists: MusicPlaylist[] = [];
+  for (const raw of items) {
+    const playlist = raw as Record<string, unknown> | null;
+    // Spotify's list can contain nulls for playlists it can no longer show.
+    if (!playlist || typeof playlist.id !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(playlist.id)) continue;
+    const tracks = (playlist.tracks ?? playlist.items) as { total?: unknown } | undefined;
+    playlists.push({
+      id: playlist.id,
+      name: text(playlist.name) || "Untitled playlist",
+      imageUrl: pickImage(playlist.images, 120),
+      trackCount: finiteNumber(tracks?.total),
+    });
+    if (playlists.length >= limit) break;
+  }
+  return playlists;
+}
+
+// ── a household's session: tokens, retries, rate limits ─────────────────────
+
+/** Where the refresh token lives (the database in the app; a fake in tests). */
+export interface SpotifyTokenStore {
+  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean } | null>;
+  /** Called when Spotify rotates the refresh token. */
+  saveRefreshToken(householdId: number, refreshToken: string): Promise<void>;
+  markNeedsReconnect(householdId: number): Promise<void>;
+}
+
+const accessTokens = new Map<number, { token: string; expiresAt: number }>();
+const refreshing = new Map<number, Promise<string>>();
+const pausedUntil = new Map<number, number>();
+
+/** Drops everything cached for a household, e.g. after it connects a different account or disconnects. */
+export function forgetSpotifySession(householdId: number): void {
+  accessTokens.delete(householdId);
+  refreshing.delete(householdId);
+  pausedUntil.delete(householdId);
+}
+
+function notePause(householdId: number, error: unknown): void {
+  if (error instanceof SpotifyError && error.problem === "rate_limited") {
+    pausedUntil.set(householdId, Date.now() + (error.retryAfterMs ?? DEFAULT_RATE_PAUSE_MS));
+  }
+}
+
+async function accessTokenFor(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<string> {
+  const cached = accessTokens.get(householdId);
+  if (cached && cached.expiresAt - EXPIRY_MARGIN_MS > Date.now()) return cached.token;
+  // One refresh at a time per household: Spotify may rotate the refresh token,
+  // and two refreshes racing with the same old one would sign us out.
+  const pending = refreshing.get(householdId);
+  if (pending) return pending;
+  const work = (async () => {
+    const stored = await store.load(householdId);
+    if (!stored) throw new SpotifyError("not_connected", "Spotify isn't connected");
+    if (stored.needsReconnect) throw new SpotifyError("reconnect", "Spotify needs reconnecting");
+    try {
+      const tokens = await refreshAccessToken(config, stored.refreshToken);
+      if (tokens.refreshToken && tokens.refreshToken !== stored.refreshToken) {
+        await store.saveRefreshToken(householdId, tokens.refreshToken);
+      }
+      accessTokens.set(householdId, { token: tokens.accessToken, expiresAt: tokens.expiresAt });
+      return tokens.accessToken;
+    } catch (error) {
+      if (error instanceof SpotifyError && error.problem === "reconnect") await store.markNeedsReconnect(householdId);
+      throw error;
+    }
+  })();
+  refreshing.set(householdId, work);
+  try {
+    return await work;
+  } finally {
+    refreshing.delete(householdId);
+  }
+}
+
+export interface SpotifySession {
+  /** Calls the Web API. Resolves to the parsed JSON body, or null for an empty (204) answer. */
+  request(method: "GET" | "PUT" | "POST", path: string, body?: unknown): Promise<unknown>;
+}
+
+export function spotifySession(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): SpotifySession {
+  const send = async (method: string, path: string, body: unknown, token: string) => timedFetch(`${API_URL}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body: body === undefined ? (method === "GET" ? undefined : "") : JSON.stringify(body),
+  });
+
+  return {
+    async request(method, path, body) {
+      const pause = pausedUntil.get(householdId) ?? 0;
+      if (pause > Date.now()) throw new SpotifyError("rate_limited", "Waiting out Spotify's rate limit", pause - Date.now());
+      try {
+        let response = await send(method, path, body, await accessTokenFor(householdId, config, store));
+        if (response.status === 401) {
+          // The access token expired early or was revoked: get a fresh one and try once more.
+          accessTokens.delete(householdId);
+          response = await send(method, path, body, await accessTokenFor(householdId, config, store));
+        }
+        const raw = await response.text();
+        let parsed: unknown = null;
+        if (raw) {
+          try { parsed = JSON.parse(raw); } catch { parsed = null; }
+        }
+        if (response.ok) return parsed;
+        throw classifyApiError(response.status, parsed, response.headers.get("retry-after"));
+      } catch (error) {
+        notePause(householdId, error);
+        if (error instanceof SpotifyError) throw error;
+        throw new SpotifyError("unavailable", error instanceof Error ? error.message : "Spotify request failed");
+      }
+    },
+  };
+}

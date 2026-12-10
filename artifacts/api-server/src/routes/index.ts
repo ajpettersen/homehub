@@ -25,6 +25,7 @@ import walletsRouter from "./wallets";
 import kioskRouter from "./kiosk";
 import kioskVoiceRouter from "./kioskVoice";
 import hatchRouter from "./hatch";
+import spotifyRouter from "./spotify";
 import remindersRouter from "./reminders";
 import { requireApprovedHousehold } from "../middlewares/requireApprovedHousehold";
 
@@ -45,6 +46,7 @@ router.use(propertiesRouter);
 router.use(choresRouter);
 router.use(walletsRouter);
 router.use(hatchRouter);
+router.use(spotifyRouter);
 router.use(remindersRouter);
 router.use(groceryRouter);
 router.use(storesRouter);

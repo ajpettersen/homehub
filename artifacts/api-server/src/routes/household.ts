@@ -4,11 +4,27 @@ import {
   HOMEHUB_WEB_TABS,
   householdsTable,
   kioskPhotosTable,
+  kioskSettingsTable,
   userProfilesTable,
   type HomeHubWebTab,
 } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
+import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
+import {
+  KIOSK_COOKIE_MAX_AGE_MS,
+  KIOSK_COOKIE_NAME,
+  createKioskCookieValue,
+  getPairingKey,
+  resolveKioskHousehold,
+} from "../lib/kioskAccess";
+
+async function saveKioskBackground(householdId: number, background: string) {
+  const updatedAt = new Date();
+  await db.insert(kioskSettingsTable)
+    .values({ householdId, background, updatedAt })
+    .onConflictDoUpdate({ target: kioskSettingsTable.householdId, set: { background, updatedAt } });
+}
 
 const router = Router();
 const VALID_WEB_TABS = new Set<string>(HOMEHUB_WEB_TABS);
@@ -179,6 +195,8 @@ router.put("/household/kiosk-photo", async (req, res) => {
     await db.insert(kioskPhotosTable)
       .values({ householdId: scope.householdId, mimeType, bytes, updatedAt })
       .onConflictDoUpdate({ target: kioskPhotosTable.householdId, set: { mimeType, bytes, updatedAt } });
+    // Uploading a photo means "show my photo".
+    await saveKioskBackground(scope.householdId, "photo");
     res.json({ ok: true, updatedAt: updatedAt.toISOString() });
   } catch (err) {
     req.log.error({ err }, "Failed to save wall screen photo");
@@ -195,9 +213,99 @@ router.delete("/household/kiosk-photo", async (req, res) => {
       return;
     }
     await db.delete(kioskPhotosTable).where(eq(kioskPhotosTable.householdId, scope.householdId));
+    const [settings] = await db.select({ background: kioskSettingsTable.background }).from(kioskSettingsTable)
+      .where(eq(kioskSettingsTable.householdId, scope.householdId));
+    if (!settings || settings.background === "photo") await saveKioskBackground(scope.householdId, "sky");
     res.json({ ok: true });
   } catch (err) {
     req.log.error({ err }, "Failed to remove wall screen photo");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * POST /api/household/kiosk-pair — pair this browser as a wall screen using
+ * the HomeHub sign-in instead of typing the screen key. Any family member of
+ * the household the screen shows… but only a household admin, like the other
+ * wall-screen settings: the cookie lasts a year and can only be revoked by
+ * changing KIOSK_PAIRING_KEY.
+ */
+router.post("/household/kiosk-pair", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Only a household admin can open the wall screen this way. Use the screen key instead." });
+      return;
+    }
+    const key = getPairingKey();
+    if (!key) {
+      res.status(503).json({ code: "not_configured", error: "The wall screen isn't set up yet. Add KIOSK_PAIRING_KEY (16+ characters) in Railway." });
+      return;
+    }
+    const kioskHousehold = await resolveKioskHousehold();
+    if (!kioskHousehold || kioskHousehold.id !== scope.householdId) {
+      res.status(403).json({ error: "The wall screen shows a different household." });
+      return;
+    }
+    res.cookie(KIOSK_COOKIE_NAME, createKioskCookieValue(key), {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/api/kiosk",
+      maxAge: KIOSK_COOKIE_MAX_AGE_MS,
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    req.log.error({ err }, "Failed to pair the wall screen by sign-in");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-background — the wall screen's background choice */
+router.get("/household/kiosk-background", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const [[settings], [photo]] = await Promise.all([
+      db.select({ background: kioskSettingsTable.background }).from(kioskSettingsTable)
+        .where(eq(kioskSettingsTable.householdId, scope.householdId)),
+      db.select({ updatedAt: kioskPhotosTable.updatedAt }).from(kioskPhotosTable)
+        .where(eq(kioskPhotosTable.householdId, scope.householdId)),
+    ]);
+    res.json({
+      background: resolveKioskBackground(settings?.background, !!photo),
+      photoVersion: photo ? String(photo.updatedAt.getTime()) : null,
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to load wall screen background");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-background — pick a preset, or the uploaded photo (admin only). Body: { background } */
+router.put("/household/kiosk-background", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const background = req.body?.background;
+    if (!isKioskBackground(background)) {
+      res.status(400).json({ error: "That background isn't one of the choices." });
+      return;
+    }
+    if (background === "photo") {
+      const [photo] = await db.select({ householdId: kioskPhotosTable.householdId }).from(kioskPhotosTable)
+        .where(eq(kioskPhotosTable.householdId, scope.householdId));
+      if (!photo) {
+        res.status(400).json({ error: "Upload a photo first." });
+        return;
+      }
+    }
+    await saveKioskBackground(scope.householdId, background);
+    res.json({ ok: true, background });
+  } catch (err) {
+    req.log.error({ err }, "Failed to save wall screen background");
     res.status(500).json({ error: "Internal server error" });
   }
 });

@@ -1,15 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  BellRing, Droplets, Home, ListChecks, Loader2, Moon, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
+  BellRing, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
+import { openWallScreen } from "@/lib/wallScreen";
 import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
+import { isKioskPreset, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
 import {
   ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
 } from "@/components/kiosk/KioskReminders";
 import { TimerLayer, TimerSheet, useKioskTimers } from "@/components/kiosk/KioskTimers";
+import { MusicTab } from "@/components/kiosk/KioskMusic";
 
 interface KioskWeather {
   temperatureF: number;
@@ -38,6 +41,8 @@ interface KioskSummary {
   weekStart: string;
   weather: KioskWeather | null;
   photoVersion: string | null;
+  /** Missing from servers older than the background presets. */
+  background?: KioskBackground;
   meals: KioskMeal[];
   chores: KioskChore[];
   maintenance: KioskMaintenance[];
@@ -45,7 +50,7 @@ interface KioskSummary {
   calendar: { configured: boolean; events: KioskEvent[]; failedCalendars: string[] };
 }
 
-type Tab = "home" | "calendar" | "chores" | "meals";
+type Tab = "home" | "calendar" | "chores" | "meals" | "music";
 type LoadState =
   | { kind: "loading" }
   | { kind: "needsPairing"; message?: string }
@@ -66,6 +71,7 @@ const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: "calendar", label: "Calendar", Icon: CalendarDays },
   { id: "chores", label: "Chores", Icon: ListChecks },
   { id: "meals", label: "Meals", Icon: UtensilsCrossed },
+  { id: "music", label: "Music", Icon: Music },
 ];
 
 function weatherIcon(code: number, isDay = true): LucideIcon {
@@ -263,16 +269,16 @@ function Hero({ summary, now, todayEvents, dinner }: { summary: KioskSummary; no
 
   return (
     <section className="relative isolate flex min-h-[60vh] flex-col overflow-hidden rounded-[2.25rem] text-white shadow-2xl shadow-black/20">
-      {summary.photoVersion ? (
+      {(summary.background ?? (summary.photoVersion ? "photo" : "sky")) === "photo" && summary.photoVersion ? (
         <img
           src={`/api/kiosk/photo?v=${encodeURIComponent(summary.photoVersion)}`}
           alt=""
           className="absolute inset-0 -z-20 h-full w-full object-cover motion-safe:animate-[kiosk-drift_60s_ease-in-out_infinite_alternate]"
         />
       ) : (
-        <div className={`absolute inset-0 -z-20 ${isDay
-          ? "bg-[radial-gradient(circle_at_80%_15%,#fff7d6_0,transparent_28%),linear-gradient(160deg,#6fb3e8_0%,#a9cfe9_45%,#f4c69a_100%)]"
-          : "bg-[radial-gradient(circle_at_78%_18%,#f5f3e7_0,#f5f3e7_3%,transparent_3.5%),radial-gradient(circle_at_30%_110%,#7a4a7e_0,transparent_55%),linear-gradient(170deg,#0d1b3a_0%,#1f2a5c_55%,#3d2f5e_100%)]"}`}
+        <div
+          className="absolute inset-0 -z-20"
+          style={presetStyle(isKioskPreset(summary.background) ? summary.background : "sky", isDay)}
         />
       )}
       {/* Shade the top and bottom so the text stays readable on any photo. */}
@@ -639,6 +645,26 @@ function PairingScreen({ initialMessage, onPaired }: { initialMessage?: string; 
           {busy ? "Pairing…" : "Pair this screen"}
         </button>
       </form>
+      <div className="flex w-full max-w-xl items-center gap-4 text-lg text-muted-foreground">
+        <span className="h-px flex-1 bg-border" />or<span className="h-px flex-1 bg-border" />
+      </div>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setMessage("");
+          const problem = await openWallScreen({ signOutAfter: true });
+          // On success openWallScreen reloads /kiosk, now paired.
+          if (problem) { setMessage(problem); setBusy(false); }
+        }}
+        className="min-h-20 w-full max-w-xl rounded-2xl border-2 border-primary/40 text-2xl font-bold text-primary active:bg-primary/10 disabled:opacity-50"
+      >
+        Use my HomeHub sign-in
+      </button>
+      <p className="max-w-xl text-center text-lg text-muted-foreground">
+        For a household admin who is signed in on this device. It signs you out of HomeHub here afterwards; the wall screen stays paired.
+      </p>
       {message && <p role="alert" className="text-xl font-semibold text-destructive">{message}</p>}
     </div>
   );
@@ -810,8 +836,9 @@ export default function Kiosk() {
         {tab === "calendar" && <CalendarTab summary={summary} />}
         {tab === "chores" && <ChoresTab summary={summary} />}
         {tab === "meals" && <MealsTab summary={summary} />}
+        {tab === "music" && <MusicTab />}
       </main>
-      <nav className="mx-6 mb-[max(1.25rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-2 rounded-[2rem] border border-border/70 bg-card p-2 shadow-xl shadow-black/10" aria-label="Screens">
+      <nav className="mx-6 mb-[max(1.25rem,env(safe-area-inset-bottom))] grid grid-cols-6 gap-2 rounded-[2rem] border border-border/70 bg-card p-2 shadow-xl shadow-black/10" aria-label="Screens">
         {TABS.map(({ id, label, Icon }) => (
           <button
             key={id}

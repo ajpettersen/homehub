@@ -1,5 +1,6 @@
 import { Link, useLocation, useSearch } from "wouter";
-import { Home, CheckSquare, Settings, Utensils, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, type LucideIcon } from "lucide-react";
+import { Home, CheckSquare, Settings, Utensils, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, type LucideIcon } from "lucide-react";
+import { openWallScreen } from "@/lib/wallScreen";
 import { useActiveMember } from "@/context/ActiveMemberContext";
 import { useHomeHubSignOut } from "@/hooks/useHomeHubSignOut";
 import {
@@ -44,6 +45,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { data: familyMembers } = useGetFamilyMembers({ query: { queryKey: getGetFamilyMembersQueryKey() } });
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
+  const [wallScreen, setWallScreen] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const signOut = useHomeHubSignOut();
 
   useEffect(() => {
@@ -94,6 +96,26 @@ export function Shell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
+
+        {me?.role === "family" && me.isAdmin && (
+          <div className="mb-1">
+            <button
+              type="button"
+              disabled={wallScreen.busy}
+              onClick={async () => {
+                setWallScreen({ busy: true, error: null });
+                const error = await openWallScreen();
+                setWallScreen({ busy: false, error });
+              }}
+              className="flex w-full items-center gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 font-bold text-primary transition-colors hover:bg-primary/10"
+              data-testid="button-open-wall-screen"
+            >
+              {wallScreen.busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Monitor className="h-5 w-5" />}
+              Wall screen
+            </button>
+            {wallScreen.error && <p role="alert" className="mt-1 px-1 text-xs font-semibold text-destructive">{wallScreen.error}</p>}
+          </div>
+        )}
 
         <button
           type="button"

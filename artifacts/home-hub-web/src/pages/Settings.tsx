@@ -25,7 +25,7 @@ import {
   type StoreInputDepartmentsItem,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   AlertDialog,
@@ -41,7 +41,7 @@ import {
   Home, Users, Plus, Pencil, Trash2, X, Check, MapPin, Image, Mountain,
   CalendarDays, Wrench, Droplets, Filter, Leaf, Repeat, ChevronDown,
   ClipboardList, Brain, Sparkles, Bell, BellOff, Smartphone,
-  SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound, BellRing
+  SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound, BellRing, Music, ArrowLeft, Palette, UserRound, Sparkle
 } from "lucide-react";
 import { postAuth, useAuth } from "@/context/AuthContext";
 import { usePreferences } from "@/context/PreferencesContext";
@@ -55,6 +55,8 @@ import {
 
 import { YourProfile } from "@/components/settings/YourProfile";
 import { WallScreenPhotoSection } from "@/components/settings/WallScreenPhotoSection";
+import { openWallScreen } from "@/lib/wallScreen";
+import { WallScreenSpotifySection, cameBackFromSpotify } from "@/components/settings/WallScreenSpotifySection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { MaintenanceSuggestions } from "@/pages/Maintenance";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -111,6 +113,9 @@ function dateFromToday(days: number): string {
 }
 
 // ── Accordion section wrapper ─────────────────────────────────────────────────
+/** True on a single Settings page, where every section is shown open as a plain card. */
+const SectionPageContext = React.createContext(false);
+
 function AccordionSection({
   icon, title, summary, defaultOpen = true, children, action,
 }: {
@@ -122,6 +127,19 @@ function AccordionSection({
   action?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const flat = React.useContext(SectionPageContext);
+  if (flat) {
+    return (
+      <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+        <div className="flex items-center gap-3.5 border-b border-border px-5 py-4">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">{icon}</div>
+          <h2 className="min-w-0 flex-1 text-base font-bold text-foreground">{title}</h2>
+          {action}
+        </div>
+        <div className="px-5 py-5">{children}</div>
+      </section>
+    );
+  }
   return (
     <section className="border border-border rounded-2xl overflow-hidden bg-card shadow-sm">
       <div className="flex items-center hover:bg-muted/30 transition-colors">
@@ -359,16 +377,6 @@ function AppearanceAndTabsSection() {
               value={tab.people.layout}
               options={[{ value: "cards", label: "Profile cards" }, { value: "compact", label: "Compact directory" }]}
               onChange={value => setTabPreference("people", "layout", value as "cards" | "compact")}
-            />
-            <PreferenceChoice
-              label="Settings"
-              description="Choose the section opened first when you return to Settings."
-              value={tab.settings.startSection}
-              options={[
-                { value: "none", label: "All sections collapsed" }, { value: "properties", label: "Properties" },
-                { value: "notifications", label: "Notifications" }, { value: "memory", label: "AI memory" },
-              ]}
-              onChange={value => setTabPreference("settings", "startSection", value as "none" | "properties" | "notifications" | "memory")}
             />
           </div>
         </div>
@@ -2541,9 +2549,55 @@ function StoresSection({ canEdit }: { canEdit: boolean }) {
 
 // ── main page ─────────────────────────────────────────────────────────────────
 
+function OpenWallScreenCard() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        Opens the wall screen on this device, no screen key needed. To set up the tablet, open the wall screen on it
+        and tap "Use my HomeHub sign-in": it pairs for a year and signs the tablet out of HomeHub, so kids can't get
+        into the full app from it.
+      </p>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => { setBusy(true); setError(await openWallScreen()); setBusy(false); }}
+        className="flex min-h-12 items-center gap-2 rounded-xl bg-primary px-5 text-base font-bold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
+      >
+        {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Monitor className="h-5 w-5" />}
+        Open wall screen
+      </button>
+      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+const SETTINGS_GROUPS = ["You", "Wall screen", "Family & home", "App"] as const;
+const TILE_TONES = {
+  primary: "bg-primary/12 text-primary",
+  sky: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
+  green: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
+  amber: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  violet: "bg-violet-500/12 text-violet-600 dark:text-violet-400",
+};
+interface SettingsSectionDef {
+  id: string;
+  group: typeof SETTINGS_GROUPS[number];
+  title: string;
+  description: string;
+  icon: React.ReactNode;
+  tone: string;
+  content: React.ReactNode;
+  /** Opens another page instead of a Settings section. */
+  href?: string;
+  show?: boolean;
+}
+
 export default function Settings() {
   const queryClient = useQueryClient();
   const [, navigate] = useLocation();
+  const searchParams = new URLSearchParams(useSearch());
   const { preferences, setTabPreference } = usePreferences();
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
   const canManageProperties = me?.role === "family" && !!me.linkedFamilyMemberId;
@@ -2596,31 +2650,36 @@ export default function Settings() {
     ? preferences.tabs.properties.defaultProperty
     : (properties?.find(property => property.type === preferences.tabs.properties.defaultProperty)?.id ?? properties?.[0]?.id);
 
-  return (
-    <div className="space-y-4 max-w-3xl mx-auto animate-in fade-in duration-300">
-      {/* Page header */}
-      <div className="pb-1">
-        <h1 className="font-serif text-4xl md:text-5xl font-bold text-foreground tracking-tight">Settings</h1>
-        <p className="text-muted-foreground mt-1 font-medium">Manage your household, properties, and AI preferences.</p>
-      </div>
 
+  const sections: SettingsSectionDef[] = [
+    { id: "profile", group: "You", title: "Profile & password", description: "Your name, photo and how you sign in",
+      icon: <UserRound className="h-6 w-6" />, tone: TILE_TONES.primary, content: <>
       <YourProfile />
 
       <PasswordSection />
 
+      </> },
+    { id: "appearance", group: "You", title: "Appearance & tabs", description: "Theme, text size and which tabs you see",
+      icon: <Palette className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
       <AppearanceAndTabsSection />
 
-      {me?.role === "family" && me.isAdmin && (
-        <AccordionSection
-          icon={<Monitor className="w-4 h-4" />}
-          title="Wall Screen"
-          summary={<span className="text-xs text-muted-foreground">Background photo for the screen on the wall</span>}
-          defaultOpen={false}
-        >
+      </> },
+    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, Spotify and the background picture",
+      show: me?.role === "family" && !!me?.isAdmin,
+      icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
+        <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen">
+          <OpenWallScreenCard />
+        </AccordionSection>
+        <AccordionSection icon={<Music className="w-4 h-4" />} title="Spotify">
+          <WallScreenSpotifySection />
+        </AccordionSection>
+        <AccordionSection icon={<Image className="w-4 h-4" />} title="Background">
           <WallScreenPhotoSection />
         </AccordionSection>
-      )}
-
+      </> },
+    { id: "reminders", group: "Wall screen", title: "Reminders", description: "Routines the wall screen says out loud",
+      show: me?.role === "family",
+      icon: <BellRing className="h-6 w-6" />, tone: TILE_TONES.amber, content: <>
       {me?.role === "family" && (
         <AccordionSection
           icon={<BellRing className="w-4 h-4" />}
@@ -2632,28 +2691,9 @@ export default function Settings() {
         </AccordionSection>
       )}
 
-      {me?.role === "family" && me.isAdmin && (
-        <Card>
-          <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="font-bold text-foreground">Guided household setup</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Review your household details and add any missing starter lists, chores, or maintenance tasks.
-                Existing content and tab preferences will be preserved.
-              </p>
-            </div>
-            <button
-              type="button"
-              data-testid="settings-run-setup"
-              onClick={() => navigate("/setup")}
-              className="shrink-0 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
-            >
-              Run setup again
-            </button>
-          </CardContent>
-        </Card>
-      )}
-
+      </> },
+    { id: "family", group: "Family & home", title: "Family & access", description: "Family members, accounts and who can sign in",
+      icon: <Users className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
       <FamilyLinkingSection familyMembers={familyMembers ?? []} />
 
       <AccountsAndAccessSection familyMembers={familyMembers ?? []} />
@@ -2757,30 +2797,15 @@ export default function Settings() {
         />
       </AccordionSection>
 
-      {/* ── People (its own page, reached from here rather than the nav) ─────── */}
-      {(!me?.visibleTabs || me.visibleTabs.includes("people")) && (
-        <button
-          type="button"
-          onClick={() => navigate("/people")}
-          className="flex w-full items-center gap-3.5 rounded-2xl border border-border bg-card px-5 py-4 text-left shadow-sm transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        >
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-            <Contact className="h-4 w-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <span className="font-bold text-base text-foreground">People</span>
-            <p className="mt-0.5 text-xs text-muted-foreground">Friends, neighbors, trusted contractors, and follow-ups</p>
-          </div>
-          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-        </button>
-      )}
-
+      </> },
+    { id: "properties", group: "Family & home", title: "Properties", description: "Your homes and cabins",
+      icon: <Home className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
       {/* ── Properties ──────────────────────────────────────────────────────── */}
       <AccordionSection
         icon={<Home className="w-4 h-4" />}
         title="Properties"
         summary={<span className="text-xs text-muted-foreground">{propertiesLoading ? "Loading properties…" : `${properties?.length ?? 0} propert${properties?.length === 1 ? "y" : "ies"}`}</span>}
-        defaultOpen={preferences.tabs.settings.startSection === "properties"}
+        defaultOpen={false}
         action={
           canManageProperties && !addingProperty ? (
             <button
@@ -2907,13 +2932,22 @@ export default function Settings() {
         </div>
       </AccordionSection>
 
+      </> },
+    { id: "stores", group: "Family & home", title: "Grocery stores", description: "Stores and their aisle order",
+      icon: <Store className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
       <StoresSection canEdit={canManageProperties} />
 
+      </> },
+    { id: "people", group: "Family & home", title: "People", description: "Friends, neighbors and contractors",
+      show: !me?.visibleTabs || me.visibleTabs.includes("people"), href: "/people",
+      icon: <Contact className="h-6 w-6" />, tone: TILE_TONES.green, content: null },
+    { id: "notifications", group: "App", title: "Notifications", description: "Reminder schedule and this phone's alerts",
+      icon: <Bell className="h-6 w-6" />, tone: TILE_TONES.primary, content: <>
       <AccordionSection
         icon={<Bell className="w-4 h-4" />}
         title="Phone Notifications"
         summary={<span className="text-xs text-muted-foreground">Household reminder schedule and this phone’s alerts</span>}
-        defaultOpen={preferences.tabs.settings.startSection === "notifications"}
+        defaultOpen={false}
       >
         <div className="space-y-6">
           <div>
@@ -2933,15 +2967,80 @@ export default function Settings() {
         </div>
       </AccordionSection>
 
+      </> },
+    { id: "ai", group: "App", title: "AI memory", description: "What the assistant has learned about your family",
+      icon: <Brain className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
       {/* ── AI Memory ───────────────────────────────────────────────────────── */}
       <AccordionSection
         icon={<Brain className="w-4 h-4" />}
         title="AI Memory"
         summary={<span className="text-xs text-muted-foreground">What the assistant has learned about your family</span>}
-        defaultOpen={preferences.tabs.settings.startSection === "memory"}
+        defaultOpen={false}
       >
         <AiMemorySection />
       </AccordionSection>
+      </> },
+    { id: "setup", group: "App", title: "Guided setup", description: "Add missing starter lists, chores and tasks",
+      show: me?.role === "family" && !!me?.isAdmin, href: "/setup",
+      icon: <Sparkle className="h-6 w-6" />, tone: TILE_TONES.amber, content: null },
+  ];
+  const visibleSections = sections.filter(section => section.show !== false);
+  // Spotify sends people back to ?spotify=…; older links may lack the section.
+  const sectionId = searchParams.get("section") ?? (searchParams.has("spotify") ? "wall-screen" : null);
+  const current = visibleSections.find(section => section.id === sectionId && !section.href) ?? null;
+
+  return (
+    <div className="space-y-4 max-w-3xl mx-auto animate-in fade-in duration-300">
+      {current ? (
+        <SectionPageContext.Provider value={true}>
+          <div className="pb-1">
+            <button
+              type="button"
+              onClick={() => navigate("/settings")}
+              className="-ml-2 mb-2 flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm font-bold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <ArrowLeft className="h-5 w-5" /> Settings
+            </button>
+            <h1 className="font-serif text-4xl md:text-5xl font-bold text-foreground tracking-tight">{current.title}</h1>
+            <p className="text-muted-foreground mt-1 font-medium">{current.description}</p>
+          </div>
+          {current.content}
+        </SectionPageContext.Provider>
+      ) : (
+        <>
+          <div className="pb-1">
+            <h1 className="font-serif text-4xl md:text-5xl font-bold text-foreground tracking-tight">Settings</h1>
+            <p className="text-muted-foreground mt-1 font-medium">Tap a section to open it.</p>
+          </div>
+          {SETTINGS_GROUPS.map(group => {
+            const tiles = visibleSections.filter(section => section.group === group);
+            if (tiles.length === 0) return null;
+            return (
+              <div key={group} className="space-y-2.5 pt-2">
+                <h2 className="px-1 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground">{group}</h2>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {tiles.map(section => (
+                    <button
+                      key={section.id}
+                      type="button"
+                      data-testid={`settings-tile-${section.id}`}
+                      onClick={() => section.href ? navigate(section.href) : navigate(`/settings?section=${section.id}`)}
+                      className="group flex min-h-[5.5rem] w-full items-center gap-4 rounded-2xl border border-border bg-card px-5 py-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${section.tone}`}>{section.icon}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-base font-bold text-foreground">{section.title}</span>
+                        <span className="mt-0.5 block text-sm leading-snug text-muted-foreground">{section.description}</span>
+                      </span>
+                      <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </>
+      )}
     </div>
   );
 }

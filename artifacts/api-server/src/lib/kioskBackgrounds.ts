@@ -1,0 +1,20 @@
+// The wall screen's background: a built-in preset (drawn by the screen in
+// CSS, so no image files) or the household's own photo. Keep the names in
+// step with artifacts/home-hub-web/src/lib/kioskBackgrounds.ts.
+
+export const KIOSK_PRESET_BACKGROUNDS = ["sky", "sunset", "ocean", "forest", "aurora"] as const;
+export type KioskBackground = typeof KIOSK_PRESET_BACKGROUNDS[number] | "photo";
+
+export function isKioskBackground(value: unknown): value is KioskBackground {
+  return value === "photo" || (KIOSK_PRESET_BACKGROUNDS as readonly unknown[]).includes(value);
+}
+
+/**
+ * What the screen should show. Households that uploaded a photo before
+ * presets existed have no saved choice, so they keep their photo.
+ */
+export function resolveKioskBackground(saved: string | null | undefined, hasPhoto: boolean): KioskBackground {
+  if (saved === "photo") return hasPhoto ? "photo" : "sky";
+  if (isKioskBackground(saved)) return saved;
+  return hasPhoto ? "photo" : "sky";
+}
