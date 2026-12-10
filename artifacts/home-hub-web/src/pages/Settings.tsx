@@ -2666,20 +2666,24 @@ export default function Settings() {
       <AppearanceAndTabsSection />
 
       </> },
-    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, voice, Spotify and the background picture",
+    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, Spotify and the background picture",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
         <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen">
           <OpenWallScreenCard />
-        </AccordionSection>
-        <AccordionSection icon={<Mic className="w-4 h-4" />} title="Voice">
-          <WallScreenVoiceSection />
         </AccordionSection>
         <AccordionSection icon={<Music className="w-4 h-4" />} title="Spotify">
           <WallScreenSpotifySection />
         </AccordionSection>
         <AccordionSection icon={<Image className="w-4 h-4" />} title="Background">
           <WallScreenPhotoSection />
+        </AccordionSection>
+      </> },
+    { id: "voice", group: "Wall screen", title: "Voice", description: "What Talk on the wall screen can answer",
+      show: me?.role === "family" && !!me?.isAdmin,
+      icon: <Mic className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
+        <AccordionSection icon={<Mic className="w-4 h-4" />} title="Voice and AI">
+          <WallScreenVoiceSection />
         </AccordionSection>
       </> },
     { id: "calendar-weather", group: "Wall screen", title: "Calendar & weather", description: "Family calendars and the forecast on the wall screen",

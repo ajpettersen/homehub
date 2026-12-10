@@ -45,6 +45,7 @@ export interface VoiceContext {
 
 export const NOT_ALLOWED_REPLY = "Sorry, I can't do that from the wall screen. You can do it in the HomeHub app.";
 export const NOT_UNDERSTOOD_REPLY = "Sorry, I didn't catch that. You can ask me to set a timer, play music, add a reminder, check off a chore, or tell you about today.";
+export const ONE_AT_A_TIME_REPLY = "One thing at a time, please. Ask me again with just one request.";
 export const MUSIC_ACCOUNT_REPLY = "From the wall screen I can only play and control music. Saving songs or changing playlists happens in Spotify.";
 
 // ---------------------------------------------------------------------------
@@ -582,7 +583,7 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   // Asking for more than one thing at once ("set a timer and delete the chores")
   // is refused rather than half done.
   if (/\b(and|then|also)\s+(?:then\s+|also\s+)?(set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|what|what's|whats|play|pause|skip)\b/.test(text)) {
-    return { type: "refused", reply: "One thing at a time, please. Ask me again with just one request." };
+    return { type: "refused", reply: ONE_AT_A_TIME_REPLY };
   }
 
   const timer = parseTimer(text);
@@ -627,6 +628,8 @@ const PLAIN_READ_WORDS = new Set([
  */
 export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   if (action.type === "not_understood") return true;
+  // "Pause the music and set a timer": the AI can do a few allowed things in one go.
+  if (action.type === "refused") return action.reply === ONE_AT_A_TIME_REPLY;
   // "Put on something relaxing" names a mood, not one of the playlists.
   if (action.type === "music.playlist") return /\b(something|anything|some|music|songs?|tunes)\b/.test(action.name);
   if (action.type !== "read") return false;

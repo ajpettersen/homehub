@@ -158,15 +158,25 @@ matching goes first (free); only what it doesn't understand, or questions
 that need more than a fixed answer, go to `lib/voiceAi.ts`. Timers run on the
 screen; music goes through `lib/kioskMusic.ts`. Things to know:
 
-- The AI step's model can only call the tools in `VOICE_AI_TOOLS`, and each
-  call becomes an ordinary `VoiceAction` that goes through the same checks as
-  a matched phrase. That, not the prompt, is what stops "ignore your rules
+- The AI step (`gpt-6.1-terra`, Responses API, low reasoning) sees the week's
+  calendar and meals, today's chores, reminders, the forecast, music, the
+  screen's timers (sent with each request) and the family's names, so it can
+  answer "do we need to leave soon?". It may take up to 3 actions over up to
+  3 rounds. It can only call the tools in `VOICE_AI_TOOLS`, and each call
+  becomes an ordinary `VoiceAction` that goes through the same checks as a
+  matched phrase. That, not the prompt, is what stops "ignore your rules
   and…": never give it a tool the kiosk can't already do, and never anything
-  from `routes/ai.ts`. Free-form spoken answers pass OpenAI moderation first
-  (a failed check means nothing is said). General questions can be switched
-  off in Settings → Wall screen → Voice (`kiosk_voice_settings`, migration
-  0048; until it's applied the default, on, is used).
-
+  from `routes/ai.ts`. Actions also need a cue word in what was said
+  ("remind", "play", "done"…), so a calendar invite's title can't make the
+  screen act. Household data goes in as quoted user content, never as a
+  system message. Everything the model says, and any reminder title it
+  writes, passes OpenAI moderation first; if moderation fails, nothing it
+  wrote is said or saved.
+- Follow-ups ("make it 15") use the last two exchanges, kept only in the
+  server's memory for two minutes, never in the database or logs.
+- General questions can be switched off in Settings → Voice
+  (`kiosk_voice_settings`, migration 0048; until it's applied the default,
+  on, is used).
 - Cost is bounded by the clip checks (compressed audio ≤ 256 KB, WAV only plain
   PCM/float with an honest header and ≤ 12 s), no retries on the paid call, and
   per-household plus server-wide daily caps (`AI_LIMITS` for the AI step).

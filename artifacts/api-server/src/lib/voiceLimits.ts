@@ -74,16 +74,18 @@ export const COMMAND_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(60, MINUTE), perHousehold: false },
 ];
 
-// The AI step (lib/voiceAi.ts), only for requests the pattern matcher didn't
-// understand or questions it can't answer well. Each call is one
-// gpt-5.6-luna request of roughly 2,000 input tokens (rules, tool list and
-// today's household data) and at most 400 output tokens, never retried; the
-// moderation check on spoken answers is free. See the pull request for the
-// current price per call. Every AI call needs a transcript first, so the
-// transcribe caps above also bound it.
+// The AI step (lib/voiceAi.ts): one "AI request" is one spoken request that
+// the pattern matcher couldn't handle. It is at most 3 gpt-6.1-terra rounds
+// (about 4,000 input tokens each: rules, tools and the week's household
+// data; at most 800 output tokens), never retried, plus free moderation.
+// At $1 / $5 per million tokens that's about half a cent for a usual
+// request and at most about 3 cents. /command also takes typed text, so a
+// paired screen can reach this without transcribing: these caps, not the
+// transcribe ones, are what bound it. Worst case about $1.80 a day per
+// household and $6 a day for the whole server.
 export const AI_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(10, MINUTE), perHousehold: true },
-  { limiter: new SlidingWindowLimiter(100, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(60, DAY), perHousehold: true },
   { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: false },
-  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
+  { limiter: new SlidingWindowLimiter(200, DAY), perHousehold: false },
 ];

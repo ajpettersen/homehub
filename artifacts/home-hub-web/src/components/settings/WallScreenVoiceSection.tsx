@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 
-/** Settings → Wall screen → Voice: whether Talk answers general questions with AI. */
+/** Settings → Voice (Wall screen group): whether Talk answers general questions with AI. */
 export function WallScreenVoiceSection() {
   const [generalQuestions, setGeneralQuestions] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,8 +46,10 @@ export function WallScreenVoiceSection() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Tap Talk on the wall screen to set timers, play music, check off chores, add a reminder or ask about the day.
-        When it doesn't recognise a request, it asks AI to work out what was meant, using only those same actions.
+        Tap Talk on the wall screen to set timers, play music, check off chores, add a reminder or ask about the week.
+        Simple commands are handled on their own. Anything else goes to AI, which sees the week's calendar, meals, chores,
+        reminders, weather and music, so it can answer things like "do we need to leave soon?". It can only do those same
+        wall screen actions. What people say is only remembered for two minutes, for follow-up questions.
       </p>
       {generalQuestions === null && !error
         ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
