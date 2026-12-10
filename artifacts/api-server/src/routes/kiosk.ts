@@ -32,6 +32,8 @@ import { reminderIsOn } from "../lib/reminders";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
+import { getAllowExplicit } from "../lib/kioskMusicSettings";
+import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, runMusicCommand } from "../lib/kioskMusic";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 
@@ -326,6 +328,31 @@ router.get("/kiosk/music", requireKioskPairing, async (req, res) => {
   res.json({ problem: error?.problem ?? null, message: error ? problemMessage(error.problem) : null, ...state });
 });
 
+// Search: songs, artists, albums and playlists, with explicit songs left out
+// unless a household admin allows them. Limited per household (lib/musicSearch.ts).
+router.get("/kiosk/music/search", requireKioskPairing, async (req, res) => {
+  const scope = getKioskScope(res);
+  const query = cleanSearchQuery(req.query.q);
+  if (!query) {
+    res.status(400).json({ error: "Type something to search for." });
+    return;
+  }
+  const config = spotifyConfig();
+  if (!config) {
+    res.json({ problem: "not_set_up", message: "Spotify isn't set up for this screen yet.", results: null });
+    return;
+  }
+  const allowExplicit = await getAllowExplicit(scope.householdId);
+  try {
+    const results = await searchMusic(scope.householdId, query, allowExplicit, config, spotifyTokenStore);
+    res.json({ problem: null, message: null, allowExplicit, results });
+  } catch (err) {
+    const known = err instanceof SpotifyError ? err.problem : "unavailable";
+    if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify search failed");
+    res.json({ problem: known, message: problemMessage(known), allowExplicit, results: null });
+  }
+});
+
 // Expected Spotify problems (Premium, no speaker, outage…) answer 200 with
 // ok: false, so the screen's console doesn't fill with errors while it polls.
 router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
@@ -341,7 +368,8 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     return;
   }
   try {
-    await runMusicCommand(scope.householdId, command, config, spotifyTokenStore);
+    const allowExplicit = command.kind === "play_item" ? await getAllowExplicit(scope.householdId) : false;
+    await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
     res.json({ ok: true });
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";

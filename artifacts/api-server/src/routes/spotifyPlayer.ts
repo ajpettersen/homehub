@@ -3,6 +3,8 @@ import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middle
 import { SpotifyError, dropSpotifyAccessToken, getSpotifyAccessToken, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { getSpotifyConnectionInfo, spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, parseMusicCommand, runMusicCommand } from "../lib/kioskMusic";
+import { getAllowExplicit } from "../lib/kioskMusicSettings";
+import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
 import {
   PLAYER_RATE_LIMITED,
   PLAYER_TOKEN_LIMIT,
@@ -67,6 +69,39 @@ router.get("/spotify/player", async (req: Request, res: Response) => {
   }
 });
 
+// Search, the same as the wall screen's (same explicit setting, same per-household limit).
+router.get("/spotify/player/search", async (req: Request, res: Response) => {
+  try {
+    const { householdId, refusal } = await access(res);
+    if (refusal?.problem === "not_allowed") {
+      res.status(403).json({ error: refusal.error });
+      return;
+    }
+    const query = cleanSearchQuery(req.query.q);
+    if (!query) {
+      res.status(400).json({ error: "Type something to search for." });
+      return;
+    }
+    const config = spotifyConfig();
+    if (!config || (refusal && refusal.problem !== "player_scopes")) {
+      res.json({ problem: refusal?.problem ?? "not_set_up", message: refusal?.error ?? "Spotify isn't set up for HomeHub yet.", results: null });
+      return;
+    }
+    const allowExplicit = await getAllowExplicit(householdId);
+    try {
+      const results = await searchMusic(householdId, query, allowExplicit, config, spotifyTokenStore);
+      res.json({ problem: null, message: null, allowExplicit, results });
+    } catch (err) {
+      const problem = err instanceof SpotifyError ? err.problem : "unavailable";
+      if (problem === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify search failed");
+      res.json({ problem, message: problemMessage(problem), allowExplicit, results: null });
+    }
+  } catch (err) {
+    req.log.error({ err }, "Failed to search music");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 // Commands. Expected Spotify problems answer 200 with ok: false, like the wall screen.
 router.post("/spotify/player/command/:action", async (req: Request, res: Response) => {
   try {
@@ -86,7 +121,8 @@ router.post("/spotify/player/command/:action", async (req: Request, res: Respons
       return;
     }
     try {
-      await runMusicCommand(householdId, command, config, spotifyTokenStore);
+      const allowExplicit = command.kind === "play_item" ? await getAllowExplicit(householdId) : false;
+      await runMusicCommand(householdId, command, config, spotifyTokenStore, allowExplicit);
       res.json({ ok: true });
     } catch (err) {
       const problem = err instanceof SpotifyError ? err.problem : "unavailable";

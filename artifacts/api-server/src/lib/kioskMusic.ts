@@ -14,6 +14,7 @@ import {
   type SpotifyAppConfig,
   type SpotifyTokenStore,
 } from "./spotifyClient";
+import { ITEM_ID, MUSIC_ITEM_TYPES, playBodyFor, type MusicItemRef, type MusicItemType } from "./musicSearch";
 
 const PLAYER_FRESH_MS = 2_500;
 const PLAYLISTS_FRESH_MS = 10 * 60_000;
@@ -23,6 +24,8 @@ const MAX_COMMANDS_PER_WINDOW = 40;
 
 export type MusicCommand =
   | { kind: "play"; playlistId: string | null; deviceId: string | null }
+  // A search result: any song, album, artist or playlist (lib/musicSearch.ts).
+  | { kind: "play_item"; item: MusicItemRef; deviceId: string | null }
   | { kind: "pause" }
   | { kind: "next" }
   | { kind: "previous" }
@@ -46,6 +49,13 @@ export function parseMusicCommand(action: string, body: unknown): MusicCommand |
       const deviceId = optionalId(input.deviceId, ID);
       if (playlistId === undefined || deviceId === undefined) return null;
       return { kind: "play", playlistId, deviceId };
+    }
+    case "play-item": {
+      const type = input.type;
+      const itemId = input.id;
+      const deviceId = optionalId(input.deviceId, ID);
+      if (!MUSIC_ITEM_TYPES.includes(type as MusicItemType) || typeof itemId !== "string" || !ITEM_ID.test(itemId) || deviceId === undefined) return null;
+      return { kind: "play_item", item: { type: type as MusicItemType, id: itemId }, deviceId };
     }
     case "pause":
     case "next":
@@ -125,8 +135,12 @@ export async function getMusicState(householdId: number, config: SpotifyAppConfi
   }
 }
 
-/** Sends one command to Spotify. Throws SpotifyError with a problem the screen can explain. */
-export async function runMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<void> {
+/**
+ * Sends one command to Spotify. Throws SpotifyError with a problem the screen
+ * can explain. `allowExplicit` is the household's setting (off unless an admin
+ * turned it on); it only matters for search results (`play_item`).
+ */
+export async function runMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore, allowExplicit = false): Promise<void> {
   const now = Date.now();
   const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
   if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
@@ -146,6 +160,12 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
         }
         body = { context_uri: `spotify:playlist:${command.playlistId}` };
       }
+      const query = command.deviceId ? `?device_id=${encodeURIComponent(command.deviceId)}` : "";
+      await session.request("PUT", `/me/player/play${query}`, body);
+      break;
+    }
+    case "play_item": {
+      const body = await playBodyFor(command.item, allowExplicit, session);
       const query = command.deviceId ? `?device_id=${encodeURIComponent(command.deviceId)}` : "";
       await session.request("PUT", `/me/player/play${query}`, body);
       break;

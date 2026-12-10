@@ -9,6 +9,8 @@ import {
   parseDuration,
   parseVoiceCommand,
   planMusic,
+  searchPlayReply,
+  voiceNeedsAi,
   remindersReply,
   speakTime,
   timerReply,
@@ -234,6 +236,16 @@ expectAction("Play my road trip playlist in the kitchen", { type: "music.playlis
 expectAction("put on chill vibes", { type: "music.playlist", name: "chill vibes" });
 expectAction("play the playlist called focus on spotify", { type: "music.playlist", name: "focus" });
 expectAction("listen to jazz", { type: "music.playlist", name: "jazz", speaker: null });
+// Anything on Spotify by name: what kind was asked for, when it was said.
+expectAction("play Taylor Swift", { type: "music.playlist", name: "taylor swift", speaker: null, prefer: null });
+expectAction("play the Moana soundtrack", { type: "music.playlist", name: "moana soundtrack", prefer: "album" });
+expectAction("play Shake It Off in the kitchen", { type: "music.playlist", name: "shake it off", speaker: "kitchen", prefer: null });
+expectAction("play some songs by Queen", { type: "music.playlist", name: "queen", prefer: "artist" });
+expectAction("play music by the beatles", { type: "music.playlist", name: "beatles", prefer: "artist" });
+expectAction("play the album 1989", { type: "music.playlist", name: "1989", prefer: "album" });
+expectAction("play the song let it go", { type: "music.playlist", name: "let it go", prefer: "track" });
+expectAction("play the dinner playlist", { type: "music.playlist", name: "dinner", prefer: "playlist" });
+expectAction("play a song", { type: "music.control", command: "play" });
 expectAction("what's playing", { type: "music.status" });
 expectAction("what song is this", { type: "music.status" });
 // Bare "stop" is still a timer stop; the screen pauses music if no timer is running.
@@ -268,8 +280,18 @@ check("plans music commands", () => {
   assert.deepEqual(plan("play the jazz playlist"), { kind: "command", command: { kind: "play", playlistId: "p1", deviceId: null }, reply: "Playing Dinner Jazz." });
   assert.deepEqual(plan("play road trip in the den"), { kind: "command", command: { kind: "play", playlistId: "p2", deviceId: "d1" }, reply: "Playing Road Trip 2026 on Den TV." });
   assert.deepEqual(plan("play music in the den"), { kind: "command", command: { kind: "play", playlistId: null, deviceId: "d1" }, reply: "Playing on Den TV." });
-  assert.equal(plan("play heavy metal").kind, "reply", "not one of the household's playlists");
-  assert.match((plan("play heavy metal") as { reply: string }).reply, /couldn't find a playlist called heavy metal\. The playlists I can see are Dinner Jazz/);
+  // Not one of the household's playlists: search Spotify instead.
+  assert.deepEqual(plan("play heavy metal"), { kind: "search", query: "heavy metal", prefer: null, deviceId: null, where: "" });
+  assert.deepEqual(plan("play taylor swift"), { kind: "search", query: "taylor swift", prefer: null, deviceId: null, where: "" });
+  assert.deepEqual(plan("play shake it off in the den"), { kind: "search", query: "shake it off", prefer: null, deviceId: "d1", where: " on Den TV" });
+  assert.deepEqual(plan("play the moana soundtrack"), { kind: "search", query: "moana soundtrack", prefer: "album", deviceId: null, where: "" });
+  // The household's own playlists win when the name matches…
+  assert.deepEqual(plan("play kids dance party"), { kind: "command", command: { kind: "play", playlistId: "p3", deviceId: null }, reply: "Playing Kids Dance Party." });
+  assert.deepEqual(plan("play the road trip mix"), { kind: "command", command: { kind: "play", playlistId: "p2", deviceId: null }, reply: "Playing Road Trip 2026." });
+  // …unless an album, artist or song was asked for.
+  assert.equal(plan("play the album dinner jazz").kind, "search");
+  assert.equal(plan("play songs by dinner jazz").kind, "search");
+  assert.match((plan("play taylor swift", nothing) as { reply: string }).reply, /^Which speaker\? Say something like "play taylor swift in the kitchen"/);
   assert.match((plan("play music in the garage") as { reply: string }).reply, /couldn't find a speaker called garage/);
   assert.deepEqual(plan("pause the music in the den"), { kind: "reply", reply: "Music isn't playing on Den TV right now." });
   assert.deepEqual(plan("skip", nothing), { kind: "reply", reply: "Nothing is playing right now." });
@@ -281,6 +303,21 @@ check("plans music commands", () => {
   assert.deepEqual(plan("louder", loud), { kind: "reply", reply: "It's already as loud as it goes." });
   const onTv = { ...state, nowPlaying: { ...state.nowPlaying, speaker: den } };
   assert.deepEqual(plan("turn it up", onTv), { kind: "reply", reply: "Den TV doesn't let me change its volume." });
+});
+
+check("says what it started from a search", () => {
+  assert.equal(searchPlayReply({ type: "track", name: "Shake It Off", subtitle: "Taylor Swift, Someone" }, false, ""), "Playing Shake It Off by Taylor Swift.");
+  assert.equal(searchPlayReply({ type: "artist", name: "Taylor Swift", subtitle: "Artist" }, false, " on Kitchen"), "Playing songs by Taylor Swift on Kitchen.");
+  assert.equal(searchPlayReply({ type: "artist", name: "Taylor Swift", subtitle: "Artist" }, true, ""), "Playing Taylor Swift.");
+  assert.equal(searchPlayReply({ type: "album", name: "Moana", subtitle: "" }, false, ""), "Playing the album Moana.");
+  assert.equal(searchPlayReply({ type: "playlist", name: "Kids Party", subtitle: "" }, false, ""), "Playing the playlist Kids Party.");
+});
+
+check("searches by name don't need the AI", () => {
+  for (const text of ["play taylor swift", "play songs by queen", "play the moana soundtrack", "play shake it off in the kitchen"]) {
+    assert.equal(voiceNeedsAi(parseVoiceCommand(text, afternoon), text), false, text);
+  }
+  assert.equal(voiceNeedsAi(parseVoiceCommand("play something relaxing", afternoon), "play something relaxing"), true, "a mood still goes to the AI");
 });
 
 // --- Matching a spoken chore to a real one -----------------------------------------

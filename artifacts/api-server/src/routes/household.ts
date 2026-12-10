@@ -11,6 +11,8 @@ import {
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { getVoiceGeneralQuestions, saveVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
+import { getAllowExplicit, saveAllowExplicit } from "../lib/kioskMusicSettings";
+import { EXPLICIT_LIMITS, forgetSearchCache } from "../lib/musicSearch";
 import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
@@ -337,6 +339,38 @@ router.delete("/household/kiosk-exit-pin", async (req, res) => {
     res.json({ set: false });
   } catch (err) {
     req.log.error({ err }, "Failed to remove the wall screen exit PIN");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-music — whether music may include explicit songs (wall screen, desktop player, voice). */
+router.get("/household/kiosk-music", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    res.json({ allowExplicit: await getAllowExplicit(scope.householdId), explicitLimits: EXPLICIT_LIMITS });
+  } catch (err) {
+    req.log.error({ err }, "Failed to load music settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-music {allowExplicit} — admin only. Off (kid-safe) by default. */
+router.put("/household/kiosk-music", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const allowExplicit = req.body?.allowExplicit;
+    if (typeof allowExplicit !== "boolean") {
+      res.status(400).json({ error: "Send { allowExplicit: true or false }." });
+      return;
+    }
+    await saveAllowExplicit(scope.householdId, allowExplicit);
+    // Searches remembered with the old setting shouldn't be shown again.
+    forgetSearchCache(scope.householdId);
+    res.json({ allowExplicit, explicitLimits: EXPLICIT_LIMITS });
+  } catch (err) {
+    req.log.error({ err }, "Failed to save music settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });
