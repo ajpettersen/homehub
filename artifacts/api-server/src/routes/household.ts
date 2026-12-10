@@ -11,7 +11,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
-import { fetchCalendarEvents, normalizeCalendarUrl } from "../lib/kioskFeeds";
+import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
 import {
   MAX_CALENDARS,
   getKioskFeedConfig,
@@ -270,6 +270,17 @@ router.post("/household/kiosk-pair", async (req, res) => {
   }
 });
 
+const CALENDAR_PROBLEM_MESSAGES: Record<CalendarProblem, string> = {
+  not_found: "That calendar link doesn't work anymore (the calendar said \"not found\"). Copy the secret iCal address again; if it was reset, the old link stops working.",
+  denied: "That calendar refused HomeHub. For a work (Google Workspace) calendar, the organization may block sharing calendars outside it.",
+  too_large: "That calendar is too big to read (over 15 MB). Use a smaller calendar, such as a family one, instead of a busy work calendar.",
+  timeout: "That calendar took too long to answer. Try again in a minute.",
+  not_ical: "That link opens a web page, not a calendar. Copy the iCal or \"Subscribe\" link instead.",
+  blocked: "HomeHub won't open that link. Use the calendar's public https iCal link.",
+  unreachable: "HomeHub couldn't reach that calendar's site. Check the link and try again.",
+  failed: "Couldn't read that calendar. Check you copied the whole iCal link.",
+};
+
 function requireWallScreenAdmin(res: Response) {
   const scope = getApprovedHouseholdScope(res);
   if (scope.role !== "family" || !scope.isAdmin) {
@@ -332,9 +343,13 @@ router.post("/household/kiosk-calendars", async (req, res) => {
     }
     try {
       const now = Date.now();
+      forgetCalendarFailure(url);
       await fetchCalendarEvents(label, url, new Date(now - 86_400_000), new Date(now + 14 * 86_400_000));
-    } catch {
-      res.status(400).json({ error: "Couldn't read that calendar. Check you copied the whole secret iCal link." });
+    } catch (err) {
+      const problem = err instanceof CalendarFetchError ? err.problem : "failed";
+      // Only the kind of problem is logged, never the link.
+      req.log.warn({ problem }, "Wall screen calendar couldn't be read");
+      res.status(400).json({ code: problem, error: CALENDAR_PROBLEM_MESSAGES[problem] });
       return;
     }
     await saveKioskCalendars(scope.householdId, [...current, { label, url }]);
