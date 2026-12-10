@@ -29,6 +29,7 @@
     "test:voice-ai": "node ./test/run-test.mjs voice-ai.test.ts",
     "test:kiosk-background": "node ./test/run-test.mjs kiosk-background.test.ts",
     "test:kiosk-feeds": "node ./test/run-test.mjs kiosk-feeds.test.ts",
+    "test:kiosk-exit-pin": "node ./test/run-test.mjs kiosk-exit-pin.test.ts",
     "test:spotify-client": "node ./test/run-test.mjs spotify-client.test.ts",
     "test:spotify-player": "node ./test/run-test.mjs spotify-player.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"

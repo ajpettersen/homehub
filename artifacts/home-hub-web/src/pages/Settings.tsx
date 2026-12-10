@@ -60,6 +60,7 @@ import { WallScreenSpotifySection, cameBackFromSpotify } from "@/components/sett
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
+import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
 import { MaintenanceSuggestions } from "@/pages/Maintenance";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 
@@ -2666,7 +2667,7 @@ export default function Settings() {
       <AppearanceAndTabsSection />
 
       </> },
-    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, Spotify and the background picture",
+    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, Spotify, background and exit PIN",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
         <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen">
@@ -2677,6 +2678,9 @@ export default function Settings() {
         </AccordionSection>
         <AccordionSection icon={<Image className="w-4 h-4" />} title="Background">
           <WallScreenPhotoSection />
+        </AccordionSection>
+        <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN">
+          <WallScreenExitPinSection />
         </AccordionSection>
       </> },
     { id: "voice", group: "Wall screen", title: "Voice", description: "What Talk on the wall screen can answer",

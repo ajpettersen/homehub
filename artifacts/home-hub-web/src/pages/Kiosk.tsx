@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  ArrowLeft, BellRing, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
+  BellRing, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -43,6 +43,8 @@ interface KioskSummary {
   weekStart: string;
   weather: KioskWeather | null;
   photoVersion: string | null;
+  /** Whether leaving asks for a PIN. Missing from servers older than the exit PIN. */
+  exitPinSet?: boolean;
   /** Missing from servers older than the background presets. */
   background?: KioskBackground;
   meals: KioskMeal[];
@@ -150,6 +152,10 @@ function useNow(intervalMs: number): Date {
   return now;
 }
 
+/** Frosted glass over the full-screen background: white by day, dark at night. */
+const GLASS = "border border-white/40 bg-white/72 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/55";
+const ON_PHOTO = "text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.45)]";
+
 const TONES = {
   primary: "bg-primary/12 text-primary",
   sky: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
@@ -159,14 +165,21 @@ const TONES = {
 };
 type Tone = keyof typeof TONES;
 
-function Card({ title, Icon, children, className = "", tone = "primary", aside }: {
+/** Card padding plus its title row. */
+const CARD_CHROME = 78;
+
+/** A glass card whose body fills the space it's given (for lists that fit, never scroll). */
+function Card({ title, Icon, children, className = "", tone = "primary", aside, rows }: {
   title: string; Icon: LucideIcon; children: React.ReactNode; className?: string; tone?: Tone; aside?: React.ReactNode;
+  /** For a card that grows into free space: never taller than these rows need, so the photo shows around it. */
+  rows?: { count: number; height: number };
 }) {
+  const maxHeight = rows ? CARD_CHROME + Math.max(1, rows.count) * rows.height : undefined;
   return (
-    <section className={`rounded-[1.75rem] border border-border/70 bg-card p-6 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-12px_rgb(0_0_0/0.12)] ${className}`}>
-      <h2 className="mb-4 flex items-center gap-3 text-base font-bold text-muted-foreground">
-        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${TONES[tone]}`}><Icon className="h-5 w-5" /></span>
-        <span className="flex-1 uppercase tracking-[0.12em]">{title}</span>
+    <section className={`flex min-h-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS} ${className}`} style={maxHeight ? { maxHeight } : undefined}>
+      <h2 className="mb-2 flex shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground">
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES[tone]}`}><Icon className="h-5 w-5" /></span>
+        <span className="flex-1 uppercase tracking-[0.14em]">{title}</span>
         {aside}
       </h2>
       {children}
@@ -175,7 +188,123 @@ function Card({ title, Icon, children, className = "", tone = "primary", aside }
 }
 
 function Empty({ children }: { children: React.ReactNode }) {
-  return <p className="py-3 text-xl text-muted-foreground">{children}</p>;
+  return <p className="py-2 text-xl text-muted-foreground">{children}</p>;
+}
+
+/** The height of an element, kept current as the screen around it changes (banners, timers…). */
+function useHeight<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
+  const ref = useRef<T | null>(null);
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => setHeight(element.clientHeight);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, height];
+}
+
+const MORE_ROW = 48;
+
+/**
+ * As many rows as fit, never a scrollbar. When some don't fit, the last row
+ * becomes `more(hidden)` (e.g. a button to the tab that shows them all).
+ */
+function FitList<T>({ items, rowHeight, keyOf, render, more }: {
+  items: T[]; rowHeight: number; keyOf: (item: T) => string; render: (item: T) => React.ReactNode; more: (hidden: number) => React.ReactNode;
+}) {
+  const [ref, height] = useHeight<HTMLDivElement>();
+  const overflow = height > 0 && items.length * rowHeight > height;
+  const shown = overflow ? items.slice(0, Math.max(0, Math.floor((height - MORE_ROW) / rowHeight))) : items;
+  return (
+    <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
+      <ul>
+        {shown.map(item => <li key={keyOf(item)} style={{ height: rowHeight }} className="flex items-center">{render(item)}</li>)}
+        {overflow && <li style={{ height: MORE_ROW }} className="flex items-center">{more(items.length - shown.length)}</li>}
+      </ul>
+    </div>
+  );
+}
+
+function MoreButton({ hidden, label, onClick }: { hidden: number; label: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex h-11 w-full items-center gap-2 rounded-2xl px-3 text-lg font-bold text-primary active:bg-primary/10">
+      + {hidden} more <span className="font-semibold text-muted-foreground">· {label}</span> <ChevronRight className="ml-auto h-6 w-6" />
+    </button>
+  );
+}
+
+interface PagedRow { key: string; height: number; node: React.ReactNode; heading?: boolean }
+const PAGER_HEIGHT = 72;
+
+/**
+ * Rows split into pages that each fit, with big Back/Next buttons instead of
+ * scrolling. A heading (a day, a person) is repeated at the top of a page
+ * that continues its group, and never left alone at the bottom of one.
+ */
+function PagedList({ rows, resetKey }: { rows: PagedRow[]; resetKey?: string }) {
+  const [ref, height] = useHeight<HTMLDivElement>();
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [resetKey]);
+
+  const pages = useMemo(() => {
+    if (height <= 0) return [rows];
+    const total = rows.reduce((sum, row) => sum + row.height, 0);
+    const budget = total > height ? height - PAGER_HEIGHT : height;
+    const result: PagedRow[][] = [];
+    let current: PagedRow[] = [];
+    let used = 0;
+    let heading: PagedRow | null = null;
+    const nextPage = () => { if (current.length) result.push(current); current = []; used = 0; };
+    rows.forEach((row, index) => {
+      if (row.heading) {
+        heading = row;
+        const following = rows[index + 1];
+        const needs = row.height + (following && !following.heading ? following.height : 0);
+        if (used + needs > budget) nextPage();
+      } else if (used + row.height > budget) {
+        nextPage();
+        if (heading) { current.push({ ...heading, key: `${heading.key}-again` }); used += heading.height; }
+      }
+      current.push(row);
+      used += row.height;
+    });
+    nextPage();
+    return result.length ? result : [[]];
+  }, [rows, height]);
+
+  const shown = Math.min(page, pages.length - 1);
+  return (
+    <div ref={ref} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-hidden">
+        {pages[shown].map(row => <div key={row.key} style={{ height: row.height }} className="flex items-center">{row.node}</div>)}
+      </div>
+      {pages.length > 1 && (
+        <div style={{ height: PAGER_HEIGHT }} className="flex shrink-0 items-center gap-3 pt-2">
+          <button
+            type="button"
+            disabled={shown === 0}
+            onClick={() => setPage(shown - 1)}
+            className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-muted/70 text-xl font-bold active:bg-muted disabled:opacity-35"
+          >
+            <ChevronLeft className="h-7 w-7" /> Back
+          </button>
+          <span className="w-24 text-center text-lg font-semibold tabular-nums text-muted-foreground">{shown + 1} of {pages.length}</span>
+          <button
+            type="button"
+            disabled={shown >= pages.length - 1}
+            onClick={() => setPage(shown + 1)}
+            className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-xl font-bold text-primary-foreground active:bg-primary/90 disabled:opacity-35"
+          >
+            Next <ChevronRight className="h-7 w-7" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** Lets a chore row check itself off; null where the screen can't (it never is today). */
@@ -202,7 +331,8 @@ function DoneButton({ chore }: { chore: KioskChore }) {
     if (problem) { setError(problem); setStep("idle"); }
   };
   return (
-    <div className="flex shrink-0 flex-col items-end">
+    <div className="flex shrink-0 items-center gap-2">
+      {error && <p role="alert" className="max-w-[11rem] text-sm font-semibold leading-tight text-destructive">{error}</p>}
       <button
         type="button"
         onClick={() => void onTap()}
@@ -215,26 +345,28 @@ function DoneButton({ chore }: { chore: KioskChore }) {
         {step === "saving" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check className="h-6 w-6" />}
         {step === "idle" ? "Done" : step === "confirm" ? "Tap to confirm" : "Saving"}
       </button>
-      {error && <p role="alert" className="mt-1 text-sm font-semibold text-destructive">{error}</p>}
     </div>
   );
 }
 
-function ChoreRow({ chore }: { chore: KioskChore }) {
+function Avatar({ name, initials, color, size = "h-11 w-11 text-base" }: { name: string | null; initials: string | null; color: string | null; size?: string }) {
   return (
-    <li className="flex items-center gap-4 py-2.5">
-      <span
-        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-base font-bold text-white"
-        style={{ backgroundColor: chore.assigneeColor ?? "#9ca3af" }}
-        aria-label={chore.assigneeName ?? "Anyone"}
-      >
-        {chore.assigneeInitials ?? "·"}
-      </span>
-      <span className="min-w-0 flex-1 text-xl font-semibold leading-snug">{chore.title}</span>
-      {chore.awaitingApproval && <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">Check pending</span>}
-      {chore.isOverdue && <span className="rounded-full bg-destructive/10 px-3 py-1 text-sm font-bold text-destructive">Overdue</span>}
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-bold text-white ${size}`} style={{ backgroundColor: color ?? "#9ca3af" }} aria-label={name ?? "Anyone"}>
+      {initials ?? "·"}
+    </span>
+  );
+}
+
+const CHORE_ROW = 66;
+function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; showPerson?: boolean }) {
+  return (
+    <div className="flex w-full items-center gap-4 border-b border-border/60 last:border-0" style={{ height: CHORE_ROW }}>
+      {showPerson && <Avatar name={chore.assigneeName} initials={chore.assigneeInitials} color={chore.assigneeColor} />}
+      <span className="min-w-0 flex-1 truncate text-xl font-semibold">{chore.title}</span>
+      {chore.awaitingApproval && <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-sm font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">Check pending</span>}
+      {chore.isOverdue && <span className="shrink-0 rounded-full bg-destructive/10 px-3 py-1 text-sm font-bold text-destructive">Overdue</span>}
       <DoneButton chore={chore} />
-    </li>
+    </div>
   );
 }
 
@@ -247,67 +379,158 @@ function nextEvent(events: KioskEvent[], now: Date): KioskEvent | null {
 
 function GlassChip({ Icon, label, children }: { Icon: LucideIcon; label: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/20 bg-white/15 px-4 py-3 text-white shadow-lg shadow-black/10 backdrop-blur-xl">
+    <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/25 bg-white/15 px-4 py-3 text-white shadow-lg shadow-black/10 backdrop-blur-xl">
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/20"><Icon className="h-5 w-5" /></span>
       <div className="min-w-0">
-        <p className="text-xs font-bold uppercase tracking-[0.14em] text-white/70">{label}</p>
+        <p className="text-xs font-bold uppercase tracking-[0.14em] text-white/75">{label}</p>
         <p className="truncate text-xl font-semibold leading-tight">{children}</p>
       </div>
     </div>
   );
 }
 
-/**
- * The top of the Home tab: the house photo with the clock, weather and what's
- * next laid over it. With no photo yet, a sky that follows day and night.
- */
-function Hero({ summary, now, todayEvents, dinner }: { summary: KioskSummary; now: Date; todayEvents: KioskEvent[]; dinner: KioskMeal | undefined }) {
-  const { weather } = summary;
-  const hour = now.getHours();
-  const isDay = weather?.isDay ?? (hour >= 7 && hour < 19);
-  const WeatherIcon = weather ? weatherIcon(weather.code, weather.isDay) : null;
-  const upNext = nextEvent(todayEvents, now);
-  const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
-
+/** The house photo or a preset, covering the whole screen behind everything. */
+function Backdrop({ summary, isDay, calm }: { summary: KioskSummary; isDay: boolean; calm: boolean }) {
+  const usePhoto = (summary.background ?? (summary.photoVersion ? "photo" : "sky")) === "photo" && !!summary.photoVersion;
   return (
-    <section className="relative isolate flex min-h-[60vh] flex-col overflow-hidden rounded-[2.25rem] text-white shadow-2xl shadow-black/20">
-      {(summary.background ?? (summary.photoVersion ? "photo" : "sky")) === "photo" && summary.photoVersion ? (
+    <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
+      {usePhoto ? (
         <img
-          src={`/api/kiosk/photo?v=${encodeURIComponent(summary.photoVersion)}`}
+          src={`/api/kiosk/photo?v=${encodeURIComponent(summary.photoVersion ?? "")}`}
           alt=""
-          className="absolute inset-0 -z-20 h-full w-full object-cover motion-safe:animate-[kiosk-drift_60s_ease-in-out_infinite_alternate]"
+          className="h-full w-full scale-105 object-cover motion-safe:animate-[kiosk-drift_60s_ease-in-out_infinite_alternate]"
         />
       ) : (
-        <div
-          className="absolute inset-0 -z-20"
-          style={presetStyle(isKioskPreset(summary.background) ? summary.background : "sky", isDay)}
-        />
+        <div className="h-full w-full" style={presetStyle(isKioskPreset(summary.background) ? summary.background : "sky", isDay)} />
       )}
-      {/* Shade the top and bottom so the text stays readable on any photo. */}
-      <div className={`absolute inset-0 -z-10 bg-gradient-to-b ${isDay ? "from-black/45 via-black/5 to-black/60" : "from-black/60 via-black/25 to-black/75"}`} />
+      {/* Shade the top for the clock and, on the busier tabs, everything a little more. */}
+      <div className={`absolute inset-0 bg-gradient-to-b transition-colors duration-700 ${isDay ? "from-black/50 via-black/10 to-black/35" : "from-black/65 via-black/30 to-black/60"}`} />
+      <div className={`absolute inset-0 bg-black transition-opacity duration-700 ${calm ? "opacity-25" : "opacity-0"}`} />
+    </div>
+  );
+}
 
-      <div className="flex items-start justify-between gap-6 p-8">
-        <div className="[text-shadow:0_2px_16px_rgb(0_0_0/0.35)]">
-          <p className="font-serif text-[7.5rem] font-semibold leading-[0.9] tracking-tight tabular-nums">
-            {time}<span className="ml-3 text-4xl font-medium tracking-normal text-white/80">{meridiem}</span>
-          </p>
-          <p className="mt-4 text-2xl font-semibold text-white/90">
-            {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
-          </p>
-        </div>
+/** Clock, date and weather straight on the photo. Big on Home, compact elsewhere. */
+function TopBar({ summary, now, big, exit }: { summary: KioskSummary; now: Date; big: boolean; exit: React.ReactNode }) {
+  const { weather } = summary;
+  const WeatherIcon = weather ? weatherIcon(weather.code, weather.isDay) : null;
+  const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
+  return (
+    <header className={`flex shrink-0 items-start justify-between gap-4 px-7 ${big ? "pb-5 pt-7" : "pb-3 pt-5"} ${ON_PHOTO}`}>
+      <div>
+        <p className={`font-serif font-semibold leading-[0.9] tracking-tight tabular-nums ${big ? "text-[7rem]" : "text-6xl"}`}>
+          {time}<span className={`ml-2 font-medium tracking-normal text-white/80 ${big ? "text-4xl" : "text-2xl"}`}>{meridiem}</span>
+        </p>
+        <p className={`font-semibold text-white/90 ${big ? "mt-3 text-2xl" : "mt-1 text-xl"}`}>
+          {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+        </p>
+      </div>
+      <div className="flex flex-col items-end gap-2">
+        {exit}
         {weather && WeatherIcon && (
-          <div className="rounded-3xl border border-white/20 bg-white/15 px-5 py-4 text-right backdrop-blur-xl">
-            <div className="flex items-center justify-end gap-3">
-              <WeatherIcon className="h-12 w-12" />
-              <span className="font-serif text-6xl font-semibold tabular-nums">{weather.temperatureF}°</span>
+          <div className="text-right">
+            <div className="flex items-center justify-end gap-2">
+              <WeatherIcon className={big ? "h-12 w-12" : "h-9 w-9"} />
+              <span className={`font-serif font-semibold tabular-nums ${big ? "text-6xl" : "text-4xl"}`}>{weather.temperatureF}°</span>
             </div>
-            <p className="mt-1 text-lg font-semibold">{weatherLabel(weather.code)}</p>
-            <p className="text-base text-white/80">H {weather.highF}° · L {weather.lowF}°</p>
+            <p className={`font-semibold ${big ? "mt-1 text-lg" : "text-base"}`}>{weatherLabel(weather.code)} · H {weather.highF}° L {weather.lowF}°</p>
           </div>
         )}
       </div>
+    </header>
+  );
+}
 
-      <div className="mt-auto grid grid-cols-2 gap-3 p-6 pt-0">
+function ForecastStrip({ weather, today }: { weather: KioskWeather; today: string }) {
+  return (
+    <section className={`mt-auto shrink-0 rounded-[1.75rem] px-3 py-3 ${GLASS}`} aria-label="Forecast">
+      <ul className="grid grid-cols-5 gap-2 text-center">
+        {weather.forecast.slice(0, 5).map(day => {
+          const DayIcon = weatherIcon(day.code);
+          const isToday = day.date === today;
+          return (
+            <li key={day.date} className={`rounded-2xl py-2 ${isToday ? "bg-sky-500/15 ring-1 ring-sky-500/30" : ""}`}>
+              <p className="text-base font-bold">{isToday ? "Today" : new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</p>
+              <DayIcon className="mx-auto my-1 h-8 w-8 text-sky-600 dark:text-sky-400" />
+              <p className="text-lg font-bold tabular-nums">{day.highF}° <span className="font-medium text-muted-foreground">{day.lowF}°</span></p>
+              <p className={`text-sm font-semibold tabular-nums ${day.rainChancePct >= 40 ? "text-sky-600 dark:text-sky-400" : "text-muted-foreground"}`}>
+                <Droplets className="mr-0.5 inline h-3.5 w-3.5" />{day.rainChancePct}%
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** "HH:MM" on the screen's clock, for putting events and reminders in one list. */
+function localClock(iso: string): string {
+  const date = new Date(iso);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+type TodayItem =
+  | { kind: "event"; key: string; sort: string; event: KioskEvent }
+  | { kind: "reminder"; key: string; sort: string; reminder: KioskReminder }
+  | { kind: "maintenance"; key: string; sort: string; task: KioskMaintenance };
+
+const TODAY_ROW = 60;
+function TodayRow({ item, now, today }: { item: TodayItem; now: Date; today: string }) {
+  if (item.kind === "event") {
+    const isPast = !item.event.allDay && new Date(item.event.end ?? item.event.start) <= now;
+    return (
+      <div className={`flex w-full items-center gap-4 ${isPast ? "opacity-45" : ""}`}>
+        <span className="h-9 w-1.5 shrink-0 rounded-full bg-primary" />
+        <span className="w-28 shrink-0 text-lg font-bold tabular-nums text-primary">{eventTime(item.event)}</span>
+        <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{item.event.title}</span>
+      </div>
+    );
+  }
+  if (item.kind === "reminder") {
+    const { reminder } = item;
+    const due = !reminder.doneToday && minutesSince(reminder.time, now) >= 0;
+    return (
+      <div className={`flex w-full items-center gap-4 ${reminder.doneToday ? "opacity-45" : ""}`}>
+        <BellRing className={`h-6 w-6 shrink-0 ${due ? "text-violet-600 dark:text-violet-400" : "text-muted-foreground"}`} />
+        <span className="w-[6.25rem] shrink-0 text-lg font-bold tabular-nums text-violet-600 dark:text-violet-400">{reminderTimeLabel(reminder.time)}</span>
+        <span className={`min-w-0 flex-1 truncate text-2xl font-semibold ${reminder.doneToday ? "line-through" : ""}`}>{reminder.title}</span>
+        {reminder.personName && <Avatar name={reminder.personName} initials={reminder.personInitials} color={reminder.personColor} size="h-9 w-9 text-sm" />}
+        {reminder.doneToday && <Check className="h-6 w-6 shrink-0 text-emerald-600" aria-label="Done" />}
+      </div>
+    );
+  }
+  const { task } = item;
+  return (
+    <div className="flex w-full items-center gap-4">
+      <Wrench className="h-6 w-6 shrink-0 text-muted-foreground" />
+      <span className={`w-[6.25rem] shrink-0 text-lg font-bold ${task.isOverdue ? "text-destructive" : "text-muted-foreground"}`}>
+        {task.isOverdue ? "Overdue" : shortDay(task.nextDueDate, today)}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{task.title}</span>
+    </div>
+  );
+}
+
+function HomeTab({ summary, now, onOpen }: { summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void }) {
+  const today = summary.today;
+  const todayEvents = eventsOnDay(summary.calendar.events, today);
+  const todayDow = new Date(`${today}T12:00:00`).getDay();
+  const dinner = summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner");
+  const upNext = nextEvent(todayEvents, now);
+
+  // Today's events and reminders in time order, then home jobs due this week.
+  const items: TodayItem[] = [
+    ...todayEvents.map(event => ({ kind: "event" as const, key: `e${event.id}`, sort: event.allDay ? "00:00" : localClock(event.start), event })),
+    ...summary.reminders.map(reminder => ({ kind: "reminder" as const, key: `r${reminder.id}`, sort: reminder.time, reminder })),
+  ].sort((a, b) => a.sort.localeCompare(b.sort));
+  items.push(...summary.maintenance.filter(task => task.nextDueDate <= addDays(today, 7))
+    .map(task => ({ kind: "maintenance" as const, key: `m${task.id}`, sort: "", task })));
+  const count = (n: number) => <span className="rounded-full bg-muted px-3 py-0.5 text-base font-bold tabular-nums normal-case tracking-normal text-foreground">{n}</span>;
+
+  return (
+    <div className="flex h-full flex-col gap-3">
+      <div className="grid shrink-0 grid-cols-2 gap-3">
         <GlassChip Icon={CalendarDays} label={upNext ? (upNext.allDay ? "Today" : `Next · ${eventTime(upNext)}`) : "Calendar"}>
           {upNext ? upNext.title : summary.calendar.configured ? "Nothing else today" : "No calendar yet"}
         </GlassChip>
@@ -315,255 +538,233 @@ function Hero({ summary, now, todayEvents, dinner }: { summary: KioskSummary; no
           {dinner ? dinner.meal : "Not planned yet"}
         </GlassChip>
       </div>
-    </section>
-  );
-}
 
-function WeatherStrip({ weather, today }: { weather: KioskWeather; today: string }) {
-  const sunrise = clockTime(weather.sunrise);
-  const sunset = clockTime(weather.sunset);
-  return (
-    <Card title="Forecast" Icon={CloudSun} tone="sky" className="col-span-2" aside={
-      <span className="flex items-center gap-5 text-base font-semibold normal-case tracking-normal">
-        <span className="flex items-center gap-1.5"><Wind className="h-4 w-4" />{weather.windMph} mph</span>
-        <span className="flex items-center gap-1.5"><Droplets className="h-4 w-4" />{weather.rainChancePct}%</span>
-        {sunrise && <span className="flex items-center gap-1.5"><Sunrise className="h-4 w-4" />{sunrise}</span>}
-        {sunset && <span className="flex items-center gap-1.5"><Sunset className="h-4 w-4" />{sunset}</span>}
-      </span>
-    }>
-      <ul className="grid grid-cols-5 gap-3 text-center">
-        {weather.forecast.map(day => {
-          const DayIcon = weatherIcon(day.code);
-          const isToday = day.date === today;
-          return (
-            <li key={day.date} className={`rounded-2xl px-1 py-3 ${isToday ? "bg-sky-500/12 ring-1 ring-sky-500/30" : "bg-muted/60"}`}>
-              <p className="text-lg font-bold">{isToday ? "Today" : new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</p>
-              <DayIcon className="mx-auto my-2 h-9 w-9 text-sky-600 dark:text-sky-400" />
-              <p className="text-xl font-bold tabular-nums">{day.highF}° <span className="font-medium text-muted-foreground">{day.lowF}°</span></p>
-              <p className={`mt-1 text-base font-semibold tabular-nums ${day.rainChancePct >= 40 ? "text-sky-600 dark:text-sky-400" : "text-muted-foreground"}`}>
-                <Droplets className="mr-0.5 inline h-3.5 w-3.5" />{day.rainChancePct}%
-              </p>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="mt-3 text-center text-lg text-muted-foreground">Feels like {weather.feelsLikeF}° right now</p>
-    </Card>
-  );
-}
-
-function HomeTab({ summary, now }: { summary: KioskSummary; now: Date }) {
-  const today = summary.today;
-  const todayEvents = eventsOnDay(summary.calendar.events, today);
-  const todayDow = new Date(`${today}T12:00:00`).getDay();
-  const todayMeals = summary.meals
-    .filter(meal => meal.dayOfWeek === todayDow)
-    .sort((a, b) => MEAL_ORDER.indexOf(a.mealType) - MEAL_ORDER.indexOf(b.mealType));
-  const urgentMaintenance = summary.maintenance.filter(task => task.nextDueDate <= addDays(today, 7)).slice(0, 4);
-  const count = (n: number) => <span className="rounded-full bg-muted px-3 py-0.5 text-base font-bold tabular-nums normal-case tracking-normal text-foreground">{n}</span>;
-
-  return (
-    <div className="space-y-5">
-      <Hero summary={summary} now={now} todayEvents={todayEvents} dinner={todayMeals.find(meal => meal.mealType === "dinner")} />
-
-      <div className="grid grid-cols-2 gap-5">
-        <Card title="Today" Icon={CalendarDays} className="col-span-2" aside={todayEvents.length > 0 ? count(todayEvents.length) : undefined}>
-          {!summary.calendar.configured ? (
-            <Empty>No calendar yet. Add one in Settings → Calendar & weather.</Empty>
-          ) : todayEvents.length === 0 ? (
-            <Empty>Nothing scheduled today.</Empty>
-          ) : (
-            <ul className="space-y-2">
-              {todayEvents.slice(0, 6).map(event => {
-                const isPast = !event.allDay && new Date(event.end ?? event.start) <= now;
-                return (
-                  <li key={event.id} className={`flex items-center gap-4 rounded-2xl bg-muted/50 px-4 py-3 ${isPast ? "opacity-45" : ""}`}>
-                    <span className="h-10 w-1.5 shrink-0 rounded-full bg-primary" />
-                    <span className="w-28 shrink-0 text-xl font-bold tabular-nums text-primary">{eventTime(event)}</span>
-                    <span className="min-w-0 flex-1 text-2xl font-semibold leading-snug">{event.title}</span>
-                  </li>
-                );
-              })}
-              {todayEvents.length > 6 && <li className="px-4 text-lg text-muted-foreground">+ {todayEvents.length - 6} more</li>}
-            </ul>
-          )}
-        </Card>
-
-        {summary.reminders.length > 0 && (
-          <Card title="Reminders" Icon={BellRing} tone="violet" className="col-span-2">
-            <ul className="space-y-2">
-              {summary.reminders.map(reminder => {
-                const due = !reminder.doneToday && minutesSince(reminder.time, now) >= 0;
-                return (
-                  <li key={reminder.id} className={`flex items-center gap-4 rounded-2xl px-4 py-3 ${reminder.doneToday ? "bg-muted/50 opacity-45" : due ? "bg-violet-500/10 ring-1 ring-violet-500/30" : "bg-muted/50"}`}>
-                    <span className="w-28 shrink-0 text-xl font-bold tabular-nums text-violet-600 dark:text-violet-400">{reminderTimeLabel(reminder.time)}</span>
-                    <span className={`min-w-0 flex-1 text-2xl font-semibold leading-snug ${reminder.doneToday ? "line-through" : ""}`}>{reminder.title}</span>
-                    {reminder.personName && (
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white" style={{ backgroundColor: reminder.personColor ?? "#9ca3af" }} aria-label={reminder.personName}>
-                        {reminder.personInitials}
-                      </span>
-                    )}
-                    {reminder.doneToday && <Check className="h-6 w-6 shrink-0 text-emerald-600" aria-label="Done" />}
-                  </li>
-                );
-              })}
-            </ul>
-          </Card>
+      <Card title="Today" Icon={CalendarDays} className="flex-[3]" rows={{ count: items.length, height: TODAY_ROW }} aside={todayEvents.length > 0 ? count(todayEvents.length) : undefined}>
+        {items.length === 0 ? (
+          <Empty>{summary.calendar.configured ? "Nothing scheduled today." : "No calendar yet. Add one in Settings → Calendar & weather."}</Empty>
+        ) : (
+          <FitList
+            items={items}
+            rowHeight={TODAY_ROW}
+            keyOf={item => item.key}
+            render={item => <TodayRow item={item} now={now} today={today} />}
+            more={hidden => <MoreButton hidden={hidden} label="Calendar" onClick={() => onOpen("calendar")} />}
+          />
         )}
+      </Card>
 
-        <Card title="Chores" Icon={ListChecks} tone="green" className="col-span-2" aside={summary.chores.length > 0 ? count(summary.chores.length) : undefined}>
-          {summary.chores.length === 0 ? <Empty>All caught up. 🎉</Empty> : (
-            <ul className="divide-y divide-border">
-              {summary.chores.slice(0, 5).map(chore => <ChoreRow key={chore.id} chore={chore} />)}
-              {summary.chores.length > 5 && <li className="pt-3 text-lg text-muted-foreground">+ {summary.chores.length - 5} more in Chores</li>}
-            </ul>
-          )}
-        </Card>
-
-        <Card title="Meals" Icon={UtensilsCrossed} tone="amber" className="col-span-2">
-          {todayMeals.length === 0 ? <Empty>No meals planned today.</Empty> : (
-            <ul className="grid grid-cols-3 gap-4">
-              {todayMeals.map(meal => (
-                <li key={meal.id}>
-                  <p className="text-sm font-bold uppercase tracking-[0.12em] text-amber-700 dark:text-amber-400">{meal.mealType}</p>
-                  <p className="text-2xl font-semibold leading-snug">{meal.meal}</p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
-        {summary.weather && <WeatherStrip weather={summary.weather} today={today} />}
-
-        {urgentMaintenance.length > 0 && (
-          <Card title="Home maintenance" Icon={Wrench} tone="violet" className="col-span-2">
-            <ul className="space-y-3">
-              {urgentMaintenance.map(task => (
-                <li key={task.id} className="flex items-baseline gap-4">
-                  <span className={`w-36 shrink-0 text-lg font-bold ${task.isOverdue ? "text-destructive" : "text-violet-600 dark:text-violet-400"}`}>
-                    {task.isOverdue ? "Overdue" : shortDay(task.nextDueDate, today)}
-                  </span>
-                  <span className="min-w-0 flex-1 text-2xl font-semibold leading-snug">
-                    {task.title}{task.propertyName && <span className="text-lg font-medium text-muted-foreground"> · {task.propertyName}</span>}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Card>
+      <Card title="Chores" Icon={ListChecks} tone="green" className="flex-[2]" rows={{ count: summary.chores.length, height: CHORE_ROW }} aside={summary.chores.length > 0 ? count(summary.chores.length) : undefined}>
+        {summary.chores.length === 0 ? <Empty>All caught up. 🎉</Empty> : (
+          <FitList
+            items={summary.chores}
+            rowHeight={CHORE_ROW}
+            keyOf={chore => chore.id}
+            render={chore => <ChoreRow chore={chore} />}
+            more={hidden => <MoreButton hidden={hidden} label="Chores" onClick={() => onOpen("chores")} />}
+          />
         )}
-      </div>
+      </Card>
+
+      {summary.weather && <ForecastStrip weather={summary.weather} today={today} />}
     </div>
   );
 }
 
 function CalendarTab({ summary }: { summary: KioskSummary }) {
-  const days = Array.from({ length: 14 }, (_, index) => addDays(summary.today, index));
-  const withEvents = days.map(day => ({ day, events: eventsOnDay(summary.calendar.events, day) }));
+  const rows = useMemo<PagedRow[]>(() => {
+    const result: PagedRow[] = [];
+    for (let index = 0; index < 14; index++) {
+      const day = addDays(summary.today, index);
+      const events = eventsOnDay(summary.calendar.events, day);
+      const isToday = day === summary.today;
+      result.push({
+        key: day,
+        heading: true,
+        height: 52,
+        node: (
+          <h2 className={`flex w-full items-baseline gap-3 border-t border-border/60 pt-2 text-xl font-bold first:border-0 ${isToday ? "text-primary" : ""}`}>
+            {dayHeading(day, summary.today)}
+            {events.length === 0 && <span className="text-lg font-medium text-muted-foreground">Free</span>}
+          </h2>
+        ),
+      });
+      for (const event of events) {
+        result.push({
+          key: `${day}-${event.id}`,
+          height: 50,
+          node: (
+            <div className="flex w-full items-center gap-4 pl-1">
+              <span className="w-28 shrink-0 text-lg font-bold tabular-nums text-primary">{eventTime(event)}</span>
+              <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{event.title}</span>
+            </div>
+          ),
+        });
+      }
+    }
+    return result;
+  }, [summary.today, summary.calendar.events]);
+
   if (!summary.calendar.configured) {
     return <Card title="Calendar" Icon={CalendarDays}><Empty>No calendar is connected yet. Ask whoever set up this screen to add one.</Empty></Card>;
   }
   return (
-    <div className="space-y-4">
+    <section className={`flex h-full flex-col rounded-[1.75rem] px-6 pb-4 pt-3 ${GLASS}`}>
       {summary.calendar.failedCalendars.length > 0 && (
-        <p className="rounded-2xl bg-amber-100 px-5 py-3 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+        <p className="mb-2 shrink-0 truncate rounded-2xl bg-amber-100 px-4 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
           Couldn't load: {summary.calendar.failedCalendars.join(", ")}
         </p>
       )}
-      {withEvents.map(({ day, events }) => (
-        <section key={day} className={`rounded-3xl border p-5 ${day === summary.today ? "border-primary/50 bg-primary/5" : "border-border bg-card"}`}>
-          <h2 className="mb-2 text-2xl font-bold">{dayHeading(day, summary.today)}</h2>
-          {events.length === 0 ? <p className="text-lg text-muted-foreground">Free</p> : (
-            <ul className="space-y-2">
-              {events.map(event => (
-                <li key={event.id} className="flex items-baseline gap-4">
-                  <span className="w-28 shrink-0 text-xl font-bold tabular-nums text-primary">{eventTime(event)}</span>
-                  <span className="min-w-0 flex-1 text-2xl font-semibold leading-snug">{event.title}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ))}
-    </div>
+      <PagedList rows={rows} resetKey={summary.today} />
+    </section>
   );
 }
 
 function ChoresTab({ summary }: { summary: KioskSummary }) {
-  const groups = useMemo(() => {
+  const rows = useMemo<PagedRow[]>(() => {
     const byPerson = new Map<string, KioskChore[]>();
     for (const chore of summary.chores) {
       const key = chore.assigneeName ?? "Anyone";
       byPerson.set(key, [...(byPerson.get(key) ?? []), chore]);
     }
-    return [...byPerson.entries()].sort(([a], [b]) => (a === "Anyone" ? 1 : b === "Anyone" ? -1 : a.localeCompare(b)));
+    const groups = [...byPerson.entries()].sort(([a], [b]) => (a === "Anyone" ? 1 : b === "Anyone" ? -1 : a.localeCompare(b)));
+    return groups.flatMap(([person, chores]) => [
+      {
+        key: `p-${person}`,
+        heading: true,
+        height: 60,
+        node: (
+          <h2 className="flex w-full items-center gap-3 pt-2 text-xl font-bold">
+            <Avatar name={person} initials={chores[0].assigneeInitials} color={chores[0].assigneeColor} size="h-10 w-10 text-sm" />
+            {person}
+            <span className="rounded-full bg-muted px-3 py-0.5 text-base font-bold tabular-nums">{chores.length}</span>
+          </h2>
+        ),
+      },
+      ...chores.map(chore => ({ key: chore.id, height: CHORE_ROW, node: <div className="w-full pl-[3.25rem]"><ChoreRow chore={chore} showPerson={false} /></div> })),
+    ]);
   }, [summary.chores]);
 
-  if (groups.length === 0) return <Card title="Chores" Icon={ListChecks}><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
+  if (rows.length === 0) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
   return (
-    <div className="space-y-5">
-      {groups.map(([person, chores]) => (
-        <Card key={person} title={person} Icon={ListChecks}>
-          <ul className="divide-y divide-border">{chores.map(chore => <ChoreRow key={chore.id} chore={chore} />)}</ul>
-        </Card>
-      ))}
-    </div>
+    <section className={`flex h-full flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${GLASS}`}>
+      <PagedList rows={rows} />
+    </section>
   );
 }
 
 function MealsTab({ summary }: { summary: KioskSummary }) {
   const todayDow = new Date(`${summary.today}T12:00:00`).getDay();
   return (
-    <div className="space-y-4">
-      {WEEK_DAY_ORDER.map((dow, index) => {
-        const date = addDays(summary.weekStart, index);
-        const meals = summary.meals.filter(meal => meal.dayOfWeek === dow)
-          .sort((a, b) => MEAL_ORDER.indexOf(a.mealType) - MEAL_ORDER.indexOf(b.mealType));
-        const isToday = dow === todayDow;
-        return (
-          <section key={dow} className={`rounded-3xl border p-5 ${isToday ? "border-primary/50 bg-primary/5" : "border-border bg-card"}`}>
-            <h2 className="mb-2 text-2xl font-bold">
-              {new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long" })}
-              {isToday && <span className="ml-3 text-base font-bold uppercase tracking-wide text-primary">Today</span>}
-            </h2>
-            {meals.length === 0 ? <p className="text-lg text-muted-foreground">Nothing planned</p> : (
-              <ul className="space-y-2">
-                {meals.map(meal => (
-                  <li key={meal.id} className="flex items-baseline gap-4">
-                    <span className="w-28 shrink-0 text-lg font-bold capitalize text-primary">{meal.mealType}</span>
-                    <span className="min-w-0 flex-1 text-2xl font-semibold leading-snug">{meal.meal}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        );
-      })}
-    </div>
+    <section className={`flex h-full flex-col rounded-[1.75rem] px-5 py-3 ${GLASS}`}>
+      <div className="grid shrink-0 grid-cols-[7.5rem_repeat(3,minmax(0,1fr))] gap-3 px-3 pb-2 text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">
+        <span />
+        {MEAL_ORDER.map(type => <span key={type}>{type}</span>)}
+      </div>
+      <ul className="grid min-h-0 flex-1 grid-rows-7 gap-1.5">
+        {WEEK_DAY_ORDER.map((dow, index) => {
+          const date = addDays(summary.weekStart, index);
+          const isToday = dow === todayDow;
+          return (
+            <li key={dow} className={`grid min-h-0 grid-cols-[7.5rem_repeat(3,minmax(0,1fr))] items-center gap-3 rounded-2xl px-3 ${isToday ? "bg-primary/12 ring-1 ring-primary/35" : "odd:bg-muted/40"}`}>
+              <span className="text-xl font-bold leading-tight">
+                {new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}
+                {isToday && <span className="block text-xs font-bold uppercase tracking-wide text-primary">Today</span>}
+              </span>
+              {MEAL_ORDER.map(type => {
+                const meal = summary.meals.find(item => item.dayOfWeek === dow && item.mealType === type);
+                return (
+                  <span key={type} className={`line-clamp-2 text-xl leading-snug ${meal ? "font-semibold" : "text-muted-foreground/70"}`}>
+                    {meal ? meal.meal : "—"}
+                  </span>
+                );
+              })}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
-function Header({ summary, now }: { summary: KioskSummary | null; now: Date }) {
-  const WeatherIcon = summary?.weather ? weatherIcon(summary.weather.code, summary.weather.isDay) : null;
+/**
+ * The way back to the app. With an exit PIN set it always asks for it; with
+ * none, it only shows on a browser that's also signed in to HomeHub, so the
+ * kids' tablet never gets a button to a sign-in page.
+ */
+function ExitButton({ pinSet, onAsk }: { pinSet: boolean; onAsk: () => void }) {
+  const className = "flex items-center gap-2 rounded-full border border-white/30 bg-white/15 px-4 py-2 text-base font-bold text-white backdrop-blur-xl [text-shadow:none] active:bg-white/25";
+  if (pinSet) {
+    return <button type="button" onClick={onAsk} className={className} data-testid="kiosk-exit"><LogOut className="h-5 w-5" /> Exit</button>;
+  }
+  return <a href="/" className={className} data-testid="kiosk-exit"><LogOut className="h-5 w-5" /> Exit</a>;
+}
+
+const PIN_IDLE_MS = 30_000;
+
+function ExitPinPad({ onClose }: { onClose: () => void }) {
+  const [pin, setPin] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(onClose, PIN_IDLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [pin, onClose]);
+
+  const submit = async () => {
+    if (pin.length < 4 || busy) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const response = await fetch("/api/kiosk/exit-pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      if (response.ok) { window.location.href = "/"; return; }
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      setMessage(body?.error ?? "That didn't work. Try again.");
+      setPin("");
+    } catch {
+      setMessage("No connection. Try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const press = (digit: string) => { setMessage(null); setPin(current => (current.length < 8 ? current + digit : current)); };
+  const key = "flex h-20 items-center justify-center rounded-3xl bg-muted/70 text-4xl font-semibold active:bg-muted";
   return (
-    <header className="flex items-end justify-between gap-6 px-8 pb-4 pt-8">
-      <div>
-        <p className="font-serif text-7xl font-bold leading-none tabular-nums">
-          {now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
-        </p>
-        <p className="mt-3 text-2xl font-semibold text-muted-foreground">
-          {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
-        </p>
-      </div>
-      {summary?.weather && WeatherIcon && (
-        <div className="text-right">
-          <div className="flex items-center justify-end gap-3">
-            <WeatherIcon className="h-14 w-14 text-primary" />
-            <span className="font-serif text-6xl font-bold tabular-nums">{summary.weather.temperatureF}°</span>
-          </div>
-          <p className="mt-1 text-xl font-semibold text-muted-foreground">{weatherLabel(summary.weather.code)} · H {summary.weather.highF}° · L {summary.weather.lowF}°</p>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-md" role="dialog" aria-modal="true" aria-label="Enter the exit PIN">
+      <div className={`w-[26rem] rounded-[2rem] p-6 ${GLASS} bg-white/90 dark:bg-neutral-900/85`}>
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-2xl font-bold">Exit PIN</h2>
+          <button type="button" onClick={onClose} aria-label="Cancel" className="flex h-12 w-12 items-center justify-center rounded-full active:bg-muted"><X className="h-7 w-7" /></button>
         </div>
-      )}
-    </header>
+        <div className="mb-2 flex h-10 items-center justify-center gap-3" aria-label={`${pin.length} digits entered`}>
+          {Array.from({ length: Math.max(4, pin.length) }, (_, index) => (
+            <span key={index} className={`h-4 w-4 rounded-full ${index < pin.length ? "bg-foreground" : "bg-muted-foreground/30"}`} />
+          ))}
+        </div>
+        <p role="alert" className="mb-3 h-6 text-center text-base font-semibold text-destructive">{message}</p>
+        <div className="grid grid-cols-3 gap-3">
+          {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(digit => (
+            <button key={digit} type="button" className={key} onClick={() => press(digit)}>{digit}</button>
+          ))}
+          <button type="button" className={key} onClick={() => setPin(current => current.slice(0, -1))} aria-label="Delete"><Delete className="h-8 w-8" /></button>
+          <button type="button" className={key} onClick={() => press("0")}>0</button>
+          <button
+            type="button"
+            onClick={() => void submit()}
+            disabled={pin.length < 4 || busy}
+            aria-label="Enter"
+            className="flex h-20 items-center justify-center rounded-3xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-40"
+          >
+            {busy ? <Loader2 className="h-8 w-8 animate-spin" /> : <Check className="h-9 w-9" />}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -693,18 +894,6 @@ function useSignedInToApp(): boolean {
   return signedIn;
 }
 
-function ExitToApp() {
-  return (
-    <a
-      href="/"
-      className="fixed left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border/70 bg-card/90 px-4 py-2 text-base font-bold text-foreground shadow-lg shadow-black/10 backdrop-blur transition-colors hover:bg-card"
-      data-testid="kiosk-exit"
-    >
-      <ArrowLeft className="h-5 w-5" /> Back to HomeHub
-    </a>
-  );
-}
-
 export default function Kiosk() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const signedInToApp = useSignedInToApp();
@@ -721,6 +910,8 @@ export default function Kiosk() {
   const timeZone = useMemo(() => getResolvedTimeZone(), []);
   const { timers, start: startTimer, remove: removeTimer, addMinute } = useKioskTimers();
   const [timerSheetOpen, setTimerSheetOpen] = useState(false);
+  const [pinPadOpen, setPinPadOpen] = useState(false);
+  const closePinPad = useCallback(() => setPinPadOpen(false), []);
   // Reminders tapped Done here, hidden right away before the next refresh confirms it.
   const [doneHere, setDoneHere] = useState<Set<string>>(() => new Set());
 
@@ -861,39 +1052,44 @@ export default function Kiosk() {
   const isDark = summary.weather ? !summary.weather.isDay : hour < 7 || hour >= 19;
   return (
     <CompleteChoreContext.Provider value={completeChore}>
-    <div className={`flex h-screen select-none flex-col bg-background text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); }}>
-      {signedInToApp && <ExitToApp />}
-      {tab !== "home" && <Header summary={summary} now={now} />}
-      {/* Home has no header, so give these room from the top edge. */}
-      <div className={tab === "home" ? "pt-6 empty:hidden" : ""}>
+    <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); }}>
+      <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} />
+      <TopBar
+        summary={summary}
+        now={now}
+        big={tab === "home"}
+        exit={summary.exitPinSet || signedInToApp ? <ExitButton pinSet={summary.exitPinSet === true} onAsk={() => setPinPadOpen(true)} /> : null}
+      />
+      <div className="shrink-0 empty:hidden">
       {offline && (
-        <p className="mx-8 mb-2 flex items-center gap-2 rounded-2xl bg-amber-100 px-5 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+        <p className="mx-4 mb-2 flex items-center gap-2 rounded-2xl bg-amber-100/95 px-5 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/25 dark:text-amber-100">
           <WifiOff className="h-5 w-5" /> Offline. Showing the last update.
         </p>
       )}
       {soundOff && (
-        <p className="mx-8 mb-2 flex items-center gap-2 rounded-2xl bg-sky-100 px-5 py-2 text-lg font-semibold text-sky-900 dark:bg-sky-500/20 dark:text-sky-200">
+        <p className="mx-4 mb-2 flex items-center gap-2 rounded-2xl bg-sky-100/95 px-5 py-2 text-lg font-semibold text-sky-900 dark:bg-sky-500/25 dark:text-sky-100">
           <Volume2 className="h-5 w-5" /> Sound is off until someone taps the screen.
         </p>
       )}
       <ReminderAlerts reminders={dueReminders} onDone={completeReminder} />
       <TimerLayer timers={timers} onRemove={removeTimer} onAddMinute={addMinute} />
       </div>
-      <main className={`flex-1 overflow-y-auto overscroll-contain px-6 pb-6 ${tab === "home" ? "pt-6" : "pt-2"} [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}>
-        {tab === "home" && <HomeTab summary={summary} now={now} />}
+      {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
+      <main className={`min-h-0 flex-1 px-4 pb-3 ${tab === "music" ? "overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : "overflow-hidden"}`}>
+        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} />}
         {tab === "calendar" && <CalendarTab summary={summary} />}
         {tab === "chores" && <ChoresTab summary={summary} />}
         {tab === "meals" && <MealsTab summary={summary} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
       </main>
-      <nav className="mx-6 mb-[max(1.25rem,env(safe-area-inset-bottom))] grid grid-cols-[repeat(6,minmax(0,1fr))_minmax(0,1.35fr)] gap-2 rounded-[2rem] border border-border/70 bg-card p-2 shadow-xl shadow-black/10" aria-label="Screens">
+      <nav className={`mx-4 mb-[max(1rem,env(safe-area-inset-bottom))] grid shrink-0 grid-cols-[repeat(6,minmax(0,1fr))_minmax(0,1.35fr)] gap-1.5 rounded-[2rem] p-2 ${GLASS}`} aria-label="Screens">
         {TABS.map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
             aria-current={tab === id ? "page" : undefined}
-            className={`flex min-h-20 flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold transition-colors ${tab === id ? "bg-primary text-primary-foreground shadow-md shadow-primary/30" : "text-muted-foreground active:bg-muted"}`}
+            className={`flex min-h-[4.5rem] flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold transition-colors ${tab === id ? "bg-primary text-primary-foreground shadow-md shadow-primary/30" : "text-muted-foreground active:bg-muted"}`}
           >
             <Icon className="h-7 w-7" />
             {label}
@@ -902,7 +1098,7 @@ export default function Kiosk() {
         <button
           type="button"
           onClick={() => setTimerSheetOpen(true)}
-          className="flex min-h-20 flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold text-muted-foreground active:bg-muted"
+          className="flex min-h-[4.5rem] flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold text-muted-foreground active:bg-muted"
         >
           <Timer className="h-7 w-7" />
           Timer
@@ -910,6 +1106,7 @@ export default function Kiosk() {
         <VoiceButton phase={voice.phase} onListen={() => { setTimerSheetOpen(false); void voice.listen(); }} onStop={voice.stop} />
       </nav>
       {timerSheetOpen && <TimerSheet onStart={startTimer} onClose={() => setTimerSheetOpen(false)} full={timers.length >= MAX_TIMERS} />}
+      {pinPadOpen && <ExitPinPad onClose={closePinPad} />}
       <VoiceSheet phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
     </div>
     </CompleteChoreContext.Provider>

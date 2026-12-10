@@ -11,6 +11,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { getVoiceGeneralQuestions, saveVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
+import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
 import {
@@ -297,6 +298,48 @@ function describeCalendar(source: { label: string; url: string }) {
   try { host = new URL(source.url).hostname; } catch { /* keep the default */ }
   return { label: source.label, host };
 }
+
+/** GET /api/household/kiosk-exit-pin — whether leaving the wall screen asks for a PIN (never the PIN). */
+router.get("/household/kiosk-exit-pin", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    res.json({ set: (await getExitPinHash(scope.householdId)) !== null });
+  } catch (err) {
+    req.log.error({ err }, "Failed to load the wall screen exit PIN");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-exit-pin {pin} — set or change the exit PIN (admin only). */
+router.put("/household/kiosk-exit-pin", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const problem = exitPinProblem(req.body?.pin);
+    if (problem) { res.status(400).json({ error: problem }); return; }
+    await saveExitPin(scope.householdId, req.body.pin as string);
+    res.json({ set: true });
+  } catch (err) {
+    // Never log `err` itself: Drizzle puts the query's values, the PIN's hash, in its message.
+    req.log.error({ code: (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? (err as Error)?.name },
+      "Failed to save the wall screen exit PIN");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** DELETE /api/household/kiosk-exit-pin — remove the exit PIN (admin only). */
+router.delete("/household/kiosk-exit-pin", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    await saveExitPin(scope.householdId, null);
+    res.json({ set: false });
+  } catch (err) {
+    req.log.error({ err }, "Failed to remove the wall screen exit PIN");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
 
 /** GET /api/household/kiosk-voice — the wall screen's voice choices. */
 router.get("/household/kiosk-voice", async (req, res) => {

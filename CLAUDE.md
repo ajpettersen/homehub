@@ -120,6 +120,17 @@ dark from sunset to sunrise. Railway env vars:
   to the Music tab (Web Playback SDK through the signed-in
   `/api/spotify/player/*` routes, never `/api/kiosk`); its player lives in
   `Kiosk` itself so switching tabs doesn't stop the music.
+- **Nothing on the wall screen scrolls.** Every tab fits itself to the screen:
+  `FitList` shows the rows that fit plus a "+N more" button, `PagedList`
+  splits longer lists into pages with Back/Next. Rows have fixed heights for
+  that, so keep them fixed (truncate text rather than wrap). The background
+  photo or preset covers the whole screen behind frosted-glass cards.
+- **Exit PIN** (Settings → Wall screen → Exit PIN, `kiosk_exit_pins`,
+  migration 0049, `lib/kioskExitPin.ts`): with one set, the wall screen's Exit
+  button asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
+  minutes) before going to `/`. It only keeps kids on the wall screen; the app
+  still needs its own sign-in. Without one, Exit shows only on browsers
+  signed in to HomeHub.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
 - Calendars and weather are set in Settings → Calendar & weather
   (`lib/kioskFeedSettings.ts`, columns on `kiosk_settings`, migration 0047).

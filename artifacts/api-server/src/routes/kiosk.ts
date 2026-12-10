@@ -33,6 +33,7 @@ import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, parseMusicCommand, runMusicCommand } from "../lib/kioskMusic";
+import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 
 const router = Router();
 
@@ -88,6 +89,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const calendarSources = feeds.calendars;
 
     const noProperties = scope.propertyIds.length === 0;
+    const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
     const [members, chores, maintenance, meals, calendar, weather, photo, hatch, reminders] = await Promise.all([
       db.select({
         id: familyMembersTable.id,
@@ -164,6 +166,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekStart,
       weekEnd,
       weather,
+      // Whether leaving the wall screen asks for a PIN (never the PIN itself).
+      exitPinSet: await exitPinSet,
       // Changes whenever the photo does, so the screen can cache it by URL.
       background: resolveKioskBackground(photo?.background, !!photo?.found),
       photoVersion: photo?.found ? String(photo.found.updatedAt.getTime()) : null,
@@ -283,6 +287,23 @@ router.post("/kiosk/reminders/:id/done", requireKioskPairing, async (req, res) =
     res.json({ ok: true });
   } catch (err) {
     req.log.error({ err }, "Failed to mark reminder done from the wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Leaving the wall screen for the app's home page, when a household admin set
+// an exit PIN. A right PIN unlocks nothing on the server: the app still needs
+// its own sign-in. Wrong tries are limited per household.
+router.post("/kiosk/exit-pin", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const result = await checkExitPin(scope.householdId, req.body?.pin);
+    if (result === "ok") { res.json({ ok: true }); return; }
+    if (result === "locked") { res.status(429).json({ error: "Too many wrong PINs. Try again in 15 minutes." }); return; }
+    if (result === "not_set") { res.status(404).json({ error: "No exit PIN is set. Set one in HomeHub Settings → Wall screen." }); return; }
+    res.status(401).json({ error: "That PIN isn't right." });
+  } catch (err) {
+    req.log.error({ err }, "Failed to check the wall screen exit PIN");
     res.status(500).json({ error: "Internal server error" });
   }
 });

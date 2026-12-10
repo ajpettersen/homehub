@@ -28,6 +28,7 @@ const allowedTests = new Set([
     "voice-ai.test.ts",
     "kiosk-background.test.ts",
     "kiosk-feeds.test.ts",
+    "kiosk-exit-pin.test.ts",
     "spotify-client.test.ts",
     "spotify-player.test.ts",
 ]);
