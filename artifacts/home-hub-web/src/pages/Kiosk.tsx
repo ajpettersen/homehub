@@ -11,7 +11,8 @@ import { isKioskPreset, presetStyle, type KioskBackground } from "@/lib/kioskBac
 import {
   ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
 } from "@/components/kiosk/KioskReminders";
-import { TimerLayer, TimerSheet, useKioskTimers } from "@/components/kiosk/KioskTimers";
+import { MAX_TIMERS, TimerLayer, TimerSheet, useKioskTimers } from "@/components/kiosk/KioskTimers";
+import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { MusicTab } from "@/components/kiosk/KioskMusic";
 
 interface KioskWeather {
@@ -781,6 +782,12 @@ export default function Kiosk() {
     }
   }, [load, timeZone]);
 
+  const voice = useKioskVoice({
+    timeZone,
+    timerControls: { timers, start: startTimer, remove: removeTimer, max: MAX_TIMERS },
+    onChanged: () => void load(),
+  });
+
   const serverReminders = state.kind === "ready" ? state.summary.reminders ?? NO_REMINDERS : NO_REMINDERS;
   const reminders = useMemo(
     () => serverReminders.map(reminder => doneHere.has(reminder.id) ? { ...reminder, doneToday: true } : reminder),
@@ -838,7 +845,7 @@ export default function Kiosk() {
         {tab === "meals" && <MealsTab summary={summary} />}
         {tab === "music" && <MusicTab />}
       </main>
-      <nav className="mx-6 mb-[max(1.25rem,env(safe-area-inset-bottom))] grid grid-cols-6 gap-2 rounded-[2rem] border border-border/70 bg-card p-2 shadow-xl shadow-black/10" aria-label="Screens">
+      <nav className="mx-6 mb-[max(1.25rem,env(safe-area-inset-bottom))] grid grid-cols-[repeat(6,minmax(0,1fr))_minmax(0,1.35fr)] gap-2 rounded-[2rem] border border-border/70 bg-card p-2 shadow-xl shadow-black/10" aria-label="Screens">
         {TABS.map(({ id, label, Icon }) => (
           <button
             key={id}
@@ -859,8 +866,10 @@ export default function Kiosk() {
           <Timer className="h-7 w-7" />
           Timer
         </button>
+        <VoiceButton phase={voice.phase} onListen={() => { setTimerSheetOpen(false); void voice.listen(); }} onStop={voice.stop} />
       </nav>
-      {timerSheetOpen && <TimerSheet onStart={startTimer} onClose={() => setTimerSheetOpen(false)} full={timers.length >= 6} />}
+      {timerSheetOpen && <TimerSheet onStart={startTimer} onClose={() => setTimerSheetOpen(false)} full={timers.length >= MAX_TIMERS} />}
+      <VoiceSheet phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
     </div>
     </CompleteChoreContext.Provider>
   );

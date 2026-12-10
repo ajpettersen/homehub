@@ -53,13 +53,24 @@ export interface WavInfo {
  */
 export function readWavHeader(buffer: Buffer): WavInfo | null {
   if (buffer.length < WAV_HEADER_BYTES || sniffAudioFormat(buffer) !== "wav") return null;
-  if (buffer.toString("latin1", 12, 16) !== "fmt ") return null;
-  const audioFormat = buffer.readUInt16LE(20);
-  const channels = buffer.readUInt16LE(22);
-  const sampleRate = buffer.readUInt32LE(24);
-  const byteRate = buffer.readUInt32LE(28);
-  const blockAlign = buffer.readUInt16LE(32);
-  const bitsPerSample = buffer.readUInt16LE(34);
+  // Chunks can come in any order (macOS puts a JUNK chunk first), so walk them.
+  let fmt = -1;
+  let hasData = false;
+  let offset = 12;
+  for (let chunks = 0; chunks < 16 && offset + 8 <= buffer.length; chunks++) {
+    const id = buffer.toString("latin1", offset, offset + 4);
+    const size = buffer.readUInt32LE(offset + 4);
+    if (id === "fmt " && size >= 16 && offset + 8 + 16 <= buffer.length) fmt = offset + 8;
+    if (id === "data") { hasData = true; break; }
+    offset += 8 + size + (size % 2);
+  }
+  if (fmt < 0 || !hasData) return null;
+  const audioFormat = buffer.readUInt16LE(fmt);
+  const channels = buffer.readUInt16LE(fmt + 2);
+  const sampleRate = buffer.readUInt32LE(fmt + 4);
+  const byteRate = buffer.readUInt32LE(fmt + 8);
+  const blockAlign = buffer.readUInt16LE(fmt + 12);
+  const bitsPerSample = buffer.readUInt16LE(fmt + 14);
   // 1 = PCM, 3 = float, 0xFFFE = extensible.
   if (![1, 3, 0xfffe].includes(audioFormat)) return null;
   if (channels < 1 || channels > 2) return null;
@@ -67,7 +78,7 @@ export function readWavHeader(buffer: Buffer): WavInfo | null {
   if (![8, 16, 24, 32].includes(bitsPerSample)) return null;
   if (blockAlign !== channels * bitsPerSample / 8) return null;
   if (byteRate !== sampleRate * blockAlign) return null;
-  // Counting every byte after the basic header as audio can only overstate the length.
+  // Counting every byte after a basic header as audio can only overstate the length.
   const seconds = (buffer.length - WAV_HEADER_BYTES) / byteRate;
   return { sampleRate, channels, bitsPerSample, byteRate, seconds };
 }

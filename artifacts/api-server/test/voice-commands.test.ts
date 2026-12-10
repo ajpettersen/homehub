@@ -419,6 +419,18 @@ check("WAV header must be honest", () => {
   assert.equal(readWavHeader(wav(1, { format: 2 })), null);
   assert.ok(readWavHeader(wav(1, { sampleRate: 48000, channels: 2, bits: 16 })));
   assert.ok(readWavHeader(wav(1, { sampleRate: 8000, bits: 8 })));
+  // Other chunks before "fmt " (macOS's say writes a JUNK chunk first).
+  const plain = wav(2);
+  const junk = Buffer.alloc(36);
+  junk.write("JUNK", 0, "latin1");
+  junk.writeUInt32LE(28, 4);
+  const withJunk = Buffer.concat([plain.subarray(0, 12), junk, plain.subarray(12)]);
+  assert.ok(Math.abs((readWavHeader(withJunk)?.seconds ?? 0) - 2) < 0.01);
+  // No data chunk, or a fmt chunk that's cut short: refused.
+  assert.equal(readWavHeader(plain.subarray(0, 36)), null);
+  const noData = Buffer.from(plain);
+  noData.write("JUNK", 36, "latin1");
+  assert.equal(readWavHeader(noData), null);
 });
 
 check("clip size and length limits", () => {

@@ -1,0 +1,485 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
+import { speak } from "@/lib/kioskAudio";
+import type { KioskTimer } from "@/components/kiosk/KioskTimers";
+
+// Tap-to-talk for the wall screen. The microphone is opened only after a tap
+// and closed as soon as the clip is done (at most 10 seconds), so audio never
+// leaves the tablet otherwise. The clip goes to /api/kiosk/voice/transcribe,
+// what was heard is shown, and only then is it sent to /api/kiosk/voice/command,
+// which can do just the few things the wall screen allows.
+
+const MAX_RECORD_MS = 10_000;
+/** Stop on our own once someone has spoken and then gone quiet this long. */
+const SILENCE_STOP_MS = 1_400;
+/** Give up if nobody says anything for this long. */
+const NO_SPEECH_MS = 6_000;
+const SPEECH_LEVEL = 0.035;
+const RESULT_CLOSE_MS = 10_000;
+
+type VoiceAction = { type: string; [key: string]: unknown };
+interface CommandResponse { heard: string; action: VoiceAction; reply: string }
+
+type Phase =
+  | { kind: "idle" }
+  | { kind: "starting" }
+  | { kind: "listening"; startedAt: number; heardSound: boolean }
+  | { kind: "thinking"; heard: string | null }
+  | { kind: "result"; heard: string; reply: string; ok: boolean }
+  | { kind: "error"; title: string; message: string; micProblem?: boolean };
+
+export interface VoiceTimerControls {
+  timers: KioskTimer[];
+  start: (minutes: number, label: string) => void;
+  remove: (id: string) => void;
+  max: number;
+}
+
+function pickMimeType(): string | undefined {
+  if (typeof MediaRecorder === "undefined") return undefined;
+  return ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find(type => MediaRecorder.isTypeSupported(type));
+}
+
+function micErrorPhase(error: unknown): Phase {
+  const name = error instanceof DOMException ? error.name : "";
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    return {
+      kind: "error",
+      micProblem: true,
+      title: "The microphone is turned off",
+      message: "This screen isn't allowed to use the microphone. A parent can turn it on in the tablet's settings (in Fully Kiosk Browser: Web Content Settings → Enable Microphone Access).",
+    };
+  }
+  if (name === "NotFoundError" || name === "OverconstrainedError") {
+    return { kind: "error", micProblem: true, title: "No microphone found", message: "This screen doesn't have a microphone I can use." };
+  }
+  if (name === "NotReadableError" || name === "AbortError") {
+    return { kind: "error", micProblem: true, title: "The microphone is busy", message: "Another app is using the microphone. Try again in a moment." };
+  }
+  return { kind: "error", micProblem: true, title: "Couldn't start listening", message: "Something went wrong with the microphone. Try again." };
+}
+
+function spokenDuration(ms: number): string {
+  const total = Math.max(1, Math.round(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const parts: string[] = [];
+  if (hours) parts.push(`${hours} ${hours === 1 ? "hour" : "hours"}`);
+  if (minutes) parts.push(`${minutes} ${minutes === 1 ? "minute" : "minutes"}`);
+  if (seconds && !hours && minutes < 5) parts.push(`${seconds} ${seconds === 1 ? "second" : "seconds"}`);
+  return parts.join(" and ");
+}
+
+function timerName(timer: KioskTimer): string {
+  return timer.label === "Timer" ? "Your timer" : `The ${timer.label.toLowerCase()} timer`;
+}
+
+function findTimers(timers: KioskTimer[], label: string | null): KioskTimer[] {
+  if (!label) return timers;
+  const wanted = label.toLowerCase();
+  return timers.filter(timer => timer.label.toLowerCase().includes(wanted) || wanted.includes(timer.label.toLowerCase()));
+}
+
+async function postMusic(action: "pause" | "play"): Promise<boolean> {
+  try {
+    const response = await fetch(`/api/kiosk/music/${action}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const body = await response.json().catch(() => null) as { ok?: boolean } | null;
+    return response.ok && body?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Pauses Spotify while the mic is open, so the speakers don't drown out the person talking. */
+async function pauseMusicIfPlaying(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/kiosk/music", { cache: "no-store" });
+    if (!response.ok) return false;
+    const state = await response.json() as { nowPlaying?: { isPlaying?: boolean } | null };
+    if (!state.nowPlaying?.isPlaying) return false;
+    return await postMusic("pause");
+  } catch {
+    return false;
+  }
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+export function useKioskVoice({ timeZone, timerControls, onChanged }: {
+  timeZone: string;
+  timerControls: VoiceTimerControls;
+  /** Something changed on the server (a reminder or chore); refresh the screen. */
+  onChanged: () => void;
+}) {
+  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const recorder = useRef<MediaRecorder | null>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const meter = useRef<{ context: AudioContext; frame: number } | null>(null);
+  const stopTimer = useRef<number | null>(null);
+  const cancelled = useRef(false);
+  /** Set when the screen gave up because nobody spoke, so the clip isn't sent. */
+  const gaveUp = useRef(false);
+  const musicPaused = useRef<Promise<boolean> | null>(null);
+  const timers = useRef(timerControls);
+  timers.current = timerControls;
+
+  const releaseMic = useCallback(() => {
+    if (stopTimer.current !== null) window.clearTimeout(stopTimer.current);
+    stopTimer.current = null;
+    if (meter.current) {
+      cancelAnimationFrame(meter.current.frame);
+      void meter.current.context.close().catch(() => undefined);
+      meter.current = null;
+    }
+    stream.current?.getTracks().forEach(track => track.stop());
+    stream.current = null;
+  }, []);
+
+  useEffect(() => () => {
+    cancelled.current = true;
+    if (recorder.current?.state === "recording") recorder.current.stop();
+    releaseMic();
+  }, [releaseMic]);
+
+  /** Puts paused music back on, unless what was said already took care of the music. */
+  const resumeMusic = useCallback(async (action: VoiceAction | null) => {
+    const paused = musicPaused.current;
+    musicPaused.current = null;
+    if (!paused || !(await paused)) return;
+    const handledMusic = action && (
+      action.type === "music.playlist"
+      || (action.type === "music.control" && (action.command === "pause" || action.command === "play"))
+      || (action.type === "timer.cancel" && action.pausedMusic === true));
+    if (!handledMusic) await postMusic("play");
+  }, []);
+
+  const finish = useCallback((next: Phase, action: VoiceAction | null) => {
+    setPhase(next);
+    if (next.kind === "result" && next.reply) {
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      speak(next.reply);
+    }
+    void resumeMusic(action);
+  }, [resumeMusic]);
+
+  /** Timers live on this screen, so the screen carries them out and words the reply. */
+  const runTimerAction = useCallback(async (response: CommandResponse): Promise<{ reply: string; action: VoiceAction }> => {
+    const { action } = response;
+    const { timers: running, start, remove, max } = timers.current;
+    const label = typeof action.label === "string" ? action.label : null;
+    if (action.type === "timer.start") {
+      if (running.length >= max) return { reply: "That's the most timers this screen can run at once. Cancel one first.", action };
+      start(Number(action.seconds) / 60, label ? capitalize(label) : "Timer");
+      return { reply: response.reply, action };
+    }
+    if (action.type === "timer.check") {
+      const now = Date.now();
+      const matches = findTimers(running, label).filter(timer => timer.endsAt > now);
+      if (matches.length === 0) return { reply: label ? `There's no ${label} timer running.` : "There's no timer running.", action };
+      return {
+        reply: matches.sort((a, b) => a.endsAt - b.endsAt)
+          .map(timer => `${timerName(timer)} has ${spokenDuration(timer.endsAt - now)} left.`).join(" "),
+        action,
+      };
+    }
+    // timer.cancel
+    if (action.all === true) {
+      running.forEach(timer => remove(timer.id));
+      return { reply: running.length ? "All timers cancelled." : "There's no timer running.", action };
+    }
+    if (running.length === 0 && !label) {
+      // A bare "stop" with no timer: stop the music instead.
+      if (await postMusic("pause")) return { reply: "Paused.", action: { ...action, pausedMusic: true } };
+      return { reply: "There's no timer running.", action };
+    }
+    const ringing = running.filter(timer => timer.endsAt <= Date.now());
+    const matches = label ? findTimers(running, label) : ringing.length ? ringing : running;
+    if (matches.length === 0) return { reply: `There's no ${label} timer.`, action };
+    if (matches.length > 1 && !label && ringing.length === 0) {
+      return { reply: `There are ${matches.length} timers. Say which one, like "cancel the ${matches[0].label.toLowerCase()} timer", or "cancel all timers".`, action };
+    }
+    matches.forEach(timer => remove(timer.id));
+    return { reply: matches.length === 1 ? `${timerName(matches[0])} is cancelled.` : "Timers cancelled.", action };
+  }, []);
+
+  const handleClip = useCallback(async (blob: Blob) => {
+    if (cancelled.current) return;
+    setPhase({ kind: "thinking", heard: null });
+    let action: VoiceAction | null = null;
+    try {
+      const transcribed = await fetch("/api/kiosk/voice/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": blob.type || "application/octet-stream" },
+        body: blob,
+      });
+      const transcript = await transcribed.json().catch(() => null) as { text?: string; error?: string } | null;
+      if (!transcribed.ok) {
+        finish({ kind: "error", title: "Sorry", message: transcript?.error ?? "I couldn't understand that. Try again." }, null);
+        return;
+      }
+      const text = (transcript?.text ?? "").trim();
+      if (!text) {
+        finish({ kind: "error", title: "I didn't catch that", message: "Tap the microphone and try again, a little closer to the screen." }, null);
+        return;
+      }
+      if (cancelled.current) return;
+      // Show what was heard before anything happens.
+      setPhase({ kind: "thinking", heard: text });
+      const commanded = await fetch("/api/kiosk/voice/command", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, timezone: timeZone }),
+      });
+      const result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
+      if (!commanded.ok || !result) {
+        finish({ kind: "error", title: "Sorry", message: result?.error ?? "Something went wrong. Try again." }, null);
+        return;
+      }
+      action = result.action;
+      let reply = result.reply;
+      if (action.type.startsWith("timer.")) ({ reply, action } = await runTimerAction(result));
+      if (action.done === true) onChanged();
+      const ok = !["refused", "not_understood"].includes(action.type) && action.done !== false;
+      finish({ kind: "result", heard: result.heard || text, reply, ok }, action);
+    } catch {
+      finish({ kind: "error", title: "No connection", message: "I couldn't reach HomeHub. Check the internet and try again." }, action);
+    }
+  }, [finish, onChanged, runTimerAction, timeZone]);
+
+  const stop = useCallback(() => {
+    if (recorder.current?.state === "recording") recorder.current.stop();
+  }, []);
+
+  const listen = useCallback(async () => {
+    if (phase.kind === "starting" || phase.kind === "listening" || phase.kind === "thinking") return;
+    cancelled.current = false;
+    gaveUp.current = false;
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setPhase({ kind: "error", micProblem: true, title: "Voice isn't available here", message: "This browser can't record from the microphone. Voice needs a secure (https) page in a current browser." });
+      return;
+    }
+    setPhase({ kind: "starting" });
+    musicPaused.current = pauseMusicIfPlaying();
+    let media: MediaStream;
+    try {
+      media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch (error) {
+      finish(micErrorPhase(error), null);
+      return;
+    }
+    if (cancelled.current) { media.getTracks().forEach(track => track.stop()); return; }
+    stream.current = media;
+
+    const mimeType = pickMimeType();
+    let rec: MediaRecorder;
+    try {
+      // 32 kbps keeps 10 seconds near 40 KB, well under the server's limit.
+      rec = new MediaRecorder(media, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 32_000 });
+    } catch (error) {
+      releaseMic();
+      finish(micErrorPhase(error), null);
+      return;
+    }
+    recorder.current = rec;
+    const chunks: Blob[] = [];
+    rec.ondataavailable = event => { if (event.data.size > 0) chunks.push(event.data); };
+    rec.onstop = () => {
+      releaseMic();
+      recorder.current = null;
+      if (cancelled.current) return;
+      if (gaveUp.current) {
+        finish({ kind: "error", title: "I didn't hear anything", message: "Tap the microphone and speak after the tone." }, null);
+        return;
+      }
+      void handleClip(new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" }));
+    };
+
+    // Watch the sound level so the clip ends when the person stops talking.
+    let speechSeen = false;
+    const startedAt = Date.now();
+    try {
+      const context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(media).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      let lastLoud = startedAt;
+      const check = () => {
+        analyser.getFloatTimeDomainData(samples);
+        let sum = 0;
+        for (const sample of samples) sum += sample * sample;
+        const level = Math.sqrt(sum / samples.length);
+        const now = Date.now();
+        if (level > SPEECH_LEVEL) {
+          lastLoud = now;
+          if (!speechSeen) { speechSeen = true; setPhase({ kind: "listening", startedAt, heardSound: true }); }
+        }
+        if ((speechSeen && now - lastLoud > SILENCE_STOP_MS) || (!speechSeen && now - startedAt > NO_SPEECH_MS)) {
+          gaveUp.current = !speechSeen;
+          stop();
+          return;
+        }
+        if (meter.current) meter.current.frame = requestAnimationFrame(check);
+      };
+      meter.current = { context, frame: requestAnimationFrame(check) };
+    } catch {
+      meter.current = null; // No level meter: the 10-second limit or a tap ends it.
+    }
+
+    rec.start();
+    stopTimer.current = window.setTimeout(stop, MAX_RECORD_MS);
+    setPhase({ kind: "listening", startedAt, heardSound: false });
+  }, [finish, handleClip, phase.kind, releaseMic, stop]);
+
+  const close = useCallback(() => {
+    const wasBusy = phase.kind === "starting" || phase.kind === "listening";
+    cancelled.current = true;
+    if (recorder.current?.state === "recording") recorder.current.stop();
+    releaseMic();
+    setPhase({ kind: "idle" });
+    if (wasBusy) void resumeMusic(null);
+  }, [phase.kind, releaseMic, resumeMusic]);
+
+  // Results close themselves after a while so the screen goes back to normal.
+  useEffect(() => {
+    if (phase.kind !== "result" && phase.kind !== "error") return;
+    const timer = window.setTimeout(() => setPhase({ kind: "idle" }), RESULT_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
+  return { phase, listen, stop, close };
+}
+
+/** The big Talk button in the bottom bar. */
+export function VoiceButton({ phase, onListen, onStop }: { phase: Phase; onListen: () => void; onStop: () => void }) {
+  const listening = phase.kind === "listening" || phase.kind === "starting";
+  return (
+    <button
+      type="button"
+      onClick={listening ? onStop : onListen}
+      aria-label={listening ? "Stop listening" : "Talk to the screen"}
+      aria-pressed={listening}
+      className={`relative flex min-h-20 flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold text-white shadow-md transition-transform active:scale-95 ${listening
+        ? "bg-rose-600 shadow-rose-600/40"
+        : "bg-gradient-to-br from-violet-600 to-primary shadow-primary/30"}`}
+    >
+      {listening && <span className="absolute inset-0 rounded-[1.5rem] ring-4 ring-rose-400/70 motion-safe:animate-pulse" />}
+      {listening ? <Square className="h-7 w-7 fill-current" /> : <Mic className="h-8 w-8" />}
+      {listening ? "Stop" : "Talk"}
+    </button>
+  );
+}
+
+function Countdown({ startedAt }: { startedAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 100);
+    return () => window.clearInterval(timer);
+  }, []);
+  const left = Math.max(0, MAX_RECORD_MS - (now - startedAt));
+  return (
+    <div className="mx-auto h-3 w-full max-w-md overflow-hidden rounded-full bg-white/25" aria-hidden>
+      <div className="h-full rounded-full bg-white transition-[width] duration-100" style={{ width: `${(left / MAX_RECORD_MS) * 100}%` }} />
+    </div>
+  );
+}
+
+const EXAMPLES = ["“Set a timer for 10 minutes”", "“Pause the music”", "“Play the dinner playlist”", "“What's on today?”"];
+
+/**
+ * The sheet that says, unmistakably, when the screen is listening, what it
+ * heard, and what it did.
+ */
+export function VoiceSheet({ phase, onStop, onClose, onRetry }: { phase: Phase; onStop: () => void; onClose: () => void; onRetry: () => void }) {
+  if (phase.kind === "idle") return null;
+  const listening = phase.kind === "listening" || phase.kind === "starting";
+  return (
+    <div className="fixed inset-0 z-40 flex items-end bg-black/50 backdrop-blur-sm" onClick={listening ? onStop : onClose}>
+      <div
+        role="dialog"
+        aria-label="Voice"
+        aria-live="polite"
+        onClick={event => event.stopPropagation()}
+        className={`relative w-full rounded-t-[2.25rem] px-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-10 text-center shadow-2xl ${listening
+          ? "bg-gradient-to-b from-rose-600 to-rose-700 text-white"
+          : "bg-card text-foreground"}`}
+      >
+        <button type="button" onClick={onClose} aria-label="Close" className={`absolute right-6 top-6 flex h-16 w-16 items-center justify-center rounded-full ${listening ? "active:bg-white/15" : "active:bg-muted"}`}>
+          <X className="h-8 w-8" />
+        </button>
+
+        {listening && (
+          <div className="flex flex-col items-center gap-6">
+            <button type="button" onClick={onStop} aria-label="Done talking" className="relative flex h-44 w-44 items-center justify-center">
+              <span className="absolute inset-0 rounded-full bg-white/20 motion-safe:animate-ping" />
+              <span className="absolute inset-3 rounded-full bg-white/25" />
+              <span className="relative flex h-32 w-32 items-center justify-center rounded-full bg-white text-rose-600 shadow-2xl">
+                <Mic className="h-16 w-16" />
+              </span>
+            </button>
+            <p className="font-serif text-6xl font-bold">{phase.kind === "starting" ? "Getting ready…" : "Listening…"}</p>
+            <p className="text-2xl font-semibold text-white/85">
+              {phase.kind === "listening" && phase.heardSound ? "Tap when you're done, or just stop talking." : "Say what you'd like."}
+            </p>
+            {phase.kind === "listening" && <Countdown startedAt={phase.startedAt} />}
+            {!(phase.kind === "listening" && phase.heardSound) && (
+              <ul className="flex flex-wrap justify-center gap-2 text-lg font-semibold text-white/80">
+                {EXAMPLES.map(example => <li key={example} className="rounded-full bg-white/15 px-4 py-2">{example}</li>)}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {phase.kind === "thinking" && (
+          <div className="flex flex-col items-center gap-6 py-4">
+            <Loader2 className="h-20 w-20 animate-spin text-primary" />
+            {phase.heard ? (
+              <>
+                <p className="text-xl font-bold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
+                <p className="font-serif text-5xl font-semibold leading-tight">“{phase.heard}”</p>
+              </>
+            ) : (
+              <p className="font-serif text-5xl font-semibold">One moment…</p>
+            )}
+          </div>
+        )}
+
+        {phase.kind === "result" && (
+          <div className="flex flex-col items-center gap-5 py-2">
+            <p className="text-xl font-bold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
+            <p className="font-serif text-4xl font-semibold leading-tight text-muted-foreground">“{phase.heard}”</p>
+            <p className={`max-w-3xl font-serif text-5xl font-bold leading-tight ${phase.ok ? "" : "text-amber-700 dark:text-amber-400"}`}>{phase.reply}</p>
+            <div className="mt-4 flex gap-4">
+              <button type="button" onClick={onRetry} className="flex min-h-20 items-center gap-3 rounded-full bg-primary px-10 text-2xl font-bold text-primary-foreground shadow-lg shadow-primary/30">
+                <Mic className="h-8 w-8" /> Ask again
+              </button>
+              <button type="button" onClick={onClose} className="min-h-20 rounded-full border-2 border-border px-10 text-2xl font-bold active:bg-muted">Done</button>
+            </div>
+          </div>
+        )}
+
+        {phase.kind === "error" && (
+          <div className="flex flex-col items-center gap-5 py-2">
+            {phase.micProblem ? <MicOff className="h-20 w-20 text-destructive" /> : <AlertCircle className="h-20 w-20 text-amber-600" />}
+            <p className="font-serif text-5xl font-bold">{phase.title}</p>
+            <p className="max-w-2xl text-2xl text-muted-foreground">{phase.message}</p>
+            <div className="mt-4 flex gap-4">
+              <button type="button" onClick={onRetry} className="flex min-h-20 items-center gap-3 rounded-full bg-primary px-10 text-2xl font-bold text-primary-foreground shadow-lg shadow-primary/30">
+                <RotateCcw className="h-8 w-8" /> Try again
+              </button>
+              <button type="button" onClick={onClose} className="min-h-20 rounded-full border-2 border-border px-10 text-2xl font-bold active:bg-muted">Close</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
