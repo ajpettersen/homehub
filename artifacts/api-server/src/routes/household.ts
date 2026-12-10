@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import {
   db,
   HOMEHUB_WEB_TABS,
@@ -11,6 +11,15 @@ import {
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
+import { fetchCalendarEvents, normalizeCalendarUrl } from "../lib/kioskFeeds";
+import {
+  MAX_CALENDARS,
+  getKioskFeedConfig,
+  saveKioskCalendars,
+  saveKioskLocation,
+  searchPlaces,
+  validLocation,
+} from "../lib/kioskFeedSettings";
 import {
   KIOSK_COOKIE_MAX_AGE_MS,
   KIOSK_COOKIE_NAME,
@@ -257,6 +266,137 @@ router.post("/household/kiosk-pair", async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     req.log.error({ err }, "Failed to pair the wall screen by sign-in");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+function requireWallScreenAdmin(res: Response) {
+  const scope = getApprovedHouseholdScope(res);
+  if (scope.role !== "family" || !scope.isAdmin) {
+    res.status(403).json({ error: "Only a household admin can change the wall screen." });
+    return null;
+  }
+  return scope;
+}
+
+/** Calendar links are secret, so Settings only ever sees where they point. */
+function describeCalendar(source: { label: string; url: string }) {
+  let host = "calendar";
+  try { host = new URL(source.url).hostname; } catch { /* keep the default */ }
+  return { label: source.label, host };
+}
+
+/** GET /api/household/kiosk-feeds — the wall screen's calendars and weather place. */
+router.get("/household/kiosk-feeds", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const config = await getKioskFeedConfig(scope.householdId);
+    res.json({
+      calendars: config.calendars.map(describeCalendar),
+      calendarsFromEnv: config.calendarsFromEnv,
+      location: config.location ? { name: config.location.name } : null,
+      locationFromEnv: config.locationFromEnv,
+      maxCalendars: MAX_CALENDARS,
+    });
+  } catch (err) {
+    req.log.error({ err }, "Failed to load wall screen feeds");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** POST /api/household/kiosk-calendars {label, url} — add a calendar after checking it reads. */
+router.post("/household/kiosk-calendars", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const label = typeof req.body?.label === "string" ? req.body.label.trim().slice(0, 40) : "";
+    const url = normalizeCalendarUrl(req.body?.url);
+    if (!label) {
+      res.status(400).json({ error: "Give the calendar a name, like Family or Soccer." });
+      return;
+    }
+    if (!url) {
+      res.status(400).json({ error: "Paste the calendar's iCal link (it starts with https:// or webcal://)." });
+      return;
+    }
+    const config = await getKioskFeedConfig(scope.householdId);
+    const current = config.calendarsFromEnv ? [] : config.calendars;
+    if (current.length >= MAX_CALENDARS) {
+      res.status(400).json({ error: `The wall screen shows at most ${MAX_CALENDARS} calendars.` });
+      return;
+    }
+    if (current.some(source => source.url === url)) {
+      res.status(400).json({ error: "That calendar is already on the wall screen." });
+      return;
+    }
+    try {
+      const now = Date.now();
+      await fetchCalendarEvents(label, url, new Date(now - 86_400_000), new Date(now + 14 * 86_400_000));
+    } catch {
+      res.status(400).json({ error: "Couldn't read that calendar. Check you copied the whole secret iCal link." });
+      return;
+    }
+    await saveKioskCalendars(scope.householdId, [...current, { label, url }]);
+    res.status(201).json({ ok: true });
+  } catch (err) {
+    req.log.error({ err }, "Failed to add a wall screen calendar");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** DELETE /api/household/kiosk-calendars/:index */
+router.delete("/household/kiosk-calendars/:index", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const index = Number(req.params.index);
+    const config = await getKioskFeedConfig(scope.householdId);
+    if (config.calendarsFromEnv || !Number.isInteger(index) || index < 0 || index >= config.calendars.length) {
+      res.status(404).json({ error: "That calendar isn't there anymore." });
+      return;
+    }
+    await saveKioskCalendars(scope.householdId, config.calendars.filter((_, i) => i !== index));
+    res.json({ ok: true });
+  } catch (err) {
+    req.log.error({ err }, "Failed to remove a wall screen calendar");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-places?q=… — find a town or zip code for the weather. */
+router.get("/household/kiosk-places", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const query = typeof req.query.q === "string" ? req.query.q : "";
+    res.json({ places: await searchPlaces(query) });
+  } catch (err) {
+    req.log.warn({ err }, "Place search failed");
+    res.status(502).json({ error: "Couldn't search for places right now. Try again in a minute." });
+  }
+});
+
+/** PUT /api/household/kiosk-location {name, latitude, longitude} | {clear: true} */
+router.put("/household/kiosk-location", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    if (req.body?.clear === true) {
+      await saveKioskLocation(scope.householdId, null);
+      res.json({ ok: true });
+      return;
+    }
+    const name = typeof req.body?.name === "string" ? req.body.name.trim().slice(0, 80) : "";
+    const { latitude, longitude } = req.body ?? {};
+    if (!name || !validLocation(latitude, longitude)) {
+      res.status(400).json({ error: "Pick a place from the search results." });
+      return;
+    }
+    await saveKioskLocation(scope.householdId, { name, latitude, longitude: longitude as number });
+    res.json({ ok: true });
+  } catch (err) {
+    req.log.error({ err }, "Failed to save the wall screen location");
     res.status(500).json({ error: "Internal server error" });
   }
 });

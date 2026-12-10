@@ -25,6 +25,7 @@ const allowedTests = new Set([
     "passwords.test.ts",
     "reminders.test.ts",
     "kiosk-background.test.ts",
+    "kiosk-feeds.test.ts",
     "spotify-client.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {

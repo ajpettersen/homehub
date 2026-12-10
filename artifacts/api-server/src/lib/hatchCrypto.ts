@@ -9,6 +9,7 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:cr
 
 const HATCH_PURPOSE = "hatch-credentials-v1";
 export const SPOTIFY_TOKEN_PURPOSE = "spotify-refresh-token-v1";
+export const KIOSK_CALENDARS_PURPOSE = "kiosk-calendar-links-v1";
 
 function keyFor(secret: string, purpose: string): Buffer {
   // The salt stays "homehub-hatch" so Hatch passwords saved before this was shared still decrypt.

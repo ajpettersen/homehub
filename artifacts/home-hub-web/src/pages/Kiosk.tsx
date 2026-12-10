@@ -367,7 +367,7 @@ function HomeTab({ summary, now }: { summary: KioskSummary; now: Date }) {
       <div className="grid grid-cols-2 gap-5">
         <Card title="Today" Icon={CalendarDays} className="col-span-2" aside={todayEvents.length > 0 ? count(todayEvents.length) : undefined}>
           {!summary.calendar.configured ? (
-            <Empty>No calendar connected yet.</Empty>
+            <Empty>No calendar yet. Add one in Settings → Calendar & weather.</Empty>
           ) : todayEvents.length === 0 ? (
             <Empty>Nothing scheduled today.</Empty>
           ) : (
