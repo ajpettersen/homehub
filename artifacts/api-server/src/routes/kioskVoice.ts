@@ -380,10 +380,11 @@ async function loadFamily(scope: KioskScope) {
 function parseScreenTimers(value: unknown): ScreenTimer[] {
   if (!Array.isArray(value)) return [];
   return value.slice(0, MAX_SCREEN_TIMERS).flatMap((item): ScreenTimer[] => {
+    const id = typeof item?.id === "string" && /^[\w-]{1,64}$/.test(item.id) ? item.id : null;
     const label = typeof item?.label === "string" ? item.label.slice(0, 40) : null;
     const secondsLeft = Number(item?.secondsLeft);
-    if (!label || !Number.isFinite(secondsLeft)) return [];
-    return [{ label, secondsLeft: Math.max(0, Math.min(MAX_TIMER_SECONDS, Math.round(secondsLeft))) }];
+    if (!id || !label || !Number.isFinite(secondsLeft)) return [];
+    return [{ id, label, secondsLeft: Math.max(0, Math.min(MAX_TIMER_SECONDS, Math.round(secondsLeft))) }];
   });
 }
 
@@ -562,6 +563,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       const done: Done[] = [];
       try {
         const context = await buildAiContext(scope, today, timeZone, nowTime, now, timers);
+        // How many timers the screen will have, as this request's actions add and cancel them.
         let screenTimers = timers.length;
         const result = await runVoiceAi(voiceAiClient, heard, context, recentTurns(scope.householdId), async action => {
           if (action.type === "timer.start" && screenTimers >= MAX_SCREEN_TIMERS) {
@@ -569,6 +571,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           }
           const outcome = await runOne(action, scope, today, timeZone, nowTime);
           if (action.type === "timer.start") screenTimers++;
+          if (action.type === "timer.cancel") screenTimers = action.all ? 0 : Math.max(0, screenTimers - 1);
           done.push(outcome);
           return { ok: outcome.ok, result: outcome.reply };
         });
@@ -577,7 +580,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         remember(scope.householdId, { heard, reply: result.reply });
         res.json({
           heard,
-          action: { type: result.type, general: result.general, done: done.some(item => item.ok) },
+          // done: true only when everything it tried worked (the screen shows a partial failure in amber).
+          action: { type: result.type, general: result.general, ...(done.length ? { done: done.every(item => item.ok) } : {}) },
           actions: done.map(item => item.action),
           reply: result.reply,
         });
@@ -589,7 +593,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         if (done.length > 0) {
           // Some of it happened. Those replies can repeat names the model wrote, unchecked, so keep it plain.
           remember(scope.householdId, { heard, reply: "Done." });
-          res.json({ heard, action: { type: "done", done: done.some(item => item.ok) }, actions: done.map(item => item.action), reply: "Done." });
+          res.json({ heard, action: { type: "done", done: done.every(item => item.ok) }, actions: done.map(item => item.action), reply: "Done." });
           return;
         }
       }
