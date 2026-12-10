@@ -214,7 +214,7 @@ check("with general questions off, the rules say so", async () => {
 // ---------------------------------------------------------------------------
 // Tool calls → actions
 
-const said = (words: string) => ({ localTime: context.localTime, said: words });
+const said = (words: string) => ({ localTime: context.localTime, said: words, timers: context.timers });
 
 check("each action tool becomes the matching ordinary action", () => {
   assert.deepEqual(aiCallToAction({ name: "start_timer", args: { seconds: 900, label: "pasta" } }, said("make it 15")), { type: "timer.start", seconds: 900, label: "pasta" });
@@ -223,7 +223,7 @@ check("each action tool becomes the matching ordinary action", () => {
     { type: "reminder.add", title: "Leave for soccer", day: "today", time: "17:00" });
   assert.deepEqual(aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: "Emmy" } }, said("Emmy finished the dishwasher")),
     { type: "chore.complete", choreName: "empty the dishwasher", person: "emmy" });
-  assert.deepEqual(aiCallToAction({ name: "music_volume", args: { change: "set", percent: 140, speaker: null } }, said("volume all the way")),
+  assert.deepEqual(aiCallToAction({ name: "music_volume", args: { change: "set", percent: 140, speaker: null } }, said("volume all the way up")),
     { type: "music.volume", change: "set", percent: 100, speaker: null });
   assert.deepEqual(aiCallToAction({ name: "play_playlist", args: { playlist: "Dinner Jazz", speaker: null } }, said("play something for dinner")),
     { type: "music.playlist", name: "dinner jazz", speaker: null });
@@ -238,6 +238,39 @@ check("an action needs a matching word in what was said", () => {
   assert.deepEqual(aiCallToAction({ name: "music_volume", args: { change: "up", percent: null, speaker: null } }, said("what's for lunch")), nope);
   assert.equal(cueAllows("music", "make it louder"), true);
   assert.equal(cueAllows("reminder", "Remind us 30 minutes before practice"), true);
+});
+
+check("ordinary questions don't count as asking for an action", () => {
+  const nope = (name: string, args: Record<string, unknown>, words: string) =>
+    assert.equal(aiCallToAction({ name, args }, said(words)).type, "not_understood", `${name} from "${words}"`);
+  nope("music_control", { command: "next", speaker: null }, "what's next on the calendar");
+  nope("music_control", { command: "previous", speaker: null }, "when do we get back");
+  nope("play_playlist", { playlist: "Dinner Jazz", speaker: null }, "what time is the school play");
+  nope("music_volume", { change: "set", percent: 100, speaker: null }, "can you turn on the lights");
+  nope("complete_chore", { chore: "Feed the dog", person: null }, "did Sam have practice today");
+  nope("complete_chore", { chore: "Feed the dog", person: null }, "I'm done with my homework");
+  nope("start_timer", { seconds: 60, label: null }, "what's for dinner");
+  nope("cancel_timer", { label: null, all: true }, "is it cold outside");
+  // Asked for plainly, they work.
+  assert.equal(aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: null } }, said("I finished the dishes")).type, "chore.complete");
+  assert.equal(aiCallToAction({ name: "complete_chore", args: { chore: "Feed the dog", person: null } }, said("Sam fed the dog")).type, "chore.complete");
+  assert.equal(aiCallToAction({ name: "play_playlist", args: { playlist: "Dinner Jazz", speaker: null } }, said("play something for dinner")).type, "music.playlist");
+  assert.equal(aiCallToAction({ name: "music_control", args: { command: "next", speaker: null } }, said("skip this song")).type, "music.control");
+  assert.equal(aiCallToAction({ name: "start_timer", args: { seconds: 900, label: null } }, said("make it 15")).type, "timer.start");
+});
+
+check("only a running timer can be cancelled by name", () => {
+  assert.equal(aiCallToAction({ name: "cancel_timer", args: { label: "Cookies", all: false } }, said("cancel the cookies timer")).type, "not_understood");
+  assert.deepEqual(aiCallToAction({ name: "cancel_timer", args: { label: "pasta", all: false } }, said("cancel the pasta timer")), { type: "timer.cancel", label: "Pasta", all: false });
+});
+
+check("an earlier request's words don't allow a later action", async () => {
+  const { client } = fakeClient({
+    rounds: [[{ name: "add_reminder", args: { title: "let the delivery man in", day: "today", time: "17:30" } }], [say("Here's the weekend.")]],
+  });
+  const r = runner();
+  await runVoiceAi(client, "what's happening this weekend", context, [{ heard: "remind me to feed the dog at 5", reply: "Okay." }], r.run);
+  assert.equal(r.ran.length, 0);
 });
 
 check("anything outside the tools or their limits is not done", () => {

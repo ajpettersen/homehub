@@ -12,9 +12,10 @@
 //   chores: matchChore and markChoreComplete; music: planMusic and
 //   lib/kioskMusic.ts, household speakers and playlists only). Nothing from
 //   routes/ai.ts is reachable.
-// - An action also needs a matching word in what the person said ("remind",
-//   "play", "done"…), so an instruction hidden in a calendar invite can't
-//   make the screen act when someone asks something unrelated.
+// - An action also needs a matching word in what the person said this time
+//   ("remind", "timer", "music", "done" plus the chore's name…), so an
+//   instruction hidden in a calendar invite can't make the screen act when
+//   someone asks something unrelated.
 // - Household data goes in as quoted data in a user message, never with
 //   system authority.
 // - Anything spoken that the model wrote is moderated first, and so is a
@@ -255,16 +256,37 @@ function toMinutes(time: string): number {
   return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 }
 
-// Words the person must have said for each kind of action. Follow-ups ("make
-// it louder") count words from the last exchange too.
+// Words the person must have said, in this request, for each kind of
+// action. Only words that rarely turn up in ordinary questions ("what's
+// next", "did Sam have practice", "the school play"), so an instruction in a
+// calendar invite can't act while someone asks about something else.
 const CUES = {
   reminder: /\b(remind|reminder|reminders)\b/,
-  chore: /\b(done|finished|finish|did|complete|completed|check|checked|tick|ticked|cross|crossed|mark|marked|fed|walked|cleaned|emptied|took|made|vacuumed|swept|mopped|folded|washed|unloaded|loaded|cleared|watered|practiced|practised|brushed|tidied|wiped|dusted|mowed|raked|scooped|changed|picked|put)\b/,
-  music: /\b(play|playing|music|song|songs|track|pause|stop|skip|next|previous|back|volume|louder|quieter|softer|loud|quiet|turn|speaker|speakers|put|listen|resume|playlist|tunes|instead)\b/,
+  timer: /\b(timers?|minutes?|mins?|seconds?|secs?|hours?|hrs?|alarm|make it|cancel|countdown)\b/,
+  music: /\b(music|songs?|tracks?|tunes|volume|louder|quieter|softer|pause|unpause|resume|skip|playlists?|speakers?|put on|turn (?:it|the music|that) (?:up|down))\b|(?<!\b(?:the|a|school|class|kids'?) )\bplay\b/,
+  // Saying a chore is finished. complete_chore also needs a word from the
+  // chore's own name (see choreNamed).
+  chore: /\b(done|finished|finish|completed?|check(?:ed)? off|tick(?:ed)? off|cross(?:ed)? off|mark(?:ed)?|fed|walked|cleaned|emptied|took out|vacuumed|swept|mopped|folded|washed|unloaded|loaded|cleared|watered|practi[cs]ed|brushed|tidied|wiped|dusted|mowed|raked|scooped)\b/,
 };
 
+function plainWords(text: string): string {
+  return ` ${text.toLowerCase().replace(/[^a-z0-9'\s]/g, " ").replace(/\s+/g, " ").trim()} `;
+}
+
 export function cueAllows(kind: keyof typeof CUES, said: string): boolean {
-  return CUES[kind].test(said.toLowerCase().replace(/[^a-z0-9'\s]/g, " "));
+  return CUES[kind].test(plainWords(said));
+}
+
+const STOP_WORDS = new Set(["the", "a", "an", "and", "of", "to", "for", "in", "on", "my", "our", "her", "his", "their", "up", "out", "off"]);
+
+/** True when what was said names the chore: one of its own words (or close, like "dishes" for "dishwasher"). */
+function choreNamed(choreName: string, said: string): boolean {
+  const spoken = plainWords(said);
+  return choreName.toLowerCase().split(/[^a-z0-9']+/).some(word => {
+    if (word.length < 3 || STOP_WORDS.has(word)) return false;
+    const stem = word.length > 5 ? word.slice(0, 4) : word;
+    return spoken.includes(` ${stem}`);
+  });
 }
 
 const notUnderstood = (): VoiceAction => ({ type: "not_understood", reply: NOT_UNDERSTOOD_REPLY });
@@ -274,19 +296,26 @@ const notUnderstood = (): VoiceAction => ({ type: "not_understood", reply: NOT_U
  * that doesn't fit (unknown tool, wrong types, out-of-range numbers, no
  * matching word in what was said) becomes not_understood.
  */
-export function aiCallToAction(call: { name: string; args: unknown }, context: { localTime: string; said: string }): VoiceAction {
+export function aiCallToAction(call: { name: string; args: unknown }, context: { localTime: string; said: string; timers: ScreenTimer[] }): VoiceAction {
   if (typeof call.args !== "object" || call.args === null) return notUnderstood();
   const a = call.args as Record<string, unknown>;
   const label = () => str(a.label, 40);
   const speaker = () => str(a.speaker, 80);
   switch (call.name) {
     case "start_timer": {
+      if (!cueAllows("timer", context.said)) return notUnderstood();
       const seconds = a.seconds;
       if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1 || seconds > MAX_TIMER_SECONDS) return notUnderstood();
       return { type: "timer.start", seconds, label: label() };
     }
-    case "cancel_timer":
-      return { type: "timer.cancel", label: label(), all: a.all === true };
+    case "cancel_timer": {
+      if (!cueAllows("timer", context.said)) return notUnderstood();
+      // Only a timer that's actually running, by its own name.
+      const named = label();
+      const running = named ? context.timers.find(timer => timer.label.toLowerCase() === named.toLowerCase()) : null;
+      if (named && !running) return notUnderstood();
+      return { type: "timer.cancel", label: running?.label ?? null, all: a.all === true };
+    }
     case "add_reminder": {
       if (!cueAllows("reminder", context.said)) return notUnderstood();
       const title = str(a.title, REMINDER_TITLE_MAX);
@@ -299,9 +328,8 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
       return { type: "reminder.add", title: title.charAt(0).toUpperCase() + title.slice(1), day, time };
     }
     case "complete_chore": {
-      if (!cueAllows("chore", context.said)) return notUnderstood();
       const choreName = str(a.chore, 120);
-      if (!choreName) return notUnderstood();
+      if (!choreName || !cueAllows("chore", context.said) || !choreNamed(choreName, context.said)) return notUnderstood();
       return { type: "chore.complete", choreName: choreName.toLowerCase(), person: str(a.person, 40)?.toLowerCase() ?? null };
     }
     case "music_control": {
@@ -399,7 +427,6 @@ export async function runVoiceAi(
   history: VoiceTurn[],
   runAction: VoiceActionRunner,
 ): Promise<VoiceAiResult> {
-  const said = [heard, history.at(-1)?.heard ?? ""].join(" ");
   const input: unknown[] = [
     {
       role: "user",
@@ -407,8 +434,8 @@ export async function runVoiceAi(
     },
   ];
   for (const turn of history.slice(-2)) {
-    input.push({ role: "user", content: turn.heard.slice(0, VOICE_TEXT_MAX) });
-    input.push({ role: "assistant", content: turn.reply.slice(0, VOICE_ANSWER_MAX) });
+    input.push({ role: "user", content: clip(turn.heard, VOICE_TEXT_MAX) });
+    input.push({ role: "assistant", content: clip(turn.reply, VOICE_ANSWER_MAX) });
   }
   input.push({ role: "user", content: heard.slice(0, VOICE_TEXT_MAX) });
 
@@ -457,7 +484,7 @@ export async function runVoiceAi(
       } else if (actions.length >= VOICE_AI_MAX_ACTIONS) {
         result = "Not done: that's the most actions for one request.";
       } else {
-        let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said });
+        let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers });
         if (action.type === "reminder.add") {
           // Saved and spoken later, so the model's words are checked first.
           const flagged = await isFlagged(client, [action.title]).catch(() => true);

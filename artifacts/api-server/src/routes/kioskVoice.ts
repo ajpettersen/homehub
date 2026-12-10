@@ -587,17 +587,21 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         // answer. No transcript in the log, only what went wrong.
         req.log.warn({ ms: Date.now() - started, errName: (err as Error)?.name, errStatus: (err as { status?: number })?.status }, "Wall screen voice AI step failed");
         if (done.length > 0) {
-          res.json({ heard, action: { type: "done", done: true }, actions: done.map(item => item.action), reply: done.map(item => item.reply).join(" ") });
+          // Some of it happened. Those replies can repeat names the model wrote, unchecked, so keep it plain.
+          remember(scope.householdId, { heard, reply: "Done." });
+          res.json({ heard, action: { type: "done", done: done.some(item => item.ok) }, actions: done.map(item => item.action), reply: "Done." });
           return;
         }
       }
     }
 
     const outcome = await runOne(matched, scope, today, timeZone, nowTime);
-    remember(scope.householdId, { heard, reply: outcome.reply });
+    // Read-outs repeat outside text (calendar titles); the model already gets those as data.
+    remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
     res.json({ heard, action: outcome.action, reply: outcome.reply });
   } catch (err) {
-    req.log.error({ err }, "Failed to run wall screen voice command");
+    // Not the whole error: a database error's message includes the query's values (a spoken reminder title).
+    req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to run wall screen voice command");
     res.status(500).json({ error: "Internal server error" });
   }
 });
