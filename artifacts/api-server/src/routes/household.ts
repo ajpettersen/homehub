@@ -11,6 +11,13 @@ import {
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
+import {
+  KIOSK_COOKIE_MAX_AGE_MS,
+  KIOSK_COOKIE_NAME,
+  createKioskCookieValue,
+  getPairingKey,
+  resolveKioskHousehold,
+} from "../lib/kioskAccess";
 
 async function saveKioskBackground(householdId: number, background: string) {
   const updatedAt = new Date();
@@ -212,6 +219,44 @@ router.delete("/household/kiosk-photo", async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     req.log.error({ err }, "Failed to remove wall screen photo");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * POST /api/household/kiosk-pair — pair this browser as a wall screen using
+ * the HomeHub sign-in instead of typing the screen key. Any family member of
+ * the household the screen shows… but only a household admin, like the other
+ * wall-screen settings: the cookie lasts a year and can only be revoked by
+ * changing KIOSK_PAIRING_KEY.
+ */
+router.post("/household/kiosk-pair", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Only a household admin can open the wall screen this way. Use the screen key instead." });
+      return;
+    }
+    const key = getPairingKey();
+    if (!key) {
+      res.status(503).json({ code: "not_configured", error: "The wall screen isn't set up yet. Add KIOSK_PAIRING_KEY (16+ characters) in Railway." });
+      return;
+    }
+    const kioskHousehold = await resolveKioskHousehold();
+    if (!kioskHousehold || kioskHousehold.id !== scope.householdId) {
+      res.status(403).json({ error: "The wall screen shows a different household." });
+      return;
+    }
+    res.cookie(KIOSK_COOKIE_NAME, createKioskCookieValue(key), {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/api/kiosk",
+      maxAge: KIOSK_COOKIE_MAX_AGE_MS,
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    req.log.error({ err }, "Failed to pair the wall screen by sign-in");
     res.status(500).json({ error: "Internal server error" });
   }
 });

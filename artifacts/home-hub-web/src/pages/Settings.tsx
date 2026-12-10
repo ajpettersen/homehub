@@ -55,6 +55,7 @@ import {
 
 import { YourProfile } from "@/components/settings/YourProfile";
 import { WallScreenPhotoSection } from "@/components/settings/WallScreenPhotoSection";
+import { openWallScreen } from "@/lib/wallScreen";
 import { WallScreenSpotifySection, cameBackFromSpotify } from "@/components/settings/WallScreenSpotifySection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { MaintenanceSuggestions } from "@/pages/Maintenance";
@@ -2548,6 +2549,30 @@ function StoresSection({ canEdit }: { canEdit: boolean }) {
 
 // ── main page ─────────────────────────────────────────────────────────────────
 
+function OpenWallScreenCard() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        Opens the wall screen on this device, no screen key needed. To set up the tablet, open the wall screen on it
+        and tap "Use my HomeHub sign-in": it pairs for a year and signs the tablet out of HomeHub, so kids can't get
+        into the full app from it.
+      </p>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => { setBusy(true); setError(await openWallScreen()); setBusy(false); }}
+        className="flex min-h-12 items-center gap-2 rounded-xl bg-primary px-5 text-base font-bold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-60"
+      >
+        {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Monitor className="h-5 w-5" />}
+        Open wall screen
+      </button>
+      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+    </div>
+  );
+}
+
 const SETTINGS_GROUPS = ["You", "Wall screen", "Family & home", "App"] as const;
 const TILE_TONES = {
   primary: "bg-primary/12 text-primary",
@@ -2639,9 +2664,12 @@ export default function Settings() {
       <AppearanceAndTabsSection />
 
       </> },
-    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Spotify and the background picture",
+    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, Spotify and the background picture",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
+        <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen">
+          <OpenWallScreenCard />
+        </AccordionSection>
         <AccordionSection icon={<Music className="w-4 h-4" />} title="Spotify">
           <WallScreenSpotifySection />
         </AccordionSection>
