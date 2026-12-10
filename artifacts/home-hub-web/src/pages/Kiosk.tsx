@@ -14,6 +14,7 @@ import {
 import { MAX_TIMERS, TimerLayer, TimerSheet, useKioskTimers } from "@/components/kiosk/KioskTimers";
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { MusicTab } from "@/components/kiosk/KioskMusic";
+import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 
 interface KioskWeather {
   temperatureF: number;
@@ -707,6 +708,10 @@ function ExitToApp() {
 export default function Kiosk() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const signedInToApp = useSignedInToApp();
+  // Lives here, not in the Music tab, so music on this computer keeps playing
+  // when someone switches tabs. Nothing loads until "Play on this computer".
+  const webPlayback = useWebPlayback(() => undefined);
+  const canPlayHere = signedInToApp && canPlayInThisBrowser();
   const [tab, setTab] = useState<Tab>("home");
   const [offline, setOffline] = useState(false);
   const [peekUntil, setPeekUntil] = useState(0);
@@ -879,7 +884,7 @@ export default function Kiosk() {
         {tab === "calendar" && <CalendarTab summary={summary} />}
         {tab === "chores" && <ChoresTab summary={summary} />}
         {tab === "meals" && <MealsTab summary={summary} />}
-        {tab === "music" && <MusicTab />}
+        {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
       </main>
       <nav className="mx-6 mb-[max(1.25rem,env(safe-area-inset-bottom))] grid grid-cols-[repeat(6,minmax(0,1fr))_minmax(0,1.35fr)] gap-2 rounded-[2rem] border border-border/70 bg-card p-2 shadow-xl shadow-black/10" aria-label="Screens">
         {TABS.map(({ id, label, Icon }) => (

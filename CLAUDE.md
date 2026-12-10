@@ -116,7 +116,10 @@ dark from sunset to sunrise. Railway env vars:
   never keeps a parent session.
   The wall screen shows a "Back to HomeHub" button only when the browser is
   also signed in to the app (`/api/auth/session`), so it appears on a parent's
-  computer and never on the paired tablet.
+  computer and never on the paired tablet. The same check adds "Play on this computer"
+  to the Music tab (Web Playback SDK through the signed-in
+  `/api/spotify/player/*` routes, never `/api/kiosk`); its player lives in
+  `Kiosk` itself so switching tabs doesn't stop the music.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
 - Calendars and weather are set in Settings → Calendar & weather
   (`lib/kioskFeedSettings.ts`, columns on `kiosk_settings`, migration 0047).
