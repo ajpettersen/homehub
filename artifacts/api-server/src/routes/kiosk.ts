@@ -24,7 +24,8 @@ import {
 } from "../lib/kioskAccess";
 import { getHatchSnapshot } from "../lib/hatchClient";
 import { loadHatchAccount } from "../lib/hatchCredentials";
-import { getKioskCalendar, getKioskWeather, parseCalendarSources } from "../lib/kioskFeeds";
+import { getKioskCalendar, getKioskWeather } from "../lib/kioskFeeds";
+import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete } from "./chores";
 import { reminderIsOn } from "../lib/reminders";
@@ -83,11 +84,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const weekEnd = addMaintenanceDays(weekStart, 6);
     const inThirtyDays = addMaintenanceDays(today, 30);
 
-    const calendarSources = parseCalendarSources(process.env.KIOSK_CALENDAR_ICS_URLS);
-    const latitude = Number(process.env.KIOSK_LATITUDE);
-    const longitude = Number(process.env.KIOSK_LONGITUDE);
-    const hasLocation = Number.isFinite(latitude) && Number.isFinite(longitude)
-      && !!process.env.KIOSK_LATITUDE && !!process.env.KIOSK_LONGITUDE;
+    const feeds = await getKioskFeedConfig(scope.householdId);
+    const calendarSources = feeds.calendars;
 
     const noProperties = scope.propertyIds.length === 0;
     const [members, chores, maintenance, meals, calendar, weather, photo, hatch, reminders] = await Promise.all([
@@ -134,7 +132,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       calendarSources.length > 0
         ? getKioskCalendar(calendarSources).catch(() => ({ events: [], errors: calendarSources.map(source => source.label) }))
         : Promise.resolve(null),
-      hasLocation ? getKioskWeather(latitude, longitude) : Promise.resolve(null),
+      feeds.location ? getKioskWeather(feeds.location.latitude, feeds.location.longitude) : Promise.resolve(null),
       Promise.all([
         db.select({ updatedAt: kioskPhotosTable.updatedAt }).from(kioskPhotosTable)
           .where(eq(kioskPhotosTable.householdId, scope.householdId)).then(rows => rows[0] ?? null),

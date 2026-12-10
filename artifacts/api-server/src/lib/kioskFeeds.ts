@@ -1,3 +1,6 @@
+import { lookup } from "node:dns";
+import { request } from "node:https";
+import { BlockList, isIP, type LookupFunction } from "node:net";
 import ical, { type VEvent } from "node-ical";
 
 export interface KioskCalendarEvent {
@@ -45,22 +48,148 @@ export function parseCalendarSources(value: string | undefined): Array<{ label: 
   return sources;
 }
 
+/**
+ * Calendar links are fetched by the server, and a parent can type any link
+ * (team sites like TeamSideline publish their own). So a link must be plain
+ * https on the default port, and its host must resolve only to public
+ * addresses: never Railway's private network, localhost or cloud metadata.
+ */
+const BLOCKED = new BlockList();
+for (const [net, prefix] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
+  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]] as const) {
+  BLOCKED.addSubnet(net, prefix, "ipv4");
+}
+for (const [net, prefix] of [["::", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["2001::", 32], ["2002::", 16], ["fec0::", 10], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]] as const) {
+  BLOCKED.addSubnet(net, prefix, "ipv6");
+}
+
+export function isPublicAddress(address: string): boolean {
+  // IPv4 written as IPv6 (::ffff:10.0.0.1) is judged as the IPv4 address.
+  // (A ::ffff:0:0/96 rule can't do it: Node's BlockList matches it against every IPv4 address.)
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (mapped) return isPublicAddress(mapped[1]);
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(address);
+  if (mappedHex) {
+    const high = parseInt(mappedHex[1], 16);
+    const low = parseInt(mappedHex[2], 16);
+    return isPublicAddress(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
+  }
+  const family = isIP(address);
+  if (family === 0) return false;
+  return !BLOCKED.check(address, family === 4 ? "ipv4" : "ipv6");
+}
+
+/** A cleaned-up https link if it looks like a calendar link HomeHub may fetch, else null. */
+export function normalizeCalendarUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  let url: URL;
+  try {
+    url = new URL(value.trim().replace(/^webcals?:/i, "https:"));
+  } catch {
+    return null;
+  }
+  const host = url.hostname.toLowerCase();
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
+  if (isIP(host.replace(/^\[|\]$/g, "")) !== 0 || !host.includes(".")) return null;
+  if (/(^|\.)(localhost|internal|local|lan|home|arpa)$/.test(host)) return null;
+  return url.toString();
+}
+
+const MAX_CALENDAR_BYTES = 2 * 1024 * 1024;
+const MAX_EVENTS_PER_CALENDAR = 500;
+const MAX_REDIRECTS = 3;
+
+/**
+ * DNS lookup that refuses non-public addresses. It runs inside the request
+ * itself, so the address checked is the address connected to (no window for
+ * DNS rebinding between a check and the fetch).
+ */
+const publicOnlyLookup: LookupFunction = (hostname, options, callback) => {
+  lookup(hostname, { ...options, all: true, verbatim: true }, (error, addresses) => {
+    if (error) return callback(error, "", 0);
+    const list = addresses as Array<{ address: string; family: number }>;
+    if (list.length === 0 || !list.every(entry => isPublicAddress(entry.address))) {
+      return callback(Object.assign(new Error("Calendar host is not a public address"), { code: "ENOTPUBLIC" }), "", 0);
+    }
+    if ((options as { all?: boolean }).all) return (callback as unknown as (e: null, a: typeof list) => void)(null, list);
+    callback(null, list[0].address, list[0].family);
+  });
+};
+
+/**
+ * GET a calendar link: public https hosts only, at most 2 MB, a few
+ * redirects (each one checked like the original link), 8 seconds overall.
+ */
+function fetchCalendarText(url: string, deadline = Date.now() + FETCH_TIMEOUT_MS, redirects = 0): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return reject(new Error("Calendar took too long"));
+    const req = request(url, {
+      method: "GET",
+      lookup: publicOnlyLookup,
+      timeout: remaining,
+      headers: { Accept: "text/calendar, text/plain, */*", "Accept-Encoding": "identity", "User-Agent": "HomeHub calendar" },
+    }, response => {
+      const status = response.statusCode ?? 0;
+      if (status >= 300 && status < 400 && response.headers.location) {
+        response.resume();
+        const next = normalizeCalendarUrl(new URL(response.headers.location, url).toString());
+        if (!next || redirects >= MAX_REDIRECTS) return reject(new Error("Calendar redirected somewhere HomeHub won't follow"));
+        return resolve(fetchCalendarText(next, deadline, redirects + 1));
+      }
+      if (status < 200 || status >= 300) {
+        response.resume();
+        return reject(new Error(`Calendar returned ${status}`));
+      }
+      if (Number(response.headers["content-length"]) > MAX_CALENDAR_BYTES) {
+        response.destroy();
+        return reject(new Error("Calendar is too large"));
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      response.on("data", (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > MAX_CALENDAR_BYTES) {
+          response.destroy();
+          reject(new Error("Calendar is too large"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+      response.on("error", reject);
+    });
+    req.on("timeout", () => req.destroy(new Error("Calendar took too long")));
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/** rrule's frequencies: HOURLY = 4, MINUTELY = 5, SECONDLY = 6. A family calendar never needs those. */
+function tooFrequent(event: VEvent): boolean {
+  const freq = (event.rrule as unknown as { options?: { freq?: number } } | undefined)?.options?.freq;
+  return typeof freq === "number" && freq >= 4;
+}
+
 function localDateOnly(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-async function fetchCalendarEvents(label: string, url: string, from: Date, to: Date): Promise<KioskCalendarEvent[]> {
+export async function fetchCalendarEvents(label: string, url: string, from: Date, to: Date): Promise<KioskCalendarEvent[]> {
   const cached = calendarCache.get(url);
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.events;
 
-  const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`Calendar "${label}" returned ${response.status}`);
-  const parsed = ical.parseICS(await response.text());
+  if (!normalizeCalendarUrl(url)) throw new Error(`Calendar "${label}" has a link HomeHub won't fetch`);
+  const text = await fetchCalendarText(url);
+  if (!text.slice(0, 2048).includes("BEGIN:VCALENDAR")) throw new Error(`Calendar "${label}" isn't an iCal calendar`);
+  const parsed = ical.parseICS(text);
 
   const events: KioskCalendarEvent[] = [];
   for (const item of Object.values(parsed)) {
     if (!item || item.type !== "VEVENT") continue;
     const event = item as VEvent;
+    if (events.length >= MAX_EVENTS_PER_CALENDAR) break;
+    if (tooFrequent(event)) continue;
     const instances = event.rrule
       ? ical.expandRecurringEvent(event, { from, to })
       : [{ start: event.start, end: event.end, summary: event.summary, isFullDay: event.datetype === "date" }];
@@ -69,6 +198,7 @@ async function fetchCalendarEvents(label: string, url: string, from: Date, to: D
       if (!start || start > to) continue;
       const end = (instance.end as Date | undefined) ?? null;
       if ((end ?? start) < from) continue;
+      if (events.length >= MAX_EVENTS_PER_CALENDAR) break;
       const allDay = Boolean((instance as { isFullDay?: boolean }).isFullDay);
       const summary = typeof instance.summary === "string" ? instance.summary : (instance.summary as { val?: string } | undefined)?.val;
       events.push({
@@ -81,6 +211,7 @@ async function fetchCalendarEvents(label: string, url: string, from: Date, to: D
       });
     }
   }
+  if (calendarCache.size >= 50) calendarCache.delete(calendarCache.keys().next().value!);
   calendarCache.set(url, { at: Date.now(), events });
   return events;
 }

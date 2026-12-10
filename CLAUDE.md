@@ -114,11 +114,16 @@ dark from sunset to sunrise. Railway env vars:
   screen's button then signs that browser out of HomeHub, so the wall tablet
   never keeps a parent session.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
-- `KIOSK_CALENDAR_ICS_URLS` (optional) — Google Calendar "secret address in
-  iCal format" links, comma-separated, each `https://…` or `Label|https://…`.
-  Read-only and cached 10 minutes; no OAuth involved.
-- `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional) — turns on the weather
-  (Open-Meteo, no key).
+- Calendars and weather are set in Settings → Calendar & weather
+  (`lib/kioskFeedSettings.ts`, columns on `kiosk_settings`, migration 0047).
+  Calendar links are secret iCal addresses, stored encrypted (same AES-GCM
+  helper, purpose `kiosk-calendar-links-v1`) and never sent back to the
+  browser. The server fetches them, so `normalizeCalendarUrl` and a DNS check
+  in `lib/kioskFeeds.ts` refuse anything but public https hosts (no Railway
+  private network, no redirects). The weather place is a town search
+  (Open-Meteo geocoding) rounded to two decimals.
+- `KIOSK_CALENDAR_ICS_URLS` / `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional,
+  older) — used only until a parent sets calendars or a place in Settings.
 
 Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
 `components/kiosk/`, `lib/kioskAudio.ts`):

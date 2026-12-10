@@ -26,6 +26,7 @@
     "test:passwords": "node ./test/run-test.mjs passwords.test.ts",
     "test:reminders": "node ./test/run-test.mjs reminders.test.ts",
     "test:kiosk-background": "node ./test/run-test.mjs kiosk-background.test.ts",
+    "test:kiosk-feeds": "node ./test/run-test.mjs kiosk-feeds.test.ts",
     "test:spotify-client": "node ./test/run-test.mjs spotify-client.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
