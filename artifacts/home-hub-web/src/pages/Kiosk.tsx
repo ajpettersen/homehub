@@ -1075,7 +1075,7 @@ export default function Kiosk() {
       <TimerLayer timers={timers} onRemove={removeTimer} onAddMinute={addMinute} />
       </div>
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
-      <main className={`min-h-0 flex-1 px-4 pb-3 ${tab === "music" ? "overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : "overflow-hidden"}`}>
+      <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
         {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} />}
         {tab === "calendar" && <CalendarTab summary={summary} />}
         {tab === "chores" && <ChoresTab summary={summary} />}

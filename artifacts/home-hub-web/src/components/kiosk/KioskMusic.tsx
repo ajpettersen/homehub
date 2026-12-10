@@ -34,6 +34,8 @@ const NOTE_MS = 6_000;
 const BLOCKING = new Set(["not_set_up", "not_connected", "reconnect"]);
 /** One tile in the paged area, and the gap between rows (px). */
 const TILE_PX = 80;
+/** The wall screen's frosted panels over the background photo (same as pages/Kiosk.tsx). */
+const GLASS = "border border-white/40 bg-white/72 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/55";
 const GAP_PX = 12;
 
 function speakerIcon(type: string): LucideIcon {
@@ -57,7 +59,7 @@ function clockOf(ms: number): string {
 
 function Panel({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
-    <section className={`rounded-[1.75rem] border border-border/70 bg-card p-5 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-12px_rgb(0_0_0/0.12)] ${className}`}>
+    <section className={`rounded-[1.75rem] p-5 ${GLASS} ${className}`}>
       {children}
     </section>
   );
@@ -124,7 +126,7 @@ function Tile({ label, onClick, disabled, selected, busy, image, round, Icon, ti
       onClick={onClick}
       disabled={disabled}
       style={{ height: TILE_PX }}
-      className={`flex w-full items-center gap-3 rounded-2xl border-2 p-2 pr-3 text-left disabled:opacity-60 ${selected ? "border-primary bg-primary/10" : "border-border/70 bg-background active:bg-muted"}`}
+      className={`flex w-full items-center gap-3 rounded-2xl border-2 p-2 pr-3 text-left disabled:opacity-60 ${selected ? "border-primary bg-primary/10" : "border-white/50 bg-white/55 active:bg-white/80 dark:border-white/10 dark:bg-white/5 dark:active:bg-white/10"}`}
     >
       <span className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden bg-muted ${round ? "rounded-full" : "rounded-xl"}`}>
         {image
@@ -500,7 +502,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         <form
           role="search"
           onSubmit={event => { event.preventDefault(); search.search(); }}
-          className="flex shrink-0 items-center gap-3 rounded-2xl border-2 border-border bg-card px-4 focus-within:border-primary"
+          className={`flex shrink-0 items-center gap-3 rounded-2xl px-4 ring-2 ring-transparent focus-within:ring-primary ${GLASS}`}
         >
           <Search className="h-7 w-7 shrink-0 text-muted-foreground" />
           <input
