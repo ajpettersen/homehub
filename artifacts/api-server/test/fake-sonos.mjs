@@ -40,6 +40,7 @@ export function createFakeSonosState(rooms = DEFAULT_ROOMS) {
     /** Every Control API call, "METHOD path". */
     calls: [],
     lastBodies: [],
+    refusePause: false,
     /** Sonos Favorites (saved in the Sonos app) and Sonos playlists. */
     favorites: [
       { id: "fav-1", name: "Hailey's Mix", description: "Spotify playlist", service: { name: "Spotify", id: "9" } },
@@ -183,6 +184,8 @@ export function handleFakeSonos(state) {
         group.playback = "PLAYBACK_STATE_PLAYING";
         return send(200, {});
       case "playback/pause":
+        // Some live stations can't be paused.
+        if (state.refusePause) return send(499, { errorCode: "ERROR_DISALLOWED_BY_POLICY" });
         group.playback = group.track ? "PLAYBACK_STATE_PAUSED" : "PLAYBACK_STATE_IDLE";
         return send(200, {});
       case "playback/skipToNextTrack":

@@ -77,6 +77,7 @@ let wakeWorks = false;
 let wakeByAny = false;
 let transferWakes = false;
 let transferred = false;
+let phonePlaying = false;
 const spotifyTransfers: unknown[] = [];
 let keepWake = false;
 SPOTIFY_WAKE.gapMs = 5;
@@ -98,7 +99,8 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
     ] });
   }
   if (path === "/me/player") {
-    if (init?.method === "PUT") {
+    if (init?.method !== "PUT") return phonePlaying ? Response.json({ is_playing: true, device: { id: "phone", name: "Adam's iPhone" } }) : new Response(null, { status: 204 });
+    {
       const body = JSON.parse(String(init.body)) as { device_ids: string[] };
       spotifyTransfers.push(body);
       if (transferWakes && body.device_ids[0] === "sonos-sport") transferred = true;
@@ -234,7 +236,8 @@ try {
   const reach = "Spotify can't reach the Sport Court right now. In the Spotify app, tap the speaker icon and pick the Sport Court once; after that I can play there.";
 
   // (a) Spotify favorites: woken with one (covered above), and the room's Spotify id is remembered from then on.
-  // (b) Only non-Spotify favorites (a radio station, a Sonos playlist): woken with the station.
+  // (b) Only non-Spotify favorites (a radio station, a Sonos playlist): woken with the Sonos playlist, which can be
+  //     paused again, before the station.
   fakeState.favorites = saved.filter((item: { service?: { name: string } }) => item.service?.name !== "Spotify");
   forgetSonosFavorites(20);
   idle();
@@ -243,7 +246,25 @@ try {
   wakeByAny = true;
   result = await say(kelsea);
   assert.equal(result.done, true, result.reply);
+  assert.equal(fakeState.lastBodies.filter((b: { playlistId?: string }) => b.playlistId).at(-1)?.playlistId, "SQ:1", "the Sonos playlist wakes it");
+  // With no Sonos playlist either, the radio station does.
+  const savedLists = fakeState.sonosPlaylists;
+  fakeState.sonosPlaylists = [];
+  forgetSonosFavorites(20);
+  idle();
+  result = await say(kelsea);
+  assert.equal(result.done, true, result.reply);
   assert.equal(fakeState.lastBodies.filter((b: { favoriteId?: string }) => b.favoriteId).at(-1)?.favoriteId, "fav-3", "the radio station wakes it");
+  // A station Sonos won't pause, and Spotify still can't see the room: the reply says it's still playing.
+  wakeByAny = false;
+  fakeState.refusePause = true;
+  idle();
+  result = await say(kelsea);
+  assert.equal(result.reply, "Spotify can't reach the Sport Court right now. In the Spotify app, tap the speaker icon and pick the Sport Court once; after that I can play there. Kids Radio is still playing there; stop it in the Sonos app.");
+  fakeState.refusePause = false;
+  fakeState.sonosPlaylists = savedLists;
+  forgetSonosFavorites(20);
+  wakeByAny = true;
   assert.ok(spotifyPlays.some(p => p.includes("device_id=sonos-sport")), "then Spotify plays the artist there");
   // …and when playing the station doesn't bring Spotify: one clear reason, the station stopped, no favorites advice.
   wakeByAny = false;
@@ -271,6 +292,12 @@ try {
   // A room Spotify once listed: Spotify is asked to move playback to that id first, with no favorite at all.
   transferWakes = true;
   spotifyTransfers.length = 0;
+  // …but never while someone is listening on another device: their music isn't moved.
+  phonePlaying = true;
+  result = await say(kelsea);
+  assert.deepEqual(result, { done: false, reply: reach });
+  assert.equal(spotifyTransfers.length, 0, "the phone's music stays on the phone");
+  phonePlaying = false;
   result = await say(kelsea);
   assert.equal(result.done, true, result.reply);
   assert.deepEqual(spotifyTransfers[0], { device_ids: ["sonos-sport"], play: false });
