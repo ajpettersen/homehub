@@ -687,6 +687,7 @@ console.log("voice command tests passed");
   assert.equal(cleanLastPlace("room:RINCON_123:4"), "room:RINCON_123:4");
   assert.equal(cleanLastPlace("everywhere"), "everywhere");
   assert.equal(cleanLastPlace("speaker:abc123"), "speaker:abc123");
+  assert.equal(cleanLastPlace("group:RINCON_1:4,RINCON_2:4"), "group:RINCON_1:4,RINCON_2:4");
   assert.equal(cleanLastPlace("javascript:alert(1)"), null);
   assert.equal(cleanLastPlace({}), null);
 
@@ -699,6 +700,7 @@ console.log("voice command tests passed");
   assert.deepEqual(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: "room:a", defaultPlace: "Kitchen" }), { kind: "rooms", rooms: [rooms[0]] });
   assert.deepEqual(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: "speaker:e1", defaultPlace: null }), { kind: "speaker", name: "Kitchen Echo" });
   assert.equal(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: "everywhere", defaultPlace: null })?.kind, "rooms");
+  assert.deepEqual(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: "group:a,b,gone", defaultPlace: null }), { kind: "rooms", rooms: [rooms[0], rooms[1]] });
   // 3. The household's default, matched loosely.
   assert.deepEqual(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: "room:gone", defaultPlace: "the sport court" }), { kind: "rooms", rooms: [rooms[0]] });
   // Nothing known: ask.

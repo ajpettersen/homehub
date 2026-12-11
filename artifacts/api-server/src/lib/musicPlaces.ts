@@ -243,7 +243,7 @@ export function roomNotInSpotifyReply(roomNames: string[]): string {
 
 /** A place the wall screen remembers (the Music tab's last choice): "everywhere", "room:<Sonos id>" or "speaker:<Spotify id>". Anything else is ignored. */
 export function cleanLastPlace(value: unknown): string | null {
-  return typeof value === "string" && value.length <= 120 && /^(?:everywhere|room:[\w:.\-]+|speaker:[\w]+)$/.test(value) ? value : null;
+  return typeof value === "string" && value.length <= 120 && /^(?:everywhere|room:[\w:.\-]+|group:[\w:.\-]+(?:,[\w:.\-]+){0,19}|speaker:[\w]+)$/.test(value) ? value : null;
 }
 
 /**
@@ -268,6 +268,12 @@ export function pickFallbackPlace(input: {
   if (lastPlace?.startsWith("room:")) {
     const room = rooms.find(item => item.id === lastPlace.slice(5));
     if (room) return { kind: "rooms", rooms: [room] };
+  }
+  if (lastPlace?.startsWith("group:")) {
+    // Rooms played together from the Music tab: those that still exist.
+    const ids = lastPlace.slice(6).split(",");
+    const found = rooms.filter(room => ids.includes(room.id));
+    if (found.length) return { kind: "rooms", rooms: found };
   }
   if (lastPlace?.startsWith("speaker:")) {
     const speaker = speakers.find(item => item.id === lastPlace.slice(8));

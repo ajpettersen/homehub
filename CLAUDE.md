@@ -271,7 +271,7 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   - "Play X" with no place and nothing playing on Spotify goes to a Sonos room
     that's playing, else the Music tab's last place (sent by the screen as
     `lastPlace`), else the household default (Settings → Voice,
-    `kiosk_voice_places`, migration 0061; until it's applied there's no
+    `kiosk_voice_places`, migration 0062; until it's applied there's no
     default), else it asks. `pickFallbackPlace` in `lib/musicPlaces.ts`.
   - Free: "play more like this" (the playing artist), "shuffle"/"stop
     shuffling" (Spotify's shuffle, playback state only), "turn it off in 20

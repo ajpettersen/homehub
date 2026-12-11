@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 
 // The household's default place for "play X" by voice (Settings → Voice,
 // household admins only; the wall screen only reads it). Its own table, so
-// a deploy before migration 0061 runs breaks nothing: no default, as before.
+// a deploy before migration 0062 runs breaks nothing: no default, as before.
 
 export const DEFAULT_PLACE_MAX = 80;
 
@@ -39,7 +39,7 @@ export async function saveDefaultPlace(householdId: number, place: string | null
     VALUES (${householdId}, ${place}, now())
     ON CONFLICT (household_id) DO UPDATE SET default_place = EXCLUDED.default_place, updated_at = now()`)
     .catch(err => {
-      if (errorCode(err) === "42P01") throw new DefaultPlaceNeedsMigration("Migration 0061 hasn't been applied");
+      if (errorCode(err) === "42P01") throw new DefaultPlaceNeedsMigration("Migration 0062 hasn't been applied");
       throw err;
     });
 }

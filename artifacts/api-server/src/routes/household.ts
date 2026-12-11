@@ -422,7 +422,7 @@ router.put("/household/kiosk-voice", async (req, res) => {
     res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES, defaultPlace: await getDefaultPlace(scope.householdId) });
   } catch (err) {
     if (err instanceof DefaultPlaceNeedsMigration) {
-      res.status(503).json({ error: "A default room needs a database update (migration 0061) first." });
+      res.status(503).json({ error: "A default room needs a database update (migration 0062) first." });
       return;
     }
     if (err instanceof VoiceSettingsNeedMigration) {
