@@ -11,11 +11,14 @@ import {
   useRedeemReward,
   useApproveRewardRequest,
   useDeclineRewardRequest,
+  useSetPointValue,
+  useMovePointsToWallet,
   getGetChoresQueryKey,
+  getGetWalletsQueryKey,
   type ChildPoints,
   type Reward,
 } from "@workspace/api-client-react";
-import { AlertTriangle, Check, Gift, Minus, Pencil, Plus, Star, Trash2, Undo2, X } from "lucide-react";
+import { AlertTriangle, Check, DollarSign, Gift, Minus, Pencil, Plus, Star, Trash2, Undo2, Wallet, X } from "lucide-react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 
 // Kids → Points: each kid's balance and history, the rewards parents set up,
@@ -29,6 +32,10 @@ function errorText(err: unknown, fallback: string) {
 
 function pts(n: number) {
   return `${n.toLocaleString()} ${Math.abs(n) === 1 ? "pt" : "pts"}`;
+}
+
+function dollars(cents: number) {
+  return `$${(cents / 100).toFixed(2)}`;
 }
 
 const inputClass = "w-full bg-background border-2 border-border rounded-xl px-3 py-2 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all";
@@ -143,6 +150,89 @@ function GiveRewardModal({ kid, rewards, onClose, onDone }: { kid: ChildPoints; 
   );
 }
 
+/** A parent moves some of a kid's points into their wallet, at the household's value per point. */
+function MoveToWalletModal({ kid, centsPerPoint, onClose, onDone }: { kid: ChildPoints; centsPerPoint: number; onClose: () => void; onDone: () => void }) {
+  const move = useMovePointsToWallet();
+  const available = Math.max(0, kid.balance - kid.pendingPoints);
+  const [amount, setAmount] = useState(String(available));
+  const [error, setError] = useState("");
+  const n = Number(amount);
+  const valid = Number.isInteger(n) && n >= 1 && n <= available;
+  return (
+    <Modal title={`Move ${kid.name}'s points to their wallet`} onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={e => {
+          e.preventDefault();
+          if (!valid) return;
+          setError("");
+          move.mutate(
+            { memberId: kid.memberId, data: { points: n } },
+            { onSuccess: onDone, onError: err => setError(errorText(err, "Couldn't move those points. Please try again.")) },
+          );
+        }}
+      >
+        <p className="text-sm text-muted-foreground">
+          {pts(available)} can move{kid.pendingPoints > 0 ? ` (${pts(kid.pendingPoints)} are held for rewards ${kid.name} asked for)` : ""}.
+          Each point is worth {dollars(centsPerPoint)}. This is a record in the wallet, not a payment.
+        </p>
+        <div>
+          <label htmlFor="move-points" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Points to move</label>
+          <input id="move-points" type="number" inputMode="numeric" min="1" max={available} step="1" value={amount} onChange={e => setAmount(e.target.value)} className={inputClass} />
+        </div>
+        {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+        <button type="submit" disabled={!valid || move.isPending} className={`${primaryButton} w-full`}>
+          {move.isPending ? "Moving…" : valid ? `Move ${pts(n)} → ${dollars(n * centsPerPoint)}` : "Move to wallet"}
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
+/** Parents: whether points are worth money, and how much. */
+function PointValue({ centsPerPoint, onSaved }: { centsPerPoint: number | null; onSaved: () => void }) {
+  const save = useSetPointValue();
+  const [draft, setDraft] = useState(centsPerPoint ? (centsPerPoint / 100).toFixed(2) : "");
+  const [error, setError] = useState("");
+  const cents = Math.round(Number(draft) * 100);
+  const valid = draft.trim() !== "" && Number.isFinite(cents) && cents >= 1 && cents <= 1000;
+  const submit = (value: number | null) => {
+    setError("");
+    save.mutate({ data: { centsPerPoint: value } }, {
+      onSuccess: () => { if (value === null) setDraft(""); onSaved(); },
+      onError: err => setError(errorText(err, "Couldn't save. Please try again.")),
+    });
+  };
+  return (
+    <section className="bg-card border-2 border-border p-5 rounded-3xl shadow-sm" aria-labelledby="point-value-heading">
+      <h2 id="point-value-heading" className="font-serif text-xl font-bold text-foreground flex items-center gap-2">
+        <DollarSign className="w-5 h-5 text-green-600" aria-hidden="true" /> Points to allowance
+      </h2>
+      <p className="text-sm text-muted-foreground mt-1">
+        {centsPerPoint
+          ? `Each point is worth ${dollars(centsPerPoint)}. Use "To wallet" on a kid to move points into their allowance wallet.`
+          : "Give points a dollar value to let kids turn points into allowance. You decide when points move."}
+      </p>
+      <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); if (valid) submit(cents); }}>
+        <div className="w-40">
+          <label htmlFor="point-value" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">1 point =</label>
+          <div className="relative">
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground font-bold">$</span>
+            <input id="point-value" type="number" inputMode="decimal" min="0.01" max="10" step="0.01" placeholder="0.05" value={draft} onChange={e => setDraft(e.target.value)} className={`${inputClass} pl-7`} />
+          </div>
+        </div>
+        <button type="submit" disabled={!valid || save.isPending || cents === centsPerPoint} className={primaryButton}>
+          <Check className="w-4 h-4" /> Save
+        </button>
+        {centsPerPoint !== null && (
+          <button type="button" disabled={save.isPending} onClick={() => submit(null)} className={quietButton}>Turn off</button>
+        )}
+      </form>
+      {error && <p role="alert" className="mt-2 text-sm font-semibold text-destructive">{error}</p>}
+    </section>
+  );
+}
+
 function History({ memberId, isParent, onTakeBack }: { memberId: string; isParent: boolean; onTakeBack: (id: string, description: string, points: number) => void }) {
   const { data, isLoading, isError } = useGetPointHistory(memberId, { query: { queryKey: getGetPointHistoryQueryKey(memberId) } });
   const [showAll, setShowAll] = useState(false);
@@ -162,7 +252,7 @@ function History({ memberId, isParent, onTakeBack }: { memberId: string; isParen
               </p>
               <p className="text-xs text-muted-foreground">
                 {new Date(row.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                {row.type === "adjustment" ? " · by a parent" : ""}
+                {row.type === "adjustment" ? " · by a parent" : row.type === "wallet" ? " · to wallet" : ""}
               </p>
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -300,6 +390,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
 
   const [adjusting, setAdjusting] = useState<ChildPoints | null>(null);
   const [giving, setGiving] = useState<ChildPoints | null>(null);
+  const [cashing, setCashing] = useState<ChildPoints | null>(null);
   const [takingBack, setTakingBack] = useState<{ id: string; memberId: string; description: string; points: number } | null>(null);
   const [deleting, setDeleting] = useState<Reward | null>(null);
   const [requestErrors, setRequestErrors] = useState<Record<string, string>>({});
@@ -406,6 +497,16 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
                     <button onClick={() => setAdjusting(kid)} className={quietButton} aria-label={`Adjust points for ${kid.name}`}>
                       <Plus className="w-4 h-4" /> <span className="hidden sm:inline">Adjust</span>
                     </button>
+                    {data.centsPerPoint !== null && (
+                      <button
+                        onClick={() => setCashing(kid)}
+                        disabled={kid.balance - kid.pendingPoints < 1}
+                        className={quietButton}
+                        aria-label={`Move ${kid.name}'s points to their wallet`}
+                      >
+                        <Wallet className="w-4 h-4" /> <span className="hidden sm:inline">To wallet</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -415,6 +516,9 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
               </p>
               {kid.pendingPoints > 0 && (
                 <p className="mt-1 text-sm text-muted-foreground">{pts(kid.pendingPoints)} asked for, waiting for a parent</p>
+              )}
+              {data.centsPerPoint !== null && kid.balance > 0 && (
+                <p className="mt-1 text-sm text-muted-foreground">Worth {dollars(kid.balance * data.centsPerPoint)} in allowance</p>
               )}
               <History
                 memberId={kid.memberId}
@@ -428,6 +532,8 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
           ))}
         </div>
       )}
+
+      {isParent && <PointValue key={String(data.centsPerPoint)} centsPerPoint={data.centsPerPoint} onSaved={refreshAll} />}
 
       {/* Rewards */}
       <section className="bg-card border-2 border-border p-5 rounded-3xl shadow-sm" aria-labelledby="rewards-heading">
@@ -452,6 +558,18 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
       </section>
 
       {adjusting && <AdjustModal kid={adjusting} onClose={() => setAdjusting(null)} onDone={() => { setAdjusting(null); refreshAll(); }} />}
+      {cashing && data.centsPerPoint !== null && (
+        <MoveToWalletModal
+          kid={cashing}
+          centsPerPoint={data.centsPerPoint}
+          onClose={() => setCashing(null)}
+          onDone={() => {
+            setCashing(null);
+            refreshAll();
+            void queryClient.invalidateQueries({ queryKey: getGetWalletsQueryKey() });
+          }}
+        />
+      )}
       {giving && <GiveRewardModal kid={giving} rewards={data.rewards} onClose={() => setGiving(null)} onDone={() => { setGiving(null); refreshAll(); }} />}
 
       <ConfirmActionDialog

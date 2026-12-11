@@ -13,6 +13,8 @@ interface Reminder {
   days: number;
   onDate: string | null;
   enabled: boolean;
+  /** "screen": a kid added it at the wall screen; "voice": said to the wall screen. */
+  source?: "app" | "screen" | "voice";
 }
 interface Member { id: string | number; name: string; color?: string | null; role?: string | null }
 
@@ -144,6 +146,8 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
                   <p className="truncate font-semibold text-foreground">{reminder.title}</p>
                   <p className="text-xs text-muted-foreground">
                     {timeLabel(reminder.time)} · {scheduleLabel(reminder)}{person ? ` · ${person.name}` : ""}
+                    {reminder.source === "screen" && <span className="ml-1.5 rounded-md bg-primary/10 px-1.5 py-0.5 font-bold text-primary">{person ? `${person.name.split(" ")[0]} added this` : "Added at the wall screen"}</span>}
+                    {reminder.source === "voice" && <span className="ml-1.5 rounded-md bg-muted px-1.5 py-0.5 font-bold">Said to the wall screen</span>}
                   </p>
                 </div>
                 {canEdit && (

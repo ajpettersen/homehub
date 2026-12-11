@@ -20,7 +20,7 @@ import { useActiveMember } from "@/context/ActiveMemberContext";
 import { usePreferences } from "@/context/PreferencesContext";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star } from "lucide-react";
+import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users } from "lucide-react";
 import { useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
 import { KidsPoints } from "@/components/kids/KidsPoints";
@@ -29,8 +29,9 @@ import { formatDateOnly, getLocalDateOnly, getResolvedTimeZone } from "@/lib/dat
 
 // ── types ─────────────────────────────────────────────────────────────────────
 
-type Frequency = "daily" | "weekly" | "biweekly" | "monthly" | "custom";
+type Frequency = "once" | "daily" | "weekly" | "biweekly" | "monthly" | "custom";
 const FREQUENCIES: { value: Frequency; label: string }[] = [
+  { value: "once",      label: "One time" },
   { value: "daily",     label: "Daily" },
   { value: "weekly",    label: "Weekly" },
   { value: "biweekly",  label: "Bi-weekly" },
@@ -59,14 +60,18 @@ function ChoreCard({
   onApprove,
   onReject,
   onUpdatePoints,
+  onEdit,
   updating,
   error,
   members,
   isParent,
+  showAssignee = true,
 }: {
   chore: Chore;
   onComplete: () => void;
   onDelete: () => void;
+  onEdit: () => void;
+  showAssignee?: boolean;
   onUpdateDueDate: (dueDate: string) => void;
   onApprove: () => void;
   onReject: () => void;
@@ -158,7 +163,7 @@ function ChoreCard({
             </h3>
             {/* Right side badges / Delete */}
             <div className="flex items-center gap-2 shrink-0">
-              {assignee && (
+              {assignee && showAssignee && (
                 <div
                   className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-sm shadow-sm"
                   style={{ backgroundColor: assignee.color || "var(--color-primary)" }}
@@ -166,6 +171,16 @@ function ChoreCard({
                 >
                   {assignee.name.charAt(0)}
                 </div>
+              )}
+              {chore.status === "open" && (
+                <button
+                  onClick={onEdit}
+                  disabled={updating}
+                  className="w-8 h-8 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-xl transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 disabled:opacity-50 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
+                  aria-label={`Edit ${chore.title}`}
+                >
+                  <Pencil className="w-4 h-4" />
+                </button>
               )}
               <button
                 onClick={onDelete}
@@ -179,11 +194,13 @@ function ChoreCard({
           </div>
 
           <div className="flex flex-wrap items-center gap-3 mt-1.5 text-sm text-muted-foreground font-medium">
-            <span className="capitalize bg-muted px-2 py-0.5 rounded-md text-xs">{chore.frequency}</span>
+            <span className="bg-muted px-2 py-0.5 rounded-md text-xs">{FREQUENCIES.find(f => f.value === chore.frequency)?.label ?? chore.frequency}</span>
             {chore.dueDate && (
               <span className={`flex items-center gap-1.5 ${overdue ? "text-destructive font-bold" : dueToday ? "text-accent-foreground font-bold" : ""}`}>
                 <CalendarClock className="w-3.5 h-3.5" />
-                {overdue ? "Overdue" : dueToday ? "Due today" : `Due ${formatDateOnly(chore.dueDate, "MMM d")}`}
+                {overdue
+                  ? (chore.frequency === "once" ? `Was due ${formatDateOnly(chore.dueDate, "MMM d")}` : "Overdue")
+                  : dueToday ? "Due today" : `Due ${formatDateOnly(chore.dueDate, "MMM d")}`}
               </span>
             )}
             {chore.propertyName && (
@@ -339,11 +356,15 @@ function ChoreCard({
   );
 }
 
-// ── add chore form ────────────────────────────────────────────────────────────
+// ── chore form (new and edit) ─────────────────────────────────────────────────
 
-function AddChoreForm({
+const EVERY_KID = "__every_kid__";
+
+function ChoreForm({
   properties,
   members,
+  initial,
+  isParent,
   onSubmit,
   onCancel,
   saving,
@@ -351,28 +372,36 @@ function AddChoreForm({
 }: {
   properties: any[];
   members: any[];
+  /** The chore being edited; absent for a new one. */
+  initial?: Chore;
+  isParent: boolean;
   onSubmit: (data: any) => void;
   onCancel: () => void;
   saving: boolean;
   createError?: string | null;
 }) {
-  const [title, setTitle] = useState("");
-  const [propertyId, setPropertyId] = useState(properties[0]?.id ?? "");
-  const [frequency, setFrequency] = useState<Frequency>("weekly");
-  const [assigneeId, setAssigneeId] = useState("");
-  const [rewardAmount, setRewardAmount] = useState("");
-  const [pointsAmount, setPointsAmount] = useState("10");
-  const [bundleItems, setBundleItems] = useState<string[]>([]);
+  const editing = !!initial;
+  const [title, setTitle] = useState(initial?.title ?? "");
+  const [propertyId, setPropertyId] = useState(initial?.propertyId ?? properties[0]?.id ?? "");
+  const [frequency, setFrequency] = useState<Frequency>((initial?.frequency as Frequency) ?? "weekly");
+  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId ?? "");
+  const [dueDate, setDueDate] = useState(initial?.dueDate ?? "");
+  const [rewardAmount, setRewardAmount] = useState(initial && initial.rewardCents > 0 ? (initial.rewardCents / 100).toFixed(2) : "");
+  const [pointsAmount, setPointsAmount] = useState(String(initial?.points ?? 10));
+  const [bundleItems, setBundleItems] = useState<string[]>(initial?.bundleItems ?? []);
   const [newItem, setNewItem] = useState("");
   const [formError, setFormError] = useState("");
+  const titleRef = useRef<HTMLInputElement>(null);
   const isPaid = Number(rewardAmount) > 0;
-  const eligibleAssignees = isPaid ? members.filter(member => member.role === "child") : members.filter(member => member.role !== "pet");
+  const everyKid = assigneeId === EVERY_KID;
+  const kids = members.filter(member => member.role === "child");
+  const eligibleAssignees = isPaid ? kids : members.filter(member => member.role !== "pet");
 
   React.useEffect(() => {
-    if (isPaid && !eligibleAssignees.some(member => String(member.id) === String(assigneeId))) {
+    if (isPaid && !everyKid && !eligibleAssignees.some(member => String(member.id) === String(assigneeId))) {
       setAssigneeId("");
     }
-  }, [isPaid, assigneeId, eligibleAssignees]);
+  }, [isPaid, everyKid, assigneeId, eligibleAssignees]);
 
   const handle = (e: React.FormEvent) => {
     e.preventDefault();
@@ -390,15 +419,21 @@ function AddChoreForm({
       setFormError("Choose which child can earn this reward.");
       return;
     }
+    if (frequency === "once" && !dueDate) {
+      setFormError("Pick the day it's due.");
+      return;
+    }
 
     onSubmit({
       title: title.trim(),
       propertyId,
       frequency,
-      assigneeId: assigneeId || null,
-      points: Math.min(1000, Math.max(0, Math.round(Number(pointsAmount) || 0))),
+      ...(everyKid ? { assignToAllKids: true } : { assigneeId: assigneeId || null }),
+      dueDate: dueDate || null,
+      // Only a parent sets what a chore is worth; others leave it as it was.
+      ...(isParent || !editing ? { points: Math.min(1000, Math.max(0, Math.round(Number(pointsAmount) || 0))) } : {}),
       rewardCents,
-      bundleItems: bundleItems.length > 0 ? bundleItems : undefined
+      bundleItems: editing ? bundleItems : bundleItems.length > 0 ? bundleItems : undefined,
     });
   };
 
@@ -413,21 +448,56 @@ function AddChoreForm({
     setBundleItems(bundleItems.filter((_, i) => i !== index));
   };
 
+  const fieldLabel = "text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block";
+  const fieldInput = "w-full bg-background border-2 border-border rounded-xl px-3 py-3 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all";
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-foreground/20 backdrop-blur-sm animate-in fade-in duration-200 overflow-y-auto">
       <div className="bg-card w-full max-w-lg rounded-[2rem] shadow-2xl border-2 border-border overflow-hidden flex flex-col max-h-full animate-in zoom-in-95 duration-300">
         <div className="px-6 py-5 border-b border-border/50 flex items-center justify-between bg-muted/30 shrink-0">
-          <h2 className="font-serif text-2xl font-bold text-foreground">New Chore</h2>
-          <button onClick={onCancel} className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-muted text-muted-foreground transition-colors shrink-0">
+          <h2 className="font-serif text-2xl font-bold text-foreground">{editing ? "Edit Chore" : "New Chore"}</h2>
+          <button onClick={onCancel} aria-label="Close" className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-muted text-muted-foreground transition-colors shrink-0">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <form onSubmit={handle} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+          {!editing && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Quick start</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setFrequency("daily");
+                  setDueDate("");
+                  if (!title.trim()) setTitle("Read for 20 minutes");
+                  if (kids.length > 1) setAssigneeId(EVERY_KID);
+                  titleRef.current?.focus();
+                }}
+                className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-xl border-2 border-border bg-background text-sm font-bold text-foreground hover:border-foreground/40 transition-colors"
+              >
+                <Star className="w-4 h-4 text-amber-500" aria-hidden="true" /> Daily activity
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFrequency("once");
+                  if (!dueDate) setDueDate(getLocalDateOnly());
+                  titleRef.current?.focus();
+                }}
+                className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-xl border-2 border-border bg-background text-sm font-bold text-foreground hover:border-foreground/40 transition-colors"
+              >
+                <CalendarClock className="w-4 h-4" aria-hidden="true" /> One-time task
+              </button>
+            </div>
+          )}
+
           {/* Title */}
           <div>
-            <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">What needs to be done?</label>
+            <label htmlFor="chore-title" className={fieldLabel}>What needs to be done?</label>
             <input
+              id="chore-title"
+              ref={titleRef}
               autoFocus
               required
               value={title}
@@ -440,36 +510,80 @@ function AddChoreForm({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             {/* Property */}
             <div>
-              <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Property</label>
-              <select
-                value={propertyId}
-                onChange={e => setPropertyId(e.target.value)}
-                className="w-full bg-background border-2 border-border rounded-xl px-3 py-3 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all"
-                required
-              >
+              <label htmlFor="chore-property" className={fieldLabel}>Property</label>
+              <select id="chore-property" value={propertyId} onChange={e => setPropertyId(e.target.value)} className={fieldInput} required>
                 {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </div>
 
             {/* Assignee */}
             <div>
-              <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Assign to</label>
-              <select
-                value={assigneeId}
-                onChange={e => setAssigneeId(e.target.value)}
-                className="w-full bg-background border-2 border-border rounded-xl px-3 py-3 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all"
-                required={isPaid}
-              >
+              <label htmlFor="chore-assignee" className={fieldLabel}>Assign to</label>
+              <select id="chore-assignee" value={assigneeId} onChange={e => setAssigneeId(e.target.value)} className={fieldInput} required={isPaid}>
                 <option value="">{isPaid ? "Choose a child" : "Anyone"}</option>
+                {kids.length > 1 && <option value={EVERY_KID}>Everyone (each kid does it)</option>}
                 {eligibleAssignees.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
+              {everyKid && (
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  {editing ? "Each kid who doesn't have it yet gets their own copy." : `Makes ${kids.length} chores, one for each kid.`}
+                </p>
+              )}
             </div>
+          </div>
+
+          {/* Frequency */}
+          <div>
+            <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-3 block">Repeats</label>
+            <div className="flex gap-2 flex-wrap" role="radiogroup" aria-label="Repeats">
+              {FREQUENCIES.map(f => (
+                <button
+                  key={f.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={frequency === f.value}
+                  onClick={() => setFrequency(f.value)}
+                  className={`px-4 py-2 min-h-[44px] rounded-xl text-sm font-bold transition-all border-2 ${
+                    frequency === f.value
+                      ? "bg-foreground text-background border-foreground shadow-md"
+                      : "border-border text-muted-foreground hover:border-foreground/40 bg-background"
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Due date / deadline */}
+          <div>
+            <label htmlFor="chore-due" className={fieldLabel}>{frequency === "once" ? "Due by" : "Next due (optional)"}</label>
+            <div className="flex items-center gap-2">
+              <input
+                id="chore-due"
+                type="date"
+                value={dueDate}
+                required={frequency === "once"}
+                onChange={e => setDueDate(e.target.value)}
+                className={`${fieldInput} sm:max-w-[14rem]`}
+              />
+              {dueDate && frequency !== "once" && (
+                <button type="button" onClick={() => setDueDate("")} className="min-h-11 px-3 rounded-xl text-sm font-bold text-muted-foreground hover:bg-muted">
+                  Clear
+                </button>
+              )}
+            </div>
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              {frequency === "once"
+                ? "Shows on the wall screen until it's done."
+                : "Without a date it's on the list every day until it's checked off."}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
           {/* Points */}
           <div>
-            <label htmlFor="chore-points" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Points</label>
+            <label htmlFor="chore-points" className={fieldLabel}>Points</label>
             <div className="relative">
               <Star className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-amber-500" aria-hidden="true" />
               <input
@@ -480,19 +594,21 @@ function AddChoreForm({
                 step="1"
                 inputMode="numeric"
                 value={pointsAmount}
+                disabled={editing && !isParent}
                 onChange={e => setPointsAmount(e.target.value)}
-                className="w-full bg-background border-2 border-border rounded-xl pl-9 pr-4 py-3 min-h-11 font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all"
+                className="w-full bg-background border-2 border-border rounded-xl pl-9 pr-4 py-3 min-h-11 font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all disabled:opacity-60"
               />
             </div>
-            <p className="mt-1.5 text-xs text-muted-foreground">{!assigneeId ? "Go to the kid it's assigned to." : isPaid ? "Earned when you approve it." : "Earned when it's checked off."}</p>
+            <p className="mt-1.5 text-xs text-muted-foreground">{editing && !isParent ? "Only a parent changes points." : !assigneeId ? "Go to the kid it's assigned to." : isPaid ? "Earned when you approve it." : "Earned when it's checked off."}</p>
           </div>
 
           {/* Reward */}
           <div>
-            <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Allowance (Optional)</label>
+            <label htmlFor="chore-allowance" className={fieldLabel}>Allowance (Optional)</label>
             <div className="relative">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground font-bold text-lg">$</span>
               <input
+                id="chore-allowance"
                 type="number"
                 min="0"
                 step="0.01"
@@ -507,13 +623,13 @@ function AddChoreForm({
 
           {/* Checklist Bundles */}
           <div>
-            <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Checklist Items (Optional)</label>
+            <label className={fieldLabel}>Checklist Items (Optional)</label>
             <div className="space-y-3">
               {bundleItems.map((item, i) => (
                 <div key={i} className="flex items-center gap-2 bg-muted/50 px-3 py-2 min-h-11 rounded-xl border border-border/50">
                   <div className="w-1.5 h-1.5 rounded-full bg-primary/60 shrink-0" />
                   <span className="flex-1 text-sm font-medium text-foreground break-words min-w-0">{item}</span>
-                  <button type="button" onClick={() => removeBundleItem(i)} className="p-2 min-h-11 min-w-[44px] flex items-center justify-center text-muted-foreground hover:text-destructive transition-colors rounded-lg shrink-0">
+                  <button type="button" onClick={() => removeBundleItem(i)} aria-label={`Remove ${item}`} className="p-2 min-h-11 min-w-[44px] flex items-center justify-center text-muted-foreground hover:text-destructive transition-colors rounded-lg shrink-0">
                     <X className="w-4 h-4" />
                   </button>
                 </div>
@@ -522,6 +638,7 @@ function AddChoreForm({
                 <input
                   type="text"
                   value={newItem}
+                  aria-label="New checklist item"
                   onChange={e => setNewItem(e.target.value)}
                   onKeyDown={e => { if(e.key === 'Enter') { e.preventDefault(); addBundleItem(); } }}
                   placeholder="Add an item to the bundle..."
@@ -539,27 +656,6 @@ function AddChoreForm({
             </div>
           </div>
 
-          {/* Frequency */}
-          <div>
-            <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-3 block">Repeats</label>
-            <div className="flex gap-2 flex-wrap">
-              {FREQUENCIES.map(f => (
-                <button
-                  key={f.value}
-                  type="button"
-                  onClick={() => setFrequency(f.value)}
-                  className={`px-4 py-2 min-h-[44px] rounded-xl text-sm font-bold transition-all border-2 ${
-                    frequency === f.value
-                      ? "bg-foreground text-background border-foreground shadow-md"
-                      : "border-border text-muted-foreground hover:border-foreground/40 bg-background"
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
           {formError && <p role="alert" className="text-sm font-semibold text-destructive">{formError}</p>}
           {createError && <p role="alert" className="text-sm font-semibold text-destructive">{createError}</p>}
         </form>
@@ -569,7 +665,7 @@ function AddChoreForm({
             Cancel
           </button>
           <button type="submit" onClick={handle} disabled={saving} className="flex-[2] py-3.5 min-h-11 font-bold rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-all shadow-md shadow-primary/20 flex items-center justify-center gap-2 disabled:opacity-50">
-            {saving ? "Saving…" : "Create Chore"}
+            {saving ? "Saving…" : editing ? "Save Changes" : "Create Chore"}
           </button>
         </div>
       </div>
@@ -702,6 +798,7 @@ export default function Chores() {
   const createWalletTx = useCreateWalletTransaction();
 
   const [adding, setAdding] = useState(false);
+  const [editingChore, setEditingChore] = useState<Chore | null>(null);
   const [filter, setFilter] = useState<"all" | "mine" | "today" | "pending" | "done">(() => preferences.tabs.chores.defaultFilter);
   const [transactWallet, setTransactWallet] = useState<ChildWallet | null>(null);
   const [deletingChore, setDeletingChore] = useState<{ id: string; title: string } | null>(null);
@@ -821,6 +918,27 @@ export default function Chores() {
       return a.title.localeCompare(b.title);
     });
   }, [chores, filter, activeMember]);
+
+  // A column per kid (oldest first), then grown-ups, then chores for anyone.
+  const choreColumns = useMemo(() => {
+    const people = [...(members ?? [])].filter(member => member.role !== "pet").sort((a, b) => {
+      if (a.role !== b.role) return a.role === "child" ? -1 : 1;
+      if (a.birthDate && b.birthDate && a.birthDate !== b.birthDate) return a.birthDate.localeCompare(b.birthDate);
+      if (!!a.birthDate !== !!b.birthDate) return a.birthDate ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    const columns = people.map(member => ({
+      key: member.id,
+      member: member as typeof member | null,
+      chores: filteredChores.filter(chore => chore.assigneeId === member.id),
+    }));
+    const unassigned = filteredChores.filter(chore => !chore.assigneeId || !people.some(member => member.id === chore.assigneeId));
+    // Kids always get a column so it's clear they have nothing; grown-ups only when they have chores.
+    return [
+      ...columns.filter(column => column.member?.role === "child" || column.chores.length > 0),
+      ...(unassigned.length ? [{ key: "anyone", member: null, chores: unassigned }] : []),
+    ];
+  }, [members, filteredChores]);
 
   const stats = useMemo(() => {
     if (!chores) return { total: 0, pending: 0, done: 0, mine: 0, today: 0 };
@@ -990,56 +1108,114 @@ export default function Chores() {
         <FilterPill id="done" label="Completed" icon={Check} />
       </div>
 
-      {/* Chores Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        {isLoading ? (
-          <>
-            <div className="h-48 bg-muted/30 rounded-3xl animate-pulse" />
-            <div className="h-48 bg-muted/30 rounded-3xl animate-pulse" />
-          </>
-        ) : isChoresError ? (
-          <div className="col-span-full py-16 flex flex-col items-center justify-center bg-destructive/5 rounded-[2rem] border-2 border-dashed border-destructive/20 text-center px-4">
-            <AlertCircle className="w-12 h-12 text-destructive mb-3" />
-            <h3 className="font-serif text-2xl font-bold text-foreground mb-2">Chores failed to load</h3>
-            <p className="text-muted-foreground mb-6">We couldn't fetch the latest chores.</p>
-            <button onClick={() => void refetchChores()} className="px-6 py-3 min-h-11 rounded-xl bg-background border-2 border-border font-bold hover:bg-muted transition-colors">
-              Try again
-            </button>
-          </div>
-        ) : filteredChores.length === 0 ? (
-          <div className="col-span-full py-16 flex flex-col items-center justify-center bg-card rounded-[2rem] border-2 border-dashed border-border text-center px-4">
-            <CheckCircle className="w-12 h-12 text-muted-foreground/30 mb-3" />
-            <h3 className="font-serif text-2xl font-bold text-foreground mb-2">All caught up!</h3>
-            <p className="text-muted-foreground">No chores match this filter right now.</p>
-          </div>
-        ) : (
-          filteredChores.map(chore => (
-            <ChoreCard
-              key={chore.id}
-              chore={chore}
-              members={members ?? []}
-              isParent={isParent}
-              updating={
-                (completeChore.isPending && completeChore.variables?.id === chore.id) ||
-                (updateChore.isPending && updateChore.variables?.id === chore.id) ||
-                (approveChore.isPending && approveChore.variables?.id === chore.id) ||
-                (rejectChore.isPending && rejectChore.variables?.id === chore.id)
-              }
-              error={actionErrors[chore.id] ?? null}
-              onComplete={() => handleComplete(chore.id)}
-              onUpdateDueDate={(date) => handleUpdateDueDate(chore.id, date)}
-              onApprove={() => handleApprove(chore.id)}
-              onReject={() => handleReject(chore.id)}
-              onUpdatePoints={(points) => handleUpdatePoints(chore.id, points)}
-              onDelete={() => handleDelete(chore)}
-            />
-          ))
-        )}
-      </div>
+      {/* Chores, a column per kid */}
+      {isLoading ? (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+          <div className="h-48 bg-muted/30 rounded-3xl animate-pulse" />
+          <div className="h-48 bg-muted/30 rounded-3xl animate-pulse" />
+        </div>
+      ) : isChoresError ? (
+        <div className="py-16 flex flex-col items-center justify-center bg-destructive/5 rounded-[2rem] border-2 border-dashed border-destructive/20 text-center px-4">
+          <AlertCircle className="w-12 h-12 text-destructive mb-3" />
+          <h3 className="font-serif text-2xl font-bold text-foreground mb-2">Chores failed to load</h3>
+          <p className="text-muted-foreground mb-6">We couldn't fetch the latest chores.</p>
+          <button onClick={() => void refetchChores()} className="px-6 py-3 min-h-11 rounded-xl bg-background border-2 border-border font-bold hover:bg-muted transition-colors">
+            Try again
+          </button>
+        </div>
+      ) : filteredChores.length === 0 ? (
+        <div className="py-16 flex flex-col items-center justify-center bg-card rounded-[2rem] border-2 border-dashed border-border text-center px-4">
+          <CheckCircle className="w-12 h-12 text-muted-foreground/30 mb-3" />
+          <h3 className="font-serif text-2xl font-bold text-foreground mb-2">All caught up!</h3>
+          <p className="text-muted-foreground">No chores match this filter right now.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-[repeat(auto-fit,minmax(20rem,1fr))] items-start">
+          {choreColumns.map(column => (
+            <section key={column.key} aria-label={column.member ? `${column.member.name}'s chores` : "Chores for anyone"} className="min-w-0 space-y-3">
+              <h2 className="flex items-center gap-3 px-1">
+                {column.member ? (
+                  <span
+                    className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-white font-bold text-sm shadow-sm"
+                    style={{ backgroundColor: column.member.color || "var(--color-primary)" }}
+                    aria-hidden="true"
+                  >
+                    {column.member.name.charAt(0)}
+                  </span>
+                ) : (
+                  <span className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center bg-muted text-muted-foreground" aria-hidden="true">
+                    <Users className="w-4 h-4" />
+                  </span>
+                )}
+                <span className="font-serif text-xl font-bold text-foreground truncate">{column.member?.name ?? "Anyone"}</span>
+                <span className="ml-auto rounded-lg bg-muted px-2 py-0.5 text-xs font-bold tabular-nums text-muted-foreground">{column.chores.length}</span>
+              </h2>
+              {column.chores.length === 0 ? (
+                <p className="rounded-3xl border-2 border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">Nothing here.</p>
+              ) : column.chores.map(chore => (
+                <ChoreCard
+                  key={chore.id}
+                  chore={chore}
+                  members={members ?? []}
+                  isParent={isParent}
+                  showAssignee={!column.member}
+                  updating={
+                    (completeChore.isPending && completeChore.variables?.id === chore.id) ||
+                    (updateChore.isPending && updateChore.variables?.id === chore.id) ||
+                    (approveChore.isPending && approveChore.variables?.id === chore.id) ||
+                    (rejectChore.isPending && rejectChore.variables?.id === chore.id)
+                  }
+                  error={actionErrors[chore.id] ?? null}
+                  onComplete={() => handleComplete(chore.id)}
+                  onUpdateDueDate={(date) => handleUpdateDueDate(chore.id, date)}
+                  onApprove={() => handleApprove(chore.id)}
+                  onReject={() => handleReject(chore.id)}
+                  onUpdatePoints={(points) => handleUpdatePoints(chore.id, points)}
+                  onEdit={() => {
+                    clearError("editChore");
+                    setEditingChore(chore);
+                  }}
+                  onDelete={() => handleDelete(chore)}
+                />
+              ))}
+            </section>
+          ))}
+        </div>
+      )}
       </>)}
 
+      {editingChore && (
+        <ChoreForm
+          key={editingChore.id}
+          initial={editingChore}
+          isParent={isParent}
+          properties={properties ?? []}
+          members={members ?? []}
+          saving={updateChore.isPending}
+          createError={actionErrors["editChore"]}
+          onSubmit={(data) => {
+            clearError("editChore");
+            updateChore.mutate(
+              { id: editingChore.id, data },
+              {
+                onSuccess: () => {
+                  setEditingChore(null);
+                  invalidateChores();
+                },
+                onError: (err: any) => setActionErrors(prev => ({ ...prev, editChore: err?.data?.error ?? "Could not save the chore. Please try again." })),
+              }
+            );
+          }}
+          onCancel={() => {
+            setEditingChore(null);
+            clearError("editChore");
+          }}
+        />
+      )}
+
       {adding && (
-        <AddChoreForm
+        <ChoreForm
+          isParent={isParent}
           properties={properties ?? []}
           members={members ?? []}
           saving={createChore.isPending}
@@ -1053,7 +1229,7 @@ export default function Chores() {
                   setAdding(false);
                   invalidateChores();
                 },
-                onError: () => setActionErrors(prev => ({ ...prev, createChore: "Could not create chore. Please try again." }))
+                onError: (err: any) => setActionErrors(prev => ({ ...prev, createChore: err?.data?.error ?? "Could not create chore. Please try again." }))
               }
             );
           }}

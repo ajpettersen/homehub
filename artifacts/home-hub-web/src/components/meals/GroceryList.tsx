@@ -15,6 +15,7 @@ import { Link as RouterLink } from "wouter";
 import { Check, CheckCircle2, ChevronDown, Loader2, Plus, Sparkles, Store, Trash2 } from "lucide-react";
 import type { KitchenInventoryItem } from "@/hooks/useKitchenInventory";
 import { getMatchedInventoryNames } from "@/lib/inventory-utils";
+import { GroceryRequests } from "@/components/kitchen/GroceryRequests";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -100,7 +101,12 @@ export function GrocerySection({ propertyId, meals, recipes, inventory }: { prop
     );
   }
 
-  return <GroceryListDetail list={mainList} meals={meals} recipes={recipes} inventory={inventory} />;
+  return (
+    <>
+      <GroceryRequests listId={String(mainList.id)} listName={mainList.name} />
+      <GroceryListDetail list={mainList} meals={meals} recipes={recipes} inventory={inventory} />
+    </>
+  );
 }
 
 /** Small "which store" tag on a grocery item; tap to reassign it to a different store on the list. */

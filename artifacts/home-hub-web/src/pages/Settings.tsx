@@ -208,7 +208,7 @@ export default function Settings() {
             <MemberForm initial={{ name: "", role: "child", color: COLORS[0], photoUrl: "" }}
               onSave={data => {
                 setMemberError(null);
-                createMember.mutate({ data: { name: data.name, role: data.role as "child" | "pet", color: data.color, photoUrl: data.photoUrl || null } },
+                createMember.mutate({ data: { name: data.name, role: data.role as "child" | "pet", color: data.color, photoUrl: data.photoUrl || null, birthDate: data.role === "child" ? data.birthDate || null : null } },
                 { onSuccess: () => { invalidateMembers(); setAddingMember(false); }, onError: (err) => setMemberError((err as any)?.data?.error || (err as Error).message || "Failed to add member") })
               }}
               onCancel={() => { setMemberError(null); setAddingMember(false); }} saving={createMember.isPending} error={memberError} />
@@ -220,11 +220,11 @@ export default function Settings() {
             canManageMembers && editingMemberId === member.id ? (
               <div key={member.id} className="sm:col-span-2 md:col-span-3">
                 <MemberForm
-                  initial={{ name: member.name, role: member.role as Role, color: member.color, photoUrl: member.photoUrl ?? "" }}
+                  initial={{ name: member.name, role: member.role as Role, color: member.color, photoUrl: member.photoUrl ?? "", birthDate: member.birthDate ?? "" }}
                   lockAdultRole={member.role === "parent" && member.hasLinkedAccount}
                   onSave={data => {
                     setMemberError(null);
-                    updateMember.mutate({ id: member.id, data: { name: data.name, role: data.role, color: data.color, photoUrl: data.photoUrl || null } },
+                    updateMember.mutate({ id: member.id, data: { name: data.name, role: data.role, color: data.color, photoUrl: data.photoUrl || null, ...(data.role === "child" ? { birthDate: data.birthDate || null } : {}) } },
                     { onSuccess: () => { invalidateMembers(); setEditingMemberId(null); }, onError: (err) => setMemberError((err as any)?.data?.error || (err as Error).message || "Failed to update member") })
                   }}
                   onCancel={() => { setMemberError(null); setEditingMemberId(null); }} saving={updateMember.isPending} error={memberError} />
