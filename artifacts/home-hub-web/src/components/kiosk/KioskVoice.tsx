@@ -459,22 +459,28 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     if (sharedMicLive()) {
       const preRollMs = wake ? Math.min(1_000, Math.max(0, performance.now() - wake.at + (wake.spotLagMs ?? 0))) : 0;
       let stopped = false;
+      let lastChunk = performance.now();
       const shared = recordSharedMic({
         preRollMs,
         maxMs: MAX_RECORD_MS,
-        onLevel: (level, ms) => { if (!stopped && hear(level, ms)) recorder.current?.stop(); },
+        onLevel: (level, ms) => { lastChunk = performance.now(); if (!stopped && hear(level, ms)) recorder.current?.stop(); },
       });
+      // The wake listener's microphone stopped (a burst pause, quiet hours, the page hidden): stop too.
+      // Nobody was heard talking by then: send nothing (only the pre-roll would go).
+      const giveUp = () => { if (!speechSeen) gaveUp.current = true; recorder.current?.stop(); };
+      const watchdog = window.setInterval(() => { if (performance.now() - lastChunk > 500) giveUp(); }, 250);
       recorder.current = {
         stop() {
           if (stopped) return;
           stopped = true;
+          window.clearInterval(watchdog);
           if (stopTimer.current !== null) window.clearTimeout(stopTimer.current);
           stopTimer.current = null;
           const clip = shared.stop();
           done(cancelled.current ? null : clip);
         },
       };
-      stopTimer.current = window.setTimeout(() => recorder.current?.stop(), MAX_RECORD_MS);
+      stopTimer.current = window.setTimeout(giveUp, MAX_RECORD_MS);
       if (wake) {
         timing.current.spotLagMs = wake.spotLagMs ?? 0;
         timing.current.wakeToRecordMs = listenAt - wake.at;
