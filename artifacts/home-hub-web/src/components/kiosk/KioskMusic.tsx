@@ -66,7 +66,8 @@ function placeName(name: string): string {
 
 function placesFrom(rooms: SonosRoom[], speakers: MusicSpeaker[]): Place[] {
   const roomPlaces: Place[] = rooms.map(room => ({ key: `room:${room.id}`, name: room.name, roomIds: [room.id], deviceId: null, type: "speaker" }));
-  if (rooms.length > 1) roomPlaces.push({ key: "everywhere", name: "Everywhere", roomIds: rooms.map(room => room.id), deviceId: null, type: "speaker" });
+  // Everywhere first, so it's on the first page however many rooms there are.
+  if (rooms.length > 1) roomPlaces.unshift({ key: "everywhere", name: "Everywhere", roomIds: rooms.map(room => room.id), deviceId: null, type: "speaker" });
   const roomNames = new Set(rooms.map(room => placeName(room.name)));
   const others = speakers
     .filter(speaker => !roomNames.has(placeName(speaker.name)))
@@ -446,7 +447,6 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   const speakers = state.speakers;
   const activeSpeaker = nowPlaying?.speaker ?? speakers.find(speaker => speaker.isActive) ?? null;
-  const targetSpeaker = activeSpeaker ?? speakers[0] ?? null;
   // Spotify down or rate-limited: say so, and don't offer controls that can't work.
   const outage = state.problem !== null || offline;
   const canVolume = !outage && !!activeSpeaker?.supportsVolume && volume !== null;
@@ -537,9 +537,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: false } } : current);
       void send("pause");
     } else {
-      if (!targetSpeaker) { void playSomewhere("music", place => send("play", at(place))); return; }
+      // Nothing active: the same choice as a playlist (playing rooms, last place, or ask).
+      if (!activeSpeaker) { void playSomewhere("music", place => send("play", at(place))); return; }
       setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: true } } : current);
-      void send("play", { deviceId: activeSpeaker ? null : targetSpeaker.id });
+      void send("play", { deviceId: null });
     }
   };
 
