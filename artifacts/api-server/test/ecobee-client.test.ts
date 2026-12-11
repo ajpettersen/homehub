@@ -8,6 +8,7 @@ import {
   ECOBEE_WEB_REDIRECT_URI,
   EcobeeError,
   ecobeeProblemMessage,
+  extraEcobeeScopes,
   fetchEcobeeThermostats,
   forgetEcobeeSession,
   parseEcobeeThermostats,
@@ -29,7 +30,9 @@ assert.equal(decryptSecret(sealed, "session-secret", ECOBEE_TOKEN_PURPOSE), "rt"
 assert.equal(decryptSecret(sealed, "session-secret", HONEYWELL_TOKEN_PURPOSE), null, "an ecobee token can't be read as a Honeywell one");
 
 // ── tokens ────────────────────────────────────────────────────────────────────
-assert.deepEqual(parseEcobeeTokens({ access_token: "at", refresh_token: "rt", expires_in: 3600 }, 0), { accessToken: "at", refreshToken: "rt", expiresAt: 3_600_000 });
+assert.deepEqual(parseEcobeeTokens({ access_token: "at", refresh_token: "rt", expires_in: 3600, scope: "openid smartRead" }, 0), { accessToken: "at", refreshToken: "rt", expiresAt: 3_600_000, scope: "openid smartRead" });
+assert.deepEqual(extraEcobeeScopes("openid offline_access smartRead"), []);
+assert.deepEqual(extraEcobeeScopes("openid smartWrite piiRead smartRead"), ["smartWrite", "piiRead"], "unasked-for write and personal-data access is noticed");
 assert.throws(() => parseEcobeeTokens({ error: "x" }), EcobeeError);
 assert.match(ecobeeProblemMessage("unsupported_mfa"), /authenticator app/);
 

@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { Router, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
 import {
   EcobeeError,
   ecobeeProblemMessage,
+  extraEcobeeScopes,
   forgetEcobeeSession,
   startEcobeeLogin,
   submitEcobeeMfa,
@@ -23,9 +24,16 @@ import { forgetThermostatCache } from "../lib/thermostats";
 const router = Router();
 
 const WINDOW_MS = 15 * 60_000;
-/** Sign-in attempts per household, and for the whole server, per 15 minutes: enough for typos, too few to lock the ecobee account. */
+/** Sign-in attempts per household, and for the whole server, per 15 minutes: enough for typos. */
 const HOUSEHOLD_ATTEMPTS = 5;
 const SERVER_ATTEMPTS = 20;
+/**
+ * Wrong passwords or codes per household per day. ecobee's sign-in (Auth0)
+ * blocks an account from an address after about 10 failures, and every
+ * HomeHub sign-in comes from the server's one address, so stop well before.
+ */
+const DAY_MS = 24 * 60 * 60_000;
+const HOUSEHOLD_DAILY_FAILURES = 6;
 const MFA_TTL_MS = 5 * 60_000;
 const MFA_TRIES = 5;
 const MAX_PENDING = 50;
@@ -43,6 +51,22 @@ function allowAttempt(householdId: number, now = Date.now()): boolean {
   attempts.set("server", [...server, now]);
   return true;
 }
+
+const failures = new Map<number, number[]>();
+
+function recentFailures(householdId: number, now = Date.now()): number[] {
+  const kept = (failures.get(householdId) ?? []).filter(at => at > now - DAY_MS);
+  failures.set(householdId, kept);
+  return kept;
+}
+
+function noteFailure(householdId: number, err: unknown): void {
+  if (err instanceof EcobeeError && (err.problem === "wrong_login" || err.problem === "wrong_code")) {
+    failures.set(householdId, [...recentFailures(householdId), Date.now()]);
+  }
+}
+
+const TOO_MANY_TODAY = "Too many wrong tries today. To keep ecobee from blocking the account, HomeHub will try again tomorrow. Check the password by signing in at ecobee.com first.";
 
 function prunePending(now = Date.now()): void {
   for (const [id, entry] of pendingMfa) if (entry.expiresAt <= now) pendingMfa.delete(id);
@@ -72,11 +96,16 @@ function sendProblem(res: Response, err: unknown): void {
   res.status(status).json({ problem, error: ecobeeProblemMessage(problem) });
 }
 
-async function finish(res: Response, scope: PropertyAuthorizationScope, tokens: EcobeeTokens): Promise<void> {
+async function finish(req: Request, res: Response, scope: PropertyAuthorizationScope, tokens: EcobeeTokens): Promise<void> {
   await saveEcobeeConnection(scope.householdId, { refreshToken: tokens.refreshToken!, connectedBy: scope.clerkId });
   forgetEcobeeSession(scope.householdId);
   forgetThermostatCache(scope.householdId, "ecobee");
-  res.json({ connected: true });
+  failures.delete(scope.householdId);
+  // HomeHub asks for read-only access, but ecobee's sign-in may grant its
+  // defaults anyway. HomeHub still only reads; say so rather than hide it.
+  const extra = extraEcobeeScopes(tokens.scope);
+  if (extra.length > 0) req.log.warn({ extraScopes: extra }, "ecobee granted more access than asked for");
+  res.json({ connected: true, broaderAccess: extra.length > 0 });
 }
 
 router.get("/ecobee/connection", async (req, res) => {
@@ -104,6 +133,10 @@ router.post("/ecobee/connection", async (req, res) => {
     res.status(400).json({ error: "Enter the email and password you use for ecobee.com." });
     return;
   }
+  if (recentFailures(scope.householdId).length >= HOUSEHOLD_DAILY_FAILURES) {
+    res.status(429).json({ problem: "rate_limited", error: TOO_MANY_TODAY });
+    return;
+  }
   if (!allowAttempt(scope.householdId)) {
     res.status(429).json({ problem: "rate_limited", error: "Too many tries. Wait 15 minutes so ecobee doesn't lock the account, then try again." });
     return;
@@ -117,8 +150,9 @@ router.post("/ecobee/connection", async (req, res) => {
       res.json({ mfa: { id, type: result.challenge.mfaType } });
       return;
     }
-    await finish(res, scope, result.tokens);
+    await finish(req, res, scope, result.tokens);
   } catch (err) {
+    noteFailure(scope.householdId, err);
     req.log.warn({ reason: reason(err) }, "ecobee sign-in failed");
     sendProblem(res, err);
   }
@@ -140,13 +174,19 @@ router.post("/ecobee/connection/mfa", async (req, res) => {
     res.status(400).json({ error: "Enter the code from your authenticator app or text message." });
     return;
   }
+  if (recentFailures(scope.householdId).length >= HOUSEHOLD_DAILY_FAILURES) {
+    pendingMfa.delete(id);
+    res.status(429).json({ problem: "rate_limited", error: TOO_MANY_TODAY });
+    return;
+  }
   entry.tries += 1;
   if (entry.tries >= MFA_TRIES) pendingMfa.delete(id);
   try {
     const tokens = await submitEcobeeMfa(entry.challenge, code);
     pendingMfa.delete(id);
-    await finish(res, scope, tokens);
+    await finish(req, res, scope, tokens);
   } catch (err) {
+    noteFailure(scope.householdId, err);
     if (!(err instanceof EcobeeError && err.problem === "wrong_code")) pendingMfa.delete(id);
     req.log.warn({ reason: reason(err) }, "ecobee two-step sign-in failed");
     sendProblem(res, err);

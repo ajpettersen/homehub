@@ -24,6 +24,7 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [broader, setBroader] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -44,7 +45,8 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
     setMfa(null);
   };
 
-  const connected = async () => {
+  const connected = async (broaderAccess = false) => {
+    setBroader(broaderAccess);
     reset();
     setEmail("");
     setDone(true);
@@ -54,7 +56,7 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
 
   const post = async (url: string, body: unknown) => {
     const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const result = await response.json().catch(() => null) as { connected?: boolean; mfa?: { id: string; type: "otp" | "sms" }; error?: string; problem?: string } | null;
+    const result = await response.json().catch(() => null) as { connected?: boolean; broaderAccess?: boolean; mfa?: { id: string; type: "otp" | "sms" }; error?: string; problem?: string } | null;
     return { ok: response.ok, result };
   };
 
@@ -71,7 +73,7 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
         setForm("code");
         return;
       }
-      await connected();
+      await connected(result?.broaderAccess === true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't connect ecobee.");
     } finally {
@@ -91,7 +93,7 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
         if (result?.problem !== "wrong_code") reset();
         throw new Error(result?.error ?? "Couldn't connect ecobee.");
       }
-      await connected();
+      await connected(result?.broaderAccess === true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't connect ecobee.");
     } finally {
@@ -125,6 +127,7 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
         <>
           <p className="text-sm text-muted-foreground">{connection.connected ? "Connected." : "Not connected."}</p>
           {done && <p role="status" className="rounded-xl bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">ecobee is connected. Its thermostats now show here and on Home.</p>}
+          {done && broader && <p className="text-xs text-muted-foreground">ecobee gave HomeHub more access than it asked for (it can change settings). HomeHub only reads the thermostat, and its sign-in token never leaves HomeHub's server.</p>}
           {connection.needsReconnect && (
             <p className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-800 dark:text-amber-300">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />

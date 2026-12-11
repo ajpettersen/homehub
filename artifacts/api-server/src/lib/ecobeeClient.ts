@@ -160,6 +160,17 @@ export interface EcobeeTokens {
   accessToken: string;
   refreshToken: string | null;
   expiresAt: number;
+  /** What ecobee says it granted (space-separated), when it says. */
+  scope: string;
+}
+
+/** Scopes we never asked for that would let a token change things or read personal data. */
+const BROADER_SCOPES = ["smartWrite", "piiRead", "piiWrite", "deleteGrants"];
+
+/** Which unasked-for scopes ecobee granted anyway (Auth0 apps can hand out their defaults). */
+export function extraEcobeeScopes(granted: string): string[] {
+  const have = new Set(granted.split(/\s+/).filter(Boolean));
+  return BROADER_SCOPES.filter(scope => have.has(scope));
 }
 
 /** Where a sign-in paused for a two-step code. Kept on the server only; it holds sign-in cookies. */
@@ -176,7 +187,7 @@ export type EcobeeLoginResult =
   | { kind: "mfa"; challenge: EcobeeMfaChallenge };
 
 export function parseEcobeeTokens(body: unknown, now = Date.now()): EcobeeTokens {
-  const data = body as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown } | null;
+  const data = body as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown } | null;
   if (!data || typeof data.access_token !== "string" || !data.access_token) {
     throw new EcobeeError("unavailable", "token response had no access token");
   }
@@ -185,6 +196,7 @@ export function parseEcobeeTokens(body: unknown, now = Date.now()): EcobeeTokens
     accessToken: data.access_token,
     refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : null,
     expiresAt: now + (Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_TOKEN_SECONDS) * 1000,
+    scope: typeof data.scope === "string" ? data.scope : "",
   };
 }
 
