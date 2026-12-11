@@ -3,7 +3,7 @@
   "name": "HomeHub Wall Screen",
   "short_name": "Wall Screen",
   "description": "The family wall screen: calendar, chores, meals, music and voice.",
-  "start_url": "kiosk",
+  "start_url": "kiosk?app=wall",
   "scope": "kiosk",
   "display": "fullscreen",
   "display_override": ["fullscreen", "standalone"],
