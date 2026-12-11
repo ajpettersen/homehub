@@ -1,9 +1,13 @@
 // Dev only, for layout checks of the wall screen. Paste into the browser's
 // console (or a javascript tool) on a paired /kiosk page. It rewrites the
 // /api/kiosk/summary response in this tab only, then reloads the data.
-//   window.__kioskFake = "busy"  (default) a packed day: 14 events, 13 chores, a full week of meals
-//   window.__kioskFake = "empty" nothing scheduled, no chores, no meals, no weather
-//   window.__kioskFake = "long"  busy, with very long titles
+//   window.__kioskFake = "busy"    (default) two calendars ("AJ" busy, "Emily" lighter) over this week and
+//                                  next: ~90 events, all-day and multi-day trips, something starting soon,
+//                                  13 chores, a full week of meals
+//   window.__kioskFake = "empty"   nothing scheduled, no chores, no meals, no weather
+//   window.__kioskFake = "long"    busy, with very long titles
+//   window.__kioskFake = "loading" calendars still downloading (right after a server restart)
+//   window.__kioskFake = "partial" AJ loaded, Emily still downloading
 // Reload the page to go back to real data.
 (() => {
   const real = window.__realFetch || window.fetch; window.__realFetch = real;
@@ -14,11 +18,34 @@
     const s = await response.json();
     const day = (n) => { const d = new Date(`${s.today}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
     const at = (n, h, m = 0) => { const d = new Date(`${day(n)}T00:00:00`); d.setHours(h, m); return d.toISOString(); };
-    const titles = ["Soccer practice", "Dentist – Emma", "Piano lesson", "Team standup", "Grocery pickup", "Book club", "Swim meet", "Parent–teacher conference"];
+    const monday = (() => { const d = new Date(`${s.today}T12:00:00`); return -((d.getDay() + 6) % 7); })();
+    const ajWork = ["Team standup", "Client call – Hendricks", "1:1 with Sam", "Pipeline review", "Lunch with Mark", "Board prep", "Site visit", "Quarterly planning", "Investor update", "Coffee – Dana"];
+    const emily = ["Book club", "Yoga", "Dentist – Emma", "Piano lesson – Liam", "PTA meeting", "Haircut", "Volunteer at school library"];
     const events = [];
-    for (let n = 0; n < 14; n++) for (let i = 0; i < (n % 3 === 1 ? 0 : (n === 0 ? 6 : 1 + (n % 4))); i++)
-      events.push({ id: `f${n}-${i}`, title: titles[(n + i) % titles.length], start: at(n, 8 + i * 2), end: at(n, 9 + i * 2), allDay: false, calendar: "Family" });
-    events.unshift({ id: "allday", title: "No school – teacher workday", start: s.today, end: null, allDay: true, calendar: "Family" });
+    let id = 0;
+    const add = (calendar, title, start, end, allDay = false) => events.push({ id: `f${id++}`, title, start, end, allDay, calendar });
+    for (let n = monday; n < monday + 14; n++) {
+      const dow = (n - monday) % 7;
+      const weekend = dow >= 5;
+      // AJ: a work calendar mixed with family, ~6 a weekday.
+      const ajCount = weekend ? (dow === 5 ? 2 : 0) : 4 + ((n + 7) % 4);
+      for (let i = 0; i < ajCount; i++) add("AJ", weekend ? ["Soccer – Liam vs. Eagan", "Hockey practice"][i] : ajWork[(n * 3 + i + 20) % ajWork.length], at(n, 8 + i * 1.5 | 0, (i % 2) * 30), at(n, 9 + i * 1.5 | 0, (i % 2) * 30));
+      // Emily: lighter, ~8 a week.
+      if (dow % 2 === 0 || dow === 5) add("Emily", emily[(n + 10) % emily.length], at(n, 17 + (n % 2)), at(n, 18 + (n % 2)));
+    }
+    // Something starting soon and something on now, today.
+    const nowD = new Date();
+    add("Emily", "Pick up Emma from swim", new Date(nowD.getTime() + 25 * 60_000).toISOString(), new Date(nowD.getTime() + 55 * 60_000).toISOString());
+    add("AJ", "Focus time", new Date(nowD.getTime() - 20 * 60_000).toISOString(), new Date(nowD.getTime() + 40 * 60_000).toISOString());
+    // All-day and multi-day: bars along the top.
+    add("Emily", "No school – teacher workday", day(0), day(1), true);
+    add("AJ", "Cabin weekend", day(monday + 4), day(monday + 7), true);
+    add("Emily", "Grandma visiting", day(monday + 2), day(monday + 5), true);
+    add("AJ", "Chicago work trip", at(monday + 8, 6), at(monday + 10, 20));
+    add("Emily", "Liam's birthday", day(monday + 10), day(monday + 11), true);
+    add("AJ", "Christmas break", day(monday + 11), day(monday + 21), true);
+    add("Emily", "Trash & recycling", day(monday + 3), null, true);
+    events.sort((a, b) => a.start.localeCompare(b.start));
     const people = [["Emma", "#e11d48", "E"], ["Liam", "#2563eb", "L"], ["Noah", "#16a34a", "N"]];
     const choreTitles = ["Feed the dog", "Empty dishwasher", "Make bed", "Take out recycling", "Practice reading 20 min", "Clean up toys"];
     const chores = Array.from({ length: 13 }, (_, i) => { const p = people[i % 3]; return { id: `c${i}`, title: choreTitles[i % 6], assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: s.today, isOverdue: i === 2, points: 1, awaitingApproval: i === 4 }; });
@@ -30,9 +57,12 @@
                        { id: "r2", title: "Pack swim bag", time: "15:00", personName: "Emma", personColor: "#e11d48", personInitials: "E", doneToday: false, days: 127, onDate: null }];
     const mode = window.__kioskFake || "busy";
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, meals: [], chores: [], reminders: [], maintenance: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; }
     const merged = { ...s, weather, meals, chores, reminders, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
-      calendar: { configured: true, events, failedCalendars: [] }, ...(window.__fakeExtra || {}) };
+      calendar: mode === "partial"
+        ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
+        : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };
     return new Response(JSON.stringify(merged), { status: 200, headers: { "Content-Type": "application/json" } });
   };
   document.dispatchEvent(new Event("visibilitychange"));

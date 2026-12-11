@@ -15,6 +15,7 @@ import { MAX_TIMERS, TimerLayer, TimerSheet, useKioskTimers } from "@/components
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { MusicTab } from "@/components/kiosk/KioskMusic";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
+import { CalendarTab, calendarColors, colorOf, type CalendarColor, type KioskCalendar, type KioskEvent } from "@/components/kiosk/KioskCalendar";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 
 interface KioskWeather {
@@ -31,7 +32,6 @@ interface KioskWeather {
   sunset: string | null;
   forecast: Array<{ date: string; highF: number; lowF: number; code: number; rainChancePct: number }>;
 }
-interface KioskEvent { id: string; title: string; start: string; end: string | null; allDay: boolean; calendar: string }
 interface KioskChore {
   id: string; title: string; assigneeName: string | null; assigneeColor: string | null;
   assigneeInitials: string | null; dueDate: string | null; isOverdue: boolean; points: number; awaitingApproval: boolean;
@@ -52,7 +52,8 @@ interface KioskSummary {
   chores: KioskChore[];
   maintenance: KioskMaintenance[];
   reminders: KioskReminder[];
-  calendar: { configured: boolean; events: KioskEvent[]; failedCalendars: string[] };
+  /** `pending`: calendars still downloading after a server restart; the next refresh has them. */
+  calendar: KioskCalendar;
 }
 
 type Tab = "home" | "calendar" | "chores" | "meals" | "teams" | "music";
@@ -64,6 +65,8 @@ type LoadState =
   | { kind: "ready"; summary: KioskSummary };
 
 const REFRESH_MS = 60_000;
+/** While a calendar is still downloading (right after a server restart), check back sooner. */
+const PENDING_REFRESH_MS = 10_000;
 const BACK_TO_HOME_MS = 2 * 60_000;
 const NO_REMINDERS: KioskReminder[] = [];
 const NIGHT_PEEK_MS = 2 * 60_000;
@@ -182,11 +185,14 @@ const CARD_CHROME = 78;
 function Card({ title, Icon, children, className = "", tone = "primary", aside, rows }: {
   title: string; Icon: LucideIcon; children: React.ReactNode; className?: string; tone?: Tone; aside?: React.ReactNode;
   /** For a card that grows into free space: never taller than these rows need, so the photo shows around it. */
-  rows?: { count: number; height: number; cap?: boolean };
+  /** `full`: the screen has room for every row, so ask for it (a card sized by its own content would otherwise stay as small as it first measured). */
+  rows?: { count: number; height: number; cap?: boolean; full?: boolean };
 }) {
   const maxHeight = rows?.cap ? CARD_CHROME + Math.max(1, rows.count) * rows.height : undefined;
   // Never squeezed below its first row (plus "+N more"), so a card can't end up all title.
-  const minHeight = rows ? CARD_CHROME + (rows.count === 0 ? 52 : rows.height + (rows.count > 1 ? MORE_ROW : 0)) : undefined;
+  const minHeight = !rows ? undefined
+    : rows.full && rows.count > 0 ? CARD_CHROME + rows.count * rows.height
+    : CARD_CHROME + (rows.count === 0 ? 52 : rows.height + (rows.count > 1 ? MORE_ROW : 0));
   return (
     <section className={`flex min-h-0 shrink-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS} ${className}`} style={{ maxHeight, minHeight }}>
       <h2 className="mb-2 flex shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground">
@@ -536,13 +542,14 @@ const HOME_CHIPS = 68;
 const HOME_CHORES = 72;
 const HOME_GAP = 12;
 const HOME_FORECAST = 150;
-function TodayRow({ item, now, today }: { item: TodayItem; now: Date; today: string }) {
+function TodayRow({ item, now, today, colors }: { item: TodayItem; now: Date; today: string; colors: Map<string, CalendarColor> }) {
   if (item.kind === "event") {
     const isPast = !item.event.allDay && new Date(item.event.end ?? item.event.start) <= now;
+    const color = colorOf(colors, item.event.calendar);
     return (
       <div className={`flex w-full items-center gap-4 ${isPast ? "opacity-45" : ""}`}>
-        <span className="h-9 w-1.5 shrink-0 rounded-full bg-primary" />
-        <span className="w-28 shrink-0 text-lg font-bold tabular-nums text-primary">{eventTime(item.event)}</span>
+        <span className={`h-9 w-1.5 shrink-0 rounded-full ${color.dot}`} />
+        <span className={`w-28 shrink-0 text-lg font-bold tabular-nums ${color.text}`}>{eventTime(item.event)}</span>
         <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{item.event.title}</span>
       </div>
     );
@@ -578,6 +585,8 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
   const todayDow = new Date(`${today}T12:00:00`).getDay();
   const dinner = summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner");
   const upNext = nextEvent(todayEvents, now);
+  const colors = useMemo(() => calendarColors(summary.calendar), [summary.calendar]);
+  const calendarLoading = (summary.calendar.pending?.length ?? 0) > 0;
 
   // A glance, not everything: only what's still to come today, at most three.
   // The full lists live on their own tabs.
@@ -608,6 +617,7 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
   const showComingUp = roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpMin, HOME_CHORES) : comingUpMin + HOME_GAP + HOME_CHORES));
   const sideBySide = shape.wide && showComingUp;
   const comingUpFull = upcoming.length === 0 ? comingUpMin : CARD_CHROME + upcoming.length * TODAY_ROW;
+  const comingUpFits = roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpFull, HOME_CHORES) : comingUpFull + HOME_GAP + HOME_CHORES));
   const showForecast = !!summary.weather && !shape.short && showComingUp
     && roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpFull, HOME_CHORES) : comingUpFull + HOME_GAP + HOME_CHORES) + HOME_GAP + HOME_FORECAST);
 
@@ -615,7 +625,7 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
     <div ref={ref} className="flex h-full flex-col gap-3">
       {showChips && <div className="grid shrink-0 grid-cols-2 gap-3">
         <GlassChip Icon={CalendarDays} label={upNext ? (upNext.allDay ? "Today" : `Next · ${eventTime(upNext)}`) : "Calendar"}>
-          {upNext ? upNext.title : summary.calendar.configured ? "Nothing else today" : "No calendar yet"}
+          {upNext ? upNext.title : calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today" : "No calendar yet"}
         </GlassChip>
         <GlassChip Icon={UtensilsCrossed} label="Dinner">
           {dinner ? dinner.meal : "Not planned yet"}
@@ -623,15 +633,15 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
       </div>}
 
       {showChores && <div className={sideBySide ? "grid shrink-0 grid-cols-2 items-start gap-3" : "flex shrink-0 flex-col gap-3"}>
-        {showComingUp && <Card title="Coming up" Icon={CalendarDays} rows={{ count: upcoming.length, height: TODAY_ROW }}>
+        {showComingUp && <Card title="Coming up" Icon={CalendarDays} rows={{ count: upcoming.length, height: TODAY_ROW, full: comingUpFits }}>
           {upcoming.length === 0 ? (
-            <Empty>{summary.calendar.configured ? "Nothing else today." : "No calendar yet. Add one in Settings → Calendar & weather."}</Empty>
+            <Empty>{calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today." : "No calendar yet. Add one in Settings → Calendar & weather."}</Empty>
           ) : (
             <FitList
               items={upcoming}
               rowHeight={TODAY_ROW}
               keyOf={item => item.key}
-              render={item => <TodayRow item={item} now={now} today={today} />}
+              render={item => <TodayRow item={item} now={now} today={today} colors={colors} />}
               more={hidden => <MoreButton hidden={hidden} label="Calendar" onClick={() => onOpen("calendar")} />}
             />
           )}
@@ -659,55 +669,6 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
       {/* On a short screen (or under timers) the forecast gives its room to today's glance. */}
       {showForecast && summary.weather && <div className="mt-auto"><ForecastStrip weather={summary.weather} today={today} /></div>}
     </div>
-  );
-}
-
-function CalendarTab({ summary, shape }: { summary: KioskSummary; shape: ScreenShape }) {
-  const rows = useMemo<PagedRow[]>(() => {
-    const result: PagedRow[] = [];
-    for (let index = 0; index < 14; index++) {
-      const day = addDays(summary.today, index);
-      const events = eventsOnDay(summary.calendar.events, day);
-      const isToday = day === summary.today;
-      result.push({
-        key: day,
-        heading: true,
-        height: shape.compact ? 44 : 52,
-        node: (
-          <h2 className={`flex w-full items-baseline gap-3 border-t border-border/60 pt-2 text-xl font-bold first:border-0 ${isToday ? "text-primary" : ""}`}>
-            {dayHeading(day, summary.today)}
-            {events.length === 0 && <span className="text-lg font-medium text-muted-foreground">Free</span>}
-          </h2>
-        ),
-      });
-      for (const event of events) {
-        result.push({
-          key: `${day}-${event.id}`,
-          height: shape.compact ? 48 : 50,
-          node: (
-            <div className="flex w-full items-center gap-4 pl-1">
-              <span className="w-28 shrink-0 text-lg font-bold tabular-nums text-primary">{eventTime(event)}</span>
-              <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{event.title}</span>
-            </div>
-          ),
-        });
-      }
-    }
-    return result;
-  }, [summary.today, summary.calendar.events, shape.compact]);
-
-  if (!summary.calendar.configured) {
-    return <Card title="Calendar" Icon={CalendarDays}><Empty>No calendar is connected yet. Ask whoever set up this screen to add one.</Empty></Card>;
-  }
-  return (
-    <section className={`flex h-full flex-col rounded-[1.75rem] px-6 pb-4 pt-3 ${GLASS}`}>
-      {summary.calendar.failedCalendars.length > 0 && (
-        <p className="mb-2 shrink-0 truncate rounded-2xl bg-amber-100 px-4 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
-          Couldn't load: {summary.calendar.failedCalendars.join(", ")}
-        </p>
-      )}
-      <PagedList rows={rows} resetKey={summary.today} pager={pagerFor(shape)} />
-    </section>
   );
 }
 
@@ -1107,6 +1068,15 @@ export default function Kiosk() {
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("online", onVisible); };
   }, [load]);
 
+  // Right after a server restart calendars take a while to download; until
+  // they're in, check every few seconds instead of every minute.
+  const calendarPending = state.kind === "ready" && (state.summary.calendar.pending?.length ?? 0) > 0;
+  useEffect(() => {
+    if (!calendarPending) return;
+    const timer = window.setInterval(() => void load(), PENDING_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [calendarPending, load]);
+
   // Keep the display from sleeping while it is showing the dashboard.
   useEffect(() => {
     let lock: WakeLockSentinel | null = null;
@@ -1231,7 +1201,7 @@ export default function Kiosk() {
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
         {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} />}
-        {tab === "calendar" && <CalendarTab summary={summary} shape={shape} />}
+        {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
         {tab === "chores" && <ChoresTab summary={summary} shape={shape} />}
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} />}
         {tab === "teams" && <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />}

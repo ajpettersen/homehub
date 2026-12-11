@@ -46,6 +46,8 @@ const calendarFailures = new Map<string, { at: number; error: unknown }>();
 const FAILURE_COOLDOWN_MS = 5 * 60_000;
 /** An older copy is still worth showing while a fresh one downloads: events two days old are mostly still right. */
 const STALE_OK_MS = 3 * 24 * 60 * 60_000;
+/** How far back calendars are read: the start of the current Monday-based week, with a day to spare. */
+const PAST_DAYS = 8;
 /** The wall screen never waits longer than this for calendars; slower ones fill in on its next refresh. */
 export const CALENDAR_WAIT_MS = 3_000;
 
@@ -287,7 +289,10 @@ export async function getKioskCalendar(
   days = 14,
   waitMs = CALENDAR_WAIT_MS,
 ): Promise<{ events: KioskCalendarEvent[]; errors: string[]; pending: string[] }> {
-  const from = new Date(Date.now() - 24 * 60 * 60_000);
+  // Back to this week's Monday (up to 6 days, plus a day for time zones), so
+  // the wall screen's week view shows the days already gone. Everything that
+  // only cares about what's ahead (voice, Settings) filters by date itself.
+  const from = new Date(Date.now() - PAST_DAYS * 24 * 60 * 60_000);
   const to = new Date(Date.now() + days * 24 * 60 * 60_000);
   const results: Array<PromiseSettledResult<KioskCalendarEvent[]> | undefined> = new Array(sources.length);
   // One calendar at a time, so a few big calendars never sit in memory together.
