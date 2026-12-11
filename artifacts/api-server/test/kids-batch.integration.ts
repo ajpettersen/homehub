@@ -37,6 +37,8 @@ assert.equal(cleanScreenText("<script>alert(1)</script>", 60), null);
 assert.equal(cleanScreenText("see https://example.com", 60), null);
 assert.equal(cleanScreenText("www.example.net", 60), null);
 assert.equal(cleanScreenText("mail me@x.co", 60), null);
+assert.equal(cleanScreenText("join discord.gg/abc", 60), null);
+assert.equal(cleanScreenText("Mr. Clean spray", 60), "Mr. Clean spray");
 assert.equal(cleanScreenText("line\nbreak", 60), "line break");
 assert.equal(cleanScreenText("tab\u0007bell", 60), null);
 assert.equal(cleanScreenText("🍕🍕🍕", 60), null);
@@ -148,14 +150,14 @@ try {
     assert.equal((await movePointsToWallet(tx, { householdId: 1, memberId: 1, points: 1, createdBy: "parent" })).kind, "noValue");
 
     // --- Grocery requests ---------------------------------------------------
-    const asked = await requestGroceryItem({ householdId: 1, memberId: 5, text: " Goldfish  crackers " }, pass, tx);
+    const asked = await requestGroceryItem({ householdId: 1, memberId: 5, text: " Goldfish  crackers " }, pass, tx, []);
     assert.equal(asked.ok, true);
     assert.equal(asked.ok && asked.text, "Goldfish crackers");
     // Only a child of this household, plain words, and moderation must pass.
-    assert.equal((await requestGroceryItem({ householdId: 1, memberId: 2, text: "Wine" }, pass, tx)).ok, false);
-    assert.equal((await requestGroceryItem({ householdId: 1, memberId: 3, text: "Chips" }, pass, tx)).ok, false);
-    assert.equal((await requestGroceryItem({ householdId: 1, memberId: 5, text: "http://x.io" }, pass, tx)).ok, false);
-    const flagged = await requestGroceryItem({ householdId: 1, memberId: 5, text: "Something rude" }, flagAll, tx);
+    assert.equal((await requestGroceryItem({ householdId: 1, memberId: 2, text: "Wine" }, pass, tx, [])).ok, false);
+    assert.equal((await requestGroceryItem({ householdId: 1, memberId: 3, text: "Chips" }, pass, tx, [])).ok, false);
+    assert.equal((await requestGroceryItem({ householdId: 1, memberId: 5, text: "http://x.io" }, pass, tx, [])).ok, false);
+    const flagged = await requestGroceryItem({ householdId: 1, memberId: 5, text: "Something rude" }, flagAll, tx, []);
     assert.equal(!flagged.ok && flagged.status, 422);
     // Nothing joins a list until a parent approves.
     assert.equal((await tx.select().from(groceryItemsTable)).length, 0);
@@ -184,16 +186,16 @@ try {
     assert.equal((await tx.select().from(groceryItemsTable)).length, 1);
 
     // Decline leaves the list alone.
-    const second = await requestGroceryItem({ householdId: 1, memberId: 1, text: "Candy" }, pass, tx);
+    const second = await requestGroceryItem({ householdId: 1, memberId: 1, text: "Candy" }, pass, tx, []);
     assert.equal(second.ok, true);
     assert.equal((await declineGroceryRequest({ householdId: 1, requestId: second.ok ? second.id : 0, decidedBy: "parent" }, tx)).kind, "ok");
     assert.equal((await tx.select().from(groceryItemsTable)).length, 1);
 
     // Daily cap per household.
     for (let i = 2; i < GROCERY_REQUESTS_PER_DAY; i += 1) {
-      assert.equal((await requestGroceryItem({ householdId: 1, memberId: 4, text: `Thing ${i}` }, pass, tx)).ok, true);
+      assert.equal((await requestGroceryItem({ householdId: 1, memberId: 4, text: `Thing ${i}` }, pass, tx, [])).ok, true);
     }
-    const capped = await requestGroceryItem({ householdId: 1, memberId: 4, text: "One more" }, pass, tx);
+    const capped = await requestGroceryItem({ householdId: 1, memberId: 4, text: "One more" }, pass, tx, []);
     assert.equal(!capped.ok && capped.status, 429);
     const total = await tx.select({ id: groceryRequestsTable.id }).from(groceryRequestsTable);
     assert.equal(total.length, GROCERY_REQUESTS_PER_DAY);

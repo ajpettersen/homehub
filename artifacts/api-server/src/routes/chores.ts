@@ -527,12 +527,13 @@ router.put("/chores/:id", async (req, res) => {
     if (everyKid) {
       const [saved] = await db.select().from(choresTable).where(eq(choresTable.id, id)).limit(1);
       if (saved) {
-        // Skip kids who already have this chore still to do.
+        // Skip kids who already have this chore at all, done or not: a fresh
+        // copy of one they finished today would let them earn it twice.
         const already = await db.select({ assigneeId: choresTable.assigneeId }).from(choresTable).where(and(
           eq(choresTable.propertyId, saved.propertyId),
+          eq(choresTable.frequency, saved.frequency),
           sql`lower(${choresTable.title}) = lower(${saved.title})`,
           inArray(choresTable.assigneeId, everyKid),
-          isNull(choresTable.completedAt),
         ));
         const has = new Set(already.map(row => row.assigneeId));
         const missing = everyKid.filter(kidId => !has.has(kidId));

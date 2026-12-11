@@ -6,7 +6,7 @@
  * is short plain words, that OpenAI moderation passes (failing closed), and
  * the daily caps.
  */
-import { and, count, eq, gte, inArray } from "drizzle-orm";
+import { and, count, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   db,
   familyMembersTable,
@@ -19,7 +19,7 @@ import { openai } from "@workspace/integrations-openai-ai-server";
 import { addMaintenanceDays } from "./maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput } from "./reminders";
 import { countLiveReminders } from "../routes/reminders";
-import { VOICE_REMINDER_LIMITS, takeVoiceSlot } from "./voiceLimits";
+import { SCREEN_REQUEST_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot, type LimitRule } from "./voiceLimits";
 import { isFlagged, type VoiceAiClient } from "./voiceAi";
 
 type Db = typeof db;
@@ -32,6 +32,8 @@ export const KID_REMINDER_MAX = 60;
 export const GROCERY_REQUESTS_PER_DAY = 15;
 /** Waiting grocery requests per household before a parent has to look. */
 export const GROCERY_PENDING_MAX = 30;
+/** First half of the advisory lock key that serialises one household's grocery requests. */
+const GROCERY_LOCK_KEY = 64_001;
 
 /**
  * Short plain words only: no links, markup, control characters or emoji
@@ -43,7 +45,9 @@ export function cleanScreenText(value: unknown, max: number): string | null {
   if (!text || text.length > max) return null;
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f<>{}[\]\\`|^~]/.test(text)) return null;
-  if (/(https?:|www\.|\.(com|net|org|io|ly)\b|@)/i.test(text)) return null;
+  if (/(https?:|www\.|@)/i.test(text)) return null;
+  // Anything shaped like a domain ("discord.gg", "site.io/x").
+  if (/[\p{L}\p{N}]\.[a-z]{2,}(\/|\b)/iu.test(text)) return null;
   // Letters (any language), digits, spaces and everyday punctuation.
   if (!/^[\p{L}\p{N} .,'’!?&()%+\-/:#*"]+$/u.test(text)) return null;
   if (!/[\p{L}\p{N}]/u.test(text)) return null;
@@ -84,6 +88,7 @@ export type KidReminderResult =
 export async function addKidReminder(
   args: { householdId: number; memberId: number; title: unknown; day: unknown; time: unknown; today: string },
   moderate: Moderator = moderateScreenText,
+  limits: LimitRule[] = SCREEN_REQUEST_LIMITS,
 ): Promise<KidReminderResult> {
   if (args.day !== "today" && args.day !== "tomorrow") return { ok: false, status: 400, error: "Pick today or tomorrow." };
   const title = cleanScreenText(args.title, KID_REMINDER_MAX);
@@ -93,11 +98,15 @@ export async function addKidReminder(
   const onDate = args.day === "tomorrow" ? addMaintenanceDays(args.today, 1) : args.today;
   const parsed = parseReminderInput({ title, time: args.time, onDate, days: 0, familyMemberId: kid.id }, null);
   if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
-  if (await moderate([title])) return { ok: false, status: 422, error: "That one can't go on the screen. Try different words." };
-  // Shares voice's daily allowance: the screen adds at most 10 reminders a day.
+  // Every attempt counts, flagged or not, before the (paid-account) moderation
+  // call, so a screen can't loop it. Shares voice's 10-a-day reminder allowance.
+  if (!takeVoiceSlot(limits, args.householdId)) {
+    return { ok: false, status: 429, error: "Slow down a little and try again in a minute." };
+  }
   if (!takeVoiceSlot(VOICE_REMINDER_LIMITS, args.householdId)) {
     return { ok: false, status: 429, error: "That's enough new reminders for today. A parent can add more in the app." };
   }
+  if (await moderate([title])) return { ok: false, status: 422, error: "That one can't go on the screen. Try different words." };
   if (await countLiveReminders(args.householdId, args.today) >= MAX_REMINDERS) {
     return { ok: false, status: 409, error: "The reminder list is full. Ask a parent to clear some." };
   }
@@ -116,33 +125,42 @@ export async function requestGroceryItem(
   args: { householdId: number; memberId: number; text: unknown },
   moderate: Moderator = moderateScreenText,
   ex: Executor = db,
+  limits: LimitRule[] = SCREEN_REQUEST_LIMITS,
 ): Promise<GroceryRequestResult> {
   const text = cleanScreenText(args.text, GROCERY_REQUEST_MAX);
   if (!text) return { ok: false, status: 400, error: `Use plain words, up to ${GROCERY_REQUEST_MAX} letters.` };
   const kid = await findKid(ex, args.householdId, args.memberId);
   if (!kid) return { ok: false, status: 404, error: "Pick your name again." };
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [recent] = await ex.select({ n: count() }).from(groceryRequestsTable).where(and(
-    eq(groceryRequestsTable.householdId, args.householdId),
-    gte(groceryRequestsTable.createdAt, since),
-  ));
-  if ((recent?.n ?? 0) >= GROCERY_REQUESTS_PER_DAY) {
-    return { ok: false, status: 429, error: "That's enough grocery asks for today. Try again tomorrow." };
-  }
-  const [pending] = await ex.select({ n: count() }).from(groceryRequestsTable).where(and(
-    eq(groceryRequestsTable.householdId, args.householdId),
-    eq(groceryRequestsTable.status, "pending"),
-  ));
-  if ((pending?.n ?? 0) >= GROCERY_PENDING_MAX) {
-    return { ok: false, status: 409, error: "Lots are already waiting. Ask a parent to look at those first." };
+  if (!takeVoiceSlot(limits, args.householdId)) {
+    return { ok: false, status: 429, error: "Slow down a little and try again in a minute." };
   }
   if (await moderate([text])) return { ok: false, status: 422, error: "That one can't go on the list. Try different words." };
-  const [created] = await ex.insert(groceryRequestsTable).values({
-    householdId: args.householdId,
-    memberId: kid.id,
-    text,
-    status: "pending",
-  }).returning({ id: groceryRequestsTable.id });
+  // Count and insert under a per-household lock, so requests sent at once
+  // can't all pass the caps.
+  const outcome = await ex.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${GROCERY_LOCK_KEY}, ${args.householdId})`);
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const [recent] = await tx.select({ n: count() }).from(groceryRequestsTable).where(and(
+      eq(groceryRequestsTable.householdId, args.householdId),
+      gte(groceryRequestsTable.createdAt, since),
+    ));
+    if ((recent?.n ?? 0) >= GROCERY_REQUESTS_PER_DAY) return "daily" as const;
+    const [pending] = await tx.select({ n: count() }).from(groceryRequestsTable).where(and(
+      eq(groceryRequestsTable.householdId, args.householdId),
+      eq(groceryRequestsTable.status, "pending"),
+    ));
+    if ((pending?.n ?? 0) >= GROCERY_PENDING_MAX) return "pending" as const;
+    const [row] = await tx.insert(groceryRequestsTable).values({
+      householdId: args.householdId,
+      memberId: kid.id,
+      text,
+      status: "pending",
+    }).returning({ id: groceryRequestsTable.id });
+    return row;
+  });
+  if (outcome === "daily") return { ok: false, status: 429, error: "That's enough grocery asks for today. Try again tomorrow." };
+  if (outcome === "pending") return { ok: false, status: 409, error: "Lots are already waiting. Ask a parent to look at those first." };
+  const created = outcome;
   return { ok: true, id: created.id, text };
 }
 
