@@ -90,6 +90,8 @@ function completionWindowElapsed(
   if (!chore.completedAt) return false;
   const ageHours = (now - chore.completedAt.getTime()) / (1000 * 60 * 60);
   switch (chore.frequency) {
+    // A one-off stays done; it never comes back as a next occurrence.
+    case "once": return false;
     case "daily": return ageHours >= 20;
     case "weekly": return ageHours >= 6 * 24;
     case "biweekly": return ageHours >= 13 * 24;

@@ -49,6 +49,7 @@ const allowedTests = new Set([
     "ecobee-client.test.ts",
     "simplisafe-client.test.ts",
     "chore-points.integration.ts",
+    "kiosk-chores.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

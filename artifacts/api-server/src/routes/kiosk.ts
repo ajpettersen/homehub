@@ -31,6 +31,7 @@ import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete } from "./chores";
+import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
 import { kioskPoints, requestReward } from "../lib/chorePoints";
 import { reminderIsOn } from "../lib/reminders";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
@@ -140,8 +141,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       }).from(choresTable).where(and(
         inArray(choresTable.propertyId, scope.propertyIds),
         isNull(choresTable.completedAt),
-        lte(choresTable.dueDate, today),
-      )).orderBy(choresTable.dueDate).limit(40),
+        choreOnScreenBy(today),
+      )).orderBy(...SCREEN_CHORE_ORDER).limit(SCREEN_CHORE_LIMIT),
       noProperties ? [] : db.select({
         id: maintenanceTasksTable.id,
         title: maintenanceTasksTable.title,

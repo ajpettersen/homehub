@@ -48,6 +48,7 @@ import {
 } from "../lib/voiceCommands";
 import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { markChoreComplete } from "./chores";
+import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
 import { countLiveReminders } from "./reminders";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
@@ -173,10 +174,10 @@ async function loadOpenChores(scope: KioskScope, today: string) {
     .where(and(
       inArray(choresTable.propertyId, scope.propertyIds),
       isNull(choresTable.completedAt),
-      lte(choresTable.dueDate, today),
+      choreOnScreenBy(today),
     ))
-    .orderBy(choresTable.dueDate)
-    .limit(40);
+    .orderBy(...SCREEN_CHORE_ORDER)
+    .limit(SCREEN_CHORE_LIMIT);
 }
 
 /** Chores due by today that are already done, to answer "I finished…" said a second time. */
@@ -191,7 +192,7 @@ async function loadDoneChores(scope: KioskScope, today: string) {
     .where(and(
       inArray(choresTable.propertyId, scope.propertyIds),
       isNotNull(choresTable.completedAt),
-      lte(choresTable.dueDate, today),
+      choreOnScreenBy(today),
     ))
     .orderBy(desc(choresTable.completedAt))
     .limit(40);
