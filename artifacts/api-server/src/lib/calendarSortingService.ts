@@ -164,6 +164,7 @@ export async function getWallScreenCalendar(
     calendar: result.event.calendar,
     kind: result.kind,
     people: assigned[index]?.memberIds ?? [],
+    peopleBy: assigned[index]?.by,
   })));
   const events: ScreenCalendarEvent[] = merged.map(event => ({
     id: event.id,

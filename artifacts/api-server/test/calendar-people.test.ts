@@ -217,6 +217,13 @@ const limitsOf = (perDay: number) => [{ limiter: new SlidingWindowLimiter(perDay
   assert.deepEqual(merged[0].calendars, ["Emily", "AJ work"]);
   assert.equal(merged[0].kind, "family", "family if any copy is");
   assert.deepEqual(mergeDuplicates([]), []);
+  // A parent's choice on one copy beats the AI on the other (even "nobody in particular").
+  const chosen = mergeDuplicates([
+    { ...base, id: "a", title: "Show", calendar: "One", kind: "family" as const, people: [3, 4], peopleBy: "ai" as const },
+    { ...base, id: "b", title: "Show", calendar: "Two", kind: "family" as const, people: [], peopleBy: "parent" as const },
+    { ...base, id: "c", title: "Show", calendar: "Three", kind: "family" as const, people: [5], peopleBy: "name" as const },
+  ]);
+  assert.deepEqual(chosen[0].people, []);
 }
 
 console.log("calendar people tests passed");

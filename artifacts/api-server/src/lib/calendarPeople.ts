@@ -353,6 +353,8 @@ export interface MergeableEvent {
   calendar: string;
   kind: "family" | "work";
   people: number[];
+  /** How `people` was picked; a parent's choice on any copy beats every other copy's. */
+  peopleBy?: AssignedBy;
 }
 
 function sameEventKey(event: MergeableEvent): string {
@@ -361,7 +363,8 @@ function sameEventKey(event: MergeableEvent): string {
 
 /**
  * One entry per title and start time: its people are everyone's (first one's
- * order first), `calendars` lists every calendar it came from, and it counts
+ * order first), unless a parent chose for some copy: then only the parents'
+ * choices count. `calendars` lists every calendar it came from, and it counts
  * as family if any copy does. Order is kept (the first copy's place).
  */
 export function mergeDuplicates<E extends MergeableEvent>(events: E[]): Array<E & { calendars: string[] }> {
@@ -373,7 +376,12 @@ export function mergeDuplicates<E extends MergeableEvent>(events: E[]): Array<E 
       merged.set(key, { ...event, people: [...event.people], calendars: [event.calendar] });
       continue;
     }
-    for (const id of event.people) if (!existing.people.includes(id)) existing.people.push(id);
+    if (event.peopleBy === "parent" && existing.peopleBy !== "parent") {
+      existing.people = [...event.people];
+      existing.peopleBy = "parent";
+    } else if (event.peopleBy === "parent" || existing.peopleBy !== "parent") {
+      for (const id of event.people) if (!existing.people.includes(id)) existing.people.push(id);
+    }
     if (!existing.calendars.includes(event.calendar)) existing.calendars.push(event.calendar);
     if (event.kind === "family") existing.kind = "family";
     if (event.end && (!existing.end || event.end > existing.end)) existing.end = event.end;
