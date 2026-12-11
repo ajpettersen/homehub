@@ -11,8 +11,12 @@ import {
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { getVoiceGeneralQuestions, saveVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
+import { getAllowExplicit, saveAllowExplicit } from "../lib/kioskMusicSettings";
+import { EXPLICIT_LIMITS, forgetSearchCache } from "../lib/musicSearch";
 import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
+import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
+import { calendarSorter, getFamilyOnly, isCurrentEventKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
 import {
   MAX_CALENDARS,
@@ -293,10 +297,10 @@ function requireWallScreenAdmin(res: Response) {
 }
 
 /** Calendar links are secret, so Settings only ever sees where they point. */
-function describeCalendar(source: { label: string; url: string }) {
+function describeCalendar(source: { label: string; url: string; kind?: unknown }) {
   let host = "calendar";
   try { host = new URL(source.url).hostname; } catch { /* keep the default */ }
-  return { label: source.label, host };
+  return { label: source.label, host, kind: calendarKind(source.kind) };
 }
 
 /** GET /api/household/kiosk-exit-pin — whether leaving the wall screen asks for a PIN (never the PIN). */
@@ -337,6 +341,38 @@ router.delete("/household/kiosk-exit-pin", async (req, res) => {
     res.json({ set: false });
   } catch (err) {
     req.log.error({ err }, "Failed to remove the wall screen exit PIN");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-music — whether music may include explicit songs (wall screen, desktop player, voice). */
+router.get("/household/kiosk-music", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    res.json({ allowExplicit: await getAllowExplicit(scope.householdId), explicitLimits: EXPLICIT_LIMITS });
+  } catch (err) {
+    req.log.error({ err }, "Failed to load music settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-music {allowExplicit} — admin only. Off (kid-safe) by default. */
+router.put("/household/kiosk-music", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const allowExplicit = req.body?.allowExplicit;
+    if (typeof allowExplicit !== "boolean") {
+      res.status(400).json({ error: "Send { allowExplicit: true or false }." });
+      return;
+    }
+    await saveAllowExplicit(scope.householdId, allowExplicit);
+    // Searches remembered with the old setting shouldn't be shown again.
+    forgetSearchCache(scope.householdId);
+    res.json({ allowExplicit, explicitLimits: EXPLICIT_LIMITS });
+  } catch (err) {
+    req.log.error({ err }, "Failed to save music settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -397,6 +433,11 @@ router.post("/household/kiosk-calendars", async (req, res) => {
     if (!scope) return;
     const label = typeof req.body?.label === "string" ? req.body.label.trim().slice(0, 40) : "";
     const url = normalizeCalendarUrl(req.body?.url);
+    const kind = req.body?.kind === undefined ? "mixed" : req.body.kind;
+    if (!CALENDAR_KINDS.includes(kind)) {
+      res.status(400).json({ error: "Choose Family, Work or Mixed for the calendar." });
+      return;
+    }
     if (!label) {
       res.status(400).json({ error: "Give the calendar a name, like Family or Soccer." });
       return;
@@ -426,7 +467,7 @@ router.post("/household/kiosk-calendars", async (req, res) => {
       res.status(400).json({ code: problem, error: CALENDAR_PROBLEM_MESSAGES[problem] });
       return;
     }
-    await saveKioskCalendars(scope.householdId, [...current, { label, url }]);
+    await saveKioskCalendars(scope.householdId, [...current, { label, url, kind: kind as CalendarKind }]);
     res.status(201).json({ ok: true });
   } catch (err) {
     req.log.error({ err }, "Failed to add a wall screen calendar");
@@ -449,6 +490,97 @@ router.delete("/household/kiosk-calendars/:index", async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     req.log.error({ err }, "Failed to remove a wall screen calendar");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-calendars/:index/kind {kind} — Family, Work or Mixed (the AI sorts each event). */
+router.put("/household/kiosk-calendars/:index/kind", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const kind = req.body?.kind;
+    if (!CALENDAR_KINDS.includes(kind)) {
+      res.status(400).json({ error: "Choose Family, Work or Mixed for the calendar." });
+      return;
+    }
+    const index = Number(req.params.index);
+    const config = await getKioskFeedConfig(scope.householdId);
+    if (config.calendarsFromEnv || !Number.isInteger(index) || index < 0 || index >= config.calendars.length) {
+      res.status(404).json({ error: "That calendar isn't there anymore." });
+      return;
+    }
+    await saveKioskCalendars(scope.householdId, config.calendars.map((source, i) => (i === index ? { ...source, kind: kind as CalendarKind } : source)));
+    res.json({ kind });
+  } catch (err) {
+    req.log.error({ err }, "Failed to label a wall screen calendar");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * GET /api/household/kiosk-calendar-sorting — the "family events only" switch
+ * and how the next two weeks' events were sorted (titles are the household's
+ * own; only signed-in admins see them, never the wall screen).
+ */
+router.get("/household/kiosk-calendar-sorting", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const [familyOnly, config] = await Promise.all([getFamilyOnly(scope.householdId), getKioskFeedConfig(scope.householdId)]);
+    const sorted = await listSortedEvents(scope.householdId, config.calendars);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ familyOnly, ...sorted });
+  } catch (err) {
+    req.log.error({ code: (err as { code?: string })?.code ?? (err as Error)?.name }, "Failed to load calendar sorting");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-calendar-sorting {familyOnly} */
+router.put("/household/kiosk-calendar-sorting", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const familyOnly = req.body?.familyOnly;
+    if (typeof familyOnly !== "boolean") {
+      res.status(400).json({ error: "familyOnly must be true or false" });
+      return;
+    }
+    await saveFamilyOnly(scope.householdId, familyOnly);
+    res.json({ familyOnly });
+  } catch (err) {
+    req.log.error({ code: (err as { code?: string })?.code ?? (err as Error)?.name }, "Failed to save the family events setting");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * PUT /api/household/kiosk-calendar-sorting/events/:key {kind} — a parent's
+ * correction ("family" or "work"), which always wins; null lets the AI decide
+ * again. Only keys of the household's current events are accepted.
+ */
+router.put("/household/kiosk-calendar-sorting/events/:key", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const key = String(req.params.key);
+    const kind = req.body?.kind;
+    if (!SORT_KEY_PATTERN.test(key) || (kind !== "family" && kind !== "work" && kind !== null)) {
+      res.status(400).json({ error: "Choose family or work." });
+      return;
+    }
+    const config = await getKioskFeedConfig(scope.householdId);
+    if (!(await isCurrentEventKey(config.calendars, key))) {
+      res.status(404).json({ error: "That event isn't on the calendar anymore." });
+      return;
+    }
+    await calendarSorter.correct(scope.householdId, key, kind);
+    res.json({ kind });
+  } catch (err) {
+    // Never log `err` itself: it could carry the event's key in a query, and nothing more is needed.
+    req.log.error({ code: (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? (err as Error)?.name },
+      "Failed to save a calendar correction");
     res.status(500).json({ error: "Internal server error" });
   }
 });

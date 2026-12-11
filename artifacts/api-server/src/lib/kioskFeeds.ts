@@ -2,6 +2,7 @@ import { lookup } from "node:dns";
 import { request } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import ical, { type VEvent } from "node-ical";
+import { eventSortKey } from "./calendarSorting";
 
 export interface KioskCalendarEvent {
   id: string;
@@ -11,6 +12,12 @@ export interface KioskCalendarEvent {
   end: string | null;
   allDay: boolean;
   calendar: string;
+  /**
+   * Which calendar and title this is, hashed (lib/calendarSorting.ts), for
+   * sorting family from work events. Server-side only: the wall screen's
+   * summary drops it.
+   */
+  sortKey: string;
 }
 
 export interface KioskWeather {
@@ -37,6 +44,10 @@ const calendarCache = new Map<string, { at: number; events: KioskCalendarEvent[]
 const calendarFetches = new Map<string, Promise<KioskCalendarEvent[]>>();
 const calendarFailures = new Map<string, { at: number; error: unknown }>();
 const FAILURE_COOLDOWN_MS = 5 * 60_000;
+/** An older copy is still worth showing while a fresh one downloads: events two days old are mostly still right. */
+const STALE_OK_MS = 3 * 24 * 60 * 60_000;
+/** The wall screen never waits longer than this for calendars; slower ones fill in on its next refresh. */
+export const CALENDAR_WAIT_MS = 3_000;
 
 /** A parent pressing "Add calendar" again should really try again. */
 export function forgetCalendarFailure(url: string): void {
@@ -202,30 +213,32 @@ function localDateOnly(date: Date): string {
 export async function fetchCalendarEvents(label: string, url: string, from: Date, to: Date): Promise<KioskCalendarEvent[]> {
   const cached = calendarCache.get(url);
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.events;
+  const usable = cached && Date.now() - cached.at < STALE_OK_MS ? cached.events : null;
   const failure = calendarFailures.get(url);
   if (failure && Date.now() - failure.at < FAILURE_COOLDOWN_MS) {
     // Don't refetch a failing or oversized calendar on every poll.
-    if (cached && Date.now() - cached.at < 24 * 60 * 60_000) return cached.events;
+    if (usable) return usable;
     throw failure.error;
   }
   // Join a fetch of the same link that's already running instead of starting another.
   let running = calendarFetches.get(url);
   if (!running) {
-    running = readCalendarEvents(label, url, from, to).finally(() => calendarFetches.delete(url));
+    running = readCalendarEvents(label, url, from, to)
+      .then(events => { calendarFailures.delete(url); return events; }, err => {
+        if (calendarFailures.size >= 50) calendarFailures.delete(calendarFailures.keys().next().value!);
+        calendarFailures.set(url, { at: Date.now(), error: err });
+        throw err;
+      })
+      .finally(() => calendarFetches.delete(url));
     calendarFetches.set(url, running);
   }
-  try {
-    const events = await running;
-    calendarFailures.delete(url);
-    return events;
-  } catch (err) {
-    if (calendarFailures.size >= 50) calendarFailures.delete(calendarFailures.keys().next().value!);
-    calendarFailures.set(url, { at: Date.now(), error: err });
-    // A site that's briefly down shouldn't empty the wall screen: keep showing
-    // what it last said for up to a day.
-    if (cached && Date.now() - cached.at < 24 * 60 * 60_000) return cached.events;
-    throw err;
+  // An older copy answers now and the fresh one lands in the cache for the next
+  // poll. (Big calendars take 10+ seconds; the screen shouldn't sit on Loading.)
+  if (usable) {
+    running.catch(() => undefined);
+    return usable;
   }
+  return running;
 }
 
 async function readCalendarEvents(label: string, url: string, from: Date, to: Date): Promise<KioskCalendarEvent[]> {
@@ -252,13 +265,15 @@ async function readCalendarEvents(label: string, url: string, from: Date, to: Da
       if (events.length >= MAX_EVENTS_PER_CALENDAR) break;
       const allDay = Boolean((instance as { isFullDay?: boolean }).isFullDay);
       const summary = typeof instance.summary === "string" ? instance.summary : (instance.summary as { val?: string } | undefined)?.val;
+      const title = summary?.trim() || "(No title)";
       events.push({
         id: `${label}:${event.uid}:${start.toISOString()}`,
-        title: summary?.trim() || "(No title)",
+        title,
         start: allDay ? localDateOnly(start) : start.toISOString(),
         end: end ? (allDay ? localDateOnly(end) : end.toISOString()) : null,
         allDay,
         calendar: label,
+        sortKey: eventSortKey(url, title),
       });
     }
   }
@@ -270,23 +285,34 @@ async function readCalendarEvents(label: string, url: string, from: Date, to: Da
 export async function getKioskCalendar(
   sources: Array<{ label: string; url: string }>,
   days = 14,
-): Promise<{ events: KioskCalendarEvent[]; errors: string[] }> {
+  waitMs = CALENDAR_WAIT_MS,
+): Promise<{ events: KioskCalendarEvent[]; errors: string[]; pending: string[] }> {
   const from = new Date(Date.now() - 24 * 60 * 60_000);
   const to = new Date(Date.now() + days * 24 * 60 * 60_000);
+  const results: Array<PromiseSettledResult<KioskCalendarEvent[]> | undefined> = new Array(sources.length);
   // One calendar at a time, so a few big calendars never sit in memory together.
-  const results: PromiseSettledResult<KioskCalendarEvent[]>[] = [];
-  for (const source of sources) {
-    results.push(await fetchCalendarEvents(source.label, source.url, from, to)
-      .then(value => ({ status: "fulfilled" as const, value }), reason => ({ status: "rejected" as const, reason })));
-  }
+  // It keeps going after the wait below runs out, filling the cache for next time.
+  const all = (async () => {
+    for (const [index, source] of sources.entries()) {
+      results[index] = await fetchCalendarEvents(source.label, source.url, from, to)
+        .then(value => ({ status: "fulfilled" as const, value }), reason => ({ status: "rejected" as const, reason }));
+    }
+  })();
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([all, new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs); timer.unref?.(); })]);
+  clearTimeout(timer);
+
   const events: KioskCalendarEvent[] = [];
   const errors: string[] = [];
-  results.forEach((result, index) => {
-    if (result.status === "fulfilled") events.push(...result.value);
-    else errors.push(sources[index].label);
+  const pending: string[] = [];
+  sources.forEach((source, index) => {
+    const result = results[index];
+    if (!result) pending.push(source.label);
+    else if (result.status === "fulfilled") events.push(...result.value);
+    else errors.push(source.label);
   });
   events.sort((a, b) => a.start.localeCompare(b.start));
-  return { events, errors };
+  return { events, errors, pending };
 }
 
 /**
@@ -305,6 +331,18 @@ export function dayIconCode(dailyCode: number, cloudMeanPct: number | null | und
 export async function getKioskWeather(latitude: number, longitude: number): Promise<KioskWeather | null> {
   const key = `${latitude},${longitude}`;
   if (weatherCache && weatherCache.key === key && Date.now() - weatherCache.at < 15 * 60_000) return weatherCache.value;
+  // An older forecast answers right away while a fresh one is fetched for next time.
+  if (weatherCache && weatherCache.key === key && Date.now() - weatherCache.at < 6 * 60 * 60_000) {
+    if (!weatherRefresh) weatherRefresh = readKioskWeather(latitude, longitude).catch(() => null).finally(() => { weatherRefresh = null; });
+    return weatherCache.value;
+  }
+  return readKioskWeather(latitude, longitude);
+}
+
+let weatherRefresh: Promise<KioskWeather | null> | null = null;
+
+async function readKioskWeather(latitude: number, longitude: number): Promise<KioskWeather | null> {
+  const key = `${latitude},${longitude}`;
   try {
     const url = new URL("https://api.open-meteo.com/v1/forecast");
     url.searchParams.set("latitude", String(latitude));

@@ -174,7 +174,7 @@ export function systemPrompt(generalQuestions: boolean): string {
   return [
     "You are the voice of a family's kitchen wall screen. Children often talk to it on their own. Be warm, brief and practical.",
     "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, the forecast, music, the screen's timers, the kids' fantasy football teams (if listed) and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
-    "To do something, call a tool. The tools are everything you can do: start or cancel timers, add a one-off reminder for today or tomorrow (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, or start one of the household's own playlists (pick one that fits if asked for a mood). You may call up to three action tools for one request.",
+    "To do something, call a tool. The tools are everything you can do: start or cancel timers, add a one-off reminder for today or tomorrow (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood), or find any song, artist, album or playlist on Spotify by name with play_music. You may call up to three action tools for one request.",
     "Always finish by calling say with what to tell them. After an action, wait for its result before saying it worked. If an action failed, say so plainly.",
     generalQuestions
       ? "You may also answer simple general-knowledge questions a child might ask, like spelling, arithmetic, unit conversions and basic facts, with kind \"general\". You can't look anything up, so don't answer about news, sports scores (other than the household's own fantasy teams in the data), prices or anything else that changes."
@@ -228,6 +228,11 @@ export const VOICE_AI_TOOLS = [
   }),
   tool("play_playlist", "Start one of the household's own playlists.", {
     playlist: { type: "string", description: "A playlist name exactly as in the household data." },
+    speaker: { ...NULLABLE_STRING, description: "A speaker name from the household data, or null." },
+  }),
+  tool("play_music", "Find a song, artist, album or playlist on Spotify by name and play it. The household's own playlists still win if the name matches one. Explicit songs follow the household's setting.", {
+    query: { type: "string", description: "What to search for, like \"Taylor Swift\" or \"Moana soundtrack\"; a few words, no commands." },
+    kind: { type: "string", enum: ["any", "track", "artist", "album", "playlist"], description: "What was asked for, or any." },
     speaker: { ...NULLABLE_STRING, description: "A speaker name from the household data, or null." },
   }),
   tool("say", "What to say out loud. Call it last, once.", {
@@ -360,7 +365,15 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
       if (!cueAllows("music", context.said)) return notUnderstood();
       const name = str(a.playlist, 100);
       if (!name) return notUnderstood();
-      return { type: "music.playlist", name: name.toLowerCase(), speaker: speaker() };
+      return { type: "music.playlist", name: name.toLowerCase(), speaker: speaker(), prefer: null };
+    }
+    case "play_music": {
+      if (!cueAllows("music", context.said)) return notUnderstood();
+      const query = str(a.query, 100);
+      if (!query) return notUnderstood();
+      const kind = a.kind;
+      const prefer = kind === "track" || kind === "artist" || kind === "album" || kind === "playlist" ? kind : null;
+      return { type: "music.playlist", name: query.toLowerCase(), speaker: speaker(), prefer };
     }
     default:
       return notUnderstood();

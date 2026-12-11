@@ -4,7 +4,8 @@ import { and, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { AUDIO_MIME, AUDIO_UPLOAD_MAX_BYTES, checkVoiceClip } from "../lib/voiceAudio";
 import { getKioskScope, requireKioskPairing, type KioskScope } from "../lib/kioskAccess";
-import { getKioskCalendar, getKioskWeather } from "../lib/kioskFeeds";
+import { getKioskWeather } from "../lib/kioskFeeds";
+import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
 import { MAX_SCREEN_TIMERS, runVoiceAi, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
@@ -26,6 +27,7 @@ import {
   type SpokenEvent,
   type VoiceAction,
   planMusic,
+  searchPlayReply,
   speakTime,
   voiceNeedsAi,
   weatherWords,
@@ -37,6 +39,8 @@ import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClien
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
 import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/espnFantasyLeagues";
+import { getAllowExplicit } from "../lib/kioskMusicSettings";
+import { pickBestResult, searchMusic } from "../lib/musicSearch";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
@@ -192,7 +196,8 @@ interface DayEvent { date: string; title: string; allDay: boolean; start: string
 async function loadCalendar(scope: KioskScope, today: string, timeZone: string, days: number): Promise<DayEvent[] | null> {
   const { calendars } = await getKioskFeedConfig(scope.householdId);
   if (calendars.length === 0) return null;
-  const { events } = await getKioskCalendar(calendars, days + 1);
+  // The same events the screen shows: with "family events only" on, no work ones.
+  const { events } = await getWallScreenCalendar(scope.householdId, calendars, days + 1);
   const dates = Array.from({ length: days }, (_, index) => addMaintenanceDays(today, index));
   const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone });
   const speak = (date: Date) => timeFormat.format(date).replace(":00", "");
@@ -318,7 +323,9 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
 
 /**
  * Music by voice: the same playback-only commands as the Music tab, through
- * lib/kioskMusic.ts (its playlist check and command limit still apply).
+ * lib/kioskMusic.ts (its playlist check and command limit still apply). A
+ * name that isn't one of the household's playlists becomes a Spotify search
+ * (lib/musicSearch.ts: same search limit, same explicit setting).
  */
 async function runVoiceMusic(action: Extract<VoiceAction, { type: `music.${string}` }>, scope: KioskScope) {
   const config = spotifyConfig();
@@ -327,8 +334,28 @@ async function runVoiceMusic(action: Extract<VoiceAction, { type: `music.${strin
   if (state.error) return { done: false, reply: voiceProblem(state.error.problem) };
   const plan = planMusic(action, state);
   if (plan.kind === "reply") return { done: false, reply: plan.reply };
+  if (plan.kind === "search") {
+    try {
+      const allowExplicit = await getAllowExplicit(scope.householdId);
+      const results = await searchMusic(scope.householdId, plan.query, allowExplicit, config, spotifyTokenStore);
+      const best = pickBestResult(plan.query, results, plan.prefer);
+      if (!best) {
+        return {
+          done: false,
+          reply: results.hiddenExplicit > 0
+            ? `What I found for ${plan.query} is marked explicit, and explicit music is off.`
+            : `I couldn't find ${plan.query} on Spotify.`,
+        };
+      }
+      await runMusicCommand(scope.householdId, { kind: "play_item", item: { type: best.type, id: best.id }, deviceId: plan.deviceId }, config, spotifyTokenStore, allowExplicit);
+      return { done: true, reply: searchPlayReply(best, allowExplicit, plan.where) };
+    } catch (err) {
+      return { done: false, reply: voiceProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
+    }
+  }
   try {
-    await runMusicCommand(scope.householdId, plan.command, config, spotifyTokenStore);
+    const allowExplicit = plan.command.kind === "play" ? await getAllowExplicit(scope.householdId) : false;
+    await runMusicCommand(scope.householdId, plan.command, config, spotifyTokenStore, allowExplicit);
     return { done: true, reply: plan.reply };
   } catch (err) {
     return { done: false, reply: voiceProblem(err instanceof SpotifyError ? err.problem : "unavailable") };

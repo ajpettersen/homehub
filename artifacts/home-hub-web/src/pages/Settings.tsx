@@ -58,6 +58,7 @@ import { WallScreenPhotoSection } from "@/components/settings/WallScreenPhotoSec
 import { openWallScreen } from "@/lib/wallScreen";
 import { WallScreenSpotifySection, cameBackFromSpotify } from "@/components/settings/WallScreenSpotifySection";
 import { WallScreenFantasySection } from "@/components/settings/WallScreenFantasySection";
+import { WallScreenMusicSettings } from "@/components/settings/WallScreenMusicSettings";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
@@ -2676,6 +2677,9 @@ export default function Settings() {
         </AccordionSection>
         <AccordionSection icon={<Music className="w-4 h-4" />} title="Spotify">
           <WallScreenSpotifySection />
+        </AccordionSection>
+        <AccordionSection icon={<Music className="w-4 h-4" />} title="Music search & explicit songs">
+          <WallScreenMusicSettings />
         </AccordionSection>
         <AccordionSection icon={<Image className="w-4 h-4" />} title="Background">
           <WallScreenPhotoSection />

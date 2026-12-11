@@ -143,6 +143,19 @@ dark from sunset to sunrise. Railway env vars:
   and events (500) are capped, and a feed that fails keeps its last events for
   a day. Settings says why a link failed (not found, refused, too big…). The weather place is a town search
   (Open-Meteo geocoding) rounded to two decimals.
+- **Family events only** (Settings → Calendar & weather, `lib/calendarSorting.ts`,
+  `lib/calendarSortingService.ts`, migration 0053): each calendar is labelled
+  Family, Work or Mixed (stored in the encrypted calendars JSON as `kind`;
+  missing = mixed). With the switch on, `/api/kiosk/summary` and the voice
+  context leave out work events. Order: a parent's correction, then the
+  calendar's label, then for Mixed calendars an AI sort (`gpt-5.6-luna`,
+  batches of 40 from one calendar, title/time/all-day/calendar name only,
+  never the link; 12 calls a day per household, 100 server-wide).
+  Sorts are keyed by a hash of calendar link + title (`calendar_event_sorts`;
+  no titles stored; AI rows unused for 90 days are pruned), so a series is
+  sorted once and a renamed event again.
+  The screen waits at most 1.5 s for the AI; anything unsorted, failed or
+  over the daily cap counts as family. Never log event titles.
 - `KIOSK_CALENDAR_ICS_URLS` / `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional,
   older) — used only until a parent sets calendars or a place in Settings.
 
@@ -221,6 +234,11 @@ as project manager; the helpers live in `.claude/agents/`:
 - `kiosk-security-reviewer`: reviews every pull request that touches
   `/api/kiosk/*`, sign-in or stored logins, before merging.
 - `kiosk-tester`: checks the wall screen at tablet size before merging.
+- `kiosk-ui-reviewer`: checks the wall screen's layout at every screen shape
+  (portrait and landscape tablet, laptop, monitor) with empty, busy and
+  long-text data, and fixes layout problems. Runs on every change to
+  `pages/Kiosk.tsx` or `components/kiosk/` before merging. Fake data:
+  `artifacts/home-hub-web/dev/kiosk-fake-summary.js`.
 
 Ground rules: one agent at a time edits `pages/Kiosk.tsx`. Every agent works
 on its own branch and ends with a pull request; nobody merges or applies
@@ -289,6 +307,30 @@ sees a token. Things to know:
   Settings asks for a reconnect; the wall screen works either way. The SDK
   script (`sdk.scdn.co`) loads only when someone presses play. Test:
   `test:spotify-player`.
+- **Search** (`lib/musicSearch.ts`): the wall screen (`/api/kiosk/music/search`),
+  the sidebar player (`/api/spotify/player/search`) and voice can find and
+  play any song, artist, album or playlist (`play-item` command). It needs no
+  extra scopes. Searches are limited to 30 a minute per household and
+  remembered for two minutes. Spotify's 2026 API caps search at 10 per type,
+  dropped artists' top tracks, and shows songs only for the account's own
+  playlists; the code is shaped around that.
+- **Explicit music is off by default** (Settings → Wall Screen, `kiosk_music_settings`,
+  migration 0050; until it's applied it stays off). Off means explicit songs
+  are left out of search, and albums, artists and playlists start as a list of
+  their non-explicit songs, read fresh from Spotify at play time (the screen's
+  word is never trusted). Other people's playlists can't be checked, so they
+  don't play while it's off. Spotify's Autoplay after the list ends can't be
+  filtered; Settings tells parents to turn off explicit content in Spotify
+  itself for that. The household's own playlists are filtered the same way,
+  other people's playlists are left out of search, and a song without
+  Spotify's `explicit` flag counts as explicit.
+- The Music tab never scrolls (no wall-screen tab does): the area under the
+  player shows playlists, search results or speakers a page at a time, with
+  the page size measured to fit.
+- Voice: "play X" plays a household playlist if the name matches one,
+  otherwise the best search result ("the album…", "songs by…", "the song…"
+  pick the kind). The AI's `play_music` tool becomes the same action. Test:
+  `test:music-search`.
 
 ## ESPN fantasy (wall screen → Teams)
 

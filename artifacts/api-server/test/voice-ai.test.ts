@@ -171,7 +171,7 @@ check("the request: allowed tools only, data as quoted user content, no retries,
   assert.deepEqual(body.reasoning, { effort: "low" });
   assert.deepEqual(options, { timeout: 6000, maxRetries: 0 });
   const names = (body.tools as typeof VOICE_AI_TOOLS).map(tool => tool.name).sort();
-  assert.deepEqual(names, ["add_reminder", "cancel_timer", "complete_chore", "music_control", "music_volume", "play_playlist", "say", "start_timer"]);
+  assert.deepEqual(names, ["add_reminder", "cancel_timer", "complete_chore", "music_control", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
   for (const tool of VOICE_AI_TOOLS) {
     assert.equal(tool.strict, true, tool.name);
     assert.equal(tool.parameters.additionalProperties, false, tool.name);
@@ -226,7 +226,14 @@ check("each action tool becomes the matching ordinary action", () => {
   assert.deepEqual(aiCallToAction({ name: "music_volume", args: { change: "set", percent: 140, speaker: null } }, said("volume all the way up")),
     { type: "music.volume", change: "set", percent: 100, speaker: null });
   assert.deepEqual(aiCallToAction({ name: "play_playlist", args: { playlist: "Dinner Jazz", speaker: null } }, said("play something for dinner")),
-    { type: "music.playlist", name: "dinner jazz", speaker: null });
+    { type: "music.playlist", name: "dinner jazz", speaker: null, prefer: null });
+  // Search-and-play becomes the same action as a spoken "play …": household playlists still win, same explicit setting.
+  assert.deepEqual(aiCallToAction({ name: "play_music", args: { query: "Moana soundtrack", kind: "album", speaker: "kitchen" } }, said("put on the moana songs in the kitchen")),
+    { type: "music.playlist", name: "moana soundtrack", speaker: "kitchen", prefer: "album" });
+  assert.deepEqual(aiCallToAction({ name: "play_music", args: { query: "Taylor Swift", kind: "any", speaker: null } }, said("play some taylor")),
+    { type: "music.playlist", name: "taylor swift", speaker: null, prefer: null });
+  assert.equal(aiCallToAction({ name: "play_music", args: { query: "", kind: "any", speaker: null } }, said("play something")).type, "not_understood");
+  assert.equal(aiCallToAction({ name: "play_music", args: { query: "x", kind: "podcast", speaker: null } }, said("play something")).prefer, null);
 });
 
 check("an action needs a matching word in what was said", () => {
@@ -246,6 +253,7 @@ check("ordinary questions don't count as asking for an action", () => {
   nope("music_control", { command: "next", speaker: null }, "what's next on the calendar");
   nope("music_control", { command: "previous", speaker: null }, "when do we get back");
   nope("play_playlist", { playlist: "Dinner Jazz", speaker: null }, "what time is the school play");
+  nope("play_music", { query: "Rude Song", kind: "track", speaker: null }, "what's on the calendar today");
   nope("music_volume", { change: "set", percent: 100, speaker: null }, "can you turn on the lights");
   nope("complete_chore", { chore: "Feed the dog", person: null }, "did Sam have practice today");
   nope("complete_chore", { chore: "Feed the dog", person: null }, "I'm done with my homework");
