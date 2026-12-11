@@ -2,7 +2,8 @@ import { Router, type Request, type Response } from "express";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import { SpotifyError, dropSpotifyAccessToken, getSpotifyAccessToken, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { getSpotifyConnectionInfo, spotifyTokenStore } from "../lib/spotifyConnection";
-import { getMusicState, parseMusicCommand, runMusicCommand } from "../lib/kioskMusic";
+import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
+import { listPlaceRooms, prepareRoomsForPlay } from "../lib/musicPlaceRooms";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
 import {
@@ -102,7 +103,25 @@ router.get("/spotify/player/search", async (req: Request, res: Response) => {
   }
 });
 
+// The Sonos rooms, for the Music page's list of places (names and ids only;
+// rooms play through the commands below with `roomIds`). Empty without Sonos.
+router.get("/spotify/player/rooms", async (req: Request, res: Response) => {
+  try {
+    const { householdId, refusal } = await access(res);
+    if (refusal?.problem === "not_allowed") {
+      res.status(403).json({ error: refusal.error });
+      return;
+    }
+    noStore(res);
+    res.json({ rooms: await listPlaceRooms(householdId, req.log).catch(() => []) });
+  } catch (err) {
+    req.log.error({ err }, "Failed to list music rooms");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 // Commands. Expected Spotify problems answer 200 with ok: false, like the wall screen.
+// play and play-item may name Sonos rooms (`roomIds`), as on the wall screen.
 router.post("/spotify/player/command/:action", async (req: Request, res: Response) => {
   try {
     const { householdId, refusal } = await access(res);
@@ -119,6 +138,18 @@ router.post("/spotify/player/command/:action", async (req: Request, res: Respons
     if (!config || (refusal && refusal.problem !== "player_scopes")) {
       res.json({ ok: false, problem: refusal?.problem ?? "not_set_up", error: refusal?.error ?? "Spotify isn't set up for HomeHub yet." });
       return;
+    }
+    const roomIds = parsePlaceRooms(req.body);
+    if (roomIds === undefined || (roomIds && command.kind !== "play" && command.kind !== "play_item")) {
+      res.status(400).json({ error: "Invalid request" });
+      return;
+    }
+    if (roomIds && (command.kind === "play" || command.kind === "play_item")) {
+      const prep = await prepareRoomsForPlay(householdId, command, roomIds, config, req.log);
+      if (!prep.ok) {
+        res.json({ ok: false, problem: prep.problem, error: prep.error });
+        return;
+      }
     }
     try {
       const allowExplicit = command.kind === "play_item" || command.kind === "play" ? await getAllowExplicit(householdId) : false;

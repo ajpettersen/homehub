@@ -1,7 +1,8 @@
 import { Link, useLocation, useSearch } from "wouter";
-import { Home, CheckSquare, Settings, Utensils, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, type LucideIcon } from "lucide-react";
+import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, ListChecks, Trophy, Music, MoreHorizontal, X, type LucideIcon } from "lucide-react";
 import { openWallScreen } from "@/lib/wallScreen";
 import { MusicPlayer } from "@/components/music/MusicPlayer";
+import { MusicProvider } from "@/components/music/MusicContext";
 import { useActiveMember } from "@/context/ActiveMemberContext";
 import { useHomeHubSignOut } from "@/hooks/useHomeHubSignOut";
 import {
@@ -15,28 +16,45 @@ import { useEffect, useState } from "react";
 import { usePreferences } from "@/context/PreferencesContext";
 
 interface NavItem {
-  /** Shown when the household has any of these tabs turned on. */
+  /** Shown when the household has any of these tabs turned on (empty: always). */
   tabs: HomeHubWebTab[];
+  /** Extra condition: family accounts only, linked adults only, or households with fantasy teams. */
+  needs?: "family" | "music" | "teams";
   href: string;
   label: string;
   icon: LucideIcon;
   isActive: (path: string, view: string | null) => boolean;
 }
 
+// Kids shows Chores plus other tabs (Wallet, Alarms, Points…; pages/Chores.tsx,
+// `?view=`). Chores gets its own entry, like the wall screen's tab; Kids opens
+// Wallet and is lit for every tab but Chores.
+const isKidsExtra = (view: string | null) => !!view && view !== "chores";
+
+// The same things the wall screen offers, in its tab order, names and icons
+// (pages/Kiosk.tsx TABS): Home, Calendar, Chores, Meals, Teams, Music.
 const HOME: NavItem = { tabs: ["home"], href: "/", label: "Home", icon: Home, isActive: path => path === "/" };
+const CALENDAR: NavItem = { tabs: [], needs: "family", href: "/calendar", label: "Calendar", icon: CalendarDays, isActive: path => path === "/calendar" };
+const CHORES: NavItem = { tabs: ["chores"], href: "/chores", label: "Chores", icon: ListChecks, isActive: (path, view) => (path === "/chores" || path === "/kids") && !isKidsExtra(view) };
+const MEALS: NavItem = { tabs: ["meals"], href: "/meals", label: "Meals", icon: UtensilsCrossed, isActive: path => path === "/meals" };
+const TEAMS: NavItem = { tabs: [], needs: "teams", href: "/teams", label: "Teams", icon: Trophy, isActive: path => path === "/teams" };
+const MUSIC: NavItem = { tabs: [], needs: "music", href: "/music", label: "Music", icon: Music, isActive: path => path === "/music" };
+const SHARED = [HOME, CALENDAR, CHORES, MEALS, TEAMS, MUSIC];
+
+// Then what only the app has. Settings last.
 const TODOS: NavItem = { tabs: ["tasks"], href: "/tasks?view=todos", label: "Tasks", icon: CheckSquare, isActive: (path, view) => path === "/tasks" && view !== "maintenance" };
 const MAINTENANCE: NavItem = { tabs: ["properties"], href: "/tasks?view=maintenance", label: "Maintenance", icon: Wrench, isActive: (path, view) => path === "/tasks" && view === "maintenance" };
-// The phone tab bar has no room for both, so one entry opens whichever Tasks views are turned on.
+// The phone has no room for both, so one entry opens whichever Tasks views are turned on.
 const TASKS_COMBINED: NavItem = { tabs: ["tasks", "properties"], href: "/tasks", label: "Tasks", icon: CheckSquare, isActive: path => path === "/tasks" };
-const REST: NavItem[] = [
-  { tabs: ["chores"], href: "/kids", label: "Kids", icon: Smile, isActive: path => path === "/kids" || path === "/chores" },
-  { tabs: ["meals"], href: "/meals", label: "Meals", icon: Utensils, isActive: path => path === "/meals" },
-  { tabs: ["workouts"], href: "/workouts", label: "Workouts", icon: Dumbbell, isActive: path => path === "/workouts" },
-  // People is opened from Settings, so it keeps Settings highlighted.
-  { tabs: ["settings"], href: "/settings", label: "Settings", icon: Settings, isActive: path => path === "/settings" || path === "/people" },
-];
-const desktopNavItems = [HOME, TODOS, MAINTENANCE, ...REST];
-const mobileNavItems = [HOME, TASKS_COMBINED, ...REST];
+const KIDS: NavItem = { tabs: ["chores"], href: "/kids?view=wallet", label: "Kids", icon: Smile, isActive: (path, view) => (path === "/kids" || path === "/chores") && isKidsExtra(view) };
+const WORKOUTS: NavItem = { tabs: ["workouts"], href: "/workouts", label: "Workouts", icon: Dumbbell, isActive: path => path === "/workouts" };
+// People is opened from Settings, so it keeps Settings highlighted.
+const SETTINGS: NavItem = { tabs: ["settings"], href: "/settings", label: "Settings", icon: Settings, isActive: path => path === "/settings" || path === "/people" };
+
+const desktopAppOnly = [TODOS, MAINTENANCE, KIDS, WORKOUTS];
+const mobileNavItems = [...SHARED, TASKS_COMBINED, KIDS, WORKOUTS, SETTINGS];
+/** The phone tab bar holds this many entries; past that, the last slot is More. */
+const PHONE_SLOTS = 5;
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
@@ -48,7 +66,24 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
   const [musicBarShown, setMusicBarShown] = useState(false);
   const [wallScreen, setWallScreen] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [hasTeams, setHasTeams] = useState(false);
   const signOut = useHomeHubSignOut();
+  const isFamily = me?.role === "family";
+  const musicEnabled = isFamily && !!me?.linkedFamilyMemberId;
+
+  // Teams shows only once a parent has picked fantasy teams, like the wall screen.
+  useEffect(() => {
+    if (!isFamily) return;
+    let cancelled = false;
+    fetch("/api/app/features", { cache: "no-store" })
+      .then(response => (response.ok ? response.json() : null))
+      .then((features: { teams?: boolean } | null) => { if (!cancelled) setHasTeams(features?.teams === true); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [isFamily]);
+
+  useEffect(() => { setMoreOpen(false); }, [location, view]);
 
   useEffect(() => {
     if (activeMember || !me?.linkedFamilyMemberId || !familyMembers?.length) return;
@@ -63,40 +98,62 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   const selectableMembers = familyMembers ?? [];
   const visibleTabs = me?.visibleTabs ? new Set<HomeHubWebTab>(me.visibleTabs) : null;
-  const isVisible = (item: NavItem) => !visibleTabs || item.tabs.some(tab => visibleTabs.has(tab));
-  const visibleDesktopNavItems = desktopNavItems.filter(isVisible);
+  const isVisible = (item: NavItem) => {
+    if (item.needs === "family" && !isFamily) return false;
+    if (item.needs === "music" && !musicEnabled) return false;
+    if (item.needs === "teams" && !(isFamily && hasTeams)) return false;
+    return item.tabs.length === 0 || !visibleTabs || item.tabs.some(tab => visibleTabs.has(tab));
+  };
+  const sharedNavItems = SHARED.filter(isVisible);
+  const appOnlyNavItems = desktopAppOnly.filter(isVisible);
+  const settingsVisible = isVisible(SETTINGS);
   const visibleMobileNavItems = mobileNavItems.filter(isVisible);
+  const phoneTabs = visibleMobileNavItems.length > PHONE_SLOTS ? visibleMobileNavItems.slice(0, PHONE_SLOTS - 1) : visibleMobileNavItems;
+  const phoneMore = visibleMobileNavItems.length > PHONE_SLOTS ? visibleMobileNavItems.slice(PHONE_SLOTS - 1) : [];
+  const moreActive = phoneMore.some(item => item.isActive(location, view));
+  const compactNav = preferences.appearance.density === "compact";
+  const navLink = (item: NavItem) => {
+    const isActive = item.isActive(location, view);
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        aria-current={isActive ? "page" : undefined}
+        className={`flex items-center gap-3 px-4 ${compactNav ? "py-2" : "py-2.5 [@media(max-height:760px)]:py-1.5"} rounded-xl transition-all duration-200 font-medium ${
+          isActive
+            ? "bg-primary/10 text-primary"
+            : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+        }`}
+      >
+        <item.icon className={`w-5 h-5 ${isActive ? "text-primary" : ""}`} />
+        {item.label}
+      </Link>
+    );
+  };
 
   return (
+    <MusicProvider enabled={musicEnabled} canManageSpotify={!!me?.isAdmin}>
     <div className={`h-[100dvh] min-h-0 flex flex-col md:flex-row bg-background overflow-hidden ${preferences.appearance.density === "compact" ? "density-compact" : ""}`}>
 
       {/* ── Desktop sidebar ── */}
       <aside className={`hidden md:flex w-64 h-[100dvh] sticky top-0 bg-card border-r border-border flex-col shadow-sm shrink-0 overflow-y-auto [scrollbar-width:thin] ${preferences.appearance.density === "compact" ? "p-3" : "p-4"}`}>
-        <div className="flex items-center gap-3 px-2 mb-8 mt-2">
+        <div className="flex items-center gap-3 px-2 mb-6 mt-2">
           <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-primary-foreground font-serif font-bold text-xl shadow-md rotate-[-3deg]">
             H
           </div>
           <span className="text-2xl font-serif font-bold text-foreground">HomeHub</span>
         </div>
 
-        <nav className="flex-1 space-y-1">
-          {visibleDesktopNavItems.map((item) => {
-            const isActive = item.isActive(location, view);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex items-center gap-3 px-4 ${preferences.appearance.density === "compact" ? "py-2.5" : "py-3"} rounded-xl transition-all duration-200 font-medium ${
-                  isActive
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-                }`}
-              >
-                <item.icon className={`w-5 h-5 ${isActive ? "text-primary" : ""}`} />
-                {item.label}
-              </Link>
-            );
-          })}
+        <nav className="flex-1 space-y-0.5" aria-label="Main navigation">
+          {sharedNavItems.map(navLink)}
+          {appOnlyNavItems.length > 0 && <div className="mx-4 my-2 border-t border-border" role="separator" />}
+          {appOnlyNavItems.map(navLink)}
+          {settingsVisible && (
+            <>
+              <div className="mx-4 my-2 border-t border-border" role="separator" />
+              {navLink(SETTINGS)}
+            </>
+          )}
         </nav>
 
         {me?.role === "family" && me.isAdmin && (
@@ -232,38 +289,90 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
         {/* Spotify for parents: a now-playing bar under the page (above the tab bar on phones).
             Mounted once here, outside the page, so music keeps going between pages. */}
-        {me?.role === "family" && me.linkedFamilyMemberId && (
+        {musicEnabled && (
           <MusicPlayer
-            canManageSpotify={me.isAdmin}
             compact={preferences.appearance.density === "compact"}
             onVisibleChange={setMusicBarShown}
           />
         )}
       </main>
 
-      {/* ── Mobile bottom tab bar ── */}
+      {/* ── Phone: More sheet ── */}
+      {moreOpen && phoneMore.length > 0 && (
+        <>
+          <div className="fixed inset-0 z-40 bg-foreground/20 backdrop-blur-[2px] md:hidden" onClick={() => setMoreOpen(false)} aria-hidden="true" />
+          <div
+            id="phone-more"
+            role="dialog"
+            aria-label="More pages"
+            className="fixed inset-x-2 z-50 rounded-2xl border border-border bg-card p-3 shadow-xl md:hidden"
+            style={{ bottom: `calc(max(env(safe-area-inset-bottom), 0.75rem) + ${compactNav ? "56px" : "64px"} + 0.5rem)` }}
+          >
+            <div className="mb-2 flex items-center justify-between px-1">
+              <p className="text-sm font-bold text-foreground">More</p>
+              <button type="button" aria-label="Close" onClick={() => setMoreOpen(false)} className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {phoneMore.map(item => {
+                const isActive = item.isActive(location, view);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    data-testid={`nav-${item.label.toLowerCase()}`}
+                    aria-current={isActive ? "page" : undefined}
+                    className={`flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                      isActive ? "border-primary/30 bg-primary/10 text-primary" : "border-border bg-background text-foreground active:bg-muted"
+                    }`}
+                  >
+                    <item.icon className="h-6 w-6" />
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ── Phone bottom tab bar: the wall screen's first tabs, then More ── */}
       <nav
-        className={`${"fixed inset-x-2"} z-40 flex items-stretch overflow-hidden rounded-2xl border border-border bg-card shadow-lg md:hidden`}
+        className="fixed inset-x-2 z-40 flex items-stretch overflow-hidden rounded-2xl border border-border bg-card shadow-lg md:hidden"
         style={{ bottom: "max(env(safe-area-inset-bottom), 0.75rem)" }}
         aria-label="Primary navigation"
       >
-        {visibleMobileNavItems.map((item) => {
-          const isActive = item.isActive(location, view);
+        {phoneTabs.map((item) => {
+          const isActive = item.isActive(location, view) && !moreOpen;
           return (
             <Link
               key={item.href}
               href={item.href}
               data-testid={`nav-${item.label.toLowerCase()}`}
-                className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 ${preferences.appearance.density === "compact" ? "py-2 min-h-[56px]" : "py-3 min-h-[64px]"} transition-colors ${
-                isActive ? "text-primary" : "text-muted-foreground"
-              }`}
+              aria-current={isActive ? "page" : undefined}
+              className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 ${compactNav ? "py-2 min-h-[56px]" : "py-3 min-h-[64px]"} transition-colors ${isActive ? "text-primary" : "text-muted-foreground"}`}
             >
-              <item.icon className={`w-6 h-6 ${isActive ? "text-primary" : ""}`} />
-              <span className="text-[9px] sm:text-[11px] font-semibold leading-tight">{item.label}</span>
+              <item.icon className="w-6 h-6" />
+              <span className="text-[10px] sm:text-[11px] font-semibold leading-tight">{item.label}</span>
             </Link>
           );
         })}
+        {phoneMore.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setMoreOpen(value => !value)}
+            aria-expanded={moreOpen}
+            aria-controls="phone-more"
+            data-testid="nav-more"
+            className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 ${compactNav ? "py-2 min-h-[56px]" : "py-3 min-h-[64px]"} transition-colors ${moreOpen || moreActive ? "text-primary" : "text-muted-foreground"}`}
+          >
+            <MoreHorizontal className="w-6 h-6" />
+            <span className="text-[10px] sm:text-[11px] font-semibold leading-tight">More</span>
+          </button>
+        )}
       </nav>
     </div>
+    </MusicProvider>
   );
 }
