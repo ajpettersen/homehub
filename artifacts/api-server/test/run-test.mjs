@@ -22,6 +22,7 @@ const allowedTests = new Set([
     "store-management.test.ts",
     "kiosk-photo.test.ts",
     "kiosk-display-settings.test.ts",
+    "school-lunch.test.ts",
     "hatch-client.test.ts",
     "hatch-crypto.test.ts",
     "passwords.test.ts",

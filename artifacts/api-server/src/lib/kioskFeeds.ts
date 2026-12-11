@@ -55,6 +55,21 @@ export interface KioskWeather {
   sunrise: string | null;
   sunset: string | null;
   forecast: Array<{ date: string; highF: number; lowF: number; code: number; rainChancePct: number }>;
+  /**
+   * Today's and tomorrow's hours (the forecast place's own clock, "2026-12-11T13:00"),
+   * for the wall screen's morning / midday / evening and recess. Missing from older servers.
+   */
+  hourly?: KioskWeatherHour[];
+}
+
+export interface KioskWeatherHour {
+  time: string;
+  tempF: number;
+  feelsLikeF: number;
+  code: number;
+  isDay: boolean;
+  /** Snow on the ground, in inches (Open-Meteo's model; rough). */
+  snowDepthIn: number;
 }
 
 const CACHE_MS = 10 * 60_000;
@@ -175,29 +190,50 @@ const publicOnlyLookup: LookupFunction = (hostname, options, callback) => {
  * GET a calendar link: public https hosts only, at most 15 MB, a few
  * redirects (each one checked like the original link), 20 seconds overall.
  */
-function fetchCalendarText(url: string, deadline = Date.now() + CALENDAR_TIMEOUT_MS, redirects = 0): Promise<string> {
+function fetchCalendarText(url: string): Promise<string> {
+  return fetchPublicText(url, { maxBytes: MAX_CALENDAR_BYTES, timeoutMs: CALENDAR_TIMEOUT_MS, accept: "text/calendar, text/plain, */*", userAgent: "HomeHub calendar" });
+}
+
+export interface PublicFetchOptions {
+  maxBytes: number;
+  timeoutMs: number;
+  accept: string;
+  userAgent: string;
+  /** Extra rule for the link and every redirect (e.g. only Nutrislice's own hosts). */
+  allowUrl?: (url: URL) => boolean;
+}
+
+/**
+ * GET a link a parent gave: public https hosts only (checked inside the
+ * connection's own DNS lookup), capped size, a few redirects (each checked
+ * like the original), one overall deadline. Failures are CalendarFetchErrors
+ * whatever was fetched, so callers can say why in Settings.
+ */
+export function fetchPublicText(url: string, options: PublicFetchOptions, deadline = Date.now() + options.timeoutMs, redirects = 0): Promise<string> {
+  const { maxBytes } = options;
   return new Promise((resolve, reject) => {
+    if (options.allowUrl && !options.allowUrl(new URL(url))) return reject(new CalendarFetchError("blocked", "Link isn't one HomeHub will fetch"));
     const remaining = deadline - Date.now();
     if (remaining <= 0) return reject(new CalendarFetchError("timeout", "Calendar took too long"));
     const req = request(url, {
       method: "GET",
       lookup: publicOnlyLookup,
       timeout: remaining,
-      headers: { Accept: "text/calendar, text/plain, */*", "Accept-Encoding": "identity", "User-Agent": "HomeHub calendar" },
+      headers: { Accept: options.accept, "Accept-Encoding": "identity", "User-Agent": options.userAgent },
     }, response => {
       const status = response.statusCode ?? 0;
       if (status >= 300 && status < 400 && response.headers.location) {
         response.resume();
         const next = normalizeCalendarUrl(new URL(response.headers.location, url).toString());
         if (!next || redirects >= MAX_REDIRECTS) return reject(new CalendarFetchError("blocked", "Calendar redirected somewhere HomeHub won't follow"));
-        return resolve(fetchCalendarText(next, deadline, redirects + 1));
+        return resolve(fetchPublicText(next, options, deadline, redirects + 1));
       }
       if (status < 200 || status >= 300) {
         response.resume();
         const problem: CalendarProblem = status === 404 || status === 410 ? "not_found" : status === 401 || status === 403 ? "denied" : "failed";
         return reject(new CalendarFetchError(problem, `Calendar returned ${status}`));
       }
-      if (Number(response.headers["content-length"]) > MAX_CALENDAR_BYTES) {
+      if (Number(response.headers["content-length"]) > maxBytes) {
         response.destroy();
         return reject(new CalendarFetchError("too_large", "Calendar is too large"));
       }
@@ -205,7 +241,7 @@ function fetchCalendarText(url: string, deadline = Date.now() + CALENDAR_TIMEOUT
       let size = 0;
       response.on("data", (chunk: Buffer) => {
         size += chunk.length;
-        if (size > MAX_CALENDAR_BYTES) {
+        if (size > maxBytes) {
           response.destroy();
           reject(new CalendarFetchError("too_large", "Calendar is too large"));
           return;
@@ -379,6 +415,7 @@ async function readKioskWeather(latitude: number, longitude: number): Promise<Ki
     url.searchParams.set("latitude", String(latitude));
     url.searchParams.set("longitude", String(longitude));
     url.searchParams.set("current", "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day");
+    url.searchParams.set("hourly", "temperature_2m,apparent_temperature,weather_code,is_day,snow_depth");
     url.searchParams.set("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,cloud_cover_mean,sunrise,sunset");
     url.searchParams.set("temperature_unit", "fahrenheit");
     url.searchParams.set("wind_speed_unit", "mph");
@@ -396,7 +433,27 @@ async function readKioskWeather(latitude: number, longitude: number): Promise<Ki
         precipitation_probability_max: Array<number | null>; cloud_cover_mean: Array<number | null>;
         sunrise: string[]; sunset: string[];
       };
+      hourly?: {
+        time: string[]; temperature_2m: Array<number | null>; apparent_temperature: Array<number | null>;
+        weather_code: Array<number | null>; is_day: Array<number | null>; snow_depth: Array<number | null>;
+      };
     };
+    const twoDays = new Set(data.daily.time.slice(0, 2));
+    const hourly: KioskWeatherHour[] = [];
+    data.hourly?.time.forEach((time, index) => {
+      const temp = data.hourly!.temperature_2m[index];
+      const code = data.hourly!.weather_code[index];
+      if (!twoDays.has(time.slice(0, 10)) || typeof temp !== "number" || typeof code !== "number") return;
+      hourly.push({
+        time,
+        tempF: Math.round(temp),
+        feelsLikeF: Math.round(data.hourly!.apparent_temperature[index] ?? temp),
+        code,
+        isDay: data.hourly!.is_day[index] === 1,
+        // Metres to inches, one decimal.
+        snowDepthIn: Math.round((data.hourly!.snow_depth[index] ?? 0) * 39.37 * 10) / 10,
+      });
+    });
     const forecast = data.daily.time.map((date, index) => ({
       date,
       highF: Math.round(data.daily.temperature_2m_max[index]),
@@ -417,6 +474,7 @@ async function readKioskWeather(latitude: number, longitude: number): Promise<Ki
       sunrise: data.daily.sunrise[0] ?? null,
       sunset: data.daily.sunset[0] ?? null,
       forecast,
+      hourly,
     };
     weatherCache = { at: Date.now(), key, value };
     return value;
