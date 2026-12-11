@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Briefcase, CalendarDays, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
-import { personVars } from "@/lib/personColors";
+import { personColor, personVars } from "@/lib/personColors";
 
 /**
  * The wall screen's Calendar tab, readable from across the room. Wide
@@ -126,7 +126,7 @@ export function PeopleDots({ event, className = "h-3 w-3" }: { event: KioskEvent
   return (
     <span className="flex shrink-0 items-center -space-x-1" aria-label={people.map(person => person.name).join(", ")}>
       {people.slice(0, 5).map(person => (
-        <span key={person.id} className={`${className} rounded-full ring-2 ring-white/80 dark:ring-black/40 ${PALE_EDGE}`} style={{ backgroundColor: person.color }} />
+        <span key={person.id} className={`${className} rounded-full ring-2 ring-white/80 dark:ring-black/40 ${PALE_EDGE}`} style={{ backgroundColor: personColor(person.color) }} />
       ))}
     </span>
   );
@@ -400,7 +400,7 @@ function Legend({ colors, events }: { colors: Map<string, CalendarColor>; events
     <ul className="flex min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden" aria-label="Colours">
       {[...people.values()].map(person => (
         <li key={`p-${person.id}`} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
-          <span className={`h-4 w-4 shrink-0 rounded-full ${PALE_EDGE}`} style={{ backgroundColor: person.color }} />
+          <span className={`h-4 w-4 shrink-0 rounded-full ${PALE_EDGE}`} style={{ backgroundColor: personColor(person.color) }} />
           <span className="max-w-[9rem] truncate">{person.name}</span>
         </li>
       ))}
