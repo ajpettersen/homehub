@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
-import { micStopped, noteWakeHeard, pushMicChunk } from "@/lib/kioskMic";
+import { micStopped, noteWakeHeard, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 
 // The wake word: the wall screen listens for the name a parent set in
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
@@ -162,7 +162,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
     setError(null);
     (async () => {
       try {
-        media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+        media = await openMicrophone();
       } catch {
         fail("The microphone isn't available.");
         return;

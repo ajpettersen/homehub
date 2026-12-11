@@ -410,7 +410,11 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
 - WAV files can put other chunks before `fmt ` (macOS's `say` writes `JUNK`
   first), so the header is read by walking chunks.
 - The repo's `.env` has a placeholder OpenAI key, so real transcription can't
-  run locally. The browser pane also blocks the microphone. To test the screen
+  run locally. The browser pane also blocks the microphone. In a dev build,
+  open `/kiosk?mic=off` once (remembered for that tab, `?mic=on` undoes it):
+  the wake listener and Talk then get a quiet made-up tone instead of asking
+  for the microphone (`openMicrophone` in `lib/kioskMic.ts`), so browser-pane
+  tests never show the permission prompt. Production builds drop it. To test the screen
   flow, override `getUserMedia` in the page with an oscillator stream and stub
   the `/transcribe` response; `/command` works for real.
 - On the tablet, Fully Kiosk Browser needs Web Content Settings → Enable

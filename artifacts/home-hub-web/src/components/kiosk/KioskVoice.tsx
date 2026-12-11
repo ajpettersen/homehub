@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
 import { kioskAudioLocked, kioskMakingSound, playChime, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
-import { noteWakeTiming, recentWake, recordSharedMic, sharedMicLive } from "@/lib/kioskMic";
+import { noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive } from "@/lib/kioskMic";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
 // and closed as soon as the clip is done (at most 10 seconds), so audio never
@@ -533,7 +533,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     }
     let media: MediaStream;
     try {
-      media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      media = await openMicrophone();
     } catch (error) {
       finish(micErrorPhase(error), []);
       return;
