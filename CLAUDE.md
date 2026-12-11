@@ -234,6 +234,11 @@ as project manager; the helpers live in `.claude/agents/`:
 - `kiosk-security-reviewer`: reviews every pull request that touches
   `/api/kiosk/*`, sign-in or stored logins, before merging.
 - `kiosk-tester`: checks the wall screen at tablet size before merging.
+- `kiosk-ui-reviewer`: checks the wall screen's layout at every screen shape
+  (portrait and landscape tablet, laptop, monitor) with empty, busy and
+  long-text data, and fixes layout problems. Runs on every change to
+  `pages/Kiosk.tsx` or `components/kiosk/` before merging. Fake data:
+  `artifacts/home-hub-web/dev/kiosk-fake-summary.js`.
 
 Ground rules: one agent at a time edits `pages/Kiosk.tsx`. Every agent works
 on its own branch and ends with a pull request; nobody merges or applies

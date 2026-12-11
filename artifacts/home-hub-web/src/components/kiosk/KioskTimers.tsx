@@ -159,44 +159,49 @@ export function TimerLayer({ timers, onRemove, onAddMinute }: {
 }
 
 /** The sheet for starting a timer: pick a name, tap a length. */
-export function TimerSheet({ onStart, onClose, full }: { onStart: (minutes: number, label: string) => void; onClose: () => void; full: boolean }) {
+export function TimerSheet({ onStart, onClose, full, compact = false }: {
+  onStart: (minutes: number, label: string) => void; onClose: () => void; full: boolean;
+  /** A short window: slimmer buttons, and the lengths in one row where it's wide enough, so the sheet fits. */
+  compact?: boolean;
+}) {
   const [label, setLabel] = useState(LABELS[0]);
   const [custom, setCustom] = useState(25);
   const startAndClose = (minutes: number) => { onStart(minutes, label); onClose(); };
+  const round = compact ? "h-12 w-12" : "h-16 w-16";
 
   return (
     <div className="fixed inset-0 z-40 flex items-end bg-black/40" onClick={onClose}>
-      <div className="w-full rounded-t-[2.25rem] bg-card p-8 pb-[max(2rem,env(safe-area-inset-bottom))] shadow-2xl" onClick={event => event.stopPropagation()} role="dialog" aria-label="Start a timer">
-        <div className="mb-6 flex items-center justify-between">
-          <h2 className="flex items-center gap-3 font-serif text-4xl font-bold"><Timer className="h-9 w-9 text-primary" /> Start a timer</h2>
-          <button type="button" onClick={onClose} className="flex h-16 w-16 items-center justify-center rounded-full active:bg-muted" aria-label="Close"><X className="h-8 w-8" /></button>
+      <div className={`w-full rounded-t-[2.25rem] bg-card shadow-2xl ${compact ? "p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]" : "p-8 pb-[max(2rem,env(safe-area-inset-bottom))]"}`} onClick={event => event.stopPropagation()} role="dialog" aria-label="Start a timer">
+        <div className={`flex items-center justify-between ${compact ? "mb-3" : "mb-6"}`}>
+          <h2 className={`flex items-center gap-3 font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}><Timer className={compact ? "h-8 w-8 text-primary" : "h-9 w-9 text-primary"} /> Start a timer</h2>
+          <button type="button" onClick={onClose} className={`flex ${round} items-center justify-center rounded-full active:bg-muted`} aria-label="Close"><X className="h-8 w-8" /></button>
         </div>
         {full ? (
           <p className="py-6 text-2xl text-muted-foreground">That's the most timers this screen can run at once. Cancel one first.</p>
         ) : (
           <>
-            <div className="mb-6 flex flex-wrap gap-2">
+            <div className={`flex flex-wrap gap-2 ${compact ? "mb-3" : "mb-6"}`}>
               {LABELS.map(option => (
                 <button key={option} type="button" onClick={() => setLabel(option)}
-                  className={`min-h-14 rounded-full px-5 text-xl font-semibold ${label === option ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
+                  className={`rounded-full px-5 font-semibold ${compact ? "min-h-12 text-lg" : "min-h-14 text-xl"} ${label === option ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
                   {option}
                 </button>
               ))}
             </div>
-            <div className="grid grid-cols-5 gap-3">
+            <div className={`grid grid-cols-5 ${compact ? "gap-2 min-[900px]:grid-cols-10" : "gap-3"}`}>
               {PRESET_MINUTES.map(minutes => (
                 <button key={minutes} type="button" onClick={() => startAndClose(minutes)}
-                  className="flex min-h-24 flex-col items-center justify-center rounded-3xl border-2 border-border bg-background active:border-primary active:bg-primary/10">
-                  <span className="font-serif text-4xl font-bold tabular-nums">{minutes >= 60 ? minutes / 60 : minutes}</span>
+                  className={`flex flex-col items-center justify-center rounded-3xl border-2 border-border bg-background active:border-primary active:bg-primary/10 ${compact ? "min-h-16" : "min-h-24"}`}>
+                  <span className={`font-serif font-bold tabular-nums ${compact ? "text-3xl leading-none" : "text-4xl"}`}>{minutes >= 60 ? minutes / 60 : minutes}</span>
                   <span className="text-base font-semibold text-muted-foreground">{minutes >= 60 ? "hour" : "min"}</span>
                 </button>
               ))}
             </div>
-            <div className="mt-6 flex items-center gap-4 rounded-3xl bg-muted/60 p-4">
-              <button type="button" onClick={() => setCustom(value => Math.max(1, value - 5))} className="flex h-16 w-16 items-center justify-center rounded-full bg-background shadow-sm" aria-label="Five minutes less"><Minus className="h-7 w-7" /></button>
-              <p className="flex-1 text-center font-serif text-4xl font-bold tabular-nums">{custom} min</p>
-              <button type="button" onClick={() => setCustom(value => Math.min(180, value + 5))} className="flex h-16 w-16 items-center justify-center rounded-full bg-background shadow-sm" aria-label="Five minutes more"><Plus className="h-7 w-7" /></button>
-              <button type="button" onClick={() => startAndClose(custom)} className="min-h-16 rounded-full bg-primary px-8 text-2xl font-bold text-primary-foreground">Start</button>
+            <div className={`flex items-center gap-4 rounded-3xl bg-muted/60 ${compact ? "mt-3 p-2" : "mt-6 p-4"}`}>
+              <button type="button" onClick={() => setCustom(value => Math.max(1, value - 5))} className={`flex ${round} items-center justify-center rounded-full bg-background shadow-sm`} aria-label="Five minutes less"><Minus className="h-7 w-7" /></button>
+              <p className={`flex-1 text-center font-serif font-bold tabular-nums ${compact ? "text-3xl" : "text-4xl"}`}>{custom} min</p>
+              <button type="button" onClick={() => setCustom(value => Math.min(180, value + 5))} className={`flex ${round} items-center justify-center rounded-full bg-background shadow-sm`} aria-label="Five minutes more"><Plus className="h-7 w-7" /></button>
+              <button type="button" onClick={() => startAndClose(custom)} className={`rounded-full bg-primary px-8 text-2xl font-bold text-primary-foreground ${compact ? "min-h-12" : "min-h-16"}`}>Start</button>
             </div>
           </>
         )}
