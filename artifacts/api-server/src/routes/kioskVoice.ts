@@ -334,9 +334,19 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
   if (chore.status === "pending") {
     return { ok: false as const, reply: `${chore.title} is already waiting for a parent to approve it.` };
   }
-  const result = await markChoreComplete(chore.id, scope.propertyIds, chore.assigneeName ?? "Wall screen", null);
+  const result = await markChoreComplete(chore.id, scope, chore.assigneeName ?? "Wall screen", null);
   if (result.kind === "missing") return { ok: false as const, reply: `${chore.title} is already done.` };
-  if (result.kind === "conflict") return { ok: false as const, reply: `${chore.title} is already waiting for a parent to approve it.` };
+  if (result.kind === "conflict") {
+    return {
+      ok: false as const,
+      reply: result.error === "That chore is already done"
+        ? `${chore.title} is already checked off.`
+        : `${chore.title} is already waiting for a parent to approve it.`,
+    };
+  }
+  const earned = result.pointsEarned > 0 && chore.assigneeName
+    ? ` That's ${result.pointsEarned} ${result.pointsEarned === 1 ? "point" : "points"} for ${chore.assigneeName.split(" ")[0]}.`
+    : "";
   return {
     ok: true as const,
     choreId: String(chore.id),
@@ -344,7 +354,7 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
     status: result.status,
     reply: result.status === "pending"
       ? `Nice work! ${chore.title} is checked off and waiting for a parent to approve it.`
-      : `Nice work! ${chore.title} is checked off.`,
+      : `Nice work! ${chore.title} is checked off.${earned}`,
   };
 }
 

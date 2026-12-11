@@ -1,0 +1,143 @@
+import { sql } from "drizzle-orm";
+import {
+  check,
+  foreignKey,
+  index,
+  integer,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+import { choresTable } from "./chores";
+import { familyMembersTable } from "./familyMembers";
+import { householdsTable } from "./households";
+
+/**
+ * Rewards a parent sets up ("30 min screen time = 50 pts"). Kids spend
+ * points on them; points are not money and never touch wallet_transactions.
+ */
+export const rewardsTable = pgTable(
+  "rewards",
+  {
+    id: serial("id").primaryKey(),
+    householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    cost: integer("cost").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [
+    check("rewards_cost_range", sql`${table.cost} BETWEEN 1 AND 100000`),
+    check("rewards_title_length", sql`char_length(${table.title}) BETWEEN 1 AND 60`),
+    index("rewards_household_idx").on(table.householdId),
+  ],
+);
+
+/**
+ * A kid asking for a reward (at the wall screen or in the app). Spends
+ * nothing until a parent approves it; title and cost are copied so a later
+ * edit or delete of the reward can't change what was asked for.
+ */
+export const rewardRequestsTable = pgTable(
+  "reward_requests",
+  {
+    id: serial("id").primaryKey(),
+    householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+    memberId: integer("member_id").notNull(),
+    rewardId: integer("reward_id").references(() => rewardsTable.id, { onDelete: "set null" }),
+    title: text("title").notNull(),
+    cost: integer("cost").notNull(),
+    status: text("status").notNull().default("pending"), // pending | approved | declined
+    source: text("source").notNull(), // screen | app
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decidedBy: text("decided_by"),
+  },
+  table => [
+    foreignKey({
+      columns: [table.memberId, table.householdId],
+      foreignColumns: [familyMembersTable.id, familyMembersTable.householdId],
+      name: "reward_requests_member_household_fk",
+    }).onDelete("cascade"),
+    check("reward_requests_status_check", sql`${table.status} IN ('pending', 'approved', 'declined')`),
+    check("reward_requests_source_check", sql`${table.source} IN ('screen', 'app')`),
+    check("reward_requests_cost_positive", sql`${table.cost} > 0`),
+    index("reward_requests_household_status_idx").on(table.householdId, table.status, table.createdAt),
+    // One open request per kid per reward: a second tap is the same request.
+    uniqueIndex("reward_requests_one_pending")
+      .on(table.memberId, table.rewardId)
+      .where(sql`${table.status} = 'pending' AND ${table.rewardId} IS NOT NULL`),
+  ],
+);
+
+/**
+ * Every change to a kid's points. The balance is the sum; rows are never
+ * edited. Unique indexes make chore awards, their reversal, and a reward's
+ * spend each happen at most once however often a request is retried.
+ */
+export const pointTransactionsTable = pgTable(
+  "point_transactions",
+  {
+    id: serial("id").primaryKey(),
+    householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+    memberId: integer("member_id").notNull(),
+    points: integer("points").notNull(),
+    type: text("type").notNull(), // chore | chore_undo | reward | adjustment
+    description: text("description").notNull(),
+    choreId: integer("chore_id").references(() => choresTable.id, { onDelete: "set null" }),
+    // Which completion of a recurring chore earned this (completedAt in ms).
+    occurrenceKey: text("occurrence_key"),
+    rewardRequestId: integer("reward_request_id").references(() => rewardRequestsTable.id),
+    // For chore_undo: the chore row it takes back (each can be taken back once).
+    reversesId: integer("reverses_id"),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [
+    foreignKey({
+      columns: [table.memberId, table.householdId],
+      foreignColumns: [familyMembersTable.id, familyMembersTable.householdId],
+      name: "point_transactions_member_household_fk",
+    }).onDelete("cascade"),
+    check("point_transactions_type_check", sql`${table.type} IN ('chore', 'chore_undo', 'reward', 'adjustment')`),
+    check(
+      "point_transactions_sign_check",
+      sql`(${table.type} = 'chore' AND ${table.points} > 0)
+        OR (${table.type} IN ('chore_undo', 'reward') AND ${table.points} < 0)
+        OR (${table.type} = 'adjustment' AND ${table.points} <> 0)`,
+    ),
+    foreignKey({
+      columns: [table.reversesId],
+      foreignColumns: [table.id],
+      name: "point_transactions_reverses_fk",
+    }),
+    check(
+      "point_transactions_undo_link_check",
+      sql`(${table.type} = 'chore_undo') = (${table.reversesId} IS NOT NULL)`,
+    ),
+    check(
+      "point_transactions_reward_link_check",
+      sql`(${table.type} = 'reward') = (${table.rewardRequestId} IS NOT NULL)`,
+    ),
+    index("point_transactions_household_member_created_idx").on(
+      table.householdId,
+      table.memberId,
+      table.createdAt,
+    ),
+    uniqueIndex("point_transactions_chore_occurrence_unique")
+      .on(table.choreId, table.occurrenceKey)
+      .where(sql`${table.type} = 'chore' AND ${table.choreId} IS NOT NULL`),
+    uniqueIndex("point_transactions_reverses_unique")
+      .on(table.reversesId)
+      .where(sql`${table.reversesId} IS NOT NULL`),
+    uniqueIndex("point_transactions_reward_request_unique")
+      .on(table.rewardRequestId)
+      .where(sql`${table.rewardRequestId} IS NOT NULL`),
+  ],
+);
+
+export type PointTransaction = typeof pointTransactionsTable.$inferSelect;
+export type Reward = typeof rewardsTable.$inferSelect;
+export type RewardRequest = typeof rewardRequestsTable.$inferSelect;

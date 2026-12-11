@@ -267,7 +267,7 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
       res.status(404).json({ error: "That chore is already done or gone." });
       return;
     }
-    const result = await markChoreComplete(id, scope.propertyIds, chore.assigneeName ?? "Wall screen", null);
+    const result = await markChoreComplete(id, scope, chore.assigneeName ?? "Wall screen", null);
     if (result.kind === "missing") {
       res.status(404).json({ error: "That chore is already done or gone." });
       return;
@@ -276,7 +276,7 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
       res.status(409).json({ error: result.error });
       return;
     }
-    res.json({ ok: true, status: result.status });
+    res.json({ ok: true, status: result.status, pointsEarned: result.pointsEarned });
   } catch (err) {
     req.log.error({ err }, "Failed to complete chore from the wall screen");
     res.status(500).json({ error: "Internal server error" });

@@ -42,6 +42,7 @@ const allowedTests = new Set([
     "honeywell-client.test.ts",
     "ecobee-client.test.ts",
     "simplisafe-client.test.ts",
+    "chore-points.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);
