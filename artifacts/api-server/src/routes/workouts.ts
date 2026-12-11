@@ -31,7 +31,7 @@ import {
 } from "@workspace/api-zod";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
+import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import { parseRecipeImage } from "./ai";
 
 const router = Router();
@@ -1109,6 +1109,8 @@ router.post("/ai/workout-week-plan", async (req, res) => {
 // week plan the generator returns; nothing is saved until a parent reviews it
 // and presses Save, through /workout-week-plan/save like any other plan.
 const IMPORT_LIMIT_PER_DAY = 30;
+const IMPORT_LIMIT_SERVER_PER_DAY = 200;
+let importServerCount = 0;
 let importCountsDay = "";
 const importCounts = new Map<number, number>();
 
@@ -1117,10 +1119,12 @@ function takeImportAllowance(householdId: number): boolean {
   if (today !== importCountsDay) {
     importCountsDay = today;
     importCounts.clear();
+    importServerCount = 0;
   }
   const used = importCounts.get(householdId) ?? 0;
-  if (used >= IMPORT_LIMIT_PER_DAY) return false;
+  if (used >= IMPORT_LIMIT_PER_DAY || importServerCount >= IMPORT_LIMIT_SERVER_PER_DAY) return false;
   importCounts.set(householdId, used + 1);
+  importServerCount += 1;
   return true;
 }
 
@@ -1137,7 +1141,9 @@ router.post("/ai/workout-import", async (req, res) => {
   }
   if (!text && !image) return badRequest(res, "Paste the plan's text or add a screenshot");
   try {
-    const scope = getApprovedHouseholdScope(res);
+    // Only the adults whose plans these are; a teen or cleaner login can't spend the allowance.
+    const scope = requireApprovedLinkedAdult(res);
+    if (!scope) return;
     const adults: Array<typeof familyMembersTable.$inferSelect> = await db.select().from(familyMembersTable).where(and(
       eq(familyMembersTable.householdId, scope.householdId),
       eq(familyMembersTable.role, "parent"),
