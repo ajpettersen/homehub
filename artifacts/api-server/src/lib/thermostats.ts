@@ -37,10 +37,13 @@ export interface ThermostatsSnapshot {
 type CacheEntry = { at: number; expiresAt: number; readings: ThermostatReading[]; status: ProviderStatus };
 const honeywellCache = new Map<number, CacheEntry>();
 const inFlight = new Map<number, Promise<CacheEntry>>();
+/** Bumped on connect/disconnect, so a read already under way can't cache the old account's readings. */
+const generations = new Map<number, number>();
 
 export function forgetThermostatCache(householdId: number): void {
   honeywellCache.delete(householdId);
   inFlight.delete(householdId);
+  generations.set(householdId, (generations.get(householdId) ?? 0) + 1);
 }
 
 async function readHoneywell(householdId: number, config: HoneywellAppConfig, store: HoneywellTokenStore, now: () => number): Promise<CacheEntry> {
@@ -48,6 +51,7 @@ async function readHoneywell(householdId: number, config: HoneywellAppConfig, st
   if (cached && cached.expiresAt > now()) return cached;
   const pending = inFlight.get(householdId);
   if (pending) return pending;
+  const generation = generations.get(householdId) ?? 0;
   const work = (async (): Promise<CacheEntry> => {
     const at = now();
     try {
@@ -71,10 +75,10 @@ async function readHoneywell(householdId: number, config: HoneywellAppConfig, st
   inFlight.set(householdId, work);
   try {
     const entry = await work;
-    honeywellCache.set(householdId, entry);
+    if ((generations.get(householdId) ?? 0) === generation) honeywellCache.set(householdId, entry);
     return entry;
   } finally {
-    inFlight.delete(householdId);
+    if (inFlight.get(householdId) === work) inFlight.delete(householdId);
   }
 }
 

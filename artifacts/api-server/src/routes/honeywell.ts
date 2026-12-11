@@ -10,9 +10,8 @@ import {
   honeywellConfig,
   honeywellRedirectUri,
 } from "../lib/honeywellClient";
-import { deleteHoneywellConnection, getHoneywellConnectionInfo, saveHoneywellConnection } from "../lib/honeywellConnection";
+import { deleteHoneywellConnection, getHoneywellConnectionInfo, honeywellTokenStore, saveHoneywellConnection } from "../lib/honeywellConnection";
 import { forgetThermostatCache, getThermostats } from "../lib/thermostats";
-import { honeywellTokenStore } from "../lib/honeywellConnection";
 
 // Connecting Honeywell Home (Resideo) from Settings → Thermostats, and reading
 // thermostats in the signed-in app. Mounted after requireApprovedHousehold, so
@@ -48,8 +47,14 @@ function reason(err: unknown): string {
 router.get("/thermostats", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
-    const snapshot = await getThermostats(scope.householdId, { honeywellStore: honeywellTokenStore });
     res.setHeader("Cache-Control", "no-store");
+    // Family only: a cleaner's account is limited to one property, and readings
+    // (a vacation hold, heat turned down) can tell that a house is empty.
+    if (scope.role !== "family") {
+      res.json({ thermostats: [], providers: [] });
+      return;
+    }
+    const snapshot = await getThermostats(scope.householdId, { honeywellStore: honeywellTokenStore });
     res.json(snapshot);
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to load thermostats");

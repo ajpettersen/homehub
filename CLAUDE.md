@@ -466,6 +466,42 @@ Things to know:
   Sonos hands over when the coordinator leaves a group, and whether Spotify
   lists every Sonos room as a Connect device.
 
+## Thermostats (Honeywell at the cabin; ecobee to come)
+
+Read-only so far. Settings → Thermostats connects each provider (household
+admin) and lists every thermostat; Home shows the same tiles once one is
+connected. Family accounts only: a cleaner gets nothing, since a vacation
+hold or heat turned down says a house is empty. The wall screen shows
+nothing yet. `GET /api/thermostats`
+(`lib/thermostats.ts`) merges providers, each failing on its own. Things to
+know:
+
+- **Honeywell Home = Resideo's official consumer API**
+  (`lib/honeywellClient.ts`, `routes/honeywell.ts`). OAuth Authorization Code
+  at `api.honeywellhome.com/oauth2/authorize` (with `appSelect=1`), token
+  calls with HTTP Basic (consumer key:secret), and the consumer key also goes
+  as `apikey` on every API call. Access tokens last about 30 minutes;
+  `expires_in` comes back as a string. Readings come from `GET /v2/locations`.
+  It covers Lyric, T5, T6, T9 and T10 models; older Total Connect Comfort
+  thermostats aren't on this API.
+- Env vars: `HONEYWELL_CONSUMER_KEY`, `HONEYWELL_CONSUMER_SECRET`. The callback
+  URL is `HONEYWELL_REDIRECT_URI`, else `HOMEHUB_APP_URL` (or the production
+  URL) + `/api/honeywell/callback`; Settings shows the exact value.
+- The refresh token is stored encrypted in `honeywell_connections`
+  (migration 0055, key purpose `honeywell-refresh-token-v1`). Refreshes run
+  one at a time per household and a rotated token is saved right away; a
+  reconnect or disconnect bumps a generation, and the write-backs only touch
+  the row they loaded, so an in-flight refresh can't undo it. A
+  refused refresh (400/401) sets `needs_reconnect`, and nothing more is sent
+  until a parent reconnects; outages never discard the login.
+- Resideo asks for polling no more often than every 5 minutes, so readings
+  are cached 5 minutes (failures 1 minute, last good readings kept and shown
+  with their age). Readings never include device ids (they contain the MAC),
+  location ids or addresses. Logs get a short reason code, never the error.
+- `HONEYWELL_API_URL` points the client at a fake Resideo for local testing
+  and is ignored in production. Test: `test:honeywell-client` (a real local
+  HTTP fake server).
+
 ## Data model gotchas
 
 - **Meal plan weeks are Monday-based, everywhere, in UTC.** See

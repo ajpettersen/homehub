@@ -737,7 +737,7 @@ export default function Dashboard() {
         <HouseholdChat defaultExpanded={preferences.tabs.home.focus === "assistant"} />
       </div>
 
-      <HomeThermostats className="order-3" />
+      {me?.role === "family" && <HomeThermostats className="order-3" />}
 
       {/* Main content */}
       {(showMeals || showTasksArea) && <div className={`order-3 grid grid-cols-1 ${showMeals && showTasksArea ? "lg:grid-cols-2" : ""} gap-8`}>

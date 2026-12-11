@@ -229,18 +229,22 @@ export function parseHoneywellLocations(body: unknown): ThermostatReading[] {
 // ── the session: one cached access token per household ───────────────────────
 
 export interface HoneywellTokenStore {
-  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean } | null>;
+  /** `version` identifies the stored login (its updated_at); writes back pass it so they never touch a newer connection. */
+  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean; version?: unknown } | null>;
   /** Called when Resideo rotates the refresh token. */
-  saveRefreshToken(householdId: number, refreshToken: string): Promise<void>;
-  markNeedsReconnect(householdId: number): Promise<void>;
+  saveRefreshToken(householdId: number, refreshToken: string, version?: unknown): Promise<void>;
+  markNeedsReconnect(householdId: number, version?: unknown): Promise<void>;
 }
 
 const accessTokens = new Map<number, { token: string; expiresAt: number }>();
 const refreshing = new Map<number, Promise<string>>();
+/** Bumped on connect/disconnect, so a refresh already under way can't put the old login's token back. */
+const generations = new Map<number, number>();
 
 export function forgetHoneywellSession(householdId: number): void {
   accessTokens.delete(householdId);
   refreshing.delete(householdId);
+  generations.set(householdId, (generations.get(householdId) ?? 0) + 1);
 }
 
 async function accessTokenFor(householdId: number, config: HoneywellAppConfig, store: HoneywellTokenStore): Promise<string> {
@@ -249,6 +253,8 @@ async function accessTokenFor(householdId: number, config: HoneywellAppConfig, s
   // One refresh at a time per household, so a rotated refresh token is never used twice.
   const pending = refreshing.get(householdId);
   if (pending) return pending;
+  const generation = generations.get(householdId) ?? 0;
+  const current = () => (generations.get(householdId) ?? 0) === generation;
   const work = (async () => {
     const stored = await store.load(householdId);
     if (!stored) throw new HoneywellError("not_connected", "not connected");
@@ -256,13 +262,13 @@ async function accessTokenFor(householdId: number, config: HoneywellAppConfig, s
     try {
       const tokens = await refreshHoneywellToken(config, stored.refreshToken);
       if (tokens.refreshToken && tokens.refreshToken !== stored.refreshToken) {
-        await store.saveRefreshToken(householdId, tokens.refreshToken);
+        await store.saveRefreshToken(householdId, tokens.refreshToken, stored.version);
       }
-      accessTokens.set(householdId, { token: tokens.accessToken, expiresAt: tokens.expiresAt });
+      if (current()) accessTokens.set(householdId, { token: tokens.accessToken, expiresAt: tokens.expiresAt });
       return tokens.accessToken;
     } catch (error) {
       // Stop using a refused login until a parent reconnects, so we never loop against Resideo.
-      if (error instanceof HoneywellError && error.problem === "reconnect") await store.markNeedsReconnect(householdId);
+      if (error instanceof HoneywellError && error.problem === "reconnect") await store.markNeedsReconnect(householdId, stored.version);
       throw error;
     }
   })();
@@ -270,7 +276,7 @@ async function accessTokenFor(householdId: number, config: HoneywellAppConfig, s
   try {
     return await work;
   } finally {
-    refreshing.delete(householdId);
+    if (refreshing.get(householdId) === work) refreshing.delete(householdId);
   }
 }
 

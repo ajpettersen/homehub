@@ -217,6 +217,26 @@ await assert.rejects(fetchHoneywellThermostats(1, config, store), (error: unknow
 assert.equal(calls.length, 0, "a refused login is never retried against Resideo until a parent reconnects");
 refreshMode = "ok";
 
+// A parent reconnecting while an old refresh is still under way: the old refresh
+// can't put its access token back or overwrite the new login.
+stored.set(4, { refreshToken: "refresh-1", needsReconnect: false });
+const versions: unknown[] = [];
+const versionedStore: HoneywellTokenStore = {
+  async load(householdId) { return { ...stored.get(householdId)!, version: "v-old" }; },
+  async saveRefreshToken(_householdId, _token, version) { versions.push(version); },
+  async markNeedsReconnect(_householdId, version) { versions.push(version); },
+};
+refreshMode = "rotate";
+calls.length = 0;
+const racing = fetchHoneywellThermostats(4, config, versionedStore);
+forgetHoneywellSession(4); // "Connect a different account" finished meanwhile
+await racing;
+assert.deepEqual(versions, ["v-old"], "a rotated token is written back only against the login that was loaded");
+calls.length = 0;
+await fetchHoneywellThermostats(4, config, versionedStore);
+assert.deepEqual(calls.map(call => call.path), ["/oauth2/token", "/v2/locations"], "the old refresh's access token wasn't kept");
+refreshMode = "ok";
+
 // ── the cached snapshot the app reads ─────────────────────────────────────────
 let clock = 1_000_000;
 const now = () => clock;

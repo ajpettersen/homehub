@@ -1,5 +1,5 @@
 import { db, honeywellConnectionsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { HONEYWELL_TOKEN_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import type { HoneywellTokenStore } from "./honeywellClient";
 
@@ -39,27 +39,35 @@ export async function deleteHoneywellConnection(householdId: number): Promise<vo
   await db.delete(honeywellConnectionsTable).where(eq(honeywellConnectionsTable.householdId, householdId));
 }
 
+function sameLogin(householdId: number, version: unknown) {
+  const byHousehold = eq(honeywellConnectionsTable.householdId, householdId);
+  return version instanceof Date ? and(byHousehold, eq(honeywellConnectionsTable.updatedAt, version))! : byHousehold;
+}
+
 /** The database-backed token store the Honeywell session uses. */
 export const honeywellTokenStore: HoneywellTokenStore = {
   async load(householdId) {
     const [row] = await db.select({
       encryptedRefreshToken: honeywellConnectionsTable.encryptedRefreshToken,
       needsReconnect: honeywellConnectionsTable.needsReconnect,
+      updatedAt: honeywellConnectionsTable.updatedAt,
     }).from(honeywellConnectionsTable).where(eq(honeywellConnectionsTable.householdId, householdId)).limit(1);
     if (!row) return null;
     const refreshToken = decryptSecret(row.encryptedRefreshToken, sessionSecret(), HONEYWELL_TOKEN_PURPOSE);
     // A token that won't decrypt (SESSION_SECRET changed) is as good as revoked.
-    if (!refreshToken) return { refreshToken: "", needsReconnect: true };
-    return { refreshToken, needsReconnect: row.needsReconnect };
+    if (!refreshToken) return { refreshToken: "", needsReconnect: true, version: row.updatedAt };
+    return { refreshToken, needsReconnect: row.needsReconnect, version: row.updatedAt };
   },
-  async saveRefreshToken(householdId, refreshToken) {
+  // Both writes only touch the login that was loaded: if a parent reconnected
+  // (or disconnected) meanwhile, the row changed and the old refresh's result is dropped.
+  async saveRefreshToken(householdId, refreshToken, version) {
     await db.update(honeywellConnectionsTable)
       .set({ encryptedRefreshToken: encryptSecret(refreshToken, sessionSecret(), HONEYWELL_TOKEN_PURPOSE), updatedAt: new Date() })
-      .where(eq(honeywellConnectionsTable.householdId, householdId));
+      .where(sameLogin(householdId, version));
   },
-  async markNeedsReconnect(householdId) {
+  async markNeedsReconnect(householdId, version) {
     await db.update(honeywellConnectionsTable)
       .set({ needsReconnect: true, updatedAt: new Date() })
-      .where(eq(honeywellConnectionsTable.householdId, householdId));
+      .where(sameLogin(householdId, version));
   },
 };
