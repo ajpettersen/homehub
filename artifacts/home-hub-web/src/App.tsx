@@ -5,6 +5,9 @@ import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { useGetMe, getGetMeQueryKey } from '@workspace/api-client-react';
 import { ActiveMemberProvider, useActiveMember } from '@/context/ActiveMemberContext';
 import { PreferencesProvider } from '@/context/PreferencesContext';
+import CalendarPage from '@/pages/Calendar';
+import MusicPage from '@/pages/Music';
+import TeamsPage from '@/pages/Teams';
 import { Shell } from '@/components/layout/Shell';
 import { useHomeHubSignOut } from '@/hooks/useHomeHubSignOut';
 
@@ -170,6 +173,9 @@ function AuthenticatedApp() {
           <Route path="/chores" component={Chores} />
           <Route path="/kids" component={Chores} />
           <Route path="/meals" component={Kitchen} />
+          <Route path="/calendar" component={CalendarPage} />
+          <Route path="/music" component={MusicPage} />
+          <Route path="/teams" component={TeamsPage} />
           <Route path="/tasks" component={Tasks} />
           <Route path="/workouts" component={Workouts} />
           <Route path="/properties">
@@ -191,6 +197,9 @@ function AuthenticatedApp() {
           <Route path="/chores" component={Chores} />
           <Route path="/kids" component={Chores} />
           <Route path="/meals" component={Kitchen} />
+          <Route path="/calendar" component={CalendarPage} />
+          <Route path="/music" component={MusicPage} />
+          <Route path="/teams" component={TeamsPage} />
           <Route path="/tasks" component={Tasks} />
           <Route path="/workouts" component={Workouts} />
           <Route path="/properties">

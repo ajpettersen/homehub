@@ -39,7 +39,8 @@ import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, precheckMusicCommand, runMusicCommand } from "../lib/kioskMusic";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosState, readyRoomsForSpotify } from "../lib/kioskSonos";
+import { getSonosFavorites, getSonosState, playSonosFavorite, readyRoomsForSpotify } from "../lib/kioskSonos";
+import { didYouMeanFavorite, favoriteMissingReply, matchFavorite } from "../lib/favoriteMatch";
 import { roomNotInSpotifyReply } from "../lib/musicPlaces";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 
@@ -459,9 +460,27 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Sonos couldn't get rooms ready for Spotify");
       let error = sonosProblemMessage(known);
       if (known === "spotify_not_found") {
+        // Spotify can't reach the room: play the household's Sonos Favorite of the same name, if there is one.
         const state = await getSonosState(scope.householdId, sonos, sonosTokenStore).catch(() => null);
         const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name).filter((name): name is string => !!name);
-        if (names.length) error = roomNotInSpotifyReply(names);
+        const name = command.kind === "play" && command.playlistId
+          ? (await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null))?.playlists.find(item => item.id === command.playlistId)?.name ?? null
+          : typeof req.body?.name === "string" ? req.body.name.slice(0, 100) : null;
+        const favorites = await getSonosFavorites(scope.householdId, sonos, sonosTokenStore).catch(() => []);
+        const found = name ? matchFavorite(name, favorites) : { kind: "none" as const };
+        if (found.kind === "match") {
+          try {
+            await playSonosFavorite(scope.householdId, roomIds, found.item, sonos, sonosTokenStore);
+            res.json({ ok: true, sonosFavorite: found.item.name });
+            return;
+          } catch (favoriteErr) {
+            error = sonosProblemMessage(favoriteErr instanceof SonosError ? favoriteErr.problem : "unavailable");
+          }
+        } else if (found.kind === "ambiguous") {
+          error = didYouMeanFavorite(found.options);
+        } else if (names.length) {
+          error = name ? favoriteMissingReply(name, names, favorites) : roomNotInSpotifyReply(names);
+        }
       }
       res.json({ ok: false, problem: known, error });
       return;

@@ -15,7 +15,9 @@ export interface SonosGroup {
   id: string; name: string; coordinatorId: string; roomIds: string[];
   playback: "playing" | "paused" | "idle"; volume: number | null; nowPlaying: SonosNowPlaying | null;
 }
-export interface SonosState { problem: string | null; message: string | null; rooms: SonosRoom[]; groups: SonosGroup[] }
+/** Saved in the Sonos app: a room plays these by itself, without Spotify Connect. */
+export interface SonosFavorite { id: string; name: string; kind: "favorite" | "playlist"; source: string | null; imageUrl: string | null }
+export interface SonosState { problem: string | null; message: string | null; rooms: SonosRoom[]; groups: SonosGroup[]; favorites?: SonosFavorite[] }
 
 const POLL_MS = 4_000;
 const NOTE_MS = 6_000;

@@ -981,7 +981,7 @@ export function pickMusic(action: Extract<VoiceAction, { type: "music.playlist" 
   if (found.kind === "match") return { kind: "playlist", id: found.item.id, name: found.item.name };
   // Nothing by spelling: one of the household's playlists that sounds like it ("holey's" for "Hailey's Mix").
   // Only a close guess unless they said "playlist", so a real search isn't taken over.
-  const heard = pickSoundAlike(action.name, playlists, item => item.name, { partOfName: true, minScore: action.prefer === "playlist" ? 0.72 : 0.85 });
+  const heard = pickSoundAlike(action.name, playlists, item => item.name, { partOfName: true, minScore: action.prefer === "playlist" ? 0.64 : 0.85 });
   if (heard.kind === "match") return { kind: "playlist", id: heard.item.id, name: heard.item.name };
   if (heard.kind === "ambiguous") {
     return { kind: "reply", reply: `Did you mean ${joinForSpeech(heard.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };

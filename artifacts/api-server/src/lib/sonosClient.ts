@@ -62,6 +62,7 @@ export type SonosProblem =
   | "group_changed" // someone regrouped the speakers meanwhile; the screen refreshes
   | "failed" // the speakers refused the command (nothing queued, fixed volume…)
   | "spotify_not_found" // Spotify can't see that room's speaker
+  | "unknown_favorite" // the screen named a Sonos Favorite the household doesn't have (any more)
   | "spotify_problem" // Spotify itself said no (not connected, Premium…)
   | "rate_limited"
   | "unavailable";
@@ -82,6 +83,7 @@ export function sonosProblemMessage(problem: SonosProblem): string {
     case "unknown_room": return "That room isn't in the Sonos system anymore.";
     case "group_changed": return "The speakers were just regrouped. Try again.";
     case "failed": return "The speakers didn't do that. Pick some music first, then try again.";
+    case "unknown_favorite": return "That isn't in the Sonos Favorites anymore.";
     case "spotify_not_found": return "Spotify can't see that speaker right now. Play something on it once from the Spotify app, then try again.";
     case "spotify_problem": return "Spotify couldn't start the music. Check the Music tab.";
     case "rate_limited": return "Sonos asked us to slow down. Try again in a moment.";
@@ -288,6 +290,51 @@ export interface SonosNowPlaying {
 function httpsUrl(value: unknown): string | null {
   // Sonos often points at the speaker on the home network (http://192.168…); the screen can't use those.
   return typeof value === "string" && value.startsWith("https://") && value.length <= 1024 ? value : null;
+}
+
+/**
+ * Something saved in the household's Sonos app that a room can play without
+ * Spotify Connect: a Sonos Favorite (often a Spotify playlist, album or
+ * station saved there) or a Sonos playlist.
+ */
+export interface SonosFavorite {
+  id: string;
+  name: string;
+  kind: "favorite" | "playlist";
+  /** The music service, e.g. "Spotify", when Sonos says. */
+  source: string | null;
+  imageUrl: string | null;
+}
+
+/** Sonos ids for favorites and playlists: at most 36 characters. */
+export const SONOS_FAVORITE_ID = /^[A-Za-z0-9_:.\-]{1,36}$/;
+const MAX_FAVORITES = 70;
+const MAX_SONOS_PLAYLISTS = 100;
+
+/** GET /households/{id}/favorites: `{ version, items: [{ id, name, description, service: { name } }] }`. */
+export function parseSonosFavorites(body: unknown): SonosFavorite[] {
+  const items = (body as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items)) return [];
+  return items.slice(0, MAX_FAVORITES).flatMap((raw): SonosFavorite[] => {
+    const item = raw as Record<string, unknown> | null;
+    if (!item || typeof item.id !== "string" || !SONOS_FAVORITE_ID.test(item.id)) return [];
+    const name = text(item.name);
+    if (!name) return [];
+    const service = item.service as Record<string, unknown> | null | undefined;
+    return [{ id: item.id, name, kind: "favorite", source: text(service?.name, 31) || null, imageUrl: firstImage(item.images) ?? httpsUrl(item.imageUrl) }];
+  });
+}
+
+/** GET /households/{id}/playlists: `{ version, playlists: [{ id, name, type, trackCount }] }`. */
+export function parseSonosPlaylists(body: unknown): SonosFavorite[] {
+  const items = (body as { playlists?: unknown } | null)?.playlists;
+  if (!Array.isArray(items)) return [];
+  return items.slice(0, MAX_SONOS_PLAYLISTS).flatMap((raw): SonosFavorite[] => {
+    const item = raw as Record<string, unknown> | null;
+    if (!item || typeof item.id !== "string" || !SONOS_FAVORITE_ID.test(item.id)) return [];
+    const name = text(item.name);
+    return name ? [{ id: item.id, name, kind: "playlist", source: "Sonos", imageUrl: null }] : [];
+  });
 }
 
 function firstImage(images: unknown): string | null {

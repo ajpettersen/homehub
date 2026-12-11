@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  BellRing, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, Trophy, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
+  BellRing, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Trophy, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -11,12 +11,14 @@ import { isKioskPreset, presetStyle, type KioskBackground } from "@/lib/kioskBac
 import {
   ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
 } from "@/components/kiosk/KioskReminders";
-import { MAX_TIMERS, TimerLayer, TimerSheet, useKioskTimers } from "@/components/kiosk/KioskTimers";
+import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerGrid, TimerStrip, fitTimers, useKioskTimers, type KioskTimer } from "@/components/kiosk/KioskTimers";
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { MusicTab } from "@/components/kiosk/KioskMusic";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
-import { CalendarTab, calendarColors, colorOf, type CalendarColor, type KioskCalendar, type KioskEvent } from "@/components/kiosk/KioskCalendar";
+import {
+  CalendarTab, WORK_TITLE, WorkMark, calendarColors, colorOf, isWorkEvent, type CalendarColor, type KioskCalendar, type KioskEvent,
+} from "@/components/kiosk/KioskCalendar";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 
 interface KioskWeather {
@@ -427,25 +429,6 @@ function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; showPerson?
   );
 }
 
-/** The first thing still to come today, or today's first all-day event. */
-function nextEvent(events: KioskEvent[], now: Date): KioskEvent | null {
-  return events.find(event => !event.allDay && new Date(event.end ?? event.start) > now)
-    ?? events.find(event => event.allDay)
-    ?? null;
-}
-
-function GlassChip({ Icon, label, children }: { Icon: LucideIcon; label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-w-0 items-center gap-3 rounded-2xl border border-white/25 bg-white/15 px-4 py-3 text-white shadow-lg shadow-black/10 backdrop-blur-xl">
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/20"><Icon className="h-5 w-5" /></span>
-      <div className="min-w-0">
-        <p className="text-xs font-bold uppercase tracking-[0.14em] text-white/75">{label}</p>
-        <p className="truncate text-xl font-semibold leading-tight">{children}</p>
-      </div>
-    </div>
-  );
-}
-
 /** The house photo or a preset, covering the whole screen behind everything. */
 function Backdrop({ summary, isDay, calm }: { summary: KioskSummary; isDay: boolean; calm: boolean }) {
   const usePhoto = (summary.background ?? (summary.photoVersion ? "photo" : "sky")) === "photo" && !!summary.photoVersion;
@@ -504,10 +487,10 @@ function TopBar({ summary, now, size, exit }: { summary: KioskSummary; now: Date
   );
 }
 
-function ForecastStrip({ weather, today }: { weather: KioskWeather; today: string }) {
+function ForecastStrip({ weather, today, height }: { weather: KioskWeather; today: string; height: number }) {
   return (
-    <section className={`shrink-0 rounded-[1.75rem] px-3 py-3 ${GLASS}`} aria-label="Forecast">
-      <ul className="grid grid-cols-5 gap-2 text-center">
+    <section className={`flex shrink-0 items-center overflow-hidden rounded-[1.75rem] px-3 ${GLASS}`} style={{ height }} aria-label="Forecast">
+      <ul className="grid w-full grid-cols-5 gap-2 text-center">
         {weather.forecast.slice(0, 5).map(day => {
           const DayIcon = weatherIcon(day.code);
           const isToday = day.date === today;
@@ -538,22 +521,17 @@ type TodayItem =
   | { kind: "reminder"; key: string; sort: string; reminder: KioskReminder }
   | { kind: "maintenance"; key: string; sort: string; task: KioskMaintenance };
 
-const TODAY_ROW = 60;
-const HOME_UPCOMING = 3;
-/** Home's pieces, for deciding what fits: the Next/Dinner chips, the chores line, the gap between them. */
-const HOME_CHIPS = 68;
-const HOME_CHORES = 72;
-const HOME_GAP = 12;
-const HOME_FORECAST = 150;
-function TodayRow({ item, now, today, colors }: { item: TodayItem; now: Date; today: string; colors: Map<string, CalendarColor> }) {
+function TodayRow({ item, now, today, colors, compact = false }: { item: TodayItem; now: Date; today: string; colors: Map<string, CalendarColor>; compact?: boolean }) {
   if (item.kind === "event") {
     const isPast = !item.event.allDay && new Date(item.event.end ?? item.event.start) <= now;
     const color = colorOf(colors, item.event.calendar);
+    const work = isWorkEvent(item.event);
     return (
-      <div className={`flex w-full items-center gap-4 ${isPast ? "opacity-45" : ""}`}>
-        <span className={`h-9 w-1.5 shrink-0 rounded-full ${color.dot}`} />
-        <span className={`w-28 shrink-0 text-lg font-bold tabular-nums ${color.text}`}>{eventTime(item.event)}</span>
-        <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{item.event.title}</span>
+      <div className={`flex w-full items-center ${compact ? "gap-3" : "gap-4"} ${isPast ? "opacity-45" : ""}`}>
+        <span className={`h-9 w-1.5 shrink-0 rounded-full ${color.dot} ${work ? "opacity-60" : ""}`} />
+        <span className={`shrink-0 font-bold tabular-nums ${compact ? "w-[5.5rem] text-base" : "w-28 text-lg"} ${color.text}`}>{eventTime(item.event)}</span>
+        {work && <WorkMark className="h-5 w-5" />}
+        <span className={`min-w-0 flex-1 truncate ${compact ? "text-xl" : "text-2xl"} ${work ? WORK_TITLE : "font-semibold"}`}>{item.event.title}</span>
       </div>
     );
   }
@@ -582,24 +560,151 @@ function TodayRow({ item, now, today, colors }: { item: TodayItem; now: Date; to
   );
 }
 
-function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape }) {
-  const today = summary.today;
-  const todayEvents = eventsOnDay(summary.calendar.events, today);
-  const todayDow = new Date(`${today}T12:00:00`).getDay();
+/** Home: a calm glance that fills the screen. Fixed heights, so it can be fitted exactly. */
+const HOME_GAP = 12;
+const HOME_ROW = { normal: 64, compact: 56 };
+const HOME_DAY_HEADING = 40;
+/** "Coming up" card padding plus its title row (which holds the "+N more" button). */
+const HOME_CARD_CHROME = { normal: 76, compact: 64 };
+const HOME_TILES = { normal: 96, compact: 76 };
+const HOME_FORECAST = 152;
+/** The clock and weather never get less than this; whatever Home doesn't need also goes to them. */
+const HERO_MIN = { tall: 220, wide: 150, compact: 96 };
+/** A glance, not the calendar: on the tall tablet, at most this many rows of what's coming. */
+const HOME_TALL_MAX_ROWS = 6;
+/** The forecast's five days need about this much width. */
+const FORECAST_MIN_WIDTH = 460;
+
+/** Width and height of an element, kept current. */
+function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { width: number; height: number }] {
+  const ref = useRef<T | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => setSize(current => current.width === element.clientWidth && current.height === element.clientHeight
+      ? current : { width: element.clientWidth, height: element.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, size];
+}
+
+/**
+ * `heading`: a day name, never left alone at the bottom. `note`: text that
+ * isn't an item (not counted in "+N more"). `work`: a work event, which only
+ * gets a slot today once every family thing today has one.
+ */
+interface HomeRow { key: string; height: number; heading?: boolean; note?: boolean; work?: boolean; today?: boolean; node: React.ReactNode }
+interface HomeFit { shown: HomeRow[]; hidden: number; hiddenWork: number; height: number }
+
+const isHomeItem = (row: HomeRow) => !row.heading && !row.note;
+
+/** The rows that fit in `space` (at most `maxItems` items), in order, never ending on a lone heading. */
+function fitInOrder(rows: HomeRow[], space: number, maxItems: number): { shown: HomeRow[]; height: number } {
+  const shown: HomeRow[] = [];
+  let used = 0;
+  let items = 0;
+  for (const row of rows) {
+    if (used + row.height > space || (isHomeItem(row) && items >= maxItems)) break;
+    shown.push(row);
+    used += row.height;
+    if (isHomeItem(row)) items += 1;
+  }
+  while (shown.length && shown[shown.length - 1].heading) used -= shown.pop()!.height;
+  return { shown, height: used };
+}
+
+/**
+ * What fits, family first: while one of today's family things doesn't fit,
+ * today's last-shown work event gives up its slot. Hidden ones are counted
+ * apart, so the card can say "+2 more · +3 work".
+ */
+function fitHomeRows(rows: HomeRow[], space: number, maxItems: number): HomeFit {
+  let candidates = rows;
+  let fit = fitInOrder(candidates, space, maxItems);
+  for (;;) {
+    const shownKeys = new Set(fit.shown.map(row => row.key));
+    const familyLeftOut = candidates.some(row => row.today && isHomeItem(row) && !row.work && !shownKeys.has(row.key));
+    const lastWork = [...fit.shown].reverse().find(row => row.today && row.work);
+    if (!familyLeftOut || !lastWork) break;
+    candidates = candidates.filter(row => row !== lastWork);
+    fit = fitInOrder(candidates, space, maxItems);
+  }
+  const shownKeys = new Set(fit.shown.map(row => row.key));
+  const left = rows.filter(row => isHomeItem(row) && !shownKeys.has(row.key));
+  return { ...fit, hidden: left.filter(row => !row.work).length, hiddenWork: left.filter(row => row.work).length };
+}
+
+/**
+ * The clock, date and weather, straight on the photo. They take whatever
+ * height Home has left and scale to it (container units), so a quiet day
+ * gets a big clock instead of empty glass.
+ */
+function HomeHero({ summary, now, exit, stacked }: {
+  summary: KioskSummary; now: Date; exit: React.ReactNode;
+  /** Wide screens: the hero is a column, so the weather goes under the date. */
+  stacked: boolean;
+}) {
+  const { weather } = summary;
+  const WeatherIcon = weather ? weatherIcon(weather.code, weather.isDay) : null;
+  const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
+  // With no weather beside it, the clock can take more of the width.
+  const clock = stacked ? "min(50cqh, 30cqw, 18rem)" : `min(55cqh, ${weather || exit ? 24 : 30}cqw, 18rem)`;
+  const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  const clockText = (
+    <>
+      <p className="font-serif font-semibold leading-[0.9] tracking-tight tabular-nums" style={{ fontSize: clock }}>
+        {time}<span className="ml-[0.12em] font-medium tracking-normal text-white/80" style={{ fontSize: `calc(${clock} * 0.3)` }}>{meridiem}</span>
+      </p>
+      <p className="mt-[0.3em] truncate font-semibold leading-tight text-white/90" style={{ fontSize: `max(1.125rem, calc(${clock} * 0.19))` }}>{date}</p>
+    </>
+  );
+  if (stacked) {
+    return (
+      <section className={`flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-hidden px-3 ${ON_PHOTO}`} style={{ containerType: "size" }} aria-label="Clock and weather">
+        {clockText}
+        {(weather || exit) && (
+          <div className="mt-[0.6em] flex min-w-0 items-center gap-4" style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
+            {weather && WeatherIcon && (
+              <div className="flex min-w-0 flex-1 items-center gap-[0.5em]">
+                <WeatherIcon className="h-[2.2em] w-[2.2em] shrink-0" />
+                <span className="font-serif text-[2.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
+                <span className="min-w-0 truncate font-semibold leading-snug">{weatherLabel(weather.code)}<br />H {weather.highF}° · L {weather.lowF}°</span>
+              </div>
+            )}
+            <div className="ml-auto shrink-0">{exit}</div>
+          </div>
+        )}
+      </section>
+    );
+  }
+  return (
+    <section className={`flex min-h-0 min-w-0 flex-1 items-center justify-between gap-4 overflow-hidden px-3 ${ON_PHOTO}`} style={{ containerType: "size" }} aria-label="Clock and weather">
+      <div className="min-w-0">{clockText}</div>
+      <div className="flex shrink-0 flex-col items-end gap-3 text-right">
+        {exit}
+        {weather && WeatherIcon && (
+          <div style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
+            <div className="flex items-center justify-end gap-[0.4em]">
+              <WeatherIcon className="h-[2.6em] w-[2.6em]" />
+              <span className="font-serif text-[3.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
+            </div>
+            <p className="mt-[0.3em] font-semibold">{weatherLabel(weather.code)}</p>
+            <p className="font-semibold text-white/85">H {weather.highF}° · L {weather.lowF}°</p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Dinner and chores, one tap from their tabs. */
+function HomeTiles({ summary, height, width, compact, onOpen }: { summary: KioskSummary; height: number; width: number; compact: boolean; onOpen: (tab: Tab) => void }) {
+  const todayDow = new Date(`${summary.today}T12:00:00`).getDay();
   const dinner = summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner");
-  const upNext = nextEvent(todayEvents, now);
-  const colors = useMemo(() => calendarColors(summary.calendar), [summary.calendar]);
-  const calendarLoading = (summary.calendar.pending?.length ?? 0) > 0;
-
-  // A glance, not everything: only what's still to come today, at most three.
-  // The full lists live on their own tabs.
-  const upcoming: TodayItem[] = [
-    ...todayEvents.filter(event => event.allDay || new Date(event.end ?? event.start) > now)
-      .map(event => ({ kind: "event" as const, key: `e${event.id}`, sort: event.allDay ? "00:00" : localClock(event.start), event })),
-    ...summary.reminders.filter(reminder => !reminder.doneToday)
-      .map(reminder => ({ kind: "reminder" as const, key: `r${reminder.id}`, sort: reminder.time, reminder })),
-  ].sort((a, b) => a.sort.localeCompare(b.sort)).slice(0, HOME_UPCOMING);
-
   // Chores as who still has some, not every chore.
   const choresByPerson = [...summary.chores.reduce((map, chore) => {
     const key = chore.assigneeName ?? "Anyone";
@@ -608,69 +713,188 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
     return map.set(key, entry);
   }, new Map<string, { name: string; initials: string | null; color: string | null; count: number }>()).values()]
     .sort((a, b) => (a.name === "Anyone" ? 1 : b.name === "Anyone" ? -1 : a.name.localeCompare(b.name)));
-
-  // Timers, reminders or a short window can leave little room. Rather than
-  // cutting anything off, leave pieces out: "Coming up" first (the Next chip
-  // already says what's next), then the chores line, then the chips.
-  const [ref, height] = useHeight<HTMLDivElement>();
-  const comingUpMin = CARD_CHROME + (upcoming.length === 0 ? 52 : TODAY_ROW + (upcoming.length > 1 ? MORE_ROW : 0));
-  const roomFor = (needed: number) => height === 0 || height >= needed;
-  const showChips = roomFor(HOME_CHIPS);
-  const showChores = roomFor(HOME_CHIPS + HOME_GAP + HOME_CHORES);
-  const showComingUp = roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpMin, HOME_CHORES) : comingUpMin + HOME_GAP + HOME_CHORES));
-  const sideBySide = shape.wide && showComingUp;
-  const comingUpFull = upcoming.length === 0 ? comingUpMin : CARD_CHROME + upcoming.length * TODAY_ROW;
-  const comingUpFits = roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpFull, HOME_CHORES) : comingUpFull + HOME_GAP + HOME_CHORES));
-  const showForecast = !!summary.weather && !shape.short && showComingUp
-    && roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpFull, HOME_CHORES) : comingUpFull + HOME_GAP + HOME_CHORES) + HOME_GAP + HOME_FORECAST);
-
+  const tile = `flex min-w-0 items-center gap-3 rounded-[1.75rem] text-left active:opacity-80 ${compact ? "px-4" : "px-5"} ${GLASS}`;
+  // Narrow tiles give the icon's room to the words.
+  const icon = `shrink-0 items-center justify-center rounded-xl ${(width - HOME_GAP) / 2 < 220 ? "hidden" : "flex"} ${compact ? "h-9 w-9" : "h-11 w-11"}`;
+  const label = "truncate text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground";
   return (
-    <div ref={ref} className="flex h-full flex-col gap-3">
-      {showChips && <div className="grid shrink-0 grid-cols-2 gap-3">
-        <GlassChip Icon={CalendarDays} label={upNext ? (upNext.allDay ? "Today" : `Next · ${eventTime(upNext)}`) : "Calendar"}>
-          {upNext ? upNext.title : calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today" : "No calendar yet"}
-        </GlassChip>
-        <GlassChip Icon={UtensilsCrossed} label="Dinner">
-          {dinner ? dinner.meal : "Not planned yet"}
-        </GlassChip>
-      </div>}
-
-      {showChores && <div className={sideBySide ? "grid shrink-0 grid-cols-2 items-start gap-3" : "flex shrink-0 flex-col gap-3"}>
-        {showComingUp && <Card title="Coming up" Icon={CalendarDays} rows={{ count: upcoming.length, height: TODAY_ROW, full: comingUpFits }}>
-          {upcoming.length === 0 ? (
-            <Empty>{calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today." : "No calendar yet. Add one in Settings → Calendar & weather."}</Empty>
-          ) : (
-            <FitList
-              items={upcoming}
-              rowHeight={TODAY_ROW}
-              keyOf={item => item.key}
-              render={item => <TodayRow item={item} now={now} today={today} colors={colors} />}
-              more={hidden => <MoreButton hidden={hidden} label="Calendar" onClick={() => onOpen("calendar")} />}
-            />
-          )}
-        </Card>}
-
-        <button type="button" onClick={() => onOpen("chores")} className={`flex min-h-[4.5rem] items-center gap-3 rounded-[1.75rem] px-5 py-3 text-left active:opacity-80 ${GLASS}`}>
-          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES.green}`}><ListChecks className="h-5 w-5" /></span>
+    <div className="grid shrink-0 grid-cols-2 gap-3" style={{ height }}>
+      <button type="button" onClick={() => onOpen("meals")} className={tile}>
+        <span className={`${icon} ${TONES.amber}`}><UtensilsCrossed className="h-5 w-5" /></span>
+        <span className="min-w-0 flex-1">
+          <span className={`block ${label}`}>Dinner</span>
+          <span className={`block truncate font-semibold ${compact ? "text-lg" : "text-xl"} ${dinner ? "" : "text-muted-foreground"}`}>{dinner ? dinner.meal : "Not planned yet"}</span>
+        </span>
+      </button>
+      <button type="button" onClick={() => onOpen("chores")} className={tile}>
+        <span className={`${icon} ${TONES.green}`}><ListChecks className="h-5 w-5" /></span>
+        <span className="min-w-0 flex-1">
+          <span className={`block ${label}`}>{choresByPerson.length ? "Chores left" : "Chores"}</span>
           {choresByPerson.length === 0 ? (
-            <span className="flex-1 text-xl font-semibold">Chores all done 🎉</span>
+            <span className={`block truncate font-semibold ${compact ? "text-lg" : "text-xl"}`}>All done 🎉</span>
+          ) : (width - HOME_GAP) / 2 < 150 + 64 * choresByPerson.length ? (
+            // Not room for everyone's count: their faces, overlapping, and the total.
+            <span className="mt-0.5 flex min-w-0 items-center gap-2">
+              <span className="flex shrink-0 -space-x-2.5">
+                {choresByPerson.slice(0, 3).map(person => (
+                  <Avatar key={person.name} name={person.name} initials={person.initials} color={person.color} size={`${compact ? "h-7 w-7 text-xs" : "h-8 w-8 text-sm"} ring-2 ring-white dark:ring-neutral-900`} />
+                ))}
+              </span>
+              <span className={`truncate font-semibold tabular-nums ${compact ? "text-lg" : "text-xl"}`}>{summary.chores.length}</span>
+            </span>
           ) : (
-            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2">
+            <span className="mt-0.5 flex min-w-0 items-center gap-x-3">
               {choresByPerson.map(person => (
-                <span key={person.name} className="flex items-center gap-2 text-xl font-semibold">
-                  <Avatar name={person.name} initials={person.initials} color={person.color} size="h-9 w-9 text-sm" />
+                <span key={person.name} className={`flex shrink-0 items-center gap-1.5 font-semibold tabular-nums ${compact ? "text-lg" : "text-xl"}`}>
+                  <Avatar name={person.name} initials={person.initials} color={person.color} size={compact ? "h-7 w-7 text-xs" : "h-8 w-8 text-sm"} />
                   {person.count}
                 </span>
               ))}
-              <span className="text-lg text-muted-foreground">chores left</span>
             </span>
           )}
-          <ChevronRight className="h-6 w-6 shrink-0 text-muted-foreground" />
-        </button>
-      </div>}
+        </span>
+        <ChevronRight className="h-6 w-6 shrink-0 text-muted-foreground" />
+      </button>
+    </div>
+  );
+}
 
-      {/* On a short screen (or under timers) the forecast gives its room to today's glance. */}
-      {showForecast && summary.weather && <div className="mt-auto"><ForecastStrip weather={summary.weather} today={today} /></div>}
+function DayHeading({ children }: { children: React.ReactNode }) {
+  return <p className="w-full pt-2 text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">{children}</p>;
+}
+
+function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, exit }: {
+  summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
+  timers: KioskTimer[]; onRemoveTimer: (id: string) => void; exit: React.ReactNode;
+}) {
+  const today = summary.today;
+  const tomorrow = addDays(today, 1);
+  const colors = useMemo(() => calendarColors(summary.calendar), [summary.calendar]);
+  const calendarLoading = (summary.calendar.pending?.length ?? 0) > 0;
+  const compact = shape.compact;
+  const rowHeight = HOME_ROW[compact ? "compact" : "normal"];
+  const chrome = HOME_CARD_CHROME[compact ? "compact" : "normal"];
+  const tilesHeight = HOME_TILES[compact ? "compact" : "normal"];
+
+  // What's still to come today (events in their calendar's colour, and
+  // reminders), then tomorrow, as fixed-height rows.
+  const rows = useMemo<HomeRow[]>(() => {
+    const todayEvents = eventsOnDay(summary.calendar.events, today);
+    const upcoming: TodayItem[] = [
+      ...todayEvents.filter(event => event.allDay || new Date(event.end ?? event.start) > now)
+        .map(event => ({ kind: "event" as const, key: `e${event.id}`, sort: event.allDay ? "00:00" : localClock(event.start), event })),
+      ...summary.reminders.filter(reminder => !reminder.doneToday)
+        .map(reminder => ({ kind: "reminder" as const, key: `r${reminder.id}`, sort: reminder.time, reminder })),
+    ].sort((a, b) => a.sort.localeCompare(b.sort));
+    const row = (item: TodayItem, isToday = true): HomeRow => ({
+      key: item.key,
+      height: rowHeight,
+      today: isToday,
+      work: item.kind === "event" && isWorkEvent(item.event),
+      node: <TodayRow item={item} now={now} today={today} colors={colors} compact={compact} />,
+    });
+    const result: HomeRow[] = upcoming.map(item => row(item));
+    const tomorrowEvents = eventsOnDay(summary.calendar.events, tomorrow);
+    if (tomorrowEvents.length > 0) {
+      if (result.length === 0) result.push({ key: "nothing-today", height: rowHeight, note: true, node: <p className="text-xl text-muted-foreground">Nothing else today.</p> });
+      result.push({ key: "h-tomorrow", height: HOME_DAY_HEADING, heading: true, node: <DayHeading>Tomorrow</DayHeading> });
+      result.push(...tomorrowEvents.map(event => row({ kind: "event", key: `t${event.id}`, sort: "", event }, false)));
+    }
+    return result;
+  }, [summary.calendar.events, summary.reminders, today, tomorrow, now, rowHeight, colors, compact]);
+
+  const [ref, { width, height }] = useSize<HTMLDivElement>();
+  const measured = height > 0;
+  // Nothing coming up: no point in a column for it, so the one-column layout (clock and weather across the top).
+  const wide = shape.wide && rows.length > 0;
+  const heroMin = compact ? HERO_MIN.compact : wide ? HERO_MIN.wide : HERO_MIN.tall;
+  const comingUpMin = chrome + (rows.length === 0 ? 52 : rowHeight);
+
+  // Who gets the height, most important first: the clock (at its smallest),
+  // timers, dinner and chores, what's coming up, the forecast. Whatever's
+  // left grows the clock and weather.
+  const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - heroMin - HOME_GAP), HOME_GAP);
+  const contentHeight = height - (timerLayout ? timerLayout.height + HOME_GAP : 0);
+  let comingUp: ReturnType<typeof fitHomeRows> | null = null;
+  let showTiles: boolean;
+  let showForecast: boolean;
+  const fitComingUp = (space: number, maxItems: number) => {
+    if (space < comingUpMin) return null;
+    return rows.length === 0 ? { shown: [], hidden: 0, hiddenWork: 0, height: 52 } : fitHomeRows(rows, space - chrome, maxItems);
+  };
+  if (wide) {
+    // Two columns: clock, forecast, dinner and chores on the left; what's coming up on the right.
+    const columnWidth = (width - HOME_GAP) / 2;
+    let left = contentHeight - heroMin;
+    showTiles = left >= tilesHeight + HOME_GAP;
+    if (showTiles) left -= tilesHeight + HOME_GAP;
+    showForecast = !!summary.weather && columnWidth >= FORECAST_MIN_WIDTH && left >= HOME_FORECAST + HOME_GAP;
+    comingUp = fitComingUp(contentHeight, Infinity);
+  } else {
+    let left = contentHeight - heroMin;
+    showTiles = left >= tilesHeight + HOME_GAP;
+    if (showTiles) left -= tilesHeight + HOME_GAP;
+    comingUp = fitComingUp(left - HOME_GAP, HOME_TALL_MAX_ROWS);
+    if (comingUp) left -= chrome + comingUp.height + HOME_GAP;
+    showForecast = !!summary.weather && !compact && left >= HOME_FORECAST + HOME_GAP;
+  }
+
+  const comingUpCard = comingUp && (
+    <section className={`flex shrink-0 flex-col rounded-[1.75rem] ${compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"} ${GLASS}`} style={{ height: chrome + comingUp.height }} aria-label="Coming up">
+      <h2 className={`flex h-12 shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground ${compact ? "" : "mb-1"}`}>
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES.primary}`}><CalendarDays className="h-5 w-5" /></span>
+        <span className="flex-1 truncate uppercase tracking-[0.14em]">Coming up</span>
+        {(comingUp.hidden > 0 || comingUp.hiddenWork > 0) && (
+          <button type="button" onClick={() => onOpen("calendar")} className="-mr-2 flex h-12 shrink-0 items-center gap-1.5 rounded-2xl px-3 text-lg font-bold normal-case tracking-normal text-primary active:bg-primary/10">
+            {comingUp.hidden > 0 && <span>+{comingUp.hidden}{compact ? "" : " more"}</span>}
+            {comingUp.hidden > 0 && comingUp.hiddenWork > 0 && <span className="text-muted-foreground">·</span>}
+            {comingUp.hiddenWork > 0 && <span className="flex items-center gap-1 text-muted-foreground"><WorkMark className="h-4 w-4" />+{comingUp.hiddenWork}{compact ? "" : " work"}</span>}
+            <ChevronRight className="h-5 w-5" />
+          </button>
+        )}
+      </h2>
+      {rows.length === 0 ? (
+        <p className="flex h-[52px] items-center text-xl text-muted-foreground">
+          {calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today." : "No calendar yet. Add one in Settings → Calendar & weather."}
+        </p>
+      ) : (
+        <ul className="min-h-0 overflow-hidden">
+          {comingUp.shown.map(row => <li key={row.key} style={{ height: row.height }} className="flex items-center">{row.node}</li>)}
+        </ul>
+      )}
+    </section>
+  );
+  const timerGrid = timerLayout && (
+    <TimerGrid timers={timers} onRemove={onRemoveTimer} cols={timerLayout.cols} size={timerLayout.size} shown={timerLayout.shown} glass={GLASS} />
+  );
+  const tiles = showTiles && <HomeTiles summary={summary} height={tilesHeight} width={wide ? (width - HOME_GAP) / 2 : width} compact={compact} onOpen={onOpen} />;
+  const forecast = showForecast && summary.weather && <ForecastStrip weather={summary.weather} today={today} height={HOME_FORECAST} />;
+
+  return (
+    <div className={`flex h-full flex-col ${compact ? "pt-2" : "pt-4"}`}>
+      <div ref={ref} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+        {!measured ? null : wide ? (
+          <>
+            <div className={`grid min-h-0 flex-1 gap-3 ${comingUpCard ? "grid-cols-2" : "grid-cols-1"}`}>
+              <div className="flex min-h-0 min-w-0 flex-col gap-3">
+                <HomeHero summary={summary} now={now} exit={exit} stacked />
+                {forecast}
+                {tiles}
+              </div>
+              {comingUpCard && <div className="flex min-h-0 min-w-0 flex-col">{comingUpCard}</div>}
+            </div>
+            {timerGrid}
+          </>
+        ) : (
+          <>
+            <HomeHero summary={summary} now={now} exit={exit} stacked={false} />
+            {timerGrid}
+            {comingUpCard}
+            {tiles}
+            {forecast}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -1041,7 +1265,6 @@ export default function Kiosk() {
   const lastTouch = useRef(Date.now());
   const timeZone = useMemo(() => getResolvedTimeZone(), []);
   const { timers, start: startTimer, remove: removeTimer, addMinute } = useKioskTimers();
-  const [timerSheetOpen, setTimerSheetOpen] = useState(false);
   const [pinPadOpen, setPinPadOpen] = useState(false);
   const closePinPad = useCallback(() => setPinPadOpen(false), []);
   // Reminders tapped Done here, hidden right away before the next refresh confirms it.
@@ -1191,17 +1414,14 @@ export default function Kiosk() {
   const soundOff = kioskAudioLocked() && (reminders.length > 0 || timers.length > 0);
   // Light by day, dark from sunset to sunrise (by the clock if there's no weather).
   const isDark = summary.weather ? !summary.weather.isDay : hour < 7 || hour >= 19;
+  const exit = summary.exitPinSet || signedInToApp ? <ExitButton pinSet={summary.exitPinSet === true} onAsk={() => setPinPadOpen(true)} /> : null;
   return (
     <CompleteChoreContext.Provider value={completeChore}>
     <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} />
-      <TopBar
-        summary={summary}
-        now={now}
-        size={tab === "home" && !shape.short ? "big" : shape.compact ? "compact" : "normal"}
-        exit={summary.exitPinSet || signedInToApp ? <ExitButton pinSet={summary.exitPinSet === true} onAsk={() => setPinPadOpen(true)} /> : null}
-      />
-      <div className="shrink-0 empty:hidden">
+      {/* Home draws its own, bigger clock and weather. */}
+      {tab !== "home" && <TopBar summary={summary} now={now} size={shape.compact ? "compact" : "normal"} exit={exit} />}
+      <div className={`shrink-0 empty:hidden ${tab === "home" ? "pt-4" : ""}`}>
       {offline && (
         <p className="mx-4 mb-2 flex items-center gap-2 rounded-2xl bg-amber-100/95 px-5 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/25 dark:text-amber-100">
           <WifiOff className="h-5 w-5" /> Offline. Showing the last update.
@@ -1213,18 +1433,18 @@ export default function Kiosk() {
         </p>
       )}
       <ReminderAlerts reminders={dueReminders} onDone={completeReminder} />
-      <TimerLayer timers={timers} onRemove={removeTimer} onAddMinute={addMinute} />
+      {tab !== "home" && <TimerStrip timers={timers} onRemove={removeTimer} glass={GLASS} />}
       </div>
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
-        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} />}
+        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} exit={exit} />}
         {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
         {tab === "chores" && <ChoresTab summary={summary} shape={shape} onRefresh={() => void load()} />}
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} />}
         {tab === "teams" && <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
       </main>
-      <nav className={`mx-4 ${shape.compact ? "mb-[max(0.75rem,env(safe-area-inset-bottom))]" : "mb-[max(1rem,env(safe-area-inset-bottom))]"} grid shrink-0 gap-1.5 rounded-[2rem] p-2 ${GLASS}`} style={{ gridTemplateColumns: `repeat(${tabs.length + 1},minmax(0,1fr)) minmax(0,1.35fr)` }} aria-label="Screens">
+      <nav className={`mx-4 ${shape.compact ? "mb-[max(0.75rem,env(safe-area-inset-bottom))]" : "mb-[max(1rem,env(safe-area-inset-bottom))]"} grid shrink-0 gap-1.5 rounded-[2rem] p-2 ${GLASS}`} style={{ gridTemplateColumns: `repeat(${tabs.length},minmax(0,1fr)) minmax(0,1.35fr)` }} aria-label="Screens">
         {tabs.map(({ id, label, Icon }) => (
           <button
             key={id}
@@ -1237,17 +1457,10 @@ export default function Kiosk() {
             <span className="max-w-full truncate px-0.5 text-[clamp(0.8rem,2.2vw,1.125rem)]">{label}</span>
           </button>
         ))}
-        <button
-          type="button"
-          onClick={() => setTimerSheetOpen(true)}
-          className={`flex items-center justify-center rounded-[1.5rem] font-bold text-muted-foreground active:bg-muted ${NAV_BUTTON[shape.compact ? "compact" : "normal"]}`}
-        >
-          <Timer className={NAV_ICON[shape.compact ? "compact" : "normal"]} />
-          <span className="max-w-full truncate px-0.5 text-[clamp(0.8rem,2.2vw,1.125rem)]">Timer</span>
-        </button>
-        <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => { setTimerSheetOpen(false); void voice.listen(); }} onStop={voice.stop} />
+        <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => void voice.listen()} onStop={voice.stop} />
       </nav>
-      {timerSheetOpen && <TimerSheet compact={shape.compact} onStart={startTimer} onClose={() => setTimerSheetOpen(false)} full={timers.length >= MAX_TIMERS} />}
+      {/* Timers are started by voice; when one runs out it takes over whatever tab is showing. */}
+      <TimerAlarm timers={timers} onRemove={removeTimer} onAddMinute={addMinute} compact={shape.compact} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
     </div>

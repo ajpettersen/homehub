@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
+import { Briefcase, CalendarDays, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 
 /**
@@ -11,7 +11,18 @@ import { getLocalDateOnly } from "@/lib/dateOnly";
  * all of it, a page at a time.
  */
 
-export interface KioskEvent { id: string; title: string; start: string; end: string | null; allDay: boolean; calendar: string }
+/** `kind`: work events show quieter (lib/calendarSorting.ts on the server). Missing from older servers: family. */
+export interface KioskEvent { id: string; title: string; start: string; end: string | null; allDay: boolean; calendar: string; kind?: "family" | "work" }
+
+export function isWorkEvent(event: KioskEvent): boolean {
+  return event.kind === "work";
+}
+
+/** Work events stay readable but step back: a small briefcase, a muted title. Family ones keep full weight. */
+export function WorkMark({ className = "h-4 w-4" }: { className?: string }) {
+  return <Briefcase className={`shrink-0 text-muted-foreground ${className}`} aria-label="Work" />;
+}
+export const WORK_TITLE = "font-medium text-muted-foreground";
 export interface KioskCalendar {
   configured: boolean;
   events: KioskEvent[];
@@ -254,8 +265,9 @@ function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "op
   const color = colorOf(colors, bar.event.calendar);
   const rounding = `${bar.openStart ? "rounded-l-sm" : "rounded-l-xl"} ${bar.openEnd ? "rounded-r-sm" : "rounded-r-xl"}`;
   return (
-    <span className={`flex min-w-0 items-center gap-1.5 px-3 font-semibold shadow-sm ${color.bar} ${rounding} ${className}`}>
+    <span className={`flex min-w-0 items-center gap-1.5 px-3 font-semibold shadow-sm ${color.bar} ${rounding} ${isWorkEvent(bar.event) ? "opacity-70" : ""} ${className}`}>
       {bar.openStart && <ChevronLeft className="-ml-1.5 h-4 w-4 shrink-0 opacity-80" />}
+      {isWorkEvent(bar.event) && <Briefcase className="h-3.5 w-3.5 shrink-0 opacity-80" aria-label="Work" />}
       <span className="min-w-0 flex-1 truncate">{bar.event.title}</span>
       {bar.openEnd && <ChevronRight className="-mr-1.5 h-4 w-4 shrink-0 opacity-80" />}
     </span>
@@ -270,12 +282,15 @@ function EventBlock({ event, colors, now, height, dayPast = false, small = false
   return (
     <div
       style={{ height: height - 6 }}
-      className={`flex min-w-0 flex-col justify-center rounded-xl border-l-4 pl-2.5 pr-2 ${color.edge} ${color.soft} ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
+      className={`flex min-w-0 flex-col justify-center rounded-xl border-l-4 pl-2.5 pr-2 ${color.edge} ${isWorkEvent(event) ? "bg-muted/35" : color.soft} ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
     >
       <span className={`truncate font-bold leading-tight tabular-nums ${small ? "text-sm" : "text-base"} ${color.text}`}>
         {status === "now" ? "Now" : status === "soon" ? `Soon · ${timeLabel(event.start)}` : timeLabel(event.start)}
       </span>
-      <span className={`truncate font-semibold leading-snug ${small ? "text-base" : "text-lg"}`}>{event.title}</span>
+      <span className={`flex min-w-0 items-center gap-1 leading-snug ${small ? "text-base" : "text-lg"} ${isWorkEvent(event) ? WORK_TITLE : "font-semibold"}`}>
+        {isWorkEvent(event) && <WorkMark className="h-3.5 w-3.5" />}
+        <span className="truncate">{event.title}</span>
+      </span>
     </div>
   );
 }
@@ -289,7 +304,8 @@ function EventLine({ event, colors, now, dayPast = false }: { event: KioskEvent;
     <div className={`flex h-full w-full min-w-0 items-center gap-2.5 rounded-xl px-1.5 ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
       <span className={`h-7 w-1.5 shrink-0 rounded-full ${color.dot}`} />
       <span className={`w-[5.75rem] shrink-0 text-lg font-bold tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
-      <span className="min-w-0 flex-1 truncate text-xl font-semibold">{event.title}</span>
+      {isWorkEvent(event) && <WorkMark />}
+      <span className={`min-w-0 flex-1 truncate text-xl ${isWorkEvent(event) ? WORK_TITLE : "font-semibold"}`}>{event.title}</span>
     </div>
   );
 }
@@ -509,7 +525,8 @@ function OtherWeekCard({ week, colors, label, onGo }: { week: Week; colors: Map<
             <span key={bar.event.id} style={{ height: rowHeight }} className="flex shrink-0 items-center gap-2.5">
               <span className={`h-6 w-1.5 shrink-0 rounded-full ${color.dot}`} />
               <span className={`w-[5.75rem] shrink-0 text-base font-bold ${color.text}`}>{when}</span>
-              <span className="min-w-0 flex-1 truncate text-lg font-semibold">{bar.event.title}</span>
+              {isWorkEvent(bar.event) && <WorkMark />}
+              <span className={`min-w-0 flex-1 truncate text-lg ${isWorkEvent(bar.event) ? WORK_TITLE : "font-semibold"}`}>{bar.event.title}</span>
             </span>
           );
         })}
@@ -557,7 +574,8 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
           <div className="flex w-full min-w-0 items-center gap-4">
             <span className={`h-10 w-2 shrink-0 rounded-full ${color.dot}`} />
             <span className={`w-32 shrink-0 text-lg font-bold ${color.text}`}>{when}</span>
-            <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{bar.event.title}</span>
+            {isWorkEvent(bar.event) && <WorkMark className="h-5 w-5" />}
+            <span className={`min-w-0 flex-1 truncate text-2xl ${isWorkEvent(bar.event) ? WORK_TITLE : "font-semibold"}`}>{bar.event.title}</span>
             <span className="max-w-[8rem] shrink-0 truncate text-base font-semibold text-muted-foreground">{bar.event.calendar}</span>
           </div>
         ),
@@ -573,7 +591,8 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
           <div className={`flex w-full min-w-0 items-center gap-4 ${status === "past" ? "opacity-45" : ""}`}>
             <span className={`h-10 w-2 shrink-0 rounded-full ${color.dot}`} />
             <span className={`w-32 shrink-0 text-lg font-bold tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
-            <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{event.title}</span>
+            {isWorkEvent(event) && <WorkMark className="h-5 w-5" />}
+            <span className={`min-w-0 flex-1 truncate text-2xl ${isWorkEvent(event) ? WORK_TITLE : "font-semibold"}`}>{event.title}</span>
             <span className="max-w-[8rem] shrink-0 truncate text-base font-semibold text-muted-foreground">{event.calendar}</span>
           </div>
         ),

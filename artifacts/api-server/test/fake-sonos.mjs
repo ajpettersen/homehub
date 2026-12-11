@@ -40,6 +40,13 @@ export function createFakeSonosState(rooms = DEFAULT_ROOMS) {
     /** Every Control API call, "METHOD path". */
     calls: [],
     lastBodies: [],
+    /** Sonos Favorites (saved in the Sonos app) and Sonos playlists. */
+    favorites: [
+      { id: "fav-1", name: "Hailey's Mix", description: "Spotify playlist", service: { name: "Spotify", id: "9" } },
+      { id: "fav-2", name: "Dinner Jazz", description: "Spotify playlist", service: { name: "Spotify", id: "9" } },
+      { id: "fav-3", name: "Kids Radio", description: "Station", service: { name: "TuneIn", id: "254" } },
+    ],
+    sonosPlaylists: [{ id: "SQ:1", name: "Party Mix", type: "playlist", trackCount: 40 }],
   };
   for (const { id } of state.players) newGroup(state, [id], { playback: "PLAYBACK_STATE_IDLE", volume: 20, track: null });
   return state;
@@ -155,6 +162,8 @@ export function handleFakeSonos(state) {
 
     if (req.method === "GET" && path === "/households") return send(200, { households: [{ id: FAKE_HOUSEHOLD }] });
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/groups`) return send(200, groupsBody(state));
+    if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/favorites`) return send(200, { version: "v1", items: state.favorites });
+    if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/playlists`) return send(200, { version: "v1", playlists: state.sonosPlaylists });
 
     const match = /^\/groups\/([^/]+)\/(.+)$/.exec(path);
     if (!match) return send(404, { errorCode: "ERROR_UNSUPPORTED_NAMESPACE" });
@@ -188,6 +197,16 @@ export function handleFakeSonos(state) {
         if (typeof body.volumeDelta !== "number") return send(400, { errorCode: "ERROR_INVALID_PARAMETER" });
         group.volume = Math.max(0, Math.min(100, group.volume + body.volumeDelta));
         return send(200, {});
+      case "favorites":
+      case "playlists": {
+        const list = action === "favorites" ? state.favorites : state.sonosPlaylists;
+        const id = action === "favorites" ? body.favoriteId : body.playlistId;
+        const item = list.find(entry => entry.id === id);
+        if (!item) return send(400, { errorCode: "ERROR_INVALID_OBJECT_ID" });
+        group.track = { name: item.name, artist: { name: "Various" }, album: { name: item.name }, imageUrl: null, service: { name: item.service?.name ?? "Sonos" } };
+        group.playback = body.playOnCompletion ? "PLAYBACK_STATE_PLAYING" : "PLAYBACK_STATE_IDLE";
+        return send(200, {});
+      }
       case "groups/modifyGroupMembers": {
         const add = Array.isArray(body.playerIdsToAdd) ? body.playerIdsToAdd : [];
         const remove = Array.isArray(body.playerIdsToRemove) ? body.playerIdsToRemove : [];

@@ -4,6 +4,7 @@ import {
   calendarKind,
   createCalendarSorter,
   eventSortKey,
+  eventsForScreen,
   type SortStore,
   type SortingClient,
   type StoredSort,
@@ -287,6 +288,45 @@ const kinds = (results: Array<{ event: { title: string }; kind: string; by: stri
   };
   const sorter = sorterWith(client, broken);
   assert.deepEqual(kinds(await sorter.sort(1, sources, [event(MIXED_URL, "Mine", "Standup")], 1_000)), { Standup: "work/ai" });
+}
+
+// What the wall screen gets: every event marked family or work, with the switch off too; never the sort key.
+{
+  const { store } = memoryStore();
+  const { client, calls } = fakeClient();
+  const sorter = sorterWith(client, store);
+  const events = [
+    event(FAMILY_URL, "Family", "Client dinner"),
+    event(WORK_URL, "Work", "Kids' recital"),
+    event(MIXED_URL, "Mine", "Sprint review"),
+    event(MIXED_URL, "Mine", "Dentist"),
+  ];
+  const all = await eventsForScreen(sorter, 1, sources, events, false, 1_000);
+  assert.deepEqual(Object.fromEntries(all.map(item => [item.title, item.kind])), {
+    "Client dinner": "family",
+    "Kids' recital": "work",
+    "Sprint review": "work",
+    Dentist: "family",
+  }, "switch off: everything shown, each with its kind");
+  assert.ok(all.every(item => !("sortKey" in item)), "the sort key never goes to the screen");
+  assert.equal(calls.length, 1, "only the mixed calendar went to the AI");
+
+  const familyOnly = await eventsForScreen(sorter, 1, sources, events, true, 1_000);
+  assert.deepEqual(familyOnly.map(item => `${item.title}/${item.kind}`), ["Client dinner/family", "Dentist/family"], "switch on: work left out");
+  assert.equal(calls.length, 1, "answered from the cache");
+
+  // Failing or slow AI: unsorted counts as family, and the screen isn't kept waiting.
+  const failing = sorterWith(fakeClient({ fail: true }).client, memoryStore().store);
+  const failed = await eventsForScreen(failing, 1, sources, [event(MIXED_URL, "Mine", "Standup")], false, 1_000);
+  assert.deepEqual(failed.map(item => item.kind), ["family"]);
+  const slow = sorterWith(fakeClient({ delayMs: 200 }).client, memoryStore().store);
+  const started = Date.now();
+  const waited = await eventsForScreen(slow, 1, sources, [event(MIXED_URL, "Mine", "Standup"), event(WORK_URL, "Work", "Standup")], false, 20);
+  assert.ok(Date.now() - started < 150);
+  assert.deepEqual(waited.map(item => item.kind), ["family", "work"], "a Work calendar needs no AI answer");
+  const throwing = { sort: async () => { throw new Error("db down"); }, correct: async () => undefined } as unknown as Parameters<typeof eventsForScreen>[0];
+  assert.deepEqual((await eventsForScreen(throwing, 1, sources, [event(MIXED_URL, "Mine", "X")], true, 1_000)).map(item => item.kind), ["family"]);
+  assert.deepEqual(await eventsForScreen(sorter, 1, sources, [], false, 1_000), []);
 }
 
 console.log("calendar sorting tests passed");

@@ -1,10 +1,11 @@
 // Wires lib/calendarSorting.ts to the database and OpenAI, and gives the wall
-// screen (summary and voice) its calendar with work events left out when the
-// household turned on "Wall screen shows family events only".
+// screen (summary and voice) its calendar with each event marked family or
+// work, and work events left out when the household turned on "Wall screen
+// shows family events only".
 import { db, calendarEventSortsTable, kioskCalendarFilterTable } from "@workspace/db";
 import { and, eq, sql } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { createCalendarSorter, type EventKind, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
+import { createCalendarSorter, eventsForScreen, type EventKind, type ScreenEvent, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
 import { CALENDAR_WAIT_MS, getKioskCalendar, type KioskCalendarEvent } from "./kioskFeeds";
 import type { CalendarSource } from "./kioskFeedSettings";
 
@@ -96,17 +97,13 @@ export async function saveFamilyOnly(householdId: number, familyOnly: boolean): 
     .onConflictDoUpdate({ target: kioskCalendarFilterTable.householdId, set: { familyOnly, updatedAt } });
 }
 
-export type ScreenCalendarEvent = Omit<KioskCalendarEvent, "sortKey">;
-
-function forScreen(event: KioskCalendarEvent): ScreenCalendarEvent {
-  const { sortKey: _sortKey, ...rest } = event;
-  return rest;
-}
+export type ScreenCalendarEvent = ScreenEvent<KioskCalendarEvent>;
 
 /**
- * The calendar the wall screen shows and the voice talks about: every event,
- * or with the switch on, only family ones. Anything not sorted yet counts as
- * family.
+ * The calendar the wall screen shows and the voice talks about, each event
+ * marked family or work (the screen shows work ones quieter). With the switch
+ * on, only family ones. Anything not sorted yet counts as family. The sort
+ * runs either way, bounded by its cache and daily caps.
  */
 export async function getWallScreenCalendar(
   householdId: number,
@@ -116,12 +113,10 @@ export async function getWallScreenCalendar(
 ): Promise<{ events: ScreenCalendarEvent[]; errors: string[]; pending: string[] }> {
   const started = Date.now();
   const [calendar, familyOnly] = await Promise.all([getKioskCalendar(sources, days, waitMs), getFamilyOnly(householdId)]);
-  if (!familyOnly || calendar.events.length === 0) return { ...calendar, events: calendar.events.map(forScreen) };
   // Stay inside the screen's overall wait where possible (PR #19: never sit on Loading).
   const sortWait = Math.max(250, Math.min(SCREEN_SORT_WAIT_MS, waitMs - (Date.now() - started)));
-  const sorted = await calendarSorter.sort(householdId, sources, calendar.events, sortWait)
-    .catch(() => calendar.events.map(event => ({ event, kind: "family" as EventKind, by: "unsorted" as SortedBy })));
-  return { ...calendar, events: sorted.filter(result => result.kind === "family").map(result => forScreen(result.event)) };
+  const events = await eventsForScreen(calendarSorter, householdId, sources, calendar.events, familyOnly, sortWait);
+  return { ...calendar, events };
 }
 
 export interface SortedEventSummary {
