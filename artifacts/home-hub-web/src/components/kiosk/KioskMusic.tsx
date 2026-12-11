@@ -32,11 +32,18 @@ const POLL_MS = 4_000;
 const NOTE_MS = 6_000;
 /** Problems that mean there's nothing to control at all; the tab just explains. */
 const BLOCKING = new Set(["not_set_up", "not_connected", "reconnect"]);
-/** One tile in the paged area, and the gap between rows (px). */
+/** One tile in the paged area: its smallest and largest height, and narrowest width (px). */
 const TILE_PX = 80;
+const TILE_MAX_PX = 104;
+const TILE_MIN_W_PX = 300;
+/** The gap between tiles, and the Previous / Next row with the gap above it (px). */
+const GAP_PX = 12;
+const PAGER_PX = 64 + 12;
 /** The wall screen's frosted panels over the background photo (same as pages/Kiosk.tsx). */
 const GLASS = "border border-white/40 bg-white/72 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/55";
-const GAP_PX = 12;
+/** Landscape screens with this much height put the full player beside the list instead of above it. */
+const SIDE_BY_SIDE_MIN_W = 960;
+const SIDE_BY_SIDE_MIN_H = 440;
 
 function speakerIcon(type: string): LucideIcon {
   switch (type.toLowerCase()) {
@@ -98,20 +105,42 @@ function useProgress(nowPlaying: MusicNowPlaying | null): number | null {
   return Math.min(base.current.progress + moved, nowPlaying?.durationMs ?? Infinity);
 }
 
-/** How many two-column rows of tiles fit in an element, measured as the screen resizes (or the keyboard opens). */
-function useRowsThatFit(): [React.RefObject<HTMLDivElement | null>, number] {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [rows, setRows] = useState(3);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const measure = () => setRows(Math.max(0, Math.floor((element.clientHeight + GAP_PX) / (TILE_PX + GAP_PX))));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
+/**
+ * How much room the paged area's tiles have, measured as the screen resizes
+ * (or the keyboard opens): the height left for tiles when there's no
+ * Previous / Next row, and how many columns fit across.
+ */
+function useTileRoom() {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [room, setRoom] = useState({ height: 3 * TILE_PX + 2 * GAP_PX, columns: 2 });
+  const measure = useCallback(() => {
+    const box = boxRef.current, panel = panelRef.current, grid = gridRef.current;
+    if (!box || !panel || !grid) return;
+    // Everything in the panel that isn't tiles (padding, title, message, pager).
+    const chrome = panel.offsetHeight - grid.offsetHeight - (panel.dataset.pager === "1" ? PAGER_PX : 0);
+    const height = Math.max(0, box.clientHeight - chrome);
+    const columns = Math.min(3, Math.max(2, Math.floor((grid.clientWidth + GAP_PX) / (TILE_MIN_W_PX + GAP_PX))));
+    setRoom(current => (current.height === height && current.columns === columns ? current : { height, columns }));
   }, []);
-  return [ref, rows];
+  // After every render too (a message line appearing changes the room), before it's painted.
+  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    const box = boxRef.current, panel = panelRef.current, grid = gridRef.current;
+    if (!box || !panel || !grid) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(panel);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [measure]);
+  return { boxRef, panelRef, gridRef, ...room };
+}
+
+/** Whole rows of tiles that fit in a height. */
+function rowsIn(height: number): number {
+  return Math.max(0, Math.floor((height + GAP_PX) / (TILE_PX + GAP_PX)));
 }
 
 /** A tile in the paged area: a picture or icon, a name, a line under it. */
@@ -125,8 +154,7 @@ function Tile({ label, onClick, disabled, selected, busy, image, round, Icon, ti
       aria-label={label}
       onClick={onClick}
       disabled={disabled}
-      style={{ height: TILE_PX }}
-      className={`flex w-full items-center gap-3 rounded-2xl border-2 p-2 pr-3 text-left disabled:opacity-60 ${selected ? "border-primary bg-primary/10" : "border-white/50 bg-white/55 active:bg-white/80 dark:border-white/10 dark:bg-white/5 dark:active:bg-white/10"}`}
+      className={`flex h-full w-full items-center gap-3 rounded-2xl border-2 p-2 pr-3 text-left disabled:opacity-60 ${selected ? "border-primary bg-primary/10" : "border-white/50 bg-white/55 active:bg-white/80 dark:border-white/10 dark:bg-white/5 dark:active:bg-white/10"}`}
     >
       <span className={`flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden bg-muted ${round ? "rounded-full" : "rounded-xl"}`}>
         {image
@@ -155,15 +183,27 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
   title: React.ReactNode; message?: string | null; alert?: boolean; items: T[]; render: (item: T) => React.ReactNode;
   keyOf: (item: T) => string; empty: React.ReactNode; extra?: React.ReactNode; resetKey: string;
 }) {
-  const [gridRef, rows] = useRowsThatFit();
-  const perPage = rows * 2;
-  const pages = perPage === 0 ? 1 : Math.max(1, Math.ceil(items.length / perPage));
+  const { boxRef, panelRef, gridRef, height, columns } = useTileRoom();
+  // Everything fits on one page: no Previous / Next, and the panel is only as
+  // tall as its tiles so the photo shows below. Otherwise the panel fills the
+  // space and the rows stretch a little so no strip is left empty.
+  const onePage = items.length <= rowsIn(height) * columns;
+  const rows = onePage ? Math.ceil(items.length / columns) : rowsIn(height - PAGER_PX);
+  const perPage = rows * columns;
+  const pages = onePage || perPage === 0 ? 1 : Math.ceil(items.length / perPage);
+  const rowPx = onePage || rows === 0 ? TILE_PX
+    : Math.min(TILE_MAX_PX, Math.floor((height - PAGER_PX - GAP_PX * (rows - 1)) / rows));
   const [page, setPage] = useState(0);
   useEffect(() => { setPage(0); }, [resetKey]);
   const current = Math.min(page, pages - 1);
   const shown = items.slice(current * perPage, current * perPage + perPage);
   return (
-    <Panel className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div ref={boxRef} className="flex min-h-0 flex-1 flex-col">
+    <section
+      ref={panelRef}
+      data-pager={pages > 1 ? "1" : "0"}
+      className={`flex flex-col overflow-hidden rounded-[1.75rem] p-5 ${GLASS} ${onePage ? "max-h-full" : "min-h-0 flex-1"}`}
+    >
       <div className="mb-3 flex min-h-12 shrink-0 items-center gap-3">
         <div className="min-w-0 flex-1 text-base font-bold uppercase tracking-[0.12em] text-foreground/75">{title}</div>
         {extra}
@@ -173,16 +213,20 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
           {message}
         </p>
       )}
-      <div ref={gridRef} className="min-h-0 flex-1 overflow-hidden">
+      <div ref={gridRef} className={`min-h-0 overflow-hidden ${onePage ? "" : "flex-1"}`}>
         {items.length === 0 ? empty : rows === 0 ? (
           <p className="text-lg text-foreground/75">Not enough room to show these. Close the keyboard to see them.</p>
         ) : (
-          <ul className="grid grid-cols-2" style={{ gap: GAP_PX }}>
-            {shown.map(item => <li key={keyOf(item)}>{render(item)}</li>)}
+          <ul
+            className="grid"
+            style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowPx }}
+          >
+            {shown.map(item => <li key={keyOf(item)} className="min-w-0">{render(item)}</li>)}
           </ul>
         )}
       </div>
-      <div className={`mt-3 flex shrink-0 items-center gap-3 ${pages > 1 ? "" : "invisible"}`} aria-hidden={pages > 1 ? undefined : true}>
+      {pages > 1 && (
+      <div className="mt-3 flex shrink-0 items-center gap-3">
         <button
           type="button"
           onClick={() => setPage(current - 1)}
@@ -193,7 +237,7 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
           <ChevronLeft className="h-7 w-7" /> Previous
         </button>
         <span className="w-28 text-center text-lg font-semibold tabular-nums text-foreground/75">
-          {pages > 1 ? `${current + 1} of ${pages}` : ""}
+          {current + 1} of {pages}
         </span>
         <button
           type="button"
@@ -205,7 +249,9 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
           Next <ChevronRight className="h-7 w-7" />
         </button>
       </div>
-    </Panel>
+      )}
+    </section>
+    </div>
   );
 }
 
@@ -230,10 +276,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const [searchFocused, setSearchFocused] = useState(false);
   const tabRef = useRef<HTMLDivElement | null>(null);
   const [tabHeight, setTabHeight] = useState(1000);
+  const [tabWidth, setTabWidth] = useState(800);
   useLayoutEffect(() => {
     const element = tabRef.current;
     if (!element) return;
-    const measure = () => setTabHeight(element.clientHeight);
+    const measure = () => { setTabHeight(element.clientHeight); setTabWidth(element.clientWidth); };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -521,22 +568,34 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     );
   }
 
-  // Searching (or the keyboard is up, or the screen is short): the player
-  // shrinks to one strip so results get the room, and nothing ever scrolls.
-  const compact = searching || searchFocused || pickingSpeaker || tabHeight < 900;
+  // Landscape screens with the height for it (laptops, monitors, a sideways
+  // tablet) put the full player on the left and the search and list on the
+  // right. Otherwise everything stacks, and when someone is searching (or the
+  // keyboard is up, or the screen is short) the player shrinks to one strip so
+  // results get the room. Nothing ever scrolls. The same elements are kept in
+  // both layouts, so the search box never loses focus when the keyboard opens.
+  const sideBySide = tabWidth >= SIDE_BY_SIDE_MIN_W && tabWidth > tabHeight * 1.2 && tabHeight >= SIDE_BY_SIDE_MIN_H;
+  const compact = !sideBySide && (searching || searchFocused || pickingSpeaker || tabHeight < 900);
+  const searchSpot = sideBySide ? "col-start-2 row-start-1" : "";
+  const playerSpot = sideBySide ? "col-start-1 row-span-2 row-start-1 self-start" : "";
   const SpeakerIcon = playingHere ? Laptop : speakerIcon(activeSpeaker?.type ?? "speaker");
 
   return (
-    <div ref={tabRef} className="flex h-full min-h-0 flex-col gap-3">
+    <div
+      ref={tabRef}
+      className={sideBySide
+        ? "grid h-full min-h-0 grid-cols-[clamp(22rem,38%,32rem)_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-3"
+        : "flex h-full min-h-0 flex-col gap-3"}
+    >
       {outage ? (
-        <p className="shrink-0 rounded-2xl bg-amber-100 px-5 py-3 text-xl font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+        <p className={`shrink-0 rounded-2xl bg-amber-100 px-5 py-3 text-xl font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200 ${searchSpot}`}>
           {offline ? "Spotify isn't available right now." : state.message}
         </p>
       ) : (
         <form
           role="search"
           onSubmit={event => { event.preventDefault(); search.search(); searchInput.current?.blur(); }}
-          className={`flex shrink-0 items-center gap-3 rounded-2xl px-4 ring-2 ring-transparent focus-within:ring-primary ${GLASS}`}
+          className={`flex shrink-0 items-center gap-3 rounded-2xl px-4 ring-2 ring-transparent focus-within:ring-primary ${GLASS} ${searchSpot}`}
         >
           <Search className="h-7 w-7 shrink-0 text-foreground/75" />
           <input
@@ -555,7 +614,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             placeholder="Search songs, artists, albums"
             aria-label="Search Spotify"
             disabled={noSpeakers}
-            className="h-16 min-w-0 flex-1 bg-transparent text-2xl font-semibold text-foreground outline-none placeholder:text-foreground/75/70 [&::-webkit-search-cancel-button]:hidden"
+            className="h-16 min-w-0 flex-1 bg-transparent text-2xl font-semibold text-foreground outline-none placeholder:text-foreground/60 [&::-webkit-search-cancel-button]:hidden"
           />
           {search.loading && <Loader2 className="h-7 w-7 shrink-0 animate-spin text-foreground/75" />}
           {search.query && !search.loading && (
@@ -567,7 +626,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       )}
 
       {compact ? (
-        <Panel className="shrink-0 !p-3">
+        <Panel className={`shrink-0 !p-3 ${playerSpot}`}>
           <div className="flex items-center gap-4">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-muted">
               {nowPlaying?.imageUrl
@@ -604,7 +663,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           </div>
         </Panel>
       ) : (
-      <Panel className="shrink-0">
+      <Panel className={`shrink-0 ${playerSpot}`}>
         <div className="flex items-center gap-5">
           <div className="flex h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-3xl bg-muted shadow-md">
             {nowPlaying?.imageUrl
@@ -695,7 +754,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       </Panel>
       )}
 
-      {area}
+      <div className={`flex min-h-0 flex-col ${sideBySide ? "col-start-2 row-start-2" : "flex-1"}`}>{area}</div>
     </div>
   );
 }
