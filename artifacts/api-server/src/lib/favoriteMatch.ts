@@ -1,0 +1,58 @@
+// Matching a spoken or tapped name against the household's Sonos Favorites
+// and Sonos playlists, and the plain words for when nothing matches. These are
+// how a Sonos room plays music when Spotify can't see it (lib/kioskSonos.ts's
+// playSonosFavorite).
+
+import type { SonosFavorite } from "./sonosClient";
+import { pickSoundAlike, type SoundAlikeMatch } from "./soundAlike";
+import { cleanPlaceName, spokenPlace } from "./musicPlaces";
+
+function words(text: string): string {
+  return text.toLowerCase().replace(/[’`']/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/^(?:the|my|our) /, "").replace(/ (?:playlist|play list|mix|favou?rite|station|album)$/, "");
+}
+
+/**
+ * The favorite a name means: spelled the same, then a name that contains
+ * what was said as whole words ("dinner" → "Dinner Mix"), then one that
+ * sounds like it ("holey's" → "Hailey's Mix").
+ */
+export function matchFavorite(said: string, favorites: SonosFavorite[]): SoundAlikeMatch<SonosFavorite> {
+  const key = words(said);
+  if (!key || favorites.length === 0) return { kind: "none" };
+  const same = favorites.filter(item => words(item.name) === key);
+  if (same.length) return { kind: "match", item: same[0] };
+  const containing = favorites.filter(item => ` ${words(item.name)} `.includes(` ${key} `));
+  if (containing.length === 1) return { kind: "match", item: containing[0] };
+  if (containing.length > 1) return { kind: "ambiguous", options: containing };
+  // A slightly lower bar than places: this only picks among the household's own saved favorites ("Holdy's" → "Hailey's Mix").
+  return pickSoundAlike(said, favorites, item => item.name, { partOfName: true, minScore: 0.64 });
+}
+
+const LIST_MAX = 3;
+
+function list(names: string[]): string {
+  const shown = names.slice(0, LIST_MAX).map(cleanPlaceName);
+  return shown.length <= 1 ? shown.join("") : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+}
+
+/** What can play there instead: up to three Sonos Favorites. */
+export function favoritesOffer(favorites: SonosFavorite[]): string {
+  return favorites.length ? ` I can play these there: ${list(favorites.map(item => item.name))}.` : "";
+}
+
+/** Spotify can't reach the room and it isn't a Sonos Favorite: how to fix that, and what can play now. */
+export function favoriteMissingReply(name: string, roomNames: string[], favorites: SonosFavorite[]): string {
+  return `Add ${cleanPlaceName(name)} to your Sonos Favorites in the Sonos app (… → Add to My Sonos), and I can play it in ${spokenPlace(roomNames)} any time.${favoritesOffer(favorites)}`;
+}
+
+/** They asked for a playlist that isn't one of the household's: say so, rather than blaming the speaker. */
+export function noSuchPlaylistReply(name: string, playlists: string[], favorites: SonosFavorite[]): string {
+  const yours = playlists.length ? ` Your playlists include ${list(playlists)}.` : "";
+  return `I couldn't find a playlist called ${cleanPlaceName(name)}.${yours}${favoritesOffer(favorites)}`;
+}
+
+export function didYouMeanFavorite(options: SonosFavorite[]): string {
+  const names = options.slice(0, LIST_MAX).map(item => cleanPlaceName(item.name));
+  return `Did you mean ${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}?`;
+}
