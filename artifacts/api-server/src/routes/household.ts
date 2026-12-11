@@ -410,7 +410,7 @@ router.put("/household/kiosk-voice", async (req, res) => {
     res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES });
   } catch (err) {
     if (err instanceof VoiceSettingsNeedMigration) {
-      res.status(503).json({ error: "Choosing a voice needs a database update (migration 0051) first." });
+      res.status(503).json({ error: "Choosing a voice needs a database update (migration 0054) first." });
       return;
     }
     req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to save wall screen voice settings");

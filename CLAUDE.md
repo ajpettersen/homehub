@@ -210,7 +210,7 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   (`kiosk_voice_settings`, migration 0048; until it's applied the default,
   on, is used).
 - The screen speaks (replies, reminders, timers) in an OpenAI voice picked
-  in Settings → Voice (`speech_voice`, migration 0051; `lib/voiceSpeech.ts`,
+  in Settings → Voice (`speech_voice`, migration 0054; `lib/voiceSpeech.ts`,
   `routes/kioskSpeech.ts`, `lib/kioskAudio.ts`). OpenAI's read-aloud models
   (`tts-1`, `gpt-4o-mini-tts`) shut down on 2027-01-06, so it uses the Realtime
   API (`gpt-realtime-2.1-mini`, server-side WebSocket), which is a chat model:

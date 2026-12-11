@@ -8,7 +8,7 @@ export const kioskVoiceSettingsTable = pgTable("kiosk_voice_settings", {
   householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
   // Whether voice answers general questions ("how do you spell necessary") with AI.
   generalQuestions: boolean("general_questions").notNull().default(true),
-  // The voice the screen speaks in (lib/voiceSpeech.ts SPEECH_VOICES); null means the default. Migration 0051.
+  // The voice the screen speaks in (lib/voiceSpeech.ts SPEECH_VOICES); null means the default. Migration 0054.
   speechVoice: text("speech_voice"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

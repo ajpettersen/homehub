@@ -24,7 +24,7 @@ export async function getVoiceSettings(householdId: number): Promise<VoiceSettin
     .from(kioskVoiceSettingsTable).where(where)
     .then(rows => rows[0] ?? null)
     .catch(async err => {
-      // Before migration 0051 there's no speech_voice column: read what there is.
+      // Before migration 0054 there's no speech_voice column: read what there is.
       if (errorCode(err) === "42703") {
         return db.select({ generalQuestions: kioskVoiceSettingsTable.generalQuestions })
           .from(kioskVoiceSettingsTable).where(where)
@@ -49,7 +49,7 @@ export async function getVoiceGeneralQuestions(householdId: number): Promise<boo
 }
 
 // Each save names only its own column (Drizzle's insert would name every
-// column, so saving the general-questions switch would fail until 0051 runs).
+// column, so saving the general-questions switch would fail until 0054 runs).
 export async function saveVoiceGeneralQuestions(householdId: number, generalQuestions: boolean): Promise<void> {
   await db.execute(sql`
     INSERT INTO kiosk_voice_settings (household_id, general_questions, updated_at)
@@ -65,7 +65,7 @@ export async function saveVoiceSpeechVoice(householdId: number, speechVoice: Spe
     VALUES (${householdId}, ${speechVoice}, now())
     ON CONFLICT (household_id) DO UPDATE SET speech_voice = EXCLUDED.speech_voice, updated_at = now()`)
     .catch(err => {
-      if (errorCode(err) === "42703") throw new VoiceSettingsNeedMigration("Migration 0051 hasn't been applied");
+      if (errorCode(err) === "42703") throw new VoiceSettingsNeedMigration("Migration 0054 hasn't been applied");
       throw err;
     });
 }
