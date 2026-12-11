@@ -13,6 +13,7 @@ import {
 } from "@/components/kiosk/KioskReminders";
 import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerGrid, TimerStrip, fitTimers, useKioskTimers, type KioskTimer } from "@/components/kiosk/KioskTimers";
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
+import { WakeIndicator, useWakeWord } from "@/components/kiosk/KioskWake";
 import { MusicTab } from "@/components/kiosk/KioskMusic";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
@@ -1381,6 +1382,9 @@ export default function Kiosk() {
     timerControls: { timers, start: startTimer, remove: removeTimer, max: MAX_TIMERS },
     onChanged: () => void load(),
   });
+  // Hearing its name opens Talk, like tapping it. Not while Talk, the PIN pad or a ringing timer is up.
+  const ringing = timers.some(timer => timer.endsAt <= now.getTime());
+  const wake = useWakeWord({ busy: voice.phase.kind !== "idle" || pinPadOpen || ringing, onWake: () => void voice.listen() });
 
   const serverReminders = state.kind === "ready" ? state.summary.reminders ?? NO_REMINDERS : NO_REMINDERS;
   const reminders = useMemo(
@@ -1457,7 +1461,7 @@ export default function Kiosk() {
             <span className="max-w-full truncate px-0.5 text-[clamp(0.8rem,2.2vw,1.125rem)]">{label}</span>
           </button>
         ))}
-        <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => void voice.listen()} onStop={voice.stop} />
+        <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => void voice.listen()} onStop={voice.stop} wake={<WakeIndicator status={wake} compact={shape.compact} />} />
       </nav>
       {/* Timers are started by voice; when one runs out it takes over whatever tab is showing. */}
       <TimerAlarm timers={timers} onRemove={removeTimer} onAddMinute={addMinute} compact={shape.compact} />

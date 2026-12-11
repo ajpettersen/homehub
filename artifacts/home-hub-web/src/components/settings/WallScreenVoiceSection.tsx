@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Loader2, Play, Square } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
+import { WallScreenWakeSection } from "./WallScreenWakeSection";
 
 type VoiceSettings = { generalQuestions: boolean; speechVoice: string; voices: string[] };
 
@@ -246,6 +247,11 @@ export function WallScreenVoiceSection() {
           </label>
         )}
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+      </section>
+
+      <section className="space-y-4">
+        <h4 className="text-sm font-semibold">Wake name</h4>
+        <WallScreenWakeSection />
       </section>
     </div>
   );

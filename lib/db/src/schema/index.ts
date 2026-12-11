@@ -40,6 +40,7 @@ export * from "./userCredentials";
 export * from "./kioskReminders";
 export * from "./kioskSettings";
 export * from "./kioskVoiceSettings";
+export * from "./kioskWakeSettings";
 export * from "./kioskExitPins";
 export * from "./espnFantasy";
 export * from "./kioskMusicSettings";

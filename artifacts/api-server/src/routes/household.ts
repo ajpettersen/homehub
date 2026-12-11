@@ -16,6 +16,8 @@ import { VoiceSettingsNeedMigration, getVoiceSettings, saveVoiceGeneralQuestions
 import { SAMPLE_LINE, SPEECH_VOICES, isSpeechVoice } from "../lib/voiceSpeech";
 import { SPEECH_SAMPLE_LIMITS } from "../lib/voiceLimits";
 import { sendSpeech, speakLine } from "./kioskSpeech";
+import { WakeSettingsNeedMigration, getWakeSettings, saveWakeSettings } from "../lib/kioskWakeSettings";
+import { normalizeClock, normalizeWakeName, wakeKeywordLine, wakeNameAdvice } from "../lib/wakeWord";
 import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
@@ -414,6 +416,64 @@ router.put("/household/kiosk-voice", async (req, res) => {
       return;
     }
     req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to save wall screen voice settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-wake — the wall screen's wake word (admin only). */
+router.get("/household/kiosk-wake", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const settings = await getWakeSettings(scope.householdId);
+    res.json({ ...settings, advice: settings.wakeName ? wakeNameAdvice(settings.wakeName) : [] });
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to load wall screen wake settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-wake {enabled, wakeName, sensitivity, quietStart, quietEnd} — admin only. */
+router.put("/household/kiosk-wake", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const body = req.body ?? {};
+    const enabled = body.enabled;
+    const rawName = body.wakeName;
+    const sensitivity = body.sensitivity;
+    if (typeof enabled !== "boolean" || !Number.isInteger(sensitivity) || sensitivity < 1 || sensitivity > 10) {
+      res.status(400).json({ error: "Send { enabled, wakeName, sensitivity (1–10), quietStart, quietEnd }." });
+      return;
+    }
+    const wakeName = rawName === null || rawName === "" ? null : normalizeWakeName(rawName);
+    if (rawName !== null && rawName !== "" && !wakeName) {
+      res.status(400).json({ error: "Use 3 to 32 letters (spaces, apostrophes and hyphens are fine), up to four words." });
+      return;
+    }
+    if (enabled && !wakeName) {
+      res.status(400).json({ error: "Type a wake name first." });
+      return;
+    }
+    if (wakeName && !wakeKeywordLine(wakeName, sensitivity)) {
+      res.status(400).json({ error: "That name has sounds the listener can't learn. Try plain English letters." });
+      return;
+    }
+    const quietStart = body.quietStart == null || body.quietStart === "" ? null : normalizeClock(body.quietStart);
+    const quietEnd = body.quietEnd == null || body.quietEnd === "" ? null : normalizeClock(body.quietEnd);
+    if ((body.quietStart && !quietStart) || (body.quietEnd && !quietEnd) || (quietStart === null) !== (quietEnd === null) || (quietStart !== null && quietStart === quietEnd)) {
+      res.status(400).json({ error: "Set both quiet-hours times (HH:MM), and make them different, or leave both empty." });
+      return;
+    }
+    const settings = { enabled, wakeName, sensitivity, quietStart, quietEnd };
+    await saveWakeSettings(scope.householdId, settings);
+    res.json({ ...settings, advice: wakeName ? wakeNameAdvice(wakeName) : [] });
+  } catch (err) {
+    if (err instanceof WakeSettingsNeedMigration) {
+      res.status(503).json({ error: "The wake word needs a database update (migration 0060) first." });
+      return;
+    }
+    req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to save wall screen wake settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });
