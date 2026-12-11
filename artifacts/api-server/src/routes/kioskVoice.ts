@@ -12,6 +12,9 @@ import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
 import { noteIssuedLine } from "../lib/voiceSpeech";
 import { prepareSpeech } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
+import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
+import { getDefaultPlace } from "../lib/voiceDefaultPlace";
+import { cleanLastPlace, pickFallbackPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
 import { MAX_SCREEN_TIMERS, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
@@ -24,6 +27,7 @@ import {
   matchChore,
   mealsReply,
   timeReply,
+  describeDuration,
   dateReply,
   stripWakeName,
   parseVoiceCommand,
@@ -54,7 +58,7 @@ import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { pickBestResult, searchMusic } from "../lib/musicSearch";
 import { sonosConfig } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosState } from "../lib/kioskSonos";
+import { getSonosState, runSonosCommand } from "../lib/kioskSonos";
 import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
 import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type VoiceMusicAction } from "../lib/voicePlaces";
 
@@ -386,7 +390,7 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
  * place is looked up once among the Sonos rooms and Spotify speakers
  * (lib/voicePlaces.ts); Sonos rooms get Spotify on them first.
  */
-async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard: string) {
+async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard: string, lastPlace: string | null = null) {
   const config = spotifyConfig();
   const spotify = config ? { config, store: spotifyTokenStore } : null;
   let state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore) : null;
@@ -411,6 +415,25 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
     }
     // A Spotify speaker by its exact name, or (a place nobody said) as if none was named.
     action = { ...action, speaker: place.kind === "speaker" ? place.name : null };
+  }
+
+  // "Play X" with no place and nothing playing on Spotify: the room that's playing, the last one, or the default.
+  const startsMusic = action.type === "music.playlist" || (action.type === "music.control" && action.command === "play");
+  if (startsMusic && action.type !== "music.status" && !action.speaker && state && !state.error
+    && !(state.nowPlaying?.speaker ?? state.speakers.find(speaker => speaker.isActive))) {
+    const sonos = await loadSonos(scope);
+    const where = { rooms: sonos?.state.rooms ?? [], groups: sonos?.state.groups ?? [], speakers: state.speakers, lastPlace };
+    // The household's default is read only when nothing closer is known.
+    const place = pickFallbackPlace({ ...where, defaultPlace: null }) ?? pickFallbackPlace({ ...where, defaultPlace: await getDefaultPlace(scope.householdId) });
+    if (place?.kind === "rooms" && sonos) {
+      return runMusicInRooms(action, place.rooms, sonos.state.groups, {
+        householdId: scope.householdId,
+        spotify,
+        sonos: { config: sonos.config, store: sonosTokenStore },
+        allowExplicit: () => getAllowExplicit(scope.householdId),
+      });
+    }
+    if (place?.kind === "speaker") action = { ...action, speaker: place.name };
   }
 
   if (!config || !state) return { done: false, reply: "Spotify isn't set up for this screen yet." };
@@ -696,7 +719,7 @@ function remember(householdId: number, turn: VoiceTurn, now = Date.now()) {
 type Done = { action: Record<string, unknown>; reply: string; ok: boolean };
 
 /** Carries out one allowed action, with all its usual checks. */
-async function runOne(action: VoiceAction, scope: KioskScope, today: string, timeZone: string, nowTime: string, heard: string): Promise<Done> {
+async function runOne(action: VoiceAction, scope: KioskScope, today: string, timeZone: string, nowTime: string, heard: string, lastPlace: string | null = null): Promise<Done> {
   switch (action.type) {
     case "timer.start":
     case "timer.cancel":
@@ -725,6 +748,7 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
     case "rooms.move":
     case "rooms.add":
     case "rooms.everywhere": {
+      await restoreMusic(scope.householdId);
       // Nothing playing on the speakers: nothing to move or join, so the household's Spotify plays there
       // (picking up what a phone is playing, like choosing the room in the Spotify app).
       const sonos = await loadSonos(scope);
@@ -751,6 +775,7 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
     }
     case "rooms.stop":
     case "rooms.volume": {
+      await restoreMusic(scope.householdId);
       const result = await runVoiceRooms(action, scope);
       return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
     }
@@ -758,8 +783,37 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
     case "music.control":
     case "music.playlist":
     case "music.status": {
-      const result = await runVoiceMusic(action, scope, heard);
+      // Lowered while they talked: put it back first, so a volume change starts
+      // from where it really was and new music doesn't start quiet.
+      if (action.type !== "music.status") await restoreMusic(scope.householdId);
+      const result = await runVoiceMusic(action, scope, heard, lastPlace);
       return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
+    }
+    case "music.sleep":
+      // Runs on the screen, like a timer: it pauses the music when the time is up.
+      return { action, reply: `Okay, I'll turn the music off in ${describeDuration(action.seconds)}.`, ok: true };
+    case "music.shuffle": {
+      await restoreMusic(scope.householdId);
+      const config = spotifyConfig();
+      if (!config) return { action: { ...action, done: false }, reply: "Spotify isn't set up for this screen yet.", ok: false };
+      try {
+        await runMusicCommand(scope.householdId, { kind: "shuffle", on: action.on }, config, spotifyTokenStore);
+        return { action: { ...action, done: true }, reply: action.on ? "Shuffling." : "Okay, playing in order.", ok: true };
+      } catch (err) {
+        return { action: { ...action, done: false }, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable"), ok: false };
+      }
+    }
+    case "music.more": {
+      // More by whoever is playing: their songs, through the same search and explicit setting.
+      await restoreMusic(scope.householdId);
+      const config = spotifyConfig();
+      const state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null) : null;
+      if (state?.error) return { action: { ...action, done: false }, reply: voiceMusicProblem(state.error.problem), ok: false };
+      const artist = state?.nowPlaying?.subtitle.split(", ")[0]?.trim();
+      if (!artist) return { action: { ...action, done: false }, reply: "Nothing is playing right now, so I'm not sure what to play more of.", ok: false };
+      const speaker = state?.nowPlaying?.speaker?.name ?? null;
+      const result = await runVoiceMusic({ type: "music.playlist", name: artist, prefer: "artist", speaker: null }, scope, heard, lastPlace);
+      return { action: { ...action, done: result.done, artist, speaker }, reply: result.reply, ok: result.done };
     }
     case "read":
       return { action, reply: await readOut(action, scope, today, timeZone, nowTime), ok: true };
@@ -770,6 +824,66 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       return { action: { type: action.type }, reply: action.reply, ok: false };
   }
 }
+
+/** The music-lowering commands, through the same playback-only calls (and limits) as the Music tab. */
+function duckOps(scope: KioskScope): DuckOps {
+  const spotify = spotifyConfig();
+  const sonos = sonosConfig();
+  return {
+    async read() {
+      const [music, rooms] = await Promise.all([
+        spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore).catch(() => null) : null,
+        sonos ? getSonosState(scope.householdId, sonos, sonosTokenStore).catch(() => null) : null,
+      ]);
+      const playing = music && !music.error ? music.nowPlaying : null;
+      return {
+        spotify: playing ? {
+          isPlaying: playing.isPlaying,
+          speakerName: playing.speaker?.name ?? null,
+          volume: playing.speaker?.volumePercent ?? null,
+          supportsVolume: playing.speaker?.supportsVolume ?? false,
+        } : null,
+        sonos: rooms && !rooms.error ? {
+          rooms: rooms.rooms.map(room => ({ id: room.id, name: room.name })),
+          groups: rooms.groups.map(group => ({ roomIds: group.roomIds, playing: group.playback === "playing", volume: group.volume })),
+        } : null,
+      };
+    },
+    async setSpotifyVolume(percent) {
+      if (!spotify) throw new Error("Spotify isn't set up");
+      await runMusicCommand(scope.householdId, { kind: "volume", percent }, spotify, spotifyTokenStore);
+    },
+    async setSonosVolume(roomId, percent) {
+      if (!sonos) throw new Error("Sonos isn't set up");
+      await runSonosCommand(scope.householdId, { kind: "volume", roomId, percent }, sonos, sonosTokenStore);
+    },
+  };
+}
+
+/**
+ * POST /api/kiosk/voice/duck {on} — someone woke the screen: lower the music
+ * while they talk ({on: true}), and put it back afterwards ({on: false}).
+ * Volume only; it comes back by itself after 45 s whatever happens.
+ */
+router.post("/kiosk/voice/duck", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const on = req.body?.on;
+    if (typeof on !== "boolean") {
+      res.status(400).json({ error: "Send { on: true or false }." });
+      return;
+    }
+    if (!on) {
+      await restoreMusic(scope.householdId);
+      res.json({ ok: true, ducked: false, needsPause: false });
+      return;
+    }
+    res.json({ ok: true, ...(await duckMusic(scope.householdId, duckOps(scope))) });
+  } catch (err) {
+    req.log.warn({ errName: (err as Error)?.name }, "Wall screen music duck failed");
+    res.json({ ok: false, ducked: false, needsPause: false });
+  }
+});
 
 const WARM_EVERY_MS = 10_000;
 const lastWarm = new Map<number, number>();
@@ -813,6 +927,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const heard = text.trim().replace(/\s+/g, " ").slice(0, VOICE_TEXT_MAX);
     // Only start making the reply's audio when the screen says it can play it.
     const speakAhead = req.body?.speakAhead === true;
+    // Where this screen last played music, for "play X" with no place.
+    const lastPlace = cleanLastPlace(req.body?.lastPlace);
     const now = new Date();
     const today = dateInMaintenanceTimeZone(timeZone, now);
     const nowTime = localTimeIn(timeZone, now);
@@ -837,7 +953,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           if (action.type === "timer.start" && screenTimers >= MAX_SCREEN_TIMERS) {
             return { ok: false, result: "Not done: the screen already has the most timers it can run." };
           }
-          const outcome = await runOne(action, scope, today, timeZone, nowTime, heard);
+          const outcome = await runOne(action, scope, today, timeZone, nowTime, heard, lastPlace);
           if (action.type === "timer.start") screenTimers++;
           if (action.type === "timer.cancel") screenTimers = action.all ? 0 : Math.max(0, screenTimers - 1);
           done.push(outcome);
@@ -877,7 +993,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     }
 
     const matchedStarted = Date.now();
-    const outcome = await runOne(matched, scope, today, timeZone, nowTime, plain);
+    const outcome = await runOne(matched, scope, today, timeZone, nowTime, plain, lastPlace);
     if (outcome.ok && matched.type !== "read") forgetAiData(scope.householdId);
     req.log.info({ ms: Date.now() - matchedStarted, matched: matched.type }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.

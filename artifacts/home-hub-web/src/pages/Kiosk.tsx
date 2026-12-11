@@ -1459,7 +1459,9 @@ export default function Kiosk() {
   });
   // Hearing its name opens Talk, like tapping it. Not while Talk, the PIN pad or a ringing timer is up.
   const ringing = timers.some(timer => timer.endsAt <= now.getTime());
-  const wake = useWakeWord({ busy: voice.phase.kind !== "idle" || pinPadOpen || ringing, onWake: () => void voice.listen() });
+  // While an answer is up (or being said) the name still works: it interrupts and starts over.
+  const voiceBusy = voice.phase.kind === "starting" || voice.phase.kind === "listening" || voice.phase.kind === "thinking";
+  const wake = useWakeWord({ busy: voiceBusy || pinPadOpen || ringing, onWake: () => void voice.listen() });
 
   const serverReminders = state.kind === "ready" ? state.summary.reminders ?? NO_REMINDERS : NO_REMINDERS;
   const reminders = useMemo(

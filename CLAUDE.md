@@ -252,6 +252,28 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   line has `contextMs`, `modelMs` (per round), `moderationMs`, `actionMs`:
   numbers only. Recording stops 0.8 s after speech (1.2 s in the first
   moments of talking).
+- **Like a smart speaker** (`lib/voiceDuck.ts`, `KioskVoice.tsx`):
+  - Talking lowers the music to about a third (`POST /api/kiosk/voice/duck`,
+    volume commands only, through the Music tab's limits) instead of pausing
+    it. It's put back when the conversation ends, before any music command
+    runs (so "turn it up" starts from the real level), or by itself after 45 s.
+    A speaker whose volume can't be set is paused, as before.
+  - After an answer that worked it listens 5 s more for a follow-up without
+    the name (at most 3 in a row; a follow-up needs 0.25 s of real talking
+    before anything is sent). Nobody speaks: it goes quiet.
+  - The wake name works while the screen is talking and stops it (barge-in),
+    except during a line that has the name in it. Alarms and chimes still
+    pause listening.
+  - "Play X" with no place and nothing playing on Spotify goes to a Sonos room
+    that's playing, else the Music tab's last place (sent by the screen as
+    `lastPlace`), else the household default (Settings → Voice,
+    `kiosk_voice_places`, migration 0061; until it's applied there's no
+    default), else it asks. `pickFallbackPlace` in `lib/musicPlaces.ts`.
+  - Free: "play more like this" (the playing artist), "shuffle"/"stop
+    shuffling" (Spotify's shuffle, playback state only), "turn it off in 20
+    minutes" (`music.sleep`, kept in the screen's localStorage like timers).
+    Moods ("something for a party") still go to the AI, which picks a
+    household playlist or searches.
 - General questions can be switched off in Settings → Voice
   (`kiosk_voice_settings`, migration 0048; until it's applied the default,
   on, is used).

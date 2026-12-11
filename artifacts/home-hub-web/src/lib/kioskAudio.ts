@@ -52,6 +52,20 @@ export function kioskMakingSound(): boolean {
   return speaking || alarmTimer !== null || Date.now() < soundUntil;
 }
 
+/**
+ * Like kioskMakingSound, but leaves out the screen's own speech: saying the
+ * wake name over it stops it ("Hey Homie, stop"), the way a smart speaker
+ * can be interrupted. Echo cancellation keeps the speech out of the mic.
+ */
+export function kioskRingingOrChiming(): boolean {
+  return alarmTimer !== null || (current === null && !("speechSynthesis" in window && window.speechSynthesis.speaking) && Date.now() < soundUntil);
+}
+
+/** What the screen is saying right now, if anything (so a line with the wake name in it can't wake it). */
+export function kioskSpeakingText(): string | null {
+  return current?.text ?? null;
+}
+
 export function playChime(kind: keyof typeof NOTES): Promise<void> {
   const ctx = audioContext();
   if (!ctx || ctx.state !== "running") return Promise.resolve();

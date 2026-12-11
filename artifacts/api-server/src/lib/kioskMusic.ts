@@ -32,6 +32,8 @@ export type MusicCommand =
   | { kind: "next" }
   | { kind: "previous" }
   | { kind: "volume"; percent: number }
+  // Voice only ("shuffle"): Spotify's shuffle for what's playing. Playback state, not the account.
+  | { kind: "shuffle"; on: boolean }
   | { kind: "transfer"; deviceId: string };
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -253,6 +255,9 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
       break;
     case "transfer":
       await session.request("PUT", "/me/player", { device_ids: [command.deviceId], play: true });
+      break;
+    case "shuffle":
+      await session.request("PUT", `/me/player/shuffle?state=${command.on ? "true" : "false"}`);
       break;
   }
   // The next look at the player should show the change, not a cached copy.

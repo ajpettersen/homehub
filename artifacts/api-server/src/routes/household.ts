@@ -11,6 +11,13 @@ import {
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { getAllowExplicit, saveAllowExplicit } from "../lib/kioskMusicSettings";
+import { DefaultPlaceNeedsMigration, cleanPlaceName, getDefaultPlace, saveDefaultPlace } from "../lib/voiceDefaultPlace";
+import { getMusicState } from "../lib/kioskMusic";
+import { getSonosState } from "../lib/kioskSonos";
+import { spotifyConfig } from "../lib/spotifyClient";
+import { sonosConfig } from "../lib/sonosClient";
+import { spotifyTokenStore } from "../lib/spotifyConnection";
+import { sonosTokenStore } from "../lib/sonosConnection";
 import { EXPLICIT_LIMITS, forgetSearchCache } from "../lib/musicSearch";
 import { VoiceSettingsNeedMigration, getVoiceSettings, saveVoiceGeneralQuestions, saveVoiceSpeechVoice } from "../lib/kioskVoiceSettings";
 import { SAMPLE_LINE, SPEECH_VOICES, isSpeechVoice } from "../lib/voiceSpeech";
@@ -387,7 +394,7 @@ router.get("/household/kiosk-voice", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
-    res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES });
+    res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES, defaultPlace: await getDefaultPlace(scope.householdId) });
   } catch (err) {
     req.log.error({ err }, "Failed to load wall screen voice settings");
     res.status(500).json({ error: "Internal server error" });
@@ -403,19 +410,52 @@ router.put("/household/kiosk-voice", async (req, res) => {
     const speechVoice = req.body?.speechVoice;
     const hasGeneral = generalQuestions !== undefined;
     const hasVoice = speechVoice !== undefined;
-    if ((!hasGeneral && !hasVoice) || (hasGeneral && typeof generalQuestions !== "boolean") || (hasVoice && !isSpeechVoice(speechVoice))) {
-      res.status(400).json({ error: "Send { generalQuestions: true or false } and/or { speechVoice: one of the listed voices }." });
+    const hasPlace = req.body?.defaultPlace !== undefined;
+    const defaultPlace = hasPlace ? cleanPlaceName(req.body.defaultPlace) : null;
+    if ((!hasGeneral && !hasVoice && !hasPlace) || (hasGeneral && typeof generalQuestions !== "boolean") || (hasVoice && !isSpeechVoice(speechVoice)) || defaultPlace === undefined) {
+      res.status(400).json({ error: "Send { generalQuestions: true or false }, { speechVoice: one of the listed voices } and/or { defaultPlace: a room name or null }." });
       return;
     }
     if (hasGeneral) await saveVoiceGeneralQuestions(scope.householdId, generalQuestions);
     if (hasVoice) await saveVoiceSpeechVoice(scope.householdId, speechVoice);
-    res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES });
+    if (hasPlace) await saveDefaultPlace(scope.householdId, defaultPlace);
+    res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES, defaultPlace: await getDefaultPlace(scope.householdId) });
   } catch (err) {
+    if (err instanceof DefaultPlaceNeedsMigration) {
+      res.status(503).json({ error: "A default room needs a database update (migration 0061) first." });
+      return;
+    }
     if (err instanceof VoiceSettingsNeedMigration) {
       res.status(503).json({ error: "Choosing a voice needs a database update (migration 0054) first." });
       return;
     }
     req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to save wall screen voice settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * GET /api/household/kiosk-voice/places — the rooms and speakers a default
+ * place can be (names only: Sonos rooms, then Spotify speakers), admin only.
+ */
+router.get("/household/kiosk-voice/places", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const spotify = spotifyConfig();
+    const sonos = sonosConfig();
+    const [music, rooms] = await Promise.all([
+      spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore).catch(() => null) : null,
+      sonos ? getSonosState(scope.householdId, sonos, sonosTokenStore).catch(() => null) : null,
+    ]);
+    const roomNames = rooms && !rooms.error ? rooms.rooms.map(room => room.name) : [];
+    const seen = new Set(roomNames.map(name => name.toLowerCase()));
+    const speakerNames = music && !music.error
+      ? music.speakers.map(speaker => speaker.name).filter(name => !seen.has(name.replace(/\s*\+\s*\d+\s*$/, "").trim().toLowerCase()))
+      : [];
+    res.json({ places: [...(roomNames.length > 1 ? ["Everywhere"] : []), ...roomNames, ...speakerNames].slice(0, 60) });
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name }, "Failed to list wall screen places");
     res.status(500).json({ error: "Internal server error" });
   }
 });
