@@ -22,13 +22,16 @@ interface MusicNowPlaying {
   isPlaying: boolean; title: string; subtitle: string; imageUrl: string | null;
   durationMs: number | null; progressMs: number | null; speaker: MusicSpeaker | null; canSkip: boolean;
 }
-interface MusicPlaylist { id: string; name: string; imageUrl: string | null; trackCount: number | null }
+/** `people`: first names a parent tagged the playlist with in Settings ("Holden's"). */
+interface MusicPlaylist { id: string; name: string; imageUrl: string | null; trackCount: number | null; people?: string[] }
 interface MusicState {
   problem: string | null;
   message: string | null;
   nowPlaying: MusicNowPlaying | null;
   speakers: MusicSpeaker[];
   playlists: MusicPlaylist[];
+  /** Where music goes when nothing plays and this screen hasn't picked a place (Settings → Voice). */
+  defaultPlace?: string | null;
 }
 
 const POLL_MS = 4_000;
@@ -69,6 +72,8 @@ const TIGHT_RESULTS_MAX_H = 700;
 /** How long a "Playing on…" or a problem stays up. */
 const OK_MS = 4_000;
 const PROBLEM_MS = 12_000;
+/** A problem that offers other places stays up long enough to pick one. */
+const RETRY_MS = 60_000;
 const VOLUME_STEP = 5;
 /** "Connecting…" this long means a room is being woken: say it can take a moment. */
 const SLOW_MS = 5_000;
@@ -83,6 +88,12 @@ const MOVED = "the music";
 interface Place {
   key: string; name: string; detail: string; type: string;
   roomIds: string[] | null; deviceId: string | null; here?: boolean;
+  /**
+   * Spotify can play there right now: a Spotify speaker, this computer, or a
+   * Sonos room Spotify lists (itself or the room leading its group). Other
+   * rooms may still work once the server wakes them, but may not.
+   */
+  ready?: boolean;
 }
 const LAST_PLACE_KEY = "homehub.kiosk.music.lastPlace";
 
@@ -108,6 +119,18 @@ function groupPlace(group: SonosGroup, rooms: SonosRoom[]): Place {
   return { key: `group:${ids.join(",")}`, name: roomsLabel(group.roomIds, rooms), detail: `${group.roomIds.length} rooms together`, type: "speaker", roomIds: group.roomIds, deviceId: null };
 }
 
+/** The Sonos rooms Spotify can reach now: Spotify lists the room, or the room leading its group ("Kitchen + 1"). */
+function roomsSpotifySees(rooms: SonosRoom[], groups: SonosGroup[], speakers: MusicSpeaker[]): Set<string> {
+  const listed = new Set(speakers.map(speaker => placeName(speaker.name)));
+  const seen = new Set<string>();
+  for (const room of rooms) {
+    const group = groups.find(item => item.roomIds.includes(room.id));
+    const leader = group ? rooms.find(item => item.id === group.coordinatorId) : null;
+    if (listed.has(placeName(room.name)) || (leader && listed.has(placeName(leader.name)))) seen.add(room.id);
+  }
+  return seen;
+}
+
 function everywherePlace(rooms: SonosRoom[]): Place {
   return { key: "everywhere", name: "Everywhere", detail: `All ${rooms.length} Sonos rooms`, type: "everywhere", roomIds: rooms.map(room => room.id), deviceId: null };
 }
@@ -128,7 +151,37 @@ function placesFrom(rooms: SonosRoom[], groups: SonosGroup[], speakers: MusicSpe
     places.push({ key: `speaker:${speaker.id}`, name: speaker.name, detail: "Spotify speaker", type: speaker.type, roomIds: null, deviceId: speaker.id });
   }
   if (canPlayHere) places.push({ key: "here", name: "This computer", detail: `Shows in Spotify as "${DEVICE_NAME}"`, type: "computer", roomIds: null, deviceId: null, here: true });
-  return places;
+  const seen = roomsSpotifySees(rooms, groups, speakers);
+  return places.map(place => withReadiness(place, seen));
+}
+
+/** Marks whether Spotify can play there now (a group or Everywhere needs one room Spotify sees, to lead it). */
+function withReadiness(place: Place, seen: Set<string>): Place {
+  return { ...place, ready: place.roomIds ? place.roomIds.some(id => seen.has(id)) : true };
+}
+
+/**
+ * The order places are offered in: rooms playing together first (where you
+ * usually want it), then places Spotify can play on now, then rooms it can't
+ * see yet, and last the ones that didn't connect this time.
+ */
+function placeRank(place: Place, failed: ReadonlySet<string>): number {
+  if (failed.has(place.key)) return 3;
+  if (place.key.startsWith("group:")) return 0;
+  return place.ready ? 1 : 2;
+}
+
+/** A place's second line: what it is, and whether it's ready or didn't connect. */
+function placeDetail(place: Place, failed: ReadonlySet<string>): string {
+  if (failed.has(place.key)) return "Didn't connect last time";
+  if (place.roomIds && place.ready && place.key !== "everywhere" && !place.key.startsWith("group:")) return "Sonos · Ready";
+  return place.detail;
+}
+
+/** "Spotify can't reach the Sport Court. In the Spotify app…" → the first sentence, and the rest. */
+function splitMessage(text: string): { head: string; rest: string } {
+  const match = /^(.+?[.!?])\s+(.+)$/s.exec(text.trim());
+  return match ? { head: match[1], rest: match[2] } : { head: text.trim(), rest: "" };
 }
 
 function readLastPlace(): string | null {
@@ -462,7 +515,24 @@ type PlayWhat =
   | { action: "play"; playlistId?: string; label: string }
   | { action: "play-item"; type: MusicSearchResult["type"]; id: string; name: string; label: string };
 /** The line above the list: connecting to a room, what happened, or what went wrong and how to fix it. */
-type Status = { kind: "busy" | "ok" | "problem"; text: string };
+type Status = {
+  kind: "busy" | "ok" | "problem"; text: string;
+  /** A play that failed: offer the same music on places that work. */
+  retry?: { what: PlayWhat; from: Place; after?: () => void };
+};
+
+/**
+ * Places that didn't connect, kept while the page is open (switching tabs
+ * doesn't forget them) and for half an hour: they're offered last and not
+ * picked by themselves, until Spotify lists them again.
+ */
+const failedPlaces = new Map<string, number>();
+const FAILED_FOR_MS = 30 * 60_000;
+function failedNow(): Set<string> {
+  const now = Date.now();
+  for (const [key, at] of failedPlaces) if (now - at > FAILED_FOR_MS) failedPlaces.delete(key);
+  return new Set(failedPlaces.keys());
+}
 
 export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } = {}) {
   const [state, setState] = useState<MusicState | null>(null);
@@ -478,6 +548,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const sonos = useSonosRooms();
   const [resultKind, setResultKind] = useState<ResultKind>("all");
   const [playingKey, setPlayingKey] = useState<string | null>(null);
+  // Whose playlists to show ("Holden's"), when a parent tagged them in Settings.
+  const [person, setPerson] = useState<string | null>(null);
+  const [, setFailedTick] = useState(0);
+  const lastProblem = useRef<string | null>(null);
   const draggingVolume = useRef(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const search = useMusicSearch("/api/kiosk/music/search");
@@ -526,7 +600,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       return () => window.clearTimeout(timer);
     }
     if (!status) return;
-    const timer = window.setTimeout(() => setStatus(null), status.kind === "ok" ? OK_MS : PROBLEM_MS);
+    const timer = window.setTimeout(() => setStatus(null), status.kind === "ok" ? OK_MS : status.retry ? RETRY_MS : PROBLEM_MS);
     return () => window.clearTimeout(timer);
   }, [status]);
 
@@ -542,9 +616,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string; problem?: string } | null;
+      lastProblem.current = answer?.problem ?? null;
       return response.ok && answer?.ok === true ? null : answer?.error ?? "Spotify isn't available right now. Try again in a moment.";
     } catch {
+      lastProblem.current = "offline";
       return "No connection. Check the tablet's Wi-Fi, then try again.";
     } finally {
       setBusy(null);
@@ -587,7 +663,13 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   const rooms = sonos.available ? sonos.state?.rooms ?? [] : [];
   const groups = sonos.available ? sonos.state?.groups ?? [] : [];
-  const places = outage ? [] : placesFrom(rooms, groups, speakers, !!webPlayback);
+  const allPlaces = outage ? [] : placesFrom(rooms, groups, speakers, !!webPlayback);
+  // A place that didn't connect counts again once Spotify lists it.
+  const failed = new Set([...failedNow()].filter(key => !allPlaces.find(place => place.key === key)?.ready));
+  const places = allPlaces
+    .map((place, index) => ({ place, index }))
+    .sort((a, b) => placeRank(a.place, failed) - placeRank(b.place, failed) || a.index - b.index)
+    .map(({ place }) => place);
   const noPlaces = !outage && places.length === 0 && !activeSpeaker;
 
   // ── where the music is now ──
@@ -607,8 +689,18 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     : activeSpeaker ? places.find(place => place.deviceId === activeSpeaker.id)
       ?? { key: `speaker:${activeSpeaker.id}`, name: activeSpeaker.name, detail: "Spotify speaker", type: activeSpeaker.type, roomIds: null, deviceId: activeSpeaker.id }
     : null;
-  /** Where the next thing plays: where music is now, else the place picked last, else the only place. */
-  const target: Place | null = currentPlace ?? places.find(place => place.key === chosenKey) ?? (places.length === 1 ? places[0] : null);
+  /**
+   * Where the next thing plays: where music is now, else the place picked
+   * last on this screen, else the household's default place (Settings →
+   * Voice), else the only place. A place that didn't connect isn't picked by
+   * itself; the list of places asks instead, with the ones that work first.
+   */
+  const usable = (place: Place | undefined) => (place && !failed.has(place.key) ? place : undefined);
+  const defaultName = state.defaultPlace ? placeName(state.defaultPlace) : null;
+  const target: Place | null = usable(currentPlace ?? undefined)
+    ?? usable(places.find(place => place.key === chosenKey))
+    ?? (defaultName ? usable(places.find(place => (place.key === "everywhere" ? defaultName === "everywhere" : placeName(place.name) === defaultName))) : undefined)
+    ?? (places.length === 1 ? usable(places[0]) ?? null : null);
 
   // What the player shows: Spotify's view, else what the Sonos group plays by itself.
   const sonosOwn = !spotifyNow && sonosOnlyGroup?.nowPlaying ? sonosOnlyGroup : null;
@@ -638,7 +730,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
    * a room wakes up, then what really happened. Everything goes through the
    * one play endpoint with the place's rooms or speaker.
    */
-  const playIn = async (place: Place, what: PlayWhat): Promise<boolean> => {
+  const playIn = async (place: Place, what: PlayWhat, after?: () => void): Promise<boolean> => {
     // Already playing there through Spotify: no regrouping or waking needed.
     const alreadyThere = !!activeSpeaker && currentPlace?.key === place.key && !sonosOwn;
     let at: object = {};
@@ -655,20 +747,45 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     const { label: _label, action, ...rest } = what;
     const problem = await send(action, { ...rest, ...at });
     if (problem) {
-      setStatus({ kind: "problem", text: problem });
+      // Spotify can't reach that room: say so in one short line, offer it last
+      // from now on, and offer the places that do work right under the message.
+      const unreachable = lastProblem.current === "spotify_not_found" && !!place.roomIds;
+      if (unreachable) { failedPlaces.set(place.key, Date.now()); setFailedTick(tick => tick + 1); }
+      const text = unreachable ? `Spotify can't reach ${place.name}. ${splitMessage(problem).rest}`.trim() : problem;
+      setStatus({ kind: "problem", text, retry: alreadyThere ? undefined : { what, from: place, after } });
       return false;
     }
+    if (failedPlaces.delete(place.key)) setFailedTick(tick => tick + 1);
     remember(place);
     setStatus({ kind: "ok", text: what.label === MOVED ? `Playing on ${place.name}` : `Playing ${what.label} on ${place.name}` });
+    after?.();
     return true;
   };
 
+  /** Done choosing: put the keyboard and any list away so the player shows what's on. */
+  const finishPlay = () => {
+    search.clear();
+    searchInput.current?.blur();
+    setView("home");
+    setWaiting(null);
+  };
+
+  /** The same music on another place, from the problem line's buttons. */
+  const retryOn = async (place: Place) => {
+    const retry = status?.retry;
+    if (!retry) return;
+    setPlayingKey(place.key);
+    try { await playIn(place, retry.what, retry.after); } finally { setPlayingKey(null); }
+  };
+
   /** Plays now if it's clear where, else asks with the list of places. */
-  const playSomewhere = async (what: PlayWhat): Promise<boolean> => {
+  const playSomewhere = async (what: PlayWhat, after: () => void = finishPlay): Promise<boolean> => {
     if (noPlaces) { setStatus({ kind: "problem", text: NO_SPEAKERS }); return false; }
-    if (target) return playIn(target, what);
-    setWaiting({ label: what.label, play: async place => { if (await playIn(place, what)) closeList(); } });
+    if (target) return playIn(target, what, after);
+    setStatus(null);
+    setWaiting({ label: what.label, play: async place => { await playIn(place, what, after); } });
     setView("places");
+    searchInput.current?.blur();
     return false;
   };
 
@@ -679,11 +796,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     setPlayingKey(key);
     try {
       // The name lets the server play a Sonos Favorite of the same name when Spotify can't reach a room.
-      const ok = await playSomewhere({ action: "play-item", type: result.type, id: result.id, name: result.name, label: result.name });
-      if (ok) {
-        search.clear();
-        searchInput.current?.blur(); // put the tablet's keyboard away
-      }
+      // Once it plays (here, or on the place picked next), the search and keyboard go away.
+      await playSomewhere({ action: "play-item", type: result.type, id: result.id, name: result.name, label: result.name });
     } finally {
       setPlayingKey(null);
     }
@@ -849,7 +963,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               label={waiting ? `Play ${waiting.label} on ${place.name}` : isNow ? `${place.name}, playing now` : `Play on ${place.name}`}
               Icon={placeIcon(place)}
               title={place.name}
-              detail={isNow ? "Playing now" : isTarget ? "Plays here next" : place.detail}
+              detail={isNow ? "Playing now" : isTarget ? "Plays here next" : placeDetail(place, failed)}
               selected={isNow || isTarget}
               busy={playingKey === place.key || (place.here && webPlayback?.status === "starting")}
               disabled={busy !== null || playingKey !== null}
@@ -968,14 +1082,28 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   } else {
     // With Sonos connected, the household's Sonos Favorites sit beside the Spotify playlists.
     const favorites = sonos.available ? sonos.state?.favorites ?? [] : [];
-    const listItems: Array<{ spotify: MusicPlaylist } | { sonos: SonosFavorite }> = [
-      ...state.playlists.map(item => ({ spotify: item })),
-      ...favorites.map(item => ({ sonos: item })),
-    ];
+    // Whose playlists: a parent tags them in Settings; "Holden's" shows only his.
+    const tagged = [...new Set(state.playlists.flatMap(item => item.people ?? []))].sort((a, b) => a.localeCompare(b));
+    const who = person && tagged.includes(person) ? person : null;
+    const listItems: Array<{ spotify: MusicPlaylist } | { sonos: SonosFavorite }> = who
+      ? state.playlists.filter(item => item.people?.includes(who)).map(item => ({ spotify: item }))
+      : [...state.playlists.map(item => ({ spotify: item })), ...favorites.map(item => ({ sonos: item }))];
+    const chip = (label: string, value: string | null) => (
+      <button key={label} type="button" onClick={() => setPerson(value)} aria-pressed={who === value}
+        className={`h-14 min-w-0 shrink truncate rounded-2xl px-4 text-lg font-bold ${who === value ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground active:bg-muted"}`}>
+        {label}
+      </button>
+    );
     area = (
       <PagedArea
-        title={<span className="flex items-center gap-2"><ListMusic className="h-5 w-5" /> Your playlists</span>}
-        resetKey="playlists"
+        title={<span className="flex items-center gap-2"><ListMusic className="h-5 w-5" /> {who ? `${who}'s playlists` : "Your playlists"}</span>}
+        top={tagged.length > 0 ? (
+          <div className="mb-3 flex shrink-0 gap-2 overflow-hidden" role="group" aria-label="Whose playlists">
+            {chip("Everyone", null)}
+            {tagged.map(name => chip(`${name}'s`, name))}
+          </div>
+        ) : undefined}
+        resetKey={`playlists|${who ?? ""}`}
         items={listItems}
         size={COVER_TILE}
         maxColumns={4}
@@ -998,7 +1126,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             Icon={ListMusic}
             image={playlist.imageUrl}
             title={playlist.name}
-            detail={playlist.trackCount !== null ? `${playlist.trackCount} songs` : "Playlist"}
+            detail={!who && playlist.people?.length ? `${playlist.people.join(" & ")}'s` : playlist.trackCount !== null ? `${playlist.trackCount} songs` : "Playlist"}
             busy={playingKey === `playlist:${playlist.id}`}
             disabled={outage || busy !== null || playingKey !== null}
             onClick={() => void playPlaylist(playlist)}
@@ -1034,20 +1162,56 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const whereLead = currentPlace ? (shown?.isPlaying ? "Playing on" : "Paused on") : target ? "Plays on" : "";
 
   const statusLine = status ?? (webProblem ? { kind: "problem" as const, text: webProblem } : null);
-  const statusBanner = statusLine && (
+  // A play that failed offers the same music on places that work (not while the list of places is open: it's right there).
+  const retry = statusLine?.kind === "problem" && status?.retry && view === "home" ? status.retry : null;
+  const instead = retry ? places.filter(place => place.ready && place.key !== retry.from.key && !failed.has(place.key)).slice(0, 2) : [];
+  const message = statusLine ? splitMessage(statusLine.text) : null;
+  const statusBanner = statusLine && message && (
     <div
       role={statusLine.kind === "problem" ? "alert" : "status"}
-      className={`flex min-h-16 shrink-0 items-center gap-3 rounded-2xl px-5 py-2 text-xl font-semibold ${statusLine.kind === "problem"
+      className={`flex min-h-16 shrink-0 items-start gap-3 rounded-2xl px-5 py-3 ${statusLine.kind === "problem"
         ? "bg-red-100 text-red-900 dark:bg-red-500/25 dark:text-red-100"
         : statusLine.kind === "ok" ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/25 dark:text-emerald-100"
         : "bg-white/80 text-foreground dark:bg-neutral-900/80"}`}
     >
-      {statusLine.kind === "busy" ? <Loader2 className="h-7 w-7 shrink-0 animate-spin text-primary" />
-        : statusLine.kind === "ok" ? <CheckCircle2 className="h-7 w-7 shrink-0" /> : <AlertCircle className="h-7 w-7 shrink-0" />}
-      <span className={`min-w-0 flex-1 leading-snug ${statusLine.text.length > 110 ? "line-clamp-3 text-lg" : "line-clamp-2"}`}>
-        {statusLine.text}
-        {statusLine.kind === "busy" && slow && <span className="font-normal text-foreground/75"> Waking a speaker can take up to 20 seconds.</span>}
+      <span className="flex h-10 shrink-0 items-center">
+        {statusLine.kind === "busy" ? <Loader2 className="h-7 w-7 animate-spin text-primary" />
+          : statusLine.kind === "ok" ? <CheckCircle2 className="h-7 w-7" /> : <AlertCircle className="h-7 w-7" />}
       </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1 py-1.5">
+        {statusLine.kind === "problem" ? (
+          <>
+            {/* One short line saying what went wrong, then what fixes it, never cut off. */}
+            <p className="text-xl font-bold leading-snug">{message.head}</p>
+            {message.rest && <p className="text-base font-medium leading-snug">{message.rest}</p>}
+          </>
+        ) : (
+          <p className="line-clamp-2 text-xl font-semibold leading-snug">
+            {statusLine.text}
+            {statusLine.kind === "busy" && slow && <span className="font-normal text-foreground/75"> Waking a speaker can take up to 20 seconds.</span>}
+          </p>
+        )}
+        {retry && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {instead.map(place => {
+              const Icon = placeIcon(place);
+              return (
+                <button key={place.key} type="button" onClick={() => void retryOn(place)} disabled={busy !== null || playingKey !== null}
+                  aria-label={`Play ${retry.what.label === MOVED ? "the music" : retry.what.label} on ${place.name} instead`}
+                  className="flex h-14 min-w-0 max-w-full items-center gap-2 rounded-2xl bg-primary px-4 text-lg font-bold text-primary-foreground active:scale-95 disabled:opacity-60">
+                  {playingKey === place.key ? <Loader2 className="h-6 w-6 shrink-0 animate-spin" /> : <Icon className="h-6 w-6 shrink-0" />}
+                  <span className="truncate">Play on {place.name}</span>
+                </button>
+              );
+            })}
+            <button type="button"
+              onClick={() => { setWaiting({ label: retry.what.label, play: async place => { await playIn(place, retry.what, retry.after); } }); setView("places"); setStatus(null); }}
+              className="flex h-14 shrink-0 items-center gap-2 rounded-2xl border-2 border-current/30 px-4 text-lg font-bold active:bg-black/10">
+              {instead.length ? "Other places" : "Pick another place"}
+            </button>
+          </div>
+        )}
+      </div>
       {statusLine.kind !== "busy" && status && (
         <button type="button" aria-label="Dismiss" onClick={() => setStatus(null)} className="-my-1 flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-black/10">
           <X className="h-6 w-6" />
@@ -1183,6 +1347,20 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               {playIcon(false)}
             </button>
           </div>
+          {/* Short screens (a portrait tablet with a reminder up): back, next and volume stay one tap away. */}
+          {!searching && !listOpen && !searchFocused && (
+            <div className="mt-3 flex items-center gap-3">
+              <button type="button" aria-label="Previous song" onClick={() => void quick("previous")} disabled={outage || !spotifyNow || !!sonosOwn}
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-border bg-background active:bg-muted disabled:opacity-35">
+                <SkipBack className="h-7 w-7" />
+              </button>
+              <button type="button" aria-label="Next song" onClick={skip} disabled={(outage && !sonosOwn) || !shown || !canSkip}
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-border bg-background active:bg-muted disabled:opacity-35">
+                <SkipForward className="h-7 w-7" />
+              </button>
+              <div className="min-w-0 flex-1">{volumeRow}</div>
+            </div>
+          )}
         </Panel>
       ) : (
         <Panel className={`flex shrink-0 flex-col gap-4 ${playerSpot}`}>
@@ -1214,13 +1392,13 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           ) : null}
 
           <div className="flex items-center justify-center gap-8">
-            <RoundButton label="Previous song" onClick={() => void quick("previous")} disabled={outage || !spotifyNow || !!sonosOwn || busy !== null}>
+            <RoundButton label="Previous song" onClick={() => void quick("previous")} disabled={outage || !spotifyNow || !!sonosOwn}>
               <SkipBack className="h-8 w-8" />
             </RoundButton>
             <RoundButton big label={shown?.isPlaying ? "Pause" : "Play"} onClick={togglePlay} disabled={playDisabled}>
               {playIcon(true)}
             </RoundButton>
-            <RoundButton label="Next song" onClick={skip} disabled={(outage && !sonosOwn) || !shown || !canSkip || busy !== null}>
+            <RoundButton label="Next song" onClick={skip} disabled={(outage && !sonosOwn) || !shown || !canSkip}>
               <SkipForward className="h-8 w-8" />
             </RoundButton>
           </div>

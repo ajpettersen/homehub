@@ -33,6 +33,7 @@ import {
   KeyRound,
   BellRing,
   Music,
+  ListMusic,
   ArrowLeft,
   Palette,
   UserRound,
@@ -56,6 +57,7 @@ import { ThermostatsSection } from "@/components/settings/ThermostatsSection";
 import { CabinSecuritySection } from "@/components/settings/CabinSecuritySection";
 import { WallScreenFantasySection } from "@/components/settings/WallScreenFantasySection";
 import { WallScreenMusicSettings } from "@/components/settings/WallScreenMusicSettings";
+import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylistTags";
 import { WallScreenSonosSection } from "@/components/settings/WallScreenSonosSection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
@@ -329,7 +331,7 @@ export default function Settings() {
           <WallScreenVoiceSection />
         </AccordionSection>
       </> },
-    { id: "music", group: "Voice & music", title: "Music", description: "Spotify, Sonos speakers and explicit songs",
+    { id: "music", group: "Voice & music", title: "Music", description: "Spotify, Sonos speakers, explicit songs and whose playlists",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Music className="h-6 w-6" />, tone: TILE_TONES.primary, content: <>
         <AccordionSection icon={<Music className="w-4 h-4" />} title="Spotify">
@@ -337,6 +339,9 @@ export default function Settings() {
         </AccordionSection>
         <AccordionSection icon={<Music className="w-4 h-4" />} title="Music search & explicit songs">
           <WallScreenMusicSettings />
+        </AccordionSection>
+        <AccordionSection icon={<ListMusic className="w-4 h-4" />} title="Whose playlists">
+          <WallScreenPlaylistTags />
         </AccordionSection>
         <AccordionSection icon={<Speaker className="w-4 h-4" />} title="Sonos speakers">
           <WallScreenSonosSection />

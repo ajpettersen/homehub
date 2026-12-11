@@ -44,6 +44,8 @@ import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosFavorites, playSonosFavorite, reportSpeakerEventsTo } from "../lib/kioskSonos";
 import { playIn } from "../lib/playInRooms";
+import { getPlaylistPeople } from "../lib/playlistTags";
+import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { storeSpotifySpeakersIn } from "../lib/spotifySpeakerMemory";
 import { spotifySpeakerStore } from "../lib/spotifySpeakerStore";
 import { didYouMeanFavorite, matchFavorite } from "../lib/favoriteMatch";
@@ -393,6 +395,19 @@ router.post("/kiosk/exit-pin", requireKioskPairing, async (req, res) => {
 // Spotify problems come back as 200 with a `problem` so the screen can say
 // what's wrong; they never affect the rest of the wall screen.
 
+// The screen polls every few seconds; whose playlists are and the default
+// place change only in Settings, so they're read at most every 30 s.
+const MUSIC_EXTRAS_FRESH_MS = 30_000;
+const musicExtrasCache = new Map<number, { at: number; value: Promise<{ people: Map<string, string[]>; defaultPlace: string | null }> }>();
+function musicExtras(householdId: number) {
+  const cached = musicExtrasCache.get(householdId);
+  if (cached && Date.now() - cached.at < MUSIC_EXTRAS_FRESH_MS) return cached.value;
+  const value = Promise.all([getPlaylistPeople(householdId), getDefaultPlace(householdId)])
+    .then(([people, defaultPlace]) => ({ people, defaultPlace }));
+  musicExtrasCache.set(householdId, { at: Date.now(), value });
+  return value;
+}
+
 router.get("/kiosk/music", requireKioskPairing, async (req, res) => {
   const scope = getKioskScope(res);
   const config = spotifyConfig();
@@ -400,9 +415,21 @@ router.get("/kiosk/music", requireKioskPairing, async (req, res) => {
     res.json({ problem: "not_set_up", message: "Spotify isn't set up for this screen yet.", nowPlaying: null, speakers: [], playlists: [] });
     return;
   }
-  const { error, ...state } = await getMusicState(scope.householdId, config, spotifyTokenStore);
+  const [{ error, ...state }, people, defaultPlace] = await Promise.all([
+    getMusicState(scope.householdId, config, spotifyTokenStore),
+    musicExtras(scope.householdId).then(extras => extras.people),
+    musicExtras(scope.householdId).then(extras => extras.defaultPlace),
+  ]);
   if (error?.problem === "unavailable") req.log.warn({ err: error.message }, "Spotify unavailable for the wall screen");
-  res.json({ problem: error?.problem ?? null, message: error ? problemMessage(error.problem) : null, ...state });
+  res.json({
+    problem: error?.problem ?? null,
+    message: error ? problemMessage(error.problem) : null,
+    ...state,
+    // Whose each playlist is (first names only), for the screen's "Holden's", "Daphne's"… filter.
+    playlists: state.playlists.map(playlist => ({ ...playlist, people: people.get(playlist.id) ?? [] })),
+    // Where music goes when nothing is playing and the screen hasn't picked a place (Settings → Voice).
+    defaultPlace,
+  });
 });
 
 // Search: songs, artists, albums and playlists, with explicit songs left out
