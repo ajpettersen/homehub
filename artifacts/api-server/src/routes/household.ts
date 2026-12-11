@@ -27,6 +27,7 @@ import { WakeSettingsNeedMigration, getWakeSettings, saveWakeSettings } from "..
 import { normalizeClock, normalizeWakeName, wakeKeywordLine, wakeNameAdvice } from "../lib/wakeWord";
 import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
+import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
 import { calendarSorter, getFamilyOnly, isCurrentEventKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
@@ -798,6 +799,46 @@ router.put("/household/kiosk-background", async (req, res) => {
     res.json({ ok: true, background });
   } catch (err) {
     req.log.error({ err }, "Failed to save wall screen background");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-display — when the wall screen is light or dark. */
+router.get("/household/kiosk-display", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family") {
+      res.status(403).json({ error: "Family access required" });
+      return;
+    }
+    res.json({ ...(await getDisplaySettings(scope.householdId)), customDefaults: CUSTOM_DEFAULTS });
+  } catch (err) {
+    req.log.error({ err }, "Failed to load wall screen display settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-display {themeMode, darkFrom, darkUntil} — admin only. */
+router.put("/household/kiosk-display", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const settings = parseDisplaySettings(req.body);
+    if (!settings) {
+      res.status(400).json({ error: "Pick Automatic, Always light, Always dark, or two different times." });
+      return;
+    }
+    await saveDisplaySettings(scope.householdId, settings);
+    res.json({ ok: true, ...settings });
+  } catch (err) {
+    if (err instanceof DisplaySettingsNeedMigration) {
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0067)." });
+      return;
+    }
+    req.log.error({ err }, "Failed to save wall screen display settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });

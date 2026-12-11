@@ -4,6 +4,9 @@ import { isKioskBackground, resolveKioskBackground } from "../src/lib/kioskBackg
 assert.equal(isKioskBackground("ocean"), true);
 assert.equal(isKioskBackground("photo"), true);
 assert.equal(isKioskBackground("lava"), false);
+assert.equal(isKioskBackground("seasonal"), true);
+assert.equal(isKioskBackground("holidays"), true);
+assert.equal(resolveKioskBackground("seasonal", true), "seasonal");
 assert.equal(isKioskBackground(undefined), false);
 
 // No saved choice: keep an older uploaded photo, otherwise the sky.
