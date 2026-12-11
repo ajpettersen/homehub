@@ -194,19 +194,45 @@ function pick(events: KioskEvent[], count: number, now: Date, isToday: boolean):
   return events.slice(from, from + count);
 }
 
-function useHeight<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
+interface Size { width: number; height: number }
+
+/** An element's size, kept current; null until it has been measured (0 is a real answer on a very short window). */
+function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, Size | null] {
   const ref = useRef<T | null>(null);
-  const [height, setHeight] = useState(0);
+  const [size, setSize] = useState<Size | null>(null);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    const update = () => setHeight(element.clientHeight);
+    const update = () => setSize(current => (
+      current && current.width === element.clientWidth && current.height === element.clientHeight
+        ? current
+        : { width: element.clientWidth, height: element.clientHeight }
+    ));
     update();
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return [ref, height];
+  return [ref, size];
+}
+
+/**
+ * What of a day fits in `room` px: bars first (they're the day's high points)
+ * but always leaving room for one timed event, then as many timed events as
+ * fit, and the rest counted. `moreHeight` is what the "+N more" line takes
+ * (0 where it sits elsewhere).
+ */
+function fitDay({ bars, events, room, barHeight, rowHeight, moreHeight, now, isToday }: {
+  bars: Bar[]; events: KioskEvent[]; room: number | null; barHeight: number; rowHeight: number; moreHeight: number; now: Date; isToday: boolean;
+}): { bars: Bar[]; events: KioskEvent[]; hidden: number } {
+  const total = bars.length * barHeight + events.length * rowHeight;
+  if (room === null || total <= room) return { bars, events, hidden: 0 };
+  const budget = room - moreHeight;
+  const reserve = events.length > 0 && budget >= rowHeight ? rowHeight : 0;
+  const barCount = Math.max(0, Math.min(bars.length, Math.floor((budget - reserve) / barHeight)));
+  const count = Math.max(0, Math.floor((budget - barCount * barHeight) / rowHeight));
+  const shown = pick(events, count, now, isToday);
+  return { bars: bars.slice(0, barCount), events: shown, hidden: bars.length - barCount + events.length - shown.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -214,11 +240,12 @@ function useHeight<T extends HTMLElement>(): [React.RefObject<T | null>, number]
 // ---------------------------------------------------------------------------
 
 const MORE_HEIGHT = 34;
+const SMALL_MORE_HEIGHT = 28;
 
-function MoreLine({ hidden }: { hidden: number }) {
+function MoreLine({ hidden, small = false }: { hidden: number; small?: boolean }) {
   return (
-    <span style={{ height: MORE_HEIGHT }} className="flex shrink-0 items-center gap-1 px-1 text-lg font-bold text-primary">
-      +{hidden} more <ChevronRight className="h-5 w-5" />
+    <span style={{ height: small ? SMALL_MORE_HEIGHT : MORE_HEIGHT }} className={`flex shrink-0 items-center gap-0.5 whitespace-nowrap px-1 font-bold text-primary ${small ? "text-base" : "text-lg"}`}>
+      +{hidden} more <ChevronRight className={small ? "h-4 w-4" : "h-5 w-5"} />
     </span>
   );
 }
@@ -236,30 +263,30 @@ function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "op
 }
 
 /** One timed event as a two-line block (the 7-column week). */
-function EventBlock({ event, colors, now, height }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; height: number }) {
+function EventBlock({ event, colors, now, height, dayPast = false, small = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; height: number; dayPast?: boolean; small?: boolean }) {
   const color = colorOf(colors, event.calendar);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
   return (
     <div
       style={{ height: height - 6 }}
-      className={`flex min-w-0 flex-col justify-center rounded-xl border-l-4 pl-2.5 pr-2 ${color.edge} ${color.soft} ${status === "past" ? "opacity-45" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
+      className={`flex min-w-0 flex-col justify-center rounded-xl border-l-4 pl-2.5 pr-2 ${color.edge} ${color.soft} ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
     >
-      <span className={`truncate text-base font-bold leading-tight tabular-nums ${color.text}`}>
+      <span className={`truncate font-bold leading-tight tabular-nums ${small ? "text-sm" : "text-base"} ${color.text}`}>
         {status === "now" ? "Now" : status === "soon" ? `Soon · ${timeLabel(event.start)}` : timeLabel(event.start)}
       </span>
-      <span className="truncate text-lg font-semibold leading-snug">{event.title}</span>
+      <span className={`truncate font-semibold leading-snug ${small ? "text-base" : "text-lg"}`}>{event.title}</span>
     </div>
   );
 }
 
 /** One timed event on a single line (the portrait day cards). */
-function EventLine({ event, colors, now }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date }) {
+function EventLine({ event, colors, now, dayPast = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; dayPast?: boolean }) {
   const color = colorOf(colors, event.calendar);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
   return (
-    <div className={`flex h-full w-full min-w-0 items-center gap-2.5 rounded-xl px-1.5 ${status === "past" ? "opacity-45" : ""} ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
+    <div className={`flex h-full w-full min-w-0 items-center gap-2.5 rounded-xl px-1.5 ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
       <span className={`h-7 w-1.5 shrink-0 rounded-full ${color.dot}`} />
       <span className={`w-[5.75rem] shrink-0 text-lg font-bold tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
       <span className="min-w-0 flex-1 truncate text-xl font-semibold">{event.title}</span>
@@ -285,17 +312,19 @@ function Legend({ colors }: { colors: Map<string, CalendarColor> }) {
 // Wide: seven columns
 // ---------------------------------------------------------------------------
 
-function WideWeek({ week, colors, now, today, shape, loading, onOpen }: {
-  week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; shape: Shape; loading: boolean; onOpen: (day: string) => void;
+function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
+  week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; shape: Shape;
+  /** A very short window (a laptop's browser with toolbars): no bar lanes, bars go into the days instead. */
+  tight: boolean; loading: boolean; onOpen: (day: string) => void;
 }) {
-  const maxLanes = shape.compact ? 1 : shape.short ? 2 : 3;
+  const maxLanes = tight ? 0 : shape.compact ? 1 : shape.short ? 2 : 3;
   const lanes = Math.min(maxLanes, week.lanes);
   const laneHeight = shape.compact ? 30 : 36;
-  const rowHeight = shape.compact ? 52 : 64;
+  const rowHeight = tight ? 48 : shape.compact ? 52 : 64;
   const todayIndex = week.days.indexOf(today);
   return (
     <div
-      className="grid min-h-0 flex-1 gap-x-1.5"
+      className="grid min-h-0 min-w-0 flex-1 gap-x-1.5"
       style={{
         gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
         gridTemplateRows: `auto ${lanes > 0 ? `repeat(${lanes}, ${laneHeight}px) ` : ""}minmax(0, 1fr)`,
@@ -321,10 +350,10 @@ function WideWeek({ week, colors, now, today, shape, loading, onOpen }: {
             type="button"
             onClick={() => onOpen(day)}
             style={{ gridColumn: index + 1, gridRow: 1 }}
-            className={`flex min-h-12 min-w-0 items-baseline justify-center gap-2 px-1 ${shape.compact ? "pt-1" : "pt-2 pb-1"} ${day < today ? "opacity-55" : ""}`}
+            className={`flex min-w-0 items-baseline justify-center gap-2 px-1 ${tight ? "h-9 pt-1" : shape.compact ? "min-h-12 pt-1" : "min-h-12 pb-1 pt-2"} ${day < today ? "opacity-55" : ""}`}
           >
-            <span className={`truncate text-lg font-bold uppercase tracking-wide ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
-            <span className={`font-serif font-semibold tabular-nums ${shape.compact ? "text-2xl" : "text-3xl"} ${isToday ? "text-primary" : ""}`}>{dayNumber(day)}</span>
+            <span className={`truncate font-bold uppercase tracking-wide ${tight ? "text-base" : "text-lg"} ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
+            <span className={`font-serif font-semibold tabular-nums ${tight ? "text-xl" : shape.compact ? "text-2xl" : "text-3xl"} ${isToday ? "text-primary" : ""}`}>{dayNumber(day)}</span>
           </button>
         );
       })}
@@ -351,6 +380,8 @@ function WideWeek({ week, colors, now, today, shape, loading, onOpen }: {
           now={now}
           today={today}
           rowHeight={rowHeight}
+          barHeight={shape.compact || tight ? 32 : 38}
+          small={tight}
           loading={loading}
           onOpen={onOpen}
         />
@@ -359,33 +390,40 @@ function WideWeek({ week, colors, now, today, shape, loading, onOpen }: {
   );
 }
 
-function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, loading, onOpen }: {
+function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, barHeight, small, loading, onOpen }: {
   day: string; index: number; week: Week; lanes: number; colors: Map<string, CalendarColor>; now: Date; today: string;
-  rowHeight: number; loading: boolean; onOpen: (day: string) => void;
+  rowHeight: number; barHeight: number; small: boolean; loading: boolean; onOpen: (day: string) => void;
 }) {
-  const [ref, height] = useHeight<HTMLDivElement>();
+  const [ref, size] = useSize<HTMLDivElement>();
   const events = week.timed[index];
-  const hiddenBars = barsOn(week, index).filter(bar => bar.lane >= lanes).length;
+  // Bars that didn't get a lane along the top go into the day itself, when there's room.
+  const extraBars = barsOn(week, index).filter(bar => bar.lane >= lanes);
   const isToday = day === today;
-  const fitsAll = height === 0 || (events.length * rowHeight <= height && hiddenBars === 0);
-  const count = fitsAll ? events.length : Math.max(0, Math.floor((height - MORE_HEIGHT) / rowHeight));
-  const shown = pick(events, count, now, isToday);
-  const hidden = events.length - shown.length + hiddenBars;
+  const fit = fitDay({ bars: extraBars, events, room: size?.height ?? null, barHeight, rowHeight, moreHeight: small ? SMALL_MORE_HEIGHT : MORE_HEIGHT, now, isToday });
   return (
     <button
       type="button"
       onClick={() => onOpen(day)}
       style={{ gridColumn: index + 1, gridRow: -2 }}
-      className={`flex min-h-0 min-w-0 flex-col px-1.5 pb-1.5 pt-1 text-left ${day < today ? "opacity-60" : ""}`}
+      className={`flex min-h-0 min-w-0 flex-col px-1.5 pb-1.5 pt-1 text-left ${day < today ? "opacity-60 dark:opacity-75" : ""}`}
     >
       <div ref={ref} className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
-        {shown.map(event => (
-          <div key={event.id} style={{ height: rowHeight }} className="flex shrink-0 flex-col justify-start">
-            <EventBlock event={event} colors={colors} now={now} height={rowHeight} />
+        {fit.bars.map(bar => (
+          <div key={bar.event.id} style={{ height: barHeight }} className="flex shrink-0 items-center pb-1.5">
+            <BarPill
+              bar={{ event: bar.event, openStart: bar.from < index || bar.openStart, openEnd: bar.to > index || bar.openEnd }}
+              colors={colors}
+              className="h-full w-full text-base"
+            />
           </div>
         ))}
-        {hidden > 0 && <MoreLine hidden={hidden} />}
-        {events.length === 0 && hiddenBars === 0 && !loading && week.bars.every(bar => bar.from > index || bar.to < index) && (
+        {fit.events.map(event => (
+          <div key={event.id} style={{ height: rowHeight }} className="flex shrink-0 flex-col justify-start">
+            <EventBlock event={event} colors={colors} now={now} height={rowHeight} dayPast={day < today} small={small} />
+          </div>
+        ))}
+        {fit.hidden > 0 && <MoreLine hidden={fit.hidden} small={small} />}
+        {events.length === 0 && extraBars.length === 0 && !loading && week.bars.every(bar => bar.from > index || bar.to < index) && (
           <span className="px-1 pt-1 text-lg font-medium text-muted-foreground">Free</span>
         )}
       </div>
@@ -400,20 +438,16 @@ function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, loa
 function DayCard({ day, index, week, colors, now, today, shape, loading, onOpen }: {
   day: string; index: number; week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; shape: Shape; loading: boolean; onOpen: (day: string) => void;
 }) {
-  const [ref, height] = useHeight<HTMLDivElement>();
+  const [ref, size] = useSize<HTMLDivElement>();
   const rowHeight = shape.compact ? 40 : 46;
   const bars = barsOn(week, index);
   const events = week.timed[index];
   const isToday = day === today;
-  const total = bars.length + events.length;
-  const fitsAll = height === 0 || total * rowHeight <= height;
-  const room = fitsAll ? total : Math.max(0, Math.floor((height - MORE_HEIGHT) / rowHeight));
-  // Bars are the day's high points, so they go first, but never crowd out
-  // every timed event: with some of those, bars get at most half the room.
-  const barRoom = events.length > 0 && !fitsAll ? Math.max(1, Math.floor(room / 2)) : room;
-  const shownBars = bars.slice(0, Math.min(barRoom, room));
-  const shownEvents = pick(events, room - shownBars.length, now, isToday);
-  const hidden = total - shownBars.length - shownEvents.length;
+  const past = day < today;
+  // "+N more" sits in the card's heading, so even a short card shows a row.
+  const fit = fitDay({ bars, events, room: size?.height ?? null, barHeight: rowHeight, rowHeight, moreHeight: 0, now, isToday });
+  // A narrow card can't hold the Today pill and "+N more" side by side; the ring already says today.
+  const showPill = isToday && (fit.hidden === 0 || (size?.width ?? 0) >= 290);
   const weekend = index >= 5;
   return (
     <button
@@ -421,13 +455,20 @@ function DayCard({ day, index, week, colors, now, today, shape, loading, onOpen 
       onClick={() => onOpen(day)}
       className={`flex min-h-0 min-w-0 flex-col rounded-2xl px-3 pb-2 pt-2 text-left ${isToday ? "bg-primary/10 ring-2 ring-primary/60" : weekend ? "bg-foreground/[0.05] dark:bg-white/[0.05]" : "bg-foreground/[0.02] dark:bg-white/[0.02]"}`}
     >
-      <span className={`flex h-10 shrink-0 items-baseline gap-2 ${day < today ? "opacity-55" : ""}`}>
-        <span className={`text-xl font-bold uppercase tracking-wide ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
-        <span className={`font-serif text-3xl font-semibold tabular-nums ${isToday ? "text-primary" : ""}`}>{dayNumber(day)}</span>
-        {isToday && <span className="ml-auto self-center rounded-full bg-primary px-3 py-0.5 text-sm font-bold uppercase tracking-wider text-primary-foreground">Today</span>}
+      <span className="flex h-10 w-full shrink-0 items-center gap-2">
+        <span className={`flex min-w-0 items-baseline gap-2 ${past ? "opacity-55" : ""}`}>
+          <span className={`text-xl font-bold uppercase tracking-wide ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
+          <span className={`font-serif text-3xl font-semibold tabular-nums ${isToday ? "text-primary" : ""}`}>{dayNumber(day)}</span>
+        </span>
+        {showPill && <span className="ml-auto shrink-0 rounded-full bg-primary px-3 py-0.5 text-sm font-bold uppercase tracking-wider text-primary-foreground">Today</span>}
+        {fit.hidden > 0 && (
+          <span className={`flex shrink-0 items-center gap-0.5 whitespace-nowrap text-lg font-bold text-primary ${showPill ? "" : "ml-auto"} ${past ? "opacity-60" : ""}`}>
+            +{fit.hidden} more <ChevronRight className="h-5 w-5" />
+          </span>
+        )}
       </span>
-      <div ref={ref} className={`flex min-h-0 w-full flex-1 flex-col overflow-hidden ${day < today ? "opacity-60" : ""}`}>
-        {shownBars.map(bar => (
+      <div ref={ref} className={`flex min-h-0 w-full flex-1 flex-col overflow-hidden ${past ? "opacity-60 dark:opacity-75" : ""}`}>
+        {fit.bars.map(bar => (
           <div key={bar.event.id} style={{ height: rowHeight }} className="flex shrink-0 items-center py-1">
             <BarPill
               bar={{ event: bar.event, openStart: bar.from < index || bar.openStart, openEnd: bar.to > index || bar.openEnd }}
@@ -436,13 +477,12 @@ function DayCard({ day, index, week, colors, now, today, shape, loading, onOpen 
             />
           </div>
         ))}
-        {shownEvents.map(event => (
+        {fit.events.map(event => (
           <div key={event.id} style={{ height: rowHeight }} className="flex shrink-0 items-center py-0.5">
-            <EventLine event={event} colors={colors} now={now} />
+            <EventLine event={event} colors={colors} now={now} dayPast={past} />
           </div>
         ))}
-        {hidden > 0 && <MoreLine hidden={hidden} />}
-        {total === 0 && !loading && <span className="px-1 pt-1 text-lg font-medium text-muted-foreground">Free</span>}
+        {bars.length + events.length === 0 && !loading && <span className="px-1 pt-1 text-lg font-medium text-muted-foreground">Free</span>}
       </div>
     </button>
   );
@@ -450,10 +490,10 @@ function DayCard({ day, index, week, colors, now, today, shape, loading, onOpen 
 
 /** The eighth card on a tall screen: the other week's high points, tap to go there. */
 function OtherWeekCard({ week, colors, label, onGo }: { week: Week; colors: Map<string, CalendarColor>; label: string; onGo: () => void }) {
-  const [ref, height] = useHeight<HTMLDivElement>();
+  const [ref, size] = useSize<HTMLDivElement>();
   const count = week.bars.length + week.timed.reduce((sum, list) => sum + list.length, 0);
   const rowHeight = 40;
-  const fit = height === 0 ? week.bars.length : Math.max(0, Math.floor(height / rowHeight));
+  const fit = size === null ? week.bars.length : Math.max(0, Math.floor(size.height / rowHeight));
   return (
     <button type="button" onClick={onGo} className="flex min-h-0 min-w-0 flex-col rounded-2xl border-2 border-dashed border-foreground/15 px-3 pb-2 pt-2 text-left active:bg-foreground/5">
       <span className="flex h-10 shrink-0 items-center gap-2">
@@ -485,9 +525,10 @@ function OtherWeekCard({ week, colors, label, onGo }: { week: Week; colors: Map<
 function tallRows(days: string[], today: string): string {
   return [0, 2, 4, 6].map(first => {
     const pair = days.slice(first, first + 2);
-    if (pair.includes(today)) return "minmax(0, 1.6fr)";
-    if (pair.every(day => day < today)) return "minmax(0, 0.75fr)";
-    return "minmax(0, 1fr)";
+    // Never shorter than a card's heading plus one row, so no card is all heading.
+    if (pair.includes(today)) return "minmax(102px, 1.6fr)";
+    if (pair.every(day => day < today)) return "minmax(102px, 0.75fr)";
+    return "minmax(102px, 1fr)";
   }).join(" ");
 }
 
@@ -495,8 +536,8 @@ function tallRows(days: string[], today: string): string {
 // One day, everything in it
 // ---------------------------------------------------------------------------
 
-function DaySheet({ day, week, colors, now, today, shape, kit, onClose }: {
-  day: string; week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; shape: Shape; kit: CalendarKit; onClose: () => void;
+function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }: {
+  day: string; week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; shape: Shape; tight: boolean; kit: CalendarKit; onClose: () => void;
 }) {
   const index = week.days.indexOf(day);
   const rowHeight = shape.compact ? 52 : 64;
@@ -543,8 +584,25 @@ function DaySheet({ day, week, colors, now, today, shape, kit, onClose }: {
 
   const heading = day === today ? "Today"
     : new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  const list = rows.length === 0
+    ? <p className="py-2 text-xl text-muted-foreground">Nothing on the calendar.</p>
+    : <kit.PagedList rows={rows} resetKey={day} pager={tight ? "compact" : shape.compact ? (shape.wide ? "side" : "compact") : "below"} />;
+  if (tight) {
+    // Too short for a heading row: heading and Close on the left, a slim pager below the rows.
+    return (
+      <div className="absolute inset-0 z-10 flex flex-row gap-4 rounded-[1.75rem] bg-white px-4 py-2 shadow-2xl dark:bg-neutral-950" role="dialog" aria-label={heading}>
+        <div className="flex w-[8.5rem] shrink-0 flex-col justify-center gap-2">
+          <h2 className="truncate text-xl font-bold">{heading}</h2>
+          <button type="button" onClick={onClose} className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-muted/80 px-4 text-lg font-bold active:bg-muted" aria-label="Close">
+            <X className="h-6 w-6" /> Close
+          </button>
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{list}</div>
+      </div>
+    );
+  }
   return (
-    <div className="absolute inset-0 z-10 flex flex-col rounded-[1.75rem] bg-white/95 px-6 pb-4 pt-3 shadow-2xl backdrop-blur-2xl dark:bg-neutral-950/92" role="dialog" aria-label={heading}>
+    <div className="absolute inset-0 z-10 flex flex-col rounded-[1.75rem] bg-white px-6 pb-4 pt-3 shadow-2xl dark:bg-neutral-950" role="dialog" aria-label={heading}>
       <div className="flex h-14 shrink-0 items-center gap-3">
         <CalendarDays className="h-7 w-7 text-primary" />
         <h2 className="min-w-0 flex-1 truncate text-2xl font-bold">{heading}</h2>
@@ -552,9 +610,7 @@ function DaySheet({ day, week, colors, now, today, shape, kit, onClose }: {
           <X className="h-6 w-6" /> Close
         </button>
       </div>
-      {rows.length === 0
-        ? <p className="py-2 text-xl text-muted-foreground">Nothing on the calendar.</p>
-        : <kit.PagedList rows={rows} resetKey={day} pager={shape.compact ? (shape.wide ? "side" : "compact") : "below"} />}
+      {list}
     </div>
   );
 }
@@ -567,6 +623,7 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
   calendar: KioskCalendar; today: string; now: Date; shape: Shape; kit: CalendarKit;
 }) {
   const [offset, setOffset] = useState(0);
+  const [ref, size] = useSize<HTMLElement>();
   const [openDay, setOpenDay] = useState<string | null>(null);
   useEffect(() => { setOffset(0); setOpenDay(null); }, [today]);
 
@@ -590,53 +647,79 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
 
   const go = (next: number) => { setOffset(next); setOpenDay(null); };
   const navButton = "flex h-12 shrink-0 items-center justify-center gap-1 rounded-2xl px-4 text-lg font-bold disabled:opacity-35";
+  // A window too short for a heading row plus a day's first event (a laptop
+  // browser with its toolbars): the heading and buttons move to a rail on the left.
+  const tight = shape.wide && size !== null && size.height < 320;
+  // A narrow portrait screen: arrows only, so the calendar names keep their room.
+  const narrow = !shape.wide && size !== null && size.width < 700;
+  const iconOnly = shape.compact || tight || narrow;
+  const label = offset === 0 ? "This week" : "Next week";
+  const buttons = (
+    <div className="flex shrink-0 gap-2">
+      <button type="button" disabled={offset === 0} onClick={() => go(0)} className={`${navButton} bg-muted/70 active:bg-muted`} aria-label="This week">
+        <ChevronLeft className="h-6 w-6" />{!iconOnly && <span>Back</span>}
+      </button>
+      <button type="button" disabled={offset === 1} onClick={() => go(1)} className={`${navButton} bg-primary text-primary-foreground active:bg-primary/90`} aria-label="Next week">
+        {!iconOnly && <span>Next</span>}<ChevronRight className="h-6 w-6" />
+      </button>
+    </div>
+  );
+  const failed = calendar.failedCalendars.length > 0 ? `Couldn't load: ${calendar.failedCalendars.join(", ")}` : null;
+  const stillLoading = pending.length > 0 && !nothingYet ? `Still loading ${pending.join(", ")}…` : null;
+
+  const body = nothingYet ? (
+    <div className={`flex min-h-0 min-w-0 flex-1 items-center justify-center text-center ${tight ? "flex-row gap-3" : "flex-col gap-3"}`} role="status">
+      <Loader2 className={`${tight ? "h-8 w-8" : "h-12 w-12"} shrink-0 animate-spin text-primary`} />
+      <p className={`${tight ? "text-2xl" : "text-3xl"} font-bold`}>Loading calendar…</p>
+      {!tight && <p className="max-w-xl text-xl text-muted-foreground">Getting {pending.join(" and ")}. This takes a few seconds after HomeHub updates.</p>}
+    </div>
+  ) : shape.wide ? (
+    <WideWeek week={week} colors={colors} now={now} today={today} shape={shape} tight={tight} loading={pending.length > 0} onOpen={setOpenDay} />
+  ) : (
+    <div className="grid min-h-0 flex-1 grid-cols-2 gap-2.5" style={{ gridTemplateRows: tallRows(week.days, today) }}>
+      {week.days.map((day, index) => (
+        <DayCard key={day} day={day} index={index} week={week} colors={colors} now={now} today={today} shape={shape} loading={pending.length > 0} onOpen={setOpenDay} />
+      ))}
+      <OtherWeekCard week={weeks[1 - offset]} colors={colors} label={offset === 0 ? "Next week" : "This week"} onGo={() => go(1 - offset)} />
+    </div>
+  );
+
   return (
-    <section className={`relative flex h-full flex-col rounded-[1.75rem] ${shape.compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"} ${kit.GLASS}`}>
-      <div className={`flex shrink-0 items-center gap-3 ${shape.compact ? "h-12" : "h-14"}`}>
-        <h2 className="flex min-w-0 shrink-0 items-baseline gap-3">
-          <span className="text-2xl font-bold">{offset === 0 ? "This week" : "Next week"}</span>
-          <span className="text-xl font-semibold text-muted-foreground">{rangeLabel(week.days)}</span>
-        </h2>
-        <Legend colors={colors} />
-        <div className="ml-auto flex shrink-0 gap-2">
-          <button type="button" disabled={offset === 0} onClick={() => go(0)} className={`${navButton} bg-muted/70 active:bg-muted`} aria-label="This week">
-            <ChevronLeft className="h-6 w-6" />{!shape.compact && <span>Back</span>}
-          </button>
-          <button type="button" disabled={offset === 1} onClick={() => go(1)} className={`${navButton} bg-primary text-primary-foreground active:bg-primary/90`} aria-label="Next week">
-            {!shape.compact && <span>Next</span>}<ChevronRight className="h-6 w-6" />
-          </button>
+    <section ref={ref} className={`relative flex h-full rounded-[1.75rem] ${tight ? "flex-row gap-3 px-3 py-2" : `flex-col ${shape.compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"}`} ${kit.GLASS}`}>
+      {tight ? (
+        <div className="flex w-[6.5rem] shrink-0 flex-col justify-center gap-0.5">
+          <h2 className="truncate text-lg font-bold leading-tight">{label}</h2>
+          <p className="truncate text-base font-semibold text-muted-foreground">{rangeLabel(week.days)}</p>
+          {(failed || stillLoading) && (
+            <p className={`flex items-center gap-1 truncate text-sm font-semibold ${failed ? "text-amber-700 dark:text-amber-300" : "text-sky-700 dark:text-sky-300"}`}>
+              {!failed && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
+              <span className="truncate">{failed ?? stillLoading}</span>
+            </p>
+          )}
+          <div className="mt-1">{buttons}</div>
         </div>
-      </div>
-
-      {calendar.failedCalendars.length > 0 && (
-        <p className="mb-2 shrink-0 truncate rounded-2xl bg-amber-100 px-4 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
-          Couldn't load: {calendar.failedCalendars.join(", ")}
-        </p>
-      )}
-      {pending.length > 0 && !nothingYet && (
-        <p className="mb-2 flex shrink-0 items-center gap-2 truncate rounded-2xl bg-sky-100 px-4 py-2 text-lg font-semibold text-sky-900 dark:bg-sky-500/20 dark:text-sky-100">
-          <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> Still loading {pending.join(", ")}…
-        </p>
-      )}
-
-      {nothingYet ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 text-center" role="status">
-          <Loader2 className="h-12 w-12 animate-spin text-primary" />
-          <p className="text-3xl font-bold">Loading calendar…</p>
-          <p className="max-w-xl text-xl text-muted-foreground">Getting {pending.join(" and ")}. This takes a few seconds after HomeHub updates.</p>
-        </div>
-      ) : shape.wide ? (
-        <WideWeek week={week} colors={colors} now={now} today={today} shape={shape} loading={pending.length > 0} onOpen={setOpenDay} />
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-2 gap-2.5" style={{ gridTemplateRows: tallRows(week.days, today) }}>
-          {week.days.map((day, index) => (
-            <DayCard key={day} day={day} index={index} week={week} colors={colors} now={now} today={today} shape={shape} loading={pending.length > 0} onOpen={setOpenDay} />
-          ))}
-          <OtherWeekCard week={weeks[1 - offset]} colors={colors} label={offset === 0 ? "Next week" : "This week"} onGo={() => go(1 - offset)} />
-        </div>
+        <>
+          <div className={`flex shrink-0 items-center gap-3 ${shape.compact ? "h-12" : "h-14"}`}>
+            <h2 className="flex min-w-0 shrink-0 items-baseline gap-3">
+              <span className="text-2xl font-bold">{label}</span>
+              {!(narrow && size.width < 520) && <span className="text-xl font-semibold text-muted-foreground">{rangeLabel(week.days)}</span>}
+            </h2>
+            <Legend colors={colors} />
+            <div className="ml-auto">{buttons}</div>
+          </div>
+          {failed && (
+            <p className="mb-2 shrink-0 truncate rounded-2xl bg-amber-100 px-4 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">{failed}</p>
+          )}
+          {stillLoading && (
+            <p className="mb-2 flex shrink-0 items-center gap-2 truncate rounded-2xl bg-sky-100 px-4 py-2 text-lg font-semibold text-sky-900 dark:bg-sky-500/20 dark:text-sky-100">
+              <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> {stillLoading}
+            </p>
+          )}
+        </>
       )}
-
-      {openDay && <DaySheet day={openDay} week={week} colors={colors} now={now} today={today} shape={shape} kit={kit} onClose={() => setOpenDay(null)} />}
+      {body}
+      {openDay && <DaySheet day={openDay} week={week} colors={colors} now={now} today={today} shape={shape} tight={tight} kit={kit} onClose={() => setOpenDay(null)} />}
     </section>
   );
 }

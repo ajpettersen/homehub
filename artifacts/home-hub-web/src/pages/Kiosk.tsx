@@ -185,11 +185,14 @@ const CARD_CHROME = 78;
 function Card({ title, Icon, children, className = "", tone = "primary", aside, rows }: {
   title: string; Icon: LucideIcon; children: React.ReactNode; className?: string; tone?: Tone; aside?: React.ReactNode;
   /** For a card that grows into free space: never taller than these rows need, so the photo shows around it. */
-  rows?: { count: number; height: number; cap?: boolean };
+  /** `full`: the screen has room for every row, so ask for it (a card sized by its own content would otherwise stay as small as it first measured). */
+  rows?: { count: number; height: number; cap?: boolean; full?: boolean };
 }) {
   const maxHeight = rows?.cap ? CARD_CHROME + Math.max(1, rows.count) * rows.height : undefined;
   // Never squeezed below its first row (plus "+N more"), so a card can't end up all title.
-  const minHeight = rows ? CARD_CHROME + (rows.count === 0 ? 52 : rows.height + (rows.count > 1 ? MORE_ROW : 0)) : undefined;
+  const minHeight = !rows ? undefined
+    : rows.full && rows.count > 0 ? CARD_CHROME + rows.count * rows.height
+    : CARD_CHROME + (rows.count === 0 ? 52 : rows.height + (rows.count > 1 ? MORE_ROW : 0));
   return (
     <section className={`flex min-h-0 shrink-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS} ${className}`} style={{ maxHeight, minHeight }}>
       <h2 className="mb-2 flex shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground">
@@ -614,6 +617,7 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
   const showComingUp = roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpMin, HOME_CHORES) : comingUpMin + HOME_GAP + HOME_CHORES));
   const sideBySide = shape.wide && showComingUp;
   const comingUpFull = upcoming.length === 0 ? comingUpMin : CARD_CHROME + upcoming.length * TODAY_ROW;
+  const comingUpFits = roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpFull, HOME_CHORES) : comingUpFull + HOME_GAP + HOME_CHORES));
   const showForecast = !!summary.weather && !shape.short && showComingUp
     && roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpFull, HOME_CHORES) : comingUpFull + HOME_GAP + HOME_CHORES) + HOME_GAP + HOME_FORECAST);
 
@@ -629,7 +633,7 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
       </div>}
 
       {showChores && <div className={sideBySide ? "grid shrink-0 grid-cols-2 items-start gap-3" : "flex shrink-0 flex-col gap-3"}>
-        {showComingUp && <Card title="Coming up" Icon={CalendarDays} rows={{ count: upcoming.length, height: TODAY_ROW }}>
+        {showComingUp && <Card title="Coming up" Icon={CalendarDays} rows={{ count: upcoming.length, height: TODAY_ROW, full: comingUpFits }}>
           {upcoming.length === 0 ? (
             <Empty>{calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today." : "No calendar yet. Add one in Settings → Calendar & weather."}</Empty>
           ) : (
