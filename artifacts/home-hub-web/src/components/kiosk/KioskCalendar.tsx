@@ -3,12 +3,13 @@ import { Briefcase, CalendarDays, ChevronLeft, ChevronRight, Loader2, X } from "
 import { getLocalDateOnly } from "@/lib/dateOnly";
 
 /**
- * The wall screen's Calendar tab: a Monday-based week of the household's
- * calendars, readable from across the room. All-day and multi-day things are
- * bars along the top, every calendar has its own colour, today is ringed,
- * what's over is dimmed, and what starts within the hour stands out. Nothing
- * scrolls: each day shows what fits plus "+N more", and tapping a day opens
- * all of it, a page at a time.
+ * The wall screen's Calendar tab, readable from across the room. Wide
+ * screens show a Monday-based week: all-day and multi-day things are bars
+ * along the top, today is ringed, what's over is dimmed, and each day shows
+ * what fits plus "+N more". Portrait shows one large list from today to the
+ * end of next week on a solid card, a page at a time. Every calendar has its
+ * own colour, what starts within the hour stands out, nothing scrolls, and
+ * tapping a day opens all of it.
  */
 
 /** `kind`: work events show quieter (lib/calendarSorting.ts on the server). Missing from older servers: family. */
@@ -448,105 +449,82 @@ function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, bar
 }
 
 // ---------------------------------------------------------------------------
-// Tall: day cards, two across
+// Tall: one list, today to the end of next week
 // ---------------------------------------------------------------------------
 
-function DayCard({ day, index, week, colors, now, today, shape, loading, onOpen }: {
-  day: string; index: number; week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; shape: Shape; loading: boolean; onOpen: (day: string) => void;
-}) {
-  const [ref, size] = useSize<HTMLDivElement>();
-  const rowHeight = shape.compact ? 40 : 46;
-  const bars = barsOn(week, index);
-  const events = week.timed[index];
-  const isToday = day === today;
-  const past = day < today;
-  // "+N more" sits in the card's heading, so even a short card shows a row.
-  const fit = fitDay({ bars, events, room: size?.height ?? null, barHeight: rowHeight, rowHeight, moreHeight: 0, now, isToday });
-  // A narrow card can't hold the Today pill and "+N more" side by side; the ring already says today.
-  const showPill = isToday && (fit.hidden === 0 || (size?.width ?? 0) >= 290);
-  const weekend = index >= 5;
-  return (
-    <button
-      type="button"
-      onClick={() => onOpen(day)}
-      className={`flex min-h-0 min-w-0 flex-col rounded-2xl px-3 pb-2 pt-2 text-left ${isToday ? "bg-primary/10 ring-2 ring-primary/60" : weekend ? "bg-foreground/[0.05] dark:bg-white/[0.05]" : "bg-foreground/[0.02] dark:bg-white/[0.02]"}`}
-    >
-      <span className="flex h-10 w-full shrink-0 items-center gap-2">
-        <span className={`flex min-w-0 items-baseline gap-2 ${past ? "opacity-55" : ""}`}>
-          <span className={`text-xl font-bold uppercase tracking-wide ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
-          <span className={`font-serif text-3xl font-semibold tabular-nums ${isToday ? "text-primary" : ""}`}>{dayNumber(day)}</span>
-        </span>
-        {showPill && <span className="ml-auto shrink-0 rounded-full bg-primary px-3 py-0.5 text-sm font-bold uppercase tracking-wider text-primary-foreground">Today</span>}
-        {fit.hidden > 0 && (
-          <span className={`flex shrink-0 items-center gap-0.5 whitespace-nowrap text-lg font-bold text-primary ${showPill ? "" : "ml-auto"} ${past ? "opacity-60" : ""}`}>
-            +{fit.hidden} more <ChevronRight className="h-5 w-5" />
-          </span>
-        )}
-      </span>
-      <div ref={ref} className={`flex min-h-0 w-full flex-1 flex-col overflow-hidden ${past ? "opacity-60 dark:opacity-75" : ""}`}>
-        {fit.bars.map(bar => (
-          <div key={bar.event.id} style={{ height: rowHeight }} className="flex shrink-0 items-center py-1">
-            <BarPill
-              bar={{ event: bar.event, openStart: bar.from < index || bar.openStart, openEnd: bar.to > index || bar.openEnd }}
-              colors={colors}
-              className="h-full w-full text-lg"
-            />
-          </div>
-        ))}
-        {fit.events.map(event => (
-          <div key={event.id} style={{ height: rowHeight }} className="flex shrink-0 items-center py-0.5">
-            <EventLine event={event} colors={colors} now={now} dayPast={past} />
-          </div>
-        ))}
-        {bars.length + events.length === 0 && !loading && <span className="px-1 pt-1 text-lg font-medium text-muted-foreground">Free</span>}
-      </div>
-    </button>
-  );
-}
-
-/** The eighth card on a tall screen: the other week's high points, tap to go there. */
-function OtherWeekCard({ week, colors, label, onGo }: { week: Week; colors: Map<string, CalendarColor>; label: string; onGo: () => void }) {
-  const [ref, size] = useSize<HTMLDivElement>();
-  const count = week.bars.length + week.timed.reduce((sum, list) => sum + list.length, 0);
-  const rowHeight = 40;
-  const fit = size === null ? week.bars.length : Math.max(0, Math.floor(size.height / rowHeight));
-  return (
-    <button type="button" onClick={onGo} className="flex min-h-0 min-w-0 flex-col rounded-2xl border-2 border-dashed border-foreground/15 px-3 pb-2 pt-2 text-left active:bg-foreground/5">
-      <span className="flex h-10 shrink-0 items-center gap-2">
-        <span className="text-xl font-bold uppercase tracking-wide text-muted-foreground">{label}</span>
-        <ChevronRight className="ml-auto h-6 w-6 text-primary" />
-      </span>
-      <span className="shrink-0 text-lg font-semibold">{rangeLabel(week.days)} · {count === 0 ? "nothing yet" : `${count} ${count === 1 ? "event" : "events"}`}</span>
-      <div ref={ref} className="mt-1 flex min-h-0 w-full flex-1 flex-col overflow-hidden">
-        {week.bars.slice(0, fit).map(bar => {
-          const color = colorOf(colors, bar.event.calendar);
-          const when = bar.from === bar.to ? weekdayShort(week.days[bar.from]) : `${weekdayShort(week.days[bar.from])}–${weekdayShort(week.days[bar.to])}`;
-          return (
-            <span key={bar.event.id} style={{ height: rowHeight }} className="flex shrink-0 items-center gap-2.5">
-              <span className={`h-6 w-1.5 shrink-0 rounded-full ${color.dot}`} />
-              <span className={`w-[5.75rem] shrink-0 text-base font-bold ${color.text}`}>{when}</span>
-              {isWorkEvent(bar.event) && <WorkMark />}
-              <span className={`min-w-0 flex-1 truncate text-lg ${isWorkEvent(bar.event) ? WORK_TITLE : "font-semibold"}`}>{bar.event.title}</span>
-            </span>
-          );
-        })}
-      </div>
-    </button>
-  );
-}
+/** Row heights for the portrait list: big enough to read across a kitchen. */
+const AGENDA = { normal: { heading: 60, row: 68 }, compact: { heading: 52, row: 58 } };
 
 /**
- * Row heights for the day cards, two days a row: today's row gets the most
- * room, rows already over the least.
+ * Portrait: what's coming, day by day, as one full-width list on a solid
+ * card, a page at a time. Times sit in one column; titles are large; what's
+ * already over today is left to the day sheet.
  */
-function tallRows(days: string[], today: string): string {
-  return [0, 2, 4, 6].map(first => {
-    const pair = days.slice(first, first + 2);
-    // Never shorter than a card's heading plus one row, so no card is all heading.
-    if (pair.includes(today)) return "minmax(102px, 1.6fr)";
-    if (pair.every(day => day < today)) return "minmax(102px, 0.75fr)";
-    return "minmax(102px, 1fr)";
-  }).join(" ");
+function Agenda({ weeks, colors, now, today, shape, loading, kit, onOpen }: {
+  weeks: Week[]; colors: Map<string, CalendarColor>; now: Date; today: string; shape: Shape; loading: boolean; kit: CalendarKit; onOpen: (day: string) => void;
+}) {
+  const size = shape.compact ? AGENDA.compact : AGENDA.normal;
+  const rows = useMemo<PagedRow[]>(() => {
+    const result: PagedRow[] = [];
+    for (const week of weeks) {
+      week.days.forEach((day, index) => {
+        if (day < today) return;
+        const isToday = day === today;
+        const bars = barsOn(week, index);
+        const timed = week.timed[index].filter(event => !isToday || statusOf(event, now) !== "past");
+        const heading = isToday ? "Today" : day === addDays(today, 1) ? "Tomorrow"
+          : new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: "long" });
+        const date = new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+        result.push({
+          key: `h-${day}`,
+          height: size.heading,
+          heading: true,
+          node: (
+            <button type="button" onClick={() => onOpen(day)} className="flex h-full w-full min-w-0 items-end gap-3 pb-2 text-left">
+              <span className={`text-2xl font-bold uppercase tracking-wide ${isToday ? "text-primary" : "text-foreground"}`}>{heading}</span>
+              <span className="text-xl font-semibold text-foreground/70">{date}</span>
+              <span className="mb-3 h-px min-w-0 flex-1 bg-foreground/15" aria-hidden="true" />
+            </button>
+          ),
+        });
+        const line = (key: string, event: KioskEvent, when: string, status: Status | null) => {
+          const color = colorOf(colors, event.calendar);
+          const work = isWorkEvent(event);
+          const highlight = status === "now" || status === "soon";
+          result.push({
+            key,
+            height: size.row,
+            node: (
+              <button type="button" onClick={() => onOpen(day)} className={`flex h-[calc(100%-6px)] w-full min-w-0 items-center gap-4 rounded-2xl px-3 text-left ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
+                <span className={`h-9 w-2 shrink-0 rounded-full ${color.dot}`} />
+                <span className={`shrink-0 font-bold tabular-nums ${shape.compact ? "w-28 text-xl" : "w-32 text-2xl"} ${color.text}`}>{when}</span>
+                {work && <Briefcase className="h-6 w-6 shrink-0 text-foreground/60" aria-label="Work" />}
+                <span className={`min-w-0 flex-1 truncate ${shape.compact ? "text-2xl" : "text-[1.75rem] leading-tight"} ${work ? "font-medium text-foreground/80" : "font-semibold text-foreground"}`}>{event.title}</span>
+              </button>
+            ),
+          });
+        };
+        for (const bar of bars) {
+          const { first, last } = eventSpan(bar.event);
+          const when = first === last ? "All day" : last === day ? "Last day" : first === day ? "Starts" : "All day";
+          line(`b-${day}-${bar.event.id}`, bar.event, when, null);
+        }
+        for (const event of timed) {
+          const status = statusOf(event, now);
+          line(`t-${event.id}`, event, status === "now" ? "Now" : timeLabel(event.start), status);
+        }
+        if (bars.length + timed.length === 0) {
+          result.push({ key: `free-${day}`, height: size.row, node: <span className="px-3 text-2xl font-medium text-foreground/70">{loading ? "Loading…" : isToday ? "Nothing else today" : "Free"}</span> });
+        }
+      });
+    }
+    return result;
+  }, [weeks, colors, now, today, size, shape.compact, loading, onOpen]);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col rounded-2xl bg-white/85 px-3 pb-2 dark:bg-neutral-900/80">
+      <kit.PagedList rows={rows} resetKey={today} pager={shape.compact ? "compact" : "below"} />
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -695,12 +673,7 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
   ) : shape.wide ? (
     <WideWeek week={week} colors={colors} now={now} today={today} shape={shape} tight={tight} loading={pending.length > 0} onOpen={setOpenDay} />
   ) : (
-    <div className="grid min-h-0 flex-1 grid-cols-2 gap-2.5" style={{ gridTemplateRows: tallRows(week.days, today) }}>
-      {week.days.map((day, index) => (
-        <DayCard key={day} day={day} index={index} week={week} colors={colors} now={now} today={today} shape={shape} loading={pending.length > 0} onOpen={setOpenDay} />
-      ))}
-      <OtherWeekCard week={weeks[1 - offset]} colors={colors} label={offset === 0 ? "Next week" : "This week"} onGo={() => go(1 - offset)} />
-    </div>
+    <Agenda weeks={weeks} colors={colors} now={now} today={today} shape={shape} loading={pending.length > 0} kit={kit} onOpen={setOpenDay} />
   );
 
   return (
@@ -721,11 +694,12 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
         <>
           <div className={`flex shrink-0 items-center gap-3 ${shape.compact ? "h-12" : "h-14"}`}>
             <h2 className="flex min-w-0 shrink-0 items-baseline gap-3">
-              <span className="text-2xl font-bold">{label}</span>
-              {!(narrow && size.width < 520) && <span className="text-xl font-semibold text-muted-foreground">{rangeLabel(week.days)}</span>}
+              <span className="text-2xl font-bold">{shape.wide ? label : "Coming up"}</span>
+              {shape.wide && !(narrow && size.width < 520) && <span className="text-xl font-semibold text-muted-foreground">{rangeLabel(week.days)}</span>}
             </h2>
             <Legend colors={colors} />
-            <div className="ml-auto">{buttons}</div>
+            {/* Portrait lists both weeks and pages with its own Back/Next. */}
+            {shape.wide && <div className="ml-auto">{buttons}</div>}
           </div>
           {failed && (
             <p className="mb-2 shrink-0 truncate rounded-2xl bg-amber-100 px-4 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">{failed}</p>
@@ -738,7 +712,7 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
         </>
       )}
       {body}
-      {openDay && <DaySheet day={openDay} week={week} colors={colors} now={now} today={today} shape={shape} tight={tight} kit={kit} onClose={() => setOpenDay(null)} />}
+      {openDay && <DaySheet day={openDay} week={weeks.find(w => w.days.includes(openDay)) ?? week} colors={colors} now={now} today={today} shape={shape} tight={tight} kit={kit} onClose={() => setOpenDay(null)} />}
     </section>
   );
 }
