@@ -94,7 +94,9 @@ A read-only, portrait, touch-first display for a screen mounted in the house
 It has no sign-in. It is "paired" once with a secret key, which hands the
 browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 *before* `requireApprovedHousehold`, so it must stay limited to showing things
-plus actions that genuinely happen at the screen: today that's checking off
+plus actions that genuinely happen at the screen: today that's a kid adding
+their own reminder for today or tomorrow or asking for something on the
+grocery list (see "Kids at the wall screen" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), tapping
 Done on today's reminder, controlling music playback, and, by voice only,
@@ -216,6 +218,24 @@ Railway's edge the address the server sees is not reliably the visitor's (the
 last `X-Forwarded-For` entry was a CDN address that is the same for many
 visitors, and the number of hops varies), so an IP allow-list could let
 strangers in.
+
+Kids at the wall screen (Chores tab → "My reminder" / "Grocery ask",
+`components/kiosk/KidRequests.tsx`, `lib/kidScreenRequests.ts`, migration
+0064): a kid picks their name and types or says a few words (the mic uses the
+same `/api/kiosk/voice/transcribe` and limits as Talk).
+
+- The server checks the name is a child of the household and that the text is
+  plain words (`cleanScreenText`: up to 60 characters, no links, markup or
+  emoji). It runs OpenAI moderation, which fails closed: if moderation is down,
+  nothing is saved.
+- **Reminders** (`POST /api/kiosk/kid-reminders`) are one-off, for that kid
+  (`kiosk_reminders.source = 'screen'`), and share voice's 10-a-day allowance
+  and the 100-reminder cap. Parents see who added each one in Settings → Wall
+  Screen Reminders and remove them there.
+- **Grocery requests** (`POST /api/kiosk/grocery-requests`, `grocery_requests`)
+  never touch a list from the screen. At most 15 a day and 30 waiting per
+  household. A parent adds or declines each one in Kitchen above the shopping
+  list (`/api/grocery-requests/*`, adults only).
 
 ## Voice (wall screen → Talk)
 
@@ -794,8 +814,8 @@ record (`GET /api/security`, `lib/cabinSecurity.ts`).
 Kids earn points for chores and spend them on rewards parents set up
 (`lib/chorePoints.ts`, `routes/points.ts`, `components/kids/KidsPoints.tsx`,
 `components/kiosk/KioskPoints.tsx`; tables `point_transactions`, `rewards`,
-`reward_requests`, migration 0058). Points are not money: they never touch
-`wallet_transactions`, and a paid chore earns both. Things to know:
+`reward_requests`, migration 0058). Points are not money, and a paid chore
+earns both. The one bridge is below ("Points into the wallet"). Things to know:
 
 - **When points count.** A plain chore's points go to its assignee (a child
   of the household; nobody else earns) the moment it's checked off, from the
@@ -826,8 +846,42 @@ Kids earn points for chores and spend them on rewards parents set up
   declines in the app, or gives a reward directly. The screen never grants,
   adjusts or spends points, and voice only reads them ("how many points does
   Emma have"; "I" means every kid, since the screen can't tell who's talking).
+- **Points into the wallet** (migration 0064). A parent can give points a
+  dollar value (`household_point_settings.cents_per_point`, Kids → Points →
+  "Points to allowance"). Then "To wallet" on a kid moves points: one `wallet`
+  row in `point_transactions` (negative) linked one-to-one to a `points` credit
+  in `wallet_transactions`. It runs with the kid's row locked and never moves
+  points held by waiting reward requests. Money stays a record only: nothing
+  pays anyone. There's no undo; a parent fixes a mistake with Adjust on both
+  sides.
 - Test: `test:chore-points` runs the ledger against Postgres in a throwaway
   schema inside a rolled-back transaction (needs the dev `DATABASE_URL`).
+  `test:kids-batch` covers the wallet move and grocery requests the same way.
+
+## Chores (Kids → Chores)
+
+- **Which chores the wall screen shows** is one rule, `choreOnScreenBy` in
+  `lib/kioskChores.ts`, used by the summary and by voice: not done, and either
+  no due date, due today or earlier, or a one-off (`frequency = 'once'`) with a
+  deadline still to come. The app's New Chore form used to send no due date,
+  and the screen asked only for `due_date <= today`, which a missing date never
+  matches, so chores made in the app never showed. Keep missing dates in.
+  Test: `test:kiosk-chores`.
+- **Recurring chores come back** as the next occurrence once their completion
+  window passes (`reopenDueChores` in `routes/chores.ts`: about a day for
+  daily). Both the app's chore list and the wall screen's summary run it, so a
+  daily chore ("read 20 minutes") checked off yesterday is back today wherever
+  someone looks first. One-offs (`once`) never come back, and "snooze overdue"
+  leaves their deadline alone.
+- **"Everyone has to do it"** (`assignToAllKids` on create or edit) is one
+  chore per kid, not a shared chore, so each kid checks off and earns their
+  own. On edit, the chore keeps its kid (or goes to the oldest) and kids who
+  don't already have one still to do get a copy. A non-parent can't use it
+  on a chore worth points.
+- **Age order.** `family_members.birth_date` (optional, Settings → Family)
+  puts kids oldest first, then those without one by name (`KIDS_BY_AGE` in
+  `lib/chorePoints.ts`): the Chores page's columns, the wall screen's chore
+  groups and points bar.
 
 ## Data model gotchas
 
