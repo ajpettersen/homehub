@@ -213,6 +213,15 @@ a browser signed in to the app. Railway env vars:
   OpenAPI colour enums must list the same colours.
 - `KIOSK_CALENDAR_ICS_URLS` / `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional,
   older) — used only until a parent sets calendars or a place in Settings.
+- Weather shows only on Home (pictures plus one word, no rain percentages),
+  by part of day, plus an optional recess time with what to wear
+  (`components/kiosk/KioskWeather.tsx`). School lunch comes from Nutrislice
+  (`lib/schoolLunch.ts`, `kiosk_school_settings`, migration 0066): a parent
+  pastes a `<district>.nutrislice.com/menu/<school>/lunch` link, and only
+  `*.api.nutrislice.com` week JSON is ever fetched, through the same
+  `fetchPublicText` as calendars. Nutrislice weeks run Sunday to Saturday, and
+  a no-school day comes back with no items. The screen shows today's lunch
+  until 12:30 on school days (`components/kiosk/KioskLunch.tsx`).
 
 Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
 `components/kiosk/`, `lib/kioskAudio.ts`):
