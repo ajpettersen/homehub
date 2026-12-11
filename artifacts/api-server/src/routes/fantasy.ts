@@ -195,7 +195,10 @@ router.get("/fantasy/leagues", async (req, res) => {
           name: result.snapshot?.leagueName ?? league.name,
           season: result.snapshot?.season ?? null,
           problem: result.problem,
-          problemMessage: result.problem ? settingsProblemMessage(result.problem) : null,
+          // A private league while the account is refused: the fix is reconnecting it.
+          problemMessage: result.problem
+            ? settingsProblemMessage(result.problem === "private" && account.needsReconnect ? "login_rejected" : result.problem)
+            : null,
           teams: (result.snapshot?.teams ?? []).map(team => ({ id: team.id, name: team.name, abbrev: team.abbrev, owners: team.owners })),
           picks: league.picks,
         };
