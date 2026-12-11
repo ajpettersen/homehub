@@ -43,6 +43,7 @@ import {
   ClipboardList, Brain, Sparkles, Bell, BellOff, Smartphone,
   SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound, BellRing, Music, ArrowLeft, Palette, UserRound, Sparkle, CloudSun, Mic, Trophy,
   Speaker,
+  Thermometer,
 } from "lucide-react";
 import { postAuth, useAuth } from "@/context/AuthContext";
 import { usePreferences } from "@/context/PreferencesContext";
@@ -58,6 +59,7 @@ import { YourProfile } from "@/components/settings/YourProfile";
 import { WallScreenPhotoSection } from "@/components/settings/WallScreenPhotoSection";
 import { openWallScreen } from "@/lib/wallScreen";
 import { WallScreenSpotifySection, cameBackFromSpotify } from "@/components/settings/WallScreenSpotifySection";
+import { ThermostatsSection } from "@/components/settings/ThermostatsSection";
 import { WallScreenFantasySection } from "@/components/settings/WallScreenFantasySection";
 import { WallScreenMusicSettings } from "@/components/settings/WallScreenMusicSettings";
 import { WallScreenSonosSection } from "@/components/settings/WallScreenSonosSection";
@@ -2972,6 +2974,13 @@ export default function Settings() {
         </div>
       </AccordionSection>
 
+      </> },
+    { id: "thermostats", group: "Family & home", title: "Thermostats", description: "Temperatures at home and the cabin",
+      show: me?.role === "family",
+      icon: <Thermometer className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
+        <AccordionSection icon={<Thermometer className="w-4 h-4" />} title="Thermostats">
+          <ThermostatsSection />
+        </AccordionSection>
       </> },
     { id: "stores", group: "Family & home", title: "Grocery stores", description: "Stores and their aisle order",
       icon: <Store className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
