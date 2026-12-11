@@ -1,0 +1,312 @@
+// What the wall screen's Rooms view can see and do, on top of sonosClient.
+// Only playback and grouping: nothing here changes the Sonos account, its
+// settings, favorites or playlists, because /api/kiosk/* has no sign-in.
+//
+// The screen names rooms by Sonos player id; group ids change whenever
+// someone regroups, so the server looks up each room's current group itself
+// right before every command, and retries once if Sonos says it just changed.
+
+import {
+  SONOS_ID,
+  SonosError,
+  parseSonosGroups,
+  parseSonosMetadata,
+  parseSonosVolume,
+  sonosSession,
+  type SonosAppConfig,
+  type SonosGroup,
+  type SonosNowPlaying,
+  type SonosRoom,
+  type SonosSession,
+  type SonosTokenStore,
+} from "./sonosClient";
+import { SpotifyError, parseSpeakers, spotifySession, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
+
+const STATE_FRESH_MS = 3_000;
+const COMMAND_WINDOW_MS = 60_000;
+const MAX_COMMANDS_PER_WINDOW = 40;
+/** A household with more groups than this is unusual; don't fan out further per poll. */
+const MAX_GROUP_DETAILS = 16;
+
+export type SonosCommand =
+  | { kind: "play"; roomId: string }
+  | { kind: "pause"; roomId: string }
+  | { kind: "next"; roomId: string }
+  | { kind: "volume"; roomId: string; percent: number }
+  | { kind: "volumeBy"; roomId: string; delta: number }
+  /** Make `roomId` play along with `toRoomId`'s group (or whatever is playing). */
+  | { kind: "add"; roomId: string; toRoomId: string | null }
+  /** Stop `roomId` playing with its group (pauses it if it's on its own). */
+  | { kind: "remove"; roomId: string }
+  /** Every room plays what `roomId` (or whatever is playing) plays. */
+  | { kind: "everywhere"; roomId: string | null }
+  /** What's playing (in `fromRoomId`'s group, or wherever) moves to `toRoomId` only. */
+  | { kind: "move"; toRoomId: string; fromRoomId: string | null }
+  /** Start the household's Spotify on `roomId`'s group (Spotify Connect). */
+  | { kind: "spotify"; roomId: string };
+
+export type SonosCommandKind = SonosCommand["kind"];
+
+function roomId(value: unknown): string | null | undefined {
+  if (value === undefined || value === null || value === "") return null;
+  return typeof value === "string" && SONOS_ID.test(value) ? value : undefined;
+}
+
+/** Validates a command from the screen (or a voice action). Null means "bad request". */
+export function parseSonosCommand(action: string, body: unknown): SonosCommand | null {
+  const input = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  const room = roomId(input.roomId);
+  if (room === undefined) return null;
+  switch (action) {
+    case "play":
+    case "pause":
+    case "next":
+    case "remove":
+    case "spotify":
+      return room ? { kind: action, roomId: room } : null;
+    case "volume": {
+      const percent = input.percent;
+      if (!room || typeof percent !== "number" || !Number.isFinite(percent)) return null;
+      return { kind: "volume", roomId: room, percent: Math.max(0, Math.min(100, Math.round(percent))) };
+    }
+    case "volumeBy": {
+      const delta = input.delta;
+      if (!room || typeof delta !== "number" || !Number.isFinite(delta)) return null;
+      return { kind: "volumeBy", roomId: room, delta: Math.max(-50, Math.min(50, Math.round(delta))) };
+    }
+    case "add": {
+      const to = roomId(input.toRoomId);
+      if (!room || to === undefined) return null;
+      return { kind: "add", roomId: room, toRoomId: to };
+    }
+    case "everywhere":
+      return { kind: "everywhere", roomId: room };
+    case "move": {
+      const to = roomId(input.toRoomId);
+      if (!to) return null;
+      return { kind: "move", toRoomId: to, fromRoomId: room };
+    }
+    default:
+      return null;
+  }
+}
+
+export interface SonosGroupState extends SonosGroup {
+  /** 0–100, or null when the group's volume is fixed or unknown. */
+  volume: number | null;
+  nowPlaying: SonosNowPlaying | null;
+}
+
+export interface SonosState {
+  rooms: SonosRoom[];
+  groups: SonosGroupState[];
+}
+
+const stateCache = new Map<number, { at: number; value: Promise<SonosState> }>();
+const lastGood = new Map<number, SonosState>();
+const commandTimes = new Map<number, number[]>();
+
+export function forgetSonosCache(householdId: number): void {
+  stateCache.delete(householdId);
+  lastGood.delete(householdId);
+  commandTimes.delete(householdId);
+}
+
+async function loadGroups(session: SonosSession): Promise<{ rooms: SonosRoom[]; groups: SonosGroup[] }> {
+  const household = await session.sonosHouseholdId();
+  return parseSonosGroups(await session.request("GET", `/households/${encodeURIComponent(household)}/groups`));
+}
+
+async function loadState(session: SonosSession): Promise<SonosState> {
+  // The groups call goes first: it may refresh the token, which the rest then reuse.
+  const { rooms, groups } = await loadGroups(session);
+  const detailed = await Promise.all(groups.map(async (group, index): Promise<SonosGroupState> => {
+    if (index >= MAX_GROUP_DETAILS) return { ...group, volume: null, nowPlaying: null };
+    const path = `/groups/${encodeURIComponent(group.id)}`;
+    // A failed detail (group changed mid-poll) only blanks that detail.
+    const [volume, nowPlaying] = await Promise.all([
+      session.request("GET", `${path}/groupVolume`).then(parseSonosVolume, () => null),
+      group.playback === "idle" ? null : session.request("GET", `${path}/playbackMetadata`).then(parseSonosMetadata, () => null),
+    ]);
+    return { ...group, volume, nowPlaying };
+  }));
+  return { rooms, groups: detailed };
+}
+
+/**
+ * What the Rooms view shows. Never throws: a Sonos problem comes back as
+ * `error`, alongside the last rooms we saw (so the screen doesn't blank).
+ */
+export async function getSonosState(householdId: number, config: SonosAppConfig, store: SonosTokenStore): Promise<SonosState & { error: SonosError | null }> {
+  let cached = stateCache.get(householdId);
+  if (!cached || Date.now() - cached.at > STATE_FRESH_MS) {
+    const value = loadState(sonosSession(householdId, config, store));
+    cached = { at: Date.now(), value };
+    stateCache.set(householdId, cached);
+    value.catch(() => { if (stateCache.get(householdId) === cached) stateCache.delete(householdId); });
+  }
+  try {
+    const state = await cached.value;
+    lastGood.set(householdId, state);
+    return { ...state, error: null };
+  } catch (err) {
+    const error = err instanceof SonosError ? err : new SonosError("unavailable", err instanceof Error ? err.message : "Sonos request failed");
+    const keep = error.problem === "unavailable" || error.problem === "rate_limited" ? lastGood.get(householdId) : undefined;
+    return { rooms: keep?.rooms ?? [], groups: keep?.groups ?? [], error };
+  }
+}
+
+/** Rooms whose names appear in `text` (e.g. "the kitchen and the basement"), longest names first. */
+export function findRoomsInText(rooms: Pick<SonosRoom, "id" | "name">[], text: string): Pick<SonosRoom, "id" | "name">[] {
+  const normalized = ` ${text.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ")} `;
+  const found: Pick<SonosRoom, "id" | "name">[] = [];
+  let remaining = normalized;
+  for (const room of [...rooms].sort((a, b) => b.name.length - a.name.length)) {
+    const name = room.name.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+    if (!name) continue;
+    const variants = [name, name.endsWith("s") ? name.slice(0, -1) : `${name}s`, name.replace(/ room$/, "")].filter(v => v.length >= 3);
+    const hit = variants.find(variant => remaining.includes(` ${variant} `));
+    if (hit) {
+      found.push(room);
+      remaining = remaining.replace(` ${hit} `, " ");
+    }
+  }
+  return found;
+}
+
+export interface SpotifyLink {
+  config: SpotifyAppConfig;
+  store: SpotifyTokenStore;
+}
+
+function groupOf(groups: SonosGroup[], room: string): SonosGroup {
+  const group = groups.find(g => g.roomIds.includes(room));
+  if (!group) throw new SonosError("unknown_room", "That room isn't in this Sonos system");
+  return group;
+}
+
+/** The group that's playing (or, failing that, paused with something on it), to join or spread. */
+function activeGroup(groups: SonosGroup[], exceptRoom: string | null = null): SonosGroup {
+  const candidates = groups.filter(g => !exceptRoom || !g.roomIds.includes(exceptRoom));
+  const group = candidates.find(g => g.playback === "playing")
+    ?? candidates.find(g => g.playback === "paused")
+    ?? (exceptRoom ? null : groups.find(g => g.playback === "playing"));
+  if (!group) throw new SonosError("failed", "Nothing is playing to join");
+  return group;
+}
+
+async function startSpotify(group: SonosGroup, rooms: SonosRoom[], spotify: SpotifyLink | null, householdId: number): Promise<void> {
+  if (!spotify) throw new SonosError("spotify_problem", "Spotify isn't connected");
+  const session = spotifySession(householdId, spotify.config, spotify.store);
+  try {
+    const speakers = parseSpeakers(await session.request("GET", "/me/player/devices"));
+    const coordinator = rooms.find(room => room.id === group.coordinatorId)?.name ?? "";
+    const wanted = [coordinator, group.name].map(name => name.trim().toLowerCase()).filter(Boolean);
+    const match = speakers.find(speaker => wanted.includes(speaker.name.trim().toLowerCase()) && speaker.type.toLowerCase() === "speaker")
+      ?? speakers.find(speaker => wanted.includes(speaker.name.trim().toLowerCase()));
+    if (!match) throw new SonosError("spotify_not_found", `Spotify can't see a speaker named ${coordinator}`);
+    await session.request("PUT", "/me/player", { device_ids: [match.id], play: true });
+  } catch (error) {
+    if (error instanceof SonosError) throw error;
+    throw new SonosError("spotify_problem", error instanceof SpotifyError ? error.problem : "Spotify request failed");
+  }
+}
+
+async function runOnce(householdId: number, command: SonosCommand, session: SonosSession, spotify: SpotifyLink | null): Promise<void> {
+  const { rooms, groups } = await loadGroups(session);
+  const known = (id: string | null) => {
+    if (id && !rooms.some(room => room.id === id)) throw new SonosError("unknown_room", "That room isn't in this Sonos system");
+  };
+  const at = (group: SonosGroup, action: string) => `/groups/${encodeURIComponent(group.id)}/${action}`;
+  switch (command.kind) {
+    case "play":
+    case "pause":
+    case "next": {
+      known(command.roomId);
+      const action = command.kind === "next" ? "skipToNextTrack" : command.kind;
+      await session.request("POST", at(groupOf(groups, command.roomId), `playback/${action}`));
+      return;
+    }
+    case "volume":
+      known(command.roomId);
+      await session.request("POST", at(groupOf(groups, command.roomId), "groupVolume"), { volume: command.percent });
+      return;
+    case "volumeBy":
+      known(command.roomId);
+      await session.request("POST", at(groupOf(groups, command.roomId), "groupVolume/relative"), { volumeDelta: command.delta });
+      return;
+    case "add": {
+      known(command.roomId);
+      known(command.toRoomId);
+      const target = command.toRoomId ? groupOf(groups, command.toRoomId) : activeGroup(groups, command.roomId);
+      if (target.roomIds.includes(command.roomId)) return;
+      await session.request("POST", at(target, "groups/modifyGroupMembers"), { playerIdsToAdd: [command.roomId], playerIdsToRemove: [] });
+      return;
+    }
+    case "remove": {
+      known(command.roomId);
+      const group = groupOf(groups, command.roomId);
+      if (group.roomIds.length === 1) {
+        if (group.playback === "playing") await session.request("POST", at(group, "playback/pause"));
+        return;
+      }
+      await session.request("POST", at(group, "groups/modifyGroupMembers"), { playerIdsToAdd: [], playerIdsToRemove: [command.roomId] });
+      return;
+    }
+    case "everywhere": {
+      known(command.roomId);
+      const source = command.roomId ? groupOf(groups, command.roomId) : activeGroup(groups);
+      const others = rooms.map(room => room.id).filter(id => !source.roomIds.includes(id));
+      if (others.length === 0) return;
+      // Adding to the playing group keeps its coordinator, so the music doesn't restart.
+      await session.request("POST", at(source, "groups/modifyGroupMembers"), { playerIdsToAdd: others, playerIdsToRemove: [] });
+      return;
+    }
+    case "move": {
+      known(command.toRoomId);
+      known(command.fromRoomId);
+      const source = command.fromRoomId ? groupOf(groups, command.fromRoomId) : activeGroup(groups);
+      const leaving = source.roomIds.filter(id => id !== command.toRoomId);
+      if (source.roomIds.includes(command.toRoomId) && leaving.length === 0) return;
+      // Sonos adds first, then removes, in one call; when the coordinator
+      // leaves, Sonos hands the music to a player that stays.
+      await session.request("POST", at(source, "groups/modifyGroupMembers"), {
+        playerIdsToAdd: source.roomIds.includes(command.toRoomId) ? [] : [command.toRoomId],
+        playerIdsToRemove: leaving,
+      });
+      return;
+    }
+    case "spotify":
+      known(command.roomId);
+      await startSpotify(groupOf(groups, command.roomId), rooms, spotify, householdId);
+      return;
+  }
+}
+
+/** Sends one command. Throws SonosError with a problem the screen can explain. */
+export async function runSonosCommand(
+  householdId: number,
+  command: SonosCommand,
+  config: SonosAppConfig,
+  store: SonosTokenStore,
+  spotify: SpotifyLink | null = null,
+): Promise<void> {
+  const now = Date.now();
+  const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
+  if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
+    throw new SonosError("rate_limited", "Too many speaker commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
+  }
+  commandTimes.set(householdId, [...recent, now]);
+
+  const session = sonosSession(householdId, config, store);
+  try {
+    await runOnce(householdId, command, session, spotify);
+  } catch (error) {
+    // Someone regrouped between our look and the command: look again, once.
+    if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
+    await runOnce(householdId, command, session, spotify);
+  } finally {
+    // The next look should show the change, not a cached copy.
+    stateCache.delete(householdId);
+  }
+}
