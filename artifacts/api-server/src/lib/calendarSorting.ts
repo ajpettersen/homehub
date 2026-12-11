@@ -97,14 +97,15 @@ const RELOAD_MS = 10 * 60_000;
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
-// One "slot" is one AI call of up to 40 events (about 2,000 input and 600
-// output tokens). Events are sorted once per title, so a household normally
-// needs a call or two a day. Worst case: 30 calls a day per household and 100
-// for the whole server, a few cents a day.
+// One "slot" is one AI call of up to 40 events from one calendar (about
+// 2,000 input and 600 output tokens). Events are sorted once per title, so a
+// household normally needs a call or two a day. Worst case: 12 calls a day per
+// household and 100 for the whole server, a few cents a day. The per-household
+// cap is low so a few busy households can't use up everyone's share.
 export function defaultSortingLimits(): LimitRule[] {
   return [
     { limiter: new SlidingWindowLimiter(6, MINUTE), perHousehold: true },
-    { limiter: new SlidingWindowLimiter(30, DAY), perHousehold: true },
+    { limiter: new SlidingWindowLimiter(12, DAY), perHousehold: true },
     { limiter: new SlidingWindowLimiter(100, DAY), perHousehold: false },
   ];
 }
@@ -192,14 +193,9 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
     if (entry && now() - entry.at < RELOAD_MS) return entry.sorts;
     if (entry?.loading) return entry.loading;
     const loading = options.store.load(householdId).then(stored => {
-      const fresh = households.get(householdId)?.sorts ?? new Map<string, StoredSort>();
-      // Keep what this server sorted since; take everything stored.
-      for (const [key, sort] of stored) {
-        const mine = fresh.get(key);
-        if (!mine || mine.by !== "parent" || sort.by === "parent") fresh.set(key, sort);
-      }
-      households.set(householdId, { at: now(), sorts: fresh });
-      return fresh;
+      // Rebuilt from the table each time, so pruned rows leave memory too.
+      households.set(householdId, { at: now(), sorts: stored });
+      return stored;
     }, err => {
       warn("Couldn't read calendar sorts", errorCode(err));
       // Try again in a minute; meanwhile use what's in memory.
@@ -249,9 +245,11 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
       const event = typeof answer?.n === "number" && Number.isInteger(answer.n) ? batch[answer.n - 1] : undefined;
       if (!event || sorted.has(event.sortKey) || (answer.kind !== "family" && answer.kind !== "work")) continue;
       sorted.add(event.sortKey);
-      if (sorts.get(event.sortKey)?.by === "parent") continue;
+      // The household's sorts may have been reloaded while this call ran.
+      const current = households.get(householdId)?.sorts ?? sorts;
+      if (current.get(event.sortKey)?.by === "parent") continue;
       const sort: StoredSort = { kind: answer.kind, by: "ai" };
-      sorts.set(event.sortKey, sort);
+      current.set(event.sortKey, sort);
       await options.store.save(householdId, event.sortKey, sort).catch(err => warn("Couldn't save a calendar sort", errorCode(err)));
     }
     for (const event of batch) {
@@ -291,11 +289,18 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
         const running = inFlight.get(`${householdId}:${result.event.sortKey}`);
         if (running && result.by === "unsorted") waits.push(running);
       }
-      const pending = [...todo.values()];
-      for (let index = 0; index < pending.length; index += batchSize) {
+      // Batches never mix calendars, so a hostile invite on one calendar can't
+      // sway how another calendar's events are sorted.
+      const byCalendar = new Map<string, E[]>();
+      for (const event of todo.values()) {
+        const tag = event.sortKey.split(".")[0];
+        byCalendar.set(tag, [...(byCalendar.get(tag) ?? []), event]);
+      }
+      const batches = [...byCalendar.values()].flatMap(list =>
+        Array.from({ length: Math.ceil(list.length / batchSize) }, (_, i) => list.slice(i * batchSize, (i + 1) * batchSize)));
+      for (const batch of batches) {
         // Over the daily cap: the rest stay unsorted (shown as family) and are tried again later.
         if (!takeVoiceSlot(limits, householdId, now())) break;
-        const batch = pending.slice(index, index + batchSize);
         const work = classifyBatch(householdId, batch, sorts).finally(() => {
           for (const event of batch) inFlight.delete(`${householdId}:${event.sortKey}`);
         });

@@ -149,9 +149,11 @@ dark from sunset to sunrise. Railway env vars:
   missing = mixed). With the switch on, `/api/kiosk/summary` and the voice
   context leave out work events. Order: a parent's correction, then the
   calendar's label, then for Mixed calendars an AI sort (`gpt-5.6-luna`,
-  batches of 40, title/time/all-day/calendar name only, never the link).
+  batches of 40 from one calendar, title/time/all-day/calendar name only,
+  never the link; 12 calls a day per household, 100 server-wide).
   Sorts are keyed by a hash of calendar link + title (`calendar_event_sorts`;
-  no titles stored), so a series is sorted once and a renamed event again.
+  no titles stored; AI rows unused for 90 days are pruned), so a series is
+  sorted once and a renamed event again.
   The screen waits at most 1.5 s for the AI; anything unsorted, failed or
   over the daily cap counts as family. Never log event titles.
 - `KIOSK_CALENDAR_ICS_URLS` / `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional,

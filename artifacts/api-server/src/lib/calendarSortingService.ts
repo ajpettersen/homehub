@@ -17,8 +17,20 @@ const SETTINGS_LIST_MAX = 60;
 const missingTable = (err: unknown) => (err as { code?: string; cause?: { code?: string } })?.code === "42P01"
   || (err as { cause?: { code?: string } })?.cause?.code === "42P01";
 
+/** AI sorts not touched for this long are deleted (titles of past one-off events). Corrections stay. */
+const PRUNE_AFTER_DAYS = 90;
+const prunedAt = new Map<number, number>();
+
 const dbStore: SortStore = {
   async load(householdId) {
+    if (Date.now() - (prunedAt.get(householdId) ?? 0) > 24 * 60 * 60_000) {
+      prunedAt.set(householdId, Date.now());
+      await db.delete(calendarEventSortsTable).where(and(
+        eq(calendarEventSortsTable.householdId, householdId),
+        eq(calendarEventSortsTable.sortedBy, "ai"),
+        sql`${calendarEventSortsTable.updatedAt} < now() - make_interval(days => ${PRUNE_AFTER_DAYS})`,
+      )).catch(() => undefined);
+    }
     const rows = await db.select({ key: calendarEventSortsTable.eventKey, kind: calendarEventSortsTable.kind, by: calendarEventSortsTable.sortedBy })
       .from(calendarEventSortsTable).where(eq(calendarEventSortsTable.householdId, householdId))
       // Before migration 0053 the table doesn't exist: nothing stored yet.
@@ -134,8 +146,10 @@ export async function listSortedEvents(householdId: number, sources: CalendarSou
   const seen = new Set<string>();
   const unique = upcoming.filter(event => !seen.has(event.sortKey) && seen.add(event.sortKey));
   const sorted = await calendarSorter.sort(householdId, sources, unique, SETTINGS_WAIT_MS);
+  // Everything hidden comes first, so a parent can always see and correct it.
+  const hiddenFirst = [...sorted.filter(result => result.kind === "work"), ...sorted.filter(result => result.kind !== "work")];
   return {
-    events: sorted.slice(0, SETTINGS_LIST_MAX).map(({ event, kind, by }) => ({
+    events: hiddenFirst.slice(0, SETTINGS_LIST_MAX).map(({ event, kind, by }) => ({
       key: event.sortKey, title: event.title, start: event.start, allDay: event.allDay, calendar: event.calendar, kind, by,
     })),
     pending: calendar.pending,
