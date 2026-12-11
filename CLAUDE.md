@@ -289,6 +289,30 @@ sees a token. Things to know:
   Settings asks for a reconnect; the wall screen works either way. The SDK
   script (`sdk.scdn.co`) loads only when someone presses play. Test:
   `test:spotify-player`.
+- **Search** (`lib/musicSearch.ts`): the wall screen (`/api/kiosk/music/search`),
+  the sidebar player (`/api/spotify/player/search`) and voice can find and
+  play any song, artist, album or playlist (`play-item` command). It needs no
+  extra scopes. Searches are limited to 30 a minute per household and
+  remembered for two minutes. Spotify's 2026 API caps search at 10 per type,
+  dropped artists' top tracks, and shows songs only for the account's own
+  playlists; the code is shaped around that.
+- **Explicit music is off by default** (Settings → Wall Screen, `kiosk_music_settings`,
+  migration 0050; until it's applied it stays off). Off means explicit songs
+  are left out of search, and albums, artists and playlists start as a list of
+  their non-explicit songs, read fresh from Spotify at play time (the screen's
+  word is never trusted). Other people's playlists can't be checked, so they
+  don't play while it's off. Spotify's Autoplay after the list ends can't be
+  filtered; Settings tells parents to turn off explicit content in Spotify
+  itself for that. The household's own playlists are filtered the same way,
+  other people's playlists are left out of search, and a song without
+  Spotify's `explicit` flag counts as explicit.
+- The Music tab never scrolls (no wall-screen tab does): the area under the
+  player shows playlists, search results or speakers a page at a time, with
+  the page size measured to fit.
+- Voice: "play X" plays a household playlist if the name matches one,
+  otherwise the best search result ("the album…", "songs by…", "the song…"
+  pick the kind). The AI's `play_music` tool becomes the same action. Test:
+  `test:music-search`.
 
 ## Data model gotchas
 

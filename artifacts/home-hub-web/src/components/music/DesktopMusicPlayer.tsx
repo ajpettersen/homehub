@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "wouter";
 import {
-  ChevronDown, ChevronUp, Laptop, ListMusic, Loader2, Music, Pause, Play, SkipBack, SkipForward, Speaker, Volume2,
+  ChevronDown, ChevronUp, Disc3, Laptop, ListMusic, Loader2, Mic2, Music, Pause, Play, Search, SkipBack, SkipForward, Speaker, Volume2, X,
 } from "lucide-react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, canPlayInThisBrowser, useWebPlayback } from "./useWebPlayback";
+import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "./useMusicSearch";
 
 // The desktop sidebar's music player (mounted in Shell, so it keeps playing
 // while you move between pages). It works the household's Spotify like the
@@ -45,6 +46,94 @@ function IconButton({ label, onClick, disabled, primary, children }: {
     >
       {children}
     </button>
+  );
+}
+
+function ResultIcon({ type }: { type: MusicSearchResult["type"] }) {
+  const Icon = type === "artist" ? Mic2 : type === "album" ? Disc3 : type === "playlist" ? ListMusic : Music;
+  return <Icon className="h-3.5 w-3.5 text-muted-foreground" />;
+}
+
+/** Search Spotify from the sidebar. Results play where music is playing, or on this computer. */
+function SidebarSearch({ disabled, onPlay }: { disabled: boolean; onPlay: (result: MusicSearchResult) => Promise<boolean> }) {
+  const search = useMusicSearch("/api/spotify/player/search");
+  const [playing, setPlaying] = useState<string | null>(null);
+  const results = search.results;
+  const list = results ? [
+    ...results.tracks.slice(0, 5), ...results.artists.slice(0, 3), ...results.albums.slice(0, 3), ...results.playlists.slice(0, 3),
+  ] : [];
+  const hiddenNote = hiddenExplicitNote(results, search.allowExplicit);
+  const play = async (result: MusicSearchResult) => {
+    setPlaying(`${result.type}:${result.id}`);
+    try {
+      if (await onPlay(result)) search.clear();
+    } finally {
+      setPlaying(null);
+    }
+  };
+  return (
+    <div className="mt-2">
+      <form
+        role="search"
+        onSubmit={event => { event.preventDefault(); search.search(); }}
+        className="flex items-center gap-1.5 rounded-lg border border-border bg-background px-2 focus-within:border-primary"
+      >
+        <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <input
+          type="search"
+          value={search.query}
+          maxLength={search.maxLength}
+          onChange={event => search.setQuery(event.target.value)}
+          placeholder="Search Spotify"
+          aria-label="Search Spotify"
+          autoComplete="off"
+          className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+        />
+        {search.loading
+          ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
+          : search.query && (
+            <button type="button" aria-label="Clear search" onClick={search.clear} className="rounded p-0.5 text-muted-foreground hover:text-foreground">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+      </form>
+      {search.message && <p role="alert" className="mt-1 text-xs font-semibold text-destructive">{search.message}</p>}
+      {search.empty && !search.loading && <p className="mt-1 text-xs text-muted-foreground">Nothing found.{hiddenNote ? " Explicit songs are hidden." : ""}</p>}
+      {list.length > 0 && (
+        <ul className="mt-1 max-h-56 space-y-0.5 overflow-y-auto" aria-label="Search results">
+          {list.map(result => {
+            const key = `${result.type}:${result.id}`;
+            return (
+              <li key={key}>
+                <button
+                  type="button"
+                  disabled={disabled || playing !== null}
+                  onClick={() => void play(result)}
+                  aria-label={`Play ${resultKindLabel(result.type).toLowerCase()} ${result.name}`}
+                  className="flex w-full items-center gap-2 rounded-lg px-1 py-1 text-left hover:bg-muted disabled:opacity-50"
+                >
+                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden bg-muted ${result.type === "artist" ? "rounded-full" : "rounded"}`}>
+                    {playing === key
+                      ? <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                      : result.imageUrl
+                        ? <img src={result.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" />
+                        : <ResultIcon type={result.type} />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm">{result.name}</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      {result.explicit && <span className="mr-1 rounded bg-muted px-1 font-bold">E</span>}
+                      {result.type === "artist" ? "Artist" : `${resultKindLabel(result.type)}${result.subtitle ? ` · ${result.subtitle.replace(/^Playlist · /, "")}` : ""}`}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {list.length > 0 && hiddenNote && <p className="mt-1 text-[11px] text-muted-foreground">{hiddenNote}</p>}
+    </div>
   );
 }
 
@@ -129,18 +218,26 @@ export function DesktopMusicPlayer({ canManageSpotify }: { canManageSpotify: boo
   const canVolume = !controlsOff && !!activeSpeaker?.supportsVolume && volume !== null;
   const webMessage = web.problem ? WEB_PLAYBACK_MESSAGES[web.problem] : null;
 
-  const playHere = async (playlistId: string | null = null) => {
+  /** Starts this computer's player, then plays something on it (or moves what's playing here). */
+  const playHere = async (action: "transfer" | "play" | "play-item" = "transfer", body: object = {}): Promise<boolean> => {
     setNote(null);
     const deviceId = await web.start();
-    if (!deviceId) return;
-    if (playlistId) await send("play", { playlistId, deviceId });
-    else await send("transfer", { deviceId });
+    if (!deviceId) return false;
+    return send(action, { ...body, deviceId });
   };
 
   const playPlaylist = (playlist: Playlist) => {
     if (activeSpeaker) { void send("play", { playlistId: playlist.id }); return; }
-    if (state.playerReady) { void playHere(playlist.id); return; }
+    if (state.playerReady) { void playHere("play", { playlistId: playlist.id }); return; }
     setNote("Nothing is playing anywhere. Open Spotify on a speaker or phone first.");
+  };
+
+  const playResult = async (result: MusicSearchResult): Promise<boolean> => {
+    const body = { type: result.type, id: result.id };
+    if (activeSpeaker) return send("play-item", body);
+    if (state.playerReady) return playHere("play-item", body);
+    setNote("Nothing is playing anywhere. Open Spotify on a speaker or phone first.");
+    return false;
   };
 
   const setVolumeTo = (percent: number) => {
@@ -259,6 +356,8 @@ export function DesktopMusicPlayer({ canManageSpotify }: { canManageSpotify: boo
       )}
 
       {(note || webMessage) && <p role="alert" className="mt-2 text-xs font-semibold text-destructive">{note ?? webMessage}</p>}
+
+      {!reconnect && !outage && <SidebarSearch disabled={controlsOff} onPlay={playResult} />}
 
       {!reconnect && state.playlists.length > 0 && (
         <div className="mt-2 border-t border-border pt-2">
