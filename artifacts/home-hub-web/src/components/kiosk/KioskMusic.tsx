@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
+import { SonosRooms, useSonosRooms } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
 import {
   Cast, Check, ChevronLeft, ChevronRight, Disc3, Laptop, ListMusic, Loader2, Mic2, Music, Pause, Play, Search, SkipBack,
@@ -267,6 +268,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const [note, setNote] = useState<string | null>(null);
   const [volume, setVolume] = useState<number | null>(null);
   const [pickingSpeaker, setPickingSpeaker] = useState(false);
+  // Sonos rooms (where the music plays), when the household connected Sonos.
+  const sonos = useSonosRooms();
+  const [showRooms, setShowRooms] = useState(false);
   const [resultKind, setResultKind] = useState<ResultKind>("tracks");
   const [playingResult, setPlayingResult] = useState<string | null>(null);
   const [playHereBusy, setPlayHereBusy] = useState(false);
@@ -440,7 +444,16 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   // ── the paged area: speakers, search results or playlists ──
   let area: React.ReactNode;
-  if (pickingSpeaker && !outage) {
+  const roomsOpen = showRooms && sonos.available && !searching;
+  if (roomsOpen) {
+    area = (
+      <SonosRooms
+        sonos={sonos}
+        onClose={() => setShowRooms(false)}
+        onOtherSpeakers={outage ? undefined : () => { setShowRooms(false); setPickingSpeaker(true); }}
+      />
+    );
+  } else if (pickingSpeaker && !outage) {
     const options: Array<MusicSpeaker | "here"> = webPlayback && !playingHere ? [...speakers, "here"] : speakers;
     area = (
       <PagedArea
@@ -575,7 +588,13 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   // results get the room. Nothing ever scrolls. The same elements are kept in
   // both layouts, so the search box never loses focus when the keyboard opens.
   const sideBySide = tabWidth >= SIDE_BY_SIDE_MIN_W && tabWidth > tabHeight * 1.2 && tabHeight >= SIDE_BY_SIDE_MIN_H;
-  const compact = !sideBySide && (searching || searchFocused || pickingSpeaker || tabHeight < 900);
+  const compact = !sideBySide && (searching || searchFocused || pickingSpeaker || roomsOpen || tabHeight < 900);
+  /** The speaker button opens Rooms when Sonos is connected, else Spotify's speaker list. */
+  const openSpeakers = () => {
+    if (sonos.available) { setPickingSpeaker(false); setShowRooms(open => !open); search.clear(); return; }
+    setPickingSpeaker(open => !open);
+  };
+  const speakersOpen = sonos.available ? roomsOpen : pickingSpeaker && !outage;
   const searchSpot = sideBySide ? "col-start-2 row-start-1" : "";
   const playerSpot = sideBySide ? "col-start-1 row-span-2 row-start-1 self-start" : "";
   const SpeakerIcon = playingHere ? Laptop : speakerIcon(activeSpeaker?.type ?? "speaker");
@@ -608,7 +627,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             spellCheck={false}
             maxLength={search.maxLength}
             value={search.query}
-            onChange={event => { search.setQuery(event.target.value); setPickingSpeaker(false); }}
+            onChange={event => { search.setQuery(event.target.value); setPickingSpeaker(false); setShowRooms(false); }}
             onFocus={() => setSearchFocused(true)}
             onBlur={() => setSearchFocused(false)}
             placeholder="Search songs, artists, albums"
@@ -641,10 +660,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             </div>
             <button
               type="button"
-              onClick={() => setPickingSpeaker(open => !open)}
-              disabled={outage}
-              aria-expanded={pickingSpeaker && !outage}
-              aria-label="Choose a speaker"
+              onClick={openSpeakers}
+              disabled={outage && !sonos.available}
+              aria-expanded={speakersOpen}
+              aria-label={sonos.available ? "Rooms" : "Choose a speaker"}
               className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-2 border-foreground/20 active:bg-muted disabled:opacity-40"
             >
               <SpeakerIcon className="h-7 w-7" />
@@ -737,9 +756,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
         <button
           type="button"
-          onClick={() => setPickingSpeaker(open => !open)}
-          disabled={outage}
-          aria-expanded={pickingSpeaker && !outage}
+          onClick={openSpeakers}
+          disabled={outage && !sonos.available}
+          aria-expanded={speakersOpen}
           className="mt-4 flex min-h-14 w-full items-center gap-3 rounded-2xl bg-muted/60 px-5 text-left text-xl font-semibold active:bg-muted disabled:opacity-60"
         >
           <SpeakerIcon className="h-7 w-7 shrink-0 text-primary" />
@@ -749,7 +768,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               : activeSpeaker ? <>Playing on <strong>{activeSpeaker.name}</strong></>
               : speakers.length ? "Choose a speaker" : "No speakers are on"}
           </span>
-          {!outage && <span className="rounded-xl bg-primary px-4 py-2 text-base font-bold text-primary-foreground">{pickingSpeaker ? "Close" : "Change"}</span>}
+          {(!outage || sonos.available) && (
+            <span className="rounded-xl bg-primary px-4 py-2 text-base font-bold text-primary-foreground">
+              {speakersOpen ? "Close" : sonos.available ? "Rooms" : "Change"}
+            </span>
+          )}
         </button>
       </Panel>
       )}

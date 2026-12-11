@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, Minus, Music, Pause, Play, Plus, Repeat2, SkipForward, Speaker, Waves, X } from "lucide-react";
+import { Cast, ChevronLeft, ChevronRight, Loader2, Minus, Music, Pause, Play, Plus, Repeat2, SkipForward, Speaker, Waves, X } from "lucide-react";
 
 // The wall screen's Rooms: where the music plays, through the household's
 // Sonos system. Spotify picks what plays (the rest of the Music tab); this
@@ -112,7 +112,11 @@ function groupLabel(group: SonosGroup, rooms: SonosRoom[]): string {
 }
 
 /** The Rooms view: what's playing where, each room's "playing here" switch, group volume, Everywhere. */
-export function SonosRooms({ sonos, onClose }: { sonos: SonosRoomsApi; onClose?: () => void }) {
+export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
+  sonos: SonosRoomsApi; onClose?: () => void;
+  /** Spotify's own speaker list (phones, TVs), for music that isn't on Sonos. */
+  onOtherSpeakers?: () => void;
+}) {
   const { state, offline, setState, send } = sonos;
   const [focusId, setFocusId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -196,6 +200,11 @@ export function SonosRooms({ sonos, onClose }: { sonos: SonosRoomsApi; onClose?:
           >
             {busy === "everywhere" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Waves className="h-6 w-6" />}
             Everywhere
+          </button>
+        )}
+        {onOtherSpeakers && (
+          <button type="button" onClick={onOtherSpeakers} aria-label="Other speakers: phones, TVs, computers" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted">
+            <Cast className="h-6 w-6" />
           </button>
         )}
         {onClose && (
