@@ -41,6 +41,10 @@ import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
 import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/espnFantasyLeagues";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { pickBestResult, searchMusic } from "../lib/musicSearch";
+import { sonosConfig } from "../lib/sonosClient";
+import { sonosTokenStore } from "../lib/sonosConnection";
+import { getSonosState } from "../lib/kioskSonos";
+import { resolveRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
@@ -362,6 +366,26 @@ async function runVoiceMusic(action: Extract<VoiceAction, { type: `music.${strin
   }
 }
 
+/** The household's Sonos rooms, when Sonos is connected and answering (cached a few seconds). */
+async function loadSonos(scope: KioskScope) {
+  const config = sonosConfig();
+  if (!config) return null;
+  const state = await getSonosState(scope.householdId, config, sonosTokenStore).catch(() => null);
+  return state && !state.error ? { config, state } : null;
+}
+
+/**
+ * Rooms by voice: "play it everywhere", "add the kitchen"… The same commands
+ * the Rooms view sends (lib/kioskSonos.ts), with its room check and command limit.
+ */
+async function runVoiceRooms(action: RoomVoiceAction, scope: KioskScope) {
+  const sonos = await loadSonos(scope);
+  if (!sonos) return { done: false, reply: "The Sonos speakers aren't available right now." };
+  const spotify = spotifyConfig();
+  const result = await runRoomAction(scope.householdId, action, sonos.state.rooms, sonos.config, sonosTokenStore, spotify ? { config: spotify, store: spotifyTokenStore } : null);
+  return { done: result.ok, reply: result.reply };
+}
+
 function voiceProblem(problem: SpotifyError["problem"]): string {
   // The Music tab's words say "pick a speaker", which you can't do by voice.
   if (problem === "no_device") return "Nothing is playing right now. Say which speaker, like \"play music in the kitchen\".";
@@ -422,7 +446,7 @@ function parseScreenTimers(value: unknown): ScreenTimer[] {
 async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
   const tomorrow = addMaintenanceDays(today, 1);
   const config = spotifyConfig();
-  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy] = await Promise.all([
+  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos] = await Promise.all([
     loadFamily(scope).catch(() => []),
     loadCalendar(scope, today, timeZone, 7).catch(() => null),
     loadWeekMeals(scope, today).catch(() => []),
@@ -434,6 +458,7 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
     getVoiceGeneralQuestions(scope.householdId),
     // Read-only ESPN fantasy scores; an ESPN problem just leaves them out.
     loadKioskFantasy(scope.householdId).then(fantasyVoiceLines).catch(() => []),
+    loadSonos(scope),
   ]);
   return {
     dateLabel: new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone }).format(now),
@@ -481,6 +506,12 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
       speakers: music?.speakers.map(speaker => speaker.name) ?? [],
       playlists: music?.playlists.map(playlist => playlist.name) ?? [],
     },
+    rooms: sonos?.state.groups.map(group => ({
+      rooms: group.roomIds.map(id => sonos.state.rooms.find(room => room.id === id)?.name ?? "Speaker"),
+      playing: group.nowPlaying?.title ?? null,
+      isPlaying: group.playback === "playing",
+      volume: group.volume,
+    })),
     timers,
     generalQuestions,
     fantasy,
@@ -552,8 +583,29 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
         ok: result.ok,
       };
     }
+    case "rooms.everywhere":
+    case "rooms.add":
+    case "rooms.move":
+    case "rooms.stop":
+    case "rooms.volume": {
+      const result = await runVoiceRooms(action, scope);
+      return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
+    }
+    case "music.volume": {
+      // "Turn it up in the kitchen": a Sonos room's group volume, when that's a room.
+      if (action.speaker && action.change !== "set") {
+        const sonos = await loadSonos(scope);
+        const rooms = sonos ? resolveRooms(action.speaker, sonos.state.rooms.map(room => room.name)) : [];
+        if (rooms.length) {
+          const roomsAction: RoomVoiceAction = { type: "rooms.volume", rooms, change: action.change, percent: action.percent ?? 10 };
+          const result = await runVoiceRooms(roomsAction, scope);
+          return { action: { ...roomsAction, done: result.done }, reply: result.reply, ok: result.done };
+        }
+      }
+      const result = await runVoiceMusic(action, scope);
+      return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
+    }
     case "music.control":
-    case "music.volume":
     case "music.playlist":
     case "music.status": {
       const result = await runVoiceMusic(action, scope);
@@ -589,7 +641,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const today = dateInMaintenanceTimeZone(timeZone, now);
     const nowTime = localTimeIn(timeZone, now);
     const timers = parseScreenTimers(req.body?.timers);
-    const matched = parseVoiceCommand(heard, { localTime: nowTime });
+    const sonos = await loadSonos(scope);
+    const matched = parseVoiceCommand(heard, { localTime: nowTime, roomNames: sonos?.state.rooms.map(room => room.name) });
 
     if (voiceNeedsAi(matched, heard) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
       const started = Date.now();

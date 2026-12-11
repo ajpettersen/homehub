@@ -7,6 +7,7 @@
 // tools in routes/ai.ts. Anything it doesn't recognise is refused.
 
 import { REMINDER_TITLE_MAX } from "./reminders";
+import { parseRoomPhrase, type RoomVoiceAction } from "./voiceSonos";
 
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
@@ -20,6 +21,8 @@ export type MusicKind = "track" | "artist" | "album" | "playlist";
 export const VOLUME_STEP = 10;
 
 export type VoiceAction =
+  // Sonos rooms: where the music plays (lib/voiceSonos.ts), only when the household connected Sonos.
+  | RoomVoiceAction
   // Timers live only on the screen, so these are handed back for it to run.
   | { type: "timer.start"; seconds: number; label: string | null }
   // timerId: one exact timer, when the AI picked it from the screen's list.
@@ -46,6 +49,8 @@ export type VoiceAction =
 export interface VoiceContext {
   /** The screen's wall-clock time, "HH:MM". Needed for "in 20 minutes" and for guessing am/pm. */
   localTime?: string | null;
+  /** The household's Sonos room names, when Sonos is connected; "add the kitchen" only means something with these. */
+  roomNames?: string[];
 }
 
 export const NOT_ALLOWED_REPLY = "Sorry, I can't do that from the wall screen. You can do it in the HomeHub app.";
@@ -621,6 +626,11 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
 
   const timer = parseTimer(text);
   if (timer) return timer;
+
+  // Before the account-change refusal and the other music patterns: "remove the
+  // basement" and "play this in the kitchen" mean rooms when those rooms exist.
+  const rooms = parseRoomPhrase(text, context.roomNames ?? []);
+  if (rooms) return rooms;
 
   if (MUSIC_ACCOUNT_CHANGE.test(text)) return { type: "refused", reply: MUSIC_ACCOUNT_REPLY };
   const music = parseMusic(text);
