@@ -340,6 +340,8 @@ export interface ReadyRooms {
   deviceId: string;
   /** The rooms that will play, lead first. */
   roomNames: string[];
+  /** Set when the rooms were woken with a favorite: stops it if the play that follows fails. */
+  undoWake?: () => Promise<void>;
 }
 
 /**
@@ -435,8 +437,10 @@ export async function readyRoomsForSpotify(
 /** How long to wait for Spotify to list a woken room. Tests shorten it. */
 export const SPOTIFY_WAKE = { tries: 8, gapMs: 1_000 };
 /** A wake that didn't work isn't tried again for this long: it would only start the wrong music again. */
-const WAKE_FAILED_KEEP_MS = 6 * 60 * 60_000;
+const WAKE_FAILED_KEEP_MS = 60 * 60_000;
 const wakeFailed = new Map<number, { at: number; favoriteName: string }>();
+/** One wake at a time per household: repeated taps would otherwise each start one. */
+const wakeRunning = new Set<number>();
 
 /** Set when waking a room didn't make Spotify list it: usually a different Spotify account in the Sonos app. */
 export function spotifyWakeFailed(householdId: number): { favoriteName: string } | null {
@@ -462,25 +466,37 @@ async function wakeForSpotify(
   // Only a Spotify favorite can bring Spotify to the room.
   const waker = favorites.find(item => item.kind === "favorite" && /spotify/i.test(item.source ?? ""));
   if (!waker) throw notFound;
-  await playFavoriteOnce(ids, waker, session);
-  for (let i = 0; i < SPOTIFY_WAKE.tries; i++) {
-    await new Promise(resolve => setTimeout(resolve, SPOTIFY_WAKE.gapMs));
+  if (wakeRunning.has(householdId)) throw new SonosError("rate_limited", "A room is already being woken for Spotify");
+  wakeRunning.add(householdId);
+  const stop = async () => {
     try {
-      return await ready();
-    } catch (error) {
-      if (!(error instanceof SonosError) || error.problem !== "spotify_not_found") throw error;
+      const { rooms, groups } = await loadGroups(session);
+      const lead = rooms.find(room => room.id === ids[0]);
+      if (lead) await session.request("POST", `/groups/${encodeURIComponent(groupOf(groups, lead.id).id)}/playback/pause`);
+    } catch {
+      // Best effort; the reply says what happened either way.
     }
-  }
-  // Spotify still can't see it: stop the favorite we started, and don't try again for a while.
-  wakeFailed.set(householdId, { at: Date.now(), favoriteName: waker.name });
+  };
+  let woken: ReadyRooms | null = null;
   try {
-    const { rooms, groups } = await loadGroups(session);
-    const lead = rooms.find(room => room.id === ids[0]);
-    if (lead) await session.request("POST", `/groups/${encodeURIComponent(groupOf(groups, lead.id).id)}/playback/pause`);
-  } catch {
-    // Best effort; the reply says what happened either way.
+    await playFavoriteOnce(ids, waker, session);
+    for (let i = 0; i < SPOTIFY_WAKE.tries && !woken; i++) {
+      await new Promise(resolve => setTimeout(resolve, SPOTIFY_WAKE.gapMs));
+      try {
+        woken = await ready();
+      } catch (error) {
+        if (!(error instanceof SonosError) || error.problem !== "spotify_not_found") throw error;
+      }
+    }
+    // Spotify still can't see it: don't try again for a while.
+    if (!woken) wakeFailed.set(householdId, { at: Date.now(), favoriteName: waker.name });
+  } finally {
+    wakeRunning.delete(householdId);
+    // Whatever went wrong, the favorite we started doesn't keep playing.
+    if (!woken) await stop();
   }
-  throw notFound;
+  if (!woken) throw notFound;
+  return { ...woken, undoWake: stop };
 }
 
 // ── Sonos Favorites and Sonos playlists ─────────────────────────────────────

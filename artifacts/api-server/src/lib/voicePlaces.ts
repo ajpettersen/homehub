@@ -128,15 +128,23 @@ export async function runMusicInRooms(
   if (action.type === "music.control" && action.command === "play") {
     // "Play music in the kitchen": Spotify there if it can see the room, else whatever the room had.
     try {
+      const failedBefore = spotifyWakeFailed(householdId);
       if (spotify) {
         const allowExplicit = await links.allowExplicit();
         await precheckMusicCommand(householdId, { kind: "play", playlistId: null, deviceId: null }, spotify.config, spotify.store, allowExplicit);
         try {
           const ready = await readyRoomsForSpotify(householdId, rooms.map(room => room.id), sonos.config, sonos.store, spotify);
-          await runMusicCommand(householdId, { kind: "play", playlistId: null, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit);
+          await runMusicCommand(householdId, { kind: "play", playlistId: null, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit)
+            .catch(async error => { await ready.undoWake?.(); throw error; });
           return { done: true, reply: `Playing in ${spokenPlace(ready.roomNames)}.` };
         } catch (error) {
           if (!(error instanceof SonosError && error.problem === "spotify_not_found")) throw error;
+          // A wake that just failed stopped its favorite: don't resume it, say why instead.
+          const woke = spotifyWakeFailed(householdId);
+          if (woke && !failedBefore) {
+            const favorites = await getSonosFavorites(householdId, sonos.config, sonos.store).catch(() => [] as SonosFavorite[]);
+            return { done: false, reply: spotifyAccountReply(rooms.map(room => room.name), woke.favoriteName, favorites) };
+          }
         }
       }
       try {
@@ -228,7 +236,8 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
       await precheckMusicCommand(householdId, command, spotify.config, spotify.store, allowExplicit);
       try {
         const ready = await readyRoomsForSpotify(householdId, roomIds, sonos.config, sonos.store, spotify);
-        await runMusicCommand(householdId, { ...command, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit);
+        await runMusicCommand(householdId, { ...command, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit)
+          .catch(async error => { await ready.undoWake?.(); throw error; });
         const said = ` in ${spokenPlace(ready.roomNames)}`;
         return { done: true, reply: best ? searchPlayReply(best, allowExplicit, said) : `Playing ${playlist!.name}${said}.` };
       } catch (error) {

@@ -3,7 +3,7 @@
 // owner's, lists no Sonos rooms at all.
 import assert from "node:assert/strict";
 import { parseSonosFavorites, parseSonosPlaylists, SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
-import { SPOTIFY_WAKE, forgetSonosCache, forgetSonosFavorites, forgetSpotifyWake, getSonosFavorites, getSonosState, playSonosFavorite, spotifyWakeFailed } from "../src/lib/kioskSonos";
+import { SPOTIFY_WAKE, readyRoomsForSpotify, forgetSonosCache, forgetSonosFavorites, forgetSpotifyWake, getSonosFavorites, getSonosState, playSonosFavorite, spotifyWakeFailed } from "../src/lib/kioskSonos";
 import { forgetMusicCache } from "../src/lib/kioskMusic";
 import { favoriteMissingReply, matchFavorite, noSuchPlaylistReply } from "../src/lib/favoriteMatch";
 import { parseVoiceCommand } from "../src/lib/voiceCommands";
@@ -175,6 +175,30 @@ try {
   assert.equal(posts().length, postsAfterFail, "no second wake while the last one failed");
   keepWake = false;
 
+  // Only one wake at a time per household: a second tap while one is waking is turned away.
+  forgetSpotifyWake(20);
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  const favoritePosts = () => fakeState.calls.filter((c: string) => /POST .*\/favorites$/.test(c)).length;
+  const wakesBefore = favoritePosts();
+  const [first, second] = await Promise.all([
+    readyRoomsForSpotify(20, [SPORT], sonosConfig, sonosStore, spotify).catch((e: SonosError) => e.problem),
+    new Promise(resolve => setTimeout(resolve, 2)).then(() => readyRoomsForSpotify(20, [SPORT], sonosConfig, sonosStore, spotify).catch((e: SonosError) => e.problem)),
+  ]);
+  assert.deepEqual([first, second], ["spotify_not_found", "rate_limited"]);
+  assert.equal(favoritePosts(), wakesBefore + 1, "woken once");
+  assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PAUSED");
+
+  // A woken room whose play then fails stops the waking favorite.
+  forgetSpotifyWake(20);
+  wakeWorks = true;
+  const ready = await readyRoomsForSpotify(20, [SPORT], sonosConfig, sonosStore, spotify);
+  assert.equal(ready.deviceId, "sonos-sport");
+  assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PLAYING");
+  await ready.undoWake!();
+  assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PAUSED");
+  wakeWorks = false;
+  forgetSpotifyWake(20);
+
   // "Holdy's" is the household's Hailey's Mix, saved as a Sonos Favorite: Sonos plays it itself.
   let result = await say("Play Holdy's playlist in the sport court.");
   assert.deepEqual(result, { done: true, reply: "Playing Hailey's Mix in the Sport Court." });
@@ -221,9 +245,10 @@ try {
     // "Play music in the sport court" with nothing queued: says what can play.
   fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
   result = await runMusicInRooms({ type: "music.control", command: "play", speaker: "sport court" }, [state.rooms.find(r => r.id === SPORT)!], state.groups, links);
-  // Here the room is first woken with a Spotify favorite (Spotify still can't see it), so that favorite plays.
-  assert.deepEqual(result, { done: true, reply: "Playing in the Sport Court." });
-  assert.equal(groupOf(SPORT).track?.name, "Dinner Jazz");
+  // The room is first woken with a Spotify favorite; Spotify still can't see it, so that favorite is stopped
+  // again (not resumed) and the reply says why.
+  assert.deepEqual(result, { done: false, reply: "Spotify can't reach the Sport Court, even after I started Dinner Jazz there. That usually means the Sonos app uses a different Spotify account than HomeHub: check Sonos app → Settings → Services → Spotify. I can play these there: Dinner Jazz, Kids Radio and Party Mix." });
+  assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PAUSED");
   // Once a wake has failed, nothing is queued and nothing new is started: it says what can play.
   fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
   result = await runMusicInRooms({ type: "music.control", command: "play", speaker: "sport court" }, [state.rooms.find(r => r.id === SPORT)!], state.groups, links);
