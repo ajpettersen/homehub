@@ -52,6 +52,17 @@ function takeSlots(householdId: number, count: number): void {
   commandTimes.set(householdId, recent);
 }
 
+/**
+ * Checks the screen's Echo ids against the household's list and takes a
+ * command slot, before anything else (like a Spotify lookup) is done for it.
+ */
+export async function admitEchoRequest(householdId: number, serials: string[], store: AlexaStore): Promise<void> {
+  const state = await getEchoState(householdId, store);
+  if (state.error === "not_connected" || state.error === "reconnect") throw new AlexaError(state.error, alexaProblemMessage(state.error));
+  known([...new Set(serials)], state.echos);
+  takeSlots(householdId, 1);
+}
+
 /** Only Echos from the household's own list, by serial. */
 function known(serials: string[], echos: Echo[]): Echo[] {
   const found = serials.map(serial => echos.find(echo => echo.serial === serial));

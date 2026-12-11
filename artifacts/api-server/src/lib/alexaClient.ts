@@ -383,14 +383,14 @@ export function alexaSession(householdId: number, store: AlexaStore) {
         headers: siteHeaders(login.cookie, login.csrf),
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      // Signed out (or a redirect to the sign-in page): fresh cookies once, then reconnect.
+      // Signed out (or a redirect to the sign-in page): fresh cookies once. If Amazon refuses the refresh
+      // token, refresh() marks it for reconnecting; a refusal right after fresh cookies is treated as passing.
       if (response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400)) {
         if (attempt === 0) {
           login = await refresh(login);
           continue;
         }
-        await store.markNeedsReconnect(householdId);
-        throw new AlexaError("reconnect", "Alexa refused the session");
+        throw new AlexaError("unavailable", "Alexa refused the request");
       }
       if (response.status === 429) throw new AlexaError("rate_limited", "Alexa rate limit");
       if (response.status >= 400) throw new AlexaError(response.status === 404 ? "unknown_echo" : "unavailable", `Alexa: HTTP ${response.status}`);

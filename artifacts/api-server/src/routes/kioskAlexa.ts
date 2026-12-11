@@ -2,7 +2,7 @@ import { Router } from "express";
 import { requireKioskPairing, getKioskScope } from "../lib/kioskAccess";
 import { AlexaError, alexaProblemMessage } from "../lib/alexaClient";
 import { alexaStore } from "../lib/alexaConnection";
-import { getEchoState, phraseFor, runEchoCommand } from "../lib/kioskAlexa";
+import { admitEchoRequest, getEchoState, phraseFor, runEchoCommand } from "../lib/kioskAlexa";
 import { getMusicState, parseMusicCommand, precheckMusicCommand } from "../lib/kioskMusic";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { SpotifyError, problemMessage, spotifyConfig, spotifySession } from "../lib/spotifyClient";
@@ -57,6 +57,8 @@ router.post("/kiosk/alexa/:action", requireKioskPairing, async (req, res) => {
     return;
   }
   try {
+    // Known Echos and a free command slot first, so nothing is looked up on Spotify for a bad request.
+    await admitEchoRequest(scope.householdId, ids, alexaStore);
     // The same checks as playing on Spotify itself: the command limit and the explicit setting.
     const allowExplicit = await getAllowExplicit(scope.householdId);
     await precheckMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);

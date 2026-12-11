@@ -53,6 +53,8 @@ function echoFor(part: string, echos: Echo[]): Echo | null {
 export function splitEchoPlaces(spoken: string, heard: string, echos: Echo[], rooms: PlaceRoom[], speakers: PlaceSpeaker[]): EchoSplit {
   if (echos.length === 0) return { echos: [], rest: spoken, everywhere: false };
   if (meansEverywhere(spoken)) {
+    // Only when the person said it: the AI step can't send music to every Echo on its own.
+    if (!placeNamedIn("everywhere", heard)) return { echos: [], rest: null, everywhere: false };
     const singles = echos.filter(echo => !echo.group && !spotifySpeakerForRoom(echo.name, speakers));
     return { echos: singles, rest: rooms.length || speakers.length ? spoken : null, everywhere: true };
   }
@@ -61,7 +63,7 @@ export function splitEchoPlaces(spoken: string, heard: string, echos: Echo[], ro
   for (const part of placeParts(spoken)) {
     const roomFit = rooms.some(room => placeFit(part, room.name) === "exact") || speakers.some(speaker => placeFit(part, speaker.name) === "exact");
     const echo = roomFit && !saysEcho(part) ? null : echoFor(part, echos);
-    const named = echo && (placeNamedIn(echoKey(echo.name) || echo.name, heard) || placeNamedIn(part, heard) || (saysEcho(part) && saysEcho(heard)));
+    const named = echo && (placeNamedIn(echoKey(echo.name) || echo.name, heard) || placeNamedIn(part, heard) || (!echoKey(part) && saysEcho(heard)));
     if (echo && named && !spotifySpeakerForRoom(echo.name, speakers)) {
       if (!found.some(item => item.serial === echo.serial)) found.push(echo);
     } else if (echo && named) {

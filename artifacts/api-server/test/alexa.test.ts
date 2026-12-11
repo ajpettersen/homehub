@@ -89,6 +89,8 @@ assert.deepEqual(split("the kitchen", "play music"), { echos: [], rest: "kitchen
 assert.deepEqual(split("kitchen", "kitchen", [{ id: "r2", name: "Kitchen" }]), { echos: [], rest: "kitchen" }, "a Sonos room spelled the same wins");
 assert.deepEqual(split("kitchen echo", "kitchen echo", [{ id: "r2", name: "Kitchen" }]), { echos: ["Kitchen Echo"], rest: null }, "unless they said echo");
 assert.deepEqual(split("kitchen", "kitchen", [], [{ id: "s", name: "Kitchen Echo" }]), { echos: [], rest: "Kitchen Echo" }, "Spotify sees it: keep Spotify Connect");
+assert.deepEqual(splitEchoPlaces("everywhere", "play baby shark", echos, [], []).echos, [], "the AI can't pick everywhere on its own");
+assert.deepEqual(split("basement echo", "alexa play baby shark"), { echos: [], rest: "basement echo" }, "saying alexa doesn't name the basement");
 const everywhere = splitEchoPlaces("everywhere", "play it everywhere", echos, [{ id: "r1", name: "Sport Court" }], []);
 assert.deepEqual([everywhere.echos.map(e => e.name), everywhere.rest, everywhere.everywhere], [["Kitchen Echo", "Basement Echo"], "everywhere", true]);
 
