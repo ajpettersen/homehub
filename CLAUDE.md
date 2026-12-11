@@ -340,8 +340,11 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   sound is kept for 2 s in `lib/kioskMic.ts`: Talk records from it (16 kHz WAV)
   instead of opening the microphone again, starting from where the name
   ended, so the first words aren't lost. Lowering the music and the warm-up
-  run alongside and are never waited on. Most of what's left is the model's
-  own 16-frame chunk. Each wake's numbers (spotting lag, wake → recording) go
+  run alongside and are never waited on. What's left is the model: it
+  decodes in 320 ms blocks, so the wake comes 450–690 ms after the name ends
+  (measured on a Mac with `dev/wake-latency.mjs`, which runs the worker in
+  Node on a `say` recording; it was 510–790 ms with 100 ms pieces). Going
+  lower needs a model with smaller blocks; the gigaspeech package has none. Each wake's numbers (spotting lag, wake → recording) go
   in `window.__homehubWakeTimings`, and `/command` logs the screen's numbers
   (`screen`: spotLagMs, wakeToRecordMs, speechEndMs, transcribeMs).
 - Six wakes within 10 minutes pause it for 15 (a TV saying something like
