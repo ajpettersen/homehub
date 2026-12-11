@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { personStyle } from "@/lib/personColors";
 import {
-  CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Trophy, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
+  CalendarDays, Check,
+  Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, LogOut, X, Home, ListChecks, Loader2, Moon, Music, Trophy, UtensilsCrossed, Volume2, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -28,21 +28,9 @@ import {
   CalendarTab, PeopleDots, WORK_TITLE, WorkMark, calendarColors, colorOf, isWorkEvent, type CalendarColor, type KioskCalendar, type KioskEvent,
 } from "@/components/kiosk/KioskCalendar";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
+import { TodayWeather, WeatherPicture, dayParts, recessWeather, todayWeatherHeight, weatherWord, type KioskWeather } from "@/components/kiosk/KioskWeather";
+import { LunchCard, isSchoolDay, lunchCardHeight, lunchesToShow, type KioskSchool } from "@/components/kiosk/KioskLunch";
 
-interface KioskWeather {
-  temperatureF: number;
-  feelsLikeF: number;
-  windMph: number;
-  humidityPct: number;
-  code: number;
-  isDay: boolean;
-  highF: number;
-  lowF: number;
-  rainChancePct: number;
-  sunrise: string | null;
-  sunset: string | null;
-  forecast: Array<{ date: string; highF: number; lowF: number; code: number; rainChancePct: number }>;
-}
 interface KioskChore {
   id: string; title: string; assigneeName: string | null; assigneeColor: string | null;
   assigneeInitials: string | null; dueDate: string | null; isOverdue: boolean; points: number; awaitingApproval: boolean;
@@ -54,6 +42,8 @@ interface KioskSummary {
   today: string;
   weekStart: string;
   weather: KioskWeather | null;
+  /** Recess time and school lunch (Settings → Calendar & weather). Missing from older servers. */
+  school?: KioskSchool | null;
   photoVersion: string | null;
   /** Whether leaving asks for a PIN. Missing from servers older than the exit PIN. */
   exitPinSet?: boolean;
@@ -111,31 +101,6 @@ const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: "teams", label: "Teams", Icon: Trophy },
   { id: "music", label: "Music", Icon: Music },
 ];
-
-function weatherIcon(code: number, isDay = true): LucideIcon {
-  if (code === 0) return isDay ? Sun : Moon;
-  if (code <= 2) return CloudSun;
-  if (code === 3) return Cloud;
-  if (code === 45 || code === 48) return CloudFog;
-  if (code >= 95) return CloudLightning;
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return CloudSnow;
-  return CloudRain;
-}
-
-function weatherLabel(code: number): string {
-  if (code === 0) return "Clear";
-  if (code === 1) return "Mostly clear";
-  if (code === 2) return "Partly cloudy";
-  if (code === 3) return "Cloudy";
-  if (code === 45 || code === 48) return "Fog";
-  if (code >= 51 && code <= 57) return "Drizzle";
-  if (code === 61 || code === 63 || code === 65 || code === 66 || code === 67) return "Rain";
-  if (code >= 71 && code <= 77) return "Snow";
-  if (code >= 80 && code <= 82) return "Rain showers";
-  if (code === 85 || code === 86) return "Snow showers";
-  if (code >= 95) return "Thunderstorms";
-  return "Mixed";
-}
 
 /** Open-Meteo gives sunrise/sunset as local wall-clock text like "2026-10-07T18:24". */
 function clockTime(localIso: string | null): string | null {
@@ -477,9 +442,7 @@ function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary; isDay:
  * Clock, date and weather straight on the photo. Big on Home, smaller
  * elsewhere, and one slim line on a short window so it never crowds the content.
  */
-function TopBar({ summary, now, size }: { summary: KioskSummary; now: Date; size: "big" | "normal" | "compact" }) {
-  const { weather } = summary;
-  const WeatherIcon = weather ? weatherIcon(weather.code, weather.isDay) : null;
+function TopBar({ now, size }: { now: Date; size: "big" | "normal" | "compact" }) {
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
   const big = size === "big";
   const compact = size === "compact";
@@ -493,41 +456,8 @@ function TopBar({ summary, now, size }: { summary: KioskSummary; now: Date; size
           {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
         </p>
       </div>
-      <div className={`flex shrink-0 gap-3 ${big ? "flex-col items-end" : "flex-row-reverse items-start"}`}>
-        {weather && WeatherIcon && (
-          <div className="text-right">
-            <div className="flex items-center justify-end gap-2">
-              <WeatherIcon className={big ? "h-12 w-12" : compact ? "h-8 w-8" : "h-9 w-9"} />
-              <span className={`font-serif font-semibold tabular-nums ${big ? "text-6xl" : compact ? "text-3xl" : "text-4xl"}`}>{weather.temperatureF}°</span>
-            </div>
-            <p className={`font-semibold ${big ? "mt-1 text-lg" : compact ? "text-sm" : "text-base"}`}>{weatherLabel(weather.code)} · H {weather.highF}° L {weather.lowF}°</p>
-          </div>
-        )}
-      </div>
+      {/* Weather lives on Home only. */}
     </header>
-  );
-}
-
-function ForecastStrip({ weather, today, height }: { weather: KioskWeather; today: string; height: number }) {
-  return (
-    <section className={`flex shrink-0 items-center overflow-hidden rounded-[1.75rem] px-3 ${GLASS}`} style={{ height }} aria-label="Forecast">
-      <ul className="grid w-full grid-cols-5 gap-2 text-center">
-        {weather.forecast.slice(0, 5).map(day => {
-          const DayIcon = weatherIcon(day.code);
-          const isToday = day.date === today;
-          return (
-            <li key={day.date} className={`rounded-2xl py-2 ${isToday ? "bg-sky-500/15 ring-1 ring-sky-500/30" : ""}`}>
-              <p className="text-base font-bold">{isToday ? "Today" : new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</p>
-              <DayIcon className="mx-auto my-1 h-8 w-8 text-sky-600 dark:text-sky-400" />
-              <p className="text-lg font-bold tabular-nums">{day.highF}° <span className="font-medium text-muted-foreground">{day.lowF}°</span></p>
-              <p className={`text-sm font-semibold tabular-nums ${day.rainChancePct >= 40 ? "text-sky-600 dark:text-sky-400" : "text-muted-foreground"}`}>
-                <Droplets className="mr-0.5 inline h-3.5 w-3.5" />{day.rainChancePct}%
-              </p>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
   );
 }
 
@@ -589,7 +519,6 @@ const HOME_DAY_HEADING = 40;
 /** "Coming up" card padding plus its title row (which holds the "+N more" button). */
 const HOME_CARD_CHROME = { normal: 76, compact: 64 };
 const HOME_TILES = { normal: 96, compact: 76 };
-const HOME_FORECAST = 152;
 /** The clock and weather never get less than this; whatever Home doesn't need also goes to them. */
 const HERO_MIN = { tall: 220, wide: 150, compact: 96, compactWide: 120 };
 /**
@@ -599,8 +528,8 @@ const HERO_MIN = { tall: 220, wide: 150, compact: 96, compactWide: 120 };
 const HERO_TALL_SHARE = { busy: 0.27, quiet: 0.48 };
 /** A glance, not the calendar: on the tall tablet, at most this many rows of what's coming. */
 const HOME_TALL_MAX_ROWS = 6;
-/** The forecast's five days need about this much width. */
-const FORECAST_MIN_WIDTH = 460;
+/** Morning, midday and evening need about this much width. */
+const FORECAST_MIN_WIDTH = 400;
 
 /** Width and height of an element, kept current. */
 function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { width: number; height: number }] {
@@ -679,7 +608,6 @@ function HomeHero({ summary, now, stacked, height }: {
   stacked: boolean;
 }) {
   const { weather } = summary;
-  const WeatherIcon = weather ? weatherIcon(weather.code, weather.isDay) : null;
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
   // With no weather beside it, the clock can take more of the width.
   const clock = stacked ? "min(47cqh, 30cqw, 18rem)" : `min(55cqh, ${weather ? 24 : 30}cqw, 18rem)`;
@@ -697,11 +625,11 @@ function HomeHero({ summary, now, stacked, height }: {
       <section className={`flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-hidden px-3 ${ON_PHOTO}`} style={{ containerType: "size" }} aria-label="Clock and weather">
         <div className="relative min-w-0">
           {clockText}
-          {weather && WeatherIcon && (
+          {weather && (
             <div className="mt-[0.6em] flex min-w-0 items-center gap-[0.5em]" style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
-              <WeatherIcon className="h-[2.2em] w-[2.2em] shrink-0" />
+              <WeatherPicture code={weather.code} isDay={weather.isDay} className="h-[2.6em] w-[2.6em] drop-shadow-md" />
               <span className="font-serif text-[2.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
-              <span className="min-w-0 truncate font-semibold leading-snug">{weatherLabel(weather.code)}<br />H {weather.highF}° · L {weather.lowF}°</span>
+              <span className="min-w-0 truncate font-semibold leading-snug">Now: {weatherWord(weather.code, weather.isDay)}<br />High {weather.highF}° · Low {weather.lowF}°</span>
             </div>
           )}
         </div>
@@ -714,14 +642,14 @@ function HomeHero({ summary, now, stacked, height }: {
       <div className="flex min-w-0 items-stretch justify-between gap-4">
         <div className="min-w-0">{clockText}</div>
         <div className="flex shrink-0 flex-col items-end gap-3 text-right">
-          {weather && WeatherIcon && (
+          {weather && (
             <div className="my-auto" style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
               <div className="flex items-center justify-end gap-[0.4em]">
-                <WeatherIcon className="h-[2.6em] w-[2.6em]" />
+                <WeatherPicture code={weather.code} isDay={weather.isDay} className="h-[3em] w-[3em] drop-shadow-md" />
                 <span className="font-serif text-[3.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
               </div>
-              <p className="mt-[0.3em] font-semibold">{weatherLabel(weather.code)}</p>
-              <p className="font-semibold text-white/85">H {weather.highF}° · L {weather.lowF}°</p>
+              <p className="mt-[0.3em] font-semibold">Now: {weatherWord(weather.code, weather.isDay)}</p>
+              <p className="font-semibold text-white/85">High {weather.highF}° · Low {weather.lowF}°</p>
             </div>
           )}
         </div>
@@ -843,6 +771,15 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
     return result;
   }, [summary.calendar.events, summary.reminders, today, tomorrow, now, rowHeight, colors, compact]);
 
+  // School days: today's lunch on school mornings, and the weather at recess.
+  const schoolDay = (date: string) => isSchoolDay(date, summary.calendar.events, summary.school);
+  const lunches = lunchesToShow(summary.school, today, now, schoolDay(today));
+  const lunchHeight = lunchCardHeight(lunches.length, compact);
+  const parts = summary.weather ? dayParts(summary.weather, today, tomorrow, now) : [];
+  const recess = summary.weather ? recessWeather(summary.weather, summary.school?.recess, today, tomorrow, now, schoolDay) : null;
+  const forecastHeight = todayWeatherHeight(!!recess);
+  const hasForecast = parts.length > 0;
+
   const [ref, { width, height }] = useSize<HTMLDivElement>();
   const measured = height > 0;
   // Nothing coming up: no point in a column for it, so the one-column layout (clock and weather across the top).
@@ -862,6 +799,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
   let comingUpFill: number | undefined;
   let showTiles: boolean;
   let showForecast: boolean;
+  let showLunch = false;
   const fitComingUp = (space: number, maxItems: number) => {
     if (space < comingUpMin) return null;
     return rows.length === 0 ? { shown: [], hidden: 0, hiddenWork: 0, height: 52 } : fitHomeRows(rows, space - chrome, maxItems);
@@ -872,17 +810,23 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
     let left = contentHeight - heroMin;
     showTiles = left >= tilesHeight + HOME_GAP;
     if (showTiles) left -= tilesHeight + HOME_GAP;
-    showForecast = !!summary.weather && columnWidth >= FORECAST_MIN_WIDTH && left >= HOME_FORECAST + HOME_GAP;
-    comingUp = fitComingUp(contentHeight, Infinity);
+    showForecast = hasForecast && columnWidth >= FORECAST_MIN_WIDTH && left >= forecastHeight + HOME_GAP;
+    // Lunch heads the right column on school mornings, over what's coming up.
+    showLunch = lunches.length > 0 && contentHeight >= lunchHeight + HOME_GAP + comingUpMin;
+    comingUp = fitComingUp(contentHeight - (showLunch ? lunchHeight + HOME_GAP : 0), Infinity);
   } else if (!compact && rows.length > 0) {
     const baseHero = Math.max(heroMin, Math.round(contentHeight * HERO_TALL_SHARE.busy));
     let left = contentHeight - baseHero;
+    // Lunch first on school mornings: it's what the kids look for.
+    showLunch = lunches.length > 0 && left >= lunchHeight + HOME_GAP + comingUpMin + HOME_GAP;
+    if (showLunch) left -= lunchHeight + HOME_GAP;
     showTiles = left >= tilesHeight + HOME_GAP + comingUpMin + HOME_GAP;
     if (showTiles) left -= tilesHeight + HOME_GAP;
     // The forecast only if "Coming up" still gets a few rows.
-    const fewRows = chrome + rows.slice(0, 3).reduce((sum, row) => sum + row.height, 0);
-    showForecast = !!summary.weather && left >= HOME_FORECAST + HOME_GAP + fewRows + HOME_GAP;
-    if (showForecast) left -= HOME_FORECAST + HOME_GAP;
+    // (Two on a school morning, when lunch is up there too and recess weather matters more.)
+    const fewRows = chrome + rows.slice(0, showLunch ? 2 : 3).reduce((sum, row) => sum + row.height, 0);
+    showForecast = hasForecast && left >= forecastHeight + HOME_GAP + fewRows + HOME_GAP;
+    if (showForecast) left -= forecastHeight + HOME_GAP;
     // What the rows need; the clock grows into what they don't (up to the quiet share).
     const needed = chrome + rows.reduce((sum, row) => sum + row.height, 0);
     const spare = Math.max(0, left - HOME_GAP - needed);
@@ -892,11 +836,13 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
     if (comingUp) { heroHeight = baseHero + grow; comingUpFill = left - HOME_GAP; }
   } else {
     let left = contentHeight - heroMin;
+    showLunch = lunches.length > 0 && left >= lunchHeight + HOME_GAP;
+    if (showLunch) left -= lunchHeight + HOME_GAP;
     showTiles = left >= tilesHeight + HOME_GAP;
     if (showTiles) left -= tilesHeight + HOME_GAP;
     comingUp = fitComingUp(left - HOME_GAP, HOME_TALL_MAX_ROWS);
     if (comingUp) left -= chrome + comingUp.height + HOME_GAP;
-    showForecast = !!summary.weather && !compact && left >= HOME_FORECAST + HOME_GAP;
+    showForecast = hasForecast && !compact && left >= forecastHeight + HOME_GAP;
   }
 
   const comingUpCard = comingUp && (
@@ -928,7 +874,8 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
     <TimerGrid timers={timers} onRemove={onRemoveTimer} cols={timerLayout.cols} size={timerLayout.size} shown={timerLayout.shown} glass={GLASS} />
   );
   const tiles = showTiles && <HomeTiles summary={summary} height={tilesHeight} width={wide ? (width - HOME_GAP) / 2 : width} compact={compact} onOpen={onOpen} />;
-  const forecast = showForecast && summary.weather && <ForecastStrip weather={summary.weather} today={today} height={HOME_FORECAST} />;
+  const forecast = showForecast && <TodayWeather parts={parts} recess={recess} glass={GLASS} height={forecastHeight} />;
+  const lunchCard = showLunch && <LunchCard lunches={lunches} glass={GLASS} compact={compact} height={lunchHeight} />;
 
   return (
     <div className={`flex h-full flex-col ${compact ? "pt-0" : "pt-1"}`}>
@@ -941,7 +888,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
                 {forecast}
                 {tiles}
               </div>
-              {comingUpCard && <div className="flex min-h-0 min-w-0 flex-col">{comingUpCard}</div>}
+              {comingUpCard && <div className="flex min-h-0 min-w-0 flex-col gap-3">{lunchCard}{comingUpCard}</div>}
             </div>
             {timerGrid}
           </>
@@ -949,6 +896,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
           <>
             <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} />
             {timerGrid}
+            {lunchCard}
             {comingUpCard}
             {tiles}
             {forecast}
@@ -1566,7 +1514,7 @@ export default function Kiosk() {
       {/* Home draws its own, bigger clock and weather. One slim line on a
           landscape or short screen while reminders or timers are pinned, so
           the tab keeps its room. */}
-      {tab !== "home" && <TopBar summary={summary} now={now} size={shape.compact || (pinnedTight && (dueReminders.length > 0 || timers.length > 0)) ? "compact" : "normal"} />}
+      {tab !== "home" && <TopBar now={now} size={shape.compact || (pinnedTight && (dueReminders.length > 0 || timers.length > 0)) ? "compact" : "normal"} />}
       <div className={`shrink-0 empty:hidden ${tab === "home" ? "pt-1" : ""}`}>
       {offline && (
         <p className="mx-4 mb-2 flex items-center gap-2 rounded-2xl bg-amber-100/95 px-5 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/25 dark:text-amber-100">
