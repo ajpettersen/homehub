@@ -30,6 +30,13 @@ const CONFIG_EVERY_MS = 5 * 60_000;
 const WAKE_COOLDOWN_MS = 2_500;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
+/**
+ * Too many wakes (a TV saying something like the name) pause listening, so
+ * false wakes can't use up the day's Talk budget and a tap still works.
+ */
+const WAKE_BURST = 6;
+const WAKE_BURST_WINDOW_MS = 10 * 60_000;
+const WAKE_BURST_PAUSE_MS = 15 * 60_000;
 
 function minutesOf(clock: string): number {
   const [hours, minutes] = clock.split(":").map(Number);
@@ -64,11 +71,26 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
   busyRef.current = busy;
   const wakeRef = useRef(onWake);
   wakeRef.current = onWake;
+  /** When recent wakes happened, for the burst pause. */
+  const recentWakes = useRef<number[]>([]);
+  const [pausedUntil, setPausedUntil] = useState(0);
+  /**
+   * Whether this browser is signed in to HomeHub (a parent's computer). The
+   * wall screen never is; only the wall screen listens. Unknown until checked.
+   */
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
 
   // What to listen for. Rechecked every few minutes, so Settings changes arrive without a reload.
   useEffect(() => {
     let stopped = false;
     const load = async () => {
+      try {
+        const session = await fetch("/api/auth/session", { credentials: "include", cache: "no-store" })
+          .then(response => (response.ok ? response.json() as Promise<{ signedIn?: boolean }> : { signedIn: false }));
+        if (!stopped) setSignedIn(session.signedIn === true);
+      } catch {
+        // Offline: keep what we had.
+      }
       try {
         const response = await fetch("/api/kiosk/voice/wake", { cache: "no-store" });
         if (!response.ok) return;
@@ -96,8 +118,14 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
     return () => window.clearInterval(timer);
   }, [config?.quietStart, config?.quietEnd]);
 
+  useEffect(() => {
+    if (pausedUntil <= Date.now()) return;
+    const timer = window.setTimeout(() => setPausedUntil(0), pausedUntil - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [pausedUntil]);
+
   const keywords = config?.enabled ? config.keywords : null;
-  const shouldListen = keywords !== null && visible && !quiet;
+  const shouldListen = keywords !== null && visible && !quiet && signedIn === false && pausedUntil === 0;
 
   useEffect(() => {
     if (!shouldListen || !keywords) return;
@@ -162,6 +190,12 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
         } else if (message.type === "wake") {
           if (busyRef.current || kioskMakingSound() || Date.now() < quietUntil) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
+          const now = Date.now();
+          recentWakes.current = [...recentWakes.current.filter(at => now - at < WAKE_BURST_WINDOW_MS), now];
+          if (recentWakes.current.length >= WAKE_BURST) {
+            recentWakes.current = [];
+            setPausedUntil(now + WAKE_BURST_PAUSE_MS);
+          }
           void playChime("wake");
           wakeRef.current();
         }
@@ -218,8 +252,9 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
     // `attempt` restarts it after a failure.
   }, [shouldListen, keywords, attempt]);
 
-  if (!config?.enabled || !config.name) return { kind: "off" };
+  if (!config?.enabled || !config.name || signedIn === true) return { kind: "off" };
   const name = config.name;
+  if (pausedUntil > 0) return { kind: "error", name, message: "Paused for 15 minutes: it woke too often. Tap Talk instead." };
   if (quiet) return { kind: "quiet", name };
   if (error) return { kind: "error", name, message: error };
   if (locked && running === "listening") return { kind: "error", name, message: "Tap the screen once so it can listen." };

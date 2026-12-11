@@ -284,6 +284,9 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   or the screen's own sound is going (`kioskMakingSound`, which includes 0.7 s
   of echo after speech). It keeps listening during music, since "stop the
   music" is the point; a false wake costs one short Talk clip.
+- Six wakes within 10 minutes pause it for 15 (a TV saying something like
+  the name), so false wakes can't spend the day's Talk budget; a tap still
+  works. Browsers signed in to HomeHub (a parent's computer) never listen.
 - It stops when the page is hidden and during the optional quiet hours,
   retries a lost microphone with back-off, and shows its state as a small dot
   on the Talk button (green listening, amber a problem, grey otherwise).
