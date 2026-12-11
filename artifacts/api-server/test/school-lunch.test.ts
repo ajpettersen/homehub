@@ -20,6 +20,7 @@ for (const bad of [
   "https://www.nutrislice.com/menu/clear-springs/lunch",
   "https://minnetonka.nutrislice.com/menu/../../admin/lunch",
   "https://minnetonka.nutrislice.com/",
+  "https://minnetonka.nutrislice.com/menu/%E0%A4%A/lunch",
   "not a link",
   42,
 ]) assert.equal(parseNutrisliceUrl(bad), null, String(bad));

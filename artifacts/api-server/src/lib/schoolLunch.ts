@@ -42,7 +42,12 @@ export function parseNutrisliceUrl(value: unknown): NutrisliceMenu | null {
   if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
   const host = HOST.exec(url.hostname.toLowerCase());
   if (!host || host[1] === "www" || host[1] === "api") return null;
-  const parts = url.pathname.split("/").filter(Boolean).map(part => decodeURIComponent(part).toLowerCase());
+  let parts: string[];
+  try {
+    parts = url.pathname.split("/").filter(Boolean).map(part => decodeURIComponent(part).toLowerCase());
+  } catch {
+    return null; // a malformed %-escape
+  }
   let school: string | undefined;
   let menuType: string | undefined;
   if (parts[0] === "menu" && parts[1] === "api") {
