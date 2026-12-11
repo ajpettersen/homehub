@@ -40,6 +40,7 @@
     "test:sonos-client": "node ./test/run-test.mjs sonos-client.test.ts",
     "test:voice-sonos": "node ./test/run-test.mjs voice-sonos.test.ts",
     "test:honeywell-client": "node ./test/run-test.mjs honeywell-client.test.ts",
+    "test:ecobee-client": "node ./test/run-test.mjs ecobee-client.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
   "dependencies": {

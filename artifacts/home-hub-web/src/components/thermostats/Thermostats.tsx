@@ -19,7 +19,7 @@ export interface ThermostatReading {
 }
 
 export interface ThermostatProviderStatus {
-  provider: "honeywell";
+  provider: "honeywell" | "ecobee";
   connected: boolean;
   problem: string | null;
   problemMessage: string | null;

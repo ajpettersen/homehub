@@ -1,0 +1,170 @@
+import { randomBytes } from "node:crypto";
+import { Router, type Response } from "express";
+import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
+import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
+import {
+  EcobeeError,
+  ecobeeProblemMessage,
+  forgetEcobeeSession,
+  startEcobeeLogin,
+  submitEcobeeMfa,
+  type EcobeeMfaChallenge,
+  type EcobeeTokens,
+} from "../lib/ecobeeClient";
+import { deleteEcobeeConnection, getEcobeeConnectionInfo, saveEcobeeConnection } from "../lib/ecobeeConnection";
+import { forgetThermostatCache } from "../lib/thermostats";
+
+// Connecting ecobee from Settings → Thermostats with the ecobee.com email and
+// password (ecobee no longer issues developer keys; see lib/ecobeeClient.ts).
+// Mounted after requireApprovedHousehold; only a household admin can connect
+// or disconnect. The password is used once, here, and never stored, logged or
+// echoed back. Nothing here is reachable from the wall screen (/api/kiosk).
+
+const router = Router();
+
+const WINDOW_MS = 15 * 60_000;
+/** Sign-in attempts per household, and for the whole server, per 15 minutes: enough for typos, too few to lock the ecobee account. */
+const HOUSEHOLD_ATTEMPTS = 5;
+const SERVER_ATTEMPTS = 20;
+const MFA_TTL_MS = 5 * 60_000;
+const MFA_TRIES = 5;
+const MAX_PENDING = 50;
+
+const attempts = new Map<string, number[]>();
+/** Two-step challenges waiting for a code. The browser only ever holds the random id. */
+const pendingMfa = new Map<string, { householdId: number; clerkId: string; challenge: EcobeeMfaChallenge; expiresAt: number; tries: number }>();
+
+function allowAttempt(householdId: number, now = Date.now()): boolean {
+  const fresh = (key: string) => (attempts.get(key) ?? []).filter(at => at > now - WINDOW_MS);
+  const household = fresh(`h:${householdId}`);
+  const server = fresh("server");
+  if (household.length >= HOUSEHOLD_ATTEMPTS || server.length >= SERVER_ATTEMPTS) return false;
+  attempts.set(`h:${householdId}`, [...household, now]);
+  attempts.set("server", [...server, now]);
+  return true;
+}
+
+function prunePending(now = Date.now()): void {
+  for (const [id, entry] of pendingMfa) if (entry.expiresAt <= now) pendingMfa.delete(id);
+  while (pendingMfa.size >= MAX_PENDING) pendingMfa.delete(pendingMfa.keys().next().value!);
+}
+
+function requireAdmin(res: Response): PropertyAuthorizationScope | null {
+  const scope = getApprovedHouseholdScope(res);
+  if (scope.role !== "family" || !scope.isAdmin) {
+    res.status(403).json({ error: "Only a household administrator can connect a thermostat." });
+    return null;
+  }
+  return scope;
+}
+
+/** A short, safe description of a failure for the log: never the error object, which could carry provider or database text. */
+function reason(err: unknown): string {
+  return err instanceof EcobeeError ? err.problem : err instanceof Error ? err.name : "unknown";
+}
+
+function sendProblem(res: Response, err: unknown): void {
+  const problem = err instanceof EcobeeError ? err.problem : "unavailable";
+  const status = problem === "wrong_login" || problem === "wrong_code" ? 401
+    : problem === "unsupported_mfa" ? 422
+      : problem === "rate_limited" ? 429
+        : 502;
+  res.status(status).json({ problem, error: ecobeeProblemMessage(problem) });
+}
+
+async function finish(res: Response, scope: PropertyAuthorizationScope, tokens: EcobeeTokens): Promise<void> {
+  await saveEcobeeConnection(scope.householdId, { refreshToken: tokens.refreshToken!, connectedBy: scope.clerkId });
+  forgetEcobeeSession(scope.householdId);
+  forgetThermostatCache(scope.householdId, "ecobee");
+  res.json({ connected: true });
+}
+
+router.get("/ecobee/connection", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const connection = await getEcobeeConnectionInfo(scope.householdId);
+    res.json({
+      canManage: scope.role === "family" && scope.isAdmin,
+      connected: connection !== null,
+      needsReconnect: connection?.needsReconnect ?? false,
+    });
+  } catch (err) {
+    req.log.error({ reason: reason(err) }, "Failed to load ecobee connection");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Step 1: email and password. Answers { connected: true }, or { mfa: { id, type } } when ecobee asks for a code.
+router.post("/ecobee/connection", async (req, res) => {
+  const scope = requireAdmin(res);
+  if (!scope) return;
+  const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!email || email.length > 254 || !email.includes("@") || !password || password.length > 256) {
+    res.status(400).json({ error: "Enter the email and password you use for ecobee.com." });
+    return;
+  }
+  if (!allowAttempt(scope.householdId)) {
+    res.status(429).json({ problem: "rate_limited", error: "Too many tries. Wait 15 minutes so ecobee doesn't lock the account, then try again." });
+    return;
+  }
+  try {
+    const result = await startEcobeeLogin(email, password);
+    if (result.kind === "mfa") {
+      prunePending();
+      const id = randomBytes(24).toString("base64url");
+      pendingMfa.set(id, { householdId: scope.householdId, clerkId: scope.clerkId, challenge: result.challenge, expiresAt: Date.now() + MFA_TTL_MS, tries: 0 });
+      res.json({ mfa: { id, type: result.challenge.mfaType } });
+      return;
+    }
+    await finish(res, scope, result.tokens);
+  } catch (err) {
+    req.log.warn({ reason: reason(err) }, "ecobee sign-in failed");
+    sendProblem(res, err);
+  }
+});
+
+// Step 2 (only when asked): the code from the authenticator app or text message.
+router.post("/ecobee/connection/mfa", async (req, res) => {
+  const scope = requireAdmin(res);
+  if (!scope) return;
+  const id = typeof req.body?.id === "string" ? req.body.id : "";
+  const code = typeof req.body?.code === "string" ? req.body.code.replace(/\s+/g, "") : "";
+  const entry = id ? pendingMfa.get(id) : undefined;
+  if (!entry || entry.expiresAt <= Date.now() || entry.householdId !== scope.householdId || entry.clerkId !== scope.clerkId) {
+    if (id) pendingMfa.delete(id);
+    res.status(410).json({ problem: "expired", error: "That took too long. Start again with your email and password." });
+    return;
+  }
+  if (!/^\d{4,10}$/.test(code)) {
+    res.status(400).json({ error: "Enter the code from your authenticator app or text message." });
+    return;
+  }
+  entry.tries += 1;
+  if (entry.tries >= MFA_TRIES) pendingMfa.delete(id);
+  try {
+    const tokens = await submitEcobeeMfa(entry.challenge, code);
+    pendingMfa.delete(id);
+    await finish(res, scope, tokens);
+  } catch (err) {
+    if (!(err instanceof EcobeeError && err.problem === "wrong_code")) pendingMfa.delete(id);
+    req.log.warn({ reason: reason(err) }, "ecobee two-step sign-in failed");
+    sendProblem(res, err);
+  }
+});
+
+router.delete("/ecobee/connection", async (req, res) => {
+  try {
+    const scope = requireAdmin(res);
+    if (!scope) return;
+    await deleteEcobeeConnection(scope.householdId);
+    forgetEcobeeSession(scope.householdId);
+    forgetThermostatCache(scope.householdId, "ecobee");
+    res.status(204).send();
+  } catch (err) {
+    req.log.error({ reason: reason(err) }, "Failed to disconnect ecobee");
+    res.status(500).json({ error: "Couldn't disconnect ecobee. Please try again." });
+  }
+});
+
+export default router;

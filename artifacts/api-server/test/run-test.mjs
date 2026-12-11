@@ -39,6 +39,7 @@ const allowedTests = new Set([
     "sonos-client.test.ts",
     "voice-sonos.test.ts",
     "honeywell-client.test.ts",
+    "ecobee-client.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);
