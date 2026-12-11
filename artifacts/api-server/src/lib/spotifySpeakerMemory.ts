@@ -33,7 +33,9 @@ async function ensureLoaded(householdId: number): Promise<void> {
   if (!store) return;
   let pending = loaded.get(householdId);
   if (!pending) {
-    pending = store.load(householdId).then(rows => {
+    const mine: Promise<void> = pending = store.load(householdId).then(rows => {
+      // Forgotten meanwhile (Spotify disconnected): don't bring the old ids back.
+      if (loaded.get(householdId) !== mine) return;
       const map = known(householdId);
       // What this process already saw is newer than the stored copy: keep it on top.
       const fresh = [...map.values()];

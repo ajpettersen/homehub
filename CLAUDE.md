@@ -552,6 +552,9 @@ Things to know:
   device list; nothing regroups unless they pass, and rooms already grouped
   exactly aren't regrouped. Keep new room plays on it rather than calling
   `readyRoomsForSpotify` + `runMusicCommand` again.
+- **Grouped rooms**: Spotify lists a Sonos group only under the room leading
+  it ("Kitchen + 1"). A room grouped under another is reached through that
+  leader, which leaves the group once the music plays (`how: "group"`).
 - **Idle rooms drop out of Spotify Connect.** Every Spotify device list the
   server reads remembers each speaker's id (`lib/spotifySpeakerMemory.ts`,
   saved in `spotify_speakers`, migration 0061, so a deploy doesn't forget

@@ -343,8 +343,13 @@ export interface ReadyRooms {
   roomNames: string[];
   /** Set when the rooms were woken with a favorite: stops it if the play that follows fails. */
   undoWake?: () => Promise<void>;
-  /** How Spotify came to see the room: it already did, a transfer to its old id, or a wake with a favorite. */
-  how: "ready" | "transfer" | "wake";
+  /**
+   * How Spotify came to see the room: it already did, through the room leading its group, a transfer to its
+   * old id, or a wake with a favorite.
+   */
+  how: "ready" | "group" | "transfer" | "wake";
+  /** Run once the music plays: takes out a room that only led the group so Spotify could reach it. */
+  afterPlay?: () => Promise<void>;
 }
 
 /**
@@ -395,7 +400,33 @@ async function readyOnce(roomIds: string[], session: SonosSession, spotify: Spot
       break;
     }
   }
-  if (!lead) throw new SonosError("spotify_not_found", `Spotify can't see a speaker named ${named[0].name}`);
+  if (!lead) {
+    // Spotify lists a Sonos group only under the room leading it ("Sport Court 2 + 1"). A room asked for that's
+    // grouped under another room is reached through that leader, which then leaves once the music plays.
+    for (const room of named) {
+      const group = groupOf(groups, room.id);
+      const leader = rooms.find(item => item.id === group.coordinatorId);
+      const device = leader && leader.id !== room.id ? spotifySpeakerForRoom(leader.name, speakers) : null;
+      if (!leader || !device) continue;
+      await beforeChange;
+      await groupExactly(session, leader, new Set([leader.id, ...named.map(item => item.id)]), groups);
+      const extra = !named.some(item => item.id === leader.id);
+      return {
+        deviceId: device.id,
+        roomNames: named.map(item => item.name),
+        how: "group",
+        afterPlay: extra ? async () => {
+          const now = await loadGroups(session);
+          const current = now.groups.find(item => item.roomIds.includes(leader.id));
+          if (current && current.roomIds.length > 1) {
+            await session.request("POST", `/groups/${encodeURIComponent(current.id)}/groups/modifyGroupMembers`, { playerIdsToAdd: [], playerIdsToRemove: [leader.id] });
+          }
+          stateCache.delete(householdId);
+        } : undefined,
+      };
+    }
+    throw new SonosError("spotify_not_found", `Spotify can't see a speaker named ${named[0].name}`);
+  }
 
   await beforeChange;
   await groupExactly(session, lead, new Set(named.map(room => room.id)), groups);

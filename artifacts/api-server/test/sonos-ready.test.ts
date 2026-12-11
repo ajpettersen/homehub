@@ -7,7 +7,7 @@ import type { SonosTokenStore } from "../src/lib/sonosClient";
 import type { SpotifyTokenStore } from "../src/lib/spotifyClient";
 import {
   KEEP_READY, SPOTIFY_WAKE, forgetKeepReady, forgetRoomSpeakers, forgetSonosCache, forgetSonosFavorites, forgetSpotifyWake,
-  keepRoomsReady, readyRoomsForSpotify, reportSpeakerEventsTo, type SpeakerEvent,
+  keepRoomsReady, readyRoomsForSpotify, reportSpeakerEventsTo, runSonosCommand, type SpeakerEvent,
 } from "../src/lib/kioskSonos";
 import { forgetMusicCache, getMusicState } from "../src/lib/kioskMusic";
 import { playIn, type PlayLinks } from "../src/lib/playInRooms";
@@ -62,6 +62,8 @@ const spot = {
   listed: new Set<string>(["Sport Court"]),
   active: null as null | { id: string; name: string; playing: boolean },
   takesTransfer: true,
+  /** Extra devices, e.g. a Sonos group listed under its leader ("Kitchen + 1"). */
+  extra: [] as Array<{ id: string; name: string }>,
   delayMs: 0,
   calls: [] as string[],
   plays: [] as string[],
@@ -86,6 +88,7 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
     return Response.json({ devices: [
       { id: "phone", name: "Adam's iPhone", type: "Smartphone", is_active: spot.active?.id === "phone", volume_percent: 50 },
       ...[...spot.listed].map(name => ({ id: ROOM_IDS[name], name, type: "Speaker", is_active: false, volume_percent: 30 })),
+      ...spot.extra.map(device => ({ ...device, type: "Speaker", is_active: false, volume_percent: 30 })),
     ] });
   }
   if (path === "/me/player" && method === "GET") {
@@ -234,6 +237,22 @@ try {
   fakeState.favorites = savedFavs;
   fakeState.sonosPlaylists = savedLists;
   spot.takesTransfer = true;
+
+  // 5b. The Sport Court is grouped under the Kitchen, and Spotify lists the group only as "Kitchen + 1" (lowercase
+  //     here, as names can come either way): it plays through the Kitchen, then the Kitchen leaves.
+  reset();
+  spot.listed = new Set();
+  spot.extra = [{ id: "sp-kitchen", name: "kitchen + 1" }];
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  await runSonosCommand(H, { kind: "add", roomId: SPORT, toRoomId: KITCHEN }, sonosConfig, sonosStore);
+  const groupWith = (id: string) => ([...fakeState.groups.values()].find((g: { playerIds: string[] }) => g.playerIds.includes(id)) as { playerIds: string[] }).playerIds;
+  assert.deepEqual([...groupWith(SPORT)].sort(), [KITCHEN, SPORT].sort());
+  played = await playIn(links(), [SPORT], track("clean1"));
+  assert.ok(played.ok && played.how === "group" && played.roomNames.join() === "Sport Court", JSON.stringify(played));
+  assert.ok(spot.plays.at(-1)!.includes("device_id=sp-kitchen"), "played through the group's leader");
+  assert.deepEqual(groupWith(SPORT), [SPORT], "then the Kitchen left: just the Sport Court");
+  assert.equal(events.at(-1)?.outcome, "played_group");
+  spot.extra = [];
 
   // 6. Latency: the checks, Sonos's groups and Spotify's devices are looked up together, not one after another.
   reset();
