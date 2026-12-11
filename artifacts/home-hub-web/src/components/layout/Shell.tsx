@@ -26,9 +26,10 @@ interface NavItem {
   isActive: (path: string, view: string | null) => boolean;
 }
 
-// Kids shows Chores, Wallet and Alarms (pages/Chores.tsx, `?view=`). Chores
-// gets its own entry, like the wall screen's tab; Kids opens Wallet.
-const isKidsExtra = (view: string | null) => view === "wallet" || view === "alarms";
+// Kids shows Chores plus other tabs (Wallet, Alarms, Points…; pages/Chores.tsx,
+// `?view=`). Chores gets its own entry, like the wall screen's tab; Kids opens
+// Wallet and is lit for every tab but Chores.
+const isKidsExtra = (view: string | null) => !!view && view !== "chores";
 
 // The same things the wall screen offers, in its tab order, names and icons
 // (pages/Kiosk.tsx TABS): Home, Calendar, Chores, Meals, Teams, Music.
