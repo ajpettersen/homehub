@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Router, type Response } from "express";
-import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
+import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
 import {
   SimplisafeError,
@@ -11,9 +11,16 @@ import {
   extractSimplisafeCode,
   fetchSimplisafeUserId,
   forgetSimplisafeSession,
+  revokeSimplisafeToken,
   simplisafeProblemMessage,
 } from "../lib/simplisafeClient";
-import { deleteSimplisafeConnection, getSimplisafeConnectionInfo, saveSimplisafeConnection, simplisafeTokenStore } from "../lib/simplisafeConnection";
+import {
+  deleteSimplisafeConnection,
+  getSimplisafeConnectionInfo,
+  saveSimplisafeConnection,
+  simplisafeTokenStore,
+  storedSimplisafeRefreshToken,
+} from "../lib/simplisafeConnection";
 import { forgetSecurityCache, getCabinSecurity } from "../lib/cabinSecurity";
 
 // The cabin's SimpliSafe system in the signed-in app: connect (household
@@ -29,6 +36,8 @@ const router = Router();
 
 const PENDING_TTL_MS = 10 * 60_000;
 const MAX_PENDING = 50;
+/** Sign-ins in progress per household, so one household can't push out another's. */
+const MAX_PENDING_PER_HOUSEHOLD = 3;
 const CODE_TRIES = 5;
 /** Code exchanges per household per 15 minutes, so HomeHub can't hammer SimpliSafe's sign-in. */
 const WINDOW_MS = 15 * 60_000;
@@ -44,9 +53,17 @@ function allowExchange(householdId: number, now = Date.now()): boolean {
 /** A sign-in started → who started it and the PKCE verifier. The browser holds only the random id. */
 const pending = new Map<string, { householdId: number; clerkId: string; verifier: string; expiresAt: number; tries: number }>();
 
-function prunePending(now = Date.now()): void {
+function prunePending(householdId: number, now = Date.now()): boolean {
   for (const [id, entry] of pending) if (entry.expiresAt <= now) pending.delete(id);
-  while (pending.size >= MAX_PENDING) pending.delete(pending.keys().next().value!);
+  // A household's newest start replaces its oldest; a full table refuses instead of evicting others.
+  const own = [...pending].filter(([, entry]) => entry.householdId === householdId);
+  while (own.length >= MAX_PENDING_PER_HOUSEHOLD) pending.delete(own.shift()![0]);
+  return pending.size < MAX_PENDING;
+}
+
+/** Parents only: adults linked to a family record, or a household admin. Whether the cabin is armed says when it's empty. */
+function canSeeSecurity(scope: PropertyAuthorizationScope): boolean {
+  return scope.role === "family" && (scope.isAdmin || isApprovedLinkedAdultScope(scope));
 }
 
 function requireAdmin(res: Response): PropertyAuthorizationScope | null {
@@ -67,8 +84,8 @@ router.get("/security", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
     res.setHeader("Cache-Control", "no-store");
-    // Family only: whether a house is armed or empty is not for a cleaner's account.
-    if (scope.role !== "family") {
+    // Parents only: whether a house is armed or empty isn't for every account.
+    if (!canSeeSecurity(scope)) {
       res.json({ connected: false, systems: [], problem: null, problemMessage: null, readAt: null });
       return;
     }
@@ -82,7 +99,7 @@ router.get("/security", async (req, res) => {
 router.get("/simplisafe/connection", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family") {
+    if (!canSeeSecurity(scope)) {
       res.status(403).json({ error: "Not available." });
       return;
     }
@@ -102,7 +119,10 @@ router.get("/simplisafe/connection", async (req, res) => {
 router.post("/simplisafe/connection/start", (req, res) => {
   const scope = requireAdmin(res);
   if (!scope) return;
-  prunePending();
+  if (!prunePending(scope.householdId)) {
+    res.status(503).json({ error: "Too many sign-ins in progress. Try again in a few minutes." });
+    return;
+  }
   const id = randomBytes(24).toString("base64url");
   const verifier = createSimplisafeVerifier();
   pending.set(id, { householdId: scope.householdId, clerkId: scope.clerkId, verifier, expiresAt: Date.now() + PENDING_TTL_MS, tries: 0 });
@@ -132,17 +152,25 @@ router.post("/simplisafe/connection/code", async (req, res) => {
   entry.tries += 1;
   // Each code works once at SimpliSafe; the verifier is ours, so allow a few pastes, then start over.
   if (entry.tries >= CODE_TRIES) pending.delete(id);
+  let fresh: string | null = null;
   try {
     const tokens = await exchangeSimplisafeCode(code, entry.verifier);
     pending.delete(id);
-    if (!tokens.refreshToken) throw new SimplisafeError("unavailable", "no refresh token");
+    fresh = tokens.refreshToken;
+    if (!fresh) throw new SimplisafeError("unavailable", "no refresh token");
     const userId = await fetchSimplisafeUserId(tokens.accessToken);
     if ((await countSimplisafeSystems(tokens.accessToken, userId)) === 0) throw new SimplisafeError("no_system", "no active system");
-    await saveSimplisafeConnection(scope.householdId, { refreshToken: tokens.refreshToken, userId, connectedBy: scope.clerkId });
+    const previous = await storedSimplisafeRefreshToken(scope.householdId);
+    await saveSimplisafeConnection(scope.householdId, { refreshToken: fresh, userId, connectedBy: scope.clerkId });
+    fresh = null; // saved: it's the household's login now
     forgetSimplisafeSession(scope.householdId);
     forgetSecurityCache(scope.householdId);
+    // The login it replaced is cancelled at SimpliSafe, so no old copy can be used.
+    if (previous) void revokeSimplisafeToken(previous);
     res.json({ connected: true });
   } catch (err) {
+    // A login SimpliSafe issued but HomeHub won't keep is cancelled straight away.
+    if (fresh) void revokeSimplisafeToken(fresh);
     req.log.warn({ reason: reason(err) }, "SimpliSafe connection failed");
     const problem = err instanceof SimplisafeError ? err.problem : "unavailable";
     if (problem !== "bad_code") pending.delete(id);
@@ -155,9 +183,11 @@ router.delete("/simplisafe/connection", async (req, res) => {
   try {
     const scope = requireAdmin(res);
     if (!scope) return;
-    await deleteSimplisafeConnection(scope.householdId);
+    const removed = await deleteSimplisafeConnection(scope.householdId);
     forgetSimplisafeSession(scope.householdId);
     forgetSecurityCache(scope.householdId);
+    // Cancel it at SimpliSafe too, so a database backup's copy is useless. Best effort.
+    if (removed) void revokeSimplisafeToken(removed);
     res.status(204).send();
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to disconnect SimpliSafe");

@@ -2984,7 +2984,7 @@ export default function Settings() {
         </AccordionSection>
       </> },
     { id: "security", group: "Family & home", title: "Cabin security", description: "SimpliSafe status, read-only",
-      show: me?.role === "family",
+      show: me?.role === "family" && (!!me?.isAdmin || !!me?.linkedFamilyMemberId),
       icon: <ShieldCheck className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
         <AccordionSection icon={<ShieldCheck className="w-4 h-4" />} title="Cabin security">
           <CabinSecuritySection />

@@ -738,7 +738,7 @@ export default function Dashboard() {
         <HouseholdChat defaultExpanded={preferences.tabs.home.focus === "assistant"} />
       </div>
 
-      {me?.role === "family" && <HomeCabinSecurity className="order-3" />}
+      {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <HomeCabinSecurity className="order-3" />}
       {me?.role === "family" && <HomeThermostats className="order-3" />}
 
       {/* Main content */}

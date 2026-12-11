@@ -19,6 +19,7 @@ import {
   parseAlarmState,
   parseSensors,
   parseSubscriptions,
+  revokeSimplisafeToken,
   simplisafeChallenge,
   simplisafeProblemMessage,
   userIdFromAccessToken,
@@ -38,7 +39,10 @@ for (const text of simplisafeFiles) {
 }
 // Only the token endpoint is ever POSTed to.
 const client = simplisafeFiles[0];
-assert.equal((client.match(/method:\s*"POST"/g) ?? []).length, 1, "the only POST is the sign-in token request");
+assert.equal((client.match(/method:\s*"POST"/g) ?? []).length, 2, "the only POSTs are the sign-in token request and revoking a token");
+for (const match of client.matchAll(/timedFetch\(`\$\{(\w+)\(\)\}([^`]*)`/g)) {
+  if (match[1] === "authBase") assert.ok(["/oauth/token", "/oauth/revoke"].includes(match[2]), `sign-in host: ${match[2]}`);
+}
 // And nothing on the wall screen or in voice knows about it.
 for (const dir of ["routes", "lib"]) {
   for (const file of readdirSync(path.join(src, dir))) {
@@ -127,6 +131,7 @@ let refreshMode: "ok" | "rotate" | "refused" | "down" = "ok";
 let apiMode: "ok" | "expire-once" | "down" = "ok";
 const issued = new Map<string, string>([["good-code-123", ""]]);
 const calls: { method: string; path: string }[] = [];
+const revoked: string[] = [];
 
 async function readJson(req: IncomingMessage): Promise<Record<string, string>> {
   let raw = "";
@@ -142,7 +147,13 @@ const server = createServer(async (req, res) => {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(body));
   };
-  assert.equal(req.method === "GET" || url.pathname === "/oauth/token", true, `HomeHub only reads from SimpliSafe (saw ${req.method} ${url.pathname})`);
+  assert.equal(req.method === "GET" || url.pathname === "/oauth/token" || url.pathname === "/oauth/revoke", true, `HomeHub only reads from SimpliSafe (saw ${req.method} ${url.pathname})`);
+  if (url.pathname === "/oauth/revoke") {
+    const body = await readJson(req);
+    assert.equal(body.client_id, SIMPLISAFE_CLIENT_ID);
+    revoked.push(body.token);
+    return json(200, {});
+  }
   if (url.pathname === "/oauth/token") {
     const body = await readJson(req);
     assert.equal(body.client_id, SIMPLISAFE_CLIENT_ID);
@@ -258,5 +269,10 @@ forgetSimplisafeSession(2);
 stored.delete(2);
 assert.equal((await getCabinSecurity(2, store, () => clock)).connected, false);
 
+// Revoking is best effort and only goes to the sign-in host.
+assert.equal(await revokeSimplisafeToken("refresh-old"), true);
+assert.deepEqual(revoked, ["refresh-old"]);
+assert.equal(await revokeSimplisafeToken(""), false, "nothing to revoke, no call");
 server.close();
+assert.equal(await revokeSimplisafeToken("refresh-x"), false, "SimpliSafe unreachable: no throw");
 console.log("simplisafe-client tests passed");

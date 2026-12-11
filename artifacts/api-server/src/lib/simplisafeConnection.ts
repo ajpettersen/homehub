@@ -36,8 +36,19 @@ export async function saveSimplisafeConnection(householdId: number, details: { r
     .onConflictDoUpdate({ target: simplisafeConnectionsTable.householdId, set: values });
 }
 
-export async function deleteSimplisafeConnection(householdId: number): Promise<void> {
-  await db.delete(simplisafeConnectionsTable).where(eq(simplisafeConnectionsTable.householdId, householdId));
+/** Removes the stored login and returns its refresh token (if it still decrypts), so the caller can revoke it at SimpliSafe. */
+export async function deleteSimplisafeConnection(householdId: number): Promise<string | null> {
+  const [row] = await db.delete(simplisafeConnectionsTable)
+    .where(eq(simplisafeConnectionsTable.householdId, householdId))
+    .returning({ encryptedRefreshToken: simplisafeConnectionsTable.encryptedRefreshToken });
+  return row ? decryptSecret(row.encryptedRefreshToken, sessionSecret(), SIMPLISAFE_TOKEN_PURPOSE) : null;
+}
+
+/** The currently stored refresh token, to revoke when it is replaced. */
+export async function storedSimplisafeRefreshToken(householdId: number): Promise<string | null> {
+  const [row] = await db.select({ encryptedRefreshToken: simplisafeConnectionsTable.encryptedRefreshToken })
+    .from(simplisafeConnectionsTable).where(eq(simplisafeConnectionsTable.householdId, householdId)).limit(1);
+  return row ? decryptSecret(row.encryptedRefreshToken, sessionSecret(), SIMPLISAFE_TOKEN_PURPOSE) : null;
 }
 
 function sameLogin(householdId: number, version: unknown) {

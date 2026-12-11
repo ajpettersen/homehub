@@ -156,6 +156,26 @@ export function exchangeSimplisafeCode(code: string, verifier: string): Promise<
   return tokenRequest({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: SIMPLISAFE_REDIRECT_URI }, false);
 }
 
+/**
+ * Best effort: tells SimpliSafe to cancel a refresh token HomeHub no longer
+ * uses (disconnect, a different account, or a connect that didn't finish),
+ * so an old copy (a database backup) can't be used. Never throws.
+ */
+export async function revokeSimplisafeToken(refreshToken: string): Promise<boolean> {
+  if (!refreshToken) return false;
+  try {
+    const response = await timedFetch(`${authBase()}/oauth/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8", "User-Agent": USER_AGENT },
+      body: JSON.stringify({ client_id: SIMPLISAFE_CLIENT_ID, token: refreshToken }),
+    });
+    await response.body?.cancel().catch(() => undefined);
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function refreshSimplisafeToken(refreshToken: string): Promise<SimplisafeTokens> {
   return tokenRequest({ grant_type: "refresh_token", refresh_token: refreshToken }, true);
 }
