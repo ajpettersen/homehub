@@ -46,6 +46,7 @@ export function WallScreenVoiceSection() {
         setGeneralQuestions(body.generalQuestions);
         setVoices(Array.isArray(body.voices) ? body.voices : []);
         setSpeechVoice(body.speechVoice ?? null);
+        savedVoice.current = body.speechVoice ?? null;
       } catch {
         if (!cancelled) setError("Couldn't load the voice settings.");
       }
@@ -73,9 +74,13 @@ export function WallScreenVoiceSection() {
     }
   };
 
+  // The last choice wins: quick arrow presses each save, and an older save
+  // finishing late never undoes a newer one.
+  const saveRun = useRef(0);
+  const savedVoice = useRef<string | null>(null);
   const chooseVoice = async (voice: string) => {
-    if (voice === speechVoice || voiceSaving) return;
-    const before = speechVoice;
+    if (voice === speechVoice) return;
+    const run = ++saveRun.current;
     setSpeechVoice(voice);
     setVoiceSaving(voice);
     setVoiceError(null);
@@ -89,11 +94,13 @@ export function WallScreenVoiceSection() {
         const body = await response.json().catch(() => null) as { error?: string } | null;
         throw new Error(body?.error ?? "Couldn't save that voice. Please try again.");
       }
+      savedVoice.current = voice;
     } catch (err) {
-      setSpeechVoice(before);
+      if (run !== saveRun.current) return;
+      setSpeechVoice(savedVoice.current);
       setVoiceError((err as Error).message);
     } finally {
-      setVoiceSaving(null);
+      if (run === saveRun.current) setVoiceSaving(null);
     }
   };
 
@@ -181,7 +188,6 @@ export function WallScreenVoiceSection() {
                     aria-checked={chosen}
                     aria-label={index === 0 ? `${capitalize(voice)}, recommended` : capitalize(voice)}
                     tabIndex={chosen ? 0 : -1}
-                    disabled={voiceSaving !== null && voiceSaving !== voice}
                     onKeyDown={event => onRadioKey(event, index)}
                     onClick={() => void chooseVoice(voice)}
                     className="flex min-h-10 flex-1 items-center gap-3 text-left text-sm disabled:opacity-70"

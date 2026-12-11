@@ -21,7 +21,7 @@ export function isSpeechVoice(value: unknown): value is SpeechVoice {
 
 /** Longest line spoken in one go (the voice step's answers are capped at 420). */
 export const SPEECH_MAX_CHARS = 450;
-export const SPEECH_TIMEOUT_MS = 12_000;
+export const SPEECH_TIMEOUT_MS = 10_000;
 export const SPEECH_CONNECT_TIMEOUT_MS = 4_000;
 const SAMPLE_RATE = 24_000;
 // A 450-character line is about 30 s of speech; 2,000 output tokens is room for that and caps the cost of one line.

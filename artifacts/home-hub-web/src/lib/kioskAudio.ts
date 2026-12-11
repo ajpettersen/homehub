@@ -64,8 +64,8 @@ export function playChime(kind: keyof typeof NOTES): Promise<void> {
 // day's cap, the service down) the tablet's own voice says it instead. Lines
 // are queued, so a reminder and a voice reply never talk over each other.
 
-// Longer than the server's own limits (moderation, then up to 12 s of speech), so it never pays for audio nobody waits for.
-const SERVER_SPEECH_TIMEOUT_MS = 18_000;
+// Longer than the server's own limits (moderation, then up to 10 s of speech), so it never pays for audio nobody waits for.
+const SERVER_SPEECH_TIMEOUT_MS = 15_000;
 let speechQueue: Promise<void> = Promise.resolve();
 
 /** One queued line. `owner` lets the voice sheet drop its own reply without touching a reminder. */
