@@ -42,11 +42,15 @@ import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosFavorites, playSonosFavorite, reportSpeakerEventsTo } from "../lib/kioskSonos";
 import { playIn } from "../lib/playInRooms";
+import { storeSpotifySpeakersIn } from "../lib/spotifySpeakerMemory";
+import { spotifySpeakerStore } from "../lib/spotifySpeakerStore";
 import { didYouMeanFavorite, matchFavorite } from "../lib/favoriteMatch";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 
 // Enough to tell from Railway's logs why a room couldn't play Spotify.
 reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
+// Remembered Spotify speaker ids survive a deploy (migration 0061; memory alone until it's applied).
+storeSpotifySpeakersIn(spotifySpeakerStore);
 
 const router = Router();
 

@@ -16,6 +16,7 @@ import {
 } from "../lib/spotifyClient";
 import { deleteSpotifyConnection, getSpotifyConnectionInfo, saveSpotifyConnection } from "../lib/spotifyConnection";
 import { forgetMusicCache } from "../lib/kioskMusic";
+import { deleteSpotifySpeakers } from "../lib/spotifySpeakerStore";
 import { forgetKeepReady, forgetRoomSpeakers, forgetSpotifyWake } from "../lib/kioskSonos";
 
 // Connecting Spotify, from Settings → Wall Screen. Mounted after
@@ -116,6 +117,7 @@ router.get("/spotify/callback", async (req, res) => {
       }
       throw error;
     }
+    const before = await getSpotifyConnectionInfo(scope.householdId).catch(() => null);
     await saveSpotifyConnection(scope.householdId, {
       spotifyUserId: profile.id,
       displayName: profile.displayName,
@@ -129,6 +131,8 @@ router.get("/spotify/callback", async (req, res) => {
     forgetRoomSpeakers(scope.householdId);
     forgetSpotifyWake(scope.householdId);
     forgetKeepReady(scope.householdId);
+    // The same account reconnected keeps its speakers' ids; another account's are no use.
+    if (before?.spotifyUserId !== profile.id) await deleteSpotifySpeakers(scope.householdId).catch(() => undefined);
     back("connected");
   } catch (err) {
     req.log.warn({ err: err instanceof SpotifyError ? { problem: err.problem, message: err.message } : err }, "Spotify connection failed");
@@ -147,6 +151,7 @@ router.delete("/spotify/connection", async (req, res) => {
     forgetRoomSpeakers(scope.householdId);
     forgetSpotifyWake(scope.householdId);
     forgetKeepReady(scope.householdId);
+    await deleteSpotifySpeakers(scope.householdId).catch(() => undefined);
     res.status(204).send();
   } catch (err) {
     req.log.error({ err }, "Failed to disconnect Spotify");

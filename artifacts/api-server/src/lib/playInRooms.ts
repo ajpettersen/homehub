@@ -3,6 +3,7 @@ import { precheckMusicCommand, runMusicCommand, type MusicCommand } from "./kios
 import { SonosError, sonosProblemMessage, type SonosAppConfig, type SonosTokenStore } from "./sonosClient";
 import { getSonosState, notePlayedIn, readyRoomsForSpotify, reportSpeakerEvent, spotifyWakeFailed } from "./kioskSonos";
 import { roomUnreachableReply } from "./favoriteMatch";
+import { cleanPlaceName, spokenPlace } from "./musicPlaces";
 
 // One way to play Spotify music in Sonos rooms, for the wall screen's Music
 // tab, the signed-in app's Music page and voice, so all three behave the same:
@@ -55,7 +56,13 @@ export async function playIn(links: PlayLinks, roomIds: string[], command: RoomP
     if (error instanceof SonosError && error.problem === "spotify_not_found") {
       const state = await getSonosState(householdId, sonos.config, sonos.store).catch(() => null);
       const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name).filter((name): name is string => !!name);
-      return done({ ok: false, problem: "spotify_not_found", from: "sonos", reply: names.length ? roomUnreachableReply(names, spotifyWakeFailed(householdId)) : sonosProblemMessage("spotify_not_found") });
+      const reply = names.length ? roomUnreachableReply(names, spotifyWakeFailed(householdId)) : sonosProblemMessage("spotify_not_found");
+      // Nothing HomeHub did is playing there; say so when the room is playing something of its own.
+      const busy = state?.groups.find(group => group.playback === "playing" && group.roomIds.some(id => roomIds.includes(id)));
+      const own = busy && !(spotifyWakeFailed(householdId)?.stillPlaying)
+        ? ` ${spokenPlace(names.slice(0, 1))} is still playing ${busy.nowPlaying?.title ? cleanPlaceName(busy.nowPlaying.title) : "what it had on"} from the Sonos app; I left that alone.`.replace(/^ the /, " The ")
+        : "";
+      return done({ ok: false, problem: "spotify_not_found", from: "sonos", reply: reply + own });
     }
     if (error instanceof SonosError) return done({ ok: false, problem: error.problem, from: "sonos", reply: sonosProblemMessage(error.problem) });
     if (error instanceof SpotifyError) return done(spotifyProblem(error));

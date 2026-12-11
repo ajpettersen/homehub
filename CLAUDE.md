@@ -554,17 +554,24 @@ Things to know:
   `readyRoomsForSpotify` + `runMusicCommand` again.
 - **Idle rooms drop out of Spotify Connect.** Every Spotify device list the
   server reads remembers each speaker's id (`lib/spotifySpeakerMemory.ts`,
-  memory only). A room Spotify no longer lists is reached by, in order: a
+  saved in `spotify_speakers`, migration 0061, so a deploy doesn't forget
+  them; memory only until it's applied). A room Spotify no longer lists is reached by, in order: a
   transfer to its old id (only when nothing plays on another device), then
   waking it with a favorite (Spotify, else a Sonos playlist, else a station;
   stopped again if it doesn't help). The wall screen's Sonos poll also keeps
   the room HomeHub last played in ready (`keepRoomsReady`, every 5 minutes at
-  most): a paused transfer to its old id, only when nothing at all is the
-  current Spotify speaker and the room isn't playing something else. Side
-  effect: when idle, the Spotify app may show that room as the current speaker.
+  most, for an hour after that play): a paused transfer to its old id, only
+  when nothing at all is the current Spotify speaker and the room isn't playing
+  something else; one refusal stops it until the next play. Voice "move it",
+  "add the kitchen" and "everywhere" never take Spotify off a phone or car
+  that's playing; they say where it's playing instead.
+- **Tracing "Spotify can't reach the Sport Court"**: a household admin opens
+  `/api/sonos/check` while signed in. It lists the Sonos rooms (and what each
+  plays), the favorites Sonos sent against those HomeHub kept, Spotify's
+  devices, which rooms Spotify lists, and plain findings. Read-only.
 - **Outcomes are logged** as "Sonos speakers for Spotify" (`event`
-  play_in_rooms / wake_failed / keep_ready, outcome, room count, ms; never
-  names). Check those in Railway to see which case happens on real speakers.
+  play_in_rooms / wake_failed / keep_ready / sonos_favorites, outcome, counts,
+  ms; never names). Check those in Railway to see which case happens on real speakers.
   Test: `test:sonos-ready`.
 - Not verified on real speakers yet: the playbackMetadata field names, how
   Sonos hands over when the coordinator leaves a group, whether Spotify takes

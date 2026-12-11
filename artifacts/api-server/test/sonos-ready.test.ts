@@ -11,6 +11,7 @@ import {
 } from "../src/lib/kioskSonos";
 import { forgetMusicCache, getMusicState } from "../src/lib/kioskMusic";
 import { playIn, type PlayLinks } from "../src/lib/playInRooms";
+import { rememberSpotifySpeakers, rememberedSpeakerFor, storeSpotifySpeakersIn } from "../src/lib/spotifySpeakerMemory";
 import { parseRoomPhrase } from "../src/lib/voiceSonos";
 // @ts-expect-error plain JS test helper
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, startFakeSonos } from "./fake-sonos.mjs";
@@ -161,6 +162,24 @@ try {
   played = await playIn(links(), [SPORT], track("clean1"));
   assert.ok(played.ok && played.how === "ready", JSON.stringify(played));
 
+  // Only for a while after HomeHub played there: later, a parent's phone shouldn't start in an empty room.
+  spot.listed.delete("Sport Court");
+  spot.active = null;
+  spot.transfers.length = 0;
+  KEEP_READY.forMs = 0;
+  await new Promise(done => setTimeout(done, 2));
+  assert.equal(await keepRoomsReady(H, sonosConfig, sonosStore, spotify), "stale");
+  assert.deepEqual(spot.transfers, []);
+  KEEP_READY.forMs = 60 * 60_000;
+  // Spotify refusing the old id stops the tries until the next play.
+  spot.takesTransfer = false;
+  assert.equal(await keepRoomsReady(H, sonosConfig, sonosStore, spotify), "transfer_refused");
+  assert.equal(await keepRoomsReady(H, sonosConfig, sonosStore, spotify), "stale");
+  assert.equal(spot.transfers.length, 1);
+  spot.takesTransfer = true;
+  spot.listed.add("Sport Court");
+  assert.ok((await playIn(links(), [SPORT], track("clean1"))).ok);
+
   // 4. Music playing elsewhere is never moved or interrupted by keeping rooms ready.
   spot.listed.delete("Sport Court");
   spot.active = { id: "phone", name: "Adam's iPhone", playing: true };
@@ -200,7 +219,18 @@ try {
   played = await playIn(links(), [SPORT], track("clean1"));
   assert.equal(played.ok, false);
   assert.ok(!played.ok && played.reply === "Spotify can't reach the Sport Court right now. In the Spotify app, tap the speaker icon and pick the Sport Court once; after that I can play there.", JSON.stringify(played));
-  assert.deepEqual(events.map(e => [e.event, e.outcome]), [["wake_failed", "no_waker"], ["play_in_rooms", "spotify_not_found"]]);
+  assert.deepEqual(events.map(e => [e.event, e.outcome]), [["sonos_favorites", undefined], ["wake_failed", "no_waker"], ["play_in_rooms", "spotify_not_found"]]);
+  // What Sonos sent against what HomeHub kept, counts only: tells "no favorites" from "favorites HomeHub can't read".
+  assert.deepEqual(events[0], { event: "sonos_favorites", householdId: H, favoritesSent: 0, favoritesKept: 0, playlistsSent: 0, playlistsKept: 0, spotifyFavorites: 0 });
+  // The room is busy with the Sonos app's own music: the reply says it was left alone, not that HomeHub played.
+  const kitchenGroup = () => [...fakeState.groups.values()].find((g: { playerIds: string[] }) => g.playerIds.includes(SPORT)) as { playback: string; track: unknown };
+  kitchenGroup().playback = "PLAYBACK_STATE_PLAYING";
+  kitchenGroup().track = { name: "Morning Radio", artist: { name: "KQRS" }, album: { name: "" }, imageUrl: null, service: { name: "TuneIn" } };
+  forgetSonosCache(H);
+  played = await playIn(links(), [SPORT], track("clean1"));
+  assert.ok(!played.ok && played.reply.endsWith(" The Sport Court is still playing Morning Radio from the Sonos app; I left that alone."), JSON.stringify(played));
+  assert.equal(kitchenGroup().playback, "PLAYBACK_STATE_PLAYING", "and it really was left alone");
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
   fakeState.favorites = savedFavs;
   fakeState.sonosPlaylists = savedLists;
   spot.takesTransfer = true;
@@ -222,6 +252,20 @@ try {
   // In turn it was: check (60) → groups (60+) → devices (60) → play (60) ≈ 240+ ms. Together: ≈ 60–120 + play.
   assert.ok(ms < 230, `a play in a ready room took ${ms} ms`);
   console.log(`play in a ready room: ${ms} ms with 60 ms per Sonos/Spotify round trip`);
+
+  // 7. Remembered ids survive a restart through the store (the database in production).
+  const saved: Array<{ id: string; name: string }> = [];
+  storeSpotifySpeakersIn({
+    async load() { return [{ id: "sp-old-sport", name: "Sport Court", type: "Speaker" }, { id: "sp-sport", name: "Sport Court", type: "Speaker" }]; },
+    async save(_h, speakers) { saved.push(...speakers); },
+  });
+  forgetRoomSpeakers(H);
+  assert.equal((await rememberedSpeakerFor(H, "Sport Court"))?.id, "sp-sport", "loaded after a restart; the newest id wins");
+  rememberSpotifySpeakers(H, [{ id: "sp-kitchen", name: "Kitchen", type: "Speaker" }]);
+  rememberSpotifySpeakers(H, [{ id: "sp-kitchen", name: "Kitchen", type: "Speaker" }]);
+  await new Promise(done => setTimeout(done, 5));
+  assert.deepEqual(saved, [{ id: "sp-kitchen", name: "Kitchen", type: "Speaker" }], "saved once, only when new");
+  storeSpotifySpeakersIn(null);
 } finally {
   globalThis.fetch = original;
   await fake.close();

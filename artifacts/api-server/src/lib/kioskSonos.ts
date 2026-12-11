@@ -507,7 +507,12 @@ async function wakeForSpotify(
   try {
     // 1. A Spotify id this room had before: ask Spotify to move playback there, without playing yet.
     const { rooms } = await loadGroups(session);
-    const known = ids.map(id => rooms.find(room => room.id === id)).map(room => room && rememberedSpeakerFor(householdId, room.name)?.id).find((id): id is string => !!id);
+    let known: string | undefined;
+    for (const id of ids) {
+      const room = rooms.find(item => item.id === id);
+      known = room ? (await rememberedSpeakerFor(householdId, room.name))?.id : undefined;
+      if (known) break;
+    }
     if (known) {
       const api = spotifySession(householdId, spotify.config, spotify.store);
       // Never move music someone is listening to on another device (a phone, the car): only when nothing plays.
@@ -584,25 +589,31 @@ export function reportSpeakerEvent(info: SpeakerEvent): void {
 // room's old id the current speaker, paused. No sound plays, and nothing that
 // someone is listening to (on a phone, in the car, in another room) moves.
 
-/** How often, at most, a household's rooms are checked this way. Tests shorten it. */
-export const KEEP_READY = { everyMs: 5 * 60_000 };
+/**
+ * How often, at most, a household's rooms are checked this way, and for how long after HomeHub last played
+ * there: past that, a parent pressing play on their phone shouldn't start music in an empty room. Tests shorten it.
+ */
+export const KEEP_READY = { everyMs: 5 * 60_000, forMs: 60 * 60_000 };
 const lastKeepReady = new Map<number, number>();
-const lastPlayedRooms = new Map<number, string[]>();
+const lastPlayedRooms = new Map<number, { roomIds: string[]; at: number; refused: boolean }>();
 
-/** Remembers where HomeHub just played, so that room is kept ready. */
+/** Remembers where HomeHub just played, so that room is kept ready for a while. */
 export function notePlayedIn(householdId: number, roomIds: string[]): void {
-  if (roomIds.length) lastPlayedRooms.set(householdId, roomIds.slice(0, MAX_PLACE_ROOMS));
+  if (roomIds.length) lastPlayedRooms.set(householdId, { roomIds: roomIds.slice(0, MAX_PLACE_ROOMS), at: Date.now(), refused: false });
 }
 
-export type KeepReadyOutcome = "throttled" | "no_room" | "busy" | "in_use" | "listed" | "unknown_id" | "transferred" | "transfer_refused" | "failed";
+export type KeepReadyOutcome = "throttled" | "no_room" | "stale" | "busy" | "in_use" | "listed" | "unknown_id" | "transferred" | "transfer_refused" | "failed";
 
 /** Never throws; at most one look per KEEP_READY.everyMs per household. */
 export async function keepRoomsReady(householdId: number, config: SonosAppConfig, store: SonosTokenStore, spotify: SpotifyLink | null): Promise<KeepReadyOutcome> {
   const now = Date.now();
   if (!spotify || now - (lastKeepReady.get(householdId) ?? 0) < KEEP_READY.everyMs) return "throttled";
   lastKeepReady.set(householdId, now);
-  const target = lastPlayedRooms.get(householdId)?.[0];
-  if (!target) return "no_room";
+  const last = lastPlayedRooms.get(householdId);
+  const target = last?.roomIds[0];
+  if (!last || !target) return "no_room";
+  // Only for a while after a play there, and not again once Spotify refused the old id (until the next play).
+  if (now - last.at > KEEP_READY.forMs || last.refused) return "stale";
   if (wakeRunning.has(householdId)) return "busy";
   let outcome: KeepReadyOutcome;
   try {
@@ -621,17 +632,18 @@ export async function keepRoomsReady(householdId: number, config: SonosAppConfig
     else if (player?.device || player?.is_playing) outcome = "busy";
     else if (group?.playback === "playing") outcome = "in_use";
     else {
-      const known = rememberedSpeakerFor(householdId, room.name);
+      const known = await rememberedSpeakerFor(householdId, room.name);
       if (!known) outcome = "unknown_id";
       else {
         outcome = await api.request("PUT", "/me/player", { device_ids: [known.id], play: false })
           .then(() => "transferred" as const, () => "transfer_refused" as const);
+        if (outcome === "transfer_refused") last.refused = true;
       }
     }
   } catch {
     outcome = "failed";
   }
-  if (outcome !== "listed" && outcome !== "no_room") reportSpeakerEvent({ event: "keep_ready", householdId, outcome });
+  if (outcome === "transferred" || outcome === "transfer_refused" || outcome === "failed") reportSpeakerEvent({ event: "keep_ready", householdId, outcome });
   return outcome;
 }
 
@@ -665,9 +677,19 @@ export async function getSonosFavorites(householdId: number, config: SonosAppCon
   const session = sonosSession(householdId, config, store);
   const value = (async () => {
     const household = encodeURIComponent(await session.sonosHouseholdId());
-    const favorites = parseSonosFavorites(await session.request("GET", `/households/${household}/favorites`));
+    const rawFavorites = await session.request("GET", `/households/${household}/favorites`);
+    const favorites = parseSonosFavorites(rawFavorites);
     // Sonos playlists are a nice-to-have: favorites still work without them.
-    const playlists = await session.request("GET", `/households/${household}/playlists`).then(parseSonosPlaylists, () => []);
+    const rawPlaylists = await session.request("GET", `/households/${household}/playlists`).catch(() => null);
+    const playlists = parseSonosPlaylists(rawPlaylists);
+    // Counts only: what Sonos sent against what was kept, to tell an empty list from one HomeHub can't read.
+    const listed = (body: unknown, key: string) => { const items = (body as Record<string, unknown> | null)?.[key]; return Array.isArray(items) ? items.length : -1; };
+    reportSpeakerEvent({
+      event: "sonos_favorites", householdId,
+      favoritesSent: listed(rawFavorites, "items"), favoritesKept: favorites.length,
+      playlistsSent: listed(rawPlaylists, "playlists"), playlistsKept: playlists.length,
+      spotifyFavorites: favorites.filter(item => /spotify/i.test(item.source ?? "")).length,
+    });
     const all = [...favorites, ...playlists];
     noteVoiceNames(householdId, "favorites", all.map(item => item.name));
     return all;
