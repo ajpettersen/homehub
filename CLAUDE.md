@@ -143,6 +143,12 @@ dark from sunset to sunrise. Railway env vars:
   and events (500) are capped, and a feed that fails keeps its last events for
   a day. Settings says why a link failed (not found, refused, too big…). The weather place is a town search
   (Open-Meteo geocoding) rounded to two decimals.
+- **The Calendar tab is a week** (`components/kiosk/KioskCalendar.tsx`):
+  Monday-based, this week and next (the server reads calendars from 8 days
+  back to 14 ahead), one colour per calendar by name, all-day and multi-day
+  events as bars. Right after a deploy calendars are still downloading
+  (`calendar.pending`, 17 s for the household's two); the screen says
+  "Loading calendar…" and re-checks every 10 s until they're in.
 - **Family events only** (Settings → Calendar & weather, `lib/calendarSorting.ts`,
   `lib/calendarSortingService.ts`, migration 0053): each calendar is labelled
   Family, Work or Mixed (stored in the encrypted calendars JSON as `kind`;
