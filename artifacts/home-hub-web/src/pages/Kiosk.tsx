@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  BellRing, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Trophy, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
+  BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Trophy, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -11,6 +11,7 @@ import { isKioskPreset, presetStyle, type KioskBackground } from "@/lib/kioskBac
 import {
   ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
 } from "@/components/kiosk/KioskReminders";
+import { KioskCooking } from "@/components/kiosk/KioskCooking";
 import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerGrid, TimerStrip, fitTimers, useKioskTimers, type KioskTimer } from "@/components/kiosk/KioskTimers";
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
@@ -40,7 +41,7 @@ interface KioskChore {
   id: string; title: string; assigneeName: string | null; assigneeColor: string | null;
   assigneeInitials: string | null; dueDate: string | null; isOverdue: boolean; points: number; awaitingApproval: boolean;
 }
-interface KioskMeal { id: string; dayOfWeek: number; mealType: string; meal: string }
+interface KioskMeal { id: string; dayOfWeek: number; mealType: string; meal: string; hasRecipe?: boolean }
 interface KioskMaintenance { id: string; title: string; propertyName: string; nextDueDate: string; isOverdue: boolean }
 interface KioskSummary {
   householdName: string;
@@ -1012,7 +1013,18 @@ function mealsFit(height: number, wide: boolean): { types: string[]; lines: numb
   return { types: MEAL_ORDER, lines: row >= 56 ? 2 : 1 };
 }
 
-function MealsTab({ summary, wide }: { summary: KioskSummary; wide: boolean }) {
+/** A meal with recipe steps opens guided cooking; the rest are plain text. */
+function MealName({ meal, className, onCook }: { meal: KioskMeal | undefined; className: string; onCook: (meal: KioskMeal) => void }) {
+  if (!meal) return <span className={`${className} text-muted-foreground/70`}>—</span>;
+  if (!meal.hasRecipe) return <span className={`${className} font-semibold`}>{meal.meal}</span>;
+  return (
+    <button type="button" onClick={() => onCook(meal)} aria-label={`Cook ${meal.meal}`} className={`${className} block w-full rounded-lg text-left font-semibold text-primary underline decoration-primary/40 decoration-2 underline-offset-4 active:bg-primary/10`}>
+      <ChefHat className="mr-1.5 inline h-[1em] w-[1em] align-[-0.125em]" />{meal.meal}
+    </button>
+  );
+}
+
+function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wide: boolean; onCook: (meal: KioskMeal) => void }) {
   const todayDow = new Date(`${summary.today}T12:00:00`).getDay();
   const [ref, height] = useHeight<HTMLElement>();
   const { types, lines } = mealsFit(height, wide);
@@ -1034,7 +1046,7 @@ function MealsTab({ summary, wide }: { summary: KioskSummary; wide: boolean }) {
                 return (
                   <div key={type} className="min-h-0 flex-1 overflow-hidden">
                     <p className="text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">{type}</p>
-                    <p className={`${CLAMP[lines]} text-lg leading-snug ${meal ? "font-semibold" : "text-muted-foreground/70"}`}>{meal ? meal.meal : "—"}</p>
+                    <MealName meal={meal} onCook={onCook} className={`${CLAMP[lines]} text-lg leading-snug`} />
                   </div>
                 );
               })}
@@ -1063,9 +1075,7 @@ function MealsTab({ summary, wide }: { summary: KioskSummary; wide: boolean }) {
               {MEAL_ORDER.map(type => {
                 const meal = summary.meals.find(item => item.dayOfWeek === dow && item.mealType === type);
                 return (
-                  <span key={type} className={`${CLAMP[lines]} text-xl leading-snug ${meal ? "font-semibold" : "text-muted-foreground/70"}`}>
-                    {meal ? meal.meal : "—"}
-                  </span>
+                  <MealName key={type} meal={meal} onCook={onCook} className={`${CLAMP[lines]} text-xl leading-snug`} />
                 );
               })}
             </li>
@@ -1330,6 +1340,8 @@ export default function Kiosk() {
   const webPlayback = useWebPlayback(() => undefined);
   const canPlayHere = signedInToApp && canPlayInThisBrowser();
   const [tab, setTab] = useState<Tab>("home");
+  // Guided cooking for one of this week's meals (read-only; its timers are the screen's own).
+  const [cooking, setCooking] = useState<{ id: string; meal: string } | null>(null);
   const fantasy = useKioskFantasy(tab === "teams");
   const tabs = fantasy.configured ? TABS : TABS.filter(t => t.id !== "teams");
   const [offline, setOffline] = useState(false);
@@ -1487,7 +1499,7 @@ export default function Kiosk() {
   const isNight = hour >= 22 || hour < 6;
   // A reminder or timer wakes the screen up, even at night.
   // So does talking to it: the clock never takes over mid-sentence.
-  if (isNight && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle") {
+  if (isNight && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle" && !cooking) {
     return <NightClock now={now} onWake={() => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); }} />;
   }
 
@@ -1521,7 +1533,7 @@ export default function Kiosk() {
         {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} exit={exit} />}
         {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
         {tab === "chores" && <ChoresTab summary={summary} shape={shape} onRefresh={() => void load()} />}
-        {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} />}
+        {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} onCook={meal => setCooking({ id: meal.id, meal: meal.meal })} />}
         {tab === "teams" && <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
       </main>
@@ -1540,7 +1552,19 @@ export default function Kiosk() {
         ))}
         <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => void voice.listen()} onStop={voice.stop} wake={<WakeIndicator status={wake} compact={shape.compact} />} wakeLabel={wakeLabel(wake)} />
       </nav>
-      {/* Timers are started by voice; when one runs out it takes over whatever tab is showing. */}
+      {cooking && (
+        <KioskCooking
+          mealId={cooking.id}
+          mealName={cooking.meal}
+          timeZone={timeZone}
+          glass={GLASS}
+          timers={timers}
+          onStartTimer={startTimer}
+          onRemoveTimer={removeTimer}
+          onClose={() => setCooking(null)}
+        />
+      )}
+      {/* Timers are started by voice (or a cooking step); when one runs out it takes over whatever tab is showing. */}
       <TimerAlarm timers={timers} onRemove={removeTimer} onAddMinute={addMinute} compact={shape.compact} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
