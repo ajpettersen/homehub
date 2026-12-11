@@ -11,7 +11,7 @@ import { REMINDER_TITLE_MAX } from "./reminders";
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
-export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "reminders";
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "reminders" | "fantasy";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type MusicControl = "play" | "pause" | "next" | "previous";
 /** How far "turn it up" moves the volume, in percent. */
@@ -26,7 +26,8 @@ export type VoiceAction =
   // These happen on the server.
   | { type: "reminder.add"; title: string; day: "today" | "tomorrow"; time: string }
   | { type: "chore.complete"; choreName: string; person: string | null }
-  | { type: "read"; topic: ReadTopic; mealType: MealType | null }
+  // person: whose fantasy team was asked about ("Liam" in "how's Liam's team doing"), for topic "fantasy".
+  | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null }
   // Music: only playback on the household's Spotify speakers (lib/kioskMusic.ts).
   | { type: "music.control"; command: MusicControl; speaker: string | null }
   | { type: "music.volume"; change: "up" | "down" | "set"; percent: number | null; speaker: string | null }
@@ -545,10 +546,21 @@ function parseChoreComplete(text: string): VoiceAction | null {
 // ---------------------------------------------------------------------------
 // Reading things out
 
+/** Contractions that look like a name's possessive ("what's", "who's"…). */
+const NOT_NAMES = new Set(["what", "who", "how", "that", "it", "let", "there", "here", "where", "when", "today", "everyone", "everybody", "somebody", "someone"]);
+
 function parseRead(text: string): VoiceAction | null {
   const asks = /^(what|what's|whats|what are|what is|which|who|when|is|are|do|does|will|how|any|read|tell|list|give|show|say|check|today's|todays|good morning|morning|brief|briefing|my day|today)\b/.test(text)
     || /\?$/.test(text);
   if (!asks) return null;
+
+  // The kids' ESPN fantasy teams: "how's Liam's team doing", "who's winning Emma's game", "how many points does my team have".
+  const team = /\b([a-z]+'s|my|our) (?:fantasy )?(?:football )?(?:team|matchup|game)\b(?! plan)/.exec(text);
+  if (team || /\bfantasy\b/.test(text)) {
+    const owner = team?.[1].endsWith("'s") ? team[1].slice(0, -2) : null;
+    const person = owner && !NOT_NAMES.has(owner) ? owner : null;
+    return { type: "read", topic: "fantasy", mealType: null, person };
+  }
 
   if (/\b(weather|temperature|forecast|degrees|outside|rain|raining|snow|snowing|sunny|cold|hot|warm|jacket|coat|umbrella)\b/.test(text)) {
     return { type: "read", topic: "weather", mealType: null };
@@ -634,6 +646,8 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   // "Put on something relaxing" names a mood, not one of the playlists.
   if (action.type === "music.playlist") return /\b(something|anything|some|music|songs?|tunes)\b/.test(action.name);
   if (action.type !== "read") return false;
+  // Fantasy scores have a fixed, free answer (lib/espnFantasyLeagues.ts).
+  if (action.topic === "fantasy") return false;
   const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
   return words.some(word => !PLAIN_READ_WORDS.has(word));
 }

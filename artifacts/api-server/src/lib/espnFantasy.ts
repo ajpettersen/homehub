@@ -687,3 +687,101 @@ export function teamView(snapshot: LeagueSnapshot, teamId: number): TeamView | n
     },
   };
 }
+
+// ── what voice says ───────────────────────────────────────────────────────────
+
+export interface KioskFantasyTeam {
+  key: string;
+  memberId: number;
+  memberName: string;
+  color: string;
+  initials: string;
+  sport: FantasySport;
+  leagueName: string;
+  /** A plain-language problem (private league, ESPN down…), or null. */
+  problem: string | null;
+  /** The scores shown are older data kept through an ESPN problem. */
+  stale: boolean;
+  seasonOver: boolean;
+  updatedAt: number | null;
+  view: TeamView | null;
+}
+
+const pts = (value: number): string => (Number.isInteger(value) ? String(value) : value.toFixed(1));
+
+/**
+ * A few plain lines per kid for the voice assistant's context. It goes in as
+ * quoted user data (team names are chosen by strangers in the league).
+ */
+export function fantasyVoiceLines(teams: KioskFantasyTeam[]): string[] {
+  return teams.map(entry => {
+    const head = `${entry.memberName}'s ESPN fantasy ${entry.sport === "ffl" ? "football" : "league"} team`;
+    if (!entry.view) return `${head} (${entry.leagueName}): ${entry.problem ?? "no data"}`;
+    const { team, teamCount, matchup } = entry.view;
+    const parts = [`${head} "${team.name}" in "${entry.leagueName}": record ${recordText(team)}, ${ordinal(team.standing)} of ${teamCount}.`];
+    if (!matchup) {
+      parts.push(entry.seasonOver ? "The season is over." : "No game this week.");
+    } else if (!matchup.opponent) {
+      parts.push(`Week ${matchup.week}: a bye, ${pts(matchup.myPoints)} points.`);
+    } else {
+      const state = matchup.result ? `final, ${matchup.result}` : `${matchup.leftToPlay} starters still to play or playing`;
+      parts.push(`Week ${matchup.week}${matchup.playoff ? " (playoffs)" : ""} vs "${matchup.opponent.name}": ${pts(matchup.myPoints)} to ${pts(matchup.opponent.points)} (${state}).`);
+      const projected = matchup.myProjected !== null && matchup.opponent.projected !== null
+        ? ` Projected ${pts(matchup.myProjected)} to ${pts(matchup.opponent.projected)}.` : "";
+      if (projected) parts.push(projected.trim());
+      const top = [...matchup.starters].sort((a, b) => b.points - a.points)[0];
+      if (top && top.points > 0) parts.push(`Top scorer: ${top.name} (${pts(top.points)}).`);
+    }
+    if (entry.stale) parts.push("(ESPN isn't answering; these are the last scores we had.)");
+    return parts.join(" ");
+  });
+}
+
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+}
+
+const spokenPoints = (value: number): string => String(Math.round(value));
+const firstName = (name: string): string => name.replace(/^\[[^\]]*\]\s*/, "").split(/\s+/)[0] || name;
+
+function spokenTeam(entry: KioskFantasyTeam, withRecord: boolean, other = false): string {
+  const who = `${firstName(entry.memberName)}'s ${other ? "other " : ""}team`;
+  if (!entry.view) return `I can't get ${who} from ESPN right now.`;
+  const { team, teamCount, matchup } = entry.view;
+  const standing = `${team.wins} and ${team.losses}${team.ties ? ` and ${team.ties}` : ""}, in ${ordinal(team.standing)} place of ${teamCount}`;
+  if (!matchup) {
+    return entry.seasonOver ? `${who} is done for the season. They finished ${standing}.` : `${who} has no game this week. They're ${standing}.`;
+  }
+  const mine = spokenPoints(matchup.myPoints);
+  const record = withRecord ? ` They're ${standing}.` : "";
+  if (!matchup.opponent) return `${who} has a bye this week, with ${mine} points.${record}`;
+  const theirs = spokenPoints(matchup.opponent.points);
+  if (matchup.result === "won") return `${who} won this week, ${mine} to ${theirs}!${record}`;
+  if (matchup.result === "lost") return `${who} lost this week, ${mine} to ${theirs}.${record}`;
+  if (matchup.result === "tied") return `${who} tied this week, ${mine} to ${theirs}.${record}`;
+  const diff = matchup.myPoints - matchup.opponent.points;
+  const state = Math.abs(diff) < 0.05 ? "is tied" : diff > 0 ? "is winning" : "is behind";
+  const left = matchup.leftToPlay === 0 ? "and all their players are done"
+    : `with ${matchup.leftToPlay} ${matchup.leftToPlay === 1 ? "player" : "players"} still to play`;
+  return `${who} ${state}, ${mine} to ${theirs}, ${left}.${record}`;
+}
+
+/**
+ * The free, fixed answer to "how's Liam's team doing?". It never says team
+ * names out loud (strangers in the league choose those), only scores and
+ * the kid's own name.
+ */
+export function fantasySpokenReply(teams: KioskFantasyTeam[] | null, person: string | null): string {
+  if (teams === null) return "I can't get the fantasy scores right now.";
+  if (teams.length === 0) return "No fantasy teams are set up yet. A parent can add them in HomeHub's settings.";
+  const named = person
+    ? teams.filter(entry => entry.memberName.toLowerCase().split(/[^a-z']+/).includes(person.toLowerCase()))
+    : [];
+  if (named.length > 0) return named.map((entry, index) => spokenTeam(entry, named.length === 1, index > 0)).join(" ");
+  if (teams.length === 1) return spokenTeam(teams[0], true);
+  const intro = person ? `I don't know ${person}'s team. ` : "";
+  const shown = teams.slice(0, 4);
+  return intro + shown.map((entry, index) => spokenTeam(entry, false, shown.slice(0, index).some(earlier => earlier.memberId === entry.memberId))).join(" ");
+}

@@ -5,13 +5,14 @@ import {
   getLeagueSnapshot,
   normalizeEspnLogin,
   problemMessage,
-  recordText,
   teamView,
   type EspnLogin,
   type FantasySport,
+  type KioskFantasyTeam,
   type LeagueResult,
-  type TeamView,
 } from "./espnFantasy";
+
+export { fantasySpokenReply, fantasyVoiceLines, type KioskFantasyTeam } from "./espnFantasy";
 
 // Where the household's ESPN leagues and "which team is whose" are kept, and
 // the read-only view the wall screen and voice get from them. A private
@@ -147,23 +148,6 @@ export async function savePicks(householdId: number, leagueRowId: number, picks:
 
 // ── what the wall screen shows ────────────────────────────────────────────────
 
-export interface KioskFantasyTeam {
-  key: string;
-  memberId: number;
-  memberName: string;
-  color: string;
-  initials: string;
-  sport: FantasySport;
-  leagueName: string;
-  /** A plain-language problem (private league, ESPN down…), or null. */
-  problem: string | null;
-  /** The scores shown are older data kept through an ESPN problem. */
-  stale: boolean;
-  seasonOver: boolean;
-  updatedAt: number | null;
-  view: TeamView | null;
-}
-
 /** Every kid's team, for /api/kiosk/fantasy and voice. Never throws for ESPN problems. */
 export async function loadKioskFantasy(householdId: number): Promise<KioskFantasyTeam[]> {
   const [leagues, members] = await Promise.all([
@@ -203,40 +187,4 @@ export async function loadKioskFantasy(householdId: number): Promise<KioskFantas
     }
   });
   return teams.sort((a, b) => a.memberName.localeCompare(b.memberName) || a.leagueName.localeCompare(b.leagueName));
-}
-
-const pts = (value: number): string => (Number.isInteger(value) ? String(value) : value.toFixed(1));
-
-/**
- * A few plain lines per kid for the voice assistant's context. It goes in as
- * quoted user data (team names are chosen by strangers in the league).
- */
-export function fantasyVoiceLines(teams: KioskFantasyTeam[]): string[] {
-  return teams.map(entry => {
-    const head = `${entry.memberName}'s ESPN fantasy ${entry.sport === "ffl" ? "football" : "league"} team`;
-    if (!entry.view) return `${head} (${entry.leagueName}): ${entry.problem ?? "no data"}`;
-    const { team, teamCount, matchup } = entry.view;
-    const parts = [`${head} "${team.name}" in "${entry.leagueName}": record ${recordText(team)}, ${ordinal(team.standing)} of ${teamCount}.`];
-    if (!matchup) {
-      parts.push(entry.seasonOver ? "The season is over." : "No game this week.");
-    } else if (!matchup.opponent) {
-      parts.push(`Week ${matchup.week}: a bye, ${pts(matchup.myPoints)} points.`);
-    } else {
-      const state = matchup.result ? `final, ${matchup.result}` : `${matchup.leftToPlay} starters still to play or playing`;
-      parts.push(`Week ${matchup.week}${matchup.playoff ? " (playoffs)" : ""} vs "${matchup.opponent.name}": ${pts(matchup.myPoints)} to ${pts(matchup.opponent.points)} (${state}).`);
-      const projected = matchup.myProjected !== null && matchup.opponent.projected !== null
-        ? ` Projected ${pts(matchup.myProjected)} to ${pts(matchup.opponent.projected)}.` : "";
-      if (projected) parts.push(projected.trim());
-      const top = [...matchup.starters].sort((a, b) => b.points - a.points)[0];
-      if (top && top.points > 0) parts.push(`Top scorer: ${top.name} (${pts(top.points)}).`);
-    }
-    if (entry.stale) parts.push("(ESPN isn't answering; these are the last scores we had.)");
-    return parts.join(" ");
-  });
-}
-
-export function ordinal(n: number): string {
-  const tens = n % 100;
-  if (tens >= 11 && tens <= 13) return `${n}th`;
-  return `${n}${["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
 }

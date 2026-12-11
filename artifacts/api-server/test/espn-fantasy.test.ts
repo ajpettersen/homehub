@@ -14,6 +14,9 @@ import {
   cleanName,
 } from "../src/lib/espnFantasy";
 import { ESPN_LOGIN_PURPOSE, decryptSecret, encryptSecret } from "../src/lib/hatchCrypto";
+import { fantasySpokenReply, fantasyVoiceLines, ordinal, type KioskFantasyTeam } from "../src/lib/espnFantasy";
+import { parseVoiceCommand, voiceNeedsAi } from "../src/lib/voiceCommands";
+import { describeHousehold } from "../src/lib/voiceAi";
 // @ts-expect-error plain JS test helper
 import { FAKE_LOGIN, startFakeEspn } from "./fakeEspn.mjs";
 
@@ -196,5 +199,55 @@ const idle = { live: false, nextKickoff: null } as Parameters<typeof snapshotTtl
 assert.equal(snapshotTtl(idle, 0), 600_000);
 assert.equal(snapshotTtl({ ...idle, nextKickoff: 120_000 }, 0), 125_000);
 assert.equal(snapshotTtl({ ...idle, nextKickoff: 1_000 }, 0), 60_000);
+
+// ── voice ─────────────────────────────────────────────────────────────────────
+const fantasyRead = (said: string) => parseVoiceCommand(said, { localTime: "18:00" });
+assert.deepEqual(fantasyRead("How's Liam's team doing?"), { type: "read", topic: "fantasy", mealType: null, person: "liam" });
+assert.deepEqual(fantasyRead("who's winning Emma's game"), { type: "read", topic: "fantasy", mealType: null, person: "emma" });
+assert.deepEqual(fantasyRead("how many points does my team have"), { type: "read", topic: "fantasy", mealType: null, person: null });
+assert.deepEqual(fantasyRead("what's the score in my fantasy league"), { type: "read", topic: "fantasy", mealType: null, person: null });
+assert.equal(voiceNeedsAi(fantasyRead("How's Liam's team doing?"), "How's Liam's team doing?"), false, "fantasy scores are a free, fixed answer");
+assert.notEqual((fantasyRead("what's our game plan for today") as { topic?: string }).topic, "fantasy");
+assert.notEqual((fantasyRead("what's the weather") as { topic?: string }).topic, "fantasy");
+assert.notEqual(fantasyRead("bench Mahomes on my team").type, "read", "no lineup changes, ever");
+
+const forgedSnapshot = (await (async () => {
+  clock = Date.UTC(2026, 11, 13, 20, 0, 0);
+  const again = await startFakeEspn({ now: () => clock });
+  try {
+    forgetEspnCache();
+    return (await getLeagueSnapshot({ sport: "ffl", leagueId: "111111", env: { ESPN_FANTASY_API_URL: again.url }, now: clock })).snapshot!;
+  } finally {
+    await again.close();
+  }
+})());
+const entry = (memberName: string, teamId: number): KioskFantasyTeam => ({
+  key: `1:${teamId}`, memberId: teamId, memberName, color: "#000", initials: memberName[0], sport: "ffl",
+  leagueName: forgedSnapshot.leagueName, problem: null, stale: false, seasonOver: false, updatedAt: clock,
+  view: teamView(forgedSnapshot, teamId),
+});
+const kids = [entry("Liam Pettersen", 1), entry("Emma Pettersen", 4), entry("Nora", 9)];
+const liamSays = fantasySpokenReply(kids, "liam");
+assert.match(liamSays, /^Liam's team is behind, \d+ to \d+, with 5 players still to play\. They're 10 and 3, in 1st place of 10\.$/);
+assert.ok(!liamSays.includes("Lightning") && !liamSays.includes("End Zone"), "team names (chosen by strangers) aren't read aloud");
+assert.match(fantasySpokenReply(kids, "emma"), /^Emma's team is winning/);
+assert.match(fantasySpokenReply(kids, "nora"), /^Nora's team has no game this week\. They're 2 and 10 and 1, in 9th place of 10\.$/);
+assert.match(fantasySpokenReply([kids[1], { ...kids[2], memberId: kids[1].memberId, memberName: "Emma Pettersen" }], "emma"), /^Emma's team is winning.*\. Emma's other team has no game this week\. They're 2 and 10 and 1/);
+assert.match(fantasySpokenReply(kids, "zed"), /^I don't know zed's team\. Liam's team/);
+assert.match(fantasySpokenReply([kids[0]], null), /^Liam's team is behind/);
+assert.match(fantasySpokenReply([], null), /No fantasy teams are set up yet/);
+assert.match(fantasySpokenReply(null, null), /can't get the fantasy scores/);
+assert.match(fantasySpokenReply([{ ...kids[0], view: null, problem: "x" }], null), /can't get Liam's team/);
+assert.equal(ordinal(1), "1st"); assert.equal(ordinal(12), "12th"); assert.equal(ordinal(22), "22nd"); assert.equal(ordinal(13), "13th");
+
+// The AI gets the summary as household data (a user message), not as rules.
+const lines = fantasyVoiceLines(kids);
+assert.match(lines[0], /^Liam Pettersen's ESPN fantasy football team "Liam's Lightning" in "Pettersen Family League": record 10-3, 1st of 10\. Week 14 \(playoffs\) vs "Emma's End Zone"/);
+const household = describeHousehold({
+  dateLabel: "Sunday, December 13, 2026", localTime: "14:00", family: [], events: null, meals: [], chores: [], reminders: [],
+  weather: null, music: { connected: false, nowPlaying: null, speakers: [], playlists: [] }, timers: [], generalQuestions: true, fantasy: lines,
+});
+assert.ok(household.includes("Fantasy teams (ESPN, read-only"));
+assert.ok(household.includes("Liam's Lightning"));
 
 console.log("espn-fantasy tests passed");
