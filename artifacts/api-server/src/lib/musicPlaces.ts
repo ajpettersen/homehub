@@ -240,3 +240,48 @@ export function placeNotFoundReply(spoken: string, known: string[], hasOtherSpea
 export function roomNotInSpotifyReply(roomNames: string[]): string {
   return `Spotify can't see ${spokenPlace(roomNames.slice(0, 1))} right now. Play something there once from the Spotify or Sonos app, then try again.`;
 }
+
+/** A place the wall screen remembers (the Music tab's last choice): "everywhere", "room:<Sonos id>" or "speaker:<Spotify id>". Anything else is ignored. */
+export function cleanLastPlace(value: unknown): string | null {
+  return typeof value === "string" && value.length <= 120 && /^(?:everywhere|room:[\w:.\-]+|group:[\w:.\-]+(?:,[\w:.\-]+){0,19}|speaker:[\w]+)$/.test(value) ? value : null;
+}
+
+/**
+ * Where "play X" goes when nobody named a place and Spotify has nothing
+ * playing: a Sonos room that's playing, else the last place this screen
+ * played to, else the household's default (Settings → Voice). null = ask.
+ */
+export function pickFallbackPlace(input: {
+  rooms: PlaceRoom[];
+  groups: Array<{ roomIds: string[]; playback: string }>;
+  speakers: PlaceSpeaker[];
+  lastPlace: string | null;
+  defaultPlace: string | null;
+}): { kind: "rooms"; rooms: PlaceRoom[] } | { kind: "speaker"; name: string } | null {
+  const { rooms, groups, speakers, lastPlace, defaultPlace } = input;
+  const playing = groups.find(group => group.playback === "playing");
+  if (playing) {
+    const found = rooms.filter(room => playing.roomIds.includes(room.id));
+    if (found.length) return { kind: "rooms", rooms: found };
+  }
+  if (lastPlace === "everywhere" && rooms.length) return { kind: "rooms", rooms: [...rooms] };
+  if (lastPlace?.startsWith("room:")) {
+    const room = rooms.find(item => item.id === lastPlace.slice(5));
+    if (room) return { kind: "rooms", rooms: [room] };
+  }
+  if (lastPlace?.startsWith("group:")) {
+    // Rooms played together from the Music tab: those that still exist.
+    const ids = lastPlace.slice(6).split(",");
+    const found = rooms.filter(room => ids.includes(room.id));
+    if (found.length) return { kind: "rooms", rooms: found };
+  }
+  if (lastPlace?.startsWith("speaker:")) {
+    const speaker = speakers.find(item => item.id === lastPlace.slice(8));
+    if (speaker) return { kind: "speaker", name: speaker.name };
+  }
+  if (defaultPlace) {
+    const found = matchPlaces(defaultPlace, rooms, speakers);
+    if (found.kind === "match") return found.target.kind === "rooms" ? { kind: "rooms", rooms: found.target.rooms } : { kind: "speaker", name: found.target.speaker.name };
+  }
+  return null;
+}

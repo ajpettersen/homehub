@@ -42,6 +42,12 @@ export type VoiceAction =
   // One of the household's playlists if the name matches one, otherwise the best Spotify search result.
   | { type: "music.playlist"; name: string; speaker: string | null; prefer: MusicKind | null }
   | { type: "music.status" }
+  // "Shuffle" / "stop shuffling": Spotify's shuffle for what's playing (playback state only).
+  | { type: "music.shuffle"; on: boolean }
+  // "Play more like this": more by whoever is playing now.
+  | { type: "music.more" }
+  // "Turn it off in 20 minutes": the screen pauses the music then (a sleep timer; it runs on the screen, like timers).
+  | { type: "music.sleep"; seconds: number }
   // Only from the AI (lib/voiceAi.ts): a short spoken answer, about the
   // household's own day or (if a parent allows it) a simple general question.
   | { type: "answer"; reply: string; general: boolean }
@@ -372,7 +378,21 @@ function splitSpeaker(text: string): { rest: string; speaker: string | null } {
 // Anything that would change the Spotify account is refused outright.
 const MUSIC_ACCOUNT_CHANGE = /\b(like|love|heart|save|follow|unfollow|add|remove|delete|create|make|rename|edit|share|download|subscribe)\b.*\b(songs?|tracks?|playlists?|albums?|artists?|library|podcasts?|episodes?|favou?rites?)\b|^(like|love|heart|save|favou?rite) (this|it|that)( song| track)?$|\b(spotify) (account|password|plan|premium|subscription|settings?)\b/;
 
+/** "Turn it off in 20 minutes", "stop the music in an hour", "sleep timer for 30 minutes". */
+function parseSleep(text: string): VoiceAction | null {
+  const sleep = /^(?:(?:turn|switch) (?:it|the music|this|that|music)(?: off)?|stop (?:it|the music|this|music|playing)|pause (?:it|the music|this|music)|(?:set |start )?(?:a )?sleep timer|music off)\b(?: off)? (?:in|for|after) (.+)$/.exec(text);
+  if (!sleep) return null;
+  const duration = parseDuration(sleep[1]);
+  if (!duration || duration.seconds < 60 || duration.seconds > 4 * 3600) return null;
+  return { type: "music.sleep", seconds: Math.round(duration.seconds) };
+}
+
 function parseMusic(text: string): VoiceAction | null {
+  if (/^(?:(?:play )?(?:more|something|some more|songs|music) (?:like (?:this|that|this song|this one|that song))|more (?:of )?(?:this|that|like this)|play more(?: songs)?(?: (?:by|from) (?:them|this artist|this band|her|him|this singer))?|more (?:songs )?(?:by|from) (?:them|this artist|this band|her|him))$/.test(text)) {
+    return { type: "music.more" };
+  }
+  if (/^(?:shuffle|shuffle (?:it|this|the music|this playlist|these|the songs|songs|on)|turn on shuffle|turn shuffle on|mix it up)$/.test(text)) return { type: "music.shuffle", on: true };
+  if (/^(?:stop shuffling|unshuffle|turn off shuffle|turn shuffle off|shuffle off|no shuffle|play (?:it )?in order)$/.test(text)) return { type: "music.shuffle", on: false };
   if (/^(what's|what is|whats) (playing|this song|that song|the song|this track)\b|^what song is (this|that|playing)|^(who|what band) (sings|is singing|is this|is playing)\b|^what (are we|am i) listening to/.test(text)) {
     return { type: "music.status" };
   }
@@ -381,14 +401,14 @@ function parseMusic(text: string): VoiceAction | null {
   const noun = MUSIC_NOUN;
   const exact = (pattern: string) => new RegExp(`^(?:${pattern})$`).test(rest);
 
-  if (exact(String.raw`(?:pause|stop|halt|turn off|switch off|kill)(?: ${noun})?|${noun} (?:off|stop)|pause (?:it|this)(?: for a (?:second|minute))?`)
+  if (exact(String.raw`(?:pause|stop|halt|turn off|switch off|kill)(?: ${noun})?|${noun} (?:off|stop)|pause (?:it|this)(?: for a (?:second|minute))?|turn (?:it|this|that) off`)
     && rest !== "stop" && !(rest === "turn off" && !speaker)) {
     return { type: "music.control", command: "pause", speaker };
   }
   if (exact(String.raw`(?:play|resume|unpause|continue|start|turn on|switch on|keep playing|put on)(?: ${noun})?(?: again| back on)?|(?:resume|start|continue) playing(?: ${noun})?`)) {
     return { type: "music.control", command: "play", speaker };
   }
-  if (exact(String.raw`(?:skip|next|skip ahead|skip forward)(?: (?:this|the|to the next|ahead))?(?: (?:song|track|one))?|(?:next|another|different) (?:song|track)|(?:change|switch) (?:the )?(?:song|track)|play (?:the )?next(?: song| track| one)?`)) {
+  if (exact(String.raw`(?:skip|next|skip ahead|skip forward)(?: (?:this|the|to the next|ahead))?(?: (?:song|track|one))?|(?:next|another|different) (?:song|track)|(?:change|switch) (?:the )?(?:song|track)|play (?:the )?next(?: song| track| one| 1)?|next (?:one|1)`)) {
     return { type: "music.control", command: "next", speaker };
   }
   if (exact(String.raw`(?:previous|go back|back|last)(?: (?:a |one ))?(?: (?:song|track|one))?|(?:play|go to) (?:the )?(?:previous|last)(?: (?:song|track|one))?|(?:replay|restart) (?:this|the) (?:song|track)`)) {
@@ -431,7 +451,7 @@ function parseMusic(text: string): VoiceAction | null {
     // "taylor swift music", "some kidz bop songs": the artist.
     const artistMusic = /^(?:some |a few )?(.+?) (?:music|songs|tunes)$/.exec(said);
     if (by) [said, prefer] = [by[1], "artist"];
-    else if (artistMusic && !/^(?:some|any|the|my|our|this|that|more|other|good|new|relaxing|happy|quiet|calm|chill|fun|party|dance|christmas|holiday|kids|kid|bedtime|sleep|dinner|background)$/.test(artistMusic[1]) && !/\b(?:something|anything)\b/.test(artistMusic[1])) [said, prefer] = [artistMusic[1], "artist"];
+    else if (artistMusic && !/^(?:some|any|the|my|our|this|that|more|other|good|new|relaxing|happy|quiet|calm|chill|chilled|fun|party|dance|dancing|christmas|holiday|kids|kid|bedtime|sleep|sleepy|dinner|background|workout|exercise|running|study|studying|focus|homework|cleaning|morning|road trip|summer|upbeat|sad|loud|soft|rock|pop|jazz|classical|country|rap|hip hop|lullaby|lullabies)$/.test(artistMusic[1]) && !/\b(?:something|anything)\b/.test(artistMusic[1])) [said, prefer] = [artistMusic[1], "artist"];
     else if (song && !/^(?:a|any|some|this|that|another|next|new)$/.test(song[1])) [said, prefer] = [song[1], "track"];
     else if (album) [said, prefer] = [album[1], "album"];
     else if (/\bsoundtrack\b/.test(said)) prefer = "album";
@@ -692,6 +712,9 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
     return { type: "refused", reply: ONE_AT_A_TIME_REPLY };
   }
 
+  // Before timers: "sleep timer for 30 minutes" turns the music off, it doesn't ring.
+  const sleep = parseSleep(text);
+  if (sleep) return sleep;
   const timer = parseTimer(text);
   if (timer) return timer;
 
@@ -1011,7 +1034,7 @@ export type MusicPlan =
   // Not one of the household's playlists: search Spotify and play the best result (routes/kioskVoice.ts).
   | { kind: "search"; query: string; prefer: MusicKind | null; deviceId: string | null; where: string };
 
-type MusicAction = Extract<VoiceAction, { type: `music.${string}` }>;
+type MusicAction = Extract<VoiceAction, { type: "music.control" | "music.volume" | "music.playlist" | "music.status" }>;
 
 export type MusicPick =
   | { kind: "reply"; reply: string }

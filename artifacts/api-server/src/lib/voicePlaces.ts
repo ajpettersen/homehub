@@ -26,7 +26,7 @@ import {
 } from "./musicPlaces";
 import { roomProblemReply } from "./voiceSonos";
 
-export type VoiceMusicAction = Extract<VoiceAction, { type: `music.${string}` }>;
+export type VoiceMusicAction = Extract<VoiceAction, { type: "music.control" | "music.volume" | "music.playlist" | "music.status" }>;
 
 export type VoicePlace =
   /** No place said (or one the person didn't say): music works as before. */

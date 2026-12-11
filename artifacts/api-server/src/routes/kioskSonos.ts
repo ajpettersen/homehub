@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { forgetDuck } from "../lib/voiceDuck";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { SONOS_FAVORITE_ID, SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { parsePlaceRooms } from "../lib/kioskMusic";
@@ -76,6 +77,8 @@ router.post("/kiosk/sonos/:action", requireKioskPairing, async (req, res) => {
   const spotify = spotifyConfig();
   try {
     await runSonosCommand(scope.householdId, command, config, sonosTokenStore, spotify ? { config: spotify, store: spotifyTokenStore } : null);
+    // A volume or regroup by hand: voice mustn't later put its old volume back (only once it worked).
+    if (command.kind !== "play" && command.kind !== "pause" && command.kind !== "next") forgetDuck(scope.householdId);
     res.json({ ok: true });
   } catch (err) {
     const known = err instanceof SonosError ? err.problem : "unavailable";

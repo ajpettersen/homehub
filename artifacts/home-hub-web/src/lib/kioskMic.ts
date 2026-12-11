@@ -1,0 +1,148 @@
+// The wall screen's one open microphone, shared. When the wake name is on,
+// its listener (KioskWake) keeps the microphone open and hands every chunk of
+// sound here. Talk records from the same sound instead of opening the
+// microphone again, which on Android takes long enough to lose the first
+// words after "Hey Homie". Nothing here leaves the tablet until Talk sends a
+// finished clip, exactly as before.
+
+/** Recent sound kept for a recording that starts with a wake (its first words came before the wake was spotted). */
+const RING_MS = 2_000;
+/** What Talk sends: 16 kHz, 16-bit mono WAV (what transcription works at; 10 s ≈ 320 KB). */
+const OUT_RATE = 16_000;
+
+interface Chunk { samples: Float32Array; rate: number; at: number }
+
+let ring: Chunk[] = [];
+let lastChunkAt = 0;
+const listeners = new Set<(chunk: Chunk) => void>();
+
+/** From the wake listener: one chunk of microphone sound (copied; the caller may hand its buffer on). */
+export function pushMicChunk(samples: Float32Array, rate: number): void {
+  const chunk = { samples: samples.slice(), rate, at: performance.now() };
+  lastChunkAt = chunk.at;
+  ring.push(chunk);
+  const cutoff = chunk.at - RING_MS;
+  while (ring.length && ring[0].at < cutoff) ring.shift();
+  for (const listener of listeners) listener(chunk);
+}
+
+/** The wake listener stopped (page hidden, quiet hours, an error): there's no shared sound. */
+export function micStopped(): void {
+  ring = [];
+  lastChunkAt = 0;
+}
+
+/** True while the wake listener's microphone is running and handing sound over. */
+export function sharedMicLive(): boolean {
+  return lastChunkAt > 0 && performance.now() - lastChunkAt < 500;
+}
+
+function rms(samples: Float32Array): number {
+  let sum = 0;
+  for (const sample of samples) sum += sample * sample;
+  return Math.sqrt(sum / Math.max(1, samples.length));
+}
+
+export interface SharedRecording {
+  /** Stops listening and returns the clip (WAV), or null if there was nothing. */
+  stop(): Blob | null;
+  /** Throws it away. */
+  cancel(): void;
+}
+
+/**
+ * Records from the shared microphone. `preRollMs` of sound from before now is
+ * included (for a wake: the words right after the name). `onLevel` gets each
+ * chunk's loudness and duration, for the end-of-speech check.
+ */
+export function recordSharedMic(options: { preRollMs: number; maxMs: number; onLevel: (level: number, ms: number) => void }): SharedRecording {
+  const now = performance.now();
+  const chunks: Chunk[] = ring.filter(chunk => chunk.at >= now - options.preRollMs);
+  let total = chunks.reduce((ms, chunk) => ms + (chunk.samples.length / chunk.rate) * 1000, 0);
+  let done = false;
+  const listener = (chunk: Chunk) => {
+    if (done || total >= options.maxMs) return;
+    chunks.push(chunk);
+    const ms = (chunk.samples.length / chunk.rate) * 1000;
+    total += ms;
+    options.onLevel(rms(chunk.samples), ms);
+  };
+  listeners.add(listener);
+  const finish = () => {
+    done = true;
+    listeners.delete(listener);
+  };
+  return {
+    stop() {
+      finish();
+      if (!chunks.length) return null;
+      return encodeWav(chunks);
+    },
+    cancel: finish,
+  };
+}
+
+/** Joins the chunks, brings them down to 16 kHz and wraps them as a plain PCM WAV. */
+export function encodeWav(chunks: Array<{ samples: Float32Array; rate: number }>): Blob {
+  const parts = chunks.map(chunk => resample(chunk.samples, chunk.rate));
+  const length = parts.reduce((sum, part) => sum + part.length, 0);
+  const buffer = new ArrayBuffer(44 + length * 2);
+  const view = new DataView(buffer);
+  const text = (at: number, value: string) => { for (let i = 0; i < value.length; i++) view.setUint8(at + i, value.charCodeAt(i)); };
+  text(0, "RIFF");
+  view.setUint32(4, 36 + length * 2, true);
+  text(8, "WAVE");
+  text(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, OUT_RATE, true);
+  view.setUint32(28, OUT_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, "data");
+  view.setUint32(40, length * 2, true);
+  let offset = 44;
+  for (const part of parts) {
+    for (const sample of part) {
+      const clamped = Math.max(-1, Math.min(1, sample));
+      view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function resample(samples: Float32Array, rate: number): Float32Array {
+  if (rate === OUT_RATE) return samples;
+  const ratio = rate / OUT_RATE;
+  const out = new Float32Array(Math.floor(samples.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    // Averaging the span is a cheap low-pass, so higher rates don't alias.
+    const from = Math.floor(i * ratio);
+    const to = Math.min(samples.length, Math.max(from + 1, Math.floor((i + 1) * ratio)));
+    let sum = 0;
+    for (let j = from; j < to; j++) sum += samples[j];
+    out[i] = sum / (to - from);
+  }
+  return out;
+}
+
+let wakeHeardAt = 0;
+let wakeSpotLagMs: number | null = null;
+/** The wake listener heard the name (performance.now()), and how far behind real time it was. */
+export function noteWakeHeard(at: number, spotLagMs: number | null): void {
+  wakeHeardAt = at;
+  wakeSpotLagMs = spotLagMs;
+}
+/** The last wake, if it was within `withinMs`. */
+export function recentWake(withinMs = 1_500): { at: number; spotLagMs: number | null } | null {
+  return wakeHeardAt && performance.now() - wakeHeardAt < withinMs ? { at: wakeHeardAt, spotLagMs: wakeSpotLagMs } : null;
+}
+
+/** Wake timings for tuning on the real tablet (numbers only), kept on window for the console and sent with the warm-up. */
+export interface WakeTiming { spotMs: number; chimeMs: number; recordingMs: number; load: number | null }
+export function noteWakeTiming(timing: WakeTiming): void {
+  const w = window as unknown as { __homehubWakeTimings?: WakeTiming[] };
+  w.__homehubWakeTimings = [...(w.__homehubWakeTimings ?? []), timing].slice(-20);
+}

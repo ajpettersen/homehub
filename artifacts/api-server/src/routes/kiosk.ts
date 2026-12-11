@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { forgetDuck } from "../lib/voiceDuck";
 import { logger } from "../lib/logger";
 import {
   db,
@@ -491,6 +492,8 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
   try {
     const allowExplicit = command.kind === "play_item" || command.kind === "play" ? await getAllowExplicit(scope.householdId) : false;
     await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
+    // Set by hand: voice mustn't later put its old volume back (only once it worked).
+    if (command.kind === "volume" || command.kind === "transfer") forgetDuck(scope.householdId);
     res.json({ ok: true });
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";

@@ -649,3 +649,61 @@ console.log("voice command tests passed");
   assert.equal(plan({ type: "music.control", command: "pause", speaker: null }, blind as never).kind, "reply");
   console.log("music by voice checks passed");
 }
+
+// ---------------------------------------------------------------------------
+// Alexa-style asks, all free and all playback only.
+
+{
+  const { parseVoiceCommand: parse, voiceNeedsAi: needsAi } = await import("../src/lib/voiceCommands");
+  const { cleanLastPlace, pickFallbackPlace } = await import("../src/lib/musicPlaces");
+  const want: Array<[string, Record<string, unknown>]> = [
+    ["turn it off in 20 minutes", { type: "music.sleep", seconds: 1200 }],
+    ["stop the music in half an hour", { type: "music.sleep", seconds: 1800 }],
+    ["sleep timer for 30 minutes", { type: "music.sleep", seconds: 1800 }],
+    ["play more like this", { type: "music.more" }],
+    ["more of this", { type: "music.more" }],
+    ["play more by this artist", { type: "music.more" }],
+    ["shuffle", { type: "music.shuffle", on: true }],
+    ["turn on shuffle", { type: "music.shuffle", on: true }],
+    ["stop shuffling", { type: "music.shuffle", on: false }],
+    ["play the next one", { type: "music.control", command: "next" }],
+    ["next one", { type: "music.control", command: "next" }],
+    ["turn it off", { type: "music.control", command: "pause" }],
+    ["who sings this", { type: "music.status" }],
+    ["louder", { type: "music.volume", change: "up" }],
+    ["and turn it up", { type: "music.volume", change: "up" }],
+  ];
+  for (const [said, expected] of want) {
+    const action = parse(said) as Record<string, unknown>;
+    for (const [key, value] of Object.entries(expected)) assert.deepEqual(action[key], value, `${said}: ${key}`);
+    assert.equal(needsAi(action as never, said), false, `${said} should be free`);
+  }
+  // A plain timer is still a timer, and too short or too long a sleep isn't a sleep timer.
+  assert.equal(parse("set a timer for 30 minutes").type, "timer.start");
+  assert.notEqual(parse("turn it off in 10 hours").type, "music.sleep");
+  // Moods and activities go to the AI to pick something that fits.
+  for (const said of ["play something for a party", "play some workout music", "play something chill"]) assert.equal(needsAi(parse(said), said), true, said);
+
+  assert.equal(cleanLastPlace("room:RINCON_123:4"), "room:RINCON_123:4");
+  assert.equal(cleanLastPlace("everywhere"), "everywhere");
+  assert.equal(cleanLastPlace("speaker:abc123"), "speaker:abc123");
+  assert.equal(cleanLastPlace("group:RINCON_1:4,RINCON_2:4"), "group:RINCON_1:4,RINCON_2:4");
+  assert.equal(cleanLastPlace("javascript:alert(1)"), null);
+  assert.equal(cleanLastPlace({}), null);
+
+  const rooms = [{ id: "a", name: "Sport Court" }, { id: "b", name: "Kitchen" }];
+  const speakers = [{ id: "e1", name: "Kitchen Echo" }];
+  const idle = [{ roomIds: ["a"], playback: "idle" }, { roomIds: ["b"], playback: "paused" }];
+  // 1. The room that's playing.
+  assert.deepEqual(pickFallbackPlace({ rooms, groups: [{ roomIds: ["b"], playback: "playing" }], speakers, lastPlace: "room:a", defaultPlace: "Sport Court" }), { kind: "rooms", rooms: [rooms[1]] });
+  // 2. The last place this screen used.
+  assert.deepEqual(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: "room:a", defaultPlace: "Kitchen" }), { kind: "rooms", rooms: [rooms[0]] });
+  assert.deepEqual(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: "speaker:e1", defaultPlace: null }), { kind: "speaker", name: "Kitchen Echo" });
+  assert.equal(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: "everywhere", defaultPlace: null })?.kind, "rooms");
+  assert.deepEqual(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: "group:a,b,gone", defaultPlace: null }), { kind: "rooms", rooms: [rooms[0], rooms[1]] });
+  // 3. The household's default, matched loosely.
+  assert.deepEqual(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: "room:gone", defaultPlace: "the sport court" }), { kind: "rooms", rooms: [rooms[0]] });
+  // Nothing known: ask.
+  assert.equal(pickFallbackPlace({ rooms, groups: idle, speakers, lastPlace: null, defaultPlace: null }), null);
+  console.log("alexa-style voice checks passed");
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { kioskMakingSound, playChime } from "@/lib/kioskAudio";
+import { kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
+import { micStopped, noteWakeHeard, pushMicChunk } from "@/lib/kioskMic";
 
 // The wake word: the wall screen listens for the name a parent set in
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
@@ -71,6 +72,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
   busyRef.current = busy;
   const wakeRef = useRef(onWake);
   wakeRef.current = onWake;
+  const nameRef = useRef<string | null>(null);
   /** When recent wakes happened, for the burst pause. */
   const recentWakes = useRef<number[]>([]);
   const [pausedUntil, setPausedUntil] = useState(0);
@@ -113,6 +115,11 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
   }, [pausedUntil]);
 
   const keywords = config?.enabled ? config.keywords : null;
+  nameRef.current = config?.name ?? null;
+  const mentionsName = (line: string) => {
+    const last = nameRef.current?.toLowerCase().split(/\s+/).filter(Boolean).pop();
+    return !!last && line.toLowerCase().includes(last);
+  };
   const shouldListen = keywords !== null && visible && !quiet && pausedUntil === 0;
 
   useEffect(() => {
@@ -130,6 +137,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
     let removeTapListener = () => {};
 
     const teardown = () => {
+      micStopped();
       removeTapListener();
       if (context) context.onstatechange = null;
       media?.getTracks().forEach(track => { track.onended = null; track.stop(); });
@@ -165,7 +173,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
       worker = new Worker(`${ASSET_BASE}worker.js`);
       worker.onerror = () => fail("The wake-word listener stopped.");
       worker.onmessage = event => {
-        const message = event.data as { type: string; message?: string; load?: number };
+        const message = event.data as { type: string; message?: string; load?: number; at?: number };
         if (message.type === "ready") {
           setRunning("listening");
           setError(null);
@@ -176,7 +184,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
           // How hard the tablet works to listen (share of one core), for tuning.
           (window as unknown as { __homehubWakeLoad?: number }).__homehubWakeLoad = message.load;
         } else if (message.type === "wake") {
-          if (busyRef.current || kioskMakingSound() || Date.now() < quietUntil) return;
+          if (busyRef.current || kioskRingingOrChiming() || Date.now() < quietUntil) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
           const now = Date.now();
           recentWakes.current = [...recentWakes.current.filter(at => now - at < WAKE_BURST_WINDOW_MS), now];
@@ -184,7 +192,10 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
             recentWakes.current = [];
             setPausedUntil(now + WAKE_BURST_PAUSE_MS);
           }
+          // Chime first, before anything else happens.
+          const heardAt = performance.now();
           void playChime("wake");
+          noteWakeHeard(heardAt, typeof message.at === "number" ? heardAt - message.at : null);
           wakeRef.current();
         }
       };
@@ -204,12 +215,17 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
       const rate = context.sampleRate;
       let wasPaused = false;
       node.port.onmessage = event => {
-        // Not even handed to the listener while Talk, an alarm or the screen's voice is going.
-        const paused = busyRef.current || kioskMakingSound();
+        // Not even handed to the listener while Talk is recording or an alarm or
+        // chime is going. It does listen while the screen talks, so its name
+        // interrupts (unless the line being said has the name in it).
+        const saying = kioskSpeakingText();
+        const paused = busyRef.current || kioskRingingOrChiming() || (saying !== null && mentionsName(saying));
+        const samples = event.data as Float32Array;
+        // Talk records from this same sound (lib/kioskMic.ts), even while the listener itself is paused.
+        pushMicChunk(samples, rate);
         if (paused) { wasPaused = true; return; }
         if (wasPaused) { worker?.postMessage({ type: "reset" }); wasPaused = false; }
-        const samples = event.data as Float32Array;
-        worker?.postMessage({ type: "audio", samples, rate }, [samples.buffer]);
+        worker?.postMessage({ type: "audio", samples, rate, at: performance.now() }, [samples.buffer]);
       };
       source.connect(node);
       // A worklet only runs when connected onward; a silent gain keeps it out of the speakers.

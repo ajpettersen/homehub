@@ -86,7 +86,7 @@ function resample(samples, rate) {
   return out;
 }
 
-function listen(samples, rate) {
+function listen(samples, rate, at) {
   if (!spotter || !stream) return;
   const started = performance.now();
   const chunk = resample(samples, rate);
@@ -102,7 +102,8 @@ function listen(samples, rate) {
   }
   busyMs += performance.now() - started;
   audioMs += (chunk.length / TARGET_RATE) * 1000;
-  if (heard) self.postMessage({ type: "wake" });
+  // `at`: when the page got the chunk that finished the name, so the page can tell how far behind listening runs.
+  if (heard) self.postMessage({ type: "wake", at });
   if (Date.now() - statsAt > 30000 && audioMs > 0) {
     // Share of real time spent listening (0.05 = 5% of one CPU core).
     self.postMessage({ type: "stats", load: busyMs / audioMs });
@@ -118,7 +119,7 @@ self.onmessage = event => {
     wantedKeywords = message.keywords;
     if (runtimeReady) build(wantedKeywords);
   } else if (message.type === "audio") {
-    listen(message.samples, message.rate);
+    listen(message.samples, message.rate, message.at);
   } else if (message.type === "reset") {
     if (spotter && stream) spotter.reset(stream);
   }

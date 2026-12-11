@@ -252,6 +252,32 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   line has `contextMs`, `modelMs` (per round), `moderationMs`, `actionMs`:
   numbers only. Recording stops 0.8 s after speech (1.2 s in the first
   moments of talking).
+- **Like a smart speaker** (`lib/voiceDuck.ts`, `KioskVoice.tsx`):
+  - Talking lowers the music to about a third (`POST /api/kiosk/voice/duck`,
+    volume commands only, through the Music tab's limits) instead of pausing
+    it. It's put back when the conversation ends, before any music command
+    runs (so "turn it up" starts from the real level), or by itself after 45 s
+    (never more than 2 minutes after it was first lowered, however many
+    follow-ups). Putting it back reads again first and skips a speaker someone
+    turned, regrouped or moved meanwhile; a volume or move from the Music tab
+    forgets it (`forgetDuck`). A failed put-back is tried once more.
+    A speaker whose volume can't be set is paused, as before.
+  - After an answer that worked it listens 5 s more for a follow-up without
+    the name (at most 3 in a row; a follow-up needs 0.25 s of unbroken talking
+    before anything is sent). Nobody speaks: it goes quiet.
+  - The wake name works while the screen is talking and stops it (barge-in),
+    except during a line that has the name in it. Alarms and chimes still
+    pause listening.
+  - "Play X" with no place and nothing playing on Spotify goes to a Sonos room
+    that's playing, else the Music tab's last place (sent by the screen as
+    `lastPlace`), else the household default (Settings → Voice,
+    `kiosk_voice_places`, migration 0062; until it's applied there's no
+    default), else it asks. `pickFallbackPlace` in `lib/musicPlaces.ts`.
+  - Free: "play more like this" (the playing artist), "shuffle"/"stop
+    shuffling" (Spotify's shuffle, playback state only), "turn it off in 20
+    minutes" (`music.sleep`, kept in the screen's localStorage like timers).
+    Moods ("something for a party") still go to the AI, which picks a
+    household playlist or searches.
 - General questions can be switched off in Settings → Voice
   (`kiosk_voice_settings`, migration 0048; until it's applied the default,
   on, is used).
@@ -309,6 +335,18 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   or the screen's own sound is going (`kioskMakingSound`, which includes 0.7 s
   of echo after speech). It keeps listening during music, since "stop the
   music" is the point; a false wake costs one short Talk clip.
+- **Reacting fast.** The chime plays the moment the name is spotted, before
+  anything else. The microphone hands the spotter 20 ms pieces, and the same
+  sound is kept for 2 s in `lib/kioskMic.ts`: Talk records from it (16 kHz WAV)
+  instead of opening the microphone again, starting from where the name
+  ended, so the first words aren't lost. Lowering the music and the warm-up
+  run alongside and are never waited on. What's left is the model: it
+  decodes in 320 ms blocks, so the wake comes 450–690 ms after the name ends
+  (measured on a Mac with `dev/wake-latency.mjs`, which runs the worker in
+  Node on a `say` recording; it was 510–790 ms with 100 ms pieces). Going
+  lower needs a model with smaller blocks; the gigaspeech package has none. Each wake's numbers (spotting lag, wake → recording) go
+  in `window.__homehubWakeTimings`, and `/command` logs the screen's numbers
+  (`screen`: spotLagMs, wakeToRecordMs, speechEndMs, transcribeMs).
 - Six wakes within 10 minutes pause it for 15 (a TV saying something like
   the name), so false wakes can't spend the day's Talk budget; a tap still
   works. Browsers signed in to HomeHub (a parent's computer) never listen.

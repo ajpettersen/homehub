@@ -1,7 +1,8 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
-import { kioskAudioLocked, speak, stopSpeaking } from "@/lib/kioskAudio";
+import { kioskAudioLocked, kioskMakingSound, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
+import { noteWakeTiming, recentWake, recordSharedMic, sharedMicLive } from "@/lib/kioskMic";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
 // and closed as soon as the clip is done (at most 10 seconds), so audio never
@@ -23,6 +24,16 @@ const EARLY_SPEECH_MS = 1_200;
 const NO_SPEECH_MS = 6_000;
 const SPEECH_LEVEL = 0.035;
 const RESULT_CLOSE_MS = 10_000;
+/** After an answer, keep listening this long for a follow-up, without the wake name. */
+const FOLLOW_UP_MS = 5_000;
+/** Follow-ups in a row before it goes quiet and waits for the name again. */
+const MAX_FOLLOW_UPS = 3;
+/** In a follow-up, this much loud sound counts as someone talking (a door bang doesn't). */
+const FOLLOW_UP_SPEECH_MS = 250;
+/** "Turn it off in 20 minutes": when the screen pauses the music (ms since the epoch). */
+const MUSIC_OFF_KEY = "homehub.kiosk.voice.musicOffAt";
+/** The Music tab's last place, so "play X" goes where music last played from this screen. */
+const LAST_PLACE_KEY = "homehub.kiosk.music.lastPlace";
 const ERROR_CLOSE_MS = 45_000;
 
 type VoiceAction = { type: string; [key: string]: unknown };
@@ -36,8 +47,9 @@ interface CommandResponse {
 
 type Phase =
   | { kind: "idle" }
-  | { kind: "starting" }
-  | { kind: "listening"; startedAt: number; heardSound: boolean }
+  // followUp: the answer it's listening after ("Anything else?"), no wake name needed.
+  | { kind: "starting"; followUp?: string }
+  | { kind: "listening"; startedAt: number; heardSound: boolean; followUp?: string }
   | { kind: "thinking"; heard: string | null; since: number }
   | { kind: "result"; heard: string; reply: string; ok: boolean }
   | { kind: "error"; title: string; message: string; micProblem?: boolean };
@@ -115,17 +127,29 @@ async function postMusic(action: "pause" | "play"): Promise<boolean> {
   }
 }
 
-/** Pauses Spotify while the mic is open, so the speakers don't drown out the person talking. */
-async function pauseMusicIfPlaying(): Promise<boolean> {
+/**
+ * Lowers the music while the mic is open (like a smart speaker), so the
+ * speakers don't drown out the person talking. A speaker whose volume can't
+ * be set is paused instead.
+ */
+async function lowerMusic(): Promise<"ducked" | "paused" | null> {
   try {
-    const response = await fetch("/api/kiosk/music", { cache: "no-store" });
-    if (!response.ok) return false;
-    const state = await response.json() as { nowPlaying?: { isPlaying?: boolean } | null };
-    if (!state.nowPlaying?.isPlaying) return false;
-    return await postMusic("pause");
+    const response = await fetch("/api/kiosk/voice/duck", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ on: true }),
+    });
+    const body = await response.json().catch(() => null) as { ducked?: boolean; needsPause?: boolean } | null;
+    if (body?.ducked) return "ducked";
+    if (body?.needsPause) return (await postMusic("pause")) ? "paused" : null;
   } catch {
-    return false;
+    // Offline: leave the music alone.
   }
+  return null;
+}
+
+function readLastPlace(): string | null {
+  try { return window.localStorage.getItem(LAST_PLACE_KEY); } catch { return null; }
 }
 
 function capitalize(text: string): string {
@@ -139,7 +163,10 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   onChanged: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  const recorder = useRef<MediaRecorder | null>(null);
+  /** The recording in progress (its own microphone, or the wake listener's shared one). */
+  const recorder = useRef<{ stop(): void } | null>(null);
+  /** Numbers only, for tuning on the tablet; sent with /command. */
+  const timing = useRef<Record<string, number>>({});
   const stream = useRef<MediaStream | null>(null);
   const meter = useRef<{ context: AudioContext; frame: number } | null>(null);
   const stopTimer = useRef<number | null>(null);
@@ -149,7 +176,12 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   const inFlight = useRef<AbortController | null>(null);
   /** Set when the screen gave up because nobody spoke, so the clip isn't sent. */
   const gaveUp = useRef(false);
-  const musicPaused = useRef<Promise<boolean> | null>(null);
+  /** How the music was quieted for this conversation (it spans follow-ups). */
+  const musicLowered = useRef<Promise<"ducked" | "paused" | null> | null>(null);
+  /** Everything done in this conversation, so a paused song isn't restarted over a new one. */
+  const conversationActions = useRef<VoiceAction[]>([]);
+  const followUps = useRef(0);
+  const listenRef = useRef<(options?: { followUp?: string }) => Promise<void>>(async () => undefined);
   const timers = useRef(timerControls);
   timers.current = timerControls;
 
@@ -167,17 +199,26 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
 
   useEffect(() => () => {
     cancelled.current = true;
-    if (recorder.current?.state === "recording") recorder.current.stop();
+    recorder.current?.stop();
     releaseMic();
   }, [releaseMic]);
 
-  /** Puts paused music back on, unless what was said already took care of the music. */
-  const resumeMusic = useCallback(async (actions: VoiceAction[]) => {
-    const paused = musicPaused.current;
-    musicPaused.current = null;
-    if (!paused || !(await paused)) return;
+  /** The conversation is over: bring the music back up (or back on), unless what was said took care of it. */
+  const resumeMusic = useCallback(async () => {
+    const lowered = musicLowered.current;
+    const actions = conversationActions.current;
+    musicLowered.current = null;
+    conversationActions.current = [];
+    followUps.current = 0;
+    const how = lowered ? await lowered : null;
+    if (how === "ducked") {
+      // The server already put it back if a music command ran; this is then a no-op.
+      await fetch("/api/kiosk/voice/duck", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: false }) }).catch(() => undefined);
+      return;
+    }
+    if (how !== "paused") return;
     const handledMusic = actions.some(action => action.done !== false && (
-      action.type === "music.playlist"
+      action.type === "music.playlist" || action.type === "music.more"
       || (action.type === "music.control" && (action.command === "pause" || action.command === "play"))
       || (action.type === "timer.cancel" && action.pausedMusic === true)));
     if (!handledMusic) await postMusic("play");
@@ -185,9 +226,24 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
 
   const finish = useCallback((next: Phase, actions: VoiceAction[]) => {
     setPhase(next);
+    conversationActions.current.push(...actions);
+    const myRun = run.current;
     // Queued after anything already being said (a reminder, say), not over it.
-    if (next.kind === "result" && next.reply) void speak(next.reply, "voice");
-    void resumeMusic(actions);
+    const said = next.kind === "result" && next.reply ? speak(next.reply, "voice") : Promise.resolve();
+    void said.then(async () => {
+      // Started over (the name again, a tap) or closed meanwhile: that takes over.
+      if (cancelled.current || run.current !== myRun) return;
+      // An answer that worked: listen a few seconds more for a follow-up, no name needed.
+      if (next.kind === "result" && next.ok && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
+        // Let the room's echo of the last word die down first.
+        while (kioskMakingSound()) await new Promise(resolve => window.setTimeout(resolve, 100));
+        if (cancelled.current || run.current !== myRun) return;
+        followUps.current += 1;
+        await listenRef.current({ followUp: next.reply });
+        return;
+      }
+      await resumeMusic();
+    });
   }, [resumeMusic]);
 
   /** Timers live on this screen, so the screen carries them out and words the reply. */
@@ -249,6 +305,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     setPhase({ kind: "thinking", heard: null, since: Date.now() });
     let actions: VoiceAction[] = [];
     try {
+      const sentAt = performance.now();
       const transcribed = await fetch("/api/kiosk/voice/transcribe", {
         method: "POST",
         headers: { "Content-Type": blob.type || "application/octet-stream" },
@@ -256,6 +313,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         signal: controller.signal,
       });
       const transcript = await transcribed.json().catch(() => null) as { text?: string; error?: string } | null;
+      timing.current.transcribeMs = performance.now() - sentAt;
       if (stale()) return;
       if (!transcribed.ok) {
         finish({ kind: "error", title: "Sorry", message: transcript?.error ?? "I couldn't understand that. Try again." }, []);
@@ -274,7 +332,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         headers: { "Content-Type": "application/json" },
         // The running timers, so "how long is left" or "make it 15" can be answered.
         // speakAhead: the screen can play the server's voice (sound isn't locked), so making it now isn't wasted.
-        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked() }),
+        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace(), timing: timing.current }),
         signal: controller.signal,
       });
       const result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
@@ -289,6 +347,12 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       }
       const action = result.action;
       let reply = result.reply;
+      // "Turn it off in 20 minutes": the screen remembers when, and pauses the music then.
+      for (const item of [action, ...(result.actions ?? [])]) {
+        if (item.type === "music.sleep" && typeof item.seconds === "number") {
+          try { window.localStorage.setItem(MUSIC_OFF_KEY, String(Date.now() + item.seconds * 1000)); } catch { /* private mode */ }
+        }
+      }
       let ok = !["refused", "not_understood"].includes(action.type) && action.done !== false;
       if (result.actions) {
         // The AI step already worded the reply; the screen only runs its
@@ -322,24 +386,114 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   const stopRef = useRef<() => void>(() => undefined);
   const stop = useCallback(() => stopRef.current(), []);
 
-  const listen = useCallback(async () => {
-    if (phase.kind === "starting" || phase.kind === "listening" || phase.kind === "thinking") return;
+  const listen = useCallback(async (options: { followUp?: string } = {}) => {
+    const followUp = options.followUp;
+    if (!followUp && (phase.kind === "starting" || phase.kind === "listening" || phase.kind === "thinking")) return;
+    // A new conversation (the name or a tap, not a follow-up) gets its own follow-ups.
+    if (!followUp) followUps.current = 0;
     cancelled.current = false;
     gaveUp.current = false;
     run.current += 1;
     stopSpeaking();
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setPhase({ kind: "error", micProblem: true, title: "Voice isn't available here", message: "This browser can't record from the microphone. Voice needs a secure (https) page in a current browser." });
-      return;
-    }
-    setPhase({ kind: "starting" });
+    setPhase({ kind: "starting", followUp });
+    const listenAt = performance.now();
+    const wake = followUp ? null : recentWake();
+    timing.current = {};
     // Have the server fetch what an answer might need while they're still talking (reads only, nothing paid).
     void fetch("/api/kiosk/voice/warm", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ timezone: timeZone }),
     }).catch(() => undefined);
-    musicPaused.current = pauseMusicIfPlaying();
+    // Quiet the music for the whole conversation, alongside listening (never waited on);
+    // each follow-up keeps it down a little longer.
+    if (!musicLowered.current) musicLowered.current = lowerMusic();
+    else void musicLowered.current.then(how => { if (how === "ducked") void lowerMusic(); });
+
+    // Watch the sound level so the clip ends when the person stops talking.
+    let speechSeen = false;
+    const startedAt = Date.now();
+    let lastLoud = startedAt;
+    let firstLoud = 0;
+    let loudRun = 0;
+    /** One reading of the sound level (ms: how much sound it covers). True: stop now. */
+    const hear = (level: number, ms: number): boolean => {
+      const now = Date.now();
+      if (level > SPEECH_LEVEL) {
+        lastLoud = now;
+        if (!firstLoud) firstLoud = now;
+        loudRun += ms;
+        // A follow-up needs a moment of unbroken talking, so a clatter, a TV or the
+        // lowered music doesn't get sent.
+        if (!speechSeen && (!followUp || loudRun >= FOLLOW_UP_SPEECH_MS)) { speechSeen = true; setPhase({ kind: "listening", startedAt, heardSound: true, followUp }); }
+      } else {
+        loudRun = 0;
+      }
+      const quietFor = lastLoud - firstLoud < EARLY_SPEECH_MS ? EARLY_SILENCE_STOP_MS : SILENCE_STOP_MS;
+      if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > (followUp ? FOLLOW_UP_MS : NO_SPEECH_MS))) {
+        gaveUp.current = !speechSeen;
+        if (speechSeen) timing.current.speechEndMs = now - lastLoud;
+        return true;
+      }
+      return false;
+    };
+    const done = (clip: Blob | null) => {
+      recorder.current = null;
+      if (cancelled.current) return;
+      if (gaveUp.current || !clip) {
+        // Nobody followed up: go quiet, like a smart speaker does.
+        if (followUp) {
+          setPhase({ kind: "idle" });
+          void resumeMusic();
+          return;
+        }
+        finish({ kind: "error", title: "I didn't hear anything", message: "Tap Talk and start speaking right away, close to the screen." }, []);
+        return;
+      }
+      void handleClip(clip);
+    };
+
+    // The wake listener already has the microphone open: record from it. No second
+    // getUserMedia (slow on Android), and the words said right after the name, while
+    // it was being recognised, are kept.
+    if (sharedMicLive()) {
+      const preRollMs = wake ? Math.min(1_000, Math.max(0, performance.now() - wake.at + (wake.spotLagMs ?? 0))) : 0;
+      let stopped = false;
+      let lastChunk = performance.now();
+      const shared = recordSharedMic({
+        preRollMs,
+        maxMs: MAX_RECORD_MS,
+        onLevel: (level, ms) => { lastChunk = performance.now(); if (!stopped && hear(level, ms)) recorder.current?.stop(); },
+      });
+      // The wake listener's microphone stopped (a burst pause, quiet hours, the page hidden): stop too.
+      // Nobody was heard talking by then: send nothing (only the pre-roll would go).
+      const giveUp = () => { if (!speechSeen) gaveUp.current = true; recorder.current?.stop(); };
+      const watchdog = window.setInterval(() => { if (performance.now() - lastChunk > 500) giveUp(); }, 250);
+      recorder.current = {
+        stop() {
+          if (stopped) return;
+          stopped = true;
+          window.clearInterval(watchdog);
+          if (stopTimer.current !== null) window.clearTimeout(stopTimer.current);
+          stopTimer.current = null;
+          const clip = shared.stop();
+          done(cancelled.current ? null : clip);
+        },
+      };
+      stopTimer.current = window.setTimeout(giveUp, MAX_RECORD_MS);
+      if (wake) {
+        timing.current.spotLagMs = wake.spotLagMs ?? 0;
+        timing.current.wakeToRecordMs = listenAt - wake.at;
+        noteWakeTiming({ spotMs: wake.spotLagMs ?? 0, chimeMs: 0, recordingMs: performance.now() - wake.at, load: null });
+      }
+      setPhase({ kind: "listening", startedAt, heardSound: false, followUp });
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setPhase({ kind: "error", micProblem: true, title: "Voice isn't available here", message: "This browser can't record from the microphone. Voice needs a secure (https) page in a current browser." });
+      return;
+    }
     let media: MediaStream;
     try {
       media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
@@ -360,48 +514,29 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       finish(micErrorPhase(error), []);
       return;
     }
-    recorder.current = rec;
+    recorder.current = { stop: () => { if (rec.state === "recording") rec.stop(); } };
     const chunks: Blob[] = [];
     rec.ondataavailable = event => { if (event.data.size > 0) chunks.push(event.data); };
     rec.onstop = () => {
       releaseMic();
-      recorder.current = null;
-      if (cancelled.current) return;
-      if (gaveUp.current) {
-        finish({ kind: "error", title: "I didn't hear anything", message: "Tap Talk and start speaking right away, close to the screen." }, []);
-        return;
-      }
-      void handleClip(new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" }));
+      done(new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" }));
     };
 
-    // Watch the sound level so the clip ends when the person stops talking.
-    let speechSeen = false;
-    const startedAt = Date.now();
     try {
       const context = new AudioContext();
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;
       context.createMediaStreamSource(media).connect(analyser);
       const samples = new Float32Array(analyser.fftSize);
-      let lastLoud = startedAt;
-      let firstLoud = 0;
+      let lastCheck = performance.now();
       const check = () => {
         analyser.getFloatTimeDomainData(samples);
         let sum = 0;
         for (const sample of samples) sum += sample * sample;
-        const level = Math.sqrt(sum / samples.length);
-        const now = Date.now();
-        if (level > SPEECH_LEVEL) {
-          lastLoud = now;
-          if (!firstLoud) firstLoud = now;
-          if (!speechSeen) { speechSeen = true; setPhase({ kind: "listening", startedAt, heardSound: true }); }
-        }
-        const quietFor = lastLoud - firstLoud < EARLY_SPEECH_MS ? EARLY_SILENCE_STOP_MS : SILENCE_STOP_MS;
-        if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > NO_SPEECH_MS)) {
-          gaveUp.current = !speechSeen;
-          if (recorder.current?.state === "recording") recorder.current.stop();
-          return;
-        }
+        const now = performance.now();
+        const stop = hear(Math.sqrt(sum / samples.length), now - lastCheck);
+        lastCheck = now;
+        if (stop) { recorder.current?.stop(); return; }
         if (meter.current) meter.current.frame = requestAnimationFrame(check);
       };
       meter.current = { context, frame: requestAnimationFrame(check) };
@@ -411,28 +546,45 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
 
     rec.start();
     stopTimer.current = window.setTimeout(() => { if (rec.state === "recording") rec.stop(); }, MAX_RECORD_MS);
-    setPhase({ kind: "listening", startedAt, heardSound: false });
-  }, [finish, handleClip, phase.kind, releaseMic, timeZone]);
+    setPhase({ kind: "listening", startedAt, heardSound: false, followUp });
+  }, [finish, handleClip, phase.kind, releaseMic, resumeMusic, timeZone]);
+  listenRef.current = listen;
 
   const close = useCallback(() => {
-    const wasBusy = phase.kind === "starting" || phase.kind === "listening";
     cancelled.current = true;
     run.current += 1;
     inFlight.current?.abort();
     inFlight.current = null;
-    if (recorder.current?.state === "recording") recorder.current.stop();
+    recorder.current?.stop();
     releaseMic();
     // Closed by hand: don't say the reply after all (a reminder still gets said).
     stopSpeaking("voice");
     setPhase({ kind: "idle" });
-    if (wasBusy) void resumeMusic([]);
-  }, [phase.kind, releaseMic, resumeMusic]);
+    void resumeMusic();
+  }, [releaseMic, resumeMusic]);
 
   // Done talking: send the clip. Still getting the mic ready: there's nothing to send, so cancel.
   stopRef.current = () => {
-    if (recorder.current?.state === "recording") recorder.current.stop();
+    // Waiting for a follow-up and nobody has spoken: tapping just closes it.
+    if (phase.kind === "listening" && phase.followUp !== undefined && !phase.heardSound) { close(); return; }
+    if (recorder.current) recorder.current.stop();
     else if (phase.kind === "starting") close();
   };
+
+  // A sleep timer ("turn it off in 20 minutes") pauses the music when it's up, even after a reload.
+  useEffect(() => {
+    const check = () => {
+      let at = 0;
+      try { at = Number(window.localStorage.getItem(MUSIC_OFF_KEY) ?? 0); } catch { return; }
+      if (!at || Date.now() < at) return;
+      try { window.localStorage.removeItem(MUSIC_OFF_KEY); } catch { /* nothing to do */ }
+      // Long overdue (the screen was off): don't stop music someone started since.
+      if (Date.now() - at < 10 * 60_000) void postMusic("pause");
+    };
+    check();
+    const timer = window.setInterval(check, 10_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Results close themselves after a while so the screen goes back to normal.
   // Problems stay up longer, so there's time to read them.
@@ -511,6 +663,36 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
 }) {
   if (phase.kind === "idle") return null;
   const listening = phase.kind === "listening" || phase.kind === "starting";
+  // Waiting a few seconds for a follow-up: the answer stays up, with a quiet "anything else?".
+  // A centred panel no wider than the text needs, with the text kept clear of the X.
+  if (listening && phase.followUp !== undefined) {
+    const talking = phase.kind === "listening" && phase.heardSound;
+    return (
+      <div className="fixed inset-0 z-40 flex items-end bg-black/30" onClick={onClose}>
+        <div
+          role="dialog"
+          aria-label="Voice"
+          aria-live="polite"
+          onClick={event => event.stopPropagation()}
+          className={`relative mx-auto w-full max-w-4xl rounded-t-[2.25rem] bg-card text-center text-foreground shadow-2xl ${compact ? "px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6" : "px-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-10"}`}
+        >
+          <button type="button" onClick={onClose} aria-label="Close" className={`absolute flex items-center ${compact ? "right-4 top-4 h-12 w-12" : "right-6 top-6 h-16 w-16"} justify-center rounded-full active:bg-muted`}>
+            <X className="h-8 w-8" />
+          </button>
+          <div className={`flex flex-col items-center ${compact ? "gap-3" : "gap-5"}`}>
+            <p className={`line-clamp-2 max-w-3xl font-serif font-semibold leading-tight text-muted-foreground ${compact ? "px-10 text-2xl" : "px-14 text-3xl"}`}>{phase.followUp}</p>
+            <button type="button" onClick={onStop} aria-label={talking ? "Done talking" : "Stop listening"} className="flex items-center gap-3">
+              <span className={`relative flex items-center justify-center rounded-full ${talking ? "bg-rose-600 text-white" : "bg-primary/15 text-primary"} ${compact ? "h-14 w-14" : "h-20 w-20"}`}>
+                <span className={`absolute inset-0 rounded-full ${talking ? "bg-rose-500/40" : "bg-primary/20"} motion-safe:animate-ping`} />
+                <Mic className={compact ? "h-7 w-7" : "h-10 w-10"} />
+              </span>
+              <span className={`font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}>{talking ? "Listening…" : "Anything else?"}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   const action = compact ? "min-h-14 px-8 text-xl" : "min-h-20 px-10 text-2xl";
   const gap = compact ? "gap-3" : "gap-5";
   return (
