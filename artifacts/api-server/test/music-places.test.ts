@@ -284,11 +284,12 @@ try {
   assert.deepEqual(plays().at(-1), { method: "PUT", path: "/me/player/play?device_id=sp-sport", body: { context_uri: "spotify:playlist:dinner1" } });
   assert.deepEqual([...groupOf(SPORT).playerIds].sort(), [KITCHEN, SPORT].sort());
 
-  // A room Spotify can't see: nothing plays, and it says how to fix it.
+  // A room Spotify can't see.
   const playsBefore = plays().length;
   result = await runMusicInRooms({ type: "music.playlist", name: "dinner", speaker: "patio", prefer: null }, [room("Patio")], sonosState.groups, links);
-  assert.deepEqual(result, { done: false, reply: "Spotify can't see the Patio right now. Play something there once from the Spotify or Sonos app, then try again." });
-  assert.equal(plays().length, playsBefore);
+  // Sonos plays the household's matching Sonos Favorite itself instead (lib/kioskSonos.ts playSonosFavorite).
+  assert.deepEqual(result, { done: true, reply: "Playing Dinner Jazz in the Patio." });
+  assert.equal(plays().length, playsBefore, "not through Spotify");
 
   // "Play music on the patio" with Spotify not seeing it: Sonos carries on with what the room had.
   fakePlay(fakeState, [PATIO]);
@@ -313,7 +314,7 @@ try {
   }) as typeof fetch;
   const posts = fakeState.calls.filter((call: string) => call.startsWith("POST")).length;
   result = await runMusicInRooms({ type: "music.playlist", name: "zzzz", speaker: "sport court", prefer: null }, [room("Sport Court")], now.groups, links);
-  assert.deepEqual(result, { done: false, reply: "I couldn't find zzzz on Spotify." });
+  assert.deepEqual(result, { done: false, reply: "I couldn't find zzzz on Spotify or in your Sonos Favorites. I can play these there: Hailey's Mix, Dinner Jazz and Kids Radio." });
   assert.equal(fakeState.calls.filter((call: string) => call.startsWith("POST")).length, posts);
   globalThis.fetch = stub;
 

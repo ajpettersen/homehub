@@ -1,0 +1,167 @@
+// Sonos Favorites: how a Sonos room plays music when Spotify can't see it.
+// Against the fake Sonos (with favorites) and a stubbed Spotify that, like the
+// owner's, lists no Sonos rooms at all.
+import assert from "node:assert/strict";
+import { parseSonosFavorites, parseSonosPlaylists, SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
+import { forgetSonosCache, forgetSonosFavorites, getSonosFavorites, getSonosState, playSonosFavorite } from "../src/lib/kioskSonos";
+import { forgetMusicCache } from "../src/lib/kioskMusic";
+import { favoriteMissingReply, matchFavorite, noSuchPlaylistReply } from "../src/lib/favoriteMatch";
+import { parseVoiceCommand } from "../src/lib/voiceCommands";
+import { placeForVoice, runMusicInRooms, type MusicLinks } from "../src/lib/voicePlaces";
+import type { SpotifyTokenStore } from "../src/lib/spotifyClient";
+// @ts-expect-error plain JS test helper
+import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, startFakeSonos } from "./fake-sonos.mjs";
+
+// ── parsing ──
+assert.deepEqual(parseSonosFavorites({ items: [
+  { id: "f1", name: "Hailey's Mix", service: { name: "Spotify" }, images: [{ url: "https://i.scdn.co/a" }] },
+  { id: "bad id!", name: "x" },
+  { id: "f2", name: "" },
+  { id: "f3", name: "Radio", imageUrl: "http://192.168.1.5/x" },
+  null,
+] }), [
+  { id: "f1", name: "Hailey's Mix", kind: "favorite", source: "Spotify", imageUrl: "https://i.scdn.co/a" },
+  { id: "f3", name: "Radio", kind: "favorite", source: null, imageUrl: null },
+]);
+assert.deepEqual(parseSonosPlaylists({ playlists: [{ id: "SQ:1", name: "Party Mix", type: "playlist" }, { id: "x".repeat(40), name: "too long" }] }),
+  [{ id: "SQ:1", name: "Party Mix", kind: "playlist", source: "Sonos", imageUrl: null }]);
+assert.deepEqual(parseSonosFavorites(null), []);
+
+// ── matching names to favorites ──
+const FAVS = [
+  { id: "f1", name: "Hailey's Mix", kind: "favorite" as const, source: "Spotify", imageUrl: null },
+  { id: "f2", name: "Dinner Jazz", kind: "favorite" as const, source: "Spotify", imageUrl: null },
+  { id: "f3", name: "Kids Radio", kind: "favorite" as const, source: null, imageUrl: null },
+  { id: "SQ:1", name: "Party Mix", kind: "playlist" as const, source: "Sonos", imageUrl: null },
+];
+const fav = (said: string) => { const m = matchFavorite(said, FAVS); return m.kind === "match" ? m.item.name : m.kind === "ambiguous" ? m.options.map(o => o.name) : "none"; };
+assert.equal(fav("hailey's mix"), "Hailey's Mix");
+assert.equal(fav("dinner"), "Dinner Jazz", "part of the name");
+assert.equal(fav("the dinner jazz playlist"), "Dinner Jazz");
+assert.equal(fav("holdy's"), "Hailey's Mix", "the owner's word for it");
+assert.equal(fav("holey's"), "Hailey's Mix");
+assert.deepEqual(fav("mix"), ["Hailey's Mix", "Party Mix"], "two names with that word: ask");
+assert.equal(fav("taylor swift"), "none");
+assert.equal(fav("party"), "Party Mix", "Sonos playlists count too");
+
+assert.equal(favoriteMissingReply("Shake It Off", ["Sport Court"], FAVS),
+  "Add Shake It Off to your Sonos Favorites in the Sonos app (… → Add to My Sonos), and I can play it in the Sport Court any time. I can play these there: Hailey's Mix, Dinner Jazz and Kids Radio.");
+assert.equal(favoriteMissingReply("x", ["Patio"], []), "Add x to your Sonos Favorites in the Sonos app (… → Add to My Sonos), and I can play it in the Patio any time.");
+assert.equal(noSuchPlaylistReply("holdy's", ["Dinner", "Road Trip"], []), "I couldn't find a playlist called holdy's. Your playlists include Dinner and Road Trip.");
+assert.ok(!favoriteMissingReply("<b>x</b>", ["Patio"], [{ ...FAVS[0], name: "<script>" }]).includes("<"), "names are cleaned");
+
+// ── against the fake Sonos ──
+const SPORT = "RINCON_SPORT01400";
+const SPORT2 = "RINCON_SPORT201400";
+const fakeState = createFakeSonosState([[SPORT, "Sport Court"], [SPORT2, "Sport Court 2"]]);
+const fake = await startFakeSonos({ state: fakeState });
+process.env.SONOS_LOGIN_URL = fake.loginUrl;
+process.env.SONOS_API_URL = fake.apiUrl;
+const sonosConfig = { clientId: FAKE_CLIENT_ID, clientSecret: FAKE_CLIENT_SECRET, redirectUri: "https://home.test/api/sonos/callback" };
+let row = { refreshToken: "rt-1", sonosHouseholdId: FAKE_HOUSEHOLD, needsReconnect: false };
+const sonosStore: SonosTokenStore = {
+  async load() { return { ...row }; },
+  async saveRefreshToken(_h, token) { row = { ...row, refreshToken: token }; },
+  async markNeedsReconnect() {},
+};
+const spotifyStore: SpotifyTokenStore = {
+  async load() { return { refreshToken: "s", needsReconnect: false, spotifyUserId: "me" }; },
+  async saveRefreshToken() {},
+  async markNeedsReconnect() {},
+};
+const spotify = { config: { clientId: "s", clientSecret: "s", redirectUri: "https://x" }, store: spotifyStore };
+const original = globalThis.fetch;
+const spotifyPlays: string[] = [];
+globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+  const url = String(input);
+  if (url.startsWith("https://accounts.spotify.com/")) return Response.json({ access_token: "sat", expires_in: 3600 });
+  if (!url.startsWith("https://api.spotify.com/")) return original(input, init);
+  const path = new URL(url).pathname.replace(/^\/v1/, "");
+  // Like the owner's: Spotify sees a phone, never the Sonos rooms.
+  if (path === "/me/player/devices") return Response.json({ devices: [{ id: "phone", name: "Adam's iPhone", type: "Smartphone", is_active: false, volume_percent: 50 }] });
+  if (path === "/me/player") return new Response(null, { status: 204 });
+  if (path === "/me/playlists") return Response.json({ items: [{ id: "dinner1", name: "Dinner", tracks: { total: 10 } }, { id: "road1", name: "Road Trip", tracks: { total: 10 } }, { id: "hailey1", name: "Hailey's Mix", tracks: { total: 10 } }] });
+  if (path === "/search") return Response.json({ tracks: { items: [{ type: "track", id: "shake", name: "Shake It Off", explicit: false, uri: "spotify:track:shake", artists: [{ id: "t", name: "Taylor Swift" }], album: { images: [] } }] }, artists: { items: [] }, albums: { items: [] }, playlists: { items: [] } });
+  if (/^\/playlists\/\w+\/items$/.test(path)) return Response.json({ total: 1, items: [{ track: { type: "track", id: "clean1", name: "Clean", explicit: false, uri: "spotify:track:clean1", is_playable: true } }] });
+  if (/^\/tracks\/\w+$/.test(path)) return Response.json({ type: "track", id: "shake", name: "Shake It Off", explicit: false, uri: "spotify:track:shake" });
+  if (path.startsWith("/me/player/play")) { spotifyPlays.push(path); return new Response(null, { status: 204 }); }
+  return Response.json({ error: { status: 404, message: "Not found" } }, { status: 404 });
+}) as typeof fetch;
+
+const posts = () => fakeState.calls.filter((call: string) => call.startsWith("POST"));
+const groupOf = (id: string) => [...fakeState.groups.values()].find((g: { playerIds: string[] }) => g.playerIds.includes(id)) as { playerIds: string[]; playback: string; track: { name: string } | null };
+
+try {
+  const favorites = await getSonosFavorites(20, sonosConfig, sonosStore);
+  assert.deepEqual(favorites.map(item => `${item.kind}:${item.name}`), ["favorite:Hailey's Mix", "favorite:Dinner Jazz", "favorite:Kids Radio", "playlist:Party Mix"]);
+  const reads = fakeState.calls.length;
+  await getSonosFavorites(20, sonosConfig, sonosStore);
+  assert.equal(fakeState.calls.length, reads, "cached");
+
+  // Playing one: rooms grouped, loaded with REPLACE, and it plays.
+  const played = await playSonosFavorite(20, [SPORT, SPORT2], { kind: "favorite", id: "fav-2" }, sonosConfig, sonosStore);
+  assert.deepEqual(played.roomNames, ["Sport Court", "Sport Court 2"]);
+  assert.deepEqual([...groupOf(SPORT).playerIds].sort(), [SPORT, SPORT2].sort());
+  assert.equal(groupOf(SPORT).track?.name, "Dinner Jazz");
+  assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PLAYING");
+  assert.deepEqual(fakeState.lastBodies.at(-1), { favoriteId: "fav-2", action: "REPLACE", playOnCompletion: true });
+  await playSonosFavorite(20, [SPORT], { kind: "playlist", id: "SQ:1" }, sonosConfig, sonosStore);
+  assert.deepEqual(fakeState.lastBodies.at(-1), { playlistId: "SQ:1", action: "REPLACE", playOnCompletion: true });
+  assert.deepEqual(groupOf(SPORT).playerIds, [SPORT], "back to one room");
+
+  // Only the household's own favorites, and nothing sent for anything else.
+  const before = posts().length;
+  await assert.rejects(playSonosFavorite(20, [SPORT], { kind: "favorite", id: "fav-999" }, sonosConfig, sonosStore), (e: SonosError) => e.problem === "unknown_favorite");
+  await assert.rejects(playSonosFavorite(20, [SPORT], { kind: "playlist", id: "fav-1" }, sonosConfig, sonosStore), (e: SonosError) => e.problem === "unknown_favorite", "kind must match");
+  assert.equal(posts().length, before);
+
+  // ── voice, the owner's phrases, Spotify seeing no Sonos room ──
+  forgetSonosCache(20);
+  forgetMusicCache(20);
+  const state = await getSonosState(20, sonosConfig, sonosStore);
+  const links: MusicLinks = { householdId: 20, spotify, sonos: { config: sonosConfig, store: sonosStore }, allowExplicit: async () => false };
+  const say = async (heard: string) => {
+    const action = parseVoiceCommand(heard, { localTime: "12:00", roomNames: state.rooms.map(room => room.name) });
+    assert.equal(action.type, "music.playlist", heard);
+    const a = action as Extract<typeof action, { type: "music.playlist" }>;
+    const place = placeForVoice(a.speaker, heard, state.rooms, []);
+    assert.equal(place.kind, "rooms", heard);
+    return runMusicInRooms(a, (place as { rooms: typeof state.rooms }).rooms, state.groups, links);
+  };
+
+  // "Holdy's" is the household's Hailey's Mix, saved as a Sonos Favorite: Sonos plays it itself.
+  let result = await say("Play Holdy's playlist in the sport court.");
+  assert.deepEqual(result, { done: true, reply: "Playing Hailey's Mix in the Sport Court." });
+  assert.equal(groupOf(SPORT).track?.name, "Hailey's Mix");
+  assert.equal(spotifyPlays.length, 0, "Spotify Connect couldn't reach it, so it wasn't used");
+
+  result = await say("play dinner jazz in the sporkord");
+  assert.deepEqual(result, { done: true, reply: "Playing Dinner Jazz in the Sport Court." });
+
+  // A song that isn't a favorite: how to fix it, and what can play.
+  result = await say("play shake it off in the sport court");
+  assert.equal(result.done, false);
+  assert.equal(result.reply, "Add Shake It Off to your Sonos Favorites in the Sonos app (… → Add to My Sonos), and I can play it in the Sport Court any time. I can play these there: Hailey's Mix, Dinner Jazz and Kids Radio.");
+
+  // A playlist nobody has: say so, rather than blaming the speaker.
+  fakeState.favorites = fakeState.favorites.filter((item: { id: string }) => item.id !== "fav-1");
+  forgetSonosFavorites(20);
+  forgetMusicCache(20);
+  result = await say("play zebra's playlist in the sport court");
+  assert.equal(result.done, false);
+  assert.match(result.reply, /^I couldn't find a playlist called zebra's\. Your playlists include Dinner, Road Trip and Hailey's Mix\. I can play these there: Dinner Jazz, Kids Radio and Party Mix\.$/);
+
+  // Hailey's Mix is a Spotify playlist but not a Sonos Favorite any more.
+  result = await say("play hailey's mix playlist in the sport court");
+  assert.match(result.reply, /^Add Hailey's Mix to your Sonos Favorites/);
+
+  // "Play music in the sport court" with nothing queued: says what can play.
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  result = await runMusicInRooms({ type: "music.control", command: "play", speaker: "sport court" }, [state.rooms.find(r => r.id === SPORT)!], state.groups, links);
+  assert.deepEqual(result, { done: false, reply: "Nothing is queued in the Sport Court. I can play these there: Dinner Jazz, Kids Radio and Party Mix." });
+} finally {
+  globalThis.fetch = original;
+  await fake.close();
+}
+
+console.log("sonos-favorites tests passed");

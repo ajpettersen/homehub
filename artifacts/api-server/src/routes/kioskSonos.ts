@@ -1,8 +1,9 @@
 import { Router } from "express";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
-import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
+import { SONOS_FAVORITE_ID, SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
+import { parsePlaceRooms } from "../lib/kioskMusic";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosState, parseSonosCommand, runSonosCommand } from "../lib/kioskSonos";
+import { getSonosFavorites, getSonosState, parseSonosCommand, playSonosFavorite, runSonosCommand } from "../lib/kioskSonos";
 import { spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 
@@ -25,8 +26,35 @@ router.get("/kiosk/sonos", requireKioskPairing, async (req, res) => {
   }
   const { error, ...state } = await getSonosState(scope.householdId, config, sonosTokenStore);
   if (error?.problem === "unavailable") req.log.warn({ err: error.message }, "Sonos unavailable for the wall screen");
+  // What the rooms can play without Spotify (cached five minutes); an empty list if Sonos won't say.
+  const favorites = error ? [] : await getSonosFavorites(scope.householdId, config, sonosTokenStore).catch(() => []);
   res.set("Cache-Control", "no-store");
-  res.json({ problem: error?.problem ?? null, message: error ? sonosProblemMessage(error.problem) : null, ...state });
+  res.json({ problem: error?.problem ?? null, message: error ? sonosProblemMessage(error.problem) : null, ...state, favorites });
+});
+
+// Play one of the household's Sonos Favorites (or Sonos playlists) on these rooms.
+router.post("/kiosk/sonos/favorite", requireKioskPairing, async (req, res) => {
+  const scope = getKioskScope(res);
+  const roomIds = parsePlaceRooms(req.body);
+  const kind = req.body?.kind;
+  const id = req.body?.id;
+  if (!roomIds || (kind !== "favorite" && kind !== "playlist") || typeof id !== "string" || !SONOS_FAVORITE_ID.test(id)) {
+    res.status(400).json({ error: "Invalid request" });
+    return;
+  }
+  const config = sonosConfig();
+  if (!config) {
+    res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });
+    return;
+  }
+  try {
+    await playSonosFavorite(scope.householdId, roomIds, { kind, id }, config, sonosTokenStore);
+    res.json({ ok: true });
+  } catch (err) {
+    const known = err instanceof SonosError ? err.problem : "unavailable";
+    if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Sonos favorite failed");
+    res.json({ ok: false, problem: known, error: sonosProblemMessage(known) });
+  }
 });
 
 router.post("/kiosk/sonos/:action", requireKioskPairing, async (req, res) => {

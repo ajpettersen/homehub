@@ -9,6 +9,9 @@
 import {
   SONOS_ID,
   SonosError,
+  parseSonosFavorites,
+  parseSonosPlaylists,
+  type SonosFavorite,
   parseSonosGroups,
   parseSonosMetadata,
   parseSonosVolume,
@@ -339,8 +342,25 @@ export interface ReadyRooms {
   roomNames: string[];
 }
 
+/**
+ * Makes exactly `want` play together, led by `lead`. The lead must run its
+ * group (Spotify would pull a member out, and a favorite loads on the group
+ * it leads), so it's taken out on its own first when someone else leads.
+ */
+async function groupExactly(session: SonosSession, lead: SonosRoom, want: Set<string>, groups: SonosGroup[]): Promise<void> {
+  const at = (group: SonosGroup) => `/groups/${encodeURIComponent(group.id)}/groups/modifyGroupMembers`;
+  let group = groupOf(groups, lead.id);
+  if (group.coordinatorId !== lead.id && group.roomIds.length > 1) {
+    await session.request("POST", at(group), { playerIdsToAdd: [], playerIdsToRemove: [lead.id] });
+    group = groupOf((await loadGroups(session)).groups, lead.id);
+  }
+  const add = [...want].filter(id => !group.roomIds.includes(id));
+  const remove = group.roomIds.filter(id => !want.has(id));
+  if (add.length || remove.length) await session.request("POST", at(group), { playerIdsToAdd: add, playerIdsToRemove: remove });
+}
+
 async function readyOnce(roomIds: string[], session: SonosSession, spotify: SpotifyLink, householdId: number): Promise<ReadyRooms> {
-  let { rooms, groups } = await loadGroups(session);
+  const { rooms, groups } = await loadGroups(session);
   const wanted = roomIds.map(id => rooms.find(room => room.id === id));
   if (wanted.length === 0 || wanted.some(room => !room)) throw new SonosError("unknown_room", "That room isn't in this Sonos system");
   const named = wanted as SonosRoom[];
@@ -365,18 +385,7 @@ async function readyOnce(roomIds: string[], session: SonosSession, spotify: Spot
   }
   if (!lead) throw new SonosError("spotify_not_found", `Spotify can't see a speaker named ${named[0].name}`);
 
-  const want = new Set(named.map(room => room.id));
-  const at = (group: SonosGroup) => `/groups/${encodeURIComponent(group.id)}/groups/modifyGroupMembers`;
-  let group = groupOf(groups, lead.id);
-  // The lead must run its group, or Spotify would pull it out of it: take it out on its own first.
-  if (group.coordinatorId !== lead.id && group.roomIds.length > 1) {
-    await session.request("POST", at(group), { playerIdsToAdd: [], playerIdsToRemove: [lead.id] });
-    ({ rooms, groups } = await loadGroups(session));
-    group = groupOf(groups, lead.id);
-  }
-  const add = [...want].filter(id => !group.roomIds.includes(id));
-  const remove = group.roomIds.filter(id => !want.has(id));
-  if (add.length || remove.length) await session.request("POST", at(group), { playerIdsToAdd: add, playerIdsToRemove: remove });
+  await groupExactly(session, lead, new Set(named.map(room => room.id)), groups);
   return { deviceId, roomNames: [lead.name, ...named.filter(room => room.id !== lead!.id).map(room => room.name)] };
 }
 
@@ -401,6 +410,79 @@ export async function readyRoomsForSpotify(
   } catch (error) {
     if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
     return await readyOnce(ids, session, spotify, householdId);
+  } finally {
+    stateCache.delete(householdId);
+  }
+}
+
+// ── Sonos Favorites and Sonos playlists ─────────────────────────────────────
+// What a room can play without Spotify Connect: things the family saved in the
+// Sonos app. Read and played only; HomeHub never adds, removes or edits them.
+
+const FAVORITES_FRESH_MS = 5 * 60_000;
+const favoritesCache = new Map<number, { at: number; value: Promise<SonosFavorite[]> }>();
+
+export function forgetSonosFavorites(householdId: number): void {
+  favoritesCache.delete(householdId);
+}
+
+/** The household's Sonos Favorites, then its Sonos playlists (cached five minutes). Throws SonosError. */
+export async function getSonosFavorites(householdId: number, config: SonosAppConfig, store: SonosTokenStore): Promise<SonosFavorite[]> {
+  const cached = favoritesCache.get(householdId);
+  if (cached && Date.now() - cached.at < FAVORITES_FRESH_MS) return cached.value;
+  const session = sonosSession(householdId, config, store);
+  const value = (async () => {
+    const household = encodeURIComponent(await session.sonosHouseholdId());
+    const favorites = parseSonosFavorites(await session.request("GET", `/households/${household}/favorites`));
+    // Sonos playlists are a nice-to-have: favorites still work without them.
+    const playlists = await session.request("GET", `/households/${household}/playlists`).then(parseSonosPlaylists, () => []);
+    const all = [...favorites, ...playlists];
+    noteVoiceNames(householdId, "favorites", all.map(item => item.name));
+    return all;
+  })();
+  const entry = { at: Date.now(), value };
+  favoritesCache.set(householdId, entry);
+  value.catch(() => { if (favoritesCache.get(householdId) === entry) favoritesCache.delete(householdId); });
+  return value;
+}
+
+async function playFavoriteOnce(roomIds: string[], item: SonosFavorite, session: SonosSession): Promise<string[]> {
+  const { rooms, groups } = await loadGroups(session);
+  const wanted = roomIds.map(id => rooms.find(room => room.id === id));
+  if (wanted.length === 0 || wanted.some(room => !room)) throw new SonosError("unknown_room", "That room isn't in this Sonos system");
+  const named = wanted as SonosRoom[];
+  const lead = named[0];
+  await groupExactly(session, lead, new Set(named.map(room => room.id)), groups);
+  const group = groupOf((await loadGroups(session)).groups, lead.id);
+  const path = `/groups/${encodeURIComponent(group.id)}/${item.kind === "playlist" ? "playlists" : "favorites"}`;
+  await session.request("POST", path, item.kind === "playlist"
+    ? { playlistId: item.id, action: "REPLACE", playOnCompletion: true }
+    : { favoriteId: item.id, action: "REPLACE", playOnCompletion: true });
+  return named.map(room => room.name);
+}
+
+/**
+ * Plays one of the household's Sonos Favorites (or Sonos playlists) on exactly
+ * these rooms, grouped. Only ids in the household's own list are accepted.
+ * Counts as one speaker command. Resolves to the rooms' names.
+ */
+export async function playSonosFavorite(
+  householdId: number,
+  roomIds: string[],
+  favorite: { kind: SonosFavorite["kind"]; id: string },
+  config: SonosAppConfig,
+  store: SonosTokenStore,
+): Promise<{ item: SonosFavorite; roomNames: string[] }> {
+  const ids = [...new Set(roomIds)].slice(0, MAX_PLACE_ROOMS);
+  const item = (await getSonosFavorites(householdId, config, store)).find(entry => entry.kind === favorite.kind && entry.id === favorite.id);
+  if (!item) throw new SonosError("unknown_favorite", "That isn't one of the household's Sonos Favorites");
+  takeCommandSlot(householdId);
+  const session = sonosSession(householdId, config, store);
+  try {
+    return { item, roomNames: await playFavoriteOnce(ids, item, session) };
+  } catch (error) {
+    if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
+    return { item, roomNames: await playFavoriteOnce(ids, item, session) };
   } finally {
     stateCache.delete(householdId);
   }

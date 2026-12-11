@@ -5,9 +5,10 @@
 // and lib/kioskSonos.ts), with their command limits, so voice can't do
 // anything a tap can't.
 
-import { SonosError, type SonosAppConfig, type SonosTokenStore } from "./sonosClient";
+import { SonosError, type SonosAppConfig, type SonosFavorite, type SonosTokenStore } from "./sonosClient";
 import { SpotifyError, problemMessage } from "./spotifyClient";
-import { readyRoomsForSpotify, runSonosCommand, type SonosGroupState, type SpotifyLink } from "./kioskSonos";
+import { getSonosFavorites, playSonosFavorite, readyRoomsForSpotify, runSonosCommand, type SonosGroupState, type SpotifyLink } from "./kioskSonos";
+import { didYouMeanFavorite, favoriteMissingReply, favoritesOffer, matchFavorite, noSuchPlaylistReply } from "./favoriteMatch";
 import { getMusicState, precheckMusicCommand, runMusicCommand } from "./kioskMusic";
 import { pickBestResult, searchMusic } from "./musicSearch";
 import { pickMusic, searchPlayReply, type VoiceAction } from "./voiceCommands";
@@ -122,61 +123,29 @@ export async function runMusicInRooms(
   if (!sonos) return { done: false, reply: "The Sonos speakers aren't available right now." };
   const where = ` in ${spokenPlace(rooms.map(room => room.name))}`;
 
-  if (action.type === "music.playlist" || (action.type === "music.control" && action.command === "play")) {
-    if (!spotify) return { done: false, reply: "Spotify isn't set up for this screen yet." };
-    try {
-      // Find the music before touching the speakers, so a search that finds nothing leaves them alone.
-      let play: { kind: "playlist"; id: string | null; name: string } | { kind: "item"; best: NonNullable<ReturnType<typeof pickBestResult>> };
-      const allowExplicit = await links.allowExplicit();
-      if (action.type === "music.playlist") {
-        const state = await getMusicState(householdId, spotify.config, spotify.store);
-        if (state.error) return { done: false, reply: voiceMusicProblem(state.error.problem) };
-        const pick = pickMusic(action, state.playlists);
-        if (pick.kind === "reply") return { done: false, reply: pick.reply };
-        if (pick.kind === "playlist") play = { kind: "playlist", id: pick.id, name: pick.name };
-        else {
-          const results = await searchMusic(householdId, pick.query, allowExplicit, spotify.config, spotify.store);
-          const best = pickBestResult(pick.query, results, pick.prefer);
-          if (!best) {
-            return {
-              done: false,
-              reply: results.hiddenExplicit > 0
-                ? `What I found for ${pick.query} is marked explicit, and explicit music is off.`
-                : `I couldn't find ${pick.query} on Spotify.`,
-            };
-          }
-          play = { kind: "item", best };
-        }
-      } else {
-        play = { kind: "playlist", id: null, name: "" };
-      }
+  if (action.type === "music.playlist") return playNamedInRooms(action, rooms, links);
 
-      // The play could still be refused (command limit, explicit setting): find out before regrouping.
-      await precheckMusicCommand(householdId, play.kind === "item"
-        ? { kind: "play_item", item: { type: play.best.type, id: play.best.id }, deviceId: null }
-        : { kind: "play", playlistId: play.id, deviceId: null }, spotify.config, spotify.store, allowExplicit);
-      let ready;
-      try {
-        ready = await readyRoomsForSpotify(householdId, rooms.map(room => room.id), sonos.config, sonos.store, spotify);
-      } catch (error) {
-        // "Play music in the kitchen" with Spotify not seeing it: carry on with what the room had.
-        if (play.kind === "playlist" && !play.id && error instanceof SonosError && error.problem === "spotify_not_found") {
-          try {
-            await runSonosCommand(householdId, { kind: "play", roomId: rooms[0].id }, sonos.config, sonos.store, spotify);
-            return { done: true, reply: `Playing${where}.` };
-          } catch {
-            return { done: false, reply: sonosReply(error, rooms) };
-          }
+  if (action.type === "music.control" && action.command === "play") {
+    // "Play music in the kitchen": Spotify there if it can see the room, else whatever the room had.
+    try {
+      if (spotify) {
+        const allowExplicit = await links.allowExplicit();
+        await precheckMusicCommand(householdId, { kind: "play", playlistId: null, deviceId: null }, spotify.config, spotify.store, allowExplicit);
+        try {
+          const ready = await readyRoomsForSpotify(householdId, rooms.map(room => room.id), sonos.config, sonos.store, spotify);
+          await runMusicCommand(householdId, { kind: "play", playlistId: null, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit);
+          return { done: true, reply: `Playing in ${spokenPlace(ready.roomNames)}.` };
+        } catch (error) {
+          if (!(error instanceof SonosError && error.problem === "spotify_not_found")) throw error;
         }
-        return { done: false, reply: sonosReply(error, rooms) };
       }
-      const said = ` in ${spokenPlace(ready.roomNames)}`;
-      if (play.kind === "item") {
-        await runMusicCommand(householdId, { kind: "play_item", item: { type: play.best.type, id: play.best.id }, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit);
-        return { done: true, reply: searchPlayReply(play.best, allowExplicit, said) };
+      try {
+        await runSonosCommand(householdId, { kind: "play", roomId: rooms[0].id }, sonos.config, sonos.store, spotify);
+        return { done: true, reply: `Playing${where}.` };
+      } catch {
+        const favorites = await getSonosFavorites(householdId, sonos.config, sonos.store).catch(() => [] as SonosFavorite[]);
+        return { done: false, reply: `Nothing is queued${where}.${favoritesOffer(favorites) || " Say what to play, like \"play the Beatles\"."}` };
       }
-      await runMusicCommand(householdId, { kind: "play", playlistId: play.id, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit);
-      return { done: true, reply: play.id ? `Playing ${play.name}${said}.` : `Playing${said}.` };
     } catch (error) {
       if (error instanceof SpotifyError) return { done: false, reply: voiceMusicProblem(error.problem) };
       return { done: false, reply: sonosReply(error, rooms) };
@@ -202,6 +171,85 @@ export async function runMusicInRooms(
     if (action.change === "set") return { done: true, reply: action.percent === 0 ? `Muted${where}.` : `Volume ${Math.round((action.percent ?? 50) / 10)}${where}.` };
     return { done: true, reply: `Turned ${spokenPlace(rooms.map(room => room.name))} ${action.change}.` };
   } catch (error) {
+    return { done: false, reply: sonosReply(error, rooms) };
+  }
+}
+
+type Best = NonNullable<ReturnType<typeof pickBestResult>>;
+
+/**
+ * "Play X in the sport court": through Spotify Connect when Spotify can see
+ * the room; otherwise one of the household's Sonos Favorites (or Sonos
+ * playlists) by that name, loaded on the room by Sonos itself; otherwise plain
+ * words on what's missing and what can play there.
+ */
+async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music.playlist" }>, rooms: PlaceRoom[], links: MusicLinks): Promise<Outcome> {
+  const { householdId, spotify } = links;
+  const sonos = links.sonos!;
+  const roomIds = rooms.map(room => room.id);
+  const roomNames = rooms.map(room => room.name);
+  try {
+    const favorites = await getSonosFavorites(householdId, sonos.config, sonos.store).catch(() => [] as SonosFavorite[]);
+    const playFavorite = async (item: SonosFavorite): Promise<Outcome> => {
+      const played = await playSonosFavorite(householdId, roomIds, item, sonos.config, sonos.store);
+      return { done: true, reply: `Playing ${cleanPlaceName(item.name)} in ${spokenPlace(played.roomNames)}.` };
+    };
+
+    // What Spotify would play: one of the household's playlists, or the best search result.
+    let playlist: { id: string; name: string } | null = null;
+    let best: Best | null = null;
+    let householdPlaylists: string[] = [];
+    let notOnSpotify: string | null = null;
+    let askedForPlaylist = false;
+    let allowExplicit = false;
+    if (spotify) {
+      allowExplicit = await links.allowExplicit();
+      const state = await getMusicState(householdId, spotify.config, spotify.store);
+      if (!state.error) {
+        householdPlaylists = state.playlists.map(item => item.name);
+        const pick = pickMusic(action, state.playlists);
+        if (pick.kind === "reply") return { done: false, reply: pick.reply };
+        if (pick.kind === "playlist") playlist = { id: pick.id, name: pick.name };
+        else {
+          askedForPlaylist = action.prefer === "playlist";
+          const results = await searchMusic(householdId, pick.query, allowExplicit, spotify.config, spotify.store);
+          best = pickBestResult(pick.query, results, pick.prefer);
+          if (!best && results.hiddenExplicit > 0) notOnSpotify = `What I found for ${pick.query} is marked explicit, and explicit music is off.`;
+        }
+      }
+    }
+
+    // Spotify Connect first: it plays anything Spotify has.
+    if (spotify && (playlist || best)) {
+      const command = best
+        ? { kind: "play_item" as const, item: { type: best.type, id: best.id }, deviceId: null }
+        : { kind: "play" as const, playlistId: playlist!.id, deviceId: null };
+      // A play Spotify would refuse (limit, explicit) is refused before any regrouping.
+      await precheckMusicCommand(householdId, command, spotify.config, spotify.store, allowExplicit);
+      try {
+        const ready = await readyRoomsForSpotify(householdId, roomIds, sonos.config, sonos.store, spotify);
+        await runMusicCommand(householdId, { ...command, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit);
+        const said = ` in ${spokenPlace(ready.roomNames)}`;
+        return { done: true, reply: best ? searchPlayReply(best, allowExplicit, said) : `Playing ${playlist!.name}${said}.` };
+      } catch (error) {
+        if (!(error instanceof SonosError && error.problem === "spotify_not_found")) throw error;
+      }
+    }
+
+    // Spotify can't reach the room (or isn't set up): a Sonos Favorite by that name.
+    for (const name of [playlist?.name, action.name]) {
+      if (!name) continue;
+      const found = matchFavorite(name, favorites);
+      if (found.kind === "match") return playFavorite(found.item);
+      if (found.kind === "ambiguous") return { done: false, reply: didYouMeanFavorite(found.options) };
+    }
+    if (notOnSpotify) return { done: false, reply: notOnSpotify };
+    // A playlist none of the household's playlists sounds like: say that, not that the speaker is missing.
+    if (askedForPlaylist && !playlist) return { done: false, reply: noSuchPlaylistReply(action.name, householdPlaylists, favorites) };
+    if (!playlist && !best && spotify) return { done: false, reply: `I couldn't find ${cleanPlaceName(action.name)} on Spotify or in your Sonos Favorites.${favoritesOffer(favorites)}` };
+    return { done: false, reply: favoriteMissingReply(playlist?.name ?? best?.name ?? action.name, roomNames, favorites) };
+  } catch (error) {
+    if (error instanceof SpotifyError) return { done: false, reply: voiceMusicProblem(error.problem) };
     return { done: false, reply: sonosReply(error, rooms) };
   }
 }
