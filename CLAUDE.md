@@ -312,9 +312,11 @@ is picked, and Talk answers "how's Liam's team doing?". Things to know:
   hashed into the cache key so one login's data is never served to another
   household. Public leagues work without an account.
 - **Expiry.** `espn_s2` lasts about a year, or until the ESPN password
-  changes. When ESPN refuses it (401/403, or a league with no teams),
-  `needs_reconnect` is set and the login is never sent again until a parent
-  pastes new values. The wall screen then says "Ask a parent to reconnect
+  changes. When a league refuses it (401, a JSON 403, or a league with no
+  teams) and ESPN's fan profile refuses it too, `needs_reconnect` is set and
+  the login is never sent again until a parent pastes new values. A league
+  alone saying no just means the account isn't in that league, and an HTML
+  403 is ESPN's edge filtering (an outage), so neither locks the account. The wall screen then says "Ask a parent to reconnect
   ESPN" (public leagues keep working); Settings says what to do.
 - ESPN has no official API. Leagues come from
   `lm-api-reads.fantasy.espn.com/apps/fantasy/{sport}/seasons/{year}/segments/0/leagues/{id}`

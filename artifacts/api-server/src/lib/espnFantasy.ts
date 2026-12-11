@@ -160,7 +160,7 @@ export function problemMessage(problem: EspnProblem): string {
 /** Settings' longer wording, for the parent who can fix it. */
 export function settingsProblemMessage(problem: EspnProblem): string {
   switch (problem) {
-    case "private": return "ESPN says this league is private. Connect the ESPN account that's in it (above), or have the league manager make it viewable to the public.";
+    case "private": return "ESPN says this league is private, and the connected ESPN account isn't in it (or none is connected). Connect the account that has the team, or have the league manager make the league viewable to the public.";
     case "login_rejected": return "ESPN stopped accepting the saved account (it expires after about a year, or when the ESPN password changes). Paste new espn_s2 and SWID values above.";
     case "not_found": return "ESPN can't find this league for this season.";
     case "unsupported": return "Only football leagues can be shown so far.";
@@ -214,6 +214,10 @@ export async function espnGet(path: string, params: Array<[string, string]>, opt
   }
   if (response.status === 401 || response.status === 403) {
     await response.body?.cancel().catch(() => {});
+    // ESPN's edge answers bot and rate filtering with an HTML 403: that's an outage, not a refusal.
+    if (response.status === 403 && !(response.headers.get("content-type") ?? "").includes("json")) {
+      throw new EspnError("unavailable", "ESPN answered 403 without JSON");
+    }
     throw new EspnError(options.login ? "login_rejected" : "private");
   }
   if (response.status === 404) {

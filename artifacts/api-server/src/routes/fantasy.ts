@@ -241,9 +241,10 @@ router.post("/fantasy/leagues", async (req, res) => {
     }
     if (!takeVoiceSlot(ESPN_CHECK_LIMITS, scope.householdId)) return tooMany(res);
     const account = await loadAccount(scope.householdId);
-    const result = await fetchLeagueWithAccount(scope.householdId, account, { sport, leagueId }, true);
+    // Never marks the account: a wrong link to a league it isn't in is the usual reason ESPN says no here.
+    const result = await getLeagueSnapshot({ sport, leagueId, login: account.login, fresh: true });
     if (!result.snapshot || result.stale) {
-      const problem = result.problem ?? "unavailable";
+      const problem = result.problem === "login_rejected" ? "private" : result.problem ?? "unavailable";
       res.status(problem === "unavailable" ? 502 : 422).json({
         error: settingsProblemMessage(problem),
         problem,

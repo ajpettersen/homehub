@@ -2,6 +2,8 @@ import { db, espnAccountsTable, espnFantasyLeaguesTable, espnFantasyTeamsTable, 
 import { and, asc, eq } from "drizzle-orm";
 import { ESPN_LOGIN_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import {
+  EspnError,
+  findAccountLeagues,
   getLeagueSnapshot,
   normalizeEspnLogin,
   problemMessage,
@@ -124,13 +126,29 @@ export async function findLeague(householdId: number, id: number): Promise<Store
 }
 
 /**
+ * Whether ESPN still accepts the account at all. One league refusing it can
+ * just mean the account isn't in that league, so the fan profile decides.
+ * Unknown (ESPN down) counts as still accepted.
+ */
+async function accountStillAccepted(login: EspnLogin): Promise<boolean> {
+  try {
+    await findAccountLeagues(login);
+    return true;
+  } catch (err) {
+    return !(err instanceof EspnError && err.problem === "login_rejected");
+  }
+}
+
+/**
  * Fetches a league from ESPN (cached) with the household's account, if it has
- * a usable one. When ESPN refuses the account, it is marked "needs reconnect"
- * so it is never retried. Never throws.
+ * a usable one. When ESPN refuses the account itself (not just this league),
+ * it is marked "needs reconnect" so it is never retried. Never throws.
  */
 export async function fetchLeagueWithAccount(householdId: number, account: EspnAccount, league: Pick<StoredLeague, "sport" | "leagueId">, fresh = false): Promise<LeagueResult> {
   const result = await getLeagueSnapshot({ sport: league.sport, leagueId: league.leagueId, login: account.login, fresh });
   if (result.problem === "login_rejected" && account.login) {
+    // A refused league is cached and backed off for 15 minutes, so this check runs rarely.
+    if (await accountStillAccepted(account.login)) return { ...result, problem: "private" };
     account.login = null;
     account.needsReconnect = true;
     await markAccountNeedsReconnect(householdId).catch(() => {});

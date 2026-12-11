@@ -3,6 +3,7 @@
 // shapes, for two leagues:
 //   111111 — public, 10 teams, week 14, games in every state
 //   222222 — private: needs espn_s2=FAKE… and SWID={…} below
+//   555555 — private, and the FAKE_LOGIN account isn't in it (401 for everyone)
 // and ESPN's fan profile (/apis/v2/fans/{SWID}), which lists the leagues the
 // FAKE_LOGIN account is in, the way "find my leagues" reads it.
 // Run it on its own with `node scripts/fake-espn.mjs` and set
@@ -137,6 +138,7 @@ export function startFakeEspn(options = {}) {
     if (mode === "down") { res.writeHead(503).end("{}"); return; }
     if (mode === "slow") return; // never answers
     if (mode === "garbage") { res.writeHead(200, { "content-type": "text/html" }).end("<html>maintenance</html>"); return; }
+    if (mode === "html403") { res.writeHead(403, { "content-type": "text/html" }).end("<html>Access Denied</html>"); return; }
     if (mode === "redirect") { res.writeHead(302, { location: "http://127.0.0.1:1/steal" }).end(); return; }
     if (mode === "huge") {
       res.writeHead(200, { "content-type": "application/json" });
@@ -177,6 +179,10 @@ export function startFakeEspn(options = {}) {
     let match = /^\/apps\/fantasy\/ffl\/seasons\/(\d{4})$/.exec(url.pathname);
     if (match) { send(data.proSchedule); return; }
     match = /^\/apps\/fantasy\/ffl\/seasons\/(\d{4})\/segments\/0\/leagues\/(\d+)$/.exec(url.pathname);
+    if (match?.[2] === "555555") {
+      res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ messages: ["You are not authorized to view this League."] }));
+      return;
+    }
     if (!match || !["111111", "222222"].includes(match[2])) {
       res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ messages: ["Not found"] }));
       return;

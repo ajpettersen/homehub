@@ -136,11 +136,11 @@ function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onCha
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="space-y-1">
               <span className="text-xs font-semibold">espn_s2</span>
-              <Input value={espnS2} autoComplete="off" spellCheck={false} placeholder="AEB…" onChange={event => setEspnS2(event.target.value)} />
+              <Input type="password" value={espnS2} autoComplete="off" spellCheck={false} placeholder="AEB…" onChange={event => setEspnS2(event.target.value)} />
             </label>
             <label className="space-y-1">
               <span className="text-xs font-semibold">SWID</span>
-              <Input value={swid} autoComplete="off" spellCheck={false} placeholder="{1A2B3C4D-…}" onChange={event => setSwid(event.target.value)} />
+              <Input type="password" value={swid} autoComplete="off" spellCheck={false} placeholder="{1A2B3C4D-…}" onChange={event => setSwid(event.target.value)} />
             </label>
           </div>
           <div className="flex flex-wrap gap-2">

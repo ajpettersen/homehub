@@ -152,8 +152,8 @@ try {
   assert.equal(back.problem, null);
   assert.equal(back.stale, false);
 
-  // Too big, not JSON, or a redirect: refused, never followed.
-  for (const bad of ["huge", "garbage", "redirect"]) {
+  // Too big, not JSON, a redirect, or the edge's HTML 403: an outage, never followed, never "refused".
+  for (const bad of ["huge", "garbage", "redirect", "html403"]) {
     forgetEspnCache();
     mode = bad;
     const before = fake.requests.length;
