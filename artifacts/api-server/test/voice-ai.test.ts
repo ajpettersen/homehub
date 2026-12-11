@@ -49,7 +49,7 @@ const context: VoiceAiContext = {
     sunrise: "7:40 AM", sunset: "4:32 PM",
     forecast: [{ dayLabel: "Today", highF: 31, lowF: 15, conditions: "cloudy", rainChancePct: 10 }],
   },
-  music: { connected: true, nowPlaying: { title: "Song", by: "Band", speaker: "Kitchen", isPlaying: true }, speakers: ["Kitchen", "Living Room"], playlists: ["Dinner Jazz", "Morning Mix"] },
+  music: { status: "ok", nowPlaying: { title: "Song", by: "Band", speaker: "Kitchen", isPlaying: true }, speakers: ["Kitchen", "Living Room"], playlists: ["Dinner Jazz", "Morning Mix"] },
   timers: [{ id: "t-pasta", label: "Pasta", secondsLeft: 300 }],
   generalQuestions: true,
 };
@@ -535,6 +535,23 @@ check("failed actions aren't counted as done", async () => {
 
 // ---------------------------------------------------------------------------
 // Limits
+
+check("a busy or slow Spotify never reads as 'not connected', and the music tools stay", async () => {
+  for (const status of ["unknown"] as const) {
+    const text = describeHousehold({ ...context, music: { status, nowPlaying: null, speakers: [], playlists: ["Dinner Jazz"] } });
+    assert.doesNotMatch(text, /isn't connected|not connected/i);
+    assert.match(text, /music tools still work/);
+    assert.match(text, /Dinner Jazz/);
+    const { client, seen } = fakeClient({ rounds: [[{ name: "play_music", args: { query: "Taylor Swift", kind: "any", speaker: null } }, say("Playing Taylor Swift.", "done")]] });
+    const r = runner();
+    const result = await runVoiceAi(client, "play taylor swift", { ...context, music: { status, nowPlaying: null, speakers: [], playlists: [] } }, [], r.run);
+    const tools = (seen.requests[0].body.tools as typeof VOICE_AI_TOOLS).map(tool => tool.name);
+    assert.ok(tools.includes("play_music") && tools.includes("music_control"));
+    assert.equal(result.actions.length, 1);
+  }
+  assert.match(describeHousehold({ ...context, music: { status: "not_connected", nowPlaying: null, speakers: [], playlists: [] } }), /isn't connected/);
+  assert.match(describeHousehold({ ...context, music: { status: "reconnect", nowPlaying: null, speakers: [], playlists: [] } }), /reconnect/);
+});
 
 check("the AI has its own per-household and server-wide limits", () => {
   assert.equal(AI_LIMITS.some(rule => rule.perHousehold), true);

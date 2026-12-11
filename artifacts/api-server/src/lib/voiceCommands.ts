@@ -360,7 +360,11 @@ const NOT_A_SPEAKER = /^(\d+(?: percent)?|music|songs?|tracks?|spotify|tunes|it|
 
 /** "play music in the kitchen" → speaker "kitchen". */
 function splitSpeaker(text: string): { rest: string; speaker: string | null } {
-  const match = /^(.+?)\s+(?:in|on|through) (?:the )?([a-z0-9' ]+?)(?: speakers?| room| tv)?$/.exec(text);
+  // "play Kidz Bop everywhere", "… all over the house"
+  const everywhere = /^(.+?)\s+(?:everywhere|all over the house|throughout the house)$/.exec(text);
+  if (everywhere && !/^(turn|switch|put|carry|keep|go)$/.test(everywhere[1])) return { rest: everywhere[1].trim(), speaker: "everywhere" };
+  // The last "in/on …" is the place: "put on some Taylor Swift in the kitchen".
+  const match = /^(.+)\s+(?:in|on|through) (?:the )?([a-z0-9' ]+?)(?: speakers?| room| tv)?$/.exec(text);
   if (!match || NOT_A_SPEAKER.test(match[2].trim()) || /^(turn|switch|put|carry|keep|go)$/.test(match[1])) return { rest: text, speaker: null };
   return { rest: match[1].trim(), speaker: match[2].trim() };
 }
@@ -424,7 +428,10 @@ function parseMusic(text: string): VoiceAction | null {
     const song = /^(?:the |a )?(?:song|track) (?:called |named )?(.+)$/.exec(said) ?? /^(?:the )?(.+?) (?:song|track)$/.exec(said);
     // "the album 1989", "the 1989 album"
     const album = /^(?:the |an )?(?:album|record) (?:called |named )?(.+)$/.exec(said) ?? /^(?:the )?(.+?) (?:album|record)$/.exec(said);
+    // "taylor swift music", "some kidz bop songs": the artist.
+    const artistMusic = /^(?:some |a few )?(.+?) (?:music|songs|tunes)$/.exec(said);
     if (by) [said, prefer] = [by[1], "artist"];
+    else if (artistMusic && !/^(?:some|any|the|my|our|this|that|more|other|good|new|relaxing|happy|quiet|calm|chill|fun|party|dance|christmas|holiday|kids|kid|bedtime|sleep|dinner|background)$/.test(artistMusic[1]) && !/\b(?:something|anything)\b/.test(artistMusic[1])) [said, prefer] = [artistMusic[1], "artist"];
     else if (song && !/^(?:a|any|some|this|that|another|next|new)$/.test(song[1])) [said, prefer] = [song[1], "track"];
     else if (album) [said, prefer] = [album[1], "album"];
     else if (/\bsoundtrack\b/.test(said)) prefer = "album";
@@ -1038,7 +1045,41 @@ export function pickMusic(action: Extract<VoiceAction, { type: "music.playlist" 
  * Decides what one music action should do, given what Spotify says right now.
  * Speakers and playlists are only ever the household's own, as listed.
  */
-export function planMusic(action: MusicAction, state: VoiceMusicState): MusicPlan {
+/**
+ * Spotify problems that mean playing can't work until a parent does something.
+ * Anything else (a slow or busy Spotify) is no reason not to try.
+ */
+export function musicBlockedBy(problem: string): boolean {
+  return problem === "not_connected" || problem === "reconnect" || problem === "premium";
+}
+
+/**
+ * `unknownPlayer`: what's playing couldn't be read just now, so nothing is
+ * known about speakers. Commands go to Spotify as they are (it plays on the
+ * active speaker, or says there's none), and only volume steps, which need
+ * the current volume, are given up.
+ */
+export function planMusic(action: MusicAction, state: VoiceMusicState, options: { unknownPlayer?: boolean } = {}): MusicPlan {
+  if (options.unknownPlayer && action.type !== "music.status") {
+    const unknownWhere = action.speaker ? ` on ${action.speaker}` : "";
+    if (action.type === "music.playlist") {
+      const pick = pickMusic(action, state.playlists);
+      if (pick.kind === "reply") return pick;
+      if (pick.kind === "search") return { kind: "search", query: pick.query, prefer: pick.prefer, deviceId: null, where: "" };
+      return { kind: "command", command: { kind: "play", playlistId: pick.id, deviceId: null }, reply: `Playing ${pick.name}.` };
+    }
+    if (action.type === "music.control") {
+      if (action.command === "play") return { kind: "command", command: { kind: "play", playlistId: null, deviceId: null }, reply: "Playing." };
+      if (action.command === "pause") return { kind: "command", command: { kind: "pause" }, reply: "Paused." };
+      if (action.command === "next") return { kind: "command", command: { kind: "next" }, reply: "Skipping." };
+      return { kind: "command", command: { kind: "previous" }, reply: "Going back." };
+    }
+    if (action.change === "set" && action.percent !== null && action.percent !== undefined) {
+      const percent = Math.max(0, Math.min(100, Math.round(action.percent)));
+      return { kind: "command", command: { kind: "volume", percent }, reply: percent === 0 ? "Muted." : `Volume ${Math.round(percent / 10)}.` };
+    }
+    return { kind: "reply", reply: `Spotify didn't say how loud it is${unknownWhere} just now, so I couldn't turn it ${action.change}. Try again in a moment.` };
+  }
   if (action.type === "music.status") {
     const playing = state.nowPlaying;
     if (!playing || !playing.title) return { kind: "reply", reply: "Nothing is playing right now." };

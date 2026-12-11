@@ -13,7 +13,7 @@ import { noteIssuedLine } from "../lib/voiceSpeech";
 import { prepareSpeech } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { MAX_SCREEN_TIMERS, runVoiceAi, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { MAX_SCREEN_TIMERS, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
 import {
@@ -36,6 +36,7 @@ import {
   type SpokenEvent,
   type VoiceAction,
   planMusic,
+  musicBlockedBy,
   searchPlayReply,
   speakTime,
   voiceNeedsAi,
@@ -388,11 +389,17 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
 async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard: string) {
   const config = spotifyConfig();
   const spotify = config ? { config, store: spotifyTokenStore } : null;
-  const state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore) : null;
+  let state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore) : null;
+  // A slow or busy Spotify is read once more (a free read, never a paid call).
+  if (config && state?.error && !musicBlockedBy(state.error.problem)) state = await getMusicState(scope.householdId, config, spotifyTokenStore);
+  // Couldn't see what's playing, but playing may well still work: try it and let Spotify say.
+  const unknownPlayer = !!state?.error && !musicBlockedBy(state.error.problem);
 
   if (action.type !== "music.status" && action.speaker) {
     const sonos = await loadSonos(scope);
     const place = placeForVoice(action.speaker, heard, sonos?.state.rooms ?? [], state && !state.error ? state.speakers : []);
+    // A place that might be a Spotify speaker we couldn't list: say the real problem.
+    if (place.kind === "reply" && unknownPlayer && state?.error) return { done: false, reply: voiceMusicProblem(state.error.problem) };
     if (place.kind === "reply") return { done: false, reply: place.reply };
     if (place.kind === "rooms" && sonos && playsInRooms(action)) {
       return runMusicInRooms(action, place.rooms, sonos.state.groups, {
@@ -407,8 +414,9 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
   }
 
   if (!config || !state) return { done: false, reply: "Spotify isn't set up for this screen yet." };
-  if (state.error) return { done: false, reply: voiceMusicProblem(state.error.problem) };
-  const plan = planMusic(action, state);
+  if (state.error && !unknownPlayer) return { done: false, reply: voiceMusicProblem(state.error.problem) };
+  if (state.error && action.type === "music.status") return { done: false, reply: voiceMusicProblem(state.error.problem) };
+  const plan = planMusic(action, state, { unknownPlayer });
   if (plan.kind === "reply") return { done: false, reply: plan.reply };
   if (plan.kind === "search") {
     try {
@@ -575,6 +583,16 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
   return { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos };
 }
 
+function musicStatus(config: unknown, music: { error: SpotifyError | null } | null): AiMusic["status"] {
+  if (!config) return "not_connected";
+  if (!music) return "unknown";
+  if (!music.error) return "ok";
+  if (music.error.problem === "not_connected") return "not_connected";
+  if (music.error.problem === "reconnect") return "reconnect";
+  if (music.error.problem === "premium") return "premium";
+  return "unknown";
+}
+
 async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
   const { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos } = await aiDataFor(scope, today, timeZone);
   return {
@@ -614,7 +632,10 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
       })),
     } : null,
     music: {
-      connected: !!music && !music.error,
+      // "Not connected" only when it truly isn't (nothing set up, or a parent
+      // must reconnect); a busy or slow Spotify just means unknown, and
+      // playing still works (the play itself reports any real problem).
+      status: musicStatus(spotifyConfig(), music),
       nowPlaying: music?.nowPlaying ? {
         title: music.nowPlaying.title,
         by: music.nowPlaying.subtitle,

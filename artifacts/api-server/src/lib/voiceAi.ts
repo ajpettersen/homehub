@@ -74,7 +74,8 @@ export interface AiWeather {
   forecast: AiForecastDay[];
 }
 export interface AiMusic {
-  connected: boolean;
+  /** ok; unknown = couldn't read it just now (playing still works); the rest need a parent. */
+  status: "ok" | "unknown" | "not_connected" | "reconnect" | "premium";
   nowPlaying: { title: string; by: string; speaker: string | null; isPlaying: boolean } | null;
   speakers: string[];
   playlists: string[];
@@ -160,8 +161,14 @@ export function describeHousehold(context: VoiceAiContext): string {
     }
   }
 
-  if (!context.music.connected) lines.push("Music: Spotify isn't connected.");
-  else {
+  const musicStatus = context.music.status;
+  if (musicStatus === "not_connected") lines.push("Music: Spotify isn't connected (a parent connects it in Settings).");
+  else if (musicStatus === "reconnect") lines.push("Music: Spotify needs a parent to reconnect it in Settings.");
+  else if (musicStatus === "premium") lines.push("Music: the Spotify account doesn't have Premium, so playing from here doesn't work.");
+  else if (musicStatus === "unknown") {
+    lines.push("Music: couldn't check what's playing just now, but Spotify is connected and the music tools still work: use them as usual.");
+    if (context.music.playlists.length) lines.push(`Household playlists: ${context.music.playlists.slice(0, 30).map(name => clip(name, 60)).join("; ")}.`);
+  } else {
     const playing = context.music.nowPlaying;
     lines.push(playing && playing.title
       ? `Music: ${playing.isPlaying ? "playing" : "paused"} "${clip(playing.title)}" by ${clip(playing.by)}${playing.speaker ? ` on ${clip(playing.speaker, 40)}` : ""}.`

@@ -283,7 +283,7 @@ const lines = fantasyVoiceLines(kids);
 assert.match(lines[0], /^Liam Pettersen's ESPN fantasy football team "Liam's Lightning" in "Pettersen Family League": record 10-3, 1st of 10\. Week 14 \(playoffs\) vs "Emma's End Zone"/);
 const household = describeHousehold({
   dateLabel: "Sunday, December 13, 2026", localTime: "14:00", family: [], events: null, meals: [], chores: [], reminders: [],
-  weather: null, music: { connected: false, nowPlaying: null, speakers: [], playlists: [] }, timers: [], generalQuestions: true, fantasy: lines,
+  weather: null, music: { status: "not_connected", nowPlaying: null, speakers: [], playlists: [] }, timers: [], generalQuestions: true, fantasy: lines,
 });
 assert.ok(household.includes("Fantasy teams (ESPN, read-only"));
 assert.ok(household.includes("Liam's Lightning"));

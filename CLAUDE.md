@@ -242,7 +242,13 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   moment listening starts. A voice action that changed something clears it.
   The household's wake name is taken off the front of what was heard
   (`stripWakeName`), so "Homie, set a timer" still matches for free; so do
-  the time, the date, and tomorrow's meals and calendar. The `/command` log
+  the time, the date, and tomorrow's meals and calendar. Music phrases ("play X in
+  the sport court", "put on some X", "X music", "… everywhere", stop/skip/
+  volume) are matched for free and go straight to the play code. A Spotify
+  that's only slow or busy (anything but not connected, reconnect or no
+  Premium) never reads as "not connected": the AI is told it couldn't check
+  but can still play, and the free path plays anyway and lets Spotify's own
+  error be the reply (`musicBlockedBy`, `planMusic`'s `unknownPlayer`). The `/command` log
   line has `contextMs`, `modelMs` (per round), `moderationMs`, `actionMs`:
   numbers only. Recording stops 0.8 s after speech (1.2 s in the first
   moments of talking).
