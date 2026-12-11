@@ -26,18 +26,23 @@ function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
   );
 }
 
-/** One line on the Chores tab: kids add their own reminder or ask for groceries. */
-export function KidRequestsBar({ waiting, onOpen }: { waiting: number; onOpen: (mode: Mode) => void }) {
+/**
+ * One line on the Chores tab: kids add their own reminder or ask for groceries.
+ * `inline` drops the line's own border and height so it can share the points
+ * bar's line on a wide screen; the waiting count then rides on the grocery button.
+ */
+export function KidRequestsBar({ waiting, onOpen, inline = false }: { waiting: number; onOpen: (mode: Mode) => void; inline?: boolean }) {
   const button = "flex min-h-12 min-w-0 shrink items-center justify-center gap-2 rounded-full px-4 text-lg font-bold";
   return (
-    <div className="@container flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: KID_BAR_HEIGHT }}>
+    <div className={`flex shrink-0 items-center gap-3 ${inline ? "" : "@container border-b border-border/60"}`} style={inline ? undefined : { height: KID_BAR_HEIGHT }}>
       <button type="button" onClick={() => onOpen("reminder")} className={`${button} bg-sky-100 text-sky-900 active:bg-sky-200 dark:bg-sky-500/20 dark:text-sky-100`}>
         <BellPlus className="h-6 w-6 shrink-0" /> <span className="truncate">My reminder</span>
       </button>
-      <button type="button" onClick={() => onOpen("grocery")} className={`${button} bg-emerald-100 text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100`}>
+      <button type="button" onClick={() => onOpen("grocery")} className={`${button} bg-emerald-100 text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100`} aria-label={waiting > 0 ? `Grocery ask, ${waiting} waiting` : undefined}>
         <ShoppingCart className="h-6 w-6 shrink-0" /> <span className="truncate">Grocery ask</span>
+        {inline && waiting > 0 && <span className="shrink-0 rounded-full bg-emerald-700/15 px-2.5 text-base tabular-nums dark:bg-emerald-300/20">{waiting} waiting</span>}
       </button>
-      {waiting > 0 && (
+      {!inline && waiting > 0 && (
         <span className="ml-auto hidden shrink-0 truncate text-lg text-muted-foreground @[34rem]:inline">{waiting} grocery {waiting === 1 ? "ask" : "asks"} waiting</span>
       )}
     </div>
@@ -72,6 +77,7 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
   }, [step, onClose]);
 
   const Icon = mode === "reminder" ? BellPlus : ShoppingCart;
+  const suffix = mode === "reminder" ? "'s reminder" : " wants…";
   const title = step.kind === "who"
     ? "Who is it for?"
     : step.kind === "done"
@@ -79,7 +85,8 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
       : mode === "reminder" ? `${step.kid.name}'s reminder` : `${step.kid.name} wants…`;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 p-4 sm:items-center" onClick={onClose}>
+    // Near the top on every screen: the on-screen keyboard covers the lower half (more of it in landscape).
+    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 p-4 pt-[max(1rem,4vh)]" onClick={onClose}>
       <div
         role="dialog"
         aria-label={title}
@@ -93,7 +100,11 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
             </button>
           )}
           <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}>
-            <Icon className={`h-9 w-9 shrink-0 ${mode === "reminder" ? "text-sky-600" : "text-emerald-600"}`} /> <span className="truncate">{title}</span>
+            <Icon className={`h-9 w-9 shrink-0 ${mode === "reminder" ? "text-sky-600" : "text-emerald-600"}`} />
+            {/* A long name gives way, never the words after it. */}
+            {step.kind === "write"
+              ? <span className="flex min-w-0"><span className="truncate">{step.kid.name}</span><span className="shrink-0 whitespace-pre">{suffix}</span></span>
+              : <span className="truncate">{title}</span>}
           </h2>
           <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
             <X className="h-8 w-8" />
@@ -138,6 +149,14 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
       </div>
     </div>
   );
+}
+
+/** Spoken text cut to the limit at a word boundary, never mid-word. */
+function fitWords(text: string): string {
+  if (text.length <= TEXT_MAX) return text;
+  const cut = text.slice(0, TEXT_MAX + 1);
+  const space = cut.lastIndexOf(" ");
+  return (space > 0 ? cut.slice(0, space) : cut.slice(0, TEXT_MAX)).trim();
 }
 
 function pickMimeType(): string | undefined {
@@ -200,7 +219,7 @@ function useSpeakToText(onText: (text: string) => void) {
         });
         const body = await response.json().catch(() => null) as { text?: string; error?: string } | null;
         if (!response.ok) setError(body?.error ?? "Couldn't hear that. Type it instead.");
-        else if (body?.text?.trim()) onText(body.text.trim().replace(/[.!?]+$/, "").slice(0, TEXT_MAX));
+        else if (body?.text?.trim()) onText(fitWords(body.text.trim().replace(/[.!?]+$/, "")));
         else setError("Didn't catch that. Try again, or type it.");
       } catch {
         setError("No connection. Type it instead.");

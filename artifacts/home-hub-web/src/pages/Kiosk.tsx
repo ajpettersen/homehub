@@ -1000,11 +1000,21 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
     <>
       {/* With nothing due, the card ends after its one line and the photo shows below. */}
       <section className={`flex flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${rows.length === 0 ? "" : "h-full"} ${GLASS}`}>
-        {points && <PointsBar points={points} onOpen={() => setRewardsOpen(true)} />}
-        {kids.length > 0 && <KidRequestsBar waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} />}
+        {/* Wide screens have room across: points and the kids' buttons share one line, leaving the height to chores. */}
+        {points && kids.length > 0 && shape.wide ? (
+          <div className="flex shrink-0 items-center gap-4 border-b border-border/60">
+            <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={() => setRewardsOpen(true)} /></div>
+            <KidRequestsBar inline waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} />
+          </div>
+        ) : (
+          <>
+            {points && <PointsBar points={points} onOpen={() => setRewardsOpen(true)} />}
+            {kids.length > 0 && <KidRequestsBar waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} />}
+          </>
+        )}
         {rows.length === 0
           ? <div className="flex h-20 shrink-0 items-center text-2xl text-muted-foreground">Nothing due. Nice work, everyone. 🎉</div>
-          : <PagedList rows={rows} pager={pagerFor(shape)} />}
+          : <PagedList rows={rows} pager={shape.wide && shape.short ? "side" : pagerFor(shape)} />}
       </section>
       {sheet}
     </>
