@@ -16,7 +16,7 @@ import {
 } from "../lib/spotifyClient";
 import { deleteSpotifyConnection, getSpotifyConnectionInfo, saveSpotifyConnection } from "../lib/spotifyConnection";
 import { forgetMusicCache } from "../lib/kioskMusic";
-import { forgetRoomSpeakers, forgetSpotifyWake } from "../lib/kioskSonos";
+import { forgetKeepReady, forgetRoomSpeakers, forgetSpotifyWake } from "../lib/kioskSonos";
 
 // Connecting Spotify, from Settings → Wall Screen. Mounted after
 // requireApprovedHousehold, so a signed-in household member is required, and
@@ -128,6 +128,7 @@ router.get("/spotify/callback", async (req, res) => {
     // Another (or no) Spotify account: the rooms' old Spotify ids and wake results no longer apply.
     forgetRoomSpeakers(scope.householdId);
     forgetSpotifyWake(scope.householdId);
+    forgetKeepReady(scope.householdId);
     back("connected");
   } catch (err) {
     req.log.warn({ err: err instanceof SpotifyError ? { problem: err.problem, message: err.message } : err }, "Spotify connection failed");
@@ -145,6 +146,7 @@ router.delete("/spotify/connection", async (req, res) => {
     // Another (or no) Spotify account: the rooms' old Spotify ids and wake results no longer apply.
     forgetRoomSpeakers(scope.householdId);
     forgetSpotifyWake(scope.householdId);
+    forgetKeepReady(scope.householdId);
     res.status(204).send();
   } catch (err) {
     req.log.error({ err }, "Failed to disconnect Spotify");

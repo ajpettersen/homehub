@@ -1,0 +1,79 @@
+import { SpotifyError, problemMessage, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
+import { precheckMusicCommand, runMusicCommand, type MusicCommand } from "./kioskMusic";
+import { SonosError, sonosProblemMessage, type SonosAppConfig, type SonosTokenStore } from "./sonosClient";
+import { getSonosState, notePlayedIn, readyRoomsForSpotify, reportSpeakerEvent, spotifyWakeFailed } from "./kioskSonos";
+import { roomUnreachableReply } from "./favoriteMatch";
+
+// One way to play Spotify music in Sonos rooms, for the wall screen's Music
+// tab, the signed-in app's Music page and voice, so all three behave the same:
+//
+//   1. The play's own checks (command limit, the household's playlist, the
+//      explicit setting) run at the same time as the reads below; nothing on
+//      the speakers changes unless they pass.
+//   2. Sonos's groups and Spotify's device list are read together. If Spotify
+//      lists a room, exactly those rooms are grouped under it (no regroup when
+//      they already are) and Spotify plays there.
+//   3. If not: Spotify is asked to move to the room's old id (only when nothing
+//      plays elsewhere), else the room is woken with a favorite (lib/kioskSonos.ts).
+//   4. Each outcome is reported (counts, times; never names) for the server log.
+
+export type RoomPlay = Extract<MusicCommand, { kind: "play" | "play_item" }>;
+
+export interface PlayLinks {
+  householdId: number;
+  spotify: { config: SpotifyAppConfig; store: SpotifyTokenStore };
+  sonos: { config: SonosAppConfig; store: SonosTokenStore };
+  allowExplicit: boolean;
+}
+
+export type PlayInResult =
+  | { ok: true; roomNames: string[]; how: "ready" | "transfer" | "wake"; ms: number }
+  /** `reply` is one plain sentence for the screen or to speak. */
+  | { ok: false; problem: string; reply: string; from: "spotify" | "sonos"; ms: number };
+
+export async function playIn(links: PlayLinks, roomIds: string[], command: RoomPlay): Promise<PlayInResult> {
+  const { householdId, spotify, sonos, allowExplicit } = links;
+  const started = Date.now();
+  type Result = { ok: true; roomNames: string[]; how: "ready" | "transfer" | "wake" } | { ok: false; problem: string; reply: string; from: "spotify" | "sonos" };
+  const done = (result: Result): PlayInResult => {
+    const ms = Date.now() - started;
+    reportSpeakerEvent({ event: "play_in_rooms", householdId, rooms: roomIds.length, ms, outcome: result.ok ? `played_${result.how}` : result.problem });
+    return { ...result, ms };
+  };
+
+  // 1. The checks, alongside the reads; a refusal is kept rather than thrown, so it's never unhandled.
+  const checked = precheckMusicCommand(householdId, command, spotify.config, spotify.store, allowExplicit).then(() => null, (error: unknown) => error);
+  const beforeChange = checked.then(error => { if (error) throw error; });
+
+  let ready;
+  try {
+    ready = await readyRoomsForSpotify(householdId, roomIds, sonos.config, sonos.store, spotify, beforeChange);
+  } catch (error) {
+    // A play the checks refused is reported as that, whatever Sonos said meanwhile.
+    const refused = await checked;
+    if (refused) return done(spotifyProblem(refused));
+    if (error instanceof SonosError && error.problem === "spotify_not_found") {
+      const state = await getSonosState(householdId, sonos.config, sonos.store).catch(() => null);
+      const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name).filter((name): name is string => !!name);
+      return done({ ok: false, problem: "spotify_not_found", from: "sonos", reply: names.length ? roomUnreachableReply(names, spotifyWakeFailed(householdId)) : sonosProblemMessage("spotify_not_found") });
+    }
+    if (error instanceof SonosError) return done({ ok: false, problem: error.problem, from: "sonos", reply: sonosProblemMessage(error.problem) });
+    if (error instanceof SpotifyError) return done(spotifyProblem(error));
+    return done({ ok: false, problem: "unavailable", from: "sonos", reply: sonosProblemMessage("unavailable") });
+  }
+
+  try {
+    await runMusicCommand(householdId, { ...command, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit);
+  } catch (error) {
+    // A room woken for this play doesn't keep playing the waking favorite.
+    await ready.undoWake?.().catch(() => undefined);
+    return done(spotifyProblem(error));
+  }
+  notePlayedIn(householdId, roomIds);
+  return done({ ok: true, roomNames: ready.roomNames, how: ready.how });
+}
+
+function spotifyProblem(error: unknown): { ok: false; problem: string; reply: string; from: "spotify" } {
+  const problem = error instanceof SpotifyError ? error.problem : "unavailable";
+  return { ok: false, problem, reply: problemMessage(problem), from: "spotify" };
+}

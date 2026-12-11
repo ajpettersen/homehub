@@ -3,7 +3,7 @@ import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { SONOS_FAVORITE_ID, SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { parsePlaceRooms } from "../lib/kioskMusic";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosFavorites, getSonosState, parseSonosCommand, playSonosFavorite, runSonosCommand } from "../lib/kioskSonos";
+import { getSonosFavorites, getSonosState, keepRoomsReady, parseSonosCommand, playSonosFavorite, runSonosCommand } from "../lib/kioskSonos";
 import { spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 
@@ -28,6 +28,10 @@ router.get("/kiosk/sonos", requireKioskPairing, async (req, res) => {
   if (error?.problem === "unavailable") req.log.warn({ err: error.message }, "Sonos unavailable for the wall screen");
   // What the rooms can play without Spotify (cached five minutes); an empty list if Sonos won't say.
   const favorites = error ? [] : await getSonosFavorites(scope.householdId, config, sonosTokenStore).catch(() => []);
+  // Quietly keeps the last room HomeHub played in visible to Spotify, so the next play there is quick
+  // (lib/kioskSonos.ts keepRoomsReady: throttled, no sound, never touches music playing anywhere).
+  const spotify = spotifyConfig();
+  if (!error && spotify) void keepRoomsReady(scope.householdId, config, sonosTokenStore, { config: spotify, store: spotifyTokenStore });
   res.set("Cache-Control", "no-store");
   res.json({ problem: error?.problem ?? null, message: error ? sonosProblemMessage(error.problem) : null, ...state, favorites });
 });

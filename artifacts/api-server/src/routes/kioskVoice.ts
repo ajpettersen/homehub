@@ -434,6 +434,20 @@ async function loadSonos(scope: KioskScope) {
 }
 
 /**
+ * True when "move it", "add the kitchen" or "everywhere" should start Spotify in
+ * the rooms rather than regroup Sonos: no Sonos room is playing, and either
+ * every room is idle or Spotify is playing on something else (a phone, a computer).
+ */
+async function spotifyIsTheMusic(scope: KioskScope, groups: Array<{ playback: string }>): Promise<boolean> {
+  if (groups.some(group => group.playback === "playing")) return false;
+  if (groups.every(group => group.playback === "idle")) return true;
+  const config = spotifyConfig();
+  if (!config) return false;
+  const state = await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null);
+  return !!state?.nowPlaying?.isPlaying;
+}
+
+/**
  * Rooms by voice: "play it everywhere", "add the kitchen"… The same commands
  * the Rooms view sends (lib/kioskSonos.ts), with its room check and command limit.
  */
@@ -637,11 +651,14 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
         ok: result.ok,
       };
     }
-    case "rooms.move": {
-      // "Play music in the kitchen" with nothing playing anywhere: nothing to move, so start Spotify there.
+    case "rooms.move":
+    case "rooms.add":
+    case "rooms.everywhere": {
+      // Nothing playing on the speakers: nothing to move or join, so the household's Spotify plays there
+      // (picking up what a phone is playing, like choosing the room in the Spotify app).
       const sonos = await loadSonos(scope);
-      if (sonos && !sonos.state.groups.some(group => group.playback !== "idle")) {
-        const rooms = sonos.state.rooms.filter(room => action.rooms.includes(room.name));
+      if (sonos && await spotifyIsTheMusic(scope, sonos.state.groups)) {
+        const rooms = action.type === "rooms.everywhere" ? sonos.state.rooms : sonos.state.rooms.filter(room => action.rooms.includes(room.name));
         if (rooms.length) {
           const spotify = spotifyConfig();
           const result = await runMusicInRooms({ type: "music.control", command: "play", speaker: null }, rooms, sonos.state.groups, {
@@ -656,8 +673,6 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       const result = await runVoiceRooms(action, scope, sonos);
       return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
     }
-    case "rooms.everywhere":
-    case "rooms.add":
     case "rooms.stop":
     case "rooms.volume": {
       const result = await runVoiceRooms(action, scope);

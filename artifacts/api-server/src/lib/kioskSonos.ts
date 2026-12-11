@@ -25,6 +25,7 @@ import {
 } from "./sonosClient";
 import { SpotifyError, parseSpeakers, spotifySession, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
 import { spotifySpeakerForRoom } from "./musicPlaces";
+import { forgetSpotifySpeakers, rememberSpotifySpeakers, rememberedSpeakerFor } from "./spotifySpeakerMemory";
 import { noteVoiceNames } from "./voiceVocabulary";
 
 const STATE_FRESH_MS = 3_000;
@@ -342,7 +343,16 @@ export interface ReadyRooms {
   roomNames: string[];
   /** Set when the rooms were woken with a favorite: stops it if the play that follows fails. */
   undoWake?: () => Promise<void>;
+  /** How Spotify came to see the room: it already did, a transfer to its old id, or a wake with a favorite. */
+  how: "ready" | "transfer" | "wake";
 }
+
+/**
+ * Something that must pass before any speaker changes (the play's own checks:
+ * limit, explicit setting). It runs alongside the reads, so a refused play
+ * still regroups nothing, and an allowed one doesn't wait for it twice.
+ */
+export type BeforeChange = Promise<void>;
 
 /**
  * Makes exactly `want` play together, led by `lead`. The lead must run its
@@ -361,19 +371,19 @@ async function groupExactly(session: SonosSession, lead: SonosRoom, want: Set<st
   if (add.length || remove.length) await session.request("POST", at(group), { playerIdsToAdd: add, playerIdsToRemove: remove });
 }
 
-async function readyOnce(roomIds: string[], session: SonosSession, spotify: SpotifyLink, householdId: number): Promise<ReadyRooms> {
+async function readyOnce(roomIds: string[], session: SonosSession, spotify: SpotifyLink, householdId: number, beforeChange: BeforeChange): Promise<ReadyRooms> {
+  // Sonos's groups and Spotify's device list at the same time: neither changes anything.
+  const devices = spotifySession(householdId, spotify.config, spotify.store).request("GET", "/me/player/devices")
+    .then(parseSpeakers, error => { throw new SonosError("spotify_problem", error instanceof SpotifyError ? error.problem : "Spotify request failed"); });
+  devices.catch(() => undefined);
   const { rooms, groups } = await loadGroups(session);
   const wanted = roomIds.map(id => rooms.find(room => room.id === id));
   if (wanted.length === 0 || wanted.some(room => !room)) throw new SonosError("unknown_room", "That room isn't in this Sonos system");
   const named = wanted as SonosRoom[];
 
   // Spotify first: a room it can't see leaves the speakers as they were.
-  let speakers;
-  try {
-    speakers = parseSpeakers(await spotifySession(householdId, spotify.config, spotify.store).request("GET", "/me/player/devices"));
-  } catch (error) {
-    throw new SonosError("spotify_problem", error instanceof SpotifyError ? error.problem : "Spotify request failed");
-  }
+  const speakers = await devices;
+  rememberSpotifySpeakers(householdId, speakers);
   let lead: SonosRoom | null = null;
   let deviceId = "";
   for (const room of named) {
@@ -385,11 +395,11 @@ async function readyOnce(roomIds: string[], session: SonosSession, spotify: Spot
       break;
     }
   }
-  noteRoomSpeakers(householdId, rooms, speakers);
   if (!lead) throw new SonosError("spotify_not_found", `Spotify can't see a speaker named ${named[0].name}`);
 
+  await beforeChange;
   await groupExactly(session, lead, new Set(named.map(room => room.id)), groups);
-  return { deviceId, roomNames: [lead.name, ...named.filter(room => room.id !== lead!.id).map(room => room.name)] };
+  return { deviceId, roomNames: [lead.name, ...named.filter(room => room.id !== lead!.id).map(room => room.name)], how: "ready" };
 }
 
 /**
@@ -403,20 +413,23 @@ export async function readyRoomsForSpotify(
   config: SonosAppConfig,
   store: SonosTokenStore,
   spotify: SpotifyLink | null,
+  beforeChange: BeforeChange = Promise.resolve(),
 ): Promise<ReadyRooms> {
   if (!spotify) throw new SonosError("spotify_problem", "Spotify isn't connected");
   const ids = [...new Set(roomIds)].slice(0, MAX_PLACE_ROOMS);
+  // Awaited later (or never, when Sonos fails first): don't let a refusal go unhandled meanwhile.
+  beforeChange.catch(() => undefined);
   takeCommandSlot(householdId);
   const session = sonosSession(householdId, config, store);
   const ready = async () => {
     try {
-      const done = await readyOnce(ids, session, spotify, householdId);
+      const done = await readyOnce(ids, session, spotify, householdId, beforeChange);
       // Spotify sees the room now: an earlier "can't reach it" no longer holds.
       wakeFailed.delete(householdId);
       return done;
     } catch (error) {
       if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
-      return await readyOnce(ids, session, spotify, householdId);
+      return await readyOnce(ids, session, spotify, householdId, beforeChange);
     }
   };
   try {
@@ -424,6 +437,8 @@ export async function readyRoomsForSpotify(
       return await ready();
     } catch (error) {
       if (!(error instanceof SonosError) || error.problem !== "spotify_not_found") throw error;
+      // Nothing is changed to reach the room unless the play itself is allowed.
+      await beforeChange;
       return await wakeForSpotify(householdId, ids, session, ready, config, store, error, spotify);
     }
   } finally {
@@ -456,26 +471,8 @@ export function forgetSpotifyWake(householdId: number): void {
   wakeFailed.delete(householdId);
 }
 
-/**
- * Spotify Connect ids of Sonos rooms, from whenever Spotify listed them. An
- * idle room drops out of Spotify's list, but Spotify may still take a transfer
- * to an id it handed out before. Kept in memory per household.
- */
-const roomSpeakerIds = new Map<number, Map<string, string>>();
-
-/** Remembers which Spotify speaker is which Sonos room, from a Spotify device list. */
-export function noteRoomSpeakers(householdId: number, rooms: SonosRoom[], speakers: Array<{ id: string; name: string; type?: string }>): void {
-  for (const room of rooms) {
-    const device = spotifySpeakerForRoom(room.name, speakers);
-    if (!device) continue;
-    let ids = roomSpeakerIds.get(householdId);
-    if (!ids) roomSpeakerIds.set(householdId, ids = new Map());
-    ids.set(room.id, device.id);
-  }
-}
-
 export function forgetRoomSpeakers(householdId: number): void {
-  roomSpeakerIds.delete(householdId);
+  forgetSpotifySpeakers(householdId);
 }
 
 /** Why the last wake didn't make Spotify see the room (for the reply and the logs; no names). */
@@ -509,7 +506,8 @@ async function wakeForSpotify(
   wakeRunning.add(householdId);
   try {
     // 1. A Spotify id this room had before: ask Spotify to move playback there, without playing yet.
-    const known = ids.map(id => roomSpeakerIds.get(householdId)?.get(id)).find((id): id is string => !!id);
+    const { rooms } = await loadGroups(session);
+    const known = ids.map(id => rooms.find(room => room.id === id)).map(room => room && rememberedSpeakerFor(householdId, room.name)?.id).find((id): id is string => !!id);
     if (known) {
       const api = spotifySession(householdId, spotify.config, spotify.store);
       // Never move music someone is listening to on another device (a phone, the car): only when nothing plays.
@@ -517,7 +515,7 @@ async function wakeForSpotify(
       const moved = !now?.is_playing
         && await api.request("PUT", "/me/player", { device_ids: [known], play: false }).then(() => true, () => false);
       const woken = moved ? await pollReady(ready, 3) : null;
-      if (woken) return woken;
+      if (woken) return { ...woken, how: "transfer" };
     }
 
     // 2. Start one of the household's favorites on the room, so Sonos signs it in to Spotify. A Spotify
@@ -553,7 +551,7 @@ async function wakeForSpotify(
     }
     if (!woken) noteWakeFailed(householdId, "not_listed", { name: waker.name, spotify: isSpotify(waker), stillPlaying: !stopped }, favorites.length);
     if (!woken) throw notFound;
-    return { ...woken, undoWake: stop };
+    return { ...woken, undoWake: stop, how: "wake" };
   } finally {
     wakeRunning.delete(householdId);
   }
@@ -561,13 +559,85 @@ async function wakeForSpotify(
 
 function noteWakeFailed(householdId: number, outcome: WakeOutcome, waker: { name: string; spotify: boolean; stillPlaying: boolean } | null, favoriteCount: number): void {
   wakeFailed.set(householdId, { at: Date.now(), favoriteName: waker?.name ?? "", outcome, spotifyWaker: waker?.spotify ?? false, stillPlaying: waker?.stillPlaying ?? false });
-  wakeFailureReporter({ householdId, outcome, favoriteCount, spotifyWaker: waker?.spotify ?? null });
+  reportSpeakerEvent({ event: "wake_failed", householdId, outcome, favoriteCount, spotifyWaker: waker?.spotify ?? null });
 }
 
-/** Where a failed wake is reported (the server logs it; tests don't). Counts and the outcome only, no names. */
-let wakeFailureReporter: (info: { householdId: number; outcome: WakeOutcome; favoriteCount: number; spotifyWaker: boolean | null }) => void = () => {};
-export function reportWakeFailuresTo(report: typeof wakeFailureReporter): void {
-  wakeFailureReporter = report;
+/** What the server logs about getting rooms to play (counts, outcomes, times; never names). */
+export type SpeakerEvent = Record<string, string | number | boolean | null> & { event: string; householdId: number };
+let speakerEventReporter: (info: SpeakerEvent) => void = () => {};
+/** Where speaker events go: the server logs them; tests can watch them. */
+export function reportSpeakerEventsTo(report: (info: SpeakerEvent) => void): void {
+  speakerEventReporter = report;
+}
+export function reportSpeakerEvent(info: SpeakerEvent): void {
+  try {
+    speakerEventReporter(info);
+  } catch {
+    // Reporting never breaks playing.
+  }
+}
+
+// ── Keeping rooms ready ─────────────────────────────────────────────────────
+// The room HomeHub last played in is the one most likely asked for next. When
+// the wall screen polls and Spotify has stopped listing that room, and nothing
+// at all is active on the household's Spotify, Spotify is asked to make the
+// room's old id the current speaker, paused. No sound plays, and nothing that
+// someone is listening to (on a phone, in the car, in another room) moves.
+
+/** How often, at most, a household's rooms are checked this way. Tests shorten it. */
+export const KEEP_READY = { everyMs: 5 * 60_000 };
+const lastKeepReady = new Map<number, number>();
+const lastPlayedRooms = new Map<number, string[]>();
+
+/** Remembers where HomeHub just played, so that room is kept ready. */
+export function notePlayedIn(householdId: number, roomIds: string[]): void {
+  if (roomIds.length) lastPlayedRooms.set(householdId, roomIds.slice(0, MAX_PLACE_ROOMS));
+}
+
+export type KeepReadyOutcome = "throttled" | "no_room" | "busy" | "in_use" | "listed" | "unknown_id" | "transferred" | "transfer_refused" | "failed";
+
+/** Never throws; at most one look per KEEP_READY.everyMs per household. */
+export async function keepRoomsReady(householdId: number, config: SonosAppConfig, store: SonosTokenStore, spotify: SpotifyLink | null): Promise<KeepReadyOutcome> {
+  const now = Date.now();
+  if (!spotify || now - (lastKeepReady.get(householdId) ?? 0) < KEEP_READY.everyMs) return "throttled";
+  lastKeepReady.set(householdId, now);
+  const target = lastPlayedRooms.get(householdId)?.[0];
+  if (!target) return "no_room";
+  if (wakeRunning.has(householdId)) return "busy";
+  let outcome: KeepReadyOutcome;
+  try {
+    const api = spotifySession(householdId, spotify.config, spotify.store);
+    const [player, speakers, { rooms, groups }] = await Promise.all([
+      api.request("GET", "/me/player") as Promise<{ device?: unknown; is_playing?: boolean } | null>,
+      api.request("GET", "/me/player/devices").then(parseSpeakers),
+      loadGroups(sonosSession(householdId, config, store)),
+    ]);
+    rememberSpotifySpeakers(householdId, speakers);
+    const room = rooms.find(item => item.id === target);
+    const group = room ? groups.find(item => item.roomIds.includes(room.id)) : undefined;
+    if (!room) outcome = "no_room";
+    else if (spotifySpeakerForRoom(room.name, speakers)) outcome = "listed";
+    // Something is the current Spotify speaker (even paused), or the room is playing something else: leave it all alone.
+    else if (player?.device || player?.is_playing) outcome = "busy";
+    else if (group?.playback === "playing") outcome = "in_use";
+    else {
+      const known = rememberedSpeakerFor(householdId, room.name);
+      if (!known) outcome = "unknown_id";
+      else {
+        outcome = await api.request("PUT", "/me/player", { device_ids: [known.id], play: false })
+          .then(() => "transferred" as const, () => "transfer_refused" as const);
+      }
+    }
+  } catch {
+    outcome = "failed";
+  }
+  if (outcome !== "listed" && outcome !== "no_room") reportSpeakerEvent({ event: "keep_ready", householdId, outcome });
+  return outcome;
+}
+
+export function forgetKeepReady(householdId: number): void {
+  lastKeepReady.delete(householdId);
+  lastPlayedRooms.delete(householdId);
 }
 
 // ── Sonos Favorites and Sonos playlists ─────────────────────────────────────

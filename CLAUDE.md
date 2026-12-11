@@ -546,9 +546,30 @@ Things to know:
   and are ignored in production: `node artifacts/api-server/test/fake-sonos.mjs`
   serves one on port 5071 (connecting "signs in" at once). Tests:
   `test:sonos-client`, `test:voice-sonos`.
+- **One play path** (`lib/playInRooms.ts` `playIn`) for the Music tab,
+  the signed-in app's Music page and voice, so they behave the same. The
+  play's checks (limit, explicit) run alongside Sonos's groups and Spotify's
+  device list; nothing regroups unless they pass, and rooms already grouped
+  exactly aren't regrouped. Keep new room plays on it rather than calling
+  `readyRoomsForSpotify` + `runMusicCommand` again.
+- **Idle rooms drop out of Spotify Connect.** Every Spotify device list the
+  server reads remembers each speaker's id (`lib/spotifySpeakerMemory.ts`,
+  memory only). A room Spotify no longer lists is reached by, in order: a
+  transfer to its old id (only when nothing plays on another device), then
+  waking it with a favorite (Spotify, else a Sonos playlist, else a station;
+  stopped again if it doesn't help). The wall screen's Sonos poll also keeps
+  the room HomeHub last played in ready (`keepRoomsReady`, every 5 minutes at
+  most): a paused transfer to its old id, only when nothing at all is the
+  current Spotify speaker and the room isn't playing something else. Side
+  effect: when idle, the Spotify app may show that room as the current speaker.
+- **Outcomes are logged** as "Sonos speakers for Spotify" (`event`
+  play_in_rooms / wake_failed / keep_ready, outcome, room count, ms; never
+  names). Check those in Railway to see which case happens on real speakers.
+  Test: `test:sonos-ready`.
 - Not verified on real speakers yet: the playbackMetadata field names, how
-  Sonos hands over when the coordinator leaves a group, and whether Spotify
-  lists every Sonos room as a Connect device.
+  Sonos hands over when the coordinator leaves a group, whether Spotify takes
+  a transfer to an idle room's old id, and whether a station or Sonos
+  playlist makes Spotify list a room.
 
 ## Thermostats (ecobee at Home, Honeywell at the cabin)
 

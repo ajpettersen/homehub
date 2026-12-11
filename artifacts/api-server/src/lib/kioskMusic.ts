@@ -2,6 +2,7 @@
 // Only playback: nothing here follows, saves, edits playlists or changes the
 // Spotify account, because /api/kiosk/* has no sign-in.
 
+import { rememberSpotifySpeakers } from "./spotifySpeakerMemory";
 import {
   SpotifyError,
   parsePlayer,
@@ -154,6 +155,8 @@ export async function getMusicState(householdId: number, config: SpotifyAppConfi
       // Sequential, not parallel: the first call may refresh the token, and the second then reuses it.
       const player = parsePlayer(await session.request("GET", "/me/player?additional_types=episode"));
       const speakers = parseSpeakers(await session.request("GET", "/me/player/devices"));
+      // Each speaker's Spotify id, for when a Sonos room later drops out of this list (lib/spotifySpeakerMemory.ts).
+      rememberSpotifySpeakers(householdId, speakers);
       return { nowPlaying: player, speakers };
     })();
     cached = { at: Date.now(), value };

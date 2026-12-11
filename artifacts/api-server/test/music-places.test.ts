@@ -240,7 +240,7 @@ const plays = () => spotifyCalls.filter(call => call.path.startsWith("/me/player
 try {
   // One room Spotify can see: nothing to regroup, its Spotify id comes back.
   const one = await readyRoomsForSpotify(10, [SPORT], sonosConfig, sonosStore, spotify);
-  assert.deepEqual(one, { deviceId: "sp-sport", roomNames: ["Sport Court"] });
+  assert.deepEqual(one, { deviceId: "sp-sport", roomNames: ["Sport Court"], how: "ready" });
 
   // Several rooms: grouped, led by one Spotify can see.
   const two = await readyRoomsForSpotify(10, [PATIO, SPORT, KITCHEN], sonosConfig, sonosStore, spotify);
