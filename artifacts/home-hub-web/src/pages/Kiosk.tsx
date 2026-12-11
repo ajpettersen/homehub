@@ -13,7 +13,7 @@ import {
 } from "@/components/kiosk/KioskReminders";
 import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerGrid, TimerStrip, fitTimers, useKioskTimers, type KioskTimer } from "@/components/kiosk/KioskTimers";
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
-import { WakeIndicator, useWakeWord } from "@/components/kiosk/KioskWake";
+import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
 import { MusicTab } from "@/components/kiosk/KioskMusic";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
@@ -1461,7 +1461,7 @@ export default function Kiosk() {
             <span className="max-w-full truncate px-0.5 text-[clamp(0.8rem,2.2vw,1.125rem)]">{label}</span>
           </button>
         ))}
-        <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => void voice.listen()} onStop={voice.stop} wake={<WakeIndicator status={wake} compact={shape.compact} />} />
+        <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => void voice.listen()} onStop={voice.stop} wake={<WakeIndicator status={wake} compact={shape.compact} />} wakeLabel={wakeLabel(wake)} />
       </nav>
       {/* Timers are started by voice; when one runs out it takes over whatever tab is showing. */}
       <TimerAlarm timers={timers} onRemove={removeTimer} onAddMinute={addMinute} compact={shape.compact} />

@@ -431,13 +431,13 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
 }
 
 /** The big Talk button in the bottom bar. */
-export function VoiceButton({ phase, onListen, onStop, compact = false, wake }: { phase: Phase; onListen: () => void; onStop: () => void; compact?: boolean; wake?: ReactNode }) {
+export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wakeLabel }: { phase: Phase; onListen: () => void; onStop: () => void; compact?: boolean; wake?: ReactNode; wakeLabel?: string | null }) {
   const listening = phase.kind === "listening" || phase.kind === "starting";
   return (
     <button
       type="button"
       onClick={listening ? onStop : onListen}
-      aria-label={listening ? "Stop listening" : "Talk to the screen"}
+      aria-label={listening ? "Stop listening" : wakeLabel ? `Talk to the screen. ${wakeLabel}` : "Talk to the screen"}
       aria-pressed={listening}
       className={`relative flex items-center justify-center rounded-[1.5rem] font-bold text-white ${compact
         ? "min-h-14 flex-col gap-0.5 text-sm min-[900px]:flex-row min-[900px]:gap-2 min-[900px]:text-base"

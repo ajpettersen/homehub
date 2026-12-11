@@ -263,23 +263,27 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
   return { kind: "starting", name };
 }
 
-/** A small, calm sign that the screen is listening for its name. */
-export function WakeIndicator({ status, compact = false }: { status: WakeStatus; compact?: boolean }) {
+/** What the wake state is, in words (also added to the Talk button's label). */
+export function wakeLabel(status: WakeStatus): string | null {
   if (status.kind === "off") return null;
-  const label =
-    status.kind === "listening" ? `Listening for “${status.name}”`
+  return (status.kind === "listening" ? `Listening for “${status.name}”`
       : status.kind === "paused" ? `Listening for “${status.name}” after this`
       : status.kind === "quiet" ? `Not listening for “${status.name}” (quiet hours)`
       : status.kind === "error" ? `Not listening for “${status.name}”: ${status.message}`
-      : `Getting ready to listen for “${status.name}”`;
+      : `Getting ready to listen for “${status.name}”`);
+}
+
+/** A small, calm sign that the screen is listening for its name. */
+export function WakeIndicator({ status, compact = false }: { status: WakeStatus; compact?: boolean }) {
+  if (status.kind === "off") return null;
+  const label = wakeLabel(status) ?? "";
   const dot =
     status.kind === "listening" ? "bg-emerald-400"
       : status.kind === "error" ? "bg-amber-400"
       : "bg-white/50";
   return (
     <span
-      role="img"
-      aria-label={label}
+      aria-hidden
       title={label}
       className={`pointer-events-none absolute right-3 top-3 ${compact ? "h-2.5 w-2.5" : "h-3 w-3"} rounded-full ring-2 ring-white/70 ${dot}`}
     />
