@@ -146,7 +146,7 @@ export default function Workouts() {
   const defaultLogMember = singleSelected ?? null;
 
   return (
-    <main className="mx-auto w-full min-w-0 max-w-5xl space-y-4 overflow-x-hidden animate-in fade-in duration-500 sm:space-y-5" data-testid="workouts-page">
+    <main className="w-full min-w-0 space-y-4 overflow-x-hidden animate-in fade-in duration-500 sm:space-y-5" data-testid="workouts-page">
       <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="font-serif text-3xl font-bold tracking-tight text-foreground sm:text-4xl md:text-5xl">

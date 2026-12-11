@@ -252,6 +252,11 @@ as project manager; the helpers live in `.claude/agents/`:
   long-text data, and fixes layout problems. Runs on every change to
   `pages/Kiosk.tsx` or `components/kiosk/` before merging. Fake data:
   `artifacts/home-hub-web/dev/kiosk-fake-summary.js`.
+- `app-ui-designer`: owns how the signed-in app looks (`Shell.tsx` and the
+  pages, not `/kiosk`): spacing, type, color, cards, empty states and
+  navigation, light and dark, at desktop, laptop, tablet and phone sizes,
+  with before/after screenshots. Styling and layout only. Runs on every
+  visual change to the app before merging.
 
 Ground rules: one agent at a time edits `pages/Kiosk.tsx`. Every agent works
 on its own branch and ends with a pull request; nobody merges or applies
@@ -309,7 +314,7 @@ sees a token. Things to know:
   testing and are ignored in production. Test: `test:spotify-client`.
 - Pairing cookies are per host, not per port: two local HomeHub servers on
   `127.0.0.1` with different `KIOSK_PAIRING_KEY`s un-pair each other's screens.
-- **"Play on this computer"** (desktop sidebar, `components/music/`,
+- **"Play on this computer"** (the app's music bar, `components/music/`,
   `routes/spotifyPlayer.ts`) uses Spotify's Web Playback SDK, which needs a
   real access token in the browser. `POST /api/spotify/player/token` gives one
   (about an hour) to approved adults linked to a parent record only, rate
@@ -321,7 +326,7 @@ sees a token. Things to know:
   script (`sdk.scdn.co`) loads only when someone presses play. Test:
   `test:spotify-player`.
 - **Search** (`lib/musicSearch.ts`): the wall screen (`/api/kiosk/music/search`),
-  the sidebar player (`/api/spotify/player/search`) and voice can find and
+  the app's music bar (`/api/spotify/player/search`) and voice can find and
   play any song, artist, album or playlist (`play-item` command). It needs no
   extra scopes. Searches are limited to 30 a minute per household and
   remembered for two minutes. Spotify's 2026 API caps search at 10 per type,
@@ -406,6 +411,56 @@ is picked, and Talk answers "how's Liam's team doing?". Things to know:
   account `FAKE_LOGIN` from `test/fakeEspn.mjs`; league 111111 is public,
   222222 private; `FAKE_ESPN_MODE_FILE` switches it to "expired", "down"…).
   Ignored in production. Test: `test:espn-fantasy`.
+
+## Sonos (wall screen → Music → Rooms)
+
+Sonos decides *where* music plays (which rooms are grouped, each group's
+volume); Spotify still decides *what* plays. It uses the official cloud
+Sonos Control API, not the speakers' local network API, because the server
+is on Railway. A household admin connects once in Settings → Wall Screen →
+Sonos speakers (OAuth authorization code; Sonos documents no PKCE;
+`routes/sonos.ts`). The refresh token is stored encrypted in
+`sonos_connections` (migration 0051, AES-GCM purpose `sonos-refresh-token-v1`)
+with the Sonos household id. The screen uses `/api/kiosk/sonos*`
+(`routes/kioskSonos.ts`, `lib/kioskSonos.ts`) and never sees a token.
+Things to know:
+
+- Env vars: `SONOS_CLIENT_ID` (the integration's key) and
+  `SONOS_CLIENT_SECRET`. The redirect URI is `SONOS_REDIRECT_URI`, else
+  `HOMEHUB_APP_URL` (or the production URL) + `/api/sonos/callback`; Settings
+  shows the exact value. Sonos requires a public **https** redirect URI, so a
+  real connection can't be made from localhost.
+- The only scope is `playback-control-all`. The kiosk may only play, pause,
+  skip, set group volume, and regroup (add/remove a room, everywhere, move).
+  Never add favorites/playlists/settings calls or anything account-changing.
+- The screen names rooms by **player id**; group ids change on every
+  regroup, so the server looks up the room's current group right before each
+  command and retries once on 404 `ERROR_GROUP_CHANGED`. "Move" is one
+  `modifyGroupMembers` (add the target, remove the rest); Sonos adds before
+  removing and hands the music on if the coordinator leaves.
+- Starting Spotify on a room uses **Spotify Connect**: the Spotify device whose
+  name matches the group coordinator's room name (`type: Speaker` preferred),
+  then `PUT /me/player`. Chosen over Sonos `loadFavorite` because it plays
+  anything Spotify can (search, playlists) without parents curating Sonos
+  favorites. If Spotify can't see that speaker, the screen says so.
+- Access tokens last 24 hours, refresh tokens a year. Refreshes run one at a
+  time per household, a rotated token is saved immediately, a reconnect bumps
+  a generation so an in-flight refresh can't overwrite it, and an
+  `invalid_grant` (or a fresh token refused again) sets `needs_reconnect`.
+  A Sonos outage is held 20 s between polls; a 429 pauses calls.
+- Don't log raw errors in these routes: a database error's message holds the
+  values it tried to save, including the encrypted token.
+- Voice: `lib/voiceSonos.ts` turns "play it everywhere", "add the kitchen",
+  "play this in the basement", "turn the kitchen down", "stop the music
+  upstairs" into the same kiosk commands. A phrase only counts when it names
+  rooms that exist ("upstairs" means every room with that word in its name).
+- `SONOS_LOGIN_URL` / `SONOS_API_URL` point at a fake Sonos for local testing
+  and are ignored in production: `node artifacts/api-server/test/fake-sonos.mjs`
+  serves one on port 5071 (connecting "signs in" at once). Tests:
+  `test:sonos-client`, `test:voice-sonos`.
+- Not verified on real speakers yet: the playbackMetadata field names, how
+  Sonos hands over when the coordinator leaves a group, and whether Spotify
+  lists every Sonos room as a Connect device.
 
 ## Data model gotchas
 
