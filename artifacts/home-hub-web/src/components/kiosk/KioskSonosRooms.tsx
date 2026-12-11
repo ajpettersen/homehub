@@ -23,10 +23,20 @@ const VOLUME_STEP = 5;
 /** Problems that mean there's no Sonos to control at all. */
 const BLOCKING = new Set(["not_set_up", "not_connected", "reconnect", "no_household"]);
 const TILE_PX = 76;
-const TILE_MIN_W_PX = 260;
+const TILE_MAX_PX = 96;
+const TILE_MIN_W_PX = 240;
 const GAP_PX = 12;
 const PAGER_PX = 64 + 12;
+/** Back / Next beside the tiles, when there's no height for them below. */
+const SIDE_PAGER_W_PX = 64;
+/** Below this width (inside the panel) the playing strip takes two lines, so the title stays readable. */
+const STRIP_ONE_LINE_MIN_W = 700;
+/** Short, wide panels put the Rooms header's buttons on the playing strip, so the rooms get its row. */
+const MERGE_MAX_H = 520;
+const MERGE_MIN_W = 1000;
 /** The wall screen's frosted panels over the background photo (same as pages/Kiosk.tsx). */
+/** A square 56 px button with a visible edge on the glass. */
+const SQUARE = "flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40";
 const GLASS = "border border-white/40 bg-white/72 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/55";
 
 /**
@@ -79,21 +89,47 @@ export function useSonosRooms(enabled = true) {
 
 export type SonosRoomsApi = ReturnType<typeof useSonosRooms>;
 
-/** Columns and whole rows of tiles that fit the measured grid. */
-function useGridRoom() {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const [room, setRoom] = useState({ height: 0, width: 0 });
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const measure = () => setRoom({ height: element.clientHeight, width: element.clientWidth });
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
+/**
+ * How much room the tiles have. `box` is all the space the view may use;
+ * the glass panel inside it is only as tall as its tiles when they fit on one
+ * page (so the photo shows below), so the tiles' room is the box minus
+ * everything in the panel that isn't tiles. Same approach as the Music tab's
+ * PagedArea.
+ */
+function useRoomsLayout() {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [room, setRoom] = useState({ height: 0, boxHeight: 0, width: 0 });
+  const measure = useCallback(() => {
+    const box = boxRef.current, panel = panelRef.current, grid = gridRef.current;
+    if (!box || !panel) return;
+    const pager = panel.dataset.pager === "1" ? PAGER_PX : 0;
+    const chrome = grid ? panel.offsetHeight - grid.offsetHeight - pager : panel.offsetHeight;
+    const next = {
+      height: Math.max(0, box.clientHeight - chrome),
+      boxHeight: box.clientHeight,
+      // The panel's padding (p-5 each side) isn't tile room.
+      width: Math.max(0, box.clientWidth - 40),
+    };
+    setRoom(current => (current.height === next.height && current.boxHeight === next.boxHeight && current.width === next.width ? current : next));
   }, []);
-  const columns = Math.max(1, Math.min(4, Math.floor((room.width + GAP_PX) / (TILE_MIN_W_PX + GAP_PX))));
-  return { ref, height: room.height, columns };
+  // After every render too (a message line appearing changes the room), before it's painted.
+  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    const box = boxRef.current, panel = panelRef.current;
+    if (!box || !panel) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  });
+  return { boxRef, panelRef, gridRef, ...room, columns: columnsIn(room.width) };
+}
+
+/** Columns of tiles that fit a width, one to four. */
+function columnsIn(width: number): number {
+  return Math.max(1, Math.min(4, Math.floor((width + GAP_PX) / (TILE_MIN_W_PX + GAP_PX))));
 }
 
 function rowsIn(height: number): number {
@@ -122,7 +158,7 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [page, setPage] = useState(0);
-  const grid = useGridRoom();
+  const grid = useRoomsLayout();
 
   useEffect(() => {
     if (!note) return;
@@ -140,9 +176,11 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
 
   if (!state) {
     return (
-      <section className={`rounded-[1.75rem] p-5 ${GLASS}`}>
-        {offline ? <p className="text-xl text-foreground/75">Sonos isn't available right now.</p> : <Loader2 className="h-8 w-8 animate-spin text-foreground/75" />}
-      </section>
+      <div ref={grid.boxRef} className="flex min-h-0 flex-1 flex-col">
+        <section ref={grid.panelRef} className={`rounded-[1.75rem] p-5 ${GLASS}`}>
+          {offline ? <p className="text-xl text-foreground/75">Sonos isn't available right now.</p> : <Loader2 className="h-8 w-8 animate-spin text-foreground/75" />}
+        </section>
+      </div>
     );
   }
 
@@ -153,13 +191,25 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
   const blocked = !!state.problem && BLOCKING.has(state.problem);
   const message = note ?? (state.problem && !blocked ? state.message : null) ?? (offline ? "No connection. Showing the last rooms we saw." : null);
 
-  const rows = rowsIn(grid.height);
-  const onePage = state.rooms.length <= rows * grid.columns;
-  const perPage = Math.max(1, (onePage ? rows : rowsIn(grid.height - PAGER_PX)) * grid.columns);
-  const pages = onePage ? 1 : Math.ceil(state.rooms.length / perPage);
+  // Everything fits on one page: no Back / Next, and the panel is only as tall
+  // as its tiles. Otherwise the panel fills the space, a page at a time.
+  // On short screens Back / Next go either side of the tiles instead of below
+  // them, whenever that shows more rooms a page.
+  const onePage = state.rooms.length <= rowsIn(grid.height) * grid.columns;
+  const sideColumns = columnsIn(grid.width - 2 * (SIDE_PAGER_W_PX + GAP_PX));
+  const inlinePager = !onePage && rowsIn(grid.height) * sideColumns > rowsIn(grid.height - PAGER_PX) * grid.columns;
+  const columns = inlinePager ? sideColumns : grid.columns;
+  const rows = onePage ? Math.ceil(state.rooms.length / columns) : rowsIn(inlinePager ? grid.height : grid.height - PAGER_PX);
+  const perPage = rows * columns;
+  // On a page of a longer list the rows stretch a little so no strip is left empty.
+  const tileRoom = inlinePager ? grid.height : grid.height - PAGER_PX;
+  const rowPx = onePage || rows === 0 ? TILE_PX : Math.min(TILE_MAX_PX, Math.floor((tileRoom - GAP_PX * (rows - 1)) / rows));
+  const pages = onePage || perPage === 0 ? 1 : Math.ceil(state.rooms.length / perPage);
   const current = Math.min(page, pages - 1);
   const shown = state.rooms.slice(current * perPage, current * perPage + perPage);
-  const tooSmall = grid.height > 0 && rows === 0;
+  const tooSmall = grid.boxHeight > 0 && rows === 0;
+  const twoLineStrip = grid.width < STRIP_ONE_LINE_MIN_W;
+  const merged = !!focus && !blocked && grid.width >= MERGE_MIN_W && grid.boxHeight < MERGE_MAX_H;
 
   const toggleRoom = (room: SonosRoom) => {
     const on = !!focus && focus.roomIds.includes(room.id);
@@ -185,34 +235,108 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
   const everywhereDone = !!focus && focus.roomIds.length === state.rooms.length;
   const nextFocus = active.length > 1 && focus ? active[(active.indexOf(focus) + 1) % active.length] : null;
 
-  return (
-    <section className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-[1.75rem] p-5 ${GLASS}`} data-testid="sonos-rooms">
-      <div className="mb-3 flex min-h-14 shrink-0 items-center gap-3">
-        <span className="flex min-w-0 flex-1 items-center gap-2 text-base font-bold uppercase tracking-[0.12em] text-foreground/75">
-          <Speaker className="h-5 w-5 shrink-0" /> <span className="truncate">Rooms</span>
+  const headerButtons = (
+    <>
+      {!blocked && (
+        <button
+          type="button"
+          onClick={() => void run("everywhere", "everywhere", focus ? { roomId: focus.coordinatorId } : {})}
+          disabled={busy !== null || !focus || everywhereDone}
+          className="flex h-14 shrink-0 items-center gap-2 rounded-2xl bg-primary px-5 text-lg font-bold text-primary-foreground active:scale-95 disabled:opacity-40"
+        >
+          {busy === "everywhere" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Waves className="h-6 w-6" />}
+          Everywhere
+        </button>
+      )}
+      {onOtherSpeakers && (
+        <button type="button" onClick={onOtherSpeakers} aria-label="Other speakers: phones, TVs, computers" className={SQUARE}>
+          <Cast className="h-6 w-6" />
+        </button>
+      )}
+      {onClose && (
+        <button type="button" onClick={onClose} aria-label="Close rooms" className={SQUARE}>
+          <X className="h-6 w-6" />
+        </button>
+      )}
+    </>
+  );
+
+  // The focused group: art and title, play/pause, then (on its own line when
+  // the panel is narrow) next, volume and the switch-group button.
+  const groupControls = focus && (
+    <>
+      <button
+        type="button"
+        aria-label="Next song"
+        onClick={() => void run("next", "next", { roomId: focus.coordinatorId })}
+        disabled={busy !== null}
+        className={SQUARE.replace("rounded-2xl", "rounded-full")}
+      >
+        <SkipForward className="h-6 w-6" />
+      </button>
+      {focus.volume !== null && (
+        <span className="flex shrink-0 items-center gap-1">
+          <button type="button" aria-label="Quieter" onClick={() => changeVolume(focus, -VOLUME_STEP)} disabled={focus.volume <= 0} className={SQUARE}>
+            <Minus className="h-6 w-6" />
+          </button>
+          <span className="w-12 text-center text-lg font-bold tabular-nums" aria-label={`Volume ${focus.volume}`}>{focus.volume}</span>
+          <button type="button" aria-label="Louder" onClick={() => changeVolume(focus, VOLUME_STEP)} disabled={focus.volume >= 100} className={SQUARE}>
+            <Plus className="h-6 w-6" />
+          </button>
         </span>
-        {!blocked && (
-          <button
-            type="button"
-            onClick={() => void run("everywhere", "everywhere", focus ? { roomId: focus.coordinatorId } : {})}
-            disabled={busy !== null || !focus || everywhereDone}
-            className="flex h-14 shrink-0 items-center gap-2 rounded-2xl bg-primary px-5 text-lg font-bold text-primary-foreground active:scale-95 disabled:opacity-40"
-          >
-            {busy === "everywhere" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Waves className="h-6 w-6" />}
-            Everywhere
-          </button>
-        )}
-        {onOtherSpeakers && (
-          <button type="button" onClick={onOtherSpeakers} aria-label="Other speakers: phones, TVs, computers" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted">
-            <Cast className="h-6 w-6" />
-          </button>
-        )}
-        {onClose && (
-          <button type="button" onClick={onClose} aria-label="Close rooms" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted">
-            <X className="h-6 w-6" />
-          </button>
-        )}
+      )}
+      {nextFocus && (
+        <button type="button" aria-label={`Show ${groupLabel(nextFocus, state.rooms)}`} onClick={() => setFocusId(nextFocus.coordinatorId)} className={SQUARE}>
+          <Repeat2 className="h-6 w-6" />
+        </button>
+      )}
+    </>
+  );
+
+  const strip = focus && (
+    <div className="mb-3 shrink-0 rounded-2xl bg-white/55 p-2 dark:bg-white/5" data-testid="sonos-group">
+      <div className="flex h-[4.5rem] items-center gap-3">
+        <span className="flex h-[4.5rem] w-[4.5rem] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted">
+          {focus.nowPlaying?.imageUrl
+            ? <img src={focus.nowPlaying.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+            : <Music className="h-8 w-8 text-foreground/75" />}
+        </span>
+        <span className="min-w-[10rem] flex-1">
+          <span className="block truncate text-lg font-bold leading-snug">{focus.nowPlaying?.title ?? "Paused"}</span>
+          <span className="block truncate text-base text-foreground/75">{groupLabel(focus, state.rooms)}</span>
+        </span>
+        <button
+          type="button"
+          aria-label={focus.playback === "playing" ? "Pause" : "Play"}
+          onClick={() => togglePlay(focus)}
+          disabled={busy === "play"}
+          className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground active:scale-95 disabled:opacity-50"
+        >
+          {focus.playback === "playing" ? <Pause className="h-8 w-8" /> : <Play className="ml-1 h-8 w-8" />}
+        </button>
+        {!twoLineStrip && groupControls}
+        {merged && <span className="ml-1 flex shrink-0 items-center gap-3 border-l-2 border-foreground/10 pl-4">{headerButtons}</span>}
       </div>
+      {twoLineStrip && <div className="mt-2 flex h-14 items-center justify-center gap-3">{groupControls}</div>}
+    </div>
+  );
+
+  return (
+    <div ref={grid.boxRef} className="flex min-h-0 flex-1 flex-col">
+    <section
+      ref={grid.panelRef}
+      data-pager={pages > 1 && !inlinePager ? "1" : "0"}
+      className={`flex flex-col overflow-hidden rounded-[1.75rem] p-5 ${GLASS} ${onePage && !blocked ? "max-h-full" : "min-h-0 flex-1"}`}
+      data-testid="sonos-rooms"
+    >
+      {!merged && (
+        <div className="mb-3 flex min-h-14 shrink-0 items-center gap-3">
+          <span className="flex min-w-0 flex-1 items-center gap-2 text-base font-bold uppercase tracking-[0.12em] text-foreground/75">
+            <Speaker className="h-5 w-5 shrink-0" /> <span className="truncate">Rooms</span>
+          </span>
+          {headerButtons}
+        </div>
+      )}
 
       {message && (
         <p role="alert" className="mb-3 line-clamp-2 shrink-0 rounded-2xl bg-destructive/10 px-4 py-2 text-lg font-semibold text-destructive dark:bg-red-500/20 dark:text-red-200">
@@ -221,69 +345,23 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
       )}
 
       {blocked ? (
-        <p className="py-3 text-xl text-foreground/80">{state.message}</p>
+        <p className="line-clamp-3 py-3 text-xl text-foreground/80">{state.message}</p>
       ) : (
         <>
-          {focus ? (
-            <div className="mb-3 flex h-[5.5rem] shrink-0 items-center gap-3 rounded-2xl bg-white/55 p-2 dark:bg-white/5" data-testid="sonos-group">
-              <span className="flex h-[4.5rem] w-[4.5rem] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted">
-                {focus.nowPlaying?.imageUrl
-                  ? <img src={focus.nowPlaying.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                  : <Music className="h-8 w-8 text-foreground/75" />}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-lg font-bold leading-snug">{focus.nowPlaying?.title ?? "Paused"}</span>
-                <span className="block truncate text-base text-foreground/75">{groupLabel(focus, state.rooms)}</span>
-              </span>
-              <button
-                type="button"
-                aria-label={focus.playback === "playing" ? "Pause" : "Play"}
-                onClick={() => togglePlay(focus)}
-                disabled={busy === "play"}
-                className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground active:scale-95 disabled:opacity-50"
-              >
-                {focus.playback === "playing" ? <Pause className="h-8 w-8" /> : <Play className="ml-1 h-8 w-8" />}
-              </button>
-              <button
-                type="button"
-                aria-label="Next song"
-                onClick={() => void run("next", "next", { roomId: focus.coordinatorId })}
-                disabled={busy !== null}
-                className="hidden h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-border active:bg-muted disabled:opacity-40 min-[560px]:flex"
-              >
-                <SkipForward className="h-6 w-6" />
-              </button>
-              {focus.volume !== null && (
-                <span className="flex shrink-0 items-center gap-1">
-                  <button type="button" aria-label="Quieter" onClick={() => changeVolume(focus, -VOLUME_STEP)} disabled={focus.volume <= 0}
-                    className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40">
-                    <Minus className="h-6 w-6" />
-                  </button>
-                  <span className="w-12 text-center text-lg font-bold tabular-nums" aria-label={`Volume ${focus.volume}`}>{focus.volume}</span>
-                  <button type="button" aria-label="Louder" onClick={() => changeVolume(focus, VOLUME_STEP)} disabled={focus.volume >= 100}
-                    className="flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40">
-                    <Plus className="h-6 w-6" />
-                  </button>
-                </span>
-              )}
-              {nextFocus && (
-                <button type="button" aria-label={`Show ${groupLabel(nextFocus, state.rooms)}`} onClick={() => setFocusId(nextFocus.coordinatorId)}
-                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted">
-                  <Repeat2 className="h-6 w-6" />
+          {strip ?? <p className="mb-3 line-clamp-2 shrink-0 text-lg text-foreground/80">Nothing is playing. Tap a room to start your Spotify there.</p>}
+
+          <div ref={grid.gridRef} className={`min-h-0 overflow-hidden ${onePage ? "" : "flex-1"}`}>
+            {tooSmall ? (
+              <p className="line-clamp-2 text-lg text-foreground/75">Not enough room to show the rooms. Close the keyboard to see them.</p>
+            ) : (
+              <div className="flex" style={{ gap: GAP_PX }}>
+              {inlinePager && pages > 1 && (
+                <button type="button" onClick={() => setPage(current - 1)} disabled={current === 0} aria-label="Previous rooms"
+                  className="flex shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40" style={{ width: SIDE_PAGER_W_PX }}>
+                  <ChevronLeft className="h-8 w-8" />
                 </button>
               )}
-            </div>
-          ) : (
-            <p className="mb-3 line-clamp-2 shrink-0 text-lg text-foreground/80">Nothing is playing. Tap a room to start your Spotify there.</p>
-          )}
-
-          {/* Measured with the pager's space included, so pages don't shrink twice. */}
-          <div ref={grid.ref} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="min-h-0 flex-1 overflow-hidden">
-            {tooSmall ? (
-              <p className="text-lg text-foreground/75">Not enough room to show the rooms here.</p>
-            ) : (
-              <ul className="grid" style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))`, gridAutoRows: TILE_PX }}>
+              <ul className="grid min-w-0 flex-1" style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowPx }}>
                 {shown.map(room => {
                   const on = !!focus && focus.roomIds.includes(room.id);
                   const elsewhere = !on && active.find(group => group.roomIds.includes(room.id) && group.playback === "playing");
@@ -314,10 +392,18 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
                   );
                 })}
               </ul>
+              {inlinePager && pages > 1 && (
+                <button type="button" onClick={() => setPage(current + 1)} disabled={current >= pages - 1} aria-label={`More rooms, page ${current + 1} of ${pages}`}
+                  className="flex shrink-0 flex-col items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40" style={{ width: SIDE_PAGER_W_PX }}>
+                  <ChevronRight className="h-8 w-8" />
+                  <span className="text-sm font-semibold tabular-nums text-foreground/75">{current + 1}/{pages}</span>
+                </button>
+              )}
+              </div>
             )}
           </div>
 
-          {pages > 1 && (
+          {pages > 1 && !inlinePager && (
             <div className="mt-3 flex shrink-0 items-center gap-3">
               <button type="button" onClick={() => setPage(current - 1)} disabled={current === 0} aria-label="Previous rooms"
                 className="flex h-16 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-border text-xl font-bold active:bg-muted disabled:opacity-40">
@@ -330,9 +416,9 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
               </button>
             </div>
           )}
-          </div>
         </>
       )}
     </section>
+    </div>
   );
 }

@@ -45,6 +45,8 @@ const GLASS = "border border-white/40 bg-white/72 shadow-[0_8px_32px_-12px_rgb(0
 /** Landscape screens with this much height put the full player beside the list instead of above it. */
 const SIDE_BY_SIDE_MIN_W = 960;
 const SIDE_BY_SIDE_MIN_H = 440;
+/** Below this tab height, open Rooms takes the compact player's place too. */
+const ROOMS_ALONE_MAX_H = 760;
 
 function speakerIcon(type: string): LucideIcon {
   switch (type.toLowerCase()) {
@@ -589,6 +591,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   // both layouts, so the search box never loses focus when the keyboard opens.
   const sideBySide = tabWidth >= SIDE_BY_SIDE_MIN_W && tabWidth > tabHeight * 1.2 && tabHeight >= SIDE_BY_SIDE_MIN_H;
   const compact = !sideBySide && (searching || searchFocused || pickingSpeaker || roomsOpen || tabHeight < 900);
+  // On a short screen the Rooms view needs the player's strip too; it shows the
+  // same music with its own play button and Close.
+  const hidePlayer = roomsOpen && !sideBySide && tabHeight < ROOMS_ALONE_MAX_H;
   /** The speaker button opens Rooms when Sonos is connected, else Spotify's speaker list. */
   const openSpeakers = () => {
     if (sonos.available) { setPickingSpeaker(false); setShowRooms(open => !open); search.clear(); return; }
@@ -644,7 +649,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         </form>
       )}
 
-      {compact ? (
+      {hidePlayer ? null : compact ? (
         <Panel className={`shrink-0 !p-3 ${playerSpot}`}>
           <div className="flex items-center gap-4">
             <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-muted">
