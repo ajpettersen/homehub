@@ -211,7 +211,7 @@ export async function fetchSonosHouseholds(config: SonosAppConfig, accessToken: 
 // ── response shapes for the wall screen ───────────────────────────────────────
 
 /** Sonos ids look like "RINCON_000E58A0123401400" (players) or "RINCON_…:3285" (groups); households "Sonos_abc.def". */
-export const SONOS_ID = /^[A-Za-z0-9_:.\-]{1,64}$/;
+export const SONOS_ID = /^(?!\.+$)[A-Za-z0-9_:.\-]{1,64}$/;
 
 export interface SonosRoom {
   /** Sonos player id. */
@@ -339,12 +339,17 @@ export interface SonosTokenStore {
 const accessTokens = new Map<number, { token: string; expiresAt: number }>();
 const refreshing = new Map<number, Promise<string>>();
 const pausedUntil = new Map<number, number>();
+/** Bumped by forgetSonosSession, so a refresh that was already running can't write over a new connection. */
+const generations = new Map<number, number>();
+/** How long to stop calling Sonos after it refuses even a freshly refreshed token. */
+const REFUSED_PAUSE_MS = 5 * 60_000;
 
 /** Drops everything cached for a household, e.g. after it connects a different account or disconnects. */
 export function forgetSonosSession(householdId: number): void {
   accessTokens.delete(householdId);
   refreshing.delete(householdId);
   pausedUntil.delete(householdId);
+  generations.set(householdId, (generations.get(householdId) ?? 0) + 1);
 }
 
 async function accessTokenFor(householdId: number, config: SonosAppConfig, store: SonosTokenStore): Promise<string> {
@@ -354,19 +359,23 @@ async function accessTokenFor(householdId: number, config: SonosAppConfig, store
   // two refreshes racing with the same old one would sign us out.
   const pending = refreshing.get(householdId);
   if (pending) return pending;
+  const generation = generations.get(householdId) ?? 0;
+  const current = () => (generations.get(householdId) ?? 0) === generation;
   const work = (async () => {
     const stored = await store.load(householdId);
     if (!stored) throw new SonosError("not_connected", "Sonos isn't connected");
     if (stored.needsReconnect) throw new SonosError("reconnect", "Sonos needs reconnecting");
     try {
       const tokens = await refreshSonosAccessToken(config, stored.refreshToken);
+      // A parent reconnected (or disconnected) while this was running: leave the new connection alone.
+      if (!current()) throw new SonosError("unavailable", "The Sonos connection changed; try again");
       if (tokens.refreshToken && tokens.refreshToken !== stored.refreshToken) {
         await store.saveRefreshToken(householdId, tokens.refreshToken);
       }
       accessTokens.set(householdId, { token: tokens.accessToken, expiresAt: tokens.expiresAt });
       return tokens.accessToken;
     } catch (error) {
-      if (error instanceof SonosError && error.problem === "reconnect") await store.markNeedsReconnect(householdId);
+      if (error instanceof SonosError && error.problem === "reconnect" && current()) await store.markNeedsReconnect(householdId);
       throw error;
     }
   })();
@@ -374,7 +383,7 @@ async function accessTokenFor(householdId: number, config: SonosAppConfig, store
   try {
     return await work;
   } finally {
-    refreshing.delete(householdId);
+    if (refreshing.get(householdId) === work) refreshing.delete(householdId);
   }
 }
 
@@ -401,6 +410,13 @@ export function sonosSession(householdId: number, config: SonosAppConfig, store:
           // The access token expired early or was revoked: get a fresh one and try once more.
           accessTokens.delete(householdId);
           response = await apiRequest(config, await accessTokenFor(householdId, config, store), method, path, body);
+          if (response.status === 401 || response.status === 403) {
+            // Refused even with a brand-new token: access was revoked. Stop refreshing on every poll.
+            accessTokens.delete(householdId);
+            pausedUntil.set(householdId, Date.now() + REFUSED_PAUSE_MS);
+            if (response.status === 401) await store.markNeedsReconnect(householdId);
+            throw new SonosError("reconnect", "Sonos refused a fresh token");
+          }
         }
         const raw = await response.text();
         let parsed: unknown = null;
@@ -410,11 +426,12 @@ export function sonosSession(householdId: number, config: SonosAppConfig, store:
         if (response.ok) return parsed;
         throw classifySonosError(response.status, parsed, response.headers.get("retry-after"));
       } catch (error) {
-        if (error instanceof SonosError && error.problem === "rate_limited") {
+        if (error instanceof SonosError && error.problem === "rate_limited" && error.retryAfterMs !== undefined) {
           pausedUntil.set(householdId, Date.now() + (error.retryAfterMs ?? DEFAULT_RATE_PAUSE_MS));
         }
         if (error instanceof SonosError) throw error;
-        throw new SonosError("unavailable", error instanceof Error ? error.message : "Sonos request failed");
+        // A fixed message: a database error's text can hold the (encrypted) token, and this gets logged.
+        throw new SonosError("unavailable", "Sonos request failed");
       }
     },
   };

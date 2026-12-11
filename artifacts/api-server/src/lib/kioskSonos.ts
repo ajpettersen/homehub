@@ -23,6 +23,8 @@ import {
 import { SpotifyError, parseSpeakers, spotifySession, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
 
 const STATE_FRESH_MS = 3_000;
+/** How long a failed look at Sonos (outage) is reused before trying again. */
+const OUTAGE_HOLD_MS = 20_000;
 const COMMAND_WINDOW_MS = 60_000;
 const MAX_COMMANDS_PER_WINDOW = 40;
 /** A household with more groups than this is unusual; don't fan out further per poll. */
@@ -102,7 +104,8 @@ export interface SonosState {
   groups: SonosGroupState[];
 }
 
-const stateCache = new Map<number, { at: number; value: Promise<SonosState> }>();
+interface CachedState { at: number; value: Promise<SonosState>; failedAt?: number }
+const stateCache = new Map<number, CachedState>();
 const lastGood = new Map<number, SonosState>();
 const commandTimes = new Map<number, number[]>();
 
@@ -139,14 +142,22 @@ async function loadState(session: SonosSession): Promise<SonosState> {
  */
 export async function getSonosState(householdId: number, config: SonosAppConfig, store: SonosTokenStore): Promise<SonosState & { error: SonosError | null }> {
   let cached = stateCache.get(householdId);
-  if (!cached || Date.now() - cached.at > STATE_FRESH_MS) {
+  const stale = !cached
+    || (cached.failedAt === undefined ? Date.now() - cached.at > STATE_FRESH_MS : Date.now() - cached.failedAt > OUTAGE_HOLD_MS);
+  if (stale) {
     const value = loadState(sonosSession(householdId, config, store));
-    cached = { at: Date.now(), value };
-    stateCache.set(householdId, cached);
-    value.catch(() => { if (stateCache.get(householdId) === cached) stateCache.delete(householdId); });
+    const entry: CachedState = cached = { at: Date.now(), value };
+    stateCache.set(householdId, entry);
+    // A Sonos outage keeps its failure for a while, so polling screens don't retry every few seconds.
+    // Anything else (not connected, reconnect) is looked at again on the next poll.
+    value.catch(error => {
+      if (stateCache.get(householdId) !== entry) return;
+      if (error instanceof SonosError && error.problem === "unavailable") entry.failedAt = Date.now();
+      else stateCache.delete(householdId);
+    });
   }
   try {
-    const state = await cached.value;
+    const state = await cached!.value;
     lastGood.set(householdId, state);
     return { ...state, error: null };
   } catch (err) {

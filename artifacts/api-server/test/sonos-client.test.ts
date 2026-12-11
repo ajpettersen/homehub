@@ -296,6 +296,52 @@ try {
   forgetSonosCache(3);
   assert.equal((await getSonosState(3, config, capStore)).error?.problem, "reconnect");
   assert.equal(fake.state.refreshCount, refreshesBefore, "no more refresh attempts once it needs reconnecting");
+
+  // A revoked API key: a fresh token is refused too. Marked, paused, no refresh loop.
+  const keyStore = memoryStore();
+  fake.state.revoke = false;
+  keyStore.set(fake.state.refreshToken);
+  forgetSonosSession(4);
+  forgetSonosCache(4);
+  const goodKey = await getSonosState(4, config, keyStore);
+  assert.equal(goodKey.error, null);
+  forgetSonosCache(4);
+  const badKey = { ...config, clientId: "revoked-key" };
+  // Same token cache, wrong API key → 401 even after refresh.
+  const refusedState = await getSonosState(4, badKey, keyStore);
+  assert.equal(refusedState.error?.problem, "reconnect");
+  assert.equal(keyStore.row()!.needsReconnect, true);
+  const callsAfterRefusal = fake.state.calls.length;
+  forgetSonosCache(4);
+  await getSonosState(4, badKey, keyStore);
+  assert.equal(fake.state.calls.length, callsAfterRefusal, "paused after a refused fresh token");
+
+  // An outage is held for a while instead of retried on every poll.
+  forgetSonosSession(5);
+  forgetSonosCache(5);
+  const outageStore = memoryStore();
+  outageStore.set(fake.state.refreshToken);
+  const realFetch = globalThis.fetch;
+  let outageCalls = 0;
+  globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+    if (String(input).startsWith(fake.apiUrl)) { outageCalls += 1; throw new TypeError("fetch failed"); }
+    return realFetch(input, init);
+  }) as typeof fetch;
+  assert.equal((await getSonosState(5, config, outageStore)).error?.problem, "unavailable");
+  await new Promise(r => setTimeout(r, 3_100));
+  assert.equal((await getSonosState(5, config, outageStore)).error?.problem, "unavailable");
+  assert.equal(outageCalls, 1, "no second call to Sonos during the outage hold");
+  globalThis.fetch = realFetch;
+
+  // A reconnect while a refresh is running: the old refresh can't overwrite the new login.
+  forgetSonosSession(6);
+  forgetSonosCache(6);
+  const raceStore = memoryStore();
+  raceStore.set(fake.state.refreshToken);
+  const racing = sonosSession(6, config, raceStore).request("GET", "/households");
+  forgetSonosSession(6); // a parent reconnects right now
+  await assert.rejects(racing, (e: SonosError) => e.problem === "unavailable");
+  assert.equal(raceStore.saved.length, 0, "the stale refresh didn't save its rotated token");
 } finally {
   await fake.close();
 }

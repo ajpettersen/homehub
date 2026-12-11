@@ -111,7 +111,8 @@ router.get("/sonos/callback", async (req, res) => {
     forgetSonosCache(scope.householdId);
     back("connected");
   } catch (err) {
-    req.log.warn({ err: err instanceof SonosError ? { problem: err.problem, message: err.message } : err }, "Sonos connection failed");
+    // Never the raw error: a database error's message holds the values it tried to save (the encrypted token).
+    req.log.warn({ err: err instanceof SonosError ? { problem: err.problem, message: err.message } : { name: err instanceof Error ? err.name : "unknown" } }, "Sonos connection failed");
     back("failed");
   }
 });
@@ -125,7 +126,7 @@ router.delete("/sonos/connection", async (req, res) => {
     forgetSonosCache(scope.householdId);
     res.status(204).send();
   } catch (err) {
-    req.log.error({ err }, "Failed to disconnect Sonos");
+    req.log.error({ err: { name: err instanceof Error ? err.name : "unknown" } }, "Failed to disconnect Sonos");
     res.status(500).json({ error: "Couldn't disconnect Sonos. Please try again." });
   }
 });

@@ -57,7 +57,11 @@ export const sonosTokenStore: SonosTokenStore = {
     if (!row) return null;
     const refreshToken = decryptSecret(row.encryptedRefreshToken, sessionSecret(), SONOS_TOKEN_PURPOSE);
     // A token that won't decrypt (SESSION_SECRET changed) is as good as revoked.
-    if (!refreshToken) return { refreshToken: "", sonosHouseholdId: row.sonosHouseholdId, needsReconnect: true };
+    if (!refreshToken) {
+      // Record it, so Settings says "reconnect" too, not only the screen.
+      if (!row.needsReconnect) await sonosTokenStore.markNeedsReconnect(householdId);
+      return { refreshToken: "", sonosHouseholdId: row.sonosHouseholdId, needsReconnect: true };
+    }
     return { refreshToken, sonosHouseholdId: row.sonosHouseholdId, needsReconnect: row.needsReconnect };
   },
   async saveRefreshToken(householdId, refreshToken) {
