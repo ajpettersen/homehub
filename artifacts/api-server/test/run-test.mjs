@@ -36,6 +36,7 @@ const allowedTests = new Set([
     "music-search.test.ts",
     "calendar-sorting.test.ts",
     "sonos-client.test.ts",
+    "voice-sonos.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);
