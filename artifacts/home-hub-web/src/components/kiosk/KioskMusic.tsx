@@ -220,7 +220,7 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
       )}
       <div ref={gridRef} className={`min-h-0 overflow-hidden ${onePage ? "" : "flex-1"}`}>
         {items.length === 0 ? empty : rows === 0 ? (
-          <p className="truncate text-base leading-7 text-foreground/75">Not enough room to show these. Close the keyboard to see them.</p>
+          <p className="truncate text-base leading-7 text-foreground/75">Not enough room here. Close the keyboard or make the window taller.</p>
         ) : (
           <ul
             className="grid"

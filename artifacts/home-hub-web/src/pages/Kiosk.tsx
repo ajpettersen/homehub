@@ -1206,7 +1206,7 @@ export default function Kiosk() {
   const isDark = summary.weather ? !summary.weather.isDay : hour < 7 || hour >= 19;
   return (
     <CompleteChoreContext.Provider value={completeChore}>
-    <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); }}>
+    <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} />
       <TopBar
         summary={summary}
