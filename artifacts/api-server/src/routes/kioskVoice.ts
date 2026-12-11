@@ -25,6 +25,7 @@ import {
   remindersReply,
   timerReply,
   todayReply,
+  pointsReply,
   weatherReply,
   type SpokenEvent,
   type VoiceAction,
@@ -41,6 +42,7 @@ import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClien
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
 import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/espnFantasyLeagues";
+import { kioskPoints } from "../lib/chorePoints";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { pickBestResult, searchMusic } from "../lib/musicSearch";
 import { sonosConfig } from "../lib/sonosClient";
@@ -265,6 +267,10 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
     awaitingApproval: chore.status === "pending",
   }));
   switch (action.topic) {
+    case "points": {
+      const found = await kioskPoints(scope.householdId).catch(() => null);
+      return found ? pointsReply(found.kids, action.person ?? null) : "Sorry, I couldn't check points just now.";
+    }
     case "fantasy":
       return fantasySpokenReply(await loadKioskFantasy(scope.householdId).catch(() => null), action.person ?? null);
     case "chores":

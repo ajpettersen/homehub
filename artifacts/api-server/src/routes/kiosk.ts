@@ -29,6 +29,7 @@ import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete } from "./chores";
+import { kioskPoints, requestReward } from "../lib/chorePoints";
 import { reminderIsOn } from "../lib/reminders";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
@@ -106,6 +107,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
 
     const noProperties = scope.propertyIds.length === 0;
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
+    // Kids' points and the rewards they can ask for. Before migration 0058 is
+    // applied (or on any failure) the screen just shows no points.
+    const points = kioskPoints(scope.householdId)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen points"); return null; });
     const [members, chores, maintenance, meals, calendar, weather, photo, hatch, reminders] = await Promise.all([
       db.select({
         id: familyMembersTable.id,
@@ -190,6 +195,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       background: resolveKioskBackground(photo?.background, !!photo?.found),
       photoVersion: photo?.found ? String(photo.found.updatedAt.getTime()) : null,
       meals: meals.map(meal => ({ ...meal, id: String(meal.id) })),
+      points: await points.then(found => found && {
+        kids: found.kids.map(kid => ({ ...kid, initials: memberById.get(Number(kid.memberId))?.initials ?? null })),
+        rewards: found.rewards,
+      }),
       chores: chores.map(chore => {
         const assignee = chore.assigneeId ? memberById.get(chore.assigneeId) : undefined;
         return {
@@ -279,6 +288,43 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
     res.json({ ok: true, status: result.status, pointsEarned: result.pointsEarned });
   } catch (err) {
     req.log.error({ err }, "Failed to complete chore from the wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// A kid asking for a reward at the screen. This spends nothing: a parent
+// approves (which spends the points) or declines it in the signed-in app.
+// Refused unless the kid's points, less what they've already asked for, cover
+// it; a few waiting requests per kid and a daily cap per household.
+router.post("/kiosk/rewards/:id/request", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const rewardId = Number(req.params.id);
+    const memberId = Number(req.body?.memberId);
+    if (!Number.isInteger(rewardId) || rewardId <= 0 || !Number.isInteger(memberId) || memberId <= 0) {
+      res.status(400).json({ error: "Invalid request" });
+      return;
+    }
+    const result = await requestReward(db, { householdId: scope.householdId, memberId, rewardId, source: "screen" });
+    switch (result.kind) {
+      case "ok":
+        res.json({ ok: true, already: result.already, title: result.request.title, cost: result.request.cost });
+        return;
+      case "missing":
+        res.status(404).json({ error: "That reward isn't on the list anymore." });
+        return;
+      case "notEnough":
+        res.status(409).json({ error: `Not enough points yet: ${result.available} of ${result.cost}.` });
+        return;
+      case "tooManyPending":
+        res.status(409).json({ error: "You already have a few waiting. Ask a parent to look at those first." });
+        return;
+      case "dailyLimit":
+        res.status(429).json({ error: "That's enough asking for today. Try again tomorrow." });
+        return;
+    }
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to request a reward from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });

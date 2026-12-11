@@ -95,7 +95,8 @@ It has no sign-in. It is "paired" once with a secret key, which hands the
 browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 *before* `requireApprovedHousehold`, so it must stay limited to showing things
 plus actions that genuinely happen at the screen: today that's checking off
-a chore (paid chores still wait for a parent's approval in the app), tapping
+a chore (paid chores still wait for a parent's approval in the app), asking
+for a reward with points (spends nothing until a parent approves), tapping
 Done on today's reminder, controlling music playback, and, by voice only,
 adding a one-off reminder for today or tomorrow (at most 10 a day). Settings,
 including the wall screen's background photo (Settings → Wall Screen, stored in
@@ -593,6 +594,41 @@ record (`GET /api/security`, `lib/cabinSecurity.ts`).
   serials, cameras or ids.
 - `SIMPLISAFE_AUTH_URL` / `SIMPLISAFE_API_URL` point at a fake SimpliSafe for
   tests and are ignored in production. Test: `test:simplisafe-client`.
+
+## Chore points and rewards (Kids → Points)
+
+Kids earn points for chores and spend them on rewards parents set up
+(`lib/chorePoints.ts`, `routes/points.ts`, `components/kids/KidsPoints.tsx`,
+`components/kiosk/KioskPoints.tsx`; tables `point_transactions`, `rewards`,
+`reward_requests`, migration 0058). Points are not money: they never touch
+`wallet_transactions`, and a paid chore earns both. Things to know:
+
+- **When points count.** A plain chore's points go to its assignee (a child
+  of the household; nobody else earns) the moment it's checked off, from the
+  app, the wall screen or voice (`markChoreComplete`). A paid chore's points
+  come with the parent's approval, next to the money. `chores.points` (0–1000,
+  default 10) is the amount; it existed before the ledger but was unused, so
+  older chores made in the app have 0.
+- **The ledger is the truth.** A balance is the sum of `point_transactions`;
+  rows are never edited. Unique indexes do the "exactly once" work: one
+  `chore` row per chore + completion (`occurrence_key` = completedAt in ms),
+  one `chore_undo` per row it reverses (`reverses_id`), one `reward` row per
+  request. A plain chore can't be checked off again while it's done, so a
+  second tap can't earn twice.
+- **Take back** (a parent, from a kid's history) reverses one completion's
+  points once, and reopens the chore if that's still its current completion
+  and it isn't paid. Parent take-backs and adjustments (with a note) may leave
+  a balance negative; spending never does.
+- **Rewards.** A kid asks at the wall screen (`POST /api/kiosk/rewards/:id/request`,
+  Chores tab → Rewards). Asking spends nothing; it's refused unless balance
+  minus the kid's other waiting requests covers it, at most 3 waiting per kid
+  and 20 screen requests per household a day. A parent approves (spends,
+  re-checking the balance with the kid's `family_members` row locked) or
+  declines in the app, or gives a reward directly. The screen never grants,
+  adjusts or spends points, and voice only reads them ("how many points does
+  Emma have"; "I" means every kid, since the screen can't tell who's talking).
+- Test: `test:chore-points` runs the ledger against Postgres in a throwaway
+  schema inside a rolled-back transaction (needs the dev `DATABASE_URL`).
 
 ## Data model gotchas
 

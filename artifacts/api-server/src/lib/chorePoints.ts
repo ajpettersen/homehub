@@ -398,6 +398,32 @@ export async function redeemReward(
   });
 }
 
+/**
+ * What the wall screen shows: each kid's balance and what they could still
+ * ask for (balance less waiting requests), and the household's rewards.
+ */
+export async function kioskPoints(householdId: number) {
+  const [kids, rewards] = await Promise.all([
+    childPointSummaries(db, householdId),
+    db.select({ id: rewardsTable.id, title: rewardsTable.title, cost: rewardsTable.cost })
+      .from(rewardsTable)
+      .where(eq(rewardsTable.householdId, householdId))
+      .orderBy(rewardsTable.cost, rewardsTable.id)
+      .limit(50),
+  ]);
+  return {
+    kids: kids.map(kid => ({
+      memberId: String(kid.memberId),
+      name: kid.name,
+      color: kid.color,
+      balance: kid.balance,
+      available: Math.max(0, kid.balance - kid.pendingPoints),
+      waiting: kid.pendingPoints > 0,
+    })),
+    rewards: rewards.map(reward => ({ id: String(reward.id), title: reward.title, cost: reward.cost })),
+  };
+}
+
 export async function pointHistory(ex: Executor, householdId: number, memberId: number, limit = 50) {
   return ex.select().from(pointTransactionsTable).where(and(
     eq(pointTransactionsTable.householdId, householdId),

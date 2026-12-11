@@ -15,6 +15,7 @@ import { MAX_TIMERS, TimerLayer, TimerSheet, useKioskTimers } from "@/components
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { MusicTab } from "@/components/kiosk/KioskMusic";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
+import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
 import { CalendarTab, calendarColors, colorOf, type CalendarColor, type KioskCalendar, type KioskEvent } from "@/components/kiosk/KioskCalendar";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 
@@ -54,6 +55,8 @@ interface KioskSummary {
   reminders: KioskReminder[];
   /** `pending`: calendars still downloading after a server restart; the next refresh has them. */
   calendar: KioskCalendar;
+  /** Kids' chore points and rewards. Null/missing before the points migration. */
+  points?: KioskPoints | null;
 }
 
 type Tab = "home" | "calendar" | "chores" | "meals" | "teams" | "music";
@@ -672,7 +675,9 @@ function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: 
   );
 }
 
-function ChoresTab({ summary, shape }: { summary: KioskSummary; shape: ScreenShape }) {
+function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape: ScreenShape; onRefresh: () => void }) {
+  const [rewardsOpen, setRewardsOpen] = useState(false);
+  const points = summary.points?.kids.length ? summary.points : null;
   const rows = useMemo<PagedRow[]>(() => {
     const byPerson = new Map<string, KioskChore[]>();
     for (const chore of summary.chores) {
@@ -701,10 +706,17 @@ function ChoresTab({ summary, shape }: { summary: KioskSummary; shape: ScreenSha
     ]);
   }, [summary.chores, shape.compact]);
 
-  if (rows.length === 0) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
+  const sheet = rewardsOpen && points && (
+    <RewardsSheet points={points} compact={shape.compact} onClose={() => setRewardsOpen(false)} onRequested={onRefresh} />
+  );
+  if (rows.length === 0 && !points) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
   return (
     <section className={`flex h-full flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${GLASS}`}>
-      <PagedList rows={rows} pager={pagerFor(shape)} />
+      {points && <PointsBar points={points} onOpen={() => setRewardsOpen(true)} />}
+      {rows.length === 0
+        ? <div className="flex min-h-0 flex-1 items-center justify-center text-2xl text-muted-foreground">Nothing due. Nice work, everyone. 🎉</div>
+        : <PagedList rows={rows} pager={pagerFor(shape)} />}
+      {sheet}
     </section>
   );
 }
@@ -1202,7 +1214,7 @@ export default function Kiosk() {
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
         {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} />}
         {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
-        {tab === "chores" && <ChoresTab summary={summary} shape={shape} />}
+        {tab === "chores" && <ChoresTab summary={summary} shape={shape} onRefresh={() => void load()} />}
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} />}
         {tab === "teams" && <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
