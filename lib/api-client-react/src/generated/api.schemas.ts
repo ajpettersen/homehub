@@ -2218,11 +2218,23 @@ export interface UpdateUserProfileRequest {
   linkedFamilyMemberId?: string | null;
 }
 
+export type PersonCategory = typeof PersonCategory[keyof typeof PersonCategory];
+
+
+export const PersonCategory = {
+  family: 'family',
+  neighbor: 'neighbor',
+  babysitter: 'babysitter',
+  other: 'other',
+} as const;
+
 export interface Person {
   id: string;
   propertyId?: string | null;
   name: string;
   groups: string[];
+  category: PersonCategory;
+  address?: string | null;
   photoUrl?: string | null;
   phone?: string | null;
   email?: string | null;
@@ -2232,10 +2244,22 @@ export interface Person {
   createdAt: string;
 }
 
+export type CreatePersonInputCategory = typeof CreatePersonInputCategory[keyof typeof CreatePersonInputCategory];
+
+
+export const CreatePersonInputCategory = {
+  family: 'family',
+  neighbor: 'neighbor',
+  babysitter: 'babysitter',
+  other: 'other',
+} as const;
+
 export interface CreatePersonInput {
   propertyId?: string;
   name: string;
   groups?: string[];
+  category?: CreatePersonInputCategory;
+  address?: string | null;
   photoUrl?: string | null;
   phone?: string | null;
   email?: string | null;
@@ -2244,9 +2268,21 @@ export interface CreatePersonInput {
   nextFollowUpAt?: string | null;
 }
 
+export type UpdatePersonInputCategory = typeof UpdatePersonInputCategory[keyof typeof UpdatePersonInputCategory];
+
+
+export const UpdatePersonInputCategory = {
+  family: 'family',
+  neighbor: 'neighbor',
+  babysitter: 'babysitter',
+  other: 'other',
+} as const;
+
 export interface UpdatePersonInput {
   name?: string;
   groups?: string[];
+  category?: UpdatePersonInputCategory;
+  address?: string | null;
   photoUrl?: string | null;
   phone?: string | null;
   email?: string | null;

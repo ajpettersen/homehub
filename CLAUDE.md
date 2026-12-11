@@ -846,6 +846,37 @@ record (`GET /api/security`, `lib/cabinSecurity.ts`).
 - `SIMPLISAFE_AUTH_URL` / `SIMPLISAFE_API_URL` point at a fake SimpliSafe for
   tests and are ignored in production. Test: `test:simplisafe-client`.
 
+## People and the Babysitter tab
+
+People (`pages/People.tsx`, `routes/people.ts`) groups everyone as Family,
+Neighbors, Babysitters or Other (`people.category`, plus an optional
+`address`; migration 0069 sorted existing labels like "House neighbors"
+into those groups). Adding is fast on purpose: a name + phone row under each
+group, and "Import list" (`components/people/ImportPeoplePanel.tsx`,
+`lib/contactImport.ts`) reads a pasted list or a phone's .vcf in the browser
+and sends only the ticked rows to `POST /api/people/import`. **Never look up
+neighbors' names from the home address** (AI or any lookup service): that's
+compiling personal information about private people; the owner's wife asked
+and it was declined. The old Contractors section is gone from the main view:
+existing `contractors` rows sit in a collapsed "Contractors from before"
+fold under Other, and "Move to Other" turns one into a person
+(`POST /api/contractors/:id/move-to-people`). The AI assistant still reads
+`contractors`.
+
+Babysitter info (People → Babysitter info, `components/people/BabysitterInfo.tsx`,
+`routes/babysitter.ts`, `lib/babysitterInfo.ts`, table `babysitter_info`):
+parents write fixed instruction sections (bedtimes, allergies, Wi-Fi…) and
+pick People entries to list with a label, plus 911 and Poison Control. Only
+an approved adult linked to a family record edits it or switches it. The
+wall screen's Sitter tab (`components/kiosk/KioskBabysitter.tsx`,
+`GET /api/kiosk/babysitter`) exists only while it's switched on (off, on
+until 8 AM, or on until turned off; also in Settings → Wall screen →
+Babysitter tab). The kiosk answer is empty when off, and when on carries
+only the sections and name + label + phone of picked people from the
+household's own properties: never addresses, emails or notes. Keep it that
+way; nothing under `/api/kiosk` edits it. Test: `test:babysitter-info`
+(api-server), `test:contact-import` (web).
+
 ## Chore points and rewards (Kids → Points)
 
 Kids earn points for chores and spend them on rewards parents set up

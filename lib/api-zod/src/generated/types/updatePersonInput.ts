@@ -5,10 +5,13 @@
  * HomeHub household management API
  * OpenAPI spec version: 0.1.0
  */
+import type { UpdatePersonInputCategory } from './updatePersonInputCategory';
 
 export interface UpdatePersonInput {
   name?: string;
   groups?: string[];
+  category?: UpdatePersonInputCategory;
+  address?: string | null;
   photoUrl?: string | null;
   phone?: string | null;
   email?: string | null;

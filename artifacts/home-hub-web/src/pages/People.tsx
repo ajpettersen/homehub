@@ -1,22 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
-import { Link } from "wouter";
 import { usePreferences } from "@/context/PreferencesContext";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetPeople, getGetPeopleQueryKey, useCreatePerson, useUpdatePerson, useDeletePerson,
-  useGetContractors, getGetContractorsQueryKey, useCreateContractor, useUpdateContractor, useDeleteContractor, useMatchContractors,
+  useGetContractors, getGetContractorsQueryKey, useUpdateContractor, useDeleteContractor,
   type Person, type Contractor
 } from "@workspace/api-client-react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 import { Card, CardContent } from "@/components/ui/card";
+import { BabysitterInfoEditor } from "@/components/people/BabysitterInfo";
+import { ImportPeoplePanel } from "@/components/people/ImportPeoplePanel";
+import { CATEGORY_LABELS, CATEGORY_ORDER, CATEGORY_SINGULAR, categoryOf, type PersonCategory } from "@/components/people/categories";
 import {
   Check,
   CalendarClock,
-  CheckCircle2,
+  Baby,
+  ChevronDown,
   Mail,
+  MapPin,
+  MoveRight,
   Pencil,
+  Upload,
   Phone,
   Plus,
   Search,
@@ -32,7 +38,6 @@ import {
 const DEFAULT_GROUPS = [
   "Baseball",
   "Cabin",
-  "House neighbors",
   "PTO",
   "School",
   "Family friends",
@@ -40,6 +45,8 @@ const DEFAULT_GROUPS = [
 
 interface PersonFormState {
   name: string;
+  category: PersonCategory;
+  address: string;
   groups: string[];
   photoUrl: string;
   phone: string;
@@ -59,11 +66,8 @@ interface ContractorFormState {
   preferred: boolean;
 }
 
-const emptyForm = (): PersonFormState => ({
-  name: "", groups: [], photoUrl: "", phone: "", email: "", notes: "", lastContactedAt: "", nextFollowUpAt: "",
-});
-const emptyContractorForm = (): ContractorFormState => ({
-  name: "", trade: "", phone: "", email: "", notes: "", pastWork: "", preferred: false,
+const emptyForm = (category: PersonCategory = "other"): PersonFormState => ({
+  name: "", category, address: "", groups: [], photoUrl: "", phone: "", email: "", notes: "", lastContactedAt: "", nextFollowUpAt: "",
 });
 
 function initials(name: string) {
@@ -130,7 +134,7 @@ function PersonForm({
       className="rounded-2xl border-2 border-primary/20 bg-card p-5 shadow-sm"
     >
       <div className="flex items-center justify-between mb-4">
-        <h2 className="font-serif text-xl font-bold">{initial.name ? "Edit person" : "Add person"}</h2>
+        <h2 className="font-serif text-xl font-bold">{initial.name ? "Edit person" : `Add ${CATEGORY_SINGULAR[form.category]}`}</h2>
         <button type="button" onClick={onCancel} aria-label="Close person form" className="w-8 h-8 rounded-lg flex items-center justify-center text-muted-foreground hover:bg-muted">
           <X className="w-4 h-4" />
         </button>
@@ -149,6 +153,24 @@ function PersonForm({
             placeholder="e.g. Sarah Johnson"
             className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-medium outline-none focus:border-primary"
           />
+        </div>
+
+        <div>
+          <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5 block">Group</span>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Group">
+            {CATEGORY_ORDER.map(category => (
+              <button
+                key={category}
+                type="button"
+                role="radio"
+                aria-checked={form.category === category}
+                onClick={() => setForm(current => ({ ...current, category }))}
+                className={`rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${form.category === category ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground hover:text-foreground"}`}
+              >
+                {CATEGORY_LABELS[category]}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">
@@ -179,6 +201,18 @@ function PersonForm({
         </div>
 
         <div>
+          <label htmlFor="person-address" className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5 block">Address <span className="font-normal normal-case">(optional)</span></label>
+          <input
+            id="person-address"
+            maxLength={300}
+            value={form.address}
+            onChange={event => setForm(current => ({ ...current, address: event.target.value }))}
+            placeholder="e.g. 125 Elm St"
+            className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm outline-none focus:border-primary"
+          />
+        </div>
+
+        <div>
           <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5 block">Photo URL <span className="font-normal normal-case">(optional)</span></label>
           <input
             aria-label="Person photo URL"
@@ -192,7 +226,7 @@ function PersonForm({
         </div>
 
         <div>
-          <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2 block">How do you know them?</label>
+          <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2 block">Labels <span className="font-normal normal-case">(optional)</span></label>
           <div className="flex flex-wrap gap-2">
             {[...new Set([...availableGroups, ...form.groups])].map(group => {
               const selected = form.groups.includes(group);
@@ -277,7 +311,7 @@ function PersonForm({
           Cancel
         </button>
         <button type="submit" disabled={saving || !form.name.trim()} className="flex-1 rounded-xl bg-primary py-2.5 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-          {saving ? "Saving…" : initial.name ? "Save changes" : "Add person"}
+          {saving ? "Saving…" : initial.name ? "Save changes" : `Add ${CATEGORY_SINGULAR[form.category]}`}
         </button>
       </div>
     </form>
@@ -299,7 +333,9 @@ function PersonCard({ person, onEdit, onDelete }: { person: Person; onEdit: () =
           </div>
           <div className="min-w-0 flex-1">
             <h3 className="truncate font-bold text-base">{person.name}</h3>
-            {person.groups.length > 0 ? (
+            {person.phone && <p className="truncate text-sm text-muted-foreground">{person.phone}</p>}
+            {person.address && <p className="flex items-center gap-1 truncate text-xs text-muted-foreground"><MapPin className="h-3 w-3 shrink-0" />{person.address}</p>}
+            {person.groups.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {person.groups.map(group => (
                   <span key={group} className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">
@@ -307,8 +343,6 @@ function PersonCard({ person, onEdit, onDelete }: { person: Person; onEdit: () =
                   </span>
                 ))}
               </div>
-            ) : (
-              <p className="mt-1 text-xs text-muted-foreground">No group added yet</p>
             )}
           </div>
           <div className="flex shrink-0 gap-1 opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100">
@@ -335,7 +369,7 @@ function PersonCard({ person, onEdit, onDelete }: { person: Person; onEdit: () =
           </div>
         )}
         {person.notes && (
-          <p className="mt-3 border-t border-border/70 pt-3 text-sm leading-relaxed text-muted-foreground">{person.notes}</p>
+          <p className="mt-3 whitespace-pre-line border-t border-border/70 pt-3 text-sm leading-relaxed text-muted-foreground">{person.notes}</p>
         )}
         {followUp && (
           <div className={`mt-3 flex items-center gap-1.5 text-xs font-bold ${person.nextFollowUpAt! < getLocalDateOnly() ? "text-destructive" : "text-primary"}`}>
@@ -434,7 +468,7 @@ function ContractorForm({
   );
 }
 
-function ContractorCard({ contractor, onEdit, onDelete }: { contractor: Contractor; onEdit: () => void; onDelete: () => void }) {
+function ContractorCard({ contractor, onEdit, onDelete, onMove, moving }: { contractor: Contractor; onEdit: () => void; onDelete: () => void; onMove: () => void; moving: boolean }) {
   return (
     <Card className="group transition-shadow hover:shadow-md">
       <CardContent className="p-4">
@@ -462,66 +496,122 @@ function ContractorCard({ contractor, onEdit, onDelete }: { contractor: Contract
         )}
         {contractor.pastWork && <p className="mt-3 border-t border-border/70 pt-3 text-sm leading-relaxed text-muted-foreground"><span className="font-bold text-foreground">Past work:</span> {contractor.pastWork}</p>}
         {contractor.notes && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{contractor.notes}</p>}
+        <button type="button" onClick={onMove} disabled={moving} className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs font-bold text-foreground hover:bg-muted disabled:opacity-50">
+          <MoveRight className="h-3.5 w-3.5" /> {moving ? "Moving…" : "Move to Other"}
+        </button>
       </CardContent>
     </Card>
   );
+}
+
+const GROUP_HINTS: Record<PersonCategory, string> = {
+  family: "Parents, grandparents, aunts and uncles.",
+  neighbor: "The people next door and down the street.",
+  babysitter: "Sitters you call, with their numbers.",
+  other: "Teachers, coaches, the doctor, friends and old contractors.",
+};
+
+/** Name + phone and Enter: the fast way to add a neighbor or sitter. */
+function QuickAdd({ category, onAdded }: { category: PersonCategory; onAdded: () => Promise<unknown> }) {
+  const createPerson = useCreatePerson();
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!name.trim()) return;
+    setError(null);
+    try {
+      await createPerson.mutateAsync({ data: { name: name.trim(), phone: phone.trim() || null, category } });
+      await onAdded();
+      setName("");
+      setPhone("");
+      document.getElementById(`quick-add-${category}`)?.focus();
+    } catch (err) {
+      setError((err as any)?.data?.error || (err instanceof Error ? err.message : "Couldn't add them."));
+    }
+  };
+  const singular = CATEGORY_SINGULAR[category];
+  return (
+    <form onSubmit={submit} className="mb-4">
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <input id={`quick-add-${category}`} aria-label={`New ${singular}'s name`} maxLength={120} value={name} onChange={event => setName(event.target.value)}
+          placeholder={`Add a ${singular}: name`}
+          className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3.5 py-2 text-sm outline-none focus:border-primary" />
+        <input aria-label={`New ${singular}'s phone`} inputMode="tel" maxLength={40} value={phone} onChange={event => setPhone(event.target.value)}
+          placeholder="Phone (optional)"
+          className="min-w-0 rounded-xl border border-border bg-background px-3.5 py-2 text-sm outline-none focus:border-primary sm:w-48" />
+        <button type="submit" disabled={createPerson.isPending || !name.trim()} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background hover:opacity-90 disabled:opacity-40">
+          <Plus className="h-4 w-4" /> Add
+        </button>
+      </div>
+      {error && <p role="alert" className="mt-1.5 text-sm font-medium text-destructive">{error}</p>}
+    </form>
+  );
+}
+
+function readView(): "people" | "babysitter" {
+  return new URLSearchParams(window.location.search).get("view") === "babysitter" ? "babysitter" : "people";
 }
 
 export default function People() {
   const { isLoaded: authLoaded, isSignedIn } = useAuth();
   const { preferences } = usePreferences();
   const queryClient = useQueryClient();
-
   const { data: people = [], isLoading: loadingPeople, isError: isPeopleError, error: peopleErrorObj, refetch: refetchPeople } = useGetPeople({
     query: { queryKey: getGetPeopleQueryKey(), enabled: !!isSignedIn }
   });
-  const { data: contractors = [], isLoading: loadingContractors, isError: isContractorsError, error: contractorsErrorObj, refetch: refetchContractors } = useGetContractors(undefined, { query: { queryKey: getGetContractorsQueryKey(), enabled: !!isSignedIn } });
-
+  const { data: contractors = [] } = useGetContractors(undefined, { query: { queryKey: getGetContractorsQueryKey(), enabled: !!isSignedIn } });
   const createPerson = useCreatePerson();
   const updatePerson = useUpdatePerson();
   const deletePersonMutation = useDeletePerson();
-  const createContractor = useCreateContractor();
   const updateContractor = useUpdateContractor();
   const deleteContractorMutation = useDeleteContractor();
-  const matchContractors = useMatchContractors();
 
+  const [view, setViewState] = useState<"people" | "babysitter">(readView);
   const [search, setSearch] = useState("");
-  const [activeGroup, setActiveGroup] = useState("All people");
   const [form, setForm] = useState<PersonFormState | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
-
+  const [importing, setImporting] = useState(false);
   const [contractorForm, setContractorForm] = useState<ContractorFormState | null>(null);
   const [editingContractorId, setEditingContractorId] = useState<string | null>(null);
-
+  const [movingContractorId, setMovingContractorId] = useState<string | null>(null);
   const [deletingPerson, setDeletingPerson] = useState<Person | null>(null);
   const [deletePersonError, setDeletePersonError] = useState<string | null>(null);
-
   const [deletingContractor, setDeletingContractor] = useState<Contractor | null>(null);
   const [deleteContractorError, setDeleteContractorError] = useState<string | null>(null);
-
-  const [problem, setProblem] = useState("");
-  const [matches, setMatches] = useState<Contractor[] | null>(null);
-
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const groups = useMemo(() => {
-    const discovered = people.flatMap(person => person.groups);
-    return [...new Set([...DEFAULT_GROUPS, ...discovered])];
-  }, [people]);
+  const setView = (next: "people" | "babysitter") => {
+    setViewState(next);
+    const url = new URL(window.location.href);
+    if (next === "babysitter") url.searchParams.set("view", "babysitter"); else url.searchParams.delete("view");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search);
+  };
+
+  const labels = useMemo(() => [...new Set([...DEFAULT_GROUPS, ...people.flatMap(person => person.groups)])], [people]);
+  const refreshPeople = useCallback(() => queryClient.invalidateQueries({ queryKey: getGetPeopleQueryKey() }), [queryClient]);
 
   const filteredPeople = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return people.filter(person => {
-      const matchesGroup = activeGroup === "All people" || person.groups.includes(activeGroup);
-      const matchesSearch = !query || [person.name, person.notes ?? "", ...person.groups].join(" ").toLowerCase().includes(query);
-      return matchesGroup && matchesSearch;
-    });
-  }, [people, search, activeGroup]);
+    if (!query) return people;
+    return people.filter(person => [person.name, person.notes ?? "", person.phone ?? "", person.address ?? "", ...person.groups].join(" ").toLowerCase().includes(query));
+  }, [people, search]);
+  const grouped = useMemo(() => CATEGORY_ORDER.map(category => ({
+    category,
+    people: filteredPeople.filter(person => categoryOf(person) === category),
+  })), [filteredPeople]);
 
-  const startAdd = () => {
+  const dueFollowUps = useMemo(() => {
+    const today = getLocalDateOnly();
+    return people.filter(person => person.nextFollowUpAt && person.nextFollowUpAt <= today)
+      .sort((a, b) => (a.nextFollowUpAt ?? "").localeCompare(b.nextFollowUpAt ?? ""));
+  }, [people]);
+
+  const startAdd = (category: PersonCategory = "other") => {
     setActionError(null);
     setEditingId(null);
-    setForm(emptyForm());
+    setForm(emptyForm(category));
   };
 
   const startEdit = (person: Person) => {
@@ -529,6 +619,8 @@ export default function People() {
     setEditingId(person.id);
     setForm({
       name: person.name,
+      category: categoryOf(person),
+      address: person.address ?? "",
       groups: person.groups,
       photoUrl: person.photoUrl ?? "",
       phone: person.phone ?? "",
@@ -537,6 +629,7 @@ export default function People() {
       lastContactedAt: person.lastContactedAt ?? "",
       nextFollowUpAt: person.nextFollowUpAt ?? "",
     });
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const savePerson = async (values: PersonFormState) => {
@@ -547,7 +640,7 @@ export default function People() {
       } else {
         await createPerson.mutateAsync({ data: values });
       }
-      await queryClient.invalidateQueries({ queryKey: getGetPeopleQueryKey() });
+      await refreshPeople();
       setForm(null);
       setEditingId(null);
     } catch (err) {
@@ -555,33 +648,16 @@ export default function People() {
     }
   };
 
-  const deletePerson = (person: Person) => {
-    setDeletingPerson(person);
-    setDeletePersonError(null);
-  };
-
   const performDeletePerson = async () => {
     if (!deletingPerson) return;
     setDeletePersonError(null);
     try {
       await deletePersonMutation.mutateAsync({ id: deletingPerson.id });
-      await queryClient.invalidateQueries({ queryKey: getGetPeopleQueryKey() });
+      await refreshPeople();
       setDeletingPerson(null);
     } catch (err) {
       setDeletePersonError((err as any)?.data?.error || (err instanceof Error ? err.message : "Unable to remove person"));
     }
-  };
-
-  const dueFollowUps = useMemo(() => {
-    const today = getLocalDateOnly();
-    return people.filter(person => person.nextFollowUpAt && person.nextFollowUpAt <= today)
-      .sort((a, b) => (a.nextFollowUpAt ?? "").localeCompare(b.nextFollowUpAt ?? ""));
-  }, [people]);
-
-  const startAddContractor = () => {
-    setActionError(null);
-    setEditingContractorId(null);
-    setContractorForm(emptyContractorForm());
   };
 
   const startEditContractor = (contractor: Contractor) => {
@@ -599,25 +675,33 @@ export default function People() {
   };
 
   const saveContractor = async (values: ContractorFormState) => {
+    if (!editingContractorId) return;
     setActionError(null);
     try {
-      if (editingContractorId) {
-        await updateContractor.mutateAsync({ id: editingContractorId, data: values });
-      } else {
-        await createContractor.mutateAsync({ data: values });
-      }
+      await updateContractor.mutateAsync({ id: editingContractorId, data: values });
       await queryClient.invalidateQueries({ queryKey: getGetContractorsQueryKey() });
       setContractorForm(null);
       setEditingContractorId(null);
-      setMatches(null);
     } catch (err) {
       setActionError((err as any)?.data?.error || (err instanceof Error ? err.message : "Unable to save contractor"));
     }
   };
 
-  const deleteContractor = (contractor: Contractor) => {
-    setDeletingContractor(contractor);
-    setDeleteContractorError(null);
+  const moveContractor = async (contractor: Contractor) => {
+    setActionError(null);
+    setMovingContractorId(contractor.id);
+    try {
+      const response = await fetch(`/api/contractors/${encodeURIComponent(contractor.id)}/move-to-people`, { method: "POST" });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(body?.error ?? "Couldn't move that contractor.");
+      }
+      await Promise.all([refreshPeople(), queryClient.invalidateQueries({ queryKey: getGetContractorsQueryKey() })]);
+    } catch (err) {
+      setActionError((err as Error).message);
+    } finally {
+      setMovingContractorId(null);
+    }
   };
 
   const performDeleteContractor = async () => {
@@ -626,29 +710,15 @@ export default function People() {
     try {
       await deleteContractorMutation.mutateAsync({ id: deletingContractor.id });
       await queryClient.invalidateQueries({ queryKey: getGetContractorsQueryKey() });
-      setMatches(current => current?.filter(item => item.id !== deletingContractor.id) ?? null);
       setDeletingContractor(null);
     } catch (err) {
       setDeleteContractorError((err as any)?.data?.error || (err instanceof Error ? err.message : "Unable to remove contractor"));
     }
   };
 
-  const findContractor = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!problem.trim()) return;
-    setActionError(null);
-    try {
-      const data = await matchContractors.mutateAsync({ data: { problem } });
-      setMatches(data.matches);
-    } catch (err) {
-      setActionError((err as any)?.data?.error || (err instanceof Error ? err.message : "Unable to search contractors"));
-    }
-  };
-
   if (!authLoaded) {
     return <div className="mx-auto max-w-5xl space-y-6 animate-pulse"><div className="h-12 w-48 rounded-xl bg-muted" /><div className="h-64 rounded-2xl bg-muted" /></div>;
   }
-
   if (!isSignedIn) {
     return (
       <div className="mx-auto max-w-5xl text-center py-20">
@@ -657,221 +727,197 @@ export default function People() {
       </div>
     );
   }
-
-  if (loadingPeople || loadingContractors) {
+  if (loadingPeople) {
     return <div className="mx-auto max-w-5xl space-y-6 animate-pulse"><div className="h-12 w-48 rounded-xl bg-muted" /><div className="h-64 rounded-2xl bg-muted" /></div>;
   }
-
-  const isError = isPeopleError || isContractorsError;
-  const combinedError = (peopleErrorObj as Error)?.message || (contractorsErrorObj as Error)?.message || "Unable to load data";
-
-  if (isError) {
+  if (isPeopleError) {
     return (
       <div className="mx-auto max-w-5xl text-center py-20">
         <h1 className="font-serif text-3xl font-bold text-destructive">Something went wrong</h1>
-        <p className="mt-2 text-muted-foreground">{combinedError}</p>
-        <button onClick={() => { refetchPeople(); refetchContractors(); }} className="mt-4 rounded-xl bg-primary px-4 py-2 font-bold text-primary-foreground">Try again</button>
+        <p className="mt-2 text-muted-foreground">{(peopleErrorObj as Error)?.message || "Unable to load people"}</p>
+        <button onClick={() => { void refetchPeople(); }} className="mt-4 rounded-xl bg-primary px-4 py-2 font-bold text-primary-foreground">Try again</button>
       </div>
     );
   }
 
   const showDirectory = preferences.tabs.people.layout === "compact";
+  const renderPeople = (list: Person[]) => showDirectory ? (
+    <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+      <div className="divide-y divide-border">
+        {list.map(person => (
+          <div key={person.id} className="group flex items-center justify-between gap-4 p-4 hover:bg-muted/30">
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-xs font-bold text-primary">
+                {person.photoUrl ? <img src={person.photoUrl} alt={person.name} className="h-full w-full object-cover" /> : initials(person.name) || <UserRound className="h-4 w-4" />}
+              </div>
+              <div className="min-w-0">
+                <p className="truncate font-bold text-sm">{person.name}</p>
+                <p className="truncate text-xs text-muted-foreground">{[person.phone, person.address].filter(Boolean).join(" · ") || person.groups.join(", ") || "No phone yet"}</p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <div className="flex gap-1">
+                {person.phone && <a href={`tel:${person.phone}`} aria-label={`Call ${person.name}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"><Phone className="h-4 w-4" /></a>}
+                {person.email && <a href={`mailto:${person.email}`} aria-label={`Email ${person.name}`} className="hidden h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted sm:flex"><Mail className="h-4 w-4" /></a>}
+              </div>
+              <button onClick={() => startEdit(person)} aria-label={`Edit ${person.name}`} title={`Edit ${person.name}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-primary/10 hover:text-primary"><Pencil className="h-4 w-4" /></button>
+              <button onClick={() => { setDeletingPerson(person); setDeletePersonError(null); }} aria-label={`Remove ${person.name}`} title={`Remove ${person.name}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"><Trash2 className="h-4 w-4" /></button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  ) : (
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {list.map(person => (
+        <PersonCard key={person.id} person={person} onEdit={() => startEdit(person)} onDelete={() => { setDeletingPerson(person); setDeletePersonError(null); }} />
+      ))}
+    </div>
+  );
 
   return (
-    <div className="mx-auto max-w-5xl space-y-12">
-      <header>
-        <h1 className="font-serif text-4xl font-bold text-foreground">People</h1>
-        <p className="mt-2 text-lg text-muted-foreground">Keep track of friends, neighbors, and trusted contractors.</p>
+    <div className="mx-auto max-w-5xl space-y-10">
+      <header className="space-y-4">
+        <div>
+          <h1 className="font-serif text-4xl font-bold text-foreground">People</h1>
+          <p className="mt-2 text-lg text-muted-foreground">Family, neighbors and sitters, with the numbers you need.</p>
+        </div>
+        <div className="inline-flex rounded-xl bg-muted p-1" role="tablist" aria-label="People views">
+          {([["people", "People", UsersRound], ["babysitter", "Babysitter info", Baby]] as const).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={view === id}
+              onClick={() => setView(id)}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition-colors ${view === id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              <Icon className="h-4 w-4" /> {label}
+            </button>
+          ))}
+        </div>
       </header>
 
-      {actionError && !form && !contractorForm && (
-        <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive flex items-center justify-between">
-          {actionError}
-          <button onClick={() => setActionError(null)} className="text-destructive hover:opacity-80">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      {view === "babysitter" ? (
+        <BabysitterInfoEditor people={people} />
+      ) : (
+        <>
+          {actionError && !form && !contractorForm && (
+            <div role="alert" className="flex items-center justify-between rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive">
+              {actionError}
+              <button onClick={() => setActionError(null)} aria-label="Dismiss" className="text-destructive hover:opacity-80"><X className="h-4 w-4" /></button>
+            </div>
+          )}
 
-      {dueFollowUps.length > 0 && (
-        <section>
-          <h2 className="font-serif text-2xl font-bold text-foreground mb-4">Follow-ups due</h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {dueFollowUps.map(person => (
-              <PersonCard key={person.id} person={person} onEdit={() => startEdit(person)} onDelete={() => deletePerson(person)} />
-            ))}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="relative flex-1 sm:max-w-sm">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="search"
+                aria-label="Search people"
+                value={search}
+                onChange={event => setSearch(event.target.value)}
+                placeholder="Search names, phones, notes…"
+                className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-4 text-sm focus:border-primary focus:outline-none"
+              />
+            </div>
+            <div className="flex gap-2 sm:ml-auto">
+              <button onClick={() => { setImporting(open => !open); setForm(null); }} aria-expanded={importing} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 py-2 text-sm font-bold text-foreground hover:bg-muted sm:flex-none">
+                <Upload className="h-4 w-4" /> Import list
+              </button>
+              <button onClick={() => { startAdd(); setImporting(false); }} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90 sm:flex-none">
+                <Plus className="h-4 w-4" /> Add person
+              </button>
+            </div>
           </div>
-        </section>
-      )}
 
-      <section>
-        <div className="mb-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="font-serif text-2xl font-bold text-foreground">Family & Friends</h2>
-            <p className="text-sm text-muted-foreground mt-0.5">Everyone connected to your household.</p>
-          </div>
-          <button onClick={startAdd} className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
-            <Plus className="h-4 w-4" /> Add person
-          </button>
-        </div>
+          {importing && <ImportPeoplePanel onClose={() => setImporting(false)} onAdded={refreshPeople} />}
 
-        {form && (
-          <div className="mb-6">
+          {form && (
             <PersonForm
+              key={editingId ?? `new-${form.category}`}
               initial={form}
-              availableGroups={groups}
+              availableGroups={labels}
               onSave={savePerson}
               onCancel={() => { setForm(null); setActionError(null); }}
               saving={createPerson.isPending || updatePerson.isPending}
               error={actionError}
             />
-          </div>
-        )}
-
-        {people.length > 0 && (
-          <div className="mb-6 flex flex-wrap items-center gap-2">
-            <div className="relative max-w-sm flex-1">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <input
-                type="search"
-                value={search}
-                onChange={event => setSearch(event.target.value)}
-                placeholder="Search names, notes…"
-                className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-4 text-sm focus:border-primary focus:outline-none"
-              />
-            </div>
-            <div className="flex gap-2 overflow-x-auto pb-1">
-              {["All people", ...groups].map(group => (
-                <button
-                  key={group}
-                  onClick={() => setActiveGroup(group)}
-                  className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${activeGroup === group ? "bg-foreground text-background" : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"}`}
-                >
-                  {group}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {people.length === 0 && !form ? (
-          <div className="rounded-2xl border-2 border-dashed border-border p-8 text-center">
-            <UserRound className="mx-auto h-8 w-8 text-muted-foreground/50" />
-            <h3 className="mt-4 font-bold text-foreground">No people added yet</h3>
-            <p className="mt-1 text-sm text-muted-foreground">Keep track of neighbors, teachers, or friends.</p>
-            <button onClick={startAdd} className="mt-4 inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90">
-              <Plus className="h-4 w-4" /> Add person
-            </button>
-          </div>
-        ) : filteredPeople.length === 0 && !form ? (
-          <div className="rounded-2xl border-2 border-dashed border-border p-8 text-center text-sm text-muted-foreground">
-            No people match your search.
-          </div>
-        ) : showDirectory ? (
-          <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-            <div className="divide-y divide-border">
-              {filteredPeople.map(person => (
-                <div key={person.id} className="group flex items-center justify-between gap-4 p-4 hover:bg-muted/30">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-xs font-bold text-primary">
-                      {person.photoUrl ? <img src={person.photoUrl} alt={person.name} className="h-full w-full object-cover" /> : initials(person.name) || <UserRound className="h-4 w-4" />}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate font-bold text-sm">{person.name}</p>
-                      <p className="truncate text-xs text-muted-foreground">{person.groups.join(", ") || "No group"}</p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <div className="hidden sm:flex gap-1">
-                      {person.phone && <a href={`tel:${person.phone}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"><Phone className="h-4 w-4" /></a>}
-                      {person.email && <a href={`mailto:${person.email}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"><Mail className="h-4 w-4" /></a>}
-                    </div>
-                    <button onClick={() => startEdit(person)} aria-label={`Edit ${person.name}`} title={`Edit ${person.name}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground opacity-100 transition-opacity hover:bg-primary/10 hover:text-primary lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100"><Pencil className="h-4 w-4" /></button>
-                    <button onClick={() => deletePerson(person)} aria-label={`Remove ${person.name}`} title={`Remove ${person.name}`} className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground opacity-100 transition-opacity hover:bg-destructive/10 hover:text-destructive lg:opacity-0 lg:group-hover:opacity-100 lg:focus:opacity-100"><Trash2 className="h-4 w-4" /></button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredPeople.map(person => (
-              <PersonCard key={person.id} person={person} onEdit={() => startEdit(person)} onDelete={() => deletePerson(person)} />
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section>
-        <div className="mb-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="font-serif text-2xl font-bold text-foreground">Trusted Contractors</h2>
-            <p className="text-sm text-muted-foreground mt-0.5">Plumbers, electricians, and services you’d hire again.</p>
-          </div>
-          <button onClick={startAddContractor} className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-background px-4 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
-            <Plus className="h-4 w-4" /> Add contractor
-          </button>
-        </div>
-
-        {contractorForm && (
-          <div className="mb-6">
-            <ContractorForm
-              initial={contractorForm}
-              onSave={saveContractor}
-              onCancel={() => { setContractorForm(null); setActionError(null); }}
-              saving={createContractor.isPending || updateContractor.isPending}
-              error={actionError}
-            />
-          </div>
-        )}
-
-        <div className="mb-6 rounded-2xl border border-border bg-card p-5 shadow-sm">
-          <h3 className="font-bold text-foreground">Find a contractor</h3>
-          <p className="mt-1 text-sm text-muted-foreground">Describe your project and we’ll match you with the best saved contractor.</p>
-          <form onSubmit={findContractor} className="mt-3 flex gap-2">
-            <input
-              value={problem}
-              onChange={event => setProblem(event.target.value)}
-              placeholder="e.g. The water heater is leaking"
-              className="min-w-0 flex-1 rounded-xl border border-border bg-background px-4 py-2 text-sm focus:border-primary focus:outline-none"
-            />
-            <button type="submit" disabled={matchContractors.isPending || !problem.trim()} className="inline-flex items-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background transition-colors hover:bg-foreground/90 disabled:opacity-50">
-              {matchContractors.isPending ? "Searching…" : "Search"}
-            </button>
-          </form>
-          {matches && (
-            <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-4">
-              <h4 className="font-bold text-primary">Best matches</h4>
-              {matches.length === 0 ? (
-                <p className="mt-2 text-sm text-muted-foreground">No contractors match this project.</p>
-              ) : (
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  {matches.map(contractor => (
-                    <ContractorCard key={contractor.id} contractor={contractor} onEdit={() => startEditContractor(contractor)} onDelete={() => deleteContractor(contractor)} />
-                  ))}
-                </div>
-              )}
-            </div>
           )}
-        </div>
 
-        {contractors.length === 0 && !contractorForm ? (
-          <div className="rounded-2xl border-2 border-dashed border-border p-8 text-center">
-            <Wrench className="mx-auto h-8 w-8 text-muted-foreground/50" />
-            <h3 className="mt-4 font-bold text-foreground">No contractors saved</h3>
-            <p className="mt-1 text-sm text-muted-foreground">Save the people who keep your house running.</p>
-            <button onClick={startAddContractor} className="mt-4 inline-flex items-center gap-2 rounded-xl border border-border px-4 py-2 text-sm font-bold hover:bg-muted">
-              <Plus className="h-4 w-4" /> Add contractor
-            </button>
-          </div>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {contractors.map(contractor => (
-              <ContractorCard key={contractor.id} contractor={contractor} onEdit={() => startEditContractor(contractor)} onDelete={() => deleteContractor(contractor)} />
-            ))}
-          </div>
-        )}
-      </section>
+          {dueFollowUps.length > 0 && !search && (
+            <section>
+              <h2 className="mb-4 font-serif text-2xl font-bold text-foreground">Follow-ups due</h2>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {dueFollowUps.map(person => (
+                  <PersonCard key={person.id} person={person} onEdit={() => startEdit(person)} onDelete={() => { setDeletingPerson(person); setDeletePersonError(null); }} />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {grouped.map(({ category, people: list }) => {
+            if (search && list.length === 0 && !(category === "other" && contractors.length > 0)) return null;
+            return (
+              <section key={category} aria-labelledby={`people-${category}`}>
+                <div className="mb-3 flex items-end justify-between gap-4">
+                  <div>
+                    <h2 id={`people-${category}`} className="font-serif text-2xl font-bold text-foreground">
+                      {CATEGORY_LABELS[category]} <span className="text-base font-semibold text-muted-foreground">{list.length}</span>
+                    </h2>
+                    <p className="mt-0.5 text-sm text-muted-foreground">{GROUP_HINTS[category]}</p>
+                  </div>
+                  <button onClick={() => startAdd(category)} className="hidden shrink-0 text-sm font-bold text-primary hover:underline sm:inline">
+                    More details…
+                  </button>
+                </div>
+                {!search && <QuickAdd category={category} onAdded={refreshPeople} />}
+                {list.length === 0 ? (
+                  <p className="rounded-2xl border-2 border-dashed border-border p-5 text-center text-sm text-muted-foreground">
+                    {search ? "No one here matches your search." : `No ${CATEGORY_LABELS[category].toLowerCase()} yet.`}
+                  </p>
+                ) : renderPeople(list)}
+
+                {category === "other" && contractors.length > 0 && (
+                  <details className="group/contractors mt-4 rounded-2xl border border-border bg-card shadow-sm">
+                    <summary className="flex cursor-pointer list-none items-center gap-3 p-4 font-bold text-foreground">
+                      <Wrench className="h-4 w-4 text-muted-foreground" />
+                      Contractors from before <span className="text-sm font-semibold text-muted-foreground">{contractors.length}</span>
+                      <ChevronDown className="ml-auto h-4 w-4 text-muted-foreground transition-transform group-open/contractors:rotate-180" />
+                    </summary>
+                    <div className="space-y-4 border-t border-border p-4">
+                      <p className="text-sm text-muted-foreground">
+                        People no longer has a Contractors section. These are kept as they were; "Move to Other" makes one a regular person (trade and past work go in their notes).
+                      </p>
+                      {contractorForm && (
+                        <ContractorForm
+                          initial={contractorForm}
+                          onSave={saveContractor}
+                          onCancel={() => { setContractorForm(null); setActionError(null); }}
+                          saving={updateContractor.isPending}
+                          error={actionError}
+                        />
+                      )}
+                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {contractors.map(contractor => (
+                          <ContractorCard
+                            key={contractor.id}
+                            contractor={contractor}
+                            onEdit={() => startEditContractor(contractor)}
+                            onDelete={() => { setDeletingContractor(contractor); setDeleteContractorError(null); }}
+                            onMove={() => void moveContractor(contractor)}
+                            moving={movingContractorId === contractor.id}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  </details>
+                )}
+              </section>
+            );
+          })}
+        </>
+      )}
 
       <ConfirmActionDialog
         open={!!deletingPerson}
@@ -884,7 +930,6 @@ export default function People() {
         error={deletePersonError}
         destructive
       />
-
       <ConfirmActionDialog
         open={!!deletingContractor}
         onOpenChange={(open) => !open && setDeletingContractor(null)}

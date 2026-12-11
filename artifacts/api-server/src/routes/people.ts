@@ -4,6 +4,8 @@ import { contractorsTable, peopleTable } from "@workspace/db/schema";
 import { asc, desc, eq, inArray } from "drizzle-orm";
 import { getAuthorizedPropertyIds } from "../lib/propertyAuthorization";
 import { getEffectiveClerkId } from "../lib/effectiveClerkId";
+import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
+import { isBabysitterContact } from "../lib/babysitterInfo";
 
 const router = Router();
 
@@ -15,6 +17,36 @@ const DEFAULT_GROUPS = [
   "School",
   "Family friends",
 ];
+
+const CATEGORIES = ["family", "neighbor", "babysitter", "other"] as const;
+type Category = typeof CATEGORIES[number];
+const MAX_IMPORT = 100;
+/** A household's People list stops growing here, so imports can't be looped forever. */
+const MAX_PEOPLE = 2000;
+
+/** Error logs carry only a code: a database error's message holds the values it tried to save (phones, addresses, notes). */
+function errCode(err: unknown) {
+  return (err as { cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? (err as Error)?.name;
+}
+
+/**
+ * A person on the wall screen's Babysitter tab is who a sitter calls in an
+ * emergency, so only a parent may change their name or number, or remove them.
+ */
+async function refuseIfSitterContact(res: any, personId: number, touchesContact: boolean): Promise<boolean> {
+  if (!touchesContact) return false;
+  const scope = getApprovedHouseholdScope(res);
+  if (isApprovedLinkedAdultScope(scope)) return false;
+  if (!(await isBabysitterContact(scope.householdId, personId))) return false;
+  res.status(403).json({ error: "This person is on the wall screen's Babysitter tab. Only a parent can change their name or number, or remove them." });
+  return true;
+}
+
+function parseCategory(value: unknown): Category {
+  if (value === undefined || value === null || value === "") return "other";
+  if (typeof value !== "string" || !(CATEGORIES as readonly string[]).includes(value)) throw new Error("category must be family, neighbor, babysitter or other");
+  return value as Category;
+}
 
 function normalizeGroups(value: unknown): string[] {
   if (value === undefined || value === null) return [];
@@ -36,6 +68,8 @@ function personToJson(person: typeof peopleTable.$inferSelect) {
     propertyId: person.propertyId ? String(person.propertyId) : null,
     name: person.name,
     groups: person.groups ?? [],
+    category: (CATEGORIES as readonly string[]).includes(person.category) ? person.category : "other",
+    address: person.address ?? null,
     photoUrl: person.photoUrl ?? null,
     phone: person.phone ?? null,
     email: person.email ?? null,
@@ -117,9 +151,11 @@ router.get("/people", async (req, res) => {
     const people = await db.select().from(peopleTable)
       .where(inArray(peopleTable.propertyId, propertyIds))
       .orderBy(asc(peopleTable.name));
-    res.json(people.map(personToJson));
+    // Cleaner accounts don't get home addresses or private notes.
+    const cleaner = getApprovedHouseholdScope(res).role === "cleaner";
+    res.json(people.map(person => cleaner ? { ...personToJson(person), address: null, notes: null } : personToJson(person)));
   } catch (err) {
-    console.error("Failed to get people:", err);
+    console.error("Failed to get people:", errCode(err));
     res.status(500).json({ error: "Failed to load people" });
   }
 });
@@ -139,7 +175,11 @@ router.post("/people", async (req, res) => {
     let photoUrl: string | null;
     let phone: string | null;
     let email: string | null;
+    let category: Category;
+    let address: string | null;
     try {
+      category = parseCategory(req.body?.category);
+      address = optionalText(req.body?.address, 300);
       notes = optionalText(req.body?.notes, 1000);
       groups = normalizeGroups(req.body?.groups);
       photoUrl = optionalText(req.body?.photoUrl, 1000);
@@ -177,6 +217,8 @@ router.post("/people", async (req, res) => {
       propertyId,
       name: name.slice(0, 120),
       groups,
+      category,
+      address,
       photoUrl,
       phone,
       email,
@@ -186,7 +228,7 @@ router.post("/people", async (req, res) => {
     }).returning();
     res.status(201).json(personToJson(person));
   } catch (err) {
-    console.error("Failed to create person:", err);
+    console.error("Failed to create person:", errCode(err));
     res.status(500).json({ error: "Failed to create person" });
   }
 });
@@ -208,10 +250,13 @@ router.put("/people/:id", async (req, res) => {
       res.status(404).json({ error: "Person not found" });
       return;
     }
+    if (await refuseIfSitterContact(res, id, req.body?.name !== undefined || req.body?.phone !== undefined)) return;
 
     const updates: {
       name?: string;
       groups?: string[];
+      category?: Category;
+      address?: string | null;
       notes?: string | null;
       photoUrl?: string | null;
       phone?: string | null;
@@ -229,6 +274,8 @@ router.put("/people/:id", async (req, res) => {
     }
     try {
       if (req.body?.groups !== undefined) updates.groups = normalizeGroups(req.body.groups);
+      if (req.body?.category !== undefined) updates.category = parseCategory(req.body.category);
+      if (req.body?.address !== undefined) updates.address = optionalText(req.body.address, 300);
       if (req.body?.notes !== undefined) updates.notes = optionalText(req.body.notes, 1000);
       if (req.body?.photoUrl !== undefined) updates.photoUrl = optionalText(req.body.photoUrl, 1000);
       if (req.body?.phone !== undefined) updates.phone = optionalText(req.body.phone, 40);
@@ -270,8 +317,64 @@ router.put("/people/:id", async (req, res) => {
     }
     res.json(personToJson(person));
   } catch (err) {
-    console.error("Failed to update person:", err);
+    console.error("Failed to update person:", errCode(err));
     res.status(500).json({ error: "Failed to update person" });
+  }
+});
+
+/**
+ * POST /api/people/import {category, people: [{name, phone?, email?, address?}]}
+ * Adds several people at once (a pasted list or a contact card file read in
+ * the browser). Skips anyone already saved with the same name and phone.
+ */
+router.post("/people/import", async (req, res) => {
+  try {
+    const propertyIds = await getAuthorizedScope(req, res);
+    if (!propertyIds) return;
+    const propertyId = createPropertyId(req, propertyIds);
+    if (!propertyId) {
+      res.status(403).json({ error: "Unauthorized property" });
+      return;
+    }
+    let category: Category;
+    const rows: Array<{ name: string; phone: string | null; email: string | null; address: string | null }> = [];
+    try {
+      category = parseCategory(req.body?.category);
+      const list = req.body?.people;
+      if (!Array.isArray(list) || list.length === 0) throw new Error("Nothing to add.");
+      if (list.length > MAX_IMPORT) throw new Error(`Add at most ${MAX_IMPORT} people at a time.`);
+      for (const item of list) {
+        const name = typeof item?.name === "string" ? item.name.trim() : "";
+        if (!name || name.length > 120) throw new Error("Every person needs a name (120 characters or fewer).");
+        const email = optionalText(item?.email, 254);
+        if (!validateEmail(email)) throw new Error(`${name}'s email doesn't look right.`);
+        rows.push({ name, phone: optionalText(item?.phone, 40), email, address: optionalText(item?.address, 300) });
+      }
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Couldn't read that list." });
+      return;
+    }
+    const existing = await db.select({ name: peopleTable.name, phone: peopleTable.phone })
+      .from(peopleTable).where(inArray(peopleTable.propertyId, propertyIds));
+    if (existing.length + rows.length > MAX_PEOPLE) {
+      res.status(400).json({ error: `People holds at most ${MAX_PEOPLE} people.` });
+      return;
+    }
+    const digits = (phone: string | null) => (phone ?? "").replace(/\D/g, "");
+    const seen = new Set(existing.map(person => `${person.name.toLowerCase()}|${digits(person.phone)}`));
+    const fresh = rows.filter(row => {
+      const key = `${row.name.toLowerCase()}|${digits(row.phone)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    const added = fresh.length === 0 ? [] : await db.insert(peopleTable)
+      .values(fresh.map(row => ({ ...row, propertyId, category, groups: [] as string[] })))
+      .returning();
+    res.status(201).json({ added: added.map(personToJson), skipped: rows.length - fresh.length });
+  } catch (err) {
+    console.error("Failed to import people:", (err as { code?: string })?.code ?? (err as Error)?.name);
+    res.status(500).json({ error: "Failed to add those people" });
   }
 });
 
@@ -292,10 +395,11 @@ router.delete("/people/:id", async (req, res) => {
       res.status(404).json({ error: "Person not found" });
       return;
     }
+    if (await refuseIfSitterContact(res, id, true)) return;
     await db.delete(peopleTable).where(eq(peopleTable.id, id));
     res.status(204).send();
   } catch (err) {
-    console.error("Failed to delete person:", err);
+    console.error("Failed to delete person:", errCode(err));
     res.status(500).json({ error: "Failed to delete person" });
   }
 });
@@ -516,6 +620,51 @@ router.delete("/contractors/:id", async (req, res) => {
   } catch (err) {
     console.error("Failed to delete contractor:", err);
     res.status(500).json({ error: "Failed to delete contractor" });
+  }
+});
+
+/**
+ * POST /api/contractors/:id/move-to-people — the People page no longer has a
+ * Contractors section, so an old contractor entry becomes a person in Other
+ * (trade, past work and notes kept in the notes), then the entry is removed.
+ */
+router.post("/contractors/:id/move-to-people", async (req, res) => {
+  try {
+    const propertyIds = await getAuthorizedScope(req, res);
+    if (!propertyIds) return;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) {
+      res.status(400).json({ error: "Invalid id" });
+      return;
+    }
+    const person = await db.transaction(async tx => {
+      const [contractor] = await tx.select().from(contractorsTable).where(eq(contractorsTable.id, id)).limit(1);
+      if (!contractor || !contractor.propertyId || !propertyIds.includes(contractor.propertyId)) return null;
+      const notes = [
+        contractor.trade ? `${contractor.trade}${contractor.preferred ? " (preferred)" : ""}` : null,
+        contractor.pastWork ? `Past work: ${contractor.pastWork}` : null,
+        contractor.notes,
+      ].filter(Boolean).join("\n").slice(0, 1000) || null;
+      const [created] = await tx.insert(peopleTable).values({
+        propertyId: contractor.propertyId,
+        name: contractor.name.slice(0, 120),
+        category: "other",
+        groups: ["Contractor"],
+        phone: contractor.phone,
+        email: contractor.email,
+        notes,
+      }).returning();
+      await tx.delete(contractorsTable).where(eq(contractorsTable.id, id));
+      return created;
+    });
+    if (!person) {
+      res.status(404).json({ error: "Contractor not found" });
+      return;
+    }
+    res.status(201).json(personToJson(person));
+  } catch (err) {
+    console.error("Failed to move contractor:", (err as { code?: string })?.code ?? (err as Error)?.name);
+    res.status(500).json({ error: "Failed to move contractor" });
   }
 });
 

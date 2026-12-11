@@ -5602,7 +5602,7 @@ components:
 
     Person:
       type: object
-      required: [id, name, groups, createdAt]
+      required: [id, name, groups, category, createdAt]
       properties:
         id:
           type: string
@@ -5615,6 +5615,12 @@ components:
           type: array
           items:
             type: string
+        category:
+          type: string
+          enum: [family, neighbor, babysitter, other]
+        address:
+          type: string
+          nullable: true
         photoUrl:
           type: string
           nullable: true
@@ -5651,6 +5657,12 @@ components:
           type: array
           items:
             type: string
+        category:
+          type: string
+          enum: [family, neighbor, babysitter, other]
+        address:
+          type: string
+          nullable: true
         photoUrl:
           type: string
           nullable: true
@@ -5681,6 +5693,12 @@ components:
           type: array
           items:
             type: string
+        category:
+          type: string
+          enum: [family, neighbor, babysitter, other]
+        address:
+          type: string
+          nullable: true
         photoUrl:
           type: string
           nullable: true

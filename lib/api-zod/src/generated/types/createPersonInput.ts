@@ -5,11 +5,14 @@
  * HomeHub household management API
  * OpenAPI spec version: 0.1.0
  */
+import type { CreatePersonInputCategory } from './createPersonInputCategory';
 
 export interface CreatePersonInput {
   propertyId?: string;
   name: string;
   groups?: string[];
+  category?: CreatePersonInputCategory;
+  address?: string | null;
   photoUrl?: string | null;
   phone?: string | null;
   email?: string | null;
