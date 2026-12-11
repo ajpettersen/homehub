@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ImagePlus, Loader2, Trash2 } from "lucide-react";
-import { KIOSK_PRESETS, KIOSK_PRESET_IDS, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
+import { KIOSK_PRESETS, KIOSK_PRESET_IDS, KIOSK_SEASONS, presetStyle, seasonFor, type KioskBackground, type KioskPreset } from "@/lib/kioskBackgrounds";
 import { Button } from "@/components/ui/button";
 
 const MAX_EDGE = 2400;
+/** Everything that isn't a season. */
+const SCENES = KIOSK_PRESET_IDS.filter(preset => !(KIOSK_SEASONS as string[]).includes(preset));
 const MAX_BYTES = 5 * 1024 * 1024;
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -138,30 +140,56 @@ export function WallScreenPhotoSection() {
     </span>
   );
 
+  const presetTile = (preset: KioskPreset) => (
+    <button
+      key={preset}
+      type="button"
+      onClick={() => void choose(preset)}
+      aria-pressed={selected === preset}
+      aria-label={`${KIOSK_PRESETS[preset].label} background`}
+      className={tileClass(selected === preset)}
+    >
+      <span className="absolute inset-0" style={presetStyle(preset, true)} />
+      <span className="absolute inset-x-0 bottom-0 top-1/2" style={{ ...presetStyle(preset, false), clipPath: "polygon(0 35%, 100% 0, 100% 100%, 0 100%)" }} />
+      {label(KIOSK_PRESETS[preset].label, selected === preset, busy === preset)}
+    </button>
+  );
+
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Shown behind the clock on the wall screen's Home tab. The built-in ones change from day to night on their own.
+        Shown behind everything on the wall screen. The built-in ones have a day and a night look and switch with the screen's light and dark.
       </p>
 
       {selected === null && !error ? (
         <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
       ) : (
+        <>
+        <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Through the year</h3>
         <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-          {KIOSK_PRESET_IDS.map(preset => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => void choose(preset)}
-              aria-pressed={selected === preset}
-              aria-label={`${KIOSK_PRESETS[preset].label} background`}
-              className={tileClass(selected === preset)}
-            >
-              <span className="absolute inset-0" style={presetStyle(preset, true)} />
-              <span className="absolute inset-x-0 bottom-0 top-1/2" style={{ ...presetStyle(preset, false), clipPath: "polygon(0 35%, 100% 0, 100% 100%, 0 100%)" }} />
-              {label(KIOSK_PRESETS[preset].label, selected === preset, busy === preset)}
-            </button>
-          ))}
+          <button
+            type="button"
+            onClick={() => void choose("seasonal")}
+            aria-pressed={selected === "seasonal"}
+            aria-label="Seasonal background, changes by date"
+            className={tileClass(selected === "seasonal")}
+          >
+            {/* A slice of each season, so it reads as "all of them". */}
+            {KIOSK_SEASONS.map((season, index) => (
+              <span key={season} className="absolute inset-y-0" style={{ ...presetStyle(season, true), left: `${index * 20}%`, width: "20%" }} />
+            ))}
+            <span className="absolute left-2 top-2 rounded-full bg-black/45 px-2 py-0.5 text-[11px] font-bold text-white">Auto</span>
+            {label("Seasonal", selected === "seasonal", busy === "seasonal")}
+          </button>
+          {KIOSK_SEASONS.map(season => presetTile(season))}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Seasonal changes on its own: winter until March 19, then spring, summer and fall, and holidays through December.
+          It's {KIOSK_PRESETS[seasonFor(new Date())].label.toLowerCase()} now.
+        </p>
+        <h3 className="pt-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">Scenes and your photo</h3>
+        <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+          {SCENES.map(preset => presetTile(preset))}
 
           {photoVersion ? (
             <button
@@ -186,6 +214,7 @@ export function WallScreenPhotoSection() {
             </button>
           )}
         </div>
+        </>
       )}
 
       <input

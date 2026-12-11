@@ -7,7 +7,10 @@ import {
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { openWallScreen } from "@/lib/wallScreen";
 import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
-import { isKioskPreset, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
+import { presetFor, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
+import { kioskIsDark, type KioskDisplay } from "@/lib/kioskTheme";
+import { KioskModeBar } from "@/components/kiosk/KioskModeBar";
+import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
 import {
   ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
 } from "@/components/kiosk/KioskReminders";
@@ -52,6 +55,8 @@ interface KioskSummary {
   exitPinSet?: boolean;
   /** Missing from servers older than the background presets. */
   background?: KioskBackground;
+  /** When the screen is light or dark. Missing from servers older than migration 0067's setting. */
+  display?: KioskDisplay;
   meals: KioskMeal[];
   chores: KioskChore[];
   maintenance: KioskMaintenance[];
@@ -431,7 +436,7 @@ function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; showPerson?
 }
 
 /** The house photo or a preset, covering the whole screen behind everything. */
-function Backdrop({ summary, isDay, calm }: { summary: KioskSummary; isDay: boolean; calm: boolean }) {
+function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary; isDay: boolean; calm: boolean; now: Date }) {
   const usePhoto = (summary.background ?? (summary.photoVersion ? "photo" : "sky")) === "photo" && !!summary.photoVersion;
   return (
     <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
@@ -442,7 +447,7 @@ function Backdrop({ summary, isDay, calm }: { summary: KioskSummary; isDay: bool
           className="h-full w-full scale-105 object-cover motion-safe:animate-[kiosk-drift_60s_ease-in-out_infinite_alternate]"
         />
       ) : (
-        <div className="h-full w-full" style={presetStyle(isKioskPreset(summary.background) ? summary.background : "sky", isDay)} />
+        <div className="h-full w-full" style={presetStyle(presetFor(summary.background, now), isDay)} />
       )}
       {/* Shade the top for the clock and, on the busier tabs, everything a little more. */}
       <div className={`absolute inset-0 bg-gradient-to-b transition-colors duration-700 ${isDay ? "from-black/50 via-black/10 to-black/35" : "from-black/65 via-black/30 to-black/60"}`} />
@@ -455,14 +460,14 @@ function Backdrop({ summary, isDay, calm }: { summary: KioskSummary; isDay: bool
  * Clock, date and weather straight on the photo. Big on Home, smaller
  * elsewhere, and one slim line on a short window so it never crowds the content.
  */
-function TopBar({ summary, now, size, exit }: { summary: KioskSummary; now: Date; size: "big" | "normal" | "compact"; exit: React.ReactNode }) {
+function TopBar({ summary, now, size }: { summary: KioskSummary; now: Date; size: "big" | "normal" | "compact" }) {
   const { weather } = summary;
   const WeatherIcon = weather ? weatherIcon(weather.code, weather.isDay) : null;
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
   const big = size === "big";
   const compact = size === "compact";
   return (
-    <header className={`flex shrink-0 justify-between gap-4 px-7 ${compact ? "items-center pb-2 pt-3" : big ? "items-start pb-5 pt-7" : "items-start pb-3 pt-5"} ${ON_PHOTO}`}>
+    <header className={`flex shrink-0 justify-between gap-4 px-7 ${compact ? "items-center pb-2 pt-0.5" : big ? "items-start pb-5 pt-4" : "items-start pb-3 pt-2"} ${ON_PHOTO}`}>
       <div className={compact ? "flex min-w-0 flex-wrap items-baseline gap-x-4" : ""}>
         <p className={`font-serif font-semibold leading-[0.9] tracking-tight tabular-nums ${big ? "text-[7rem]" : compact ? "text-5xl" : "text-6xl"}`}>
           {time}<span className={`ml-2 font-medium tracking-normal text-white/80 ${big ? "text-4xl" : "text-2xl"}`}>{meridiem}</span>
@@ -471,9 +476,7 @@ function TopBar({ summary, now, size, exit }: { summary: KioskSummary; now: Date
           {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
         </p>
       </div>
-      {/* The Exit button sits beside the weather, except under the big clock where there's height to spare. */}
       <div className={`flex shrink-0 gap-3 ${big ? "flex-col items-end" : "flex-row-reverse items-start"}`}>
-        {exit}
         {weather && WeatherIcon && (
           <div className="text-right">
             <div className="flex items-center justify-end gap-2">
@@ -650,8 +653,8 @@ function fitHomeRows(rows: HomeRow[], space: number, maxItems: number): HomeFit 
  * height Home has left and scale to it (container units), so a quiet day
  * gets a big clock instead of empty glass.
  */
-function HomeHero({ summary, now, exit, stacked, height }: {
-  summary: KioskSummary; now: Date; exit: React.ReactNode;
+function HomeHero({ summary, now, stacked, height }: {
+  summary: KioskSummary; now: Date;
   /** A fixed height (portrait with cards to fill); otherwise it takes whatever Home has left. */
   height?: number;
   /** Wide screens: the hero is a column, so the weather goes under the date. */
@@ -661,7 +664,7 @@ function HomeHero({ summary, now, exit, stacked, height }: {
   const WeatherIcon = weather ? weatherIcon(weather.code, weather.isDay) : null;
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
   // With no weather beside it, the clock can take more of the width.
-  const clock = stacked ? "min(47cqh, 30cqw, 18rem)" : `min(55cqh, ${weather || exit ? 24 : 30}cqw, 18rem)`;
+  const clock = stacked ? "min(47cqh, 30cqw, 18rem)" : `min(55cqh, ${weather ? 24 : 30}cqw, 18rem)`;
   const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   const clockText = (
     <>
@@ -675,8 +678,6 @@ function HomeHero({ summary, now, exit, stacked, height }: {
     return (
       <section className={`flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-hidden px-3 ${ON_PHOTO}`} style={{ containerType: "size" }} aria-label="Clock and weather">
         <div className="relative min-w-0">
-          {/* Exit level with the top of the clock, not beside the weather mid-screen. */}
-          {exit && <div className="absolute right-0 top-0">{exit}</div>}
           {clockText}
           {weather && WeatherIcon && (
             <div className="mt-[0.6em] flex min-w-0 items-center gap-[0.5em]" style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
@@ -691,11 +692,10 @@ function HomeHero({ summary, now, exit, stacked, height }: {
   }
   return (
     <section className={`flex min-h-0 min-w-0 flex-col justify-center overflow-hidden px-3 ${height ? "shrink-0" : "flex-1"} ${ON_PHOTO}`} style={{ containerType: "size", height }} aria-label="Clock and weather">
-      {/* Exit level with the top of the clock; the weather centred beside it. */}
+      {/* The weather centred beside the clock. */}
       <div className="flex min-w-0 items-stretch justify-between gap-4">
         <div className="min-w-0">{clockText}</div>
         <div className="flex shrink-0 flex-col items-end gap-3 text-right">
-          {exit}
           {weather && WeatherIcon && (
             <div className="my-auto" style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
               <div className="flex items-center justify-end gap-[0.4em]">
@@ -774,9 +774,9 @@ function DayHeading({ children }: { children: React.ReactNode }) {
   return <p className="w-full pt-2 text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">{children}</p>;
 }
 
-function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, exit }: {
+function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
-  timers: KioskTimer[]; onRemoveTimer: (id: string) => void; exit: React.ReactNode;
+  timers: KioskTimer[]; onRemoveTimer: (id: string) => void;
 }) {
   const today = summary.today;
   const tomorrow = addDays(today, 1);
@@ -912,13 +912,13 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, exit }: {
   const forecast = showForecast && summary.weather && <ForecastStrip weather={summary.weather} today={today} height={HOME_FORECAST} />;
 
   return (
-    <div className={`flex h-full flex-col ${compact ? "pt-2" : "pt-4"}`}>
+    <div className={`flex h-full flex-col ${compact ? "pt-0" : "pt-1"}`}>
       <div ref={ref} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
         {!measured ? null : wide ? (
           <>
             <div className={`grid min-h-0 flex-1 gap-3 ${comingUpCard ? "grid-cols-2" : "grid-cols-1"}`}>
               <div className="flex min-h-0 min-w-0 flex-col gap-3">
-                <HomeHero summary={summary} now={now} exit={exit} stacked />
+                <HomeHero summary={summary} now={now} stacked />
                 {forecast}
                 {tiles}
               </div>
@@ -928,7 +928,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, exit }: {
           </>
         ) : (
           <>
-            <HomeHero summary={summary} now={now} exit={exit} stacked={false} height={heroHeight} />
+            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} />
             {timerGrid}
             {comingUpCard}
             {tiles}
@@ -1082,11 +1082,14 @@ function MealsTab({ summary, wide }: { summary: KioskSummary; wide: boolean }) {
  * kids' tablet never gets a button to a sign-in page.
  */
 function ExitButton({ pinSet, onAsk }: { pinSet: boolean; onAsk: () => void }) {
-  const className = "flex min-h-12 items-center gap-2 rounded-full border border-white/30 bg-white/15 px-4 py-2 text-base font-bold text-white backdrop-blur-xl [text-shadow:none] active:bg-white/25";
+  // A small, dim icon in the corner: easy for a parent to find, not a big
+  // target for kids. The invisible margin keeps it an easy tap anyway.
+  const className = "relative -mr-2 flex h-9 w-9 items-center justify-center rounded-full text-white/45 transition-colors before:absolute before:-inset-1.5 active:bg-white/15 active:text-white/80";
+  const icon = <LogOut className="h-[1.1rem] w-[1.1rem]" />;
   if (pinSet) {
-    return <button type="button" onClick={onAsk} className={className} data-testid="kiosk-exit"><LogOut className="h-5 w-5" /> Exit</button>;
+    return <button type="button" onClick={onAsk} className={className} aria-label="Exit the wall screen" title="Exit" data-testid="kiosk-exit">{icon}</button>;
   }
-  return <a href="/" className={className} data-testid="kiosk-exit"><LogOut className="h-5 w-5" /> Exit</a>;
+  return <a href="/" className={className} aria-label="Exit the wall screen" title="Exit" data-testid="kiosk-exit">{icon}</a>;
 }
 
 const SAVED_SUMMARY_KEY = "homehub-kiosk-last-summary";
@@ -1324,6 +1327,8 @@ export default function Kiosk() {
     return saved ? { kind: "ready", summary: saved } : { kind: "loading" };
   });
   const signedInToApp = useSignedInToApp();
+  // Not on a parent's computer: full screen there would just get in the way.
+  const goFullscreen = useKioskFullscreen(!signedInToApp);
   const shape = useScreenShape();
   // Lives here, not in the Music tab, so music on this computer keeps playing
   // when someone switches tabs. Nothing loads until "Play on this computer".
@@ -1493,16 +1498,17 @@ export default function Kiosk() {
 
   const summary = { ...state.summary, reminders };
   const soundOff = kioskAudioLocked() && (reminders.length > 0 || timers.length > 0);
-  // Light by day, dark from sunset to sunrise (by the clock if there's no weather).
-  const isDark = summary.weather ? !summary.weather.isDay : hour < 7 || hour >= 19;
+  // Settings → Wall screen → Light & dark; automatic is dark from sunset to sunrise.
+  const isDark = kioskIsDark(summary.display, now, summary.weather ? summary.weather.isDay : null);
   const exit = summary.exitPinSet || signedInToApp ? <ExitButton pinSet={summary.exitPinSet === true} onAsk={() => setPinPadOpen(true)} /> : null;
   return (
     <CompleteChoreContext.Provider value={completeChore}>
-    <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); }} onKeyDown={touch}>
-      <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} />
+    <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
+      <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
+      <KioskModeBar exit={exit} compact={shape.compact} />
       {/* Home draws its own, bigger clock and weather. */}
-      {tab !== "home" && <TopBar summary={summary} now={now} size={shape.compact ? "compact" : "normal"} exit={exit} />}
-      <div className={`shrink-0 empty:hidden ${tab === "home" ? "pt-4" : ""}`}>
+      {tab !== "home" && <TopBar summary={summary} now={now} size={shape.compact ? "compact" : "normal"} />}
+      <div className={`shrink-0 empty:hidden ${tab === "home" ? "pt-1" : ""}`}>
       {offline && (
         <p className="mx-4 mb-2 flex items-center gap-2 rounded-2xl bg-amber-100/95 px-5 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/25 dark:text-amber-100">
           <WifiOff className="h-5 w-5" /> Offline. Showing the last update.
@@ -1518,7 +1524,7 @@ export default function Kiosk() {
       </div>
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
-        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} exit={exit} />}
+        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} />}
         {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
         {tab === "chores" && <ChoresTab summary={summary} shape={shape} onRefresh={() => void load()} />}
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} />}
