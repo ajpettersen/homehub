@@ -16,7 +16,7 @@ globalThis.importScripts = (...urls) => { for (const u of urls) vm.runInThisCont
 vm.runInThisContext(fs.readFileSync(path.join(dir, "worker.js"), "utf8"));
 // Emscripten in Node reads files by path: point locateFile at the folder.
 const ready = new Promise((res, rej) => { onMsg = m => { if (m.type === "ready") res(); if (m.type === "error") rej(m.message); }; });
-self.onmessage({ data: { type: "keywords", keywords: "▁HO M I E :1.6 #0.28 @HOMIE" } });
+self.onmessage({ data: { type: "keywords", keywords: "▁HO M I E :1 #0.16 @HOMIE" } });
 await ready;
 const buf = fs.readFileSync(wav); let at = 12, dataAt = 0, len = 0;
 while (at < buf.length) { const id = buf.toString("ascii", at, at + 4); const l = buf.readUInt32LE(at + 4); if (id === "data") { dataAt = at + 8; len = l; break; } at += 8 + l + (l % 2); }

@@ -30,8 +30,12 @@ export function normalizeWakeName(raw: unknown): string | null {
  * does: of every way to cut each word ("▁" + the word) into known pieces,
  * the one whose pieces' scores add up highest. Null if a word can't be cut.
  */
+function wordsOf(text: string): string[] {
+  return text.toUpperCase().replace(/-/g, " ").split(/\s+/).filter(Boolean);
+}
+
 export function wakePieces(text: string): string[] | null {
-  const words = text.toUpperCase().replace(/-/g, " ").split(/\s+/).filter(Boolean);
+  const words = wordsOf(text);
   const out: string[] = [];
   for (const word of words) {
     const chars = [...`${SPACE}${word}`];
@@ -54,24 +58,89 @@ export function wakePieces(text: string): string[] | null {
   return out.length ? out : null;
 }
 
+/** Every way to cut one word into known pieces, best first (at most `limit`). */
+function wordCuts(word: string, limit: number): Array<{ pieces: string[]; score: number }> {
+  const chars = [...`${SPACE}${word}`];
+  if (chars.length > 16) {
+    const best = wakePieces(word);
+    return best ? [{ pieces: best, score: 0 }] : [];
+  }
+  const found: Array<{ pieces: string[]; score: number }> = [];
+  const walk = (from: number, pieces: string[], score: number) => {
+    if (found.length > 400) return;
+    if (from === chars.length) { found.push({ pieces, score }); return; }
+    for (let end = from + 1; end <= Math.min(chars.length, from + MAX_PIECE); end++) {
+      const piece = chars.slice(from, end).join("");
+      const value = scores.get(piece);
+      // A bare "▁" is a split the model practically never makes.
+      if (value !== undefined && piece !== SPACE) walk(end, [...pieces, piece], score + value);
+    }
+  };
+  walk(0, [], 0);
+  return found.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+/** Spellings that sound the same at the end of a name: Homie, Homey, Homy. */
+function soundAlikes(word: string): string[] {
+  const match = /^([A-Z']{2,}?)(IE|EY|Y)$/.exec(word);
+  if (!match || word.length < 4) return [word];
+  return [word, ...["IE", "EY", "Y"].map(end => match[1] + end).filter(other => other !== word)];
+}
+
+const MAX_SPELLINGS = 6;
+
+/**
+ * The piece sequences to listen for, best first. The model doesn't always
+ * hear a name the way its spelling splits ("Homie" is often heard as
+ * "HOME" + "Y"), so a name gets a few: its own split, the next-best splits
+ * of each word, and sound-alike endings. All of them are the same wake.
+ */
+export function wakeSpellings(name: string): string[][] | null {
+  const best = wakePieces(name);
+  if (!best) return null;
+  const perWord = wordsOf(name).map(word => {
+    const options: string[][] = [];
+    for (const spelling of soundAlikes(word)) {
+      for (const cut of wordCuts(spelling, spelling === word ? 2 : 1)) options.push(cut.pieces);
+    }
+    return options.length ? options : null;
+  });
+  if (perWord.some(options => !options)) return [best];
+  // Change one word at a time from the best split, so every spelling stays close to the name.
+  const out = [best];
+  const seen = new Set([best.join(" ")]);
+  const bestPerWord = wordsOf(name).map(word => wakePieces(word)!);
+  perWord.forEach((options, index) => {
+    for (const option of options!) {
+      const pieces = bestPerWord.flatMap((word, at) => (at === index ? option : word));
+      const key = pieces.join(" ");
+      if (!seen.has(key) && out.length < MAX_SPELLINGS) { seen.add(key); out.push(pieces); }
+    }
+  });
+  return out;
+}
+
 /**
  * Sensitivity 1–10 → the spotter's per-keyword trigger threshold (lower
- * wakes more easily) and boost. Starting points, to be tuned on the tablet.
+ * wakes more easily) and boost. Measured with dev/wake-eval.mjs: a boost
+ * above 1 makes this model miss more, not less (it narrows what it hears to
+ * one exact way of saying the name), so it stays at 1; the threshold does the work.
  */
 export function wakeTuning(sensitivity: number): { threshold: number; boost: number } {
   const s = Math.min(10, Math.max(1, Math.round(sensitivity)));
   return {
-    threshold: Math.round((0.4 - (s - 1) * 0.03) * 100) / 100,
-    boost: Math.round((1 + (s - 1) * 0.15) * 100) / 100,
+    threshold: Math.round(Math.max(0.05, 0.3 - (s - 1) * 0.035) * 100) / 100,
+    boost: 1,
   };
 }
 
-/** One keywords line for the spotter: "▁HE Y ▁HO MIE :1.6 #0.28 @HEY_HOMIE". */
+/** The spotter's keywords: one line per spelling, all with the same label ("▁HE Y ▁HO M I E :1 #0.16 @HEY_HOMIE"). */
 export function wakeKeywordLine(name: string, sensitivity: number): string | null {
-  const pieces = wakePieces(name);
-  if (!pieces) return null;
+  const spellings = wakeSpellings(name);
+  if (!spellings) return null;
   const { threshold, boost } = wakeTuning(sensitivity);
-  return `${pieces.join(" ")} :${boost} #${threshold} @${name.toUpperCase().replace(/[^A-Z]+/g, "_")}`;
+  const label = name.toUpperCase().replace(/[^A-Z]+/g, "_");
+  return spellings.map(pieces => `${pieces.join(" ")} :${boost} #${threshold} @${label}`).join("\n");
 }
 
 // Short, everyday words wake the screen by accident in normal talk.
