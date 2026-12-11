@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 
 // Encrypts stored third-party logins at rest (AES-256-GCM): the Hatch password,
-// the Spotify, Sonos, Honeywell, ecobee and SimpliSafe refresh tokens, and a private ESPN league's login cookies. Each kind gets its own key (the `purpose`),
+// the Spotify, Sonos, Honeywell, ecobee and SimpliSafe refresh tokens, the Alexa sign-in, and a private ESPN league's login cookies. Each kind gets its own key (the `purpose`),
 // so one can never be decrypted as the other. The key is derived from
 // SESSION_SECRET, which production already has, so there is no extra setup.
 // If that secret ever changes, stored passwords simply stop decrypting and the
@@ -19,6 +19,8 @@ export const HONEYWELL_TOKEN_PURPOSE = "honeywell-refresh-token-v1";
 export const ECOBEE_TOKEN_PURPOSE = "ecobee-refresh-token-v1";
 /** The SimpliSafe refresh token (the cabin security system, read-only in HomeHub). */
 export const SIMPLISAFE_TOKEN_PURPOSE = "simplisafe-refresh-token-v1";
+/** The Amazon Alexa sign-in (refresh token + Alexa cookies as JSON; the password is never seen). */
+export const ALEXA_LOGIN_PURPOSE = "alexa-login-v1";
 
 function keyFor(secret: string, purpose: string): Buffer {
   // The salt stays "homehub-hatch" so Hatch passwords saved before this was shared still decrypt.

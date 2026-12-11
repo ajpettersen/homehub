@@ -17,7 +17,7 @@ const MAX_NAME_CHARS = 40;
 /** The model reads only so much of a prompt; keep the whole thing short. */
 const MAX_PROMPT_CHARS = 700;
 
-export type VocabularyKind = "rooms" | "speakers" | "playlists" | "favorites" | "people";
+export type VocabularyKind = "rooms" | "speakers" | "playlists" | "favorites" | "echos" | "people";
 
 const remembered = new Map<number, Map<VocabularyKind, { at: number; names: string[] }>>();
 
@@ -37,14 +37,14 @@ export function forgetVoiceNames(householdId: number): void {
   remembered.delete(householdId);
 }
 
-const LABELS: Record<VocabularyKind, string> = { people: "Names", rooms: "Rooms", speakers: "Speakers", playlists: "Playlists", favorites: "Sonos Favorites" };
+const LABELS: Record<VocabularyKind, string> = { people: "Names", rooms: "Rooms", speakers: "Speakers", playlists: "Playlists", favorites: "Sonos Favorites", echos: "Echos" };
 
 /** The transcription prompt: the fixed description, then the household's names. */
 export function transcriptionPrompt(householdId: number, now = Date.now()): string {
   const kinds = remembered.get(householdId);
   let prompt = BASE_PROMPT;
   if (!kinds) return prompt;
-  for (const kind of ["people", "rooms", "speakers", "playlists", "favorites"] as VocabularyKind[]) {
+  for (const kind of ["people", "rooms", "speakers", "echos", "playlists", "favorites"] as VocabularyKind[]) {
     const entry = kinds.get(kind);
     if (!entry || now - entry.at > KEEP_MS || entry.names.length === 0) continue;
     // Speakers that are also rooms only need saying once.

@@ -45,3 +45,4 @@ export * from "./espnFantasy";
 export * from "./kioskMusicSettings";
 export * from "./calendarSorting";
 export * from "./sonosConnections";
+export * from "./alexaConnections";
