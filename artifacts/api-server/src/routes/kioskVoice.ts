@@ -8,6 +8,7 @@ import { getKioskWeather } from "../lib/kioskFeeds";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
+import { noteIssuedLine } from "../lib/voiceSpeech";
 import { MAX_SCREEN_TIMERS, runVoiceAi, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
@@ -611,6 +612,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         // Timing only: no transcript or reply in the log.
         req.log.info({ ms: Date.now() - started, rounds: result.rounds, actions: result.actions.length, type: result.type }, "Wall screen voice AI");
         remember(scope.householdId, { heard, reply: result.reply });
+        noteIssuedLine(scope.householdId, result.reply);
         res.json({
           heard,
           // done: true only when everything it tried worked (the screen shows a partial failure in amber).
@@ -626,6 +628,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         if (done.length > 0) {
           // Some of it happened. Those replies can repeat names the model wrote, unchecked, so keep it plain.
           remember(scope.householdId, { heard, reply: "Done." });
+          noteIssuedLine(scope.householdId, "Done.");
           res.json({ heard, action: { type: "done", done: done.every(item => item.ok) }, actions: done.map(item => item.action), reply: "Done." });
           return;
         }
@@ -635,6 +638,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const outcome = await runOne(matched, scope, today, timeZone, nowTime);
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
+    noteIssuedLine(scope.householdId, outcome.reply);
     res.json({ heard, action: outcome.action, reply: outcome.reply });
   } catch (err) {
     // Not the whole error: a database error's message includes the query's values (a spoken reminder title).

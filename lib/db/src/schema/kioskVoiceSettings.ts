@@ -1,4 +1,4 @@
-import { boolean, integer, pgTable, timestamp } from "drizzle-orm/pg-core";
+import { boolean, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import { householdsTable } from "./households";
 
 // Wall screen voice choices. Its own table, not columns on kiosk_settings,
@@ -8,5 +8,7 @@ export const kioskVoiceSettingsTable = pgTable("kiosk_voice_settings", {
   householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
   // Whether voice answers general questions ("how do you spell necessary") with AI.
   generalQuestions: boolean("general_questions").notNull().default(true),
+  // The voice the screen speaks in (lib/voiceSpeech.ts SPEECH_VOICES); null means the default. Migration 0051.
+  speechVoice: text("speech_voice"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
