@@ -143,6 +143,12 @@ dark from sunset to sunrise. Railway env vars:
   and events (500) are capped, and a feed that fails keeps its last events for
   a day. Settings says why a link failed (not found, refused, too big…). The weather place is a town search
   (Open-Meteo geocoding) rounded to two decimals.
+- **The Calendar tab is a week** (`components/kiosk/KioskCalendar.tsx`):
+  Monday-based, this week and next (the server reads calendars from 8 days
+  back to 14 ahead), one colour per calendar by name, all-day and multi-day
+  events as bars. Right after a deploy calendars are still downloading
+  (`calendar.pending`, 17 s for the household's two); the screen says
+  "Loading calendar…" and re-checks every 10 s until they're in.
 - **Family events only** (Settings → Calendar & weather, `lib/calendarSorting.ts`,
   `lib/calendarSortingService.ts`, migration 0053): each calendar is labelled
   Family, Work or Mixed (stored in the encrypted calendars JSON as `kind`;
@@ -466,16 +472,41 @@ Things to know:
   Sonos hands over when the coordinator leaves a group, and whether Spotify
   lists every Sonos room as a Connect device.
 
-## Thermostats (Honeywell at the cabin; ecobee to come)
+## Thermostats (ecobee at Home, Honeywell at the cabin)
 
 Read-only so far. Settings → Thermostats connects each provider (household
 admin) and lists every thermostat; Home shows the same tiles once one is
-connected. Family accounts only: a cleaner gets nothing, since a vacation
+connected (ecobee first, then the cabin). Family accounts only: a cleaner gets nothing, since a vacation
 hold or heat turned down says a house is empty. The wall screen shows
 nothing yet. `GET /api/thermostats`
 (`lib/thermostats.ts`) merges providers, each failing on its own. Things to
 know:
 
+- **ecobee is unofficial.** ecobee stopped issuing developer keys in 2024, so
+  `lib/ecobeeClient.ts` signs in the way ecobee.com does, as Home Assistant's
+  `python-ecobee-api` does: ecobee's Auth0 Universal Login
+  (`auth.ecobee.com`, email step, then password step, then an optional
+  authenticator or text code), ecobee's public web client id, PKCE, and a code
+  delivered to `www.ecobee.com/home/authCallback` that is read from the
+  redirect and never fetched. It asks only for `smartRead` (ecobee's site asks
+  for write and personal-data scopes too). The password is used once and never
+  stored; only the refresh token is kept (`ecobee_connections`, migration
+  0056, purpose `ecobee-refresh-token-v1`). A changed password or an expired
+  token means typing the password again. Push and email two-step methods
+  aren't supported. If ecobee changes its login page or adds a robot check,
+  connecting fails with `login_changed`: compare with the current
+  python-ecobee-api before changing anything, and never try to get around a
+  robot check. Sign-in attempts are capped at 5 per household and 20 for the
+  server per 15 minutes, plus 6 wrong passwords or codes per household per
+  day: ecobee's Auth0 blocks an account from an address after about 10
+  failures, and all of HomeHub's sign-ins come from one address. Auth0 may
+  grant more than `smartRead` anyway; that's logged as `extraScopes` and
+  Settings says so, but HomeHub still only reads.
+- ecobee temperatures are tenths of a °F; `-5002` means unknown. API errors
+  come back as HTTP 500 with `status.code` (14 = expired token). Readings are
+  filed under "Home"; the request never includes addresses (`includeLocation`).
+  `ECOBEE_AUTH_URL` / `ECOBEE_API_URL` point at a fake ecobee for tests and
+  are ignored in production. Test: `test:ecobee-client`.
 - **Honeywell Home = Resideo's official consumer API**
   (`lib/honeywellClient.ts`, `routes/honeywell.ts`). OAuth Authorization Code
   at `api.honeywellhome.com/oauth2/authorize` (with `appSelect=1`), token

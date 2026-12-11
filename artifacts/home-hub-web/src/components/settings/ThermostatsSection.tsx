@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Thermometer, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThermostatList, useThermostats } from "@/components/thermostats/Thermostats";
+import { EcobeeConnectCard } from "@/components/settings/EcobeeConnectCard";
 
 interface HoneywellConnection {
   appConfigured: boolean;
@@ -19,7 +20,7 @@ const RESULTS: Record<string, { ok: boolean; text: string }> = {
   failed: { ok: false, text: "Couldn't connect Honeywell. Please try again." },
 };
 
-/** Settings → Thermostats: connect Honeywell Home (Resideo) and see every thermostat's reading. */
+/** Settings → Thermostats: connect ecobee (Home) and Honeywell Home (the cabin), and see every thermostat's reading. */
 export function ThermostatsSection() {
   const [connection, setConnection] = useState<HoneywellConnection | null>(null);
   const [busy, setBusy] = useState<"connect" | "disconnect" | null>(null);
@@ -85,7 +86,7 @@ export function ThermostatsSection() {
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         Shows each thermostat's temperature, humidity, mode and setting here and on Home. HomeHub only reads them;
-        change the temperature in the Honeywell Home or Resideo app for now. Readings update about every five minutes.
+        change the temperature in the ecobee or Honeywell Home app for now. Readings update about every five minutes.
       </p>
 
       {result && (
@@ -97,6 +98,8 @@ export function ThermostatsSection() {
       {snapshot && snapshot.thermostats.length + snapshot.providers.filter(status => status.problemMessage).length > 0 && (
         <ThermostatList snapshot={snapshot} />
       )}
+
+      <EcobeeConnectCard onChange={() => void reload()} />
 
       <div className="space-y-3 rounded-xl border border-border p-4">
         <p className="flex items-center gap-2 font-semibold text-foreground"><Thermometer className="h-4 w-4" /> Honeywell Home (Resideo)</p>

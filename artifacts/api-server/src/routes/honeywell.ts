@@ -12,6 +12,7 @@ import {
 } from "../lib/honeywellClient";
 import { deleteHoneywellConnection, getHoneywellConnectionInfo, honeywellTokenStore, saveHoneywellConnection } from "../lib/honeywellConnection";
 import { forgetThermostatCache, getThermostats } from "../lib/thermostats";
+import { ecobeeTokenStore } from "../lib/ecobeeConnection";
 
 // Connecting Honeywell Home (Resideo) from Settings → Thermostats, and reading
 // thermostats in the signed-in app. Mounted after requireApprovedHousehold, so
@@ -54,7 +55,7 @@ router.get("/thermostats", async (req, res) => {
       res.json({ thermostats: [], providers: [] });
       return;
     }
-    const snapshot = await getThermostats(scope.householdId, { honeywellStore: honeywellTokenStore });
+    const snapshot = await getThermostats(scope.householdId, { honeywellStore: honeywellTokenStore, ecobeeStore: ecobeeTokenStore });
     res.json(snapshot);
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to load thermostats");
@@ -121,7 +122,7 @@ router.get("/honeywell/callback", async (req, res) => {
     if (!tokens.refreshToken) throw new HoneywellError("unavailable", "no refresh token");
     await saveHoneywellConnection(scope.householdId, { refreshToken: tokens.refreshToken, connectedBy: scope.clerkId });
     forgetHoneywellSession(scope.householdId);
-    forgetThermostatCache(scope.householdId);
+    forgetThermostatCache(scope.householdId, "honeywell");
     back("connected");
   } catch (err) {
     req.log.warn({ reason: reason(err) }, "Honeywell connection failed");
@@ -135,7 +136,7 @@ router.delete("/honeywell/connection", async (req, res) => {
     if (!scope) return;
     await deleteHoneywellConnection(scope.householdId);
     forgetHoneywellSession(scope.householdId);
-    forgetThermostatCache(scope.householdId);
+    forgetThermostatCache(scope.householdId, "honeywell");
     res.status(204).send();
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to disconnect Honeywell");
