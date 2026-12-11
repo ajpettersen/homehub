@@ -3,8 +3,14 @@ import { eq, sql } from "drizzle-orm";
 import { KIOSK_CALENDARS_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import { parseCalendarSources } from "./kioskFeeds";
 import { resolveKioskHousehold } from "./kioskAccess";
+import type { CalendarKind } from "./calendarSorting";
 
-export interface CalendarSource { label: string; url: string }
+/**
+ * `kind` (Settings' label): a Family calendar always shows, a Work calendar is
+ * hidden when the wall screen shows family events only, and a Mixed one is
+ * sorted event by event (lib/calendarSorting.ts). Missing means mixed.
+ */
+export interface CalendarSource { label: string; url: string; kind?: CalendarKind }
 export interface KioskLocation { name: string; latitude: number; longitude: number }
 
 export const MAX_CALENDARS = 10;

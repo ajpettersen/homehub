@@ -24,7 +24,8 @@ import {
 } from "../lib/kioskAccess";
 import { getHatchSnapshot } from "../lib/hatchClient";
 import { loadHatchAccount } from "../lib/hatchCredentials";
-import { getKioskCalendar, getKioskWeather } from "../lib/kioskFeeds";
+import { getKioskWeather } from "../lib/kioskFeeds";
+import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete } from "./chores";
@@ -32,10 +33,21 @@ import { reminderIsOn } from "../lib/reminders";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
+import { getAllowExplicit } from "../lib/kioskMusicSettings";
+import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, runMusicCommand } from "../lib/kioskMusic";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 
 const router = Router();
+
+/** How long the summary waits on a slow outside service before answering without it. */
+const SLOW_SOURCE_WAIT_MS = 3_000;
+function withinTime<T, F>(work: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<F>(resolve => { timer = setTimeout(() => resolve(fallback), ms); timer.unref?.(); });
+  work.catch(() => undefined);
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
 
 // Meal plan weeks start Monday everywhere (see CLAUDE.md "Data model gotchas").
 function mondayOf(dateOnly: string): string {
@@ -132,7 +144,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         eq(mealPlansTable.weekStart, weekStart),
       )),
       calendarSources.length > 0
-        ? getKioskCalendar(calendarSources).catch(() => ({ events: [], errors: calendarSources.map(source => source.label) }))
+        // Work events left out when Settings says "family events only".
+        ? getWallScreenCalendar(scope.householdId, calendarSources).catch(() => ({ events: [], errors: calendarSources.map(source => source.label), pending: [] as string[] }))
         : Promise.resolve(null),
       feeds.location ? getKioskWeather(feeds.location.latitude, feeds.location.longitude) : Promise.resolve(null),
       Promise.all([
@@ -148,7 +161,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       // Hatch is an unofficial service; a failure there must never take the screen down.
       loadHatchAccount(scope.householdId)
         .then(found => found
-          ? getHatchSnapshot(found.account).then(snapshot => ({ configured: true, snapshot }))
+          // Hatch's cloud can be slow; the screen shows without alarms rather than wait.
+          ? withinTime(getHatchSnapshot(found.account), SLOW_SOURCE_WAIT_MS, null).then(snapshot => ({ configured: true, snapshot }))
           : { configured: false, snapshot: null })
         .catch(() => ({ configured: false, snapshot: null })),
       db.select().from(kioskRemindersTable).where(and(
@@ -221,7 +235,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       }),
       calendar: calendar === null
         ? { configured: false, events: [], failedCalendars: [] }
-        : { configured: true, events: calendar.events, failedCalendars: calendar.errors },
+        // `pending`: still downloading for the first time; the next refresh has them.
+        : { configured: true, events: calendar.events, failedCalendars: calendar.errors, pending: calendar.pending },
     });
   } catch (err) {
     req.log.error({ err }, "Failed to build kiosk summary");
@@ -326,6 +341,31 @@ router.get("/kiosk/music", requireKioskPairing, async (req, res) => {
   res.json({ problem: error?.problem ?? null, message: error ? problemMessage(error.problem) : null, ...state });
 });
 
+// Search: songs, artists, albums and playlists, with explicit songs left out
+// unless a household admin allows them. Limited per household (lib/musicSearch.ts).
+router.get("/kiosk/music/search", requireKioskPairing, async (req, res) => {
+  const scope = getKioskScope(res);
+  const query = cleanSearchQuery(req.query.q);
+  if (!query) {
+    res.status(400).json({ error: "Type something to search for." });
+    return;
+  }
+  const config = spotifyConfig();
+  if (!config) {
+    res.json({ problem: "not_set_up", message: "Spotify isn't set up for this screen yet.", results: null });
+    return;
+  }
+  const allowExplicit = await getAllowExplicit(scope.householdId);
+  try {
+    const results = await searchMusic(scope.householdId, query, allowExplicit, config, spotifyTokenStore);
+    res.json({ problem: null, message: null, allowExplicit, results });
+  } catch (err) {
+    const known = err instanceof SpotifyError ? err.problem : "unavailable";
+    if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify search failed");
+    res.json({ problem: known, message: problemMessage(known), allowExplicit, results: null });
+  }
+});
+
 // Expected Spotify problems (Premium, no speaker, outage…) answer 200 with
 // ok: false, so the screen's console doesn't fill with errors while it polls.
 router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
@@ -341,7 +381,8 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     return;
   }
   try {
-    await runMusicCommand(scope.householdId, command, config, spotifyTokenStore);
+    const allowExplicit = command.kind === "play_item" || command.kind === "play" ? await getAllowExplicit(scope.householdId) : false;
+    await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
     res.json({ ok: true });
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";

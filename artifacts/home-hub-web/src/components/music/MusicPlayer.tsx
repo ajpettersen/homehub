@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import {
-  ChevronDown, ChevronUp, Laptop, ListMusic, Loader2, Music, Pause, Play, SkipBack, SkipForward, Speaker, Volume2, X,
+  ChevronDown, ChevronUp, Disc3, Laptop, ListMusic, Loader2, Mic2, Music, Pause, Play, Search, SkipBack, SkipForward, Speaker, Volume2, X,
 } from "lucide-react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, canPlayInThisBrowser, useWebPlayback } from "./useWebPlayback";
+import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "./useMusicSearch";
 
 // The signed-in app's music player: a slim now-playing bar under the page
 // (docked on desktop and tablet, floating above the tab bar on phones) that
@@ -62,6 +63,116 @@ function Artwork({ url, className }: { url: string | null | undefined; className
   );
 }
 
+function ResultIcon({ type }: { type: MusicSearchResult["type"] }) {
+  const Icon = type === "artist" ? Mic2 : type === "album" ? Disc3 : type === "playlist" ? ListMusic : Music;
+  return <Icon className="h-4 w-4 text-muted-foreground" />;
+}
+
+type MusicSearch = ReturnType<typeof useMusicSearch>;
+
+/** The panel's search box. Its state lives in MusicPlayer so the bar's search button can open it. */
+function SearchField({ search, inputRef, disabled }: {
+  search: MusicSearch; inputRef: React.RefObject<HTMLInputElement | null>; disabled: boolean;
+}) {
+  return (
+    <form
+      role="search"
+      onSubmit={event => { event.preventDefault(); search.search(); }}
+      className="flex items-center gap-2 rounded-xl border border-border bg-background px-3 focus-within:border-primary"
+    >
+      <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <input
+        ref={inputRef}
+        type="search"
+        value={search.query}
+        maxLength={search.maxLength}
+        disabled={disabled}
+        onChange={event => search.setQuery(event.target.value)}
+        placeholder="Search songs, artists, albums"
+        aria-label="Search Spotify"
+        autoComplete="off"
+        enterKeyHint="search"
+        className="h-10 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-sm placeholder:text-muted-foreground disabled:opacity-50 sm:text-sm [&::-webkit-search-cancel-button]:hidden"
+      />
+      {search.loading
+        ? <Loader2 className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
+        : search.query && (
+          <button type="button" aria-label="Clear search" onClick={() => { search.clear(); inputRef.current?.focus(); }} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
+            <X className="h-4 w-4" />
+          </button>
+        )}
+    </form>
+  );
+}
+
+/** Search results: songs first, then artists, albums and playlists. A tap plays it where music is playing, or here. */
+function SearchResults({ search, disabled, onPlay }: {
+  search: MusicSearch; disabled: boolean; onPlay: (result: MusicSearchResult) => Promise<boolean>;
+}) {
+  const [playing, setPlaying] = useState<string | null>(null);
+  const results = search.results;
+  const list = results ? [
+    ...results.tracks.slice(0, 5), ...results.artists.slice(0, 3), ...results.albums.slice(0, 3), ...results.playlists.slice(0, 3),
+  ] : [];
+  const hiddenNote = hiddenExplicitNote(results, search.allowExplicit);
+  const play = async (result: MusicSearchResult) => {
+    setPlaying(`${result.type}:${result.id}`);
+    try {
+      if (await onPlay(result)) search.clear();
+    } finally {
+      setPlaying(null);
+    }
+  };
+
+  if (search.message) return <p role="alert" className="text-xs font-semibold text-destructive">{search.message}</p>;
+  if (search.empty && !search.loading) {
+    return <p className="py-6 text-center text-sm text-muted-foreground">Nothing found.{hiddenNote ? " Explicit songs are hidden." : ""}</p>;
+  }
+  if (list.length === 0) {
+    return (
+      <p className="py-6 text-center text-sm text-muted-foreground">
+        {search.loading ? "Searching…" : "Keep typing to search Spotify."}
+      </p>
+    );
+  }
+  return (
+    <>
+      <ul className="space-y-0.5" aria-label="Search results">
+        {list.map(result => {
+          const key = `${result.type}:${result.id}`;
+          return (
+            <li key={key}>
+              <button
+                type="button"
+                disabled={disabled || playing !== null}
+                onClick={() => void play(result)}
+                aria-label={`Play ${resultKindLabel(result.type).toLowerCase()} ${result.name}`}
+                className="flex min-h-11 w-full items-center gap-3 rounded-lg px-1 py-1 text-left hover:bg-muted disabled:opacity-50"
+              >
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden bg-muted ${result.type === "artist" ? "rounded-full" : "rounded-md"}`}>
+                  {playing === key
+                    ? <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                    : result.imageUrl
+                      ? <img src={result.imageUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" loading="lazy" />
+                      : <ResultIcon type={result.type} />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{result.name}</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {result.explicit && <span className="mr-1 rounded bg-muted px-1 text-[10px] font-bold">E</span>}
+                    {result.type === "artist" ? "Artist" : `${resultKindLabel(result.type)}${result.subtitle ? ` · ${result.subtitle.replace(/^Playlist · /, "")}` : ""}`}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {hiddenNote && <p className="mt-2 text-[11px] text-muted-foreground">{hiddenNote}</p>}
+    </>
+  );
+}
+
 export function MusicPlayer({ canManageSpotify, compact = false, onVisibleChange }: {
   canManageSpotify: boolean;
   /** The app's compact density: the phone tab bar is shorter, so the bar sits lower. */
@@ -78,6 +189,8 @@ export function MusicPlayer({ canManageSpotify, compact = false, onVisibleChange
   // Phones and tablets can't play here, but they can still work the speakers.
   const [canPlayHere] = useState(canPlayInThisBrowser);
   const rootRef = useRef<HTMLElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const search = useMusicSearch("/api/spotify/player/search");
 
   const load = useCallback(async () => {
     try {
@@ -168,18 +281,33 @@ export function MusicPlayer({ canManageSpotify, compact = false, onVisibleChange
     : nowPlaying ? nowPlaying.subtitle : canStartHere ? "Pick a playlist or play here" : "Pick a playlist";
   const whereLabel = playingHere ? "This computer" : activeSpeaker ? activeSpeaker.name : "No speaker playing";
 
-  const playHere = async (playlistId: string | null = null) => {
+  /** Starts this computer's player, then plays something on it (or moves what's playing here). */
+  const playHere = async (action: "transfer" | "play" | "play-item" = "transfer", body: object = {}): Promise<boolean> => {
     setNote(null);
     const deviceId = await web.start();
-    if (!deviceId) return;
-    if (playlistId) await send("play", { playlistId, deviceId });
-    else await send("transfer", { deviceId });
+    if (!deviceId) return false;
+    return send(action, { ...body, deviceId });
   };
 
   const playPlaylist = (playlist: Playlist) => {
     if (activeSpeaker) { void send("play", { playlistId: playlist.id }); return; }
-    if (canStartHere) { void playHere(playlist.id); return; }
+    if (canStartHere) { void playHere("play", { playlistId: playlist.id }); return; }
     setNote("Nothing is playing anywhere. Open Spotify on a speaker or phone first.");
+  };
+
+  const playResult = async (result: MusicSearchResult): Promise<boolean> => {
+    const body = { type: result.type, id: result.id };
+    if (activeSpeaker) return send("play-item", body);
+    if (canStartHere) return playHere("play-item", body);
+    setNote("Nothing is playing anywhere. Open Spotify on a speaker or phone first.");
+    return false;
+  };
+
+  const canSearch = !reconnect && !outage;
+  const searching = canSearch && search.query.trim().length > 0;
+  const openSearch = () => {
+    setOpen(true);
+    window.setTimeout(() => searchInputRef.current?.focus(), 30);
   };
 
   const setVolumeTo = (percent: number) => {
@@ -272,7 +400,19 @@ export function MusicPlayer({ canManageSpotify, compact = false, onVisibleChange
             </button>
           </div>
 
+          {canSearch && (
+            <div className="border-b border-border px-4 py-3">
+              <SearchField search={search} inputRef={searchInputRef} disabled={false} />
+            </div>
+          )}
+
           <div className="min-h-0 flex-1 overflow-y-auto p-4 [scrollbar-width:thin]">
+            {searching ? (
+              <>
+                {alert && <p role="alert" className="mb-3 text-xs font-semibold text-destructive">{alert}</p>}
+                <SearchResults search={search} disabled={controlsOff} onPlay={playResult} />
+              </>
+            ) : (<>
             <div className="flex items-center gap-3">
               <Artwork url={nowPlaying?.imageUrl} className="h-16 w-16 rounded-xl" />
               <div className="min-w-0 flex-1">
@@ -356,6 +496,7 @@ export function MusicPlayer({ canManageSpotify, compact = false, onVisibleChange
                 </ul>
               </div>
             )}
+            </>)}
           </div>
         </div>
       )}
@@ -393,13 +534,24 @@ export function MusicPlayer({ canManageSpotify, compact = false, onVisibleChange
               </span>
             )}
             {volumeSlider("hidden w-28 xl:flex")}
+            {canSearch && (
+              <button
+                type="button"
+                onClick={openSearch}
+                aria-label="Search Spotify"
+                title="Search Spotify"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <Search className="h-5 w-5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setOpen(value => !value)}
               aria-expanded={open}
               aria-controls="music-panel"
               aria-label={open ? "Close music player" : "More music controls"}
-              title={open ? "Close" : "Speakers, playlists and more"}
+              title={open ? "Close" : "Speakers, playlists, search and more"}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               {open ? <ChevronDown className="h-5 w-5" /> : <ChevronUp className="h-5 w-5" />}

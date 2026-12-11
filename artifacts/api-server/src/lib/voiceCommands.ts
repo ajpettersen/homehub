@@ -11,9 +11,11 @@ import { REMINDER_TITLE_MAX } from "./reminders";
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
-export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "reminders";
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "reminders" | "fantasy";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type MusicControl = "play" | "pause" | "next" | "previous";
+/** What kind of thing someone asked to hear, when they said ("the album…", "songs by…"). Same names as lib/musicSearch.ts. */
+export type MusicKind = "track" | "artist" | "album" | "playlist";
 /** How far "turn it up" moves the volume, in percent. */
 export const VOLUME_STEP = 10;
 
@@ -26,11 +28,13 @@ export type VoiceAction =
   // These happen on the server.
   | { type: "reminder.add"; title: string; day: "today" | "tomorrow"; time: string }
   | { type: "chore.complete"; choreName: string; person: string | null }
-  | { type: "read"; topic: ReadTopic; mealType: MealType | null }
+  // person: whose fantasy team was asked about ("Liam" in "how's Liam's team doing"), for topic "fantasy".
+  | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null }
   // Music: only playback on the household's Spotify speakers (lib/kioskMusic.ts).
   | { type: "music.control"; command: MusicControl; speaker: string | null }
   | { type: "music.volume"; change: "up" | "down" | "set"; percent: number | null; speaker: string | null }
-  | { type: "music.playlist"; name: string; speaker: string | null }
+  // One of the household's playlists if the name matches one, otherwise the best Spotify search result.
+  | { type: "music.playlist"; name: string; speaker: string | null; prefer: MusicKind | null }
   | { type: "music.status" }
   // Only from the AI (lib/voiceAi.ts): a short spoken answer, about the
   // household's own day or (if a parent allows it) a simple general question.
@@ -404,16 +408,30 @@ function parseMusic(text: string): VoiceAction | null {
   // "play the dinner playlist", "put on chill vibes", "play my road trip playlist on spotify"
   const play = /^(?:play|put on|shuffle|play me|i want to hear|let's hear|lets hear|listen to)\s+(.+)$/.exec(rest);
   if (play) {
-    const name = play[1]
-      .replace(/\s+(?:on|from) spotify$/, "")
+    let said = play[1].replace(/\s+(?:on|from) spotify$/, "").trim();
+    let prefer: MusicKind | null = null;
+    // "songs by Taylor Swift", "some music from Queen"
+    const by = /^(?:some |any |a few )?(?:songs?|music|tracks?|something|anything|stuff|hits) (?:by|from) (.+)$/.exec(said);
+    // "the song Shake It Off", "the Shake It Off song"
+    const song = /^(?:the |a )?(?:song|track) (?:called |named )?(.+)$/.exec(said) ?? /^(?:the )?(.+?) (?:song|track)$/.exec(said);
+    // "the album 1989", "the 1989 album"
+    const album = /^(?:the |an )?(?:album|record) (?:called |named )?(.+)$/.exec(said) ?? /^(?:the )?(.+?) (?:album|record)$/.exec(said);
+    if (by) [said, prefer] = [by[1], "artist"];
+    else if (song && !/^(?:a|any|some|this|that|another|next|new)$/.test(song[1])) [said, prefer] = [song[1], "track"];
+    else if (album) [said, prefer] = [album[1], "album"];
+    else if (/\bsoundtrack\b/.test(said)) prefer = "album";
+    else if (/\b(?:playlist|play list|mix)\b/.test(said)) prefer = "playlist";
+    const name = said
       .replace(/^(?:the |my |our |some |a )?(?:playlist |list )?(?:called |named )?/, "")
       .replace(/\s+(?:playlist|play list|mix)$/, "")
       .replace(/^(?:the |my |our |some )/, "")
       .trim();
-    if (!name || NOT_A_SPEAKER.test(name) || /^(music|some music|a song|something|anything|songs)$/.test(name)) {
+    // "1989" is a fine album name, but "play 50" isn't asking for one.
+    const named = prefer && prefer !== "playlist";
+    if (!name || (!named && NOT_A_SPEAKER.test(name)) || /^(music|some music|a song|something|anything|songs)$/.test(name)) {
       return { type: "music.control", command: "play", speaker };
     }
-    return { type: "music.playlist", name, speaker };
+    return { type: "music.playlist", name, speaker, prefer };
   }
   return null;
 }
@@ -545,10 +563,24 @@ function parseChoreComplete(text: string): VoiceAction | null {
 // ---------------------------------------------------------------------------
 // Reading things out
 
+/** Contractions that look like a name's possessive ("what's", "who's"…). */
+const NOT_NAMES = new Set(["what", "who", "how", "that", "it", "let", "there", "here", "where", "when", "today", "everyone", "everybody", "somebody", "someone"]);
+
 function parseRead(text: string): VoiceAction | null {
   const asks = /^(what|what's|whats|what are|what is|which|who|when|is|are|do|does|will|how|any|read|tell|list|give|show|say|check|today's|todays|good morning|morning|brief|briefing|my day|today)\b/.test(text)
     || /\?$/.test(text);
   if (!asks) return null;
+
+  // The kids' ESPN fantasy teams: "how's Liam's team doing", "who's winning Emma's game", "how many points does my team have".
+  // "game" alone is too often a real game ("when is Emma's game"), so it needs a score word.
+  const team = /\b([a-z]+'s|my|our) (?:fantasy )?(?:football )?(?:team|matchup)\b/.exec(text)
+    ?? (/\b(winning|losing|score|points|fantasy)\b/.test(text) && !/\b(when|what time)\b/.test(text)
+      ? /\b([a-z]+'s|my|our) (?:fantasy )?(?:football )?game\b/.exec(text) : null);
+  if (team || /\bfantasy\b/.test(text)) {
+    const owner = team?.[1].endsWith("'s") ? team[1].slice(0, -2) : null;
+    const person = owner && !NOT_NAMES.has(owner) ? owner : null;
+    return { type: "read", topic: "fantasy", mealType: null, person };
+  }
 
   if (/\b(weather|temperature|forecast|degrees|outside|rain|raining|snow|snowing|sunny|cold|hot|warm|jacket|coat|umbrella)\b/.test(text)) {
     return { type: "read", topic: "weather", mealType: null };
@@ -634,6 +666,8 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   // "Put on something relaxing" names a mood, not one of the playlists.
   if (action.type === "music.playlist") return /\b(something|anything|some|music|songs?|tunes)\b/.test(action.name);
   if (action.type !== "read") return false;
+  // Fantasy scores have a fixed, free answer (lib/espnFantasyLeagues.ts).
+  if (action.topic === "fantasy") return false;
   const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
   return words.some(word => !PLAIN_READ_WORDS.has(word));
 }
@@ -827,6 +861,16 @@ export function todayReply(parts: {
 // ---------------------------------------------------------------------------
 // Music: turning a music action into one playback command (or a reply)
 
+/** What voice says after starting a search result. */
+export function searchPlayReply(result: { type: MusicKind; name: string; subtitle: string }, allowExplicit: boolean, where: string): string {
+  switch (result.type) {
+    case "track": return `Playing ${result.name}${result.subtitle ? ` by ${result.subtitle.split(", ")[0]}` : ""}${where}.`;
+    case "artist": return allowExplicit ? `Playing ${result.name}${where}.` : `Playing songs by ${result.name}${where}.`;
+    case "album": return `Playing the album ${result.name}${where}.`;
+    case "playlist": return `Playing the playlist ${result.name}${where}.`;
+  }
+}
+
 export interface VoiceSpeaker { id: string; name: string; isActive: boolean; volumePercent: number | null; supportsVolume: boolean }
 export interface VoicePlaylist { id: string; name: string }
 export interface VoiceMusicState {
@@ -845,7 +889,9 @@ export type VoiceMusicCommand =
 
 export type MusicPlan =
   | { kind: "reply"; reply: string }
-  | { kind: "command"; command: VoiceMusicCommand; reply: string };
+  | { kind: "command"; command: VoiceMusicCommand; reply: string }
+  // Not one of the household's playlists: search Spotify and play the best result (routes/kioskVoice.ts).
+  | { kind: "search"; query: string; prefer: MusicKind | null; deviceId: string | null; where: string };
 
 type MusicAction = Extract<VoiceAction, { type: `music.${string}` }>;
 
@@ -886,10 +932,14 @@ export function planMusic(action: MusicAction, state: VoiceMusicState): MusicPla
     : null;
 
   if (action.type === "music.playlist") {
+    const search = (): MusicPlan => (!speaker && !active)
+      ? { kind: "reply", reply: `Which speaker? Say something like "play ${action.name} in the kitchen".` }
+      : { kind: "search", query: action.name, prefer: action.prefer, deviceId: speaker?.id ?? null, where };
+    // "The album…", "songs by…", "the song…" ask for something else than a playlist.
+    if (action.prefer && action.prefer !== "playlist") return search();
+    // The household's own playlists win when the name matches one.
     const found = matchByName(action.name, state.playlists, item => item.name);
-    if (found.kind === "none") {
-      return { kind: "reply", reply: `I couldn't find a playlist called ${action.name}. ${listForSpeech(state.playlists.map(item => item.name), "playlists")}` };
-    }
+    if (found.kind === "none") return search();
     if (found.kind === "ambiguous") {
       return { kind: "reply", reply: `Which one: ${joinForSpeech(found.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };
     }

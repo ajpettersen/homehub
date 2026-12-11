@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  BellRing, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
+  BellRing, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, Trophy, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -14,6 +14,7 @@ import {
 import { MAX_TIMERS, TimerLayer, TimerSheet, useKioskTimers } from "@/components/kiosk/KioskTimers";
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { MusicTab } from "@/components/kiosk/KioskMusic";
+import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 
 interface KioskWeather {
@@ -54,7 +55,7 @@ interface KioskSummary {
   calendar: { configured: boolean; events: KioskEvent[]; failedCalendars: string[] };
 }
 
-type Tab = "home" | "calendar" | "chores" | "meals" | "music";
+type Tab = "home" | "calendar" | "chores" | "meals" | "teams" | "music";
 type LoadState =
   | { kind: "loading" }
   | { kind: "needsPairing"; message?: string }
@@ -70,11 +71,20 @@ const MEAL_ORDER = ["breakfast", "lunch", "dinner"];
 // Meal plans store 0 = Sunday; the screen lists weeks starting Monday.
 const WEEK_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
+/** Tab bar buttons: tall with the label under the icon, or one slim row on a short window (wide enough for both side by side). */
+const NAV_BUTTON = {
+  normal: "min-h-[4.5rem] flex-col gap-1 text-base sm:text-lg",
+  compact: "min-h-14 flex-col gap-0.5 text-sm min-[900px]:flex-row min-[900px]:gap-2 min-[900px]:text-base",
+};
+const NAV_ICON = { normal: "h-7 w-7", compact: "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" };
+
 const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: "home", label: "Home", Icon: Home },
   { id: "calendar", label: "Calendar", Icon: CalendarDays },
   { id: "chores", label: "Chores", Icon: ListChecks },
   { id: "meals", label: "Meals", Icon: UtensilsCrossed },
+  // Only when a parent has picked fantasy teams (Settings → Fantasy teams).
+  { id: "teams", label: "Teams", Icon: Trophy },
   { id: "music", label: "Music", Icon: Music },
 ];
 
@@ -172,11 +182,13 @@ const CARD_CHROME = 78;
 function Card({ title, Icon, children, className = "", tone = "primary", aside, rows }: {
   title: string; Icon: LucideIcon; children: React.ReactNode; className?: string; tone?: Tone; aside?: React.ReactNode;
   /** For a card that grows into free space: never taller than these rows need, so the photo shows around it. */
-  rows?: { count: number; height: number };
+  rows?: { count: number; height: number; cap?: boolean };
 }) {
-  const maxHeight = rows ? CARD_CHROME + Math.max(1, rows.count) * rows.height : undefined;
+  const maxHeight = rows?.cap ? CARD_CHROME + Math.max(1, rows.count) * rows.height : undefined;
+  // Never squeezed below its first row (plus "+N more"), so a card can't end up all title.
+  const minHeight = rows ? CARD_CHROME + (rows.count === 0 ? 52 : rows.height + (rows.count > 1 ? MORE_ROW : 0)) : undefined;
   return (
-    <section className={`flex min-h-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS} ${className}`} style={maxHeight ? { maxHeight } : undefined}>
+    <section className={`flex min-h-0 shrink-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS} ${className}`} style={{ maxHeight, minHeight }}>
       <h2 className="mb-2 flex shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground">
         <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES[tone]}`}><Icon className="h-5 w-5" /></span>
         <span className="flex-1 uppercase tracking-[0.14em]">{title}</span>
@@ -189,6 +201,34 @@ function Card({ title, Icon, children, className = "", tone = "primary", aside, 
 
 function Empty({ children }: { children: React.ReactNode }) {
   return <p className="py-2 text-xl text-muted-foreground">{children}</p>;
+}
+
+/**
+ * The screen's shape. The wall tablet is tall, but the same page opens on
+ * laptops and wide monitors, so layouts check these instead of assuming.
+ */
+interface ScreenShape {
+  short: boolean;
+  wide: boolean;
+  /** A short laptop window: slimmer clock, tab bar, pagers and sheets so the content keeps its room. */
+  compact: boolean;
+}
+function useScreenShape(): ScreenShape {
+  const read = () => ({
+    short: window.innerHeight < 900,
+    wide: window.innerWidth > window.innerHeight * 1.15,
+    compact: window.innerHeight < 680,
+  });
+  const [shape, setShape] = useState<ScreenShape>(read);
+  useEffect(() => {
+    const update = () => setShape(current => {
+      const next = read();
+      return next.short === current.short && next.wide === current.wide && next.compact === current.compact ? current : next;
+    });
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return shape;
 }
 
 /** The height of an element, kept current as the screen around it changes (banners, timers…). */
@@ -218,7 +258,7 @@ function FitList<T>({ items, rowHeight, keyOf, render, more }: {
 }) {
   const [ref, height] = useHeight<HTMLDivElement>();
   const overflow = height > 0 && items.length * rowHeight > height;
-  const shown = overflow ? items.slice(0, Math.max(0, Math.floor((height - MORE_ROW) / rowHeight))) : items;
+  const shown = overflow ? items.slice(0, Math.max(1, Math.floor((height - MORE_ROW) / rowHeight))) : items;
   return (
     <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
       <ul>
@@ -239,21 +279,27 @@ function MoreButton({ hidden, label, onClick }: { hidden: number; label: string;
 
 interface PagedRow { key: string; height: number; node: React.ReactNode; heading?: boolean }
 const PAGER_HEIGHT = 72;
+const COMPACT_PAGER_HEIGHT = 60;
 
 /**
  * Rows split into pages that each fit, with big Back/Next buttons instead of
  * scrolling. A heading (a day, a person) is repeated at the top of a page
  * that continues its group, and never left alone at the bottom of one.
+ * `pager`: "below" (the default), "compact" (a slimmer bar below, for short
+ * windows) or "side" (a column on the right, for short and wide windows,
+ * where height is scarce and width isn't).
  */
-function PagedList({ rows, resetKey }: { rows: PagedRow[]; resetKey?: string }) {
+function PagedList({ rows, resetKey, pager = "below" }: { rows: PagedRow[]; resetKey?: string; pager?: "below" | "compact" | "side" }) {
   const [ref, height] = useHeight<HTMLDivElement>();
   const [page, setPage] = useState(0);
   useEffect(() => setPage(0), [resetKey]);
+  const side = pager === "side";
+  const pagerHeight = side ? 0 : pager === "compact" ? COMPACT_PAGER_HEIGHT : PAGER_HEIGHT;
 
   const pages = useMemo(() => {
     if (height <= 0) return [rows];
     const total = rows.reduce((sum, row) => sum + row.height, 0);
-    const budget = total > height ? height - PAGER_HEIGHT : height;
+    const budget = total > height ? height - pagerHeight : height;
     const result: PagedRow[][] = [];
     let current: PagedRow[] = [];
     let used = 0;
@@ -274,22 +320,18 @@ function PagedList({ rows, resetKey }: { rows: PagedRow[]; resetKey?: string }) 
     });
     nextPage();
     return result.length ? result : [[]];
-  }, [rows, height]);
+  }, [rows, height, pagerHeight]);
 
   const shown = Math.min(page, pages.length - 1);
+  const button = `flex items-center justify-center gap-2 rounded-2xl text-xl font-bold disabled:opacity-35 ${side ? "h-14 w-full" : pager === "compact" ? "h-12 flex-1" : "h-14 flex-1"}`;
   return (
-    <div ref={ref} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="min-h-0 flex-1 overflow-hidden">
+    <div ref={ref} className={`flex min-h-0 flex-1 overflow-hidden ${side ? "flex-row gap-5" : "flex-col"}`}>
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
         {pages[shown].map(row => <div key={row.key} style={{ height: row.height }} className="flex items-center">{row.node}</div>)}
       </div>
       {pages.length > 1 && (
-        <div style={{ height: PAGER_HEIGHT }} className="flex shrink-0 items-center gap-3 pt-2">
-          <button
-            type="button"
-            disabled={shown === 0}
-            onClick={() => setPage(shown - 1)}
-            className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-muted/70 text-xl font-bold active:bg-muted disabled:opacity-35"
-          >
+        <div style={side ? undefined : { height: pagerHeight }} className={`flex shrink-0 items-center gap-3 ${side ? "w-40 flex-col justify-center" : "pt-2"}`}>
+          <button type="button" disabled={shown === 0} onClick={() => setPage(shown - 1)} className={`${button} bg-muted/70 active:bg-muted`}>
             <ChevronLeft className="h-7 w-7" /> Back
           </button>
           <span className="w-24 text-center text-lg font-semibold tabular-nums text-muted-foreground">{shown + 1} of {pages.length}</span>
@@ -297,7 +339,7 @@ function PagedList({ rows, resetKey }: { rows: PagedRow[]; resetKey?: string }) 
             type="button"
             disabled={shown >= pages.length - 1}
             onClick={() => setPage(shown + 1)}
-            className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-xl font-bold text-primary-foreground active:bg-primary/90 disabled:opacity-35"
+            className={`${button} bg-primary text-primary-foreground active:bg-primary/90`}
           >
             Next <ChevronRight className="h-7 w-7" />
           </button>
@@ -305,6 +347,12 @@ function PagedList({ rows, resetKey }: { rows: PagedRow[]; resetKey?: string }) 
       )}
     </div>
   );
+}
+
+/** How a tab's PagedList should place its Back/Next buttons on this screen. */
+function pagerFor(shape: ScreenShape): "below" | "compact" | "side" {
+  if (!shape.compact) return "below";
+  return shape.wide ? "side" : "compact";
 }
 
 /** Lets a chore row check itself off; null where the screen can't (it never is today). */
@@ -410,30 +458,36 @@ function Backdrop({ summary, isDay, calm }: { summary: KioskSummary; isDay: bool
   );
 }
 
-/** Clock, date and weather straight on the photo. Big on Home, compact elsewhere. */
-function TopBar({ summary, now, big, exit }: { summary: KioskSummary; now: Date; big: boolean; exit: React.ReactNode }) {
+/**
+ * Clock, date and weather straight on the photo. Big on Home, smaller
+ * elsewhere, and one slim line on a short window so it never crowds the content.
+ */
+function TopBar({ summary, now, size, exit }: { summary: KioskSummary; now: Date; size: "big" | "normal" | "compact"; exit: React.ReactNode }) {
   const { weather } = summary;
   const WeatherIcon = weather ? weatherIcon(weather.code, weather.isDay) : null;
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
+  const big = size === "big";
+  const compact = size === "compact";
   return (
-    <header className={`flex shrink-0 items-start justify-between gap-4 px-7 ${big ? "pb-5 pt-7" : "pb-3 pt-5"} ${ON_PHOTO}`}>
-      <div>
-        <p className={`font-serif font-semibold leading-[0.9] tracking-tight tabular-nums ${big ? "text-[7rem]" : "text-6xl"}`}>
+    <header className={`flex shrink-0 justify-between gap-4 px-7 ${compact ? "items-center pb-2 pt-3" : big ? "items-start pb-5 pt-7" : "items-start pb-3 pt-5"} ${ON_PHOTO}`}>
+      <div className={compact ? "flex min-w-0 flex-wrap items-baseline gap-x-4" : ""}>
+        <p className={`font-serif font-semibold leading-[0.9] tracking-tight tabular-nums ${big ? "text-[7rem]" : compact ? "text-5xl" : "text-6xl"}`}>
           {time}<span className={`ml-2 font-medium tracking-normal text-white/80 ${big ? "text-4xl" : "text-2xl"}`}>{meridiem}</span>
         </p>
-        <p className={`font-semibold text-white/90 ${big ? "mt-3 text-2xl" : "mt-1 text-xl"}`}>
+        <p className={`truncate font-semibold text-white/90 ${big ? "mt-3 text-2xl" : compact ? "text-xl" : "mt-1 text-xl"}`}>
           {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
         </p>
       </div>
-      <div className="flex flex-col items-end gap-2">
+      {/* The Exit button sits beside the weather, except under the big clock where there's height to spare. */}
+      <div className={`flex shrink-0 gap-3 ${big ? "flex-col items-end" : "flex-row-reverse items-start"}`}>
         {exit}
         {weather && WeatherIcon && (
           <div className="text-right">
             <div className="flex items-center justify-end gap-2">
-              <WeatherIcon className={big ? "h-12 w-12" : "h-9 w-9"} />
-              <span className={`font-serif font-semibold tabular-nums ${big ? "text-6xl" : "text-4xl"}`}>{weather.temperatureF}°</span>
+              <WeatherIcon className={big ? "h-12 w-12" : compact ? "h-8 w-8" : "h-9 w-9"} />
+              <span className={`font-serif font-semibold tabular-nums ${big ? "text-6xl" : compact ? "text-3xl" : "text-4xl"}`}>{weather.temperatureF}°</span>
             </div>
-            <p className={`font-semibold ${big ? "mt-1 text-lg" : "text-base"}`}>{weatherLabel(weather.code)} · H {weather.highF}° L {weather.lowF}°</p>
+            <p className={`font-semibold ${big ? "mt-1 text-lg" : compact ? "text-sm" : "text-base"}`}>{weatherLabel(weather.code)} · H {weather.highF}° L {weather.lowF}°</p>
           </div>
         )}
       </div>
@@ -443,7 +497,7 @@ function TopBar({ summary, now, big, exit }: { summary: KioskSummary; now: Date;
 
 function ForecastStrip({ weather, today }: { weather: KioskWeather; today: string }) {
   return (
-    <section className={`mt-auto shrink-0 rounded-[1.75rem] px-3 py-3 ${GLASS}`} aria-label="Forecast">
+    <section className={`shrink-0 rounded-[1.75rem] px-3 py-3 ${GLASS}`} aria-label="Forecast">
       <ul className="grid grid-cols-5 gap-2 text-center">
         {weather.forecast.slice(0, 5).map(day => {
           const DayIcon = weatherIcon(day.code);
@@ -476,6 +530,12 @@ type TodayItem =
   | { kind: "maintenance"; key: string; sort: string; task: KioskMaintenance };
 
 const TODAY_ROW = 60;
+const HOME_UPCOMING = 3;
+/** Home's pieces, for deciding what fits: the Next/Dinner chips, the chores line, the gap between them. */
+const HOME_CHIPS = 68;
+const HOME_CHORES = 72;
+const HOME_GAP = 12;
+const HOME_FORECAST = 150;
 function TodayRow({ item, now, today }: { item: TodayItem; now: Date; today: string }) {
   if (item.kind === "event") {
     const isPast = !item.event.allDay && new Date(item.event.end ?? item.event.start) <= now;
@@ -512,65 +572,97 @@ function TodayRow({ item, now, today }: { item: TodayItem; now: Date; today: str
   );
 }
 
-function HomeTab({ summary, now, onOpen }: { summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void }) {
+function HomeTab({ summary, now, onOpen, shape }: { summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape }) {
   const today = summary.today;
   const todayEvents = eventsOnDay(summary.calendar.events, today);
   const todayDow = new Date(`${today}T12:00:00`).getDay();
   const dinner = summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner");
   const upNext = nextEvent(todayEvents, now);
 
-  // Today's events and reminders in time order, then home jobs due this week.
-  const items: TodayItem[] = [
-    ...todayEvents.map(event => ({ kind: "event" as const, key: `e${event.id}`, sort: event.allDay ? "00:00" : localClock(event.start), event })),
-    ...summary.reminders.map(reminder => ({ kind: "reminder" as const, key: `r${reminder.id}`, sort: reminder.time, reminder })),
-  ].sort((a, b) => a.sort.localeCompare(b.sort));
-  items.push(...summary.maintenance.filter(task => task.nextDueDate <= addDays(today, 7))
-    .map(task => ({ kind: "maintenance" as const, key: `m${task.id}`, sort: "", task })));
-  const count = (n: number) => <span className="rounded-full bg-muted px-3 py-0.5 text-base font-bold tabular-nums normal-case tracking-normal text-foreground">{n}</span>;
+  // A glance, not everything: only what's still to come today, at most three.
+  // The full lists live on their own tabs.
+  const upcoming: TodayItem[] = [
+    ...todayEvents.filter(event => event.allDay || new Date(event.end ?? event.start) > now)
+      .map(event => ({ kind: "event" as const, key: `e${event.id}`, sort: event.allDay ? "00:00" : localClock(event.start), event })),
+    ...summary.reminders.filter(reminder => !reminder.doneToday)
+      .map(reminder => ({ kind: "reminder" as const, key: `r${reminder.id}`, sort: reminder.time, reminder })),
+  ].sort((a, b) => a.sort.localeCompare(b.sort)).slice(0, HOME_UPCOMING);
+
+  // Chores as who still has some, not every chore.
+  const choresByPerson = [...summary.chores.reduce((map, chore) => {
+    const key = chore.assigneeName ?? "Anyone";
+    const entry = map.get(key) ?? { name: key, initials: chore.assigneeInitials, color: chore.assigneeColor, count: 0 };
+    entry.count += 1;
+    return map.set(key, entry);
+  }, new Map<string, { name: string; initials: string | null; color: string | null; count: number }>()).values()]
+    .sort((a, b) => (a.name === "Anyone" ? 1 : b.name === "Anyone" ? -1 : a.name.localeCompare(b.name)));
+
+  // Timers, reminders or a short window can leave little room. Rather than
+  // cutting anything off, leave pieces out: "Coming up" first (the Next chip
+  // already says what's next), then the chores line, then the chips.
+  const [ref, height] = useHeight<HTMLDivElement>();
+  const comingUpMin = CARD_CHROME + (upcoming.length === 0 ? 52 : TODAY_ROW + (upcoming.length > 1 ? MORE_ROW : 0));
+  const roomFor = (needed: number) => height === 0 || height >= needed;
+  const showChips = roomFor(HOME_CHIPS);
+  const showChores = roomFor(HOME_CHIPS + HOME_GAP + HOME_CHORES);
+  const showComingUp = roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpMin, HOME_CHORES) : comingUpMin + HOME_GAP + HOME_CHORES));
+  const sideBySide = shape.wide && showComingUp;
+  const comingUpFull = upcoming.length === 0 ? comingUpMin : CARD_CHROME + upcoming.length * TODAY_ROW;
+  const showForecast = !!summary.weather && !shape.short && showComingUp
+    && roomFor(HOME_CHIPS + HOME_GAP + (shape.wide ? Math.max(comingUpFull, HOME_CHORES) : comingUpFull + HOME_GAP + HOME_CHORES) + HOME_GAP + HOME_FORECAST);
 
   return (
-    <div className="flex h-full flex-col gap-3">
-      <div className="grid shrink-0 grid-cols-2 gap-3">
+    <div ref={ref} className="flex h-full flex-col gap-3">
+      {showChips && <div className="grid shrink-0 grid-cols-2 gap-3">
         <GlassChip Icon={CalendarDays} label={upNext ? (upNext.allDay ? "Today" : `Next · ${eventTime(upNext)}`) : "Calendar"}>
           {upNext ? upNext.title : summary.calendar.configured ? "Nothing else today" : "No calendar yet"}
         </GlassChip>
         <GlassChip Icon={UtensilsCrossed} label="Dinner">
           {dinner ? dinner.meal : "Not planned yet"}
         </GlassChip>
-      </div>
+      </div>}
 
-      <Card title="Today" Icon={CalendarDays} className="flex-[3]" rows={{ count: items.length, height: TODAY_ROW }} aside={todayEvents.length > 0 ? count(todayEvents.length) : undefined}>
-        {items.length === 0 ? (
-          <Empty>{summary.calendar.configured ? "Nothing scheduled today." : "No calendar yet. Add one in Settings → Calendar & weather."}</Empty>
-        ) : (
-          <FitList
-            items={items}
-            rowHeight={TODAY_ROW}
-            keyOf={item => item.key}
-            render={item => <TodayRow item={item} now={now} today={today} />}
-            more={hidden => <MoreButton hidden={hidden} label="Calendar" onClick={() => onOpen("calendar")} />}
-          />
-        )}
-      </Card>
+      {showChores && <div className={sideBySide ? "grid shrink-0 grid-cols-2 items-start gap-3" : "flex shrink-0 flex-col gap-3"}>
+        {showComingUp && <Card title="Coming up" Icon={CalendarDays} rows={{ count: upcoming.length, height: TODAY_ROW }}>
+          {upcoming.length === 0 ? (
+            <Empty>{summary.calendar.configured ? "Nothing else today." : "No calendar yet. Add one in Settings → Calendar & weather."}</Empty>
+          ) : (
+            <FitList
+              items={upcoming}
+              rowHeight={TODAY_ROW}
+              keyOf={item => item.key}
+              render={item => <TodayRow item={item} now={now} today={today} />}
+              more={hidden => <MoreButton hidden={hidden} label="Calendar" onClick={() => onOpen("calendar")} />}
+            />
+          )}
+        </Card>}
 
-      <Card title="Chores" Icon={ListChecks} tone="green" className="flex-[2]" rows={{ count: summary.chores.length, height: CHORE_ROW }} aside={summary.chores.length > 0 ? count(summary.chores.length) : undefined}>
-        {summary.chores.length === 0 ? <Empty>All caught up. 🎉</Empty> : (
-          <FitList
-            items={summary.chores}
-            rowHeight={CHORE_ROW}
-            keyOf={chore => chore.id}
-            render={chore => <ChoreRow chore={chore} />}
-            more={hidden => <MoreButton hidden={hidden} label="Chores" onClick={() => onOpen("chores")} />}
-          />
-        )}
-      </Card>
+        <button type="button" onClick={() => onOpen("chores")} className={`flex min-h-[4.5rem] items-center gap-3 rounded-[1.75rem] px-5 py-3 text-left active:opacity-80 ${GLASS}`}>
+          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES.green}`}><ListChecks className="h-5 w-5" /></span>
+          {choresByPerson.length === 0 ? (
+            <span className="flex-1 text-xl font-semibold">Chores all done 🎉</span>
+          ) : (
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-5 gap-y-2">
+              {choresByPerson.map(person => (
+                <span key={person.name} className="flex items-center gap-2 text-xl font-semibold">
+                  <Avatar name={person.name} initials={person.initials} color={person.color} size="h-9 w-9 text-sm" />
+                  {person.count}
+                </span>
+              ))}
+              <span className="text-lg text-muted-foreground">chores left</span>
+            </span>
+          )}
+          <ChevronRight className="h-6 w-6 shrink-0 text-muted-foreground" />
+        </button>
+      </div>}
 
-      {summary.weather && <ForecastStrip weather={summary.weather} today={today} />}
+      {/* On a short screen (or under timers) the forecast gives its room to today's glance. */}
+      {showForecast && summary.weather && <div className="mt-auto"><ForecastStrip weather={summary.weather} today={today} /></div>}
     </div>
   );
 }
 
-function CalendarTab({ summary }: { summary: KioskSummary }) {
+function CalendarTab({ summary, shape }: { summary: KioskSummary; shape: ScreenShape }) {
   const rows = useMemo<PagedRow[]>(() => {
     const result: PagedRow[] = [];
     for (let index = 0; index < 14; index++) {
@@ -580,7 +672,7 @@ function CalendarTab({ summary }: { summary: KioskSummary }) {
       result.push({
         key: day,
         heading: true,
-        height: 52,
+        height: shape.compact ? 44 : 52,
         node: (
           <h2 className={`flex w-full items-baseline gap-3 border-t border-border/60 pt-2 text-xl font-bold first:border-0 ${isToday ? "text-primary" : ""}`}>
             {dayHeading(day, summary.today)}
@@ -591,7 +683,7 @@ function CalendarTab({ summary }: { summary: KioskSummary }) {
       for (const event of events) {
         result.push({
           key: `${day}-${event.id}`,
-          height: 50,
+          height: shape.compact ? 48 : 50,
           node: (
             <div className="flex w-full items-center gap-4 pl-1">
               <span className="w-28 shrink-0 text-lg font-bold tabular-nums text-primary">{eventTime(event)}</span>
@@ -602,7 +694,7 @@ function CalendarTab({ summary }: { summary: KioskSummary }) {
       }
     }
     return result;
-  }, [summary.today, summary.calendar.events]);
+  }, [summary.today, summary.calendar.events, shape.compact]);
 
   if (!summary.calendar.configured) {
     return <Card title="Calendar" Icon={CalendarDays}><Empty>No calendar is connected yet. Ask whoever set up this screen to add one.</Empty></Card>;
@@ -614,12 +706,12 @@ function CalendarTab({ summary }: { summary: KioskSummary }) {
           Couldn't load: {summary.calendar.failedCalendars.join(", ")}
         </p>
       )}
-      <PagedList rows={rows} resetKey={summary.today} />
+      <PagedList rows={rows} resetKey={summary.today} pager={pagerFor(shape)} />
     </section>
   );
 }
 
-function ChoresTab({ summary }: { summary: KioskSummary }) {
+function ChoresTab({ summary, shape }: { summary: KioskSummary; shape: ScreenShape }) {
   const rows = useMemo<PagedRow[]>(() => {
     const byPerson = new Map<string, KioskChore[]>();
     for (const chore of summary.chores) {
@@ -627,6 +719,10 @@ function ChoresTab({ summary }: { summary: KioskSummary }) {
       byPerson.set(key, [...(byPerson.get(key) ?? []), chore]);
     }
     const groups = [...byPerson.entries()].sort(([a], [b]) => (a === "Anyone" ? 1 : b === "Anyone" ? -1 : a.localeCompare(b)));
+    // A short window can't spare a heading row per person: each chore shows its own avatar instead.
+    if (shape.compact) {
+      return groups.flatMap(([, chores]) => chores.map(chore => ({ key: chore.id, height: CHORE_ROW, node: <ChoreRow chore={chore} /> })));
+    }
     return groups.flatMap(([person, chores]) => [
       {
         key: `p-${person}`,
@@ -642,20 +738,71 @@ function ChoresTab({ summary }: { summary: KioskSummary }) {
       },
       ...chores.map(chore => ({ key: chore.id, height: CHORE_ROW, node: <div className="w-full pl-[3.25rem]"><ChoreRow chore={chore} showPerson={false} /></div> })),
     ]);
-  }, [summary.chores]);
+  }, [summary.chores, shape.compact]);
 
   if (rows.length === 0) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
   return (
     <section className={`flex h-full flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${GLASS}`}>
-      <PagedList rows={rows} />
+      <PagedList rows={rows} pager={pagerFor(shape)} />
     </section>
   );
 }
 
-function MealsTab({ summary }: { summary: KioskSummary }) {
+const CLAMP = ["line-clamp-1", "line-clamp-1", "line-clamp-2", "line-clamp-3"];
+
+/**
+ * How the week's meals fit the height they have: how many lines each meal
+ * gets (never a line cut in half), and on a very short wide window, dinner
+ * only rather than three slivers.
+ */
+function mealsFit(height: number, wide: boolean): { types: string[]; lines: number } {
+  if (height <= 0) return { types: MEAL_ORDER, lines: 2 };
+  if (wide) {
+    // Panel and day padding, the day's name, then per meal: its label and ~25 px lines, 8 px apart.
+    const inner = height - 76;
+    const perMeal = Math.floor(((inner - 24) / 3 - 16) / 25);
+    if (perMeal >= 1) return { types: MEAL_ORDER, lines: Math.min(2, perMeal) };
+    return { types: ["dinner"], lines: Math.max(1, Math.min(3, Math.floor((inner - 24) / 25))) };
+  }
+  // Header row and padding, then seven rows 6 px apart, ~28 px a line.
+  const row = (height - 52 - 36) / 7;
+  return { types: MEAL_ORDER, lines: row >= 56 ? 2 : 1 };
+}
+
+function MealsTab({ summary, wide }: { summary: KioskSummary; wide: boolean }) {
   const todayDow = new Date(`${summary.today}T12:00:00`).getDay();
+  const [ref, height] = useHeight<HTMLElement>();
+  const { types, lines } = mealsFit(height, wide);
+  // A wide screen has room across, not down: one column per day.
+  if (wide) {
+    return (
+      <section ref={ref} className={`grid h-full grid-cols-7 gap-2 rounded-[1.75rem] p-3 ${GLASS}`}>
+        {WEEK_DAY_ORDER.map((dow, index) => {
+          const date = addDays(summary.weekStart, index);
+          const isToday = dow === todayDow;
+          return (
+            <div key={dow} className={`flex min-h-0 min-w-0 flex-col gap-2 rounded-2xl p-3 ${isToday ? "bg-primary/12 ring-1 ring-primary/35" : "odd:bg-muted/40"}`}>
+              <p className="text-xl font-bold leading-tight">
+                {new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}
+                {isToday && <span className="ml-2 text-xs font-bold uppercase tracking-wide text-primary">Today</span>}
+              </p>
+              {types.map(type => {
+                const meal = summary.meals.find(item => item.dayOfWeek === dow && item.mealType === type);
+                return (
+                  <div key={type} className="min-h-0 flex-1 overflow-hidden">
+                    <p className="text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">{type}</p>
+                    <p className={`${CLAMP[lines]} text-lg leading-snug ${meal ? "font-semibold" : "text-muted-foreground/70"}`}>{meal ? meal.meal : "—"}</p>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </section>
+    );
+  }
   return (
-    <section className={`flex h-full flex-col rounded-[1.75rem] px-5 py-3 ${GLASS}`}>
+    <section ref={ref} className={`flex h-full flex-col rounded-[1.75rem] px-5 py-3 ${GLASS}`}>
       <div className="grid shrink-0 grid-cols-[7.5rem_repeat(3,minmax(0,1fr))] gap-3 px-3 pb-2 text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">
         <span />
         {MEAL_ORDER.map(type => <span key={type}>{type}</span>)}
@@ -673,7 +820,7 @@ function MealsTab({ summary }: { summary: KioskSummary }) {
               {MEAL_ORDER.map(type => {
                 const meal = summary.meals.find(item => item.dayOfWeek === dow && item.mealType === type);
                 return (
-                  <span key={type} className={`line-clamp-2 text-xl leading-snug ${meal ? "font-semibold" : "text-muted-foreground/70"}`}>
+                  <span key={type} className={`${CLAMP[lines]} text-xl leading-snug ${meal ? "font-semibold" : "text-muted-foreground/70"}`}>
                     {meal ? meal.meal : "—"}
                   </span>
                 );
@@ -701,7 +848,8 @@ function ExitButton({ pinSet, onAsk }: { pinSet: boolean; onAsk: () => void }) {
 
 const PIN_IDLE_MS = 30_000;
 
-function ExitPinPad({ onClose }: { onClose: () => void }) {
+/** `compact`: a short window, so the title and dots sit beside a slimmer keypad instead of above it. */
+function ExitPinPad({ onClose, compact = false }: { onClose: () => void; compact?: boolean }) {
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -733,21 +881,24 @@ function ExitPinPad({ onClose }: { onClose: () => void }) {
   };
 
   const press = (digit: string) => { setMessage(null); setPin(current => (current.length < 8 ? current + digit : current)); };
-  const key = "flex h-20 items-center justify-center rounded-3xl bg-muted/70 text-4xl font-semibold active:bg-muted";
+  const keyHeight = compact ? "h-14" : "h-20";
+  const key = `flex ${keyHeight} items-center justify-center rounded-3xl bg-muted/70 text-4xl font-semibold active:bg-muted`;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-md" role="dialog" aria-modal="true" aria-label="Enter the exit PIN">
-      <div className={`w-[26rem] rounded-[2rem] p-6 ${GLASS} bg-white/90 dark:bg-neutral-900/85`}>
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-2xl font-bold">Exit PIN</h2>
-          <button type="button" onClick={onClose} aria-label="Cancel" className="flex h-12 w-12 items-center justify-center rounded-full active:bg-muted"><X className="h-7 w-7" /></button>
+      <div className={`rounded-[2rem] ${compact ? "flex items-center gap-6 p-5" : "w-[26rem] p-6"} ${GLASS} bg-white/90 dark:bg-neutral-900/85`}>
+        <div className={compact ? "flex w-56 flex-col" : ""}>
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-2xl font-bold">Exit PIN</h2>
+            <button type="button" onClick={onClose} aria-label="Cancel" className="flex h-12 w-12 items-center justify-center rounded-full active:bg-muted"><X className="h-7 w-7" /></button>
+          </div>
+          <div className="mb-2 flex h-10 items-center justify-center gap-3" aria-label={`${pin.length} digits entered`}>
+            {Array.from({ length: Math.max(4, pin.length) }, (_, index) => (
+              <span key={index} className={`h-4 w-4 rounded-full ${index < pin.length ? "bg-foreground" : "bg-muted-foreground/30"}`} />
+            ))}
+          </div>
+          <p role="alert" className={`mb-3 text-center text-base font-semibold text-destructive ${compact ? "min-h-6 leading-snug" : "h-6"}`}>{message}</p>
         </div>
-        <div className="mb-2 flex h-10 items-center justify-center gap-3" aria-label={`${pin.length} digits entered`}>
-          {Array.from({ length: Math.max(4, pin.length) }, (_, index) => (
-            <span key={index} className={`h-4 w-4 rounded-full ${index < pin.length ? "bg-foreground" : "bg-muted-foreground/30"}`} />
-          ))}
-        </div>
-        <p role="alert" className="mb-3 h-6 text-center text-base font-semibold text-destructive">{message}</p>
-        <div className="grid grid-cols-3 gap-3">
+        <div className={`grid grid-cols-3 ${compact ? "w-72 gap-2" : "gap-3"}`}>
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(digit => (
             <button key={digit} type="button" className={key} onClick={() => press(digit)}>{digit}</button>
           ))}
@@ -758,7 +909,7 @@ function ExitPinPad({ onClose }: { onClose: () => void }) {
             onClick={() => void submit()}
             disabled={pin.length < 4 || busy}
             aria-label="Enter"
-            className="flex h-20 items-center justify-center rounded-3xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-40"
+            className={`flex ${keyHeight} items-center justify-center rounded-3xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-40`}
           >
             {busy ? <Loader2 className="h-8 w-8 animate-spin" /> : <Check className="h-9 w-9" />}
           </button>
@@ -897,11 +1048,14 @@ function useSignedInToApp(): boolean {
 export default function Kiosk() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const signedInToApp = useSignedInToApp();
+  const shape = useScreenShape();
   // Lives here, not in the Music tab, so music on this computer keeps playing
   // when someone switches tabs. Nothing loads until "Play on this computer".
   const webPlayback = useWebPlayback(() => undefined);
   const canPlayHere = signedInToApp && canPlayInThisBrowser();
   const [tab, setTab] = useState<Tab>("home");
+  const fantasy = useKioskFantasy(tab === "teams");
+  const tabs = fantasy.configured ? TABS : TABS.filter(t => t.id !== "teams");
   const [offline, setOffline] = useState(false);
   const [peekUntil, setPeekUntil] = useState(0);
   const now = useNow(15_000);
@@ -1057,7 +1211,7 @@ export default function Kiosk() {
       <TopBar
         summary={summary}
         now={now}
-        big={tab === "home"}
+        size={tab === "home" && !shape.short ? "big" : shape.compact ? "compact" : "normal"}
         exit={summary.exitPinSet || signedInToApp ? <ExitButton pinSet={summary.exitPinSet === true} onAsk={() => setPinPadOpen(true)} /> : null}
       />
       <div className="shrink-0 empty:hidden">
@@ -1075,39 +1229,40 @@ export default function Kiosk() {
       <TimerLayer timers={timers} onRemove={removeTimer} onAddMinute={addMinute} />
       </div>
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
-      <main className={`min-h-0 flex-1 px-4 pb-3 ${tab === "music" ? "overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : "overflow-hidden"}`}>
-        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} />}
-        {tab === "calendar" && <CalendarTab summary={summary} />}
-        {tab === "chores" && <ChoresTab summary={summary} />}
-        {tab === "meals" && <MealsTab summary={summary} />}
+      <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
+        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} />}
+        {tab === "calendar" && <CalendarTab summary={summary} shape={shape} />}
+        {tab === "chores" && <ChoresTab summary={summary} shape={shape} />}
+        {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} />}
+        {tab === "teams" && <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
       </main>
-      <nav className={`mx-4 mb-[max(1rem,env(safe-area-inset-bottom))] grid shrink-0 grid-cols-[repeat(6,minmax(0,1fr))_minmax(0,1.35fr)] gap-1.5 rounded-[2rem] p-2 ${GLASS}`} aria-label="Screens">
-        {TABS.map(({ id, label, Icon }) => (
+      <nav className={`mx-4 ${shape.compact ? "mb-[max(0.75rem,env(safe-area-inset-bottom))]" : "mb-[max(1rem,env(safe-area-inset-bottom))]"} grid shrink-0 gap-1.5 rounded-[2rem] p-2 ${GLASS}`} style={{ gridTemplateColumns: `repeat(${tabs.length + 1},minmax(0,1fr)) minmax(0,1.35fr)` }} aria-label="Screens">
+        {tabs.map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setTab(id)}
             aria-current={tab === id ? "page" : undefined}
-            className={`flex min-h-[4.5rem] flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold transition-colors ${tab === id ? "bg-primary text-primary-foreground shadow-md shadow-primary/30" : "text-muted-foreground active:bg-muted"}`}
+            className={`flex items-center justify-center rounded-[1.5rem] font-bold transition-colors ${NAV_BUTTON[shape.compact ? "compact" : "normal"]} ${tab === id ? "bg-primary text-primary-foreground shadow-md shadow-primary/30" : "text-muted-foreground active:bg-muted"}`}
           >
-            <Icon className="h-7 w-7" />
-            {label}
+            <Icon className={NAV_ICON[shape.compact ? "compact" : "normal"]} />
+            <span className="max-w-full truncate px-0.5 text-[clamp(0.8rem,2.2vw,1.125rem)]">{label}</span>
           </button>
         ))}
         <button
           type="button"
           onClick={() => setTimerSheetOpen(true)}
-          className="flex min-h-[4.5rem] flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold text-muted-foreground active:bg-muted"
+          className={`flex items-center justify-center rounded-[1.5rem] font-bold text-muted-foreground active:bg-muted ${NAV_BUTTON[shape.compact ? "compact" : "normal"]}`}
         >
-          <Timer className="h-7 w-7" />
-          Timer
+          <Timer className={NAV_ICON[shape.compact ? "compact" : "normal"]} />
+          <span className="max-w-full truncate px-0.5 text-[clamp(0.8rem,2.2vw,1.125rem)]">Timer</span>
         </button>
-        <VoiceButton phase={voice.phase} onListen={() => { setTimerSheetOpen(false); void voice.listen(); }} onStop={voice.stop} />
+        <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => { setTimerSheetOpen(false); void voice.listen(); }} onStop={voice.stop} />
       </nav>
-      {timerSheetOpen && <TimerSheet onStart={startTimer} onClose={() => setTimerSheetOpen(false)} full={timers.length >= MAX_TIMERS} />}
-      {pinPadOpen && <ExitPinPad onClose={closePinPad} />}
-      <VoiceSheet phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
+      {timerSheetOpen && <TimerSheet compact={shape.compact} onStart={startTimer} onClose={() => setTimerSheetOpen(false)} full={timers.length >= MAX_TIMERS} />}
+      {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
+      <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
     </div>
     </CompleteChoreContext.Provider>
   );
