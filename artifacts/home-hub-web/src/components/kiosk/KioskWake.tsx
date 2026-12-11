@@ -246,7 +246,7 @@ export function WakeIndicator({ status, compact = false }: { status: WakeStatus;
       role="img"
       aria-label={label}
       title={label}
-      className={`pointer-events-none absolute right-2 top-2 ${compact ? "h-2.5 w-2.5" : "h-3 w-3"} rounded-full ring-2 ring-white/70 ${dot}`}
+      className={`pointer-events-none absolute right-3 top-3 ${compact ? "h-2.5 w-2.5" : "h-3 w-3"} rounded-full ring-2 ring-white/70 ${dot}`}
     />
   );
 }
