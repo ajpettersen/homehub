@@ -57,6 +57,18 @@ export function spotifyAccountReply(roomNames: string[], favoriteName: string, f
   return `Spotify can't reach ${spokenPlace(roomNames)}, even after I started ${cleanPlaceName(favoriteName)} there. That usually means the Sonos app uses a different Spotify account than HomeHub: check Sonos app → Settings → Services → Spotify.${favoritesOffer(favorites)}`;
 }
 
+/**
+ * Spotify music that can't reach a Sonos room: one reason, and what fixes it.
+ * Never "add it to Sonos Favorites": ordinary Spotify music shouldn't need that.
+ */
+export function roomUnreachableReply(roomNames: string[], woke: { outcome: string; spotifyWaker: boolean; favoriteName: string; stillPlaying?: boolean } | null): string {
+  const place = spokenPlace(roomNames);
+  // Sonos wouldn't pause what was started to wake the room: say so, so nobody wonders why it's playing.
+  const still = woke?.outcome === "not_listed" && woke.stillPlaying ? ` ${cleanPlaceName(woke.favoriteName)} is still playing there; stop it in the Sonos app.` : "";
+  if (woke?.outcome === "not_listed" && woke.spotifyWaker) return spotifyAccountReply(roomNames, woke.favoriteName, []) + still;
+  return `Spotify can't reach ${place} right now. In the Spotify app, tap the speaker icon and pick ${place} once; after that I can play there.${still}`;
+}
+
 export function didYouMeanFavorite(options: SonosFavorite[]): string {
   const names = options.slice(0, LIST_MAX).map(item => cleanPlaceName(item.name));
   return `Did you mean ${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}?`;

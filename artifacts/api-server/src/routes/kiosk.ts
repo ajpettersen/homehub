@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { logger } from "../lib/logger";
 import {
   db,
   choresTable,
@@ -39,10 +40,13 @@ import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, precheckMusicCommand, runMusicCommand } from "../lib/kioskMusic";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosFavorites, getSonosState, playSonosFavorite, readyRoomsForSpotify, spotifyWakeFailed } from "../lib/kioskSonos";
-import { didYouMeanFavorite, favoriteMissingReply, matchFavorite, spotifyAccountReply } from "../lib/favoriteMatch";
+import { getSonosFavorites, getSonosState, playSonosFavorite, readyRoomsForSpotify, reportWakeFailuresTo, spotifyWakeFailed } from "../lib/kioskSonos";
+import { didYouMeanFavorite, matchFavorite, roomUnreachableReply } from "../lib/favoriteMatch";
 import { roomNotInSpotifyReply } from "../lib/musicPlaces";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
+
+// Enough to tell from Railway's logs why a room couldn't play Spotify.
+reportWakeFailuresTo(info => logger.info(info, "Sonos room not reachable by Spotify"));
 
 const router = Router();
 
@@ -481,9 +485,8 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
         } else if (found.kind === "ambiguous") {
           error = didYouMeanFavorite(found.options);
         } else if (names.length) {
-          const woke = spotifyWakeFailed(scope.householdId);
-          error = woke ? spotifyAccountReply(names, woke.favoriteName, favorites)
-            : name ? favoriteMissingReply(name, names, favorites) : roomNotInSpotifyReply(names);
+          // Why Spotify can't reach the room, and what fixes it; never "add it to Sonos Favorites".
+          error = roomUnreachableReply(names, spotifyWakeFailed(scope.householdId));
         }
       }
       res.json({ ok: false, problem: known, error });

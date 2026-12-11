@@ -321,7 +321,9 @@ export function parseSonosFavorites(body: unknown): SonosFavorite[] {
     const name = text(item.name);
     if (!name) return [];
     const service = item.service as Record<string, unknown> | null | undefined;
-    return [{ id: item.id, name, kind: "favorite", source: text(service?.name, 31) || null, imageUrl: firstImage(item.images) ?? httpsUrl(item.imageUrl) }];
+    // Sonos may leave out `service`; a description like "Spotify Playlist" still says where it's from.
+    const source = text(service?.name, 31) || (/\bspotify\b/i.test(text(item.description, 80)) ? "Spotify" : "");
+    return [{ id: item.id, name, kind: "favorite", source: source || null, imageUrl: firstImage(item.images) ?? httpsUrl(item.imageUrl) }];
   });
 }
 
