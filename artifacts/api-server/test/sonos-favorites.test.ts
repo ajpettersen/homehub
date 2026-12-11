@@ -155,7 +155,16 @@ try {
   result = await say("play hailey's mix playlist in the sport court");
   assert.match(result.reply, /^Add Hailey's Mix to your Sonos Favorites/);
 
-  // "Play music in the sport court" with nothing queued: says what can play.
+  // Explicit off and Spotify's only match is explicit: says so, and doesn't play a favorite that sounds like it.
+  const searchBefore = globalThis.fetch;
+  globalThis.fetch = (async (input: URL | string, init?: RequestInit) => String(input).includes("/v1/search")
+    ? Response.json({ tracks: { items: [{ type: "track", id: "dj", name: "Dinner Jazz", explicit: true, uri: "spotify:track:dj", artists: [{ id: "a", name: "A" }], album: { images: [] } }] }, artists: { items: [] }, albums: { items: [] }, playlists: { items: [] } })
+    : searchBefore(input, init)) as typeof fetch;
+  result = await say("play dinner jazz song in the sport court");
+  globalThis.fetch = searchBefore;
+  assert.match(result.reply, /marked explicit, and explicit music is off/);
+
+    // "Play music in the sport court" with nothing queued: says what can play.
   fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
   result = await runMusicInRooms({ type: "music.control", command: "play", speaker: "sport court" }, [state.rooms.find(r => r.id === SPORT)!], state.groups, links);
   assert.deepEqual(result, { done: false, reply: "Nothing is queued in the Sport Court. I can play these there: Dinner Jazz, Kids Radio and Party Mix." });

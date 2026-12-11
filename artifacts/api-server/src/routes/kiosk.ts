@@ -418,7 +418,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
         const state = await getSonosState(scope.householdId, sonos, sonosTokenStore).catch(() => null);
         const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name).filter((name): name is string => !!name);
         const name = command.kind === "play" && command.playlistId
-          ? (await getMusicState(scope.householdId, config, spotifyTokenStore)).playlists.find(item => item.id === command.playlistId)?.name ?? null
+          ? (await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null))?.playlists.find(item => item.id === command.playlistId)?.name ?? null
           : typeof req.body?.name === "string" ? req.body.name.slice(0, 100) : null;
         const favorites = await getSonosFavorites(scope.householdId, sonos, sonosTokenStore).catch(() => []);
         const found = name ? matchFavorite(name, favorites) : { kind: "none" as const };

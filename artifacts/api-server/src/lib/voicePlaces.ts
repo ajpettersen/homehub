@@ -236,6 +236,8 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
       }
     }
 
+    // Spotify hid an explicit match while explicit is off: say so, rather than playing a favorite that sounds like it.
+    if (notOnSpotify) return { done: false, reply: notOnSpotify };
     // Spotify can't reach the room (or isn't set up): a Sonos Favorite by that name.
     for (const name of [playlist?.name, action.name]) {
       if (!name) continue;
@@ -243,7 +245,6 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
       if (found.kind === "match") return playFavorite(found.item);
       if (found.kind === "ambiguous") return { done: false, reply: didYouMeanFavorite(found.options) };
     }
-    if (notOnSpotify) return { done: false, reply: notOnSpotify };
     // A playlist none of the household's playlists sounds like: say that, not that the speaker is missing.
     if (askedForPlaylist && !playlist) return { done: false, reply: noSuchPlaylistReply(action.name, householdPlaylists, favorites) };
     if (!playlist && !best && spotify) return { done: false, reply: `I couldn't find ${cleanPlaceName(action.name)} on Spotify or in your Sonos Favorites.${favoritesOffer(favorites)}` };

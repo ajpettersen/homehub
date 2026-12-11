@@ -420,16 +420,23 @@ export async function readyRoomsForSpotify(
 // Sonos app. Read and played only; HomeHub never adds, removes or edits them.
 
 const FAVORITES_FRESH_MS = 5 * 60_000;
+/** A failed read is remembered this long, so screens polling a failing Sonos don't add to its load. */
+const FAVORITES_RETRY_MS = 60_000;
 const favoritesCache = new Map<number, { at: number; value: Promise<SonosFavorite[]> }>();
+
+const favoritesFailed = new Map<number, { at: number; error: unknown }>();
 
 export function forgetSonosFavorites(householdId: number): void {
   favoritesCache.delete(householdId);
+  favoritesFailed.delete(householdId);
 }
 
 /** The household's Sonos Favorites, then its Sonos playlists (cached five minutes). Throws SonosError. */
 export async function getSonosFavorites(householdId: number, config: SonosAppConfig, store: SonosTokenStore): Promise<SonosFavorite[]> {
   const cached = favoritesCache.get(householdId);
   if (cached && Date.now() - cached.at < FAVORITES_FRESH_MS) return cached.value;
+  const failed = favoritesFailed.get(householdId);
+  if (failed && Date.now() - failed.at < FAVORITES_RETRY_MS) throw failed.error;
   const session = sonosSession(householdId, config, store);
   const value = (async () => {
     const household = encodeURIComponent(await session.sonosHouseholdId());
@@ -442,7 +449,11 @@ export async function getSonosFavorites(householdId: number, config: SonosAppCon
   })();
   const entry = { at: Date.now(), value };
   favoritesCache.set(householdId, entry);
-  value.catch(() => { if (favoritesCache.get(householdId) === entry) favoritesCache.delete(householdId); });
+  value.catch(error => {
+    if (favoritesCache.get(householdId) !== entry) return;
+    favoritesCache.delete(householdId);
+    favoritesFailed.set(householdId, { at: Date.now(), error });
+  });
   return value;
 }
 
