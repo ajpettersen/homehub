@@ -10,6 +10,7 @@ export type OnboardingChoreInputFrequency = typeof OnboardingChoreInputFrequency
 
 
 export const OnboardingChoreInputFrequency = {
+  once: 'once',
   daily: 'daily',
   weekly: 'weekly',
   biweekly: 'biweekly',

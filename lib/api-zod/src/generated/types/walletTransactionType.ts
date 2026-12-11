@@ -14,4 +14,5 @@ export const WalletTransactionType = {
   manual_credit: 'manual_credit',
   manual_debit: 'manual_debit',
   adjustment: 'adjustment',
+  points: 'points',
 } as const;

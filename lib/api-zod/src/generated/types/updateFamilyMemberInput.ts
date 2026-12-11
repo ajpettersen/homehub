@@ -13,4 +13,5 @@ export interface UpdateFamilyMemberInput {
   role?: UpdateFamilyMemberInputRole;
   color?: string;
   photoUrl?: string | null;
+  birthDate?: Date | null;
 }

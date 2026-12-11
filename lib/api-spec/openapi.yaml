@@ -826,6 +826,119 @@ paths:
         "403":
           description: Approved linked adult required
 
+  /points/value:
+    put:
+      operationId: setPointValue
+      tags: [points]
+      summary: A parent sets what a point is worth (or turns it off with null)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PointValueInput"
+      responses:
+        "200":
+          description: The saved value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PointValueInput"
+        "403":
+          description: Approved linked adult required
+
+  /points/{memberId}/to-wallet:
+    post:
+      operationId: movePointsToWallet
+      tags: [points]
+      summary: A parent moves a kid's points into their wallet (a record only)
+      parameters:
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MovePointsInput"
+      responses:
+        "201":
+          description: What moved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MovePointsResult"
+        "403":
+          description: Approved linked adult required
+        "409":
+          description: No point value set, or not enough points free
+
+  /grocery-requests:
+    get:
+      operationId: getGroceryRequests
+      tags: [grocery]
+      summary: Grocery requests kids made at the wall screen, waiting for a parent
+      responses:
+        "200":
+          description: Waiting requests, oldest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/GroceryRequest"
+
+  /grocery-requests/{id}/approve:
+    post:
+      operationId: approveGroceryRequest
+      tags: [grocery]
+      summary: A parent adds a kid's request to a grocery list
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApproveGroceryRequestInput"
+      responses:
+        "200":
+          description: Approved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroceryRequestDecision"
+        "403":
+          description: Approved linked adult required
+
+  /grocery-requests/{id}/decline:
+    post:
+      operationId: declineGroceryRequest
+      tags: [grocery]
+      summary: A parent says no to a kid's grocery request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Declined
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroceryRequestDecision"
+        "403":
+          description: Approved linked adult required
+
   /points/transactions/{id}/take-back:
     post:
       operationId: takeBackChorePoints
@@ -3504,6 +3617,11 @@ components:
         photoUrl:
           type: string
           nullable: true
+        birthDate:
+          type: string
+          format: date
+          nullable: true
+          description: Optional; puts kids in age order on the wall screen.
         hasLinkedAccount:
           type: boolean
         linkedAccountDisplayName:
@@ -3616,6 +3734,10 @@ components:
         photoUrl:
           type: string
           nullable: true
+        birthDate:
+          type: string
+          format: date
+          nullable: true
       required:
         - name
         - role
@@ -3634,6 +3756,10 @@ components:
           type: string
         photoUrl:
           type: string
+          nullable: true
+        birthDate:
+          type: string
+          format: date
           nullable: true
 
     Property:
@@ -3786,7 +3912,7 @@ components:
           nullable: true
         frequency:
           type: string
-          enum: [daily, weekly, biweekly, monthly, custom]
+          enum: [once, daily, weekly, biweekly, monthly, custom]
       required:
         - title
         - frequency
@@ -3882,7 +4008,7 @@ components:
           type: string
         frequency:
           type: string
-          enum: [daily, weekly, biweekly, monthly, custom]
+          enum: [once, daily, weekly, biweekly, monthly, custom]
         dueDate:
           type: string
           format: date
@@ -3935,7 +4061,7 @@ components:
           type: string
         frequency:
           type: string
-          enum: [daily, weekly, biweekly, monthly, custom]
+          enum: [once, daily, weekly, biweekly, monthly, custom]
         dueDate:
           type: string
           format: date
@@ -3950,6 +4076,9 @@ components:
           type: array
           items:
             type: string
+        assignToAllKids:
+          type: boolean
+          description: Everyone has to do it. Makes one chore per kid (assigneeId is ignored).
       required:
         - title
         - propertyId
@@ -3967,7 +4096,7 @@ components:
           type: string
         frequency:
           type: string
-          enum: [daily, weekly, biweekly, monthly, custom]
+          enum: [once, daily, weekly, biweekly, monthly, custom]
         dueDate:
           type: string
           format: date
@@ -3981,6 +4110,9 @@ components:
           type: array
           items:
             type: string
+        assignToAllKids:
+          type: boolean
+          description: Everyone has to do it. This chore stays with its kid (or goes to the oldest) and every other kid gets a copy.
 
     CompleteChoreInput:
       type: object
@@ -4015,7 +4147,7 @@ components:
           description: Signed virtual-wallet amount in cents
         type:
           type: string
-          enum: [chore_reward, manual_credit, manual_debit, adjustment]
+          enum: [chore_reward, manual_credit, manual_debit, adjustment, points]
         description:
           type: string
         choreId:
@@ -4071,7 +4203,7 @@ components:
           description: Signed change in points
         type:
           type: string
-          enum: [chore, chore_undo, reward, adjustment]
+          enum: [chore, chore_undo, reward, adjustment, wallet]
         description:
           type: string
         createdAt:
@@ -4154,7 +4286,71 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RewardRequest"
-      required: [kids, rewards, pendingRequests]
+        centsPerPoint:
+          type: integer
+          nullable: true
+          description: What a point is worth in cents; null = points can't move to a wallet.
+      required: [kids, rewards, pendingRequests, centsPerPoint]
+
+    PointValueInput:
+      type: object
+      properties:
+        centsPerPoint:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 1000
+      required: [centsPerPoint]
+
+    MovePointsInput:
+      type: object
+      properties:
+        points:
+          type: integer
+          minimum: 1
+      required: [points]
+
+    MovePointsResult:
+      type: object
+      properties:
+        points:
+          type: integer
+        amountCents:
+          type: integer
+      required: [points, amountCents]
+
+    GroceryRequest:
+      type: object
+      properties:
+        id:
+          type: string
+        memberId:
+          type: string
+        memberName:
+          type: string
+        text:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+      required: [id, memberId, memberName, text, createdAt]
+
+    ApproveGroceryRequestInput:
+      type: object
+      properties:
+        listId:
+          type: string
+      required: [listId]
+
+    GroceryRequestDecision:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [approved, declined]
+      required: [id, status]
 
     AdjustPointsInput:
       type: object

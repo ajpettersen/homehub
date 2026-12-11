@@ -17,4 +17,6 @@ export interface CreateChoreInput {
   /** @minimum 0 */
   rewardCents?: number;
   bundleItems?: string[];
+  /** Everyone has to do it. Makes one chore per kid (assigneeId is ignored). */
+  assignToAllKids?: boolean;
 }
