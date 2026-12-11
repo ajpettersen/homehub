@@ -1,39 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import {
   ChevronDown, ChevronUp, Disc3, Laptop, ListMusic, Loader2, Mic2, Music, Pause, Play, Search, SkipBack, SkipForward, Speaker, Volume2, X,
 } from "lucide-react";
-import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, canPlayInThisBrowser, useWebPlayback } from "./useWebPlayback";
+import { DEVICE_NAME } from "./useWebPlayback";
+import { useMusic } from "./MusicContext";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "./useMusicSearch";
 
-// The signed-in app's music player: a slim now-playing bar under the page
+// The signed-in app's music bar: a slim now-playing bar under the page
 // (docked on desktop and tablet, floating above the tab bar on phones) that
-// opens into a panel with every control. It's mounted once in Shell, so it
-// keeps playing while you move between pages. It works the household's
-// Spotify like the wall screen does, through the signed-in
-// /api/spotify/player routes, and desktop browsers can also play on this
-// computer with Spotify's Web Playback SDK.
+// opens into a panel with every control. Its state comes from MusicProvider
+// (MusicContext.tsx), mounted once in Shell, so it keeps playing while you
+// move between pages; the Music page shares the same player.
 
-interface SpeakerInfo { id: string; name: string; type: string; isActive: boolean; volumePercent: number | null; supportsVolume: boolean }
-interface NowPlaying {
-  isPlaying: boolean; title: string; subtitle: string; imageUrl: string | null; speaker: SpeakerInfo | null; canSkip: boolean;
-}
-interface Playlist { id: string; name: string; imageUrl: string | null; trackCount: number | null }
-interface PlayerState {
-  problem: string | null;
-  message: string | null;
-  playerReady: boolean;
-  playerMessage?: string | null;
-  nowPlaying: NowPlaying | null;
-  speakers: SpeakerInfo[];
-  playlists: Playlist[];
-}
-
-const POLL_MS = 10_000;
-/** Nothing to show at all: Spotify isn't set up or connected, or this account can't use it. */
-const HIDDEN = new Set(["not_set_up", "not_connected"]);
-
-function IconButton({ label, onClick, disabled, primary, size = "md", children }: {
+export function IconButton({ label, onClick, disabled, primary, size = "md", children }: {
   label: string; onClick: () => void; disabled?: boolean; primary?: boolean; size?: "md" | "lg"; children: React.ReactNode;
 }) {
   const box = primary ? (size === "lg" ? "h-12 w-12" : "h-10 w-10") : (size === "lg" ? "h-11 w-11" : "h-10 w-10");
@@ -53,7 +33,7 @@ function IconButton({ label, onClick, disabled, primary, size = "md", children }
   );
 }
 
-function Artwork({ url, className }: { url: string | null | undefined; className: string }) {
+export function Artwork({ url, className }: { url: string | null | undefined; className: string }) {
   return (
     <div className={`flex shrink-0 items-center justify-center overflow-hidden bg-muted ${className}`}>
       {url
@@ -68,10 +48,10 @@ function ResultIcon({ type }: { type: MusicSearchResult["type"] }) {
   return <Icon className="h-4 w-4 text-muted-foreground" />;
 }
 
-type MusicSearch = ReturnType<typeof useMusicSearch>;
+export type MusicSearch = ReturnType<typeof useMusicSearch>;
 
 /** The panel's search box. Its state lives in MusicPlayer so the bar's search button can open it. */
-function SearchField({ search, inputRef, disabled }: {
+export function SearchField({ search, inputRef, disabled }: {
   search: MusicSearch; inputRef: React.RefObject<HTMLInputElement | null>; disabled: boolean;
 }) {
   return (
@@ -106,7 +86,7 @@ function SearchField({ search, inputRef, disabled }: {
 }
 
 /** Search results: songs first, then artists, albums and playlists. A tap plays it where music is playing, or here. */
-function SearchResults({ search, disabled, onPlay }: {
+export function SearchResults({ search, disabled, onPlay }: {
   search: MusicSearch; disabled: boolean; onPlay: (result: MusicSearchResult) => Promise<boolean>;
 }) {
   const [playing, setPlaying] = useState<string | null>(null);
@@ -173,52 +153,17 @@ function SearchResults({ search, disabled, onPlay }: {
   );
 }
 
-export function MusicPlayer({ canManageSpotify, compact = false, onVisibleChange }: {
-  canManageSpotify: boolean;
+export function MusicPlayer({ compact = false, onVisibleChange }: {
   /** The app's compact density: the phone tab bar is shorter, so the bar sits lower. */
   compact?: boolean;
   /** Tells Shell whether the bar is showing, so phone pages leave room for it. */
   onVisibleChange?: (visible: boolean) => void;
 }) {
-  const [state, setState] = useState<PlayerState | null>(null);
-  const [forbidden, setForbidden] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const music = useMusic();
   const [open, setOpen] = useState(false);
-  const [volume, setVolume] = useState<number | null>(null);
-  // Phones and tablets can't play here, but they can still work the speakers.
-  const [canPlayHere] = useState(canPlayInThisBrowser);
   const rootRef = useRef<HTMLElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const search = useMusicSearch("/api/spotify/player/search");
-
-  const load = useCallback(async () => {
-    try {
-      const response = await fetch("/api/spotify/player", { cache: "no-store" });
-      if (response.status === 403) { setForbidden(true); return; }
-      if (!response.ok) return;
-      const next = await response.json() as PlayerState;
-      setState(next);
-      const speaker = next.nowPlaying?.speaker ?? next.speakers.find(s => s.isActive) ?? null;
-      setVolume(speaker?.volumePercent ?? null);
-    } catch {
-      // Offline for a moment: keep what we had.
-    }
-  }, []);
-
-  const web = useWebPlayback(useCallback(() => { window.setTimeout(() => void load(), 400); }, [load]));
-
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
-
-  useEffect(() => {
-    if (!note) return;
-    const timer = window.setTimeout(() => setNote(null), 8_000);
-    return () => window.clearTimeout(timer);
-  }, [note]);
 
   // The panel closes on Escape or a click anywhere outside the player.
   useEffect(() => {
@@ -235,73 +180,14 @@ export function MusicPlayer({ canManageSpotify, compact = false, onVisibleChange
     };
   }, [open]);
 
-  const visible = !forbidden && state !== null && !(state.problem && HIDDEN.has(state.problem));
+  const visible = !!music?.visible;
   useEffect(() => { onVisibleChange?.(visible); }, [visible, onVisibleChange]);
 
-  const send = useCallback(async (action: string, body: object = {}): Promise<boolean> => {
-    setBusy(action);
-    setNote(null);
-    try {
-      const response = await fetch(`/api/spotify/player/command/${action}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string } | null;
-      if (!response.ok || answer?.ok !== true) {
-        setNote(answer?.error ?? "Spotify isn't available right now.");
-        return false;
-      }
-      return true;
-    } catch {
-      setNote("No connection. Try again in a moment.");
-      return false;
-    } finally {
-      setBusy(null);
-      window.setTimeout(() => void load(), 700);
-    }
-  }, [load]);
-
-  if (!visible || !state) return null;
-
-  const nowPlaying = state.nowPlaying;
-  const activeSpeaker = nowPlaying?.speaker ?? state.speakers.find(speaker => speaker.isActive) ?? null;
-  const playingHere = !!web.deviceId && activeSpeaker?.id === web.deviceId;
-  const reconnect = state.problem === "reconnect";
-  const outage = !!state.problem && !reconnect;
-  const controlsOff = reconnect || outage || busy !== null;
-  const canVolume = !controlsOff && !!activeSpeaker?.supportsVolume && volume !== null;
-  const webMessage = web.problem ? WEB_PLAYBACK_MESSAGES[web.problem] : null;
-  const canStartHere = canPlayHere && state.playerReady;
-  const alert = note ?? webMessage;
-
-  const title = reconnect ? "Spotify needs reconnecting" : outage ? "Can't reach Spotify" : nowPlaying ? nowPlaying.title : "Nothing playing";
-  const subtitle = reconnect || outage
-    ? state.message
-    : nowPlaying ? nowPlaying.subtitle : canStartHere ? "Pick a playlist or play here" : "Pick a playlist";
-  const whereLabel = playingHere ? "This computer" : activeSpeaker ? activeSpeaker.name : "No speaker playing";
-
-  /** Starts this computer's player, then plays something on it (or moves what's playing here). */
-  const playHere = async (action: "transfer" | "play" | "play-item" = "transfer", body: object = {}): Promise<boolean> => {
-    setNote(null);
-    const deviceId = await web.start();
-    if (!deviceId) return false;
-    return send(action, { ...body, deviceId });
-  };
-
-  const playPlaylist = (playlist: Playlist) => {
-    if (activeSpeaker) { void send("play", { playlistId: playlist.id }); return; }
-    if (canStartHere) { void playHere("play", { playlistId: playlist.id }); return; }
-    setNote("Nothing is playing anywhere. Open Spotify on a speaker or phone first.");
-  };
-
-  const playResult = async (result: MusicSearchResult): Promise<boolean> => {
-    const body = { type: result.type, id: result.id };
-    if (activeSpeaker) return send("play-item", body);
-    if (canStartHere) return playHere("play-item", body);
-    setNote("Nothing is playing anywhere. Open Spotify on a speaker or phone first.");
-    return false;
-  };
+  if (!music || !music.visible || !music.state) return null;
+  const {
+    canManageSpotify, state, busy, volume, setVolume, setVolumeTo, canPlayHere, web, send, nowPlaying, activeSpeaker, playingHere,
+    reconnect, outage, controlsOff, canVolume, alert, title, subtitle, whereLabel, playHere, playPlaylist, playResult, togglePlay, playDisabled,
+  } = music;
 
   const canSearch = !reconnect && !outage;
   const searching = canSearch && search.query.trim().length > 0;
@@ -310,25 +196,6 @@ export function MusicPlayer({ canManageSpotify, compact = false, onVisibleChange
     window.setTimeout(() => searchInputRef.current?.focus(), 30);
   };
 
-  const setVolumeTo = (percent: number) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
-    setVolume(clamped);
-    void send("volume", { percent: clamped });
-  };
-
-  const togglePlay = () => {
-    if (nowPlaying?.isPlaying) {
-      setState(current => current?.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: false } } : current);
-      void send("pause");
-    } else if (activeSpeaker) {
-      setState(current => current?.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: true } } : current);
-      void send("play");
-    } else {
-      void playHere();
-    }
-  };
-
-  const playDisabled = controlsOff || (!nowPlaying && !activeSpeaker && !canStartHere);
   const playIcon = busy === "play" || busy === "pause" || web.status === "starting"
     ? <Loader2 className="h-4 w-4 animate-spin" />
     : nowPlaying?.isPlaying ? <Pause className="h-4 w-4" fill="currentColor" /> : <Play className="ml-0.5 h-4 w-4" fill="currentColor" />;
