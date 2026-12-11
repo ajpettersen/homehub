@@ -150,6 +150,7 @@ function History({ memberId, isParent, onTakeBack }: { memberId: string; isParen
   if (isError) return <p className="mt-4 border-t border-border pt-3 text-sm text-destructive">Couldn't load history.</p>;
   if (!data?.length) return <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">No points yet. Checking off chores earns them.</p>;
   const rows = showAll ? data : data.slice(0, 5);
+  const anyTakeBack = isParent && rows.some(row => row.canTakeBack);
   return (
     <>
       <ul className="mt-4 divide-y divide-border border-t border-border">
@@ -178,6 +179,7 @@ function History({ memberId, isParent, onTakeBack }: { memberId: string; isParen
                   <Undo2 className="w-4 h-4" />
                 </button>
               )}
+              {anyTakeBack && !row.canTakeBack && <span className="w-11 shrink-0" aria-hidden="true" />}
             </div>
           </li>
         ))}
@@ -222,8 +224,8 @@ function RewardRow({ reward, isParent, onDelete }: { reward: Reward; isParent: b
           <input aria-label="Reward name" required maxLength={60} value={title} onChange={e => setTitle(e.target.value)} className={`${inputClass} flex-1`} />
           <input aria-label="Cost in points" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} />
           <div className="flex gap-2">
-            <button type="submit" disabled={update.isPending} className={primaryButton} aria-label="Save reward"><Check className="w-4 h-4" /></button>
-            <button type="button" onClick={() => { setEditing(false); setTitle(reward.title); setCost(String(reward.cost)); }} className={quietButton} aria-label="Cancel"><X className="w-4 h-4" /></button>
+            <button type="submit" disabled={update.isPending} className={`${primaryButton} flex-1 sm:flex-none`} aria-label="Save reward"><Check className="w-4 h-4" /></button>
+            <button type="button" onClick={() => { setEditing(false); setTitle(reward.title); setCost(String(reward.cost)); }} className={`${quietButton} flex-1 sm:flex-none`} aria-label="Cancel"><X className="w-4 h-4" /></button>
           </div>
         </form>
         {error && <p className="mt-2 text-sm font-medium text-destructive">{error}</p>}
@@ -233,8 +235,8 @@ function RewardRow({ reward, isParent, onDelete }: { reward: Reward; isParent: b
   return (
     <li className="flex items-center justify-between gap-3 py-2">
       <div className="flex items-center gap-3 min-w-0">
-        <Gift className="w-4 h-4 shrink-0 text-accent-foreground" />
-        <span className="font-semibold text-foreground truncate">{reward.title}</span>
+        <Gift className="w-4 h-4 shrink-0 text-primary" aria-hidden="true" />
+        <span className="font-semibold text-foreground line-clamp-2 break-words">{reward.title}</span>
       </div>
       <div className="flex items-center gap-1 shrink-0">
         <span className="text-sm font-bold tabular-nums text-muted-foreground mr-1">{pts(reward.cost)}</span>
@@ -310,7 +312,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         <div className="h-40 bg-muted/50 rounded-3xl animate-pulse" />
         <div className="h-40 bg-muted/50 rounded-3xl animate-pulse" />
       </div>
@@ -353,7 +355,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
                 <li key={request.id} className="py-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="font-bold text-foreground truncate">{isParent ? `${request.memberName}: ${request.title}` : request.title}</p>
+                      <p className="font-bold text-foreground line-clamp-2 break-words">{isParent ? `${request.memberName}: ${request.title}` : request.title}</p>
                       <p className="text-xs text-muted-foreground">
                         {pts(request.cost)} · asked {new Date(request.createdAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}
                         {request.source === "screen" ? " at the wall screen" : ""}
@@ -386,11 +388,11 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
           <p className="text-muted-foreground">Kids in the family earn points by checking off their chores.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
           {kids.map(kid => (
             <section key={kid.memberId} className="bg-card border-2 border-border p-5 rounded-3xl shadow-sm">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0 flex-1 basis-36">
                   <div className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-sm" style={{ backgroundColor: kid.color || "var(--color-primary)" }}>
                     {kid.name.charAt(0)}
                   </div>
@@ -430,7 +432,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
       {/* Rewards */}
       <section className="bg-card border-2 border-border p-5 rounded-3xl shadow-sm" aria-labelledby="rewards-heading">
         <h2 id="rewards-heading" className="font-serif text-xl font-bold text-foreground flex items-center gap-2">
-          <Gift className="w-5 h-5 text-accent-foreground" /> Rewards
+          <Gift className="w-5 h-5 text-primary" aria-hidden="true" /> Rewards
         </h2>
         <p className="text-sm text-muted-foreground mt-1">
           {isParent
