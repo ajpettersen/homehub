@@ -39,6 +39,7 @@
     "test:espn-fantasy": "node ./test/run-test.mjs espn-fantasy.test.ts",
     "test:music-search": "node ./test/run-test.mjs music-search.test.ts",
     "test:calendar-sorting": "node ./test/run-test.mjs calendar-sorting.test.ts",
+    "test:calendar-people": "node ./test/run-test.mjs calendar-people.test.ts",
     "test:sonos-client": "node ./test/run-test.mjs sonos-client.test.ts",
     "test:voice-sonos": "node ./test/run-test.mjs voice-sonos.test.ts",
     "test:music-places": "node ./test/run-test.mjs music-places.test.ts",

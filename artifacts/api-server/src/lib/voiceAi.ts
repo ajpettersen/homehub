@@ -62,6 +62,8 @@ export interface AiEvent {
   dayLabel: string; title: string; start: string | null; end: string | null; allDay: boolean; calendar: string | null;
   /** Sorted as a work event (lib/calendarSorting.ts). */
   work?: boolean;
+  /** Who it's for (lib/calendarPeople.ts): family members' names. */
+  people?: string[];
 }
 export interface AiChore { title: string; person: string | null; waitingForApproval: boolean }
 export interface AiMeal { dayLabel: string; mealType: string; meal: string }
@@ -135,7 +137,7 @@ export function describeHousehold(context: VoiceAiContext): string {
     lines.push("Calendar, next 7 days:");
     for (const event of context.events.slice(0, 40)) {
       const when = event.allDay || !event.start ? "all day" : event.end ? `${event.start} to ${event.end}` : event.start;
-      lines.push(`- ${event.dayLabel}, ${when}: ${clip(event.title)}${event.calendar ? ` [${clip(event.calendar, 30)}]` : ""}${event.work ? " (work)" : ""}`);
+      lines.push(`- ${event.dayLabel}, ${when}: ${clip(event.title)}${event.calendar ? ` [${clip(event.calendar, 30)}]` : ""}${event.work ? " (work)" : ""}${event.people?.length ? ` (for ${event.people.slice(0, 6).map(name => clip(name, 30)).join(", ")})` : ""}`);
     }
   }
 

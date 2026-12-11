@@ -40,6 +40,7 @@ const allowedTests = new Set([
     "espn-fantasy.test.ts",
     "music-search.test.ts",
     "calendar-sorting.test.ts",
+    "calendar-people.test.ts",
     "sonos-client.test.ts",
     "voice-sonos.test.ts",
     "music-places.test.ts",
