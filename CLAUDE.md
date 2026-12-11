@@ -262,6 +262,44 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
 - On the tablet, Fully Kiosk Browser needs Web Content Settings → Enable
   Microphone Access, and Android's microphone permission for the app.
 
+**Wake name** (Settings → Voice → Wake name; `kiosk_wake_settings`, migration
+0060; `lib/wakeWord.ts`, `routes/kioskWake.ts`, `components/kiosk/KioskWake.tsx`,
+`public/kiosk-wake/`). Saying the name opens Talk with a chime, like a tap.
+Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
+
+- **Listening happens only on the tablet.** sherpa-onnx keyword spotting
+  (Apache-2.0), compiled to WebAssembly and committed in `public/kiosk-wake/`
+  (about 18 MB, 7.6 MB gzipped; never loaded from a CDN). It runs in a Web
+  Worker that only ever reports "heard it". No audio leaves the tablet until
+  the name is heard; after that it's the ordinary Talk flow and limits.
+  How to rebuild it is in `public/kiosk-wake/NOTICE.md`.
+- The model hears sentencepiece pieces, so the server splits the typed name
+  the way the model's `bpe.model` does (a unigram model despite the name;
+  pieces and scores in `lib/wakeWordVocab.ts`) and sends the screen a
+  keywords line. `test:wake-word` checks the split against the model's own
+  examples. Change the model, regenerate that file.
+- Sensitivity 1–10 maps to the spotter's threshold and boost (`wakeTuning`);
+  those are starting points to tune on the real tablet.
+- Audio isn't handed to the spotter while Talk, the PIN pad, a ringing timer
+  or the screen's own sound is going (`kioskMakingSound`, which includes 0.7 s
+  of echo after speech). It keeps listening during music, since "stop the
+  music" is the point; a false wake costs one short Talk clip.
+- Six wakes within 10 minutes pause it for 15 (a TV saying something like
+  the name), so false wakes can't spend the day's Talk budget; a tap still
+  works. Browsers signed in to HomeHub (a parent's computer) never listen.
+- It stops when the page is hidden and during the optional quiet hours,
+  retries a lost microphone with back-off, and shows its state as a small dot
+  on the Talk button (green listening, amber a problem, grey otherwise).
+- Fully Kiosk settings for the wall tablet (names as of Fully Kiosk 1.5x;
+  check on the device): Web Content Settings → Enable Microphone Access and
+  the autoplay options (otherwise audio stays paused until the first tap, and
+  the dot says so); Device Management → Keep Screen On; nothing in Power
+  Settings that sleeps the screen or app; Android's microphone permission for
+  Fully Kiosk.
+- To try it locally, play `say -o x.wav --data-format=LEI16@16000 "…"` into a
+  fake `getUserMedia` (an AudioContext `MediaStreamDestination`), then restart
+  the listener by faking `document.visibilityState` hidden → visible.
+
 ## Agents (replacing Alexa with the wall screen)
 
 The goal is for the wall screen to replace an Amazon Alexa on a framed

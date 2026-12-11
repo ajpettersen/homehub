@@ -35,13 +35,28 @@ const NOTES = {
   // A gentle rising three-note chime for reminders, a brighter pair for timers.
   reminder: [523.25, 659.25, 783.99],
   timer: [880, 1174.66],
+  // Short and soft: "I heard my name, go ahead".
+  wake: [659.25, 987.77],
 };
+
+// When the screen itself is making sound (a chime, an alarm, speech), so the
+// wake-word listener can ignore its own voice. Time in ms since the epoch.
+let soundUntil = 0;
+function soundFor(ms: number) {
+  soundUntil = Math.max(soundUntil, Date.now() + ms);
+}
+
+/** True while (or just after) the screen chimes, rings or talks. */
+export function kioskMakingSound(): boolean {
+  const speaking = current !== null || ("speechSynthesis" in window && window.speechSynthesis.speaking);
+  return speaking || alarmTimer !== null || Date.now() < soundUntil;
+}
 
 export function playChime(kind: keyof typeof NOTES): Promise<void> {
   const ctx = audioContext();
   if (!ctx || ctx.state !== "running") return Promise.resolve();
   const start = ctx.currentTime + 0.02;
-  const step = kind === "reminder" ? 0.28 : 0.18;
+  const step = kind === "reminder" ? 0.28 : kind === "wake" ? 0.12 : 0.18;
   NOTES[kind].forEach((frequency, index) => {
     const oscillator = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -56,6 +71,7 @@ export function playChime(kind: keyof typeof NOTES): Promise<void> {
     oscillator.stop(at + 1);
   });
   const lengthMs = (NOTES[kind].length * step + 0.9) * 1000;
+  soundFor(lengthMs + 300);
   return new Promise(resolve => window.setTimeout(resolve, lengthMs));
 }
 
@@ -200,6 +216,8 @@ async function speakNow(line: Line): Promise<void> {
     });
   } finally {
     if (current === line) current = null;
+    // The room still echoes for a moment after the last word.
+    soundFor(700);
   }
 }
 

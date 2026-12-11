@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
 import { speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
@@ -431,13 +431,13 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
 }
 
 /** The big Talk button in the bottom bar. */
-export function VoiceButton({ phase, onListen, onStop, compact = false }: { phase: Phase; onListen: () => void; onStop: () => void; compact?: boolean }) {
+export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wakeLabel }: { phase: Phase; onListen: () => void; onStop: () => void; compact?: boolean; wake?: ReactNode; wakeLabel?: string | null }) {
   const listening = phase.kind === "listening" || phase.kind === "starting";
   return (
     <button
       type="button"
       onClick={listening ? onStop : onListen}
-      aria-label={listening ? "Stop listening" : "Talk to the screen"}
+      aria-label={listening ? "Stop listening" : wakeLabel ? `Talk to the screen. ${wakeLabel}` : "Talk to the screen"}
       aria-pressed={listening}
       className={`relative flex items-center justify-center rounded-[1.5rem] font-bold text-white ${compact
         ? "min-h-14 flex-col gap-0.5 text-sm min-[900px]:flex-row min-[900px]:gap-2 min-[900px]:text-base"
@@ -450,6 +450,7 @@ export function VoiceButton({ phase, onListen, onStop, compact = false }: { phas
         ? <Square className={compact ? "h-5 w-5 fill-current min-[900px]:h-6 min-[900px]:w-6" : "h-7 w-7 fill-current"} />
         : <Mic className={compact ? "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" : "h-8 w-8"} />}
       {listening ? "Stop" : "Talk"}
+      {wake}
     </button>
   );
 }

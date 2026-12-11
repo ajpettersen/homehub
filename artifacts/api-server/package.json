@@ -45,7 +45,8 @@
     "test:ecobee-client": "node ./test/run-test.mjs ecobee-client.test.ts",
     "test:simplisafe-client": "node ./test/run-test.mjs simplisafe-client.test.ts",
     "test:chore-points": "node ./test/run-test.mjs chore-points.integration.ts",
-    "auth": "node ./scripts/run-auth-cli.mjs"
+    "auth": "node ./scripts/run-auth-cli.mjs",
+    "test:wake-word": "node ./test/run-test.mjs wake-word.test.ts"
   },
   "dependencies": {
     "@workspace/api-zod": "workspace:*",

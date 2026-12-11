@@ -1,0 +1,31 @@
+import { Router } from "express";
+import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
+import { getWakeSettings } from "../lib/kioskWakeSettings";
+import { wakeKeywordLine } from "../lib/wakeWord";
+
+// What the wall screen listens for. The listening itself happens only on the
+// tablet: no audio comes here until the wake name is heard, and then it goes
+// through the ordinary Talk flow (/transcribe, /command) with all its limits.
+
+const router = Router();
+
+/** GET /api/kiosk/voice/wake — whether to listen, and for what. Read-only. */
+router.get("/kiosk/voice/wake", requireKioskPairing, async (req, res) => {
+  try {
+    const settings = await getWakeSettings(getKioskScope(res).householdId);
+    const keywords = settings.enabled && settings.wakeName ? wakeKeywordLine(settings.wakeName, settings.sensitivity) : null;
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      enabled: keywords !== null,
+      name: keywords ? settings.wakeName : null,
+      keywords,
+      quietStart: settings.quietStart,
+      quietEnd: settings.quietEnd,
+    });
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to load the wall screen wake word");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+export default router;
