@@ -1,0 +1,247 @@
+// The chore points ledger against a real Postgres: everything runs inside one
+// transaction, in a throwaway schema built from migration 0058, and is rolled
+// back at the end, so the database the test points at is left untouched.
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { eq, sql } from "drizzle-orm";
+import { db, pool, choresTable, rewardRequestsTable } from "@workspace/db";
+import {
+  adjustPoints,
+  approveRewardRequest,
+  awardChorePoints,
+  balanceOf,
+  childPointSummaries,
+  declineRewardRequest,
+  MAX_PENDING_PER_KID,
+  parseChorePoints,
+  parseRewardFields,
+  redeemReward,
+  requestReward,
+  takeBackChorePoints,
+} from "../src/lib/chorePoints";
+
+class Rollback extends Error {}
+
+// Pure parsing first.
+assert.deepEqual(parseChorePoints(undefined), { ok: true, value: undefined });
+assert.deepEqual(parseChorePoints(15), { ok: true, value: 15 });
+assert.equal(parseChorePoints(-1).ok, false);
+assert.equal(parseChorePoints(2.5).ok, false);
+assert.equal(parseChorePoints(1001).ok, false);
+assert.equal(parseChorePoints(null).ok, false);
+assert.deepEqual(parseRewardFields("  Pick   dinner ", "100"), { ok: true, title: "Pick dinner", cost: 100 });
+assert.equal(parseRewardFields("", 10).ok, false);
+assert.equal(parseRewardFields("x".repeat(61), 10).ok, false);
+assert.equal(parseRewardFields("Movie", 0).ok, false);
+
+const schemaName = `points_test_${crypto.randomUUID().replaceAll("-", "")}`;
+const migration = await readFile(
+  path.resolve(process.cwd(), "../../lib/db/migrations/0058_chore_points.sql"),
+  "utf8",
+);
+
+try {
+  await db.transaction(async tx => {
+    await tx.execute(sql.raw(`CREATE SCHEMA "${schemaName}"; SET LOCAL search_path TO "${schemaName}";`));
+    await tx.execute(sql.raw(`
+      CREATE TABLE households (id serial PRIMARY KEY);
+      CREATE TABLE properties (id serial PRIMARY KEY, household_id integer);
+      CREATE TABLE family_members (
+        id serial PRIMARY KEY,
+        household_id integer NOT NULL REFERENCES households(id),
+        name text NOT NULL,
+        role text NOT NULL,
+        color text NOT NULL DEFAULT '#000',
+        CONSTRAINT family_members_id_household_key UNIQUE (id, household_id)
+      );
+      CREATE TABLE chores (
+        id serial PRIMARY KEY,
+        title text NOT NULL,
+        assignee_id integer,
+        property_id integer NOT NULL,
+        frequency text NOT NULL DEFAULT 'weekly',
+        due_date date,
+        completed_at timestamptz,
+        completed_by text,
+        points integer NOT NULL DEFAULT 10,
+        reward_cents integer NOT NULL DEFAULT 0,
+        bundle_items jsonb NOT NULL DEFAULT '[]',
+        status text NOT NULL DEFAULT 'open',
+        completion_note text,
+        created_at timestamptz NOT NULL DEFAULT now()
+      );
+      INSERT INTO households (id) VALUES (1), (2);
+      INSERT INTO properties (id, household_id) VALUES (1, 1);
+      INSERT INTO family_members (id, household_id, name, role) VALUES
+        (1, 1, 'Sam', 'child'), (2, 1, 'Mom', 'parent'), (3, 2, 'Other kid', 'child'), (4, 1, 'Ava', 'child');
+    `));
+    await tx.execute(sql.raw(migration));
+
+    const H = 1;
+    const SAM = 1;
+    const by = "parent";
+
+    async function completeChore(id: number, at: Date) {
+      const [chore] = await tx.update(choresTable)
+        .set({ completedAt: at, status: "approved" })
+        .where(eq(choresTable.id, id)).returning();
+      return chore;
+    }
+
+    // ── Chore points: earned once per completion ──────────────────────────
+    const [dishes] = await tx.insert(choresTable).values({
+      title: "Dishes", assigneeId: SAM, propertyId: 1, points: 10,
+    }).returning();
+    const first = await completeChore(dishes.id, new Date("2026-12-01T10:00:00Z"));
+    assert.equal(await awardChorePoints(tx, { householdId: H, chore: first, createdBy: by }), 10);
+    // Approving / retrying the same completion credits nothing more.
+    assert.equal(await awardChorePoints(tx, { householdId: H, chore: first, createdBy: by }), 0);
+    assert.equal(await awardChorePoints(tx, { householdId: H, chore: first, createdBy: by }), 0);
+    assert.equal(await balanceOf(tx, H, SAM), 10);
+
+    // Points never go to a parent, another household's kid, or for 0-point chores.
+    const [adultChore] = await tx.insert(choresTable).values({ title: "Taxes", assigneeId: 2, propertyId: 1 }).returning();
+    assert.equal(await awardChorePoints(tx, { householdId: H, chore: await completeChore(adultChore.id, new Date()), createdBy: by }), 0);
+    const [foreignChore] = await tx.insert(choresTable).values({ title: "Sneaky", assigneeId: 3, propertyId: 1 }).returning();
+    assert.equal(await awardChorePoints(tx, { householdId: H, chore: await completeChore(foreignChore.id, new Date()), createdBy: by }), 0);
+    const [freeChore] = await tx.insert(choresTable).values({ title: "Free", assigneeId: SAM, propertyId: 1, points: 0 }).returning();
+    assert.equal(await awardChorePoints(tx, { householdId: H, chore: await completeChore(freeChore.id, new Date()), createdBy: by }), 0);
+    assert.equal(await balanceOf(tx, H, SAM), 10);
+
+    // ── Un-approve (take back): once, and the chore reopens ─────────────
+    const [earned] = await tx.execute<{ id: number }>(sql`SELECT id FROM point_transactions WHERE chore_id = ${dishes.id} AND type = 'chore'`)
+      .then(result => result.rows);
+    const back = await takeBackChorePoints(tx, { householdId: H, transactionId: earned.id, createdBy: by });
+    assert.equal(back.kind, "ok");
+    assert.equal(back.kind === "ok" && back.reopened, true);
+    assert.equal((await takeBackChorePoints(tx, { householdId: H, transactionId: earned.id, createdBy: by })).kind, "already");
+    assert.equal(await balanceOf(tx, H, SAM), 0);
+    const [reopened] = await tx.select().from(choresTable).where(eq(choresTable.id, dishes.id));
+    assert.equal(reopened.status, "open");
+    assert.equal(reopened.completedAt, null);
+    // Another household can't take back Sam's points.
+    assert.equal((await takeBackChorePoints(tx, { householdId: 2, transactionId: earned.id, createdBy: by })).kind, "missing");
+
+    // Doing it again for real is a new completion and earns again, once.
+    const second = await completeChore(dishes.id, new Date("2026-12-02T10:00:00Z"));
+    assert.equal(await awardChorePoints(tx, { householdId: H, chore: second, createdBy: by }), 10);
+    assert.equal(await awardChorePoints(tx, { householdId: H, chore: second, createdBy: by }), 0);
+    assert.equal(await balanceOf(tx, H, SAM), 10);
+
+    // Taking back an older completion leaves the current one done.
+    const third = await completeChore(dishes.id, new Date("2026-12-03T10:00:00Z"));
+    await awardChorePoints(tx, { householdId: H, chore: third, createdBy: by });
+    const [secondRow] = await tx.execute<{ id: number }>(sql`SELECT id FROM point_transactions WHERE chore_id = ${dishes.id} AND type = 'chore' AND occurrence_key = ${String(second.completedAt!.getTime())}`)
+      .then(result => result.rows);
+    const olderBack = await takeBackChorePoints(tx, { householdId: H, transactionId: secondRow.id, createdBy: by });
+    assert.equal(olderBack.kind === "ok" && olderBack.reopened, false);
+    assert.equal(await balanceOf(tx, H, SAM), 10);
+
+    // A paid chore keeps its money approval separate: taking back its points
+    // doesn't reopen it.
+    const [paid] = await tx.insert(choresTable).values({
+      title: "Mow", assigneeId: SAM, propertyId: 1, points: 40, rewardCents: 500,
+    }).returning();
+    const paidDone = await completeChore(paid.id, new Date("2026-12-04T10:00:00Z"));
+    assert.equal(await awardChorePoints(tx, { householdId: H, chore: paidDone, createdBy: by }), 40);
+    assert.equal(await awardChorePoints(tx, { householdId: H, chore: paidDone, createdBy: by }), 0);
+    assert.equal(await balanceOf(tx, H, SAM), 50);
+
+    // ── Rewards: a request can never take the balance below zero ─────────
+    const [movie] = await tx.execute<{ id: number }>(sql`INSERT INTO rewards (household_id, title, cost, created_by) VALUES (1, 'Movie night', 30, 'p') RETURNING id`).then(r => r.rows);
+    const [dinner] = await tx.execute<{ id: number }>(sql`INSERT INTO rewards (household_id, title, cost, created_by) VALUES (1, 'Pick dinner', 30, 'p') RETURNING id`).then(r => r.rows);
+    const [big] = await tx.execute<{ id: number }>(sql`INSERT INTO rewards (household_id, title, cost, created_by) VALUES (1, 'Theme park', 500, 'p') RETURNING id`).then(r => r.rows);
+    const [otherHouse] = await tx.execute<{ id: number }>(sql`INSERT INTO rewards (household_id, title, cost, created_by) VALUES (2, 'Not yours', 1, 'p') RETURNING id`).then(r => r.rows);
+
+    const tooBig = await requestReward(tx, { householdId: H, memberId: SAM, rewardId: big.id, source: "screen" });
+    assert.deepEqual(tooBig, { kind: "notEnough", available: 50, cost: 500 });
+    assert.equal((await requestReward(tx, { householdId: H, memberId: SAM, rewardId: otherHouse.id, source: "screen" })).kind, "missing");
+    assert.equal((await requestReward(tx, { householdId: H, memberId: 2, rewardId: movie.id, source: "screen" })).kind, "missing");
+    assert.equal((await requestReward(tx, { householdId: H, memberId: 3, rewardId: movie.id, source: "screen" })).kind, "missing");
+
+    const movieReq = await requestReward(tx, { householdId: H, memberId: SAM, rewardId: movie.id, source: "screen" });
+    assert.equal(movieReq.kind, "ok");
+    assert.equal(movieReq.kind === "ok" && movieReq.already, false);
+    // Requesting spends nothing.
+    assert.equal(await balanceOf(tx, H, SAM), 50);
+    // A second tap is the same request.
+    const again = await requestReward(tx, { householdId: H, memberId: SAM, rewardId: movie.id, source: "screen" });
+    assert.equal(again.kind === "ok" && again.already, true);
+    // 50 points with 30 already asked for: another 30 doesn't fit.
+    assert.deepEqual(
+      await requestReward(tx, { householdId: H, memberId: SAM, rewardId: dinner.id, source: "screen" }),
+      { kind: "notEnough", available: 20, cost: 30 },
+    );
+    const [summary] = (await childPointSummaries(tx, H)).filter(kid => kid.memberId === SAM);
+    assert.equal(summary.balance, 50);
+    assert.equal(summary.pendingPoints, 30);
+
+    // Approve spends exactly once.
+    const requestId = movieReq.kind === "ok" ? movieReq.request.id : 0;
+    assert.equal((await approveRewardRequest(tx, { householdId: 2, requestId, decidedBy: by })).kind, "missing");
+    assert.equal((await approveRewardRequest(tx, { householdId: H, requestId, decidedBy: by })).kind, "ok");
+    assert.equal((await approveRewardRequest(tx, { householdId: H, requestId, decidedBy: by })).kind, "ok");
+    assert.equal(await balanceOf(tx, H, SAM), 20);
+    assert.equal((await declineRewardRequest(tx, { householdId: H, requestId, decidedBy: by })).kind, "notPending");
+
+    // A parent taking points back after a request was made: approval then
+    // refuses rather than going below zero.
+    const dinnerReq = await requestReward(tx, { householdId: H, memberId: SAM, rewardId: dinner.id, source: "screen" });
+    assert.equal(dinnerReq.kind, "notEnough");
+    await adjustPoints(tx, { householdId: H, memberId: SAM, points: 15, note: "Helped Grandma", createdBy: by });
+    const dinnerReq2 = await requestReward(tx, { householdId: H, memberId: SAM, rewardId: dinner.id, source: "screen" });
+    assert.equal(dinnerReq2.kind, "ok");
+    await adjustPoints(tx, { householdId: H, memberId: SAM, points: -20, note: "Fibbed about homework", createdBy: by });
+    assert.equal(await balanceOf(tx, H, SAM), 15);
+    const refused = await approveRewardRequest(tx, { householdId: H, requestId: dinnerReq2.kind === "ok" ? dinnerReq2.request.id : 0, decidedBy: by });
+    assert.deepEqual(refused, { kind: "notEnough", available: 15, cost: 30 });
+    assert.equal(await balanceOf(tx, H, SAM), 15);
+    assert.equal((await declineRewardRequest(tx, { householdId: H, requestId: dinnerReq2.kind === "ok" ? dinnerReq2.request.id : 0, decidedBy: by })).kind, "ok");
+
+    // Direct redeem checks the balance too, and spends once.
+    assert.deepEqual(
+      await redeemReward(tx, { householdId: H, memberId: SAM, rewardId: movie.id, decidedBy: by }),
+      { kind: "notEnough", available: 15, cost: 30 },
+    );
+    await adjustPoints(tx, { householdId: H, memberId: SAM, points: 15, note: "Bonus", createdBy: by });
+    assert.equal((await redeemReward(tx, { householdId: H, memberId: SAM, rewardId: movie.id, decidedBy: by })).kind, "ok");
+    assert.equal(await balanceOf(tx, H, SAM), 0);
+
+    // Adjustments only for this household's kids.
+    assert.equal((await adjustPoints(tx, { householdId: H, memberId: 3, points: 5, note: "x", createdBy: by })).kind, "missing");
+    assert.equal((await adjustPoints(tx, { householdId: H, memberId: 2, points: 5, note: "x", createdBy: by })).kind, "missing");
+
+    // At most a few waiting requests per kid.
+    const AVA = 4;
+    await adjustPoints(tx, { householdId: H, memberId: AVA, points: 1000, note: "Start", createdBy: by });
+    const rewardIds: number[] = [];
+    for (let i = 0; i <= MAX_PENDING_PER_KID; i++) {
+      const [row] = await tx.execute<{ id: number }>(sql`INSERT INTO rewards (household_id, title, cost, created_by) VALUES (1, ${`R${i}`}, 1, 'p') RETURNING id`).then(r => r.rows);
+      rewardIds.push(row.id);
+    }
+    for (let i = 0; i < MAX_PENDING_PER_KID; i++) {
+      assert.equal((await requestReward(tx, { householdId: H, memberId: AVA, rewardId: rewardIds[i], source: "screen" })).kind, "ok");
+    }
+    assert.equal((await requestReward(tx, { householdId: H, memberId: AVA, rewardId: rewardIds[MAX_PENDING_PER_KID], source: "screen" })).kind, "tooManyPending");
+
+    // The database itself refuses a second spend for one request.
+    const [approved] = await tx.select().from(rewardRequestsTable).where(eq(rewardRequestsTable.id, requestId));
+    await tx.execute(sql.raw("SAVEPOINT dup"));
+    await assert.rejects(tx.execute(sql`INSERT INTO point_transactions (household_id, member_id, points, type, description, reward_request_id, created_by) VALUES (1, 1, -30, 'reward', 'dup', ${approved.id}, 'p')`));
+    await tx.execute(sql.raw("ROLLBACK TO SAVEPOINT dup"));
+    // ...and a second credit for one chore completion.
+    await tx.execute(sql.raw("SAVEPOINT dup2"));
+    await assert.rejects(tx.execute(sql`INSERT INTO point_transactions (household_id, member_id, points, type, description, chore_id, occurrence_key, created_by) VALUES (1, 1, 10, 'chore', 'dup', ${dishes.id}, ${String(third.completedAt!.getTime())}, 'p')`));
+    await tx.execute(sql.raw("ROLLBACK TO SAVEPOINT dup2"));
+
+    throw new Rollback();
+  });
+} catch (err) {
+  if (!(err instanceof Rollback)) throw err;
+} finally {
+  await pool.end();
+}
+
+console.log("chore points ledger tests passed");

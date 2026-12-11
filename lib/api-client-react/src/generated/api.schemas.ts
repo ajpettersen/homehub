@@ -1264,6 +1264,109 @@ export interface CreateWalletTransactionInput {
   description: string;
 }
 
+export type PointTransactionType = typeof PointTransactionType[keyof typeof PointTransactionType];
+
+
+export const PointTransactionType = {
+  chore: 'chore',
+  chore_undo: 'chore_undo',
+  reward: 'reward',
+  adjustment: 'adjustment',
+} as const;
+
+export interface PointTransaction {
+  id: string;
+  memberId: string;
+  /** Signed change in points */
+  points: number;
+  type: PointTransactionType;
+  description: string;
+  createdAt: string;
+  canTakeBack: boolean;
+}
+
+export interface ChildPoints {
+  memberId: string;
+  name: string;
+  color: string;
+  balance: number;
+  /** Points that waiting requests would spend if approved */
+  pendingPoints: number;
+}
+
+export interface Reward {
+  id: string;
+  title: string;
+  cost: number;
+}
+
+export type RewardRequestStatus = typeof RewardRequestStatus[keyof typeof RewardRequestStatus];
+
+
+export const RewardRequestStatus = {
+  pending: 'pending',
+  approved: 'approved',
+  declined: 'declined',
+} as const;
+
+export type RewardRequestSource = typeof RewardRequestSource[keyof typeof RewardRequestSource];
+
+
+export const RewardRequestSource = {
+  screen: 'screen',
+  app: 'app',
+} as const;
+
+export interface RewardRequest {
+  id: string;
+  memberId: string;
+  memberName: string;
+  rewardId?: string | null;
+  title: string;
+  cost: number;
+  status: RewardRequestStatus;
+  source: RewardRequestSource;
+  createdAt: string;
+  decidedAt?: string | null;
+}
+
+export interface PointsOverview {
+  kids: ChildPoints[];
+  rewards: Reward[];
+  pendingRequests: RewardRequest[];
+}
+
+export interface AdjustPointsInput {
+  points: number;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  note: string;
+}
+
+export interface TakeBackResult {
+  points: number;
+  reopened: boolean;
+}
+
+export interface RewardInput {
+  /**
+     * @minLength 1
+     * @maxLength 60
+     */
+  title: string;
+  /**
+     * @minimum 1
+     * @maximum 100000
+     */
+  cost: number;
+}
+
+export interface RedeemRewardInput {
+  memberId: string;
+}
+
 export interface GroceryList {
   id: string;
   name: string;

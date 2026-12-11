@@ -1,0 +1,277 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
+
+// Chore points on the wall screen: each kid's balance, and asking for a
+// reward. Asking spends nothing: a parent approves or declines it in the
+// signed-in app. The screen never grants, adjusts or spends points, and the
+// server re-checks everything (who, which reward, enough points).
+
+export interface KioskPointsKid {
+  memberId: string; name: string; color: string; initials: string | null;
+  balance: number;
+  /** Balance less what this kid has already asked for. */
+  available: number;
+  /** Has a request waiting for a parent. */
+  waiting: boolean;
+}
+export interface KioskReward { id: string; title: string; cost: number }
+export interface KioskPoints { kids: KioskPointsKid[]; rewards: KioskReward[] }
+
+export const POINTS_BAR_HEIGHT = 64;
+const ROW = 80;
+const PAGER = 72;
+/** Rewards go in two columns once the list is this wide (landscape, laptop, monitor). */
+const TWO_COLUMNS = 840;
+/** The sheet's padding, title row and "to spend" line around the rewards, plus room for an error line. */
+const PICK_CHROME = { compact: 148 + 40, normal: 172 + 40 };
+const CONFIRM_MS = 4_000;
+const DONE_CLOSE_MS = 5_000;
+
+function pts(n: number) {
+  return `${n.toLocaleString()} ${n === 1 ? "pt" : "pts"}`;
+}
+
+function KidDot({ kid, size = "h-10 w-10 text-sm" }: { kid: KioskPointsKid; size?: string }) {
+  return (
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-bold text-white ${size}`} style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
+      {kid.initials ?? kid.name.charAt(0)}
+    </span>
+  );
+}
+
+/** One line above the Chores tab's list: each kid's stars and a Rewards button. */
+export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: () => void }) {
+  return (
+    <div className="@container flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: POINTS_BAR_HEIGHT }}>
+      {/* Kids that don't fit wrap onto a hidden second line: never one cut in half. */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 overflow-hidden" style={{ height: POINTS_BAR_HEIGHT }}>
+        {points.kids.map(kid => (
+          <span key={kid.memberId} className="flex shrink-0 items-center gap-1.5 text-xl font-bold tabular-nums" style={{ height: POINTS_BAR_HEIGHT }} aria-label={`${kid.name}: ${pts(kid.balance)}`}>
+            <KidDot kid={kid} size="h-9 w-9 text-sm" />
+            <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />
+            {kid.balance.toLocaleString()}
+          </span>
+        ))}
+      </div>
+      {points.rewards.length > 0 && (
+        <button type="button" onClick={onOpen} aria-label="Rewards" className="flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full bg-amber-100 px-3 text-lg font-bold text-amber-900 active:bg-amber-200 @[36rem]:px-5 dark:bg-amber-500/20 dark:text-amber-200">
+          {/* A narrow screen keeps the kids' stars and shows just the gift. */}
+          <Gift className="h-6 w-6" /> <span className="hidden @[36rem]:inline">Rewards</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { width: number; height: number }] {
+  const ref = useRef<T | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => setSize(current => current.width === element.clientWidth && current.height === element.clientHeight
+      ? current
+      : { width: element.clientWidth, height: element.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, size];
+}
+
+type Step =
+  | { kind: "who" }
+  | { kind: "pick"; kid: KioskPointsKid }
+  | { kind: "done"; kid: KioskPointsKid; title: string; already: boolean };
+
+/**
+ * "Who's asking?", then the rewards that kid can ask for, a page at a time.
+ * Tap a reward, tap again to confirm. Nothing scrolls.
+ */
+export function RewardsSheet({ points, compact, onClose, onRequested }: {
+  points: KioskPoints; compact: boolean; onClose: () => void; onRequested: () => void;
+}) {
+  const [step, setStep] = useState<Step>(() => points.kids.length === 1 ? { kind: "pick", kid: points.kids[0] } : { kind: "who" });
+  // Rows the rewards need at the sheet's width: the sheet grows to show them
+  // all when the screen has room (the portrait tablet fits a dozen), and ends
+  // with the list rather than leaving a tall empty card.
+  const [pickRows, setPickRows] = useState(0);
+
+  useEffect(() => {
+    if (step.kind !== "done") return;
+    const timer = window.setTimeout(onClose, DONE_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [step, onClose]);
+
+  const title = step.kind === "pick" ? `${step.kid.name}'s rewards` : step.kind === "done" ? "Asked!" : "Who's asking?";
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label={title}
+        onClick={event => event.stopPropagation()}
+        className={`flex w-full max-w-5xl flex-col rounded-[2.25rem] bg-card shadow-2xl ${step.kind === "pick" ? "h-full" : "max-h-full"} ${compact ? "p-5" : "p-7"}`}
+        style={step.kind === "pick" ? { maxHeight: pickRows > 0 ? pickRows * ROW + PICK_CHROME[compact ? "compact" : "normal"] : "56rem" } : undefined}
+      >
+        <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-3" : "mb-5"}`}>
+          {step.kind === "pick" && points.kids.length > 1 && (
+            <button type="button" onClick={() => setStep({ kind: "who" })} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Back to who's asking">
+              <ChevronLeft className="h-8 w-8" />
+            </button>
+          )}
+          <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}>
+            <Gift className="h-9 w-9 shrink-0 text-amber-500" /> <span className="truncate">{title}</span>
+          </h2>
+          <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
+            <X className="h-8 w-8" />
+          </button>
+        </div>
+
+        {step.kind === "who" && <WhoStep kids={points.kids} onPick={kid => setStep({ kind: "pick", kid })} />}
+        {step.kind === "pick" && (
+          <PickStep
+            kid={step.kid}
+            rewards={points.rewards}
+            onRows={setPickRows}
+            onAsked={(title, already) => { setStep({ kind: "done", kid: step.kid, title, already }); onRequested(); }}
+          />
+        )}
+        {step.kind === "done" && (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-center">
+            <span className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-14 w-14" /></span>
+            <p className="line-clamp-2 max-w-2xl text-3xl font-bold">{step.title}</p>
+            <p className="max-w-2xl text-2xl text-muted-foreground">
+              {step.already ? "Already asked. " : ""}A parent will say yes or no in the HomeHub app. No points are spent until then.
+            </p>
+            <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-xl font-bold text-primary-foreground">OK</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function WhoStep({ kids, onPick }: { kids: KioskPointsKid[]; onPick: (kid: KioskPointsKid) => void }) {
+  const shown = kids.slice(0, 9);
+  // One row for up to three kids, then rows of two or three: tiles sized to
+  // their content (shrinking on a short window), never stretched into empty glass.
+  const cols = shown.length === 4 ? 2 : Math.max(1, Math.min(shown.length, 3));
+  return (
+    <div className="grid min-h-0 gap-3 overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: "minmax(0,12rem)" }}>
+      {shown.map(kid => (
+        <button key={kid.memberId} type="button" onClick={() => onPick(kid)} className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10">
+          <KidDot kid={kid} size="h-16 w-16 text-2xl" />
+          <span className="max-w-full truncate text-2xl font-bold">{kid.name}</span>
+          <span className="flex items-center gap-1.5 text-xl font-semibold tabular-nums text-muted-foreground">
+            <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" /> {pts(kid.balance)}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function PickStep({ kid, rewards, onRows, onAsked }: {
+  kid: KioskPointsKid; rewards: KioskReward[]; onRows: (rows: number) => void; onAsked: (title: string, already: boolean) => void;
+}) {
+  const [ref, { width, height }] = useSize<HTMLDivElement>();
+  const [page, setPage] = useState(0);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = window.setTimeout(() => setConfirming(null), CONFIRM_MS);
+    return () => window.clearTimeout(timer);
+  }, [confirming]);
+
+  const cols = width >= TWO_COLUMNS ? 2 : 1;
+  const rowsNeeded = Math.max(1, Math.ceil(rewards.length / cols));
+  useEffect(() => { if (width > 0) onRows(rowsNeeded); }, [width, rowsNeeded, onRows]);
+  const fitsAll = height === 0 || Math.ceil(rewards.length / cols) * ROW <= height;
+  const perPage = fitsAll ? Math.max(1, rewards.length) : Math.max(1, Math.floor((height - PAGER) / ROW)) * cols;
+  const pages = Math.max(1, Math.ceil(rewards.length / perPage));
+  const shown = Math.min(page, pages - 1);
+  const visible = rewards.slice(shown * perPage, shown * perPage + perPage);
+
+  const ask = async (reward: KioskReward) => {
+    if (confirming !== reward.id) { setError(null); setConfirming(reward.id); return; }
+    setSaving(true);
+    try {
+      const response = await fetch(`/api/kiosk/rewards/${encodeURIComponent(reward.id)}/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberId: kid.memberId }),
+      });
+      const body = await response.json().catch(() => null) as { error?: string; already?: boolean; title?: string } | null;
+      if (!response.ok) { setError(body?.error ?? "Couldn't ask. Try again."); setConfirming(null); return; }
+      onAsked(body?.title ?? reward.title, body?.already === true);
+    } catch {
+      setError("No connection. Try again in a moment.");
+      setConfirming(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <p className="mb-3 flex shrink-0 items-center gap-2 text-xl text-muted-foreground">
+        <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />
+        <span className="font-bold tabular-nums text-foreground">{pts(kid.available)}</span> to spend
+        {kid.waiting ? <span className="truncate">· some already asked for</span> : null}
+      </p>
+      {error && <p role="alert" className="mb-2 shrink-0 truncate text-lg font-semibold text-destructive">{error}</p>}
+      <div ref={ref} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <ul className="grid min-h-0 flex-1 content-start gap-x-10 overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: ROW }}>
+          {visible.map((reward, index) => {
+            const short = reward.cost - kid.available;
+            const canAsk = short <= 0;
+            const isConfirming = confirming === reward.id;
+            const lastRow = index >= visible.length - (visible.length % cols || cols);
+            return (
+              <li key={reward.id} className={`flex min-w-0 items-center gap-4 ${lastRow ? "" : "border-b border-border/60"}`}>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-2xl font-semibold">{reward.title}</p>
+                  <p className="text-lg tabular-nums text-muted-foreground">{pts(reward.cost)}</p>
+                </div>
+                {canAsk ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void ask(reward)}
+                    aria-label={isConfirming ? `Confirm asking for ${reward.title}` : `Ask for ${reward.title}`}
+                    className={`flex min-h-14 shrink-0 items-center gap-2 rounded-full px-5 text-lg font-bold transition-colors ${isConfirming
+                      ? "bg-amber-500 text-white shadow-md shadow-amber-500/30"
+                      : "border-2 border-amber-500/50 text-amber-800 active:bg-amber-500/10 dark:text-amber-300"}`}
+                  >
+                    {saving && isConfirming ? <Loader2 className="h-6 w-6 animate-spin" /> : <Gift className="h-6 w-6" />}
+                    {isConfirming ? "Tap to ask" : "Ask"}
+                  </button>
+                ) : (
+                  <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-muted px-4 py-2 text-lg font-semibold tabular-nums text-muted-foreground" aria-label={`${pts(short)} to go`}>
+                    <Star className="h-4 w-4 text-amber-500" aria-hidden="true" />{short.toLocaleString()} to go
+                  </span>
+                )}
+              </li>
+            );
+          })}
+          {rewards.length === 0 && <li className="col-span-full py-6 text-2xl text-muted-foreground">No rewards yet. A parent can add some in the app.</li>}
+        </ul>
+        {pages > 1 && (
+          <div style={{ height: PAGER }} className="flex shrink-0 items-center gap-3 pt-2">
+            <button type="button" disabled={shown === 0} onClick={() => { setPage(shown - 1); setConfirming(null); }} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-muted/70 text-xl font-bold active:bg-muted disabled:opacity-35">
+              <ChevronLeft className="h-7 w-7" /> Back
+            </button>
+            <span className="w-24 text-center text-lg font-semibold tabular-nums text-muted-foreground">{shown + 1} of {pages}</span>
+            <button type="button" disabled={shown >= pages - 1} onClick={() => { setPage(shown + 1); setConfirming(null); }} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-xl font-bold text-primary-foreground active:bg-primary/90 disabled:opacity-35">
+              Next <ChevronRight className="h-7 w-7" />
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

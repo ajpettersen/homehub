@@ -9,6 +9,9 @@ import {
   parseDuration,
   parseVoiceCommand,
   planMusic,
+  pointsReply,
+  POINTS_CHANGE_REPLY,
+  REWARD_BY_TAP_REPLY,
   searchPlayReply,
   voiceNeedsAi,
   remindersReply,
@@ -493,6 +496,41 @@ check("clip size and length limits", () => {
   assert.equal((checkVoiceClip(wav(WAV_MAX_SECONDS + 1)) as { status: number }).status, 413);
   assert.equal((checkVoiceClip(wav(3, { sampleRate: 48000, channels: 2 })) as { status: number }).status, 413, "too big to read");
   assert.equal((checkVoiceClip(wav(15, { byteRate: 16000 * 2 * 100 })) as { status: number }).status, 415);
+});
+
+// --- Chore points (read-only) -------------------------------------------------
+expectAction("how many points does Emma have", { type: "read", topic: "points", person: "emma" });
+expectAction("how many points do I have", { type: "read", topic: "points", person: null });
+expectAction("what are my points", { type: "read", topic: "points", person: null });
+expectAction("what's Liam's points", { type: "read", topic: "points", person: "liam" });
+expectAction("how many points has Noah got", { type: "read", topic: "points", person: "noah" });
+expectAction("how many points does everyone have", { type: "read", topic: "points", person: null });
+// Fantasy still wins when it's about a team or a game.
+expectAction("how many points does my team have", { type: "read", topic: "fantasy" });
+check("a scoring question isn't chore points", () => {
+  const action = parse("how many points did Liam score");
+  assert.ok(!(action.type === "read" && action.topic === "points"), JSON.stringify(action));
+});
+// Never a change, and rewards are asked for by tapping.
+expectAction("give Emma 50 points", { type: "refused", reply: POINTS_CHANGE_REPLY });
+expectAction("spend my points", { type: "refused", reply: POINTS_CHANGE_REPLY });
+expectAction("I want a reward", { type: "refused", reply: REWARD_BY_TAP_REPLY });
+expectAction("can I get the pick dinner reward", { type: "refused", reply: REWARD_BY_TAP_REPLY });
+// Money talk is still money talk.
+expectType("how much allowance do I have", "refused");
+check("points questions never go to the AI", () => {
+  for (const text of ["how many points does Emma have", "how many points do I have"]) {
+    assert.equal(voiceNeedsAi(parse(text), text), false, text);
+  }
+});
+check("points replies", () => {
+  const kids = [{ name: "Emma Smith", balance: 120 }, { name: "Liam", balance: 1 }, { name: "Noah", balance: 0 }];
+  assert.equal(pointsReply(kids, "emma"), "Emma has 120 points.");
+  assert.equal(pointsReply(kids, "li"), "Liam has 1 point.");
+  assert.equal(pointsReply(kids, "zoe"), "I don't know anyone called zoe with points.");
+  assert.equal(pointsReply(kids, null), "Emma has 120 points, Liam has 1 point and Noah has 0 points.");
+  assert.equal(pointsReply([kids[1]], null), "Liam has 1 point.");
+  assert.equal(pointsReply([], null), "No one has any points yet. Checking off chores earns them.");
 });
 
 if (failures > 0) {

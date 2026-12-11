@@ -26,6 +26,7 @@ import {
 } from "../lib/propertyAuthorization";
 import type { Request, Response } from "express";
 import { getEffectiveClerkId } from "../lib/effectiveClerkId";
+import { isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import { lookup as dnsLookup } from "node:dns/promises";
 import net from "node:net";
 import http from "node:http";
@@ -2525,8 +2526,10 @@ async function executeAiAction(
       const frequency = cleanActionString(args.frequency, "frequency", 20);
       if (!(VALID_CHORE_FREQUENCIES as readonly string[]).includes(frequency)) throw new Error("Invalid chore frequency");
       const dueDate = args.dueDate === undefined || args.dueDate === null ? null : parseActionDate(args.dueDate, "dueDate");
-      const points = args.points === undefined || args.points === null ? 10 : Number(args.points);
-      if (!Number.isInteger(points) || points < 0 || points > 1000) throw new Error("points must be a whole number from 0 to 1000");
+      const asked = args.points === undefined || args.points === null ? 10 : Number(args.points);
+      if (!Number.isInteger(asked) || asked < 0 || asked > 1000) throw new Error("points must be a whole number from 0 to 1000");
+      // Points are a parent's call (they turn into rewards); anyone else's chore is worth 0.
+      const points = isApprovedLinkedAdultScope(context.scope) ? asked : 0;
       const assigneeId = args.assigneeId === undefined || args.assigneeId === null ? null : Number(args.assigneeId);
       let assigneeName: string | null = null;
       if (assigneeId !== null) {

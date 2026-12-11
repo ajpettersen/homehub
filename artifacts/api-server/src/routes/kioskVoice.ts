@@ -25,6 +25,7 @@ import {
   remindersReply,
   timerReply,
   todayReply,
+  pointsReply,
   weatherReply,
   type SpokenEvent,
   type VoiceAction,
@@ -41,6 +42,7 @@ import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClien
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
 import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/espnFantasyLeagues";
+import { kioskPoints } from "../lib/chorePoints";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { pickBestResult, searchMusic } from "../lib/musicSearch";
 import { sonosConfig } from "../lib/sonosClient";
@@ -265,6 +267,10 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
     awaitingApproval: chore.status === "pending",
   }));
   switch (action.topic) {
+    case "points": {
+      const found = await kioskPoints(scope.householdId).catch(() => null);
+      return found ? pointsReply(found.kids, action.person ?? null) : "Sorry, I couldn't check points just now.";
+    }
     case "fantasy":
       return fantasySpokenReply(await loadKioskFantasy(scope.householdId).catch(() => null), action.person ?? null);
     case "chores":
@@ -334,9 +340,19 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
   if (chore.status === "pending") {
     return { ok: false as const, reply: `${chore.title} is already waiting for a parent to approve it.` };
   }
-  const result = await markChoreComplete(chore.id, scope.propertyIds, chore.assigneeName ?? "Wall screen", null);
+  const result = await markChoreComplete(chore.id, scope, chore.assigneeName ?? "Wall screen", null);
   if (result.kind === "missing") return { ok: false as const, reply: `${chore.title} is already done.` };
-  if (result.kind === "conflict") return { ok: false as const, reply: `${chore.title} is already waiting for a parent to approve it.` };
+  if (result.kind === "conflict") {
+    return {
+      ok: false as const,
+      reply: result.error === "That chore is already done"
+        ? `${chore.title} is already checked off.`
+        : `${chore.title} is already waiting for a parent to approve it.`,
+    };
+  }
+  const earned = result.pointsEarned > 0 && chore.assigneeName
+    ? ` That's ${result.pointsEarned} ${result.pointsEarned === 1 ? "point" : "points"} for ${chore.assigneeName.split(" ")[0]}.`
+    : "";
   return {
     ok: true as const,
     choreId: String(chore.id),
@@ -344,7 +360,7 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
     status: result.status,
     reply: result.status === "pending"
       ? `Nice work! ${chore.title} is checked off and waiting for a parent to approve it.`
-      : `Nice work! ${chore.title} is checked off.`,
+      : `Nice work! ${chore.title} is checked off.${earned}`,
   };
 }
 

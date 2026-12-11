@@ -24,6 +24,8 @@ tags:
     description: Chore assignments and tracking
   - name: wallets
     description: Virtual child wallets and immutable ledger entries
+  - name: points
+    description: Chore reward points, rewards and kids' reward requests
   - name: grocery
     description: Grocery lists and items
   - name: stores
@@ -762,6 +764,212 @@ paths:
                 $ref: "#/components/schemas/WalletTransaction"
         "403":
           description: Approved linked adult required
+
+  /points:
+    get:
+      operationId: getPoints
+      tags: [points]
+      summary: Each child's points, the household's rewards, and waiting reward requests
+      responses:
+        "200":
+          description: Points overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PointsOverview"
+
+  /points/{memberId}/history:
+    get:
+      operationId: getPointHistory
+      tags: [points]
+      summary: A child's latest 50 point changes, newest first
+      parameters:
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Ledger entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PointTransaction"
+
+  /points/{memberId}/adjust:
+    post:
+      operationId: adjustPoints
+      tags: [points]
+      summary: A parent adds or removes points with a note
+      parameters:
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdjustPointsInput"
+      responses:
+        "201":
+          description: The ledger entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PointTransaction"
+        "403":
+          description: Approved linked adult required
+
+  /points/transactions/{id}/take-back:
+    post:
+      operationId: takeBackChorePoints
+      tags: [points]
+      summary: Take back the points from one chore completion (reopens an unpaid chore if it's still that completion)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Taken back
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TakeBackResult"
+        "409":
+          description: Already taken back
+
+  /rewards:
+    post:
+      operationId: createReward
+      tags: [points]
+      summary: Add a reward kids can spend points on
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RewardInput"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reward"
+
+  /rewards/{id}:
+    put:
+      operationId: updateReward
+      tags: [points]
+      summary: Rename or reprice a reward (waiting requests keep their price)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RewardInput"
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reward"
+    delete:
+      operationId: deleteReward
+      tags: [points]
+      summary: Remove a reward
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Removed
+
+  /rewards/{id}/redeem:
+    post:
+      operationId: redeemReward
+      tags: [points]
+      summary: A parent gives a child a reward now, spending the points
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RedeemRewardInput"
+      responses:
+        "200":
+          description: Redeemed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RewardRequest"
+        "409":
+          description: Not enough points
+
+  /reward-requests/{id}/approve:
+    post:
+      operationId: approveRewardRequest
+      tags: [points]
+      summary: Approve a child's reward request, spending the points once
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Approved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RewardRequest"
+        "409":
+          description: Not enough points, or already decided
+
+  /reward-requests/{id}/decline:
+    post:
+      operationId: declineRewardRequest
+      tags: [points]
+      summary: Decline a child's reward request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Declined
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RewardRequest"
 
   /grocery-lists:
     get:
@@ -3821,6 +4029,143 @@ components:
           type: string
           minLength: 1
       required: [amountCents, type, description]
+
+    PointTransaction:
+      type: object
+      properties:
+        id:
+          type: string
+        memberId:
+          type: string
+        points:
+          type: integer
+          description: Signed change in points
+        type:
+          type: string
+          enum: [chore, chore_undo, reward, adjustment]
+        description:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        canTakeBack:
+          type: boolean
+      required: [id, memberId, points, type, description, createdAt, canTakeBack]
+
+    ChildPoints:
+      type: object
+      properties:
+        memberId:
+          type: string
+        name:
+          type: string
+        color:
+          type: string
+        balance:
+          type: integer
+        pendingPoints:
+          type: integer
+          description: Points that waiting requests would spend if approved
+      required: [memberId, name, color, balance, pendingPoints]
+
+    Reward:
+      type: object
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        cost:
+          type: integer
+      required: [id, title, cost]
+
+    RewardRequest:
+      type: object
+      properties:
+        id:
+          type: string
+        memberId:
+          type: string
+        memberName:
+          type: string
+        rewardId:
+          type: string
+          nullable: true
+        title:
+          type: string
+        cost:
+          type: integer
+        status:
+          type: string
+          enum: [pending, approved, declined]
+        source:
+          type: string
+          enum: [screen, app]
+        createdAt:
+          type: string
+          format: date-time
+        decidedAt:
+          type: string
+          format: date-time
+          nullable: true
+      required: [id, memberId, memberName, title, cost, status, source, createdAt]
+
+    PointsOverview:
+      type: object
+      properties:
+        kids:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChildPoints"
+        rewards:
+          type: array
+          items:
+            $ref: "#/components/schemas/Reward"
+        pendingRequests:
+          type: array
+          items:
+            $ref: "#/components/schemas/RewardRequest"
+      required: [kids, rewards, pendingRequests]
+
+    AdjustPointsInput:
+      type: object
+      properties:
+        points:
+          type: integer
+        note:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required: [points, note]
+
+    TakeBackResult:
+      type: object
+      properties:
+        points:
+          type: integer
+        reopened:
+          type: boolean
+      required: [points, reopened]
+
+    RewardInput:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 60
+        cost:
+          type: integer
+          minimum: 1
+          maximum: 100000
+      required: [title, cost]
+
+    RedeemRewardInput:
+      type: object
+      properties:
+        memberId:
+          type: string
+      required: [memberId]
 
     GroceryList:
       type: object

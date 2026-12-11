@@ -6,11 +6,13 @@ import {
   propertiesTable,
   walletTransactionsTable,
 } from "@workspace/db";
-import { eq, and, inArray, lt } from "drizzle-orm";
+import { eq, and, inArray, isNull, lt } from "drizzle-orm";
 import {
   getApprovedHouseholdScope,
+  isApprovedLinkedAdultScope,
   requireApprovedLinkedAdult,
 } from "../middlewares/requireApprovedHousehold";
+import { awardChorePoints, occurrenceKeyFor, parseChorePoints } from "../lib/chorePoints";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 
 const router = Router();
@@ -94,12 +96,6 @@ function completionWindowElapsed(
     case "monthly": return ageHours >= 28 * 24;
     default: return ageHours >= 20;
   }
-}
-
-function occurrenceKeyFor(completedAt: Date) {
-  // `Date#getTime()` has millisecond precision and survives a PG timestamp
-  // round-trip, unlike a locale/string representation.
-  return String(completedAt.getTime());
 }
 
 /**
@@ -269,6 +265,11 @@ router.post("/chores", async (req, res) => {
       res.status(400).json({ error: paidFields.error });
       return;
     }
+    const parsedPoints = parseChorePoints(points);
+    if (!parsedPoints.ok) {
+      res.status(400).json({ error: parsedPoints.error });
+      return;
+    }
     if ((paidFields.reward ?? 0) > 0) {
       if (assignee.value === null) {
         res.status(400).json({ error: "Paid chores require a child assignee" });
@@ -294,7 +295,9 @@ router.post("/chores", async (req, res) => {
         propertyId: propertyIdNum,
         frequency,
         dueDate: dueDate ?? null,
-        points: points ?? 10,
+        // Points are a parent's call: anyone else's new chore is worth 0
+        // until a parent sets it, so nobody can mint their own points.
+        points: isApprovedLinkedAdultScope(scope) ? parsedPoints.value ?? 10 : 0,
         rewardCents: paidFields.reward ?? 0,
         bundleItems: paidFields.bundleItems ?? [],
         status: "open",
@@ -355,9 +358,24 @@ router.put("/chores/:id", async (req, res) => {
       res.status(409).json({ error: "A submitted or approved paid chore cannot be edited" });
       return;
     }
+    // Only a parent changes what a chore is worth, or who earns its points.
+    if (!isApprovedLinkedAdultScope(scope)) {
+      const pointsChange = points !== undefined && Number(points) !== existing.points;
+      const assigneeChange = assigneeId !== undefined && existing.points > 0
+        && String(assigneeId ?? "") !== String(existing.assigneeId ?? "");
+      if (pointsChange || assigneeChange) {
+        res.status(403).json({ error: "Only a parent can change a chore's points or who earns them" });
+        return;
+      }
+    }
     const paidFields = parsePaidChoreFields(rewardCents, bundleItems);
     if ("error" in paidFields) {
       res.status(400).json({ error: paidFields.error });
+      return;
+    }
+    const parsedPoints = parseChorePoints(points);
+    if (!parsedPoints.ok) {
+      res.status(400).json({ error: parsedPoints.error });
       return;
     }
 
@@ -414,7 +432,7 @@ router.put("/chores/:id", async (req, res) => {
         ...(propertyIdNum !== undefined && { propertyId: propertyIdNum }),
         ...(frequency !== undefined && { frequency }),
         ...(dueDate !== undefined && { dueDate: dueDate ?? null }),
-        ...(points !== undefined && { points }),
+        ...(parsedPoints.value !== undefined && { points: parsedPoints.value }),
         ...(paidFields.reward !== undefined && { rewardCents: paidFields.reward }),
         ...(paidFields.bundleItems !== undefined && { bundleItems: paidFields.bundleItems }),
       })
@@ -551,36 +569,49 @@ router.delete("/chores/:id", async (req, res) => {
 
 /**
  * Marks a chore done. Paid chores go to "pending" for a parent to approve in
- * the app; everything else is approved straight away. Shared by the app and
- * the wall screen so the two can't drift apart.
+ * the app (their points come with the approval); everything else is approved
+ * straight away and its points go to its child assignee now. Shared by the
+ * app, the wall screen and voice so they can't drift apart.
  */
-export async function markChoreComplete(id: number, propertyIds: number[], completedBy: string, note: string | null) {
-  const [existing] = await db.select().from(choresTable).where(and(
-    eq(choresTable.id, id),
-    inArray(choresTable.propertyId, propertyIds),
-  )).limit(1);
-  if (!existing) return { kind: "missing" } as const;
-  if (existing.rewardCents > 0 && existing.status === "approved") {
-    return { kind: "conflict", error: "Paid chore reward has already been approved" } as const;
-  }
-  if (existing.rewardCents > 0 && existing.status === "pending") {
-    return { kind: "conflict", error: "Paid chore is already submitted for approval" } as const;
-  }
-  const updated = await db
-    .update(choresTable)
-    .set({
-      completedAt: new Date(),
-      completedBy,
-      completionNote: note,
-      status: existing.rewardCents > 0 ? "pending" : "approved",
-    })
-    .where(and(
+export async function markChoreComplete(
+  id: number,
+  scope: { householdId: number; propertyIds: number[] },
+  completedBy: string,
+  note: string | null,
+) {
+  return db.transaction(async tx => {
+    const [existing] = await tx.select().from(choresTable).where(and(
       eq(choresTable.id, id),
-      inArray(choresTable.propertyId, propertyIds),
-    ))
-    .returning({ id: choresTable.id, status: choresTable.status });
-  if (updated.length === 0) return { kind: "missing" } as const;
-  return { kind: "ok", status: updated[0].status } as const;
+      inArray(choresTable.propertyId, scope.propertyIds),
+    )).limit(1).for("update");
+    if (!existing) return { kind: "missing" } as const;
+    if (existing.rewardCents > 0 && existing.status === "approved") {
+      return { kind: "conflict", error: "Paid chore reward has already been approved" } as const;
+    }
+    if (existing.rewardCents > 0 && existing.status === "pending") {
+      return { kind: "conflict", error: "Paid chore is already submitted for approval" } as const;
+    }
+    // A plain chore that is already done stays done until it reopens, so a
+    // second tap (or a second screen) can't earn its points twice.
+    if (existing.rewardCents === 0 && existing.completedAt) {
+      return { kind: "conflict", error: "That chore is already done" } as const;
+    }
+    const [updated] = await tx
+      .update(choresTable)
+      .set({
+        completedAt: new Date(),
+        completedBy,
+        completionNote: note,
+        status: existing.rewardCents > 0 ? "pending" : "approved",
+      })
+      .where(and(eq(choresTable.id, id), isNull(choresTable.completedAt)))
+      .returning();
+    if (!updated) return { kind: "missing" } as const;
+    const pointsEarned = updated.status === "approved"
+      ? await awardChorePoints(tx, { householdId: scope.householdId, chore: updated, createdBy: completedBy })
+      : 0;
+    return { kind: "ok", status: updated.status, pointsEarned } as const;
+  });
 }
 
 router.post("/chores/:id/complete", async (req, res) => {
@@ -598,7 +629,7 @@ router.post("/chores/:id/complete", async (req, res) => {
     }
     const { completedBy, note } = req.body;
 
-    const result = await markChoreComplete(id, scope.propertyIds, completedBy ?? "Family", note ?? null);
+    const result = await markChoreComplete(id, scope, completedBy ?? "Family", note ?? null);
     if (result.kind === "missing") {
       res.status(404).json({ error: "Not found" });
       return;
@@ -674,6 +705,8 @@ router.post("/chores/:id/approve", async (req, res) => {
         occurrenceKey: occurrenceKeyFor(chore.completedAt),
         createdBy: scope.clerkId,
       }).onConflictDoNothing();
+      // Points come with the approval, once per completion like the money.
+      await awardChorePoints(tx, { householdId: scope.householdId, chore, createdBy: scope.clerkId });
       if (chore.status === "pending") {
         await tx.update(choresTable).set({ status: "approved" })
           .where(eq(choresTable.id, chore.id));

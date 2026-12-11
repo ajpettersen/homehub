@@ -780,6 +780,219 @@ export const CreateWalletTransactionResponse = zod.object({
 
 
 /**
+ * @summary Each child's points, the household's rewards, and waiting reward requests
+ */
+export const GetPointsResponse = zod.object({
+  "kids": zod.array(zod.object({
+  "memberId": zod.string(),
+  "name": zod.string(),
+  "color": zod.string(),
+  "balance": zod.number(),
+  "pendingPoints": zod.number().describe('Points that waiting requests would spend if approved')
+})),
+  "rewards": zod.array(zod.object({
+  "id": zod.string(),
+  "title": zod.string(),
+  "cost": zod.number()
+})),
+  "pendingRequests": zod.array(zod.object({
+  "id": zod.string(),
+  "memberId": zod.string(),
+  "memberName": zod.string(),
+  "rewardId": zod.string().nullish(),
+  "title": zod.string(),
+  "cost": zod.number(),
+  "status": zod.enum(['pending', 'approved', 'declined']),
+  "source": zod.enum(['screen', 'app']),
+  "createdAt": zod.coerce.date(),
+  "decidedAt": zod.coerce.date().nullish()
+}))
+})
+
+
+/**
+ * @summary A child's latest 50 point changes, newest first
+ */
+export const GetPointHistoryParams = zod.object({
+  "memberId": zod.coerce.string()
+})
+
+export const GetPointHistoryResponseItem = zod.object({
+  "id": zod.string(),
+  "memberId": zod.string(),
+  "points": zod.number().describe('Signed change in points'),
+  "type": zod.enum(['chore', 'chore_undo', 'reward', 'adjustment']),
+  "description": zod.string(),
+  "createdAt": zod.coerce.date(),
+  "canTakeBack": zod.boolean()
+})
+export const GetPointHistoryResponse = zod.array(GetPointHistoryResponseItem)
+
+
+/**
+ * @summary A parent adds or removes points with a note
+ */
+export const AdjustPointsParams = zod.object({
+  "memberId": zod.coerce.string()
+})
+
+export const adjustPointsBodyNoteMax = 200;
+
+
+
+export const AdjustPointsBody = zod.object({
+  "points": zod.number(),
+  "note": zod.string().min(1).max(adjustPointsBodyNoteMax)
+})
+
+export const AdjustPointsResponse = zod.object({
+  "id": zod.string(),
+  "memberId": zod.string(),
+  "points": zod.number().describe('Signed change in points'),
+  "type": zod.enum(['chore', 'chore_undo', 'reward', 'adjustment']),
+  "description": zod.string(),
+  "createdAt": zod.coerce.date(),
+  "canTakeBack": zod.boolean()
+})
+
+
+/**
+ * @summary Take back the points from one chore completion (reopens an unpaid chore if it's still that completion)
+ */
+export const TakeBackChorePointsParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const TakeBackChorePointsResponse = zod.object({
+  "points": zod.number(),
+  "reopened": zod.boolean()
+})
+
+
+/**
+ * @summary Add a reward kids can spend points on
+ */
+export const createRewardBodyTitleMax = 60;
+
+export const createRewardBodyCostMax = 100000;
+
+
+
+export const CreateRewardBody = zod.object({
+  "title": zod.string().min(1).max(createRewardBodyTitleMax),
+  "cost": zod.number().min(1).max(createRewardBodyCostMax)
+})
+
+export const CreateRewardResponse = zod.object({
+  "id": zod.string(),
+  "title": zod.string(),
+  "cost": zod.number()
+})
+
+
+/**
+ * @summary Rename or reprice a reward (waiting requests keep their price)
+ */
+export const UpdateRewardParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const updateRewardBodyTitleMax = 60;
+
+export const updateRewardBodyCostMax = 100000;
+
+
+
+export const UpdateRewardBody = zod.object({
+  "title": zod.string().min(1).max(updateRewardBodyTitleMax),
+  "cost": zod.number().min(1).max(updateRewardBodyCostMax)
+})
+
+export const UpdateRewardResponse = zod.object({
+  "id": zod.string(),
+  "title": zod.string(),
+  "cost": zod.number()
+})
+
+
+/**
+ * @summary Remove a reward
+ */
+export const DeleteRewardParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const DeleteRewardResponse = zod.void()
+
+
+/**
+ * @summary A parent gives a child a reward now, spending the points
+ */
+export const RedeemRewardParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const RedeemRewardBody = zod.object({
+  "memberId": zod.string()
+})
+
+export const RedeemRewardResponse = zod.object({
+  "id": zod.string(),
+  "memberId": zod.string(),
+  "memberName": zod.string(),
+  "rewardId": zod.string().nullish(),
+  "title": zod.string(),
+  "cost": zod.number(),
+  "status": zod.enum(['pending', 'approved', 'declined']),
+  "source": zod.enum(['screen', 'app']),
+  "createdAt": zod.coerce.date(),
+  "decidedAt": zod.coerce.date().nullish()
+})
+
+
+/**
+ * @summary Approve a child's reward request, spending the points once
+ */
+export const ApproveRewardRequestParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const ApproveRewardRequestResponse = zod.object({
+  "id": zod.string(),
+  "memberId": zod.string(),
+  "memberName": zod.string(),
+  "rewardId": zod.string().nullish(),
+  "title": zod.string(),
+  "cost": zod.number(),
+  "status": zod.enum(['pending', 'approved', 'declined']),
+  "source": zod.enum(['screen', 'app']),
+  "createdAt": zod.coerce.date(),
+  "decidedAt": zod.coerce.date().nullish()
+})
+
+
+/**
+ * @summary Decline a child's reward request
+ */
+export const DeclineRewardRequestParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const DeclineRewardRequestResponse = zod.object({
+  "id": zod.string(),
+  "memberId": zod.string(),
+  "memberName": zod.string(),
+  "rewardId": zod.string().nullish(),
+  "title": zod.string(),
+  "cost": zod.number(),
+  "status": zod.enum(['pending', 'approved', 'declined']),
+  "source": zod.enum(['screen', 'app']),
+  "createdAt": zod.coerce.date(),
+  "decidedAt": zod.coerce.date().nullish()
+})
+
+
+/**
  * @summary List all grocery lists
  */
 export const GetGroceryListsResponseItem = zod.object({

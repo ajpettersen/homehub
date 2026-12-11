@@ -20,6 +20,7 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AdjustPointsInput,
   ChildWallet,
   Chore,
   ChoreStatusResult,
@@ -97,12 +98,18 @@ import type {
   Person,
   PersonalSetupInput,
   PersonalSetupResult,
+  PointTransaction,
+  PointsOverview,
   Property,
   ReadRecipeStepInput,
   Recipe,
   RecipeStepAudio,
   RecommendWorkoutInput,
+  RedeemRewardInput,
   RedeemedHouseholdInvite,
+  Reward,
+  RewardInput,
+  RewardRequest,
   SaveWorkoutWeekPlanInput,
   ScanPantryBody,
   SearchGroceryCatalogParams,
@@ -110,6 +117,7 @@ import type {
   SelfFamilyProfileUpdate,
   StoreInput,
   SuggestMealsResult,
+  TakeBackResult,
   TodoItem,
   TodoItemBulkInput,
   TodoItemBulkResult,
@@ -2671,6 +2679,731 @@ export const useCreateWalletTransaction = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getCreateWalletTransactionMutationOptions(options));
+    }
+
+export const getGetPointsUrl = () => {
+
+
+
+
+  return `/api/points`
+}
+
+/**
+ * @summary Each child's points, the household's rewards, and waiting reward requests
+ */
+export const getPoints = async ( options?: RequestInit): Promise<PointsOverview> => {
+
+  return customFetch<PointsOverview>(getGetPointsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetPointsQueryKey = () => {
+    return [
+    `/api/points`
+    ] as const;
+    }
+
+
+export const getGetPointsQueryOptions = <TData = Awaited<ReturnType<typeof getPoints>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPoints>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetPointsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPoints>>> = ({ signal }) => getPoints({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPoints>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetPointsQueryResult = NonNullable<Awaited<ReturnType<typeof getPoints>>>
+export type GetPointsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Each child's points, the household's rewards, and waiting reward requests
+ */
+
+export function useGetPoints<TData = Awaited<ReturnType<typeof getPoints>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPoints>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetPointsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetPointHistoryUrl = (memberId: string,) => {
+
+
+
+
+  return `/api/points/${memberId}/history`
+}
+
+/**
+ * @summary A child's latest 50 point changes, newest first
+ */
+export const getPointHistory = async (memberId: string, options?: RequestInit): Promise<PointTransaction[]> => {
+
+  return customFetch<PointTransaction[]>(getGetPointHistoryUrl(memberId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetPointHistoryQueryKey = (memberId: string,) => {
+    return [
+    `/api/points/${memberId}/history`
+    ] as const;
+    }
+
+
+export const getGetPointHistoryQueryOptions = <TData = Awaited<ReturnType<typeof getPointHistory>>, TError = ErrorType<unknown>>(memberId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPointHistory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetPointHistoryQueryKey(memberId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPointHistory>>> = ({ signal }) => getPointHistory(memberId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: memberId !== null && memberId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPointHistory>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetPointHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof getPointHistory>>>
+export type GetPointHistoryQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary A child's latest 50 point changes, newest first
+ */
+
+export function useGetPointHistory<TData = Awaited<ReturnType<typeof getPointHistory>>, TError = ErrorType<unknown>>(
+ memberId: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getPointHistory>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetPointHistoryQueryOptions(memberId,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getAdjustPointsUrl = (memberId: string,) => {
+
+
+
+
+  return `/api/points/${memberId}/adjust`
+}
+
+/**
+ * @summary A parent adds or removes points with a note
+ */
+export const adjustPoints = async (memberId: string,
+    adjustPointsInput: AdjustPointsInput, options?: RequestInit): Promise<PointTransaction> => {
+
+  return customFetch<PointTransaction>(getAdjustPointsUrl(memberId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(adjustPointsInput)
+  }
+);}
+
+
+
+
+
+export const getAdjustPointsMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adjustPoints>>, TError,{memberId: string;data: BodyType<AdjustPointsInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof adjustPoints>>, TError,{memberId: string;data: BodyType<AdjustPointsInput>}, TContext> => {
+
+const mutationKey = ['adjustPoints'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof adjustPoints>>, {memberId: string;data: BodyType<AdjustPointsInput>}> = (props) => {
+          const {memberId,data} = props ?? {};
+
+          return  adjustPoints(memberId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AdjustPointsMutationResult = NonNullable<Awaited<ReturnType<typeof adjustPoints>>>
+    export type AdjustPointsMutationBody = BodyType<AdjustPointsInput>
+    export type AdjustPointsMutationError = ErrorType<void>
+
+    /**
+ * @summary A parent adds or removes points with a note
+ */
+export const useAdjustPoints = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adjustPoints>>, TError,{memberId: string;data: BodyType<AdjustPointsInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof adjustPoints>>,
+        TError,
+        {memberId: string;data: BodyType<AdjustPointsInput>},
+        TContext
+      > => {
+      return useMutation(getAdjustPointsMutationOptions(options));
+    }
+
+export const getTakeBackChorePointsUrl = (id: string,) => {
+
+
+
+
+  return `/api/points/transactions/${id}/take-back`
+}
+
+/**
+ * @summary Take back the points from one chore completion (reopens an unpaid chore if it's still that completion)
+ */
+export const takeBackChorePoints = async (id: string, options?: RequestInit): Promise<TakeBackResult> => {
+
+  return customFetch<TakeBackResult>(getTakeBackChorePointsUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getTakeBackChorePointsMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof takeBackChorePoints>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof takeBackChorePoints>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['takeBackChorePoints'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof takeBackChorePoints>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  takeBackChorePoints(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TakeBackChorePointsMutationResult = NonNullable<Awaited<ReturnType<typeof takeBackChorePoints>>>
+
+    export type TakeBackChorePointsMutationError = ErrorType<void>
+
+    /**
+ * @summary Take back the points from one chore completion (reopens an unpaid chore if it's still that completion)
+ */
+export const useTakeBackChorePoints = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof takeBackChorePoints>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof takeBackChorePoints>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getTakeBackChorePointsMutationOptions(options));
+    }
+
+export const getCreateRewardUrl = () => {
+
+
+
+
+  return `/api/rewards`
+}
+
+/**
+ * @summary Add a reward kids can spend points on
+ */
+export const createReward = async (rewardInput: RewardInput, options?: RequestInit): Promise<Reward> => {
+
+  return customFetch<Reward>(getCreateRewardUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(rewardInput)
+  }
+);}
+
+
+
+
+
+export const getCreateRewardMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createReward>>, TError,{data: BodyType<RewardInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createReward>>, TError,{data: BodyType<RewardInput>}, TContext> => {
+
+const mutationKey = ['createReward'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createReward>>, {data: BodyType<RewardInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createReward(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateRewardMutationResult = NonNullable<Awaited<ReturnType<typeof createReward>>>
+    export type CreateRewardMutationBody = BodyType<RewardInput>
+    export type CreateRewardMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Add a reward kids can spend points on
+ */
+export const useCreateReward = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createReward>>, TError,{data: BodyType<RewardInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createReward>>,
+        TError,
+        {data: BodyType<RewardInput>},
+        TContext
+      > => {
+      return useMutation(getCreateRewardMutationOptions(options));
+    }
+
+export const getUpdateRewardUrl = (id: string,) => {
+
+
+
+
+  return `/api/rewards/${id}`
+}
+
+/**
+ * @summary Rename or reprice a reward (waiting requests keep their price)
+ */
+export const updateReward = async (id: string,
+    rewardInput: RewardInput, options?: RequestInit): Promise<Reward> => {
+
+  return customFetch<Reward>(getUpdateRewardUrl(id),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(rewardInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateRewardMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateReward>>, TError,{id: string;data: BodyType<RewardInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateReward>>, TError,{id: string;data: BodyType<RewardInput>}, TContext> => {
+
+const mutationKey = ['updateReward'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateReward>>, {id: string;data: BodyType<RewardInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateReward(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateRewardMutationResult = NonNullable<Awaited<ReturnType<typeof updateReward>>>
+    export type UpdateRewardMutationBody = BodyType<RewardInput>
+    export type UpdateRewardMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Rename or reprice a reward (waiting requests keep their price)
+ */
+export const useUpdateReward = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateReward>>, TError,{id: string;data: BodyType<RewardInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateReward>>,
+        TError,
+        {id: string;data: BodyType<RewardInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateRewardMutationOptions(options));
+    }
+
+export const getDeleteRewardUrl = (id: string,) => {
+
+
+
+
+  return `/api/rewards/${id}`
+}
+
+/**
+ * @summary Remove a reward
+ */
+export const deleteReward = async (id: string, options?: RequestInit): Promise<void> => {
+
+  return customFetch<void>(getDeleteRewardUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteRewardMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteReward>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteReward>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['deleteReward'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteReward>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  deleteReward(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteRewardMutationResult = NonNullable<Awaited<ReturnType<typeof deleteReward>>>
+
+    export type DeleteRewardMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Remove a reward
+ */
+export const useDeleteReward = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteReward>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof deleteReward>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getDeleteRewardMutationOptions(options));
+    }
+
+export const getRedeemRewardUrl = (id: string,) => {
+
+
+
+
+  return `/api/rewards/${id}/redeem`
+}
+
+/**
+ * @summary A parent gives a child a reward now, spending the points
+ */
+export const redeemReward = async (id: string,
+    redeemRewardInput: RedeemRewardInput, options?: RequestInit): Promise<RewardRequest> => {
+
+  return customFetch<RewardRequest>(getRedeemRewardUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(redeemRewardInput)
+  }
+);}
+
+
+
+
+
+export const getRedeemRewardMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof redeemReward>>, TError,{id: string;data: BodyType<RedeemRewardInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof redeemReward>>, TError,{id: string;data: BodyType<RedeemRewardInput>}, TContext> => {
+
+const mutationKey = ['redeemReward'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof redeemReward>>, {id: string;data: BodyType<RedeemRewardInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  redeemReward(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RedeemRewardMutationResult = NonNullable<Awaited<ReturnType<typeof redeemReward>>>
+    export type RedeemRewardMutationBody = BodyType<RedeemRewardInput>
+    export type RedeemRewardMutationError = ErrorType<void>
+
+    /**
+ * @summary A parent gives a child a reward now, spending the points
+ */
+export const useRedeemReward = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof redeemReward>>, TError,{id: string;data: BodyType<RedeemRewardInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof redeemReward>>,
+        TError,
+        {id: string;data: BodyType<RedeemRewardInput>},
+        TContext
+      > => {
+      return useMutation(getRedeemRewardMutationOptions(options));
+    }
+
+export const getApproveRewardRequestUrl = (id: string,) => {
+
+
+
+
+  return `/api/reward-requests/${id}/approve`
+}
+
+/**
+ * @summary Approve a child's reward request, spending the points once
+ */
+export const approveRewardRequest = async (id: string, options?: RequestInit): Promise<RewardRequest> => {
+
+  return customFetch<RewardRequest>(getApproveRewardRequestUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getApproveRewardRequestMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveRewardRequest>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof approveRewardRequest>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['approveRewardRequest'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof approveRewardRequest>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  approveRewardRequest(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApproveRewardRequestMutationResult = NonNullable<Awaited<ReturnType<typeof approveRewardRequest>>>
+
+    export type ApproveRewardRequestMutationError = ErrorType<void>
+
+    /**
+ * @summary Approve a child's reward request, spending the points once
+ */
+export const useApproveRewardRequest = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveRewardRequest>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof approveRewardRequest>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getApproveRewardRequestMutationOptions(options));
+    }
+
+export const getDeclineRewardRequestUrl = (id: string,) => {
+
+
+
+
+  return `/api/reward-requests/${id}/decline`
+}
+
+/**
+ * @summary Decline a child's reward request
+ */
+export const declineRewardRequest = async (id: string, options?: RequestInit): Promise<RewardRequest> => {
+
+  return customFetch<RewardRequest>(getDeclineRewardRequestUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeclineRewardRequestMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof declineRewardRequest>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof declineRewardRequest>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['declineRewardRequest'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof declineRewardRequest>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  declineRewardRequest(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeclineRewardRequestMutationResult = NonNullable<Awaited<ReturnType<typeof declineRewardRequest>>>
+
+    export type DeclineRewardRequestMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Decline a child's reward request
+ */
+export const useDeclineRewardRequest = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof declineRewardRequest>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof declineRewardRequest>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getDeclineRewardRequestMutationOptions(options));
     }
 
 export const getGetGroceryListsUrl = () => {

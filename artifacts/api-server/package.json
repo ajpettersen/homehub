@@ -44,6 +44,7 @@
     "test:honeywell-client": "node ./test/run-test.mjs honeywell-client.test.ts",
     "test:ecobee-client": "node ./test/run-test.mjs ecobee-client.test.ts",
     "test:simplisafe-client": "node ./test/run-test.mjs simplisafe-client.test.ts",
+    "test:chore-points": "node ./test/run-test.mjs chore-points.integration.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
   "dependencies": {

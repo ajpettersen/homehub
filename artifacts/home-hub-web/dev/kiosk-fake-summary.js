@@ -3,7 +3,7 @@
 // /api/kiosk/summary response in this tab only, then reloads the data.
 //   window.__kioskFake = "busy"    (default) two calendars ("AJ" busy, "Emily" lighter) over this week and
 //                                  next: ~90 events, all-day and multi-day trips, something starting soon,
-//                                  13 chores, a full week of meals. AJ's work meetings (and "Focus time",
+//                                  13 chores, a full week of meals, three kids' points and 12 rewards. AJ's work meetings (and "Focus time",
 //                                  the Chicago trip) are marked kind: "work", the rest "family"
 //   window.__kioskFake = "empty"   nothing scheduled, no chores, no meals, no weather
 //   window.__kioskFake = "long"    busy, with very long titles
@@ -58,11 +58,15 @@
       forecast: [0,1,2,3,4].map(n => ({ date: day(n), highF: 38 - n, lowF: 22 + n, code: [3, 71, 0, 61, 2][n], rainChancePct: [20, 60, 0, 45, 10][n] })) };
     const reminders = [{ id: "r1", title: "Take vitamins", time: "07:30", personName: null, personColor: null, personInitials: null, doneToday: true, days: 127, onDate: null },
                        { id: "r2", title: "Pack swim bag", time: "15:00", personName: "Emma", personColor: "#e11d48", personInitials: "E", doneToday: false, days: 127, onDate: null }];
+    // Points: three kids, a dozen rewards (so the rewards sheet pages), one waiting.
+    const rewardTitles = ["15 min screen time", "Pick the movie", "Stay up 15 min late", "Pick dinner", "Ice cream trip", "Skip a chore", "Friend sleepover", "New book", "Trip to the trampoline park", "$5 at the toy store", "Breakfast in bed", "Choose the weekend outing"];
+    const points = { kids: people.map(([name, color, initials], i) => ({ memberId: `k${i}`, name, color, initials, balance: [240, 35, 1280][i], available: [190, 35, 1280][i], waiting: i === 0 })),
+      rewards: rewardTitles.map((title, i) => ({ id: `w${i}`, title, cost: [25, 40, 50, 100, 120, 150, 300, 200, 500, 400, 75, 250][i] })).sort((a, b) => a.cost - b.cost) };
     const mode = window.__kioskFake || "busy";
-    if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, meals: [], chores: [], reminders: [], maintenance: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
-    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; }
-    const merged = { ...s, weather, meals, chores, reminders, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; points.kids[2].name = "Maximilian-Alexander"; }
+    const merged = { ...s, weather, meals, chores, reminders, points, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };
