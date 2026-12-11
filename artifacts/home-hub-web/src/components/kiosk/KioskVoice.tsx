@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
-import { speak, stopSpeaking } from "@/lib/kioskAudio";
+import { kioskAudioLocked, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
@@ -273,7 +273,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The running timers, so "how long is left" or "make it 15" can be answered.
-        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers) }),
+        // speakAhead: the screen can play the server's voice (sound isn't locked), so making it now isn't wasted.
+        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked() }),
         signal: controller.signal,
       });
       const result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;

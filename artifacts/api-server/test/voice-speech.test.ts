@@ -261,6 +261,19 @@ check("the parts of a line the server wrote count as checked too", () => {
 });
 
 check("the screen's copy of the split matches the server's", async () => {
+  const fsMod = await import("node:fs");
+  const web = fsMod.readFileSync(new URL("../../home-hub-web/src/lib/kioskAudio.ts", import.meta.url), "utf8");
+  const srv = fsMod.readFileSync(new URL("../src/lib/voiceSpeech.ts", import.meta.url), "utf8");
+  const clipBody = (text: string) => { const from = text.indexOf("function clipForSpeech"); return text.slice(text.indexOf("{", from), text.indexOf("\n}", from)); };
+  assert.equal(clipBody(web), clipBody(srv));
+  assert.match(web, /const SPEECH_MAX_CHARS = 450;/);
+  assert.match(srv, /export const SPEECH_MAX_CHARS = 450;/);
+  // A long read-out: both sides make the same two parts.
+  const long = `Today's calendar has a lot on it. ${"Soccer at five, piano at six, and dinner at seven with the grandparents. ".repeat(8)}`;
+  const parts = speechParts(long);
+  assert.equal(parts.length, 2);
+  assert.ok(parts[1].endsWith("…"));
+
   const source = await import("node:fs").then(fs => fs.readFileSync(new URL("../../home-hub-web/src/lib/kioskAudio.ts", import.meta.url), "utf8"));
   const body = (text: string) => text.slice(text.indexOf("const end ="), text.indexOf("return [line];"));
   const server = await import("node:fs").then(fs => fs.readFileSync(new URL("../src/lib/voiceSpeech.ts", import.meta.url), "utf8"));

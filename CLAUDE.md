@@ -259,7 +259,9 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   parts (first sentence, then the rest; `speechParts`, with a copy in
   `lib/kioskAudio.ts` that a test keeps identical), made at the same time,
   so the first plays while the rest is made. `/command` starts making the
-  reply's audio as soon as it's written; the screen's ask joins it. Lines the server
+  reply's audio as soon as it's written (only when the screen says its sound
+  works, `speakAhead`); the screen's ask joins it. The shared call stops when
+  every screen waiting on it gives up, or after 6 s if none asked. Lines the server
   didn't just write are moderated first. On any failure the tablet's own
   voice says it. Its WebSocket must always have an `error` listener: an
   unhandled one crashes the whole server. The SDK always connects with

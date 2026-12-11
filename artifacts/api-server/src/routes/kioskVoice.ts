@@ -790,6 +790,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     if (!takeVoiceSlot(COMMAND_LIMITS, scope.householdId)) return limitReached(res);
 
     const heard = text.trim().replace(/\s+/g, " ").slice(0, VOICE_TEXT_MAX);
+    // Only start making the reply's audio when the screen says it can play it.
+    const speakAhead = req.body?.speakAhead === true;
     const now = new Date();
     const today = dateInMaintenanceTimeZone(timeZone, now);
     const nowTime = localTimeIn(timeZone, now);
@@ -830,7 +832,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         // Already moderated by the AI step, so speaking it needn't check again.
         noteIssuedLine(scope.householdId, result.reply);
         // Start making the audio now; the screen asks for it right after this answer arrives.
-        void prepareSpeech(scope.householdId, result.reply, true);
+        if (speakAhead) void prepareSpeech(scope.householdId, result.reply, true);
         res.json({
           heard,
           // done: true only when everything it tried worked (the screen shows a partial failure in amber).
@@ -862,7 +864,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     // Not marked as checked: matched replies can repeat what was typed or
     // outside text (calendar titles), so speaking them moderates them first.
     // Timer replies are rewritten by the screen, which runs the timers.
-    if (!matched.type.startsWith("timer.")) void prepareSpeech(scope.householdId, outcome.reply, false);
+    if (speakAhead && !matched.type.startsWith("timer.")) void prepareSpeech(scope.householdId, outcome.reply, false);
     res.json({ heard, action: outcome.action, reply: outcome.reply });
   } catch (err) {
     // Not the whole error: a database error's message includes the query's values (a spoken reminder title).

@@ -569,6 +569,7 @@ export async function runVoiceAi(
         result = "Said.";
       } else if (actions.length >= VOICE_AI_MAX_ACTIONS) {
         result = "Not done: that's the most actions for one request.";
+        failedThisRound = true;
       } else {
         let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers, roomNames: context.rooms?.flatMap(group => group.rooms) });
         if (action.type === "reminder.add") {

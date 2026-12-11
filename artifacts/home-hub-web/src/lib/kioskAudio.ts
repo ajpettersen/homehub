@@ -160,8 +160,18 @@ const currentFetches = new Set<AbortController>();
  * rest. Must match speechParts in the server's lib/voiceSpeech.ts (the server
  * starts making exactly these parts as soon as it writes a reply).
  */
+/** The server's clipForSpeech (lib/voiceSpeech.ts): what one request may speak, cut at a word. */
+const SPEECH_MAX_CHARS = 450;
+function clipForSpeech(text: string): string {
+  const flat = text.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
+  if (flat.length <= SPEECH_MAX_CHARS) return flat;
+  const cut = flat.slice(0, SPEECH_MAX_CHARS);
+  const space = cut.lastIndexOf(" ");
+  return `${space > SPEECH_MAX_CHARS * 0.7 ? cut.slice(0, space) : cut}…`;
+}
+
 export function speechParts(text: string): string[] {
-  const line = text.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
+  const line = clipForSpeech(text);
   const end = /[.!?](?=\s)/g;
   let match: RegExpExecArray | null;
   while ((match = end.exec(line))) {

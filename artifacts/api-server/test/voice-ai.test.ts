@@ -412,6 +412,21 @@ check("on the last round, a confirmation next to a failed action falls back to t
   assert.notEqual(result.reply, "Paused the music.");
 });
 
+check("more actions than allowed: the model's 'all done' isn't used", async () => {
+  const four = [
+    { name: "start_timer", args: { seconds: 60, label: "One" } },
+    { name: "start_timer", args: { seconds: 120, label: "Two" } },
+    { name: "start_timer", args: { seconds: 180, label: "Three" } },
+    { name: "music_control", args: { command: "pause", speaker: null } },
+    say("Okay, three timers and the music's paused.", "done"),
+  ];
+  const { client } = fakeClient({ rounds: [four, [say("I set three timers, but I can only do three things at once, so the music is still playing.", "done")]] });
+  const r = runner();
+  const result = await runVoiceAi(client, "start three timers and pause the music", context, [], r.run);
+  assert.notEqual(result.reply, "Okay, three timers and the music's paused.");
+  assert.equal(result.actions.length, 3);
+});
+
 check("a follow-up can change a timer", async () => {
   const { client } = fakeClient({
     rounds: [
