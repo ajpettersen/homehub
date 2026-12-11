@@ -44,6 +44,9 @@ export function weatherWord(code: number, isDay = true): string {
   if (sky === "rain") return "Rain";
   if (sky === "snow") return "Snow";
   if (sky === "storm") return "Storm";
+  // Matches the picture: a sun (or moon) peeking out from a cloud.
+  if (sky === "partly") return "Partly sunny";
+  if (sky === "partlyNight") return "Partly cloudy";
   return "Cloudy";
 }
 
@@ -229,7 +232,8 @@ export function TodayWeather({ parts, recess, glass, height }: { parts: DayPart[
       <ul className="grid w-full gap-2 text-center" style={{ height: PARTS_HEIGHT, gridTemplateColumns: `repeat(${Math.max(1, parts.length)}, minmax(0, 1fr))` }}>
         {parts.map(part => (
           <li key={part.key} className="flex min-w-0 flex-col items-center justify-center rounded-2xl">
-            <p className="w-full truncate text-base font-bold uppercase tracking-wide text-muted-foreground">{part.label}</p>
+            {/* Plain case, not spaced capitals: "Tomorrow morning" has to fit a third of a landscape column. */}
+            <p className="w-full truncate text-lg font-bold leading-tight text-muted-foreground">{part.label}</p>
             <WeatherPicture code={part.code} isDay={part.isDay} className="my-1 h-14 w-14" />
             <p className="font-serif text-3xl font-semibold leading-none tabular-nums">{part.tempF}°</p>
             <p className="mt-1 w-full truncate text-lg font-semibold">{weatherWord(part.code, part.isDay)}</p>
