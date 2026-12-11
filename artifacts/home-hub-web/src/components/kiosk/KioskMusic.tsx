@@ -208,7 +208,8 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
       data-pager={pages > 1 ? "1" : "0"}
       className={`flex flex-col overflow-hidden rounded-[1.75rem] p-5 ${GLASS} ${onePage ? "max-h-full" : "min-h-0 flex-1"}`}
     >
-      <div className="mb-3 flex min-h-12 shrink-0 items-center gap-3">
+      {/* A title on its own is one line; only a button beside it (Close) needs the 48 px row. */}
+      <div className={`mb-3 flex shrink-0 items-center gap-3 ${extra ? "min-h-12" : ""}`}>
         <div className="min-w-0 flex-1 text-base font-bold uppercase tracking-[0.12em] text-foreground/75">{title}</div>
         {extra}
       </div>
@@ -219,7 +220,7 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
       )}
       <div ref={gridRef} className={`min-h-0 overflow-hidden ${onePage ? "" : "flex-1"}`}>
         {items.length === 0 ? empty : rows === 0 ? (
-          <p className="text-lg text-foreground/75">Not enough room to show these. Close the keyboard to see them.</p>
+          <p className="truncate text-base leading-7 text-foreground/75">Not enough room to show these. Close the keyboard to see them.</p>
         ) : (
           <ul
             className="grid"
