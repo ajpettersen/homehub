@@ -7,8 +7,8 @@
     <meta name="description" content="Your family household manager — meals, chores, workouts, and home maintenance in one place." />
     <meta name="theme-color" content="#C1440E" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="HomeHub" />
+    <meta name="apple-mobile-web-app-status-bar-style" id="apple-status-bar" content="default" />
+    <meta name="apple-mobile-web-app-title" id="apple-title" content="HomeHub" />
     <meta name="robots" content="index, follow" />
     <meta property="og:title" content="HomeHub" />
     <meta property="og:description" content="Your family household manager — meals, chores, workouts, and home maintenance in one place." />
@@ -18,7 +18,18 @@
     <meta name="twitter:description" content="Your family household manager — meals, chores, workouts, and home maintenance in one place." />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
-    <link rel="manifest" href="manifest.json" />
+    <link rel="manifest" id="app-manifest" href="manifest.json" />
+    <script>
+      // The wall screen installs as its own full-screen app that opens on /kiosk
+      // ("Add to Home screen" on the tablet), separate from the main HomeHub app.
+      if (/\/kiosk\/?$/.test(location.pathname)) {
+        // The app's base path is whatever comes before "kiosk" ("/" in production).
+        var base = location.pathname.replace(/kiosk\/?$/, "");
+        document.getElementById("app-manifest").setAttribute("href", base + "kiosk-manifest.json");
+        document.getElementById("apple-title").setAttribute("content", "Wall Screen");
+        document.getElementById("apple-status-bar").setAttribute("content", "black-translucent");
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
