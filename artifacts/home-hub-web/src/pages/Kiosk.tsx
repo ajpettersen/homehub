@@ -530,6 +530,8 @@ const HERO_TALL_SHARE = { busy: 0.27, quiet: 0.48 };
 const HOME_TALL_MAX_ROWS = 6;
 /** Morning, midday and evening need about this much width. */
 const FORECAST_MIN_WIDTH = 400;
+/** Wide screens: a column at least this wide puts the weather beside the clock rather than under it. */
+const HERO_SIDE_BY_SIDE_MIN_WIDTH = 560;
 
 /** Width and height of an element, kept current. */
 function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { width: number; height: number }] {
@@ -643,7 +645,8 @@ function HomeHero({ summary, now, stacked, height }: {
         <div className="min-w-0">{clockText}</div>
         <div className="flex shrink-0 flex-col items-end gap-3 text-right">
           {weather && (
-            <div className="my-auto" style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
+            // Readable across the room, never taller than the hero (it's ~7em tall), and gone when there's no room at all.
+            <div className="my-auto [@container(max-height:100px)]:hidden" style={{ fontSize: `min(max(1rem, min(1.25rem, 3.2cqw), calc(${clock} * 0.12)), 14cqh)` }}>
               <div className="flex items-center justify-end gap-[0.4em]">
                 <WeatherPicture code={weather.code} isDay={weather.isDay} className="h-[3em] w-[3em] drop-shadow-md" />
                 <span className="font-serif text-[3.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
@@ -884,7 +887,8 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
           <>
             <div className={`grid min-h-0 flex-1 gap-3 ${comingUpCard ? "grid-cols-2" : "grid-cols-1"}`}>
               <div className="flex min-h-0 min-w-0 flex-col gap-3">
-                <HomeHero summary={summary} now={now} stacked />
+                {/* Weather beside the clock, big enough to read across the room, when the column is wide enough; a short window has no height to stack them either. */}
+                <HomeHero summary={summary} now={now} stacked={!compact && (width - HOME_GAP) / 2 < HERO_SIDE_BY_SIDE_MIN_WIDTH} />
                 {forecast}
                 {tiles}
               </div>
