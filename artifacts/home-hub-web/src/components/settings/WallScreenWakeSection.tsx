@@ -151,9 +151,9 @@ export function WallScreenWakeSection() {
           <Switch checked={nightOff} aria-label="Stop listening at night" onCheckedChange={setNightOff} />
         </label>
         {nightOff && (
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <label className="flex items-center gap-2">From <Input type="time" className="w-32" value={quietStart} onChange={event => setQuietStart(event.target.value)} required /></label>
-            <label className="flex items-center gap-2">to <Input type="time" className="w-32" value={quietEnd} onChange={event => setQuietEnd(event.target.value)} required /></label>
+          <div className="grid w-fit grid-cols-[auto_8rem] items-center gap-x-3 gap-y-2 text-sm sm:flex">
+            <label className="contents">From <Input type="time" className="w-32" value={quietStart} onChange={event => setQuietStart(event.target.value)} required /></label>
+            <label className="contents">to <Input type="time" className="w-32" value={quietEnd} onChange={event => setQuietEnd(event.target.value)} required /></label>
           </div>
         )}
       </div>
