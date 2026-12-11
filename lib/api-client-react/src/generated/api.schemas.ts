@@ -826,6 +826,20 @@ export const SelfFamilyProfileUpdateColor = {
   '#E91E8C': '#E91E8C',
   '#607D8B': '#607D8B',
   '#795548': '#795548',
+  '#C2185B': '#C2185B',
+  '#546E7A': '#546E7A',
+  '#B91C1C': '#B91C1C',
+  '#1D4ED8': '#1D4ED8',
+  '#6D28D9': '#6D28D9',
+  '#0F766E': '#0F766E',
+  '#1E3A5F': '#1E3A5F',
+  '#3F6212': '#3F6212',
+  '#FACC15': '#FACC15',
+  '#F9A8D4': '#F9A8D4',
+  '#93C5FD': '#93C5FD',
+  '#BEF264': '#BEF264',
+  '#C4B5FD': '#C4B5FD',
+  '#FDBA74': '#FDBA74',
 } as const;
 
 export interface SelfFamilyProfileUpdate {
@@ -859,6 +873,20 @@ export const PersonalSetupInputColor = {
   '#E91E8C': '#E91E8C',
   '#607D8B': '#607D8B',
   '#795548': '#795548',
+  '#C2185B': '#C2185B',
+  '#546E7A': '#546E7A',
+  '#B91C1C': '#B91C1C',
+  '#1D4ED8': '#1D4ED8',
+  '#6D28D9': '#6D28D9',
+  '#0F766E': '#0F766E',
+  '#1E3A5F': '#1E3A5F',
+  '#3F6212': '#3F6212',
+  '#FACC15': '#FACC15',
+  '#F9A8D4': '#F9A8D4',
+  '#93C5FD': '#93C5FD',
+  '#BEF264': '#BEF264',
+  '#C4B5FD': '#C4B5FD',
+  '#FDBA74': '#FDBA74',
 } as const;
 
 export interface PersonalSetupInput {

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Briefcase, CalendarDays, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
+import { personVars } from "@/lib/personColors";
 
 /**
  * The wall screen's Calendar tab, readable from across the room. Wide
@@ -12,8 +13,19 @@ import { getLocalDateOnly } from "@/lib/dateOnly";
  * tapping a day opens all of it.
  */
 
-/** `kind`: work events show quieter (lib/calendarSorting.ts on the server). Missing from older servers: family. */
-export interface KioskEvent { id: string; title: string; start: string; end: string | null; allDay: boolean; calendar: string; kind?: "family" | "work" }
+/** Someone an event is for (lib/calendarPeople.ts on the server), drawn in their colour. */
+export interface EventPerson { id: string; name: string; color: string; initials: string }
+
+/**
+ * `kind`: work events show quieter (lib/calendarSorting.ts on the server).
+ * `people`: who it's for; an event with people takes their colours instead
+ * of its calendar's. `calendars`: every calendar it was on, when the same
+ * event was on several (shown once). All three are missing from older servers.
+ */
+export interface KioskEvent {
+  id: string; title: string; start: string; end: string | null; allDay: boolean; calendar: string;
+  kind?: "family" | "work"; people?: EventPerson[]; calendars?: string[];
+}
 
 export function isWorkEvent(event: KioskEvent): boolean {
   return event.kind === "work";
@@ -56,7 +68,19 @@ export interface CalendarColor {
   bar: string;
   /** "Starts soon" outline. */
   ring: string;
+  /** For a person's colours: CSS variables to set on the row (the classes above read them). */
+  vars?: React.CSSProperties;
 }
+
+/** Classes that read a person's colours from personVars (lib/personColors.ts). Text uses readable "ink" shades. */
+const PERSON_CLASSES: Omit<CalendarColor, "vars"> = {
+  dot: "[background:var(--pc-stripes)]",
+  text: "text-[var(--pc-ink)] dark:text-[var(--pc-ink-dark)]",
+  soft: "bg-[color-mix(in_srgb,var(--pc)_16%,transparent)]",
+  edge: "border-[var(--pc)]",
+  bar: "bg-[var(--pc)] text-[var(--pc-fg)]",
+  ring: "ring-[var(--pc)]",
+};
 
 const PALETTE: CalendarColor[] = [
   { dot: "bg-teal-500", text: "text-teal-700 dark:text-teal-300", soft: "bg-teal-500/12 dark:bg-teal-400/15", edge: "border-teal-500", bar: "bg-teal-600 text-white dark:bg-teal-500/85", ring: "ring-teal-500" },
@@ -80,8 +104,34 @@ export function calendarColors(calendar: KioskCalendar): Map<string, CalendarCol
   return new Map(names.map((name, index) => [name, PALETTE[index % PALETTE.length]]));
 }
 
-export function colorOf(colors: Map<string, CalendarColor>, calendar: string): CalendarColor {
-  return colors.get(calendar) ?? PALETTE[0];
+/** An event's colours: its people's when it has any (so each kid's things are visibly theirs), else its calendar's. */
+export function colorOf(colors: Map<string, CalendarColor>, item: string | KioskEvent): CalendarColor {
+  if (typeof item !== "string" && item.people && item.people.length > 0) {
+    return { ...PERSON_CLASSES, vars: personVars(item.people.map(person => person.color)) as React.CSSProperties };
+  }
+  return colors.get(typeof item === "string" ? item : item.calendar) ?? PALETTE[0];
+}
+
+/**
+ * Small dots for an event's people when there's more than one (one person
+ * is already its colour), each in that person's colour.
+ */
+export function PeopleDots({ event, className = "h-3 w-3" }: { event: KioskEvent; className?: string }) {
+  const people = event.people ?? [];
+  if (people.length < 2) return null;
+  return (
+    <span className="flex shrink-0 items-center -space-x-1" aria-label={people.map(person => person.name).join(", ")}>
+      {people.slice(0, 5).map(person => (
+        <span key={person.id} className={`${className} rounded-full ring-2 ring-white/80 dark:ring-black/40`} style={{ backgroundColor: person.color }} />
+      ))}
+    </span>
+  );
+}
+
+/** The day view's right-hand label: who it's for, else which calendar(s) it came from. */
+function whoOrWhere(event: KioskEvent): string {
+  if (event.people && event.people.length > 0) return event.people.map(person => person.name).join(", ");
+  return (event.calendars && event.calendars.length > 1 ? event.calendars : [event.calendar]).join(", ");
 }
 
 // ---------------------------------------------------------------------------
@@ -263,11 +313,12 @@ function MoreLine({ hidden, small = false }: { hidden: number; small?: boolean }
 }
 
 function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "openStart" | "openEnd">; colors: Map<string, CalendarColor>; className?: string }) {
-  const color = colorOf(colors, bar.event.calendar);
+  const color = colorOf(colors, bar.event);
   const rounding = `${bar.openStart ? "rounded-l-sm" : "rounded-l-xl"} ${bar.openEnd ? "rounded-r-sm" : "rounded-r-xl"}`;
   return (
-    <span className={`flex min-w-0 items-center gap-1.5 px-3 font-semibold shadow-sm ${color.bar} ${rounding} ${isWorkEvent(bar.event) ? "opacity-70" : ""} ${className}`}>
+    <span style={color.vars} className={`flex min-w-0 items-center gap-1.5 px-3 font-semibold shadow-sm ${color.bar} ${rounding} ${isWorkEvent(bar.event) ? "opacity-70" : ""} ${className}`}>
       {bar.openStart && <ChevronLeft className="-ml-1.5 h-4 w-4 shrink-0 opacity-80" />}
+      <PeopleDots event={bar.event} className="h-2.5 w-2.5" />
       {isWorkEvent(bar.event) && <Briefcase className="h-3.5 w-3.5 shrink-0 opacity-80" aria-label="Work" />}
       <span className="min-w-0 flex-1 truncate">{bar.event.title}</span>
       {bar.openEnd && <ChevronRight className="-mr-1.5 h-4 w-4 shrink-0 opacity-80" />}
@@ -277,12 +328,12 @@ function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "op
 
 /** One timed event as a two-line block (the 7-column week). */
 function EventBlock({ event, colors, now, height, dayPast = false, small = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; height: number; dayPast?: boolean; small?: boolean }) {
-  const color = colorOf(colors, event.calendar);
+  const color = colorOf(colors, event);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
   return (
     <div
-      style={{ height: height - 6 }}
+      style={{ ...color.vars, height: height - 6 }}
       className={`flex min-w-0 flex-col justify-center rounded-xl border-l-4 pl-2.5 pr-2 ${color.edge} ${isWorkEvent(event) ? "bg-muted/35" : color.soft} ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
     >
       <span className={`truncate font-bold leading-tight tabular-nums ${small ? "text-sm" : "text-base"} ${color.text}`}>
@@ -290,6 +341,7 @@ function EventBlock({ event, colors, now, height, dayPast = false, small = false
       </span>
       <span className={`flex min-w-0 items-center gap-1 leading-snug ${small ? "text-base" : "text-lg"} ${isWorkEvent(event) ? WORK_TITLE : "font-semibold"}`}>
         {isWorkEvent(event) && <WorkMark className="h-3.5 w-3.5" />}
+        <PeopleDots event={event} className="h-2.5 w-2.5" />
         <span className="truncate">{event.title}</span>
       </span>
     </div>
@@ -298,25 +350,43 @@ function EventBlock({ event, colors, now, height, dayPast = false, small = false
 
 /** One timed event on a single line (the portrait day cards). */
 function EventLine({ event, colors, now, dayPast = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; dayPast?: boolean }) {
-  const color = colorOf(colors, event.calendar);
+  const color = colorOf(colors, event);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
   return (
-    <div className={`flex h-full w-full min-w-0 items-center gap-2.5 rounded-xl px-1.5 ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
+    <div style={color.vars} className={`flex h-full w-full min-w-0 items-center gap-2.5 rounded-xl px-1.5 ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
       <span className={`h-7 w-1.5 shrink-0 rounded-full ${color.dot}`} />
       <span className={`w-[5.75rem] shrink-0 text-lg font-bold tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
       {isWorkEvent(event) && <WorkMark />}
+      <PeopleDots event={event} />
       <span className={`min-w-0 flex-1 truncate text-xl ${isWorkEvent(event) ? WORK_TITLE : "font-semibold"}`}>{event.title}</span>
     </div>
   );
 }
 
-function Legend({ colors }: { colors: Map<string, CalendarColor> }) {
-  if (colors.size < 2) return null;
+/**
+ * Who and what the colours mean: each person with events this week in their
+ * colour, then the calendars whose events have nobody in particular.
+ */
+function Legend({ colors, events }: { colors: Map<string, CalendarColor>; events: KioskEvent[] }) {
+  const people = new Map<string, EventPerson>();
+  const calendars = new Set<string>();
+  for (const event of events) {
+    if (event.people && event.people.length > 0) for (const person of event.people) people.set(person.id, person);
+    else calendars.add(event.calendar);
+  }
+  const shownCalendars = [...colors].filter(([name]) => calendars.has(name));
+  if (people.size + shownCalendars.length < 2) return null;
   return (
-    <ul className="flex min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden" aria-label="Calendars">
-      {[...colors].map(([name, color]) => (
-        <li key={name} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
+    <ul className="flex min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden" aria-label="Colours">
+      {[...people.values()].map(person => (
+        <li key={`p-${person.id}`} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
+          <span className="h-3.5 w-3.5 shrink-0 rounded-full" style={{ backgroundColor: person.color }} />
+          <span className="max-w-[9rem] truncate">{person.name}</span>
+        </li>
+      ))}
+      {shownCalendars.map(([name, color]) => (
+        <li key={`c-${name}`} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
           <span className={`h-3.5 w-3.5 shrink-0 rounded-full ${color.dot}`} />
           <span className="max-w-[9rem] truncate">{name}</span>
         </li>
@@ -488,17 +558,18 @@ function Agenda({ weeks, colors, now, today, shape, loading, kit, onOpen }: {
           ),
         });
         const line = (key: string, event: KioskEvent, when: string, status: Status | null) => {
-          const color = colorOf(colors, event.calendar);
+          const color = colorOf(colors, event);
           const work = isWorkEvent(event);
           const highlight = status === "now" || status === "soon";
           result.push({
             key,
             height: size.row,
             node: (
-              <button type="button" onClick={() => onOpen(day)} className={`flex h-[calc(100%-6px)] w-full min-w-0 items-center gap-4 rounded-2xl px-3 text-left ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
+              <button type="button" onClick={() => onOpen(day)} style={color.vars} className={`flex h-[calc(100%-6px)] w-full min-w-0 items-center gap-4 rounded-2xl px-3 text-left ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
                 <span className={`h-9 w-2 shrink-0 rounded-full ${color.dot}`} />
                 <span className={`shrink-0 font-bold tabular-nums ${shape.compact ? "w-28 text-xl" : "w-32 text-2xl"} ${color.text}`}>{when}</span>
                 {work && <Briefcase className="h-6 w-6 shrink-0 text-foreground/60" aria-label="Work" />}
+                <PeopleDots event={event} className="h-4 w-4" />
                 <span className={`min-w-0 flex-1 truncate ${shape.compact ? "text-2xl" : "text-[1.75rem] leading-tight"} ${work ? "font-medium text-foreground/80" : "font-semibold text-foreground"}`}>{event.title}</span>
               </button>
             ),
@@ -541,7 +612,7 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
     const result: PagedRow[] = [];
     for (const bar of barsOn(week, index)) {
       const { first, last } = eventSpan(bar.event);
-      const color = colorOf(colors, bar.event.calendar);
+      const color = colorOf(colors, bar.event);
       const when = first === last ? "All day"
         : last === day ? "Ends today"
         : `Until ${new Date(`${last}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}`;
@@ -549,29 +620,29 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
         key: `bar-${bar.event.id}`,
         height: rowHeight,
         node: (
-          <div className="flex w-full min-w-0 items-center gap-4">
+          <div style={color.vars} className="flex w-full min-w-0 items-center gap-4">
             <span className={`h-10 w-2 shrink-0 rounded-full ${color.dot}`} />
             <span className={`w-32 shrink-0 text-lg font-bold ${color.text}`}>{when}</span>
             {isWorkEvent(bar.event) && <WorkMark className="h-5 w-5" />}
             <span className={`min-w-0 flex-1 truncate text-2xl ${isWorkEvent(bar.event) ? WORK_TITLE : "font-semibold"}`}>{bar.event.title}</span>
-            <span className="max-w-[8rem] shrink-0 truncate text-base font-semibold text-muted-foreground">{bar.event.calendar}</span>
+            <span className="max-w-[10rem] shrink-0 truncate text-base font-semibold text-muted-foreground">{whoOrWhere(bar.event)}</span>
           </div>
         ),
       });
     }
     for (const event of week.timed[index]) {
-      const color = colorOf(colors, event.calendar);
+      const color = colorOf(colors, event);
       const status = statusOf(event, now);
       result.push({
         key: event.id,
         height: rowHeight,
         node: (
-          <div className={`flex w-full min-w-0 items-center gap-4 ${status === "past" ? "opacity-45" : ""}`}>
+          <div style={color.vars} className={`flex w-full min-w-0 items-center gap-4 ${status === "past" ? "opacity-45" : ""}`}>
             <span className={`h-10 w-2 shrink-0 rounded-full ${color.dot}`} />
             <span className={`w-32 shrink-0 text-lg font-bold tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
             {isWorkEvent(event) && <WorkMark className="h-5 w-5" />}
             <span className={`min-w-0 flex-1 truncate text-2xl ${isWorkEvent(event) ? WORK_TITLE : "font-semibold"}`}>{event.title}</span>
-            <span className="max-w-[8rem] shrink-0 truncate text-base font-semibold text-muted-foreground">{event.calendar}</span>
+            <span className="max-w-[10rem] shrink-0 truncate text-base font-semibold text-muted-foreground">{whoOrWhere(event)}</span>
           </div>
         ),
       });
@@ -697,7 +768,7 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
               <span className="text-2xl font-bold">{shape.wide ? label : "Coming up"}</span>
               {shape.wide && !(narrow && size.width < 520) && <span className="text-xl font-semibold text-muted-foreground">{rangeLabel(week.days)}</span>}
             </h2>
-            <Legend colors={colors} />
+            <Legend colors={colors} events={[...week.bars.map(bar => bar.event), ...week.timed.flat()]} />
             {/* Portrait lists both weeks and pages with its own Back/Next. */}
             {shape.wide && <div className="ml-auto">{buttons}</div>}
           </div>

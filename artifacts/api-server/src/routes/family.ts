@@ -17,6 +17,11 @@ import { getPropertyAuthorizationScope, type PropertyAuthorizationScope } from "
 import { getEffectiveClerkId } from "../lib/effectiveClerkId";
 import { requireApprovedLinkedAdult as requireApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 
+/** A person's colour (HomeHub's palette is in the web app's lib/personColors.ts): #RRGGBB only. */
+function isHexColor(value: unknown): value is string {
+  return typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value);
+}
+
 const router = Router();
 
 const VALID_ROLES = ["parent", "child", "pet"] as const;
@@ -94,8 +99,8 @@ router.post("/family-members", async (req, res) => {
       res.status(400).json({ error: "Standalone adults cannot be created; role must be child or pet" });
       return;
     }
-    if (!color || typeof color !== "string") {
-      res.status(400).json({ error: "color is required" });
+    if (!isHexColor(color)) {
+      res.status(400).json({ error: "color must be a colour like #2D6A4F" });
       return;
     }
 
@@ -144,7 +149,13 @@ router.put("/family-members/:id", async (req, res) => {
       updates.avatarInitials = name.trim().charAt(0).toUpperCase();
     }
     if (role !== undefined) updates.role = role;
-    if (color !== undefined) updates.color = color;
+    if (color !== undefined) {
+      if (!isHexColor(color)) {
+        res.status(400).json({ error: "color must be a colour like #2D6A4F" });
+        return;
+      }
+      updates.color = color;
+    }
     if (photoUrl !== undefined) updates.photoUrl = photoUrl ?? null;
 
     const result = await db.transaction(async (tx) => {

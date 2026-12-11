@@ -10,6 +10,7 @@ import type { KitchenInventoryItem } from "@/hooks/useKitchenInventory";
 import { getMatchedInventoryNames } from "@/lib/inventory-utils";
 import { cleanItemName } from "@/lib/ingredients";
 import { RecipeIngredients } from "../RecipeIngredients";
+import { personColor } from "@/lib/personColors";
 import { DAYS, MEAL_SLOTS, SLOT_LABEL, isMealSlot, apiDayToIndex, type MealSlot } from "./mealPlan";
 
 export type MoveResult = { ok: true } | { ok: false; occupant: string };
@@ -282,7 +283,7 @@ function FamilyRatings({ mealId, members, activeMemberId }: { mealId: string; me
           return (
             <li key={member.id} className="flex flex-wrap items-center gap-2">
               <span className="flex min-w-[7rem] flex-1 items-center gap-2 text-sm font-semibold">
-                <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: member.color || "#2D6A4F" }} aria-hidden />
+                <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: personColor(member.color) }} aria-hidden />
                 <span className="truncate">{member.name}</span>
               </span>
               <span className="flex gap-1" role="group" aria-label={`${member.name}'s rating`}>

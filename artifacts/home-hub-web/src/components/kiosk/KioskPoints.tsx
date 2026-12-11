@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { personStyle } from "@/lib/personColors";
 import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
 
 // Chore points on the wall screen: each kid's balance, and asking for a
@@ -33,7 +34,7 @@ function pts(n: number) {
 
 function KidDot({ kid, size = "h-10 w-10 text-sm" }: { kid: KioskPointsKid; size?: string }) {
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-bold text-white ${size}`} style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-bold ${size}`} style={personStyle(kid.color)} aria-hidden="true">
       {kid.initials ?? kid.name.charAt(0)}
     </span>
   );

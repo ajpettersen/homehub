@@ -70,6 +70,8 @@ import { NotificationScheduleSection, WebNotificationsSection } from "@/componen
 import { NewPropertyForm, PropertyRow } from "@/components/settings/PropertiesSettings";
 import { AccordionSection, COLORS, Role, SectionPageContext } from "@/components/settings/SettingsShared";
 import { StoresSection } from "@/components/settings/StoresSettings";
+import { personStyle } from "@/lib/personColors";
+import { FamilyColorsSection } from "@/components/settings/FamilyColorsSection";
 
 // ── main page ─────────────────────────────────────────────────────────────────
 
@@ -165,8 +167,8 @@ export default function Settings() {
         m.photoUrl ? (
           <img key={m.id} src={m.photoUrl} alt={m.name} className="w-6 h-6 rounded-full object-cover border border-border" />
         ) : (
-          <div key={m.id} className="w-6 h-6 rounded-full flex items-center justify-center text-white text-[10px] font-bold border border-white/20 shrink-0"
-            style={{ backgroundColor: m.color || "var(--color-primary)" }}>
+          <div key={m.id} className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold border border-white/20 shrink-0"
+            style={personStyle(m.color)}>
             {m.name.charAt(0)}
           </div>
         )
@@ -289,8 +291,10 @@ export default function Settings() {
     { id: "people", group: "Family & people", title: "People", description: "Friends, neighbors and contractors",
       show: !me?.visibleTabs || me.visibleTabs.includes("people"), href: "/people",
       icon: <Contact className="h-6 w-6" />, tone: TILE_TONES.green, content: null },
-    // Family member colours (built in the Calendar work) belong here, as their own
-    // section: { id: "family-colors", group: "Family & people", … }.
+    { id: "family-colors", group: "Family & people", title: "Family colours", description: "Each person's colour for their events, chores and points",
+      show: me?.role === "family",
+      icon: <Palette className="h-6 w-6" />, tone: TILE_TONES.violet, content:
+        <FamilyColorsSection members={familyMembers ?? []} canEdit={canManageMembers} /> },
     { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, background, light & dark, and the exit PIN",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>

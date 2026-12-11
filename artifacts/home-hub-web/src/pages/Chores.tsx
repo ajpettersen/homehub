@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import { personStyle } from "@/lib/personColors";
 import {
   useGetChores, getGetChoresQueryKey,
   useCompleteChore,
@@ -160,8 +161,8 @@ function ChoreCard({
             <div className="flex items-center gap-2 shrink-0">
               {assignee && (
                 <div
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-sm shadow-sm"
-                  style={{ backgroundColor: assignee.color || "var(--color-primary)" }}
+                  className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shadow-sm"
+                  style={personStyle(assignee.color)}
                   title={assignee.name}
                 >
                   {assignee.name.charAt(0)}
@@ -927,8 +928,8 @@ export default function Chores() {
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <div
-                        className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-sm"
-                        style={{ backgroundColor: member.color || "var(--color-primary)" }}
+                        className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center font-bold text-lg shadow-sm"
+                        style={personStyle(member.color)}
                       >
                         {member.name.charAt(0)}
                       </div>

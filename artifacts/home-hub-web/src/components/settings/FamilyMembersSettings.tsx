@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Pencil, Trash2, X, Check, Image, ChevronDown } from "lucide-react";
 import { ColorPicker, MANUAL_MEMBER_ROLES, MemberFormState, ROLES, Role } from "@/components/settings/SettingsShared";
+import { personStyle } from "@/lib/personColors";
 
 // Settings → Family & people → family members: the add/edit form and a member card.
 
@@ -41,7 +42,7 @@ export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = 
       </div>
       <div>
         <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Color</label>
-        <ColorPicker value={form.color} onChange={c => set("color", c)} />
+        <ColorPicker value={form.color} onChange={c => set("color", c)} name={form.name || undefined} />
       </div>
       <div>
         <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block flex items-center gap-1.5">
@@ -82,8 +83,8 @@ export function MemberCard({ member, onEdit, onDelete, canManage }: { member: an
             className="w-11 h-11 rounded-full object-cover shrink-0 border-2 border-border"
             onError={e => { (e.target as HTMLImageElement).style.display = "none"; }} />
         ) : (
-          <div className="w-11 h-11 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-inner shrink-0"
-            style={{ backgroundColor: member.color || "var(--color-primary)" }}>
+          <div className="w-11 h-11 rounded-full flex items-center justify-center font-bold text-lg shadow-inner shrink-0"
+            style={personStyle(member.color)}>
             {member.name.charAt(0)}
           </div>
         )}

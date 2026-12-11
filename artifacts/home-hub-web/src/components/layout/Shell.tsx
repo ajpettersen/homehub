@@ -1,4 +1,5 @@
 import { Link, useLocation, useSearch } from "wouter";
+import { personStyle } from "@/lib/personColors";
 import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, ListChecks, Trophy, Music, MoreHorizontal, X, type LucideIcon } from "lucide-react";
 import { openWallScreen } from "@/lib/wallScreen";
 import { MusicPlayer } from "@/components/music/MusicPlayer";
@@ -210,8 +211,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
               {activeMember ? (
                 <>
                   <div
-                    className="w-5 h-5 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0"
-                    style={{ backgroundColor: activeMember.color || "var(--color-primary)" }}
+                    className="w-5 h-5 rounded-full flex items-center justify-center font-bold text-xs shrink-0"
+                    style={personStyle(activeMember.color)}
                   >
                     {activeMember.name.charAt(0)}
                   </div>
@@ -238,8 +239,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       }`}
                     >
                       <div
-                        className="w-7 h-7 rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0"
-                        style={{ backgroundColor: member.color || "var(--color-primary)" }}
+                        className="w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0"
+                        style={personStyle(member.color)}
                       >
                         {member.name.charAt(0)}
                       </div>

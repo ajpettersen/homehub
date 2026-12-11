@@ -1820,7 +1820,7 @@ export const updateMyFamilyProfileBodyPhotoUrlRegExp = new RegExp('^https?:/');
 
 export const UpdateMyFamilyProfileBody = zod.object({
   "name": zod.string().min(1).max(updateMyFamilyProfileBodyNameMax).optional(),
-  "color": zod.enum(['#C1440E', '#2D6A4F', '#E07B39', '#4A90D9', '#9B59B6', '#E74C3C', '#2ECC71', '#F39C12', '#1ABC9C', '#E91E8C', '#607D8B', '#795548']).optional(),
+  "color": zod.enum(['#C1440E', '#2D6A4F', '#E07B39', '#4A90D9', '#9B59B6', '#E74C3C', '#2ECC71', '#F39C12', '#1ABC9C', '#E91E8C', '#607D8B', '#795548', '#C2185B', '#546E7A', '#B91C1C', '#1D4ED8', '#6D28D9', '#0F766E', '#1E3A5F', '#3F6212', '#FACC15', '#F9A8D4', '#93C5FD', '#BEF264', '#C4B5FD', '#FDBA74']).optional(),
   "photoUrl": zod.string().max(updateMyFamilyProfileBodyPhotoUrlMax).regex(updateMyFamilyProfileBodyPhotoUrlRegExp).nullish()
 })
 
@@ -1854,7 +1854,7 @@ export const completePersonalSetupBodyPhotoUrlRegExp = new RegExp('^https?:/');
 
 export const CompletePersonalSetupBody = zod.object({
   "name": zod.string().min(1).max(completePersonalSetupBodyNameMax).optional(),
-  "color": zod.enum(['#C1440E', '#2D6A4F', '#E07B39', '#4A90D9', '#9B59B6', '#E74C3C', '#2ECC71', '#F39C12', '#1ABC9C', '#E91E8C', '#607D8B', '#795548']).optional(),
+  "color": zod.enum(['#C1440E', '#2D6A4F', '#E07B39', '#4A90D9', '#9B59B6', '#E74C3C', '#2ECC71', '#F39C12', '#1ABC9C', '#E91E8C', '#607D8B', '#795548', '#C2185B', '#546E7A', '#B91C1C', '#1D4ED8', '#6D28D9', '#0F766E', '#1E3A5F', '#3F6212', '#FACC15', '#F9A8D4', '#93C5FD', '#BEF264', '#C4B5FD', '#FDBA74']).optional(),
   "photoUrl": zod.string().max(completePersonalSetupBodyPhotoUrlMax).regex(completePersonalSetupBodyPhotoUrlRegExp).nullish()
 })
 
