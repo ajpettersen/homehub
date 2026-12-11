@@ -355,8 +355,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       }
       if (stale()) return;
       // "Thanks", "that's all": the conversation is over. Nothing to send.
-      // ("Homie, thanks": a name said first, before a comma, doesn't count.)
-      if (ALL_DONE.test(text) || ALL_DONE.test(text.replace(/^[^,]{1,24},\s*/, ""))) {
+      // ("Homie, thanks": one word said first, the name, doesn't count; "pause the music, thanks" is a command.)
+      if (ALL_DONE.test(text) || ALL_DONE.test(text.replace(/^(?:hey\s+)?[a-z']{2,20},\s*/i, ""))) {
         closeRef.current();
         void playChime("bye");
         return;
@@ -833,7 +833,7 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
               <button type="button" onClick={event => { event.stopPropagation(); onRetry(); }} className={`flex items-center gap-3 rounded-full bg-primary ${action} font-bold text-primary-foreground shadow-lg shadow-primary/30`}>
                 <RotateCcw className="h-8 w-8" /> Try again
               </button>
-              <button type="button" onClick={onClose} className={`rounded-full border-2 border-border ${action} font-bold active:bg-muted`}>Close</button>
+              <button type="button" onClick={event => { event.stopPropagation(); onClose(); }} className={`rounded-full border-2 border-border ${action} font-bold active:bg-muted`}>Close</button>
             </div>
           </div>
         )}
