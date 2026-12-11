@@ -133,7 +133,7 @@ function ChoreCard({
             <button
               onClick={onComplete}
               disabled={updating}
-              className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 flex items-center justify-center transition-all focus:outline-none focus:ring-4 focus:ring-primary/20 disabled:opacity-50 ${
+              className={`relative w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 flex items-center justify-center transition-all after:absolute after:-inset-2 after:content-[''] focus:outline-none focus:ring-4 focus:ring-primary/20 disabled:opacity-50 ${
                 overdue
                   ? "border-destructive/50 hover:bg-destructive/10 text-transparent hover:text-destructive"
                   : "border-muted-foreground/30 hover:border-primary hover:bg-primary/10 text-transparent hover:text-primary"
@@ -157,12 +157,12 @@ function ChoreCard({
 
         {/* Content */}
         <div className="flex-1 min-w-0">
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start justify-between gap-2 pointer-fine:gap-3">
             <h3 className={`font-bold text-lg leading-snug break-words min-w-0 ${isDone ? "line-through text-muted-foreground" : "text-foreground"}`}>
               {chore.title}
             </h3>
             {/* Right side badges / Delete */}
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center shrink-0 -my-2.5 -mr-2 pointer-fine:my-0 pointer-fine:mr-0 pointer-fine:gap-2">
               {assignee && showAssignee && (
                 <div
                   className="w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-sm shadow-sm"
@@ -176,7 +176,7 @@ function ChoreCard({
                 <button
                   onClick={onEdit}
                   disabled={updating}
-                  className="w-8 h-8 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-xl transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 disabled:opacity-50 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
+                  className="w-8 h-8 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-xl transition-all opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus:opacity-100 disabled:opacity-50 min-h-11 min-w-11 pointer-fine:min-h-0 pointer-fine:min-w-0"
                   aria-label={`Edit ${chore.title}`}
                 >
                   <Pencil className="w-4 h-4" />
@@ -185,7 +185,7 @@ function ChoreCard({
               <button
                 onClick={onDelete}
                 disabled={updating}
-                className="w-8 h-8 flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-xl transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 disabled:opacity-50 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0"
+                className="w-8 h-8 flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-xl transition-all opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus:opacity-100 disabled:opacity-50 min-h-11 min-w-11 pointer-fine:min-h-0 pointer-fine:min-w-0"
                 aria-label="Delete chore"
               >
                 <Trash2 className="w-4 h-4" />
@@ -284,18 +284,18 @@ function ChoreCard({
 
           {/* Parent Approval Actions */}
           {isPending && isParent && (
-            <div className="mt-5 flex items-center gap-3">
+            <div className="mt-5 flex flex-wrap items-center gap-3">
               <button
                 onClick={onApprove}
                 disabled={updating}
-                className="flex-1 sm:flex-none flex items-center justify-center min-h-[44px] gap-2 px-4 py-2.5 rounded-xl bg-primary text-primary-foreground font-bold hover:bg-primary/90 transition-colors shadow-md hover:shadow-lg hover:-translate-y-0.5 disabled:opacity-50"
+                className="flex-1 sm:flex-none flex items-center justify-center whitespace-nowrap min-h-[44px] gap-2 px-4 py-2.5 rounded-xl bg-primary text-primary-foreground font-bold hover:bg-primary/90 transition-colors shadow-md hover:shadow-lg hover:-translate-y-0.5 disabled:opacity-50"
               >
                 <Check className="w-4 h-4" /> Approve & Pay
               </button>
               <button
                 onClick={onReject}
                 disabled={updating}
-                className="flex-1 sm:flex-none flex items-center justify-center min-h-[44px] gap-2 px-4 py-2.5 rounded-xl bg-muted text-foreground font-bold hover:bg-muted-foreground/10 transition-colors disabled:opacity-50"
+                className="flex-1 sm:flex-none flex items-center justify-center whitespace-nowrap min-h-[44px] gap-2 px-4 py-2.5 rounded-xl bg-muted text-foreground font-bold hover:bg-muted-foreground/10 transition-colors disabled:opacity-50"
               >
                 <X className="w-4 h-4" /> Reject
               </button>
@@ -319,7 +319,7 @@ function ChoreCard({
             type="button"
             onClick={() => snoozeByDays(1)}
             disabled={updating}
-            className="rounded-lg border-2 border-transparent min-h-[40px] bg-muted px-3 py-1.5 text-xs font-bold text-foreground hover:bg-background hover:border-border transition-all disabled:opacity-50"
+            className="rounded-lg border-2 border-transparent min-h-11 bg-muted px-3 py-1.5 text-xs font-bold text-foreground hover:bg-background hover:border-border transition-all disabled:opacity-50"
           >
             Tomorrow
           </button>
@@ -327,7 +327,7 @@ function ChoreCard({
             type="button"
             onClick={() => snoozeByDays(7)}
             disabled={updating}
-            className="rounded-lg border-2 border-transparent min-h-[40px] bg-muted px-3 py-1.5 text-xs font-bold text-foreground hover:bg-background hover:border-border transition-all disabled:opacity-50"
+            className="rounded-lg border-2 border-transparent min-h-11 bg-muted px-3 py-1.5 text-xs font-bold text-foreground hover:bg-background hover:border-border transition-all disabled:opacity-50"
           >
             Next week
           </button>
@@ -339,13 +339,13 @@ function ChoreCard({
               type="date"
               value={pickedDate}
               onChange={event => setPickedDate(event.target.value)}
-              className="rounded-lg border-2 min-h-[40px] border-border bg-background px-2.5 py-1.5 text-xs font-medium focus:border-primary focus:outline-none w-[130px] sm:w-auto"
+              className="rounded-lg border-2 min-h-11 border-border bg-background px-2.5 py-1.5 text-xs font-medium focus:border-primary focus:outline-none w-[130px] sm:w-auto"
             />
             <button
               type="button"
               onClick={() => pickedDate && onUpdateDueDate(pickedDate)}
               disabled={!pickedDate || updating || pickedDate === chore.dueDate}
-              className="rounded-lg bg-foreground min-h-[40px] px-3 py-1.5 text-xs font-bold text-background disabled:opacity-50 transition-colors hover:bg-foreground/90 shrink-0"
+              className="rounded-lg bg-foreground min-h-11 min-w-11 px-3 py-1.5 text-xs font-bold text-background disabled:opacity-50 transition-colors hover:bg-foreground/90 shrink-0"
             >
               Set
             </button>
@@ -456,7 +456,7 @@ function ChoreForm({
       <div className="bg-card w-full max-w-lg rounded-[2rem] shadow-2xl border-2 border-border overflow-hidden flex flex-col max-h-full animate-in zoom-in-95 duration-300">
         <div className="px-6 py-5 border-b border-border/50 flex items-center justify-between bg-muted/30 shrink-0">
           <h2 className="font-serif text-2xl font-bold text-foreground">{editing ? "Edit Chore" : "New Chore"}</h2>
-          <button onClick={onCancel} aria-label="Close" className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-muted text-muted-foreground transition-colors shrink-0">
+          <button onClick={onCancel} aria-label="Close" className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-muted text-muted-foreground transition-colors shrink-0">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -464,7 +464,7 @@ function ChoreForm({
         <form onSubmit={handle} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
           {!editing && (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Quick start</span>
+              <span className="w-full sm:w-auto text-xs font-bold text-muted-foreground uppercase tracking-wider">Quick start</span>
               <button
                 type="button"
                 onClick={() => {
@@ -705,7 +705,7 @@ function WalletTransactionModal({
       <div className="bg-card w-full max-w-sm rounded-[2rem] shadow-2xl border-2 border-border p-5 sm:p-6 animate-in zoom-in-95 duration-300">
         <div className="flex items-center justify-between mb-5 sm:mb-6">
           <h2 className="font-serif text-xl font-bold text-foreground">Adjust Allowance</h2>
-          <button onClick={onClose} className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-muted text-muted-foreground transition-colors shrink-0">
+          <button onClick={onClose} aria-label="Close" className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-muted text-muted-foreground transition-colors shrink-0">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -933,12 +933,12 @@ export default function Chores() {
       chores: filteredChores.filter(chore => chore.assigneeId === member.id),
     }));
     const unassigned = filteredChores.filter(chore => !chore.assigneeId || !people.some(member => member.id === chore.assigneeId));
-    // Kids always get a column so it's clear they have nothing; grown-ups only when they have chores.
+    // Under All Open every kid gets a column, so it's clear they have nothing; otherwise only columns with chores.
     return [
-      ...columns.filter(column => column.member?.role === "child" || column.chores.length > 0),
+      ...columns.filter(column => (filter === "all" && column.member?.role === "child") || column.chores.length > 0),
       ...(unassigned.length ? [{ key: "anyone", member: null, chores: unassigned }] : []),
     ];
-  }, [members, filteredChores]);
+  }, [members, filteredChores, filter]);
 
   const stats = useMemo(() => {
     if (!chores) return { total: 0, pending: 0, done: 0, mine: 0, today: 0 };
@@ -988,7 +988,7 @@ export default function Chores() {
               clearError("createChore");
               setAdding(true);
             }}
-            className="flex items-center justify-center gap-2 px-5 py-3 min-h-11 rounded-xl bg-primary text-primary-foreground font-bold shadow-md shadow-primary/20 hover:bg-primary/90 transition-all hover:-translate-y-0.5"
+            className="flex shrink-0 items-center justify-center gap-2 whitespace-nowrap px-5 py-3 min-h-11 rounded-xl bg-primary text-primary-foreground font-bold shadow-md shadow-primary/20 hover:bg-primary/90 transition-all hover:-translate-y-0.5"
           >
             <Plus className="w-5 h-5" /> New Chore
           </button>
@@ -1147,7 +1147,7 @@ export default function Chores() {
                     <Users className="w-4 h-4" />
                   </span>
                 )}
-                <span className="font-serif text-xl font-bold text-foreground truncate">{column.member?.name ?? "Anyone"}</span>
+                <span className="font-serif text-xl font-bold text-foreground truncate" title={column.member?.name}>{column.member?.name ?? "Anyone"}</span>
                 <span className="ml-auto rounded-lg bg-muted px-2 py-0.5 text-xs font-bold tabular-nums text-muted-foreground">{column.chores.length}</span>
               </h2>
               {column.chores.length === 0 ? (

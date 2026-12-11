@@ -41,14 +41,16 @@ function dollars(cents: number) {
 const inputClass = "w-full bg-background border-2 border-border rounded-xl px-3 py-2 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all";
 const primaryButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:bg-primary/90 transition-colors disabled:opacity-50";
 const quietButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-muted text-foreground font-bold text-sm hover:bg-foreground hover:text-background transition-colors disabled:opacity-50";
+// Kid-card actions show only an icon on phones: keep them square there.
+const kidActionButton = `${quietButton} max-sm:w-11 max-sm:px-0`;
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-foreground/20 backdrop-blur-sm animate-in fade-in duration-200" role="dialog" aria-modal="true" aria-label={title}>
       <div className="bg-card w-full max-w-md rounded-[2rem] shadow-2xl border-2 border-border overflow-hidden animate-in zoom-in-95 duration-300">
-        <div className="px-6 py-4 border-b border-border/50 flex items-center justify-between bg-muted/30">
-          <h2 className="font-serif text-xl font-bold text-foreground">{title}</h2>
-          <button onClick={onClose} aria-label="Close" className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-muted text-muted-foreground transition-colors">
+        <div className="px-6 py-4 border-b border-border/50 flex items-center justify-between gap-3 bg-muted/30">
+          <h2 className="font-serif text-xl font-bold text-foreground min-w-0 break-words">{title}</h2>
+          <button onClick={onClose} aria-label="Close" className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center hover:bg-muted text-muted-foreground transition-colors">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -214,7 +216,7 @@ function PointValue({ centsPerPoint, onSaved }: { centsPerPoint: number | null; 
           : "Give points a dollar value to let kids turn points into allowance. You decide when points move."}
       </p>
       <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); if (valid) submit(cents); }}>
-        <div className="w-40">
+        <div className="w-28 sm:w-40">
           <label htmlFor="point-value" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">1 point =</label>
           <div className="relative">
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground font-bold">$</span>
@@ -491,17 +493,17 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
                 </div>
                 {isParent && (
                   <div className="flex gap-2 shrink-0">
-                    <button onClick={() => setGiving(kid)} className={quietButton} aria-label={`Give ${kid.name} a reward`}>
+                    <button onClick={() => setGiving(kid)} className={kidActionButton} aria-label={`Give ${kid.name} a reward`}>
                       <Gift className="w-4 h-4" /> <span className="hidden sm:inline">Reward</span>
                     </button>
-                    <button onClick={() => setAdjusting(kid)} className={quietButton} aria-label={`Adjust points for ${kid.name}`}>
+                    <button onClick={() => setAdjusting(kid)} className={kidActionButton} aria-label={`Adjust points for ${kid.name}`}>
                       <Plus className="w-4 h-4" /> <span className="hidden sm:inline">Adjust</span>
                     </button>
                     {data.centsPerPoint !== null && (
                       <button
                         onClick={() => setCashing(kid)}
                         disabled={kid.balance - kid.pendingPoints < 1}
-                        className={quietButton}
+                        className={kidActionButton}
                         aria-label={`Move ${kid.name}'s points to their wallet`}
                       >
                         <Wallet className="w-4 h-4" /> <span className="hidden sm:inline">To wallet</span>

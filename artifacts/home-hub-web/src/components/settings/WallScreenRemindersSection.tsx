@@ -135,7 +135,7 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
           {reminders.map(reminder => {
             const person = reminder.familyMemberId ? memberById.get(reminder.familyMemberId) : undefined;
             return (
-              <li key={reminder.id} className={`flex items-center gap-3 px-4 py-3 ${reminder.enabled ? "" : "opacity-55"}`}>
+              <li key={reminder.id} className={`flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-3 ${reminder.enabled ? "" : "opacity-55"}`}>
                 <span
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
                   style={{ backgroundColor: person?.color ?? "#9ca3af" }}
@@ -146,8 +146,8 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
                   <p className="truncate font-semibold text-foreground">{reminder.title}</p>
                   <p className="text-xs text-muted-foreground">
                     {timeLabel(reminder.time)} · {scheduleLabel(reminder)}{person ? ` · ${person.name}` : ""}
-                    {reminder.source === "screen" && <span className="ml-1.5 rounded-md bg-primary/10 px-1.5 py-0.5 font-bold text-primary">{person ? `${person.name.split(" ")[0]} added this` : "Added at the wall screen"}</span>}
-                    {reminder.source === "voice" && <span className="ml-1.5 rounded-md bg-muted px-1.5 py-0.5 font-bold">Said to the wall screen</span>}
+                    {reminder.source === "screen" && <span className="mt-1 block w-fit max-w-full rounded-md bg-primary/10 px-1.5 py-0.5 font-bold text-primary">{person ? `${person.name.split(" ")[0]} added this` : "Added at the wall screen"}</span>}
+                    {reminder.source === "voice" && <span className="mt-1 block w-fit max-w-full rounded-md bg-muted px-1.5 py-0.5 font-bold">Said to the wall screen</span>}
                   </p>
                 </div>
                 {canEdit && (
@@ -158,12 +158,12 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
                       aria-label={reminder.enabled ? `Turn off ${reminder.title}` : `Turn on ${reminder.title}`}
                       onCheckedChange={enabled => void send(`/api/reminders/${encodeURIComponent(reminder.id)}`, "PATCH", { enabled })}
                     />
-                    <button type="button" className="rounded-lg p-2 text-muted-foreground hover:bg-muted" aria-label={`Edit ${reminder.title}`} onClick={() => startEdit(reminder)}>
+                    <button type="button" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted" aria-label={`Edit ${reminder.title}`} onClick={() => startEdit(reminder)}>
                       <Pencil className="h-4 w-4" />
                     </button>
                     <button
                       type="button"
-                      className="rounded-lg p-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       aria-label={`Delete ${reminder.title}`}
                       disabled={busy}
                       onClick={() => { if (window.confirm(`Delete "${reminder.title}"?`)) void send(`/api/reminders/${encodeURIComponent(reminder.id)}`, "DELETE"); }}
