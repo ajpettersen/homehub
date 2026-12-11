@@ -31,6 +31,7 @@ interface MusicState {
 
 const POLL_MS = 4_000;
 const NOTE_MS = 6_000;
+const NO_SPEAKERS = "No speakers are on. Open Spotify on a speaker or phone first.";
 /** Problems that mean there's nothing to control at all; the tab just explains. */
 const BLOCKING = new Set(["not_set_up", "not_connected", "reconnect"]);
 /** One tile in the paged area: its smallest and largest height, and narrowest width (px). */
@@ -385,16 +386,36 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   const deviceFor = () => (activeSpeaker ? null : targetSpeaker?.id ?? null);
 
-  const playPlaylist = (playlist: MusicPlaylist) => {
-    if (!targetSpeaker) { setNote("No speakers are on. Open Spotify on a speaker or phone first."); return; }
-    void send("play", { playlistId: playlist.id, deviceId: deviceFor() });
+  /**
+   * Where a chosen song or playlist plays: Spotify's speaker if it has one.
+   * Spotify often lists no speakers while Sonos plays through the Sonos app,
+   * so with Sonos connected, start Spotify on the Sonos room that's playing
+   * (or the first room) and play there. Null when neither works; the reason
+   * is already on screen.
+   */
+  const playTarget = async (): Promise<{ deviceId: string | null } | null> => {
+    if (targetSpeaker) return { deviceId: deviceFor() };
+    const groups = sonos.available ? sonos.state?.groups ?? [] : [];
+    const room = (groups.find(group => group.playback === "playing") ?? groups.find(group => group.nowPlaying) ?? groups[0])?.coordinatorId;
+    if (!room) { setNote(NO_SPEAKERS); return null; }
+    setNote(null);
+    setBusy("sonos");
+    const problem = await sonos.send("spotify", { roomId: room });
+    setBusy(null);
+    if (problem) { setNote(problem); return null; }
+    return { deviceId: null };
+  };
+
+  const playPlaylist = async (playlist: MusicPlaylist) => {
+    const target = await playTarget();
+    if (target) void send("play", { playlistId: playlist.id, deviceId: target.deviceId });
   };
 
   const playResult = async (result: MusicSearchResult) => {
-    if (!targetSpeaker) { setNote("No speakers are on. Open Spotify on a speaker or phone first."); return; }
     setPlayingResult(`${result.type}:${result.id}`);
     try {
-      if (await send("play-item", { type: result.type, id: result.id, deviceId: deviceFor() })) {
+      const target = await playTarget();
+      if (target && await send("play-item", { type: result.type, id: result.id, deviceId: target.deviceId })) {
         search.clear();
         searchInput.current?.blur(); // put the tablet's keyboard away
       }
@@ -432,7 +453,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: false } } : current);
       void send("pause");
     } else {
-      if (!targetSpeaker) { setNote("No speakers are on. Open Spotify on a speaker or phone first."); return; }
+      if (!targetSpeaker) { setNote(NO_SPEAKERS); return; }
       setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: true } } : current);
       void send("play", { deviceId: deviceFor() });
     }
@@ -576,7 +597,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             detail={playlist.trackCount !== null ? `${playlist.trackCount} songs` : undefined}
             busy={busy === "play"}
             disabled={outage || busy !== null}
-            onClick={() => playPlaylist(playlist)}
+            onClick={() => void playPlaylist(playlist)}
           />
         )}
       />
@@ -593,7 +614,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const compact = !sideBySide && (searching || searchFocused || pickingSpeaker || roomsOpen || tabHeight < 900);
   // On a short screen the Rooms view needs the player's strip too; it shows the
   // same music with its own play button and Close.
-  const hidePlayer = roomsOpen && !sideBySide && tabHeight < ROOMS_ALONE_MAX_H;
+  // Search results need it just as much: on a short window (or with the
+  // tablet's keyboard up) the strip left no room for a single result.
+  const hidePlayer = (roomsOpen || searching) && !sideBySide && tabHeight < ROOMS_ALONE_MAX_H;
   /** The speaker button opens Rooms when Sonos is connected, else Spotify's speaker list. */
   const openSpeakers = () => {
     if (sonos.available) { setPickingSpeaker(false); setShowRooms(open => !open); search.clear(); return; }
@@ -637,7 +660,6 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             onBlur={() => setSearchFocused(false)}
             placeholder="Search songs, artists, albums"
             aria-label="Search Spotify"
-            disabled={noSpeakers}
             className="h-16 min-w-0 flex-1 bg-transparent text-2xl font-semibold text-foreground outline-none placeholder:text-foreground/60 [&::-webkit-search-cancel-button]:hidden"
           />
           {search.loading && <Loader2 className="h-7 w-7 shrink-0 animate-spin text-foreground/75" />}
