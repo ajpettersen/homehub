@@ -50,6 +50,10 @@ import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState } from "../lib/kioskSonos";
 import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
 import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type VoiceMusicAction } from "../lib/voicePlaces";
+import { alexaStore } from "../lib/alexaConnection";
+import { getEchoState } from "../lib/kioskAlexa";
+import { splitEchoPlaces } from "../lib/echoPlaces";
+import { runMusicOnEchos } from "../lib/voiceEchos";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
@@ -372,7 +376,33 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
  * place is looked up once among the Sonos rooms and Spotify speakers
  * (lib/voicePlaces.ts); Sonos rooms get Spotify on them first.
  */
-async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard: string) {
+async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard: string): Promise<{ done: boolean; reply: string }> {
+  // Echos named in the place play through Alexa; the rest of the place goes on as before.
+  if (action.type !== "music.status" && action.speaker) {
+    const echoState = await getEchoState(scope.householdId, alexaStore).catch(() => null);
+    const echos = echoState?.echos ?? [];
+    if (echos.length) {
+      const config = spotifyConfig();
+      const state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore) : null;
+      const sonos = await loadSonos(scope);
+      const split = splitEchoPlaces(action.speaker, heard, echos, sonos?.state.rooms ?? [], state && !state.error ? state.speakers : []);
+      if (split.echos.length) {
+        const outcomes: Array<{ done: boolean; reply: string }> = [];
+        if (split.rest) outcomes.push(await runVoiceMusicAt({ ...action, speaker: split.rest }, scope, heard));
+        outcomes.push(await runMusicOnEchos(action, split.echos, {
+          householdId: scope.householdId,
+          spotify: config ? { config, store: spotifyTokenStore } : null,
+          sonos: null,
+          allowExplicit: () => getAllowExplicit(scope.householdId),
+        }, alexaStore));
+        return { done: outcomes.some(outcome => outcome.done), reply: outcomes.map(outcome => outcome.reply).join(" ") };
+      }
+    }
+  }
+  return runVoiceMusicAt(action, scope, heard);
+}
+
+async function runVoiceMusicAt(action: VoiceMusicAction, scope: KioskScope, heard: string): Promise<{ done: boolean; reply: string }> {
   const config = spotifyConfig();
   const spotify = config ? { config, store: spotifyTokenStore } : null;
   const state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore) : null;
@@ -557,7 +587,11 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
         speaker: music.nowPlaying.speaker?.name ?? null,
         isPlaying: music.nowPlaying.isPlaying,
       } : null,
-      speakers: music?.speakers.map(speaker => speaker.name) ?? [],
+      // Spotify's speakers, then the Echos Alexa plays on.
+      speakers: [
+        ...(music?.speakers.map(speaker => speaker.name) ?? []),
+        ...((await getEchoState(scope.householdId, alexaStore).catch(() => null))?.echos.map(echo => echo.name) ?? []),
+      ],
       playlists: music?.playlists.map(playlist => playlist.name) ?? [],
     },
     rooms: sonos?.state.groups.map(group => ({

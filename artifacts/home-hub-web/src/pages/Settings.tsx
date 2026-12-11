@@ -64,6 +64,7 @@ import { CabinSecuritySection } from "@/components/settings/CabinSecuritySection
 import { WallScreenFantasySection } from "@/components/settings/WallScreenFantasySection";
 import { WallScreenMusicSettings } from "@/components/settings/WallScreenMusicSettings";
 import { WallScreenSonosSection } from "@/components/settings/WallScreenSonosSection";
+import { WallScreenAlexaSection } from "@/components/settings/WallScreenAlexaSection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
@@ -2688,6 +2689,9 @@ export default function Settings() {
         </AccordionSection>
         <AccordionSection icon={<Speaker className="w-4 h-4" />} title="Sonos speakers">
           <WallScreenSonosSection />
+        </AccordionSection>
+        <AccordionSection icon={<Speaker className="w-4 h-4" />} title="Amazon Echos (Alexa)">
+          <WallScreenAlexaSection />
         </AccordionSection>
         <AccordionSection icon={<Image className="w-4 h-4" />} title="Background">
           <WallScreenPhotoSection />

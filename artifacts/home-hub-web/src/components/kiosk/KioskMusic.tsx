@@ -56,7 +56,9 @@ const ROOMS_ALONE_MAX_H = 760;
  * speaker. Sonos rooms come first, and a Spotify speaker that is a Sonos room
  * isn't listed twice.
  */
-interface Place { key: string; name: string; roomIds: string[] | null; deviceId: string | null; type: string }
+/** Where music plays: Sonos rooms, a Spotify speaker, or Echos (played through Alexa). */
+interface Place { key: string; name: string; roomIds: string[] | null; deviceId: string | null; type: string; echoIds?: string[] }
+interface EchoPlace { id: string; name: string; group: boolean }
 const LAST_PLACE_KEY = "homehub.kiosk.music.lastPlace";
 
 /** "Kitchen + 1" is Spotify's name for the Kitchen leading a Sonos group. */
@@ -64,7 +66,7 @@ function placeName(name: string): string {
   return name.replace(/\s*\+\s*\d+\s*$/, "").trim().toLowerCase();
 }
 
-function placesFrom(rooms: SonosRoom[], speakers: MusicSpeaker[]): Place[] {
+function placesFrom(rooms: SonosRoom[], speakers: MusicSpeaker[], echos: EchoPlace[] = []): Place[] {
   const roomPlaces: Place[] = rooms.map(room => ({ key: `room:${room.id}`, name: room.name, roomIds: [room.id], deviceId: null, type: "speaker" }));
   // Everywhere first, so it's on the first page however many rooms there are.
   if (rooms.length > 1) roomPlaces.unshift({ key: "everywhere", name: "Everywhere", roomIds: rooms.map(room => room.id), deviceId: null, type: "speaker" });
@@ -72,7 +74,35 @@ function placesFrom(rooms: SonosRoom[], speakers: MusicSpeaker[]): Place[] {
   const others = speakers
     .filter(speaker => !roomNames.has(placeName(speaker.name)))
     .map(speaker => ({ key: `speaker:${speaker.id}`, name: speaker.name, roomIds: null, deviceId: speaker.id, type: speaker.type }));
-  return [...roomPlaces, ...others];
+  // An Echo Spotify already lists plays through Spotify; the others through Alexa.
+  const taken = new Set([...roomNames, ...others.map(place => placeName(place.name))]);
+  const echoPlaces = echos
+    .filter(echo => !taken.has(placeName(echo.name)))
+    .map(echo => ({ key: `echo:${echo.id}`, name: echo.name, roomIds: null, deviceId: null, type: echo.group ? "echo-group" : "echo", echoIds: [echo.id] }));
+  return [...roomPlaces, ...others, ...echoPlaces];
+}
+
+const ECHO_POLL_MS = 60_000;
+
+/** The household's Echos, when Alexa is connected (names and ids only). */
+function useEchos(): EchoPlace[] {
+  const [echos, setEchos] = useState<EchoPlace[]>([]);
+  useEffect(() => {
+    let stopped = false;
+    const load = async () => {
+      try {
+        const response = await fetch("/api/kiosk/alexa", { cache: "no-store" });
+        const body = await response.json().catch(() => null) as { echos?: EchoPlace[] } | null;
+        if (!stopped && response.ok && Array.isArray(body?.echos)) setEchos(body.echos);
+      } catch {
+        // Keep the last list; Alexa is a nice-to-have here.
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), ECHO_POLL_MS);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, []);
+  return echos;
 }
 
 function readLastPlace(): string | null {
@@ -347,6 +377,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const [placeFor, setPlaceFor] = useState<{ label: string; play: (place: Place) => Promise<boolean>; roomsOnly?: boolean } | null>(null);
   // Sonos rooms (where the music plays), when the household connected Sonos.
   const sonos = useSonosRooms();
+  const echos = useEchos();
   const [showRooms, setShowRooms] = useState(false);
   const [resultKind, setResultKind] = useState<ResultKind>("tracks");
   const [playingResult, setPlayingResult] = useState<string | null>(null);
@@ -407,7 +438,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     setBusy(action);
     setNote(null);
     try {
-      const response = await fetch(`/api/kiosk/music/${action}`, {
+      // Echos play through Alexa; everything else through Spotify.
+      const response = await fetch(`/api/kiosk/${"echoIds" in body ? "alexa" : "music"}/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -456,7 +488,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const webMessage = webPlayback?.problem ? WEB_PLAYBACK_MESSAGES[webPlayback.problem] : null;
   const message = note ?? webMessage;
 
-  const places = outage ? [] : placesFrom(sonos.available ? sonos.state?.rooms ?? [] : [], speakers);
+  const places = outage ? [] : placesFrom(sonos.available ? sonos.state?.rooms ?? [] : [], speakers, echos);
   const noPlaces = !outage && places.length === 0;
   const lastPlace = readLastPlace();
 
@@ -472,7 +504,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     if (playing) return { key: "", name: playing.name, roomIds: playing.roomIds, deviceId: null, type: "speaker" };
     return places.find(place => place.key === lastPlace) ?? (places.length === 1 ? places[0] : null);
   };
-  const at = (place: Place | "current") => (place === "current" ? {} : place.roomIds ? { roomIds: place.roomIds } : { deviceId: place.deviceId });
+  const at = (place: Place | "current") => (place === "current" ? {} : place.echoIds ? { echoIds: place.echoIds } : place.roomIds ? { roomIds: place.roomIds } : { deviceId: place.deviceId });
   const remember = (place: Place | "current") => { if (place !== "current" && place.key) rememberPlace(place.key); };
 
   /** Plays now if it's clear where, else asks with one list of places. */
@@ -611,9 +643,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         render={place => (
           <Tile
             label={`Play ${placeFor.label} on ${place.name}`}
-            Icon={place.roomIds ? Speaker : speakerIcon(place.type)}
+            Icon={place.roomIds || place.echoIds ? Speaker : speakerIcon(place.type)}
             title={place.name}
-            detail={place.key === "everywhere" ? "Every Sonos room" : place.roomIds ? "Sonos" : "Spotify"}
+            detail={place.key === "everywhere" ? "Every Sonos room" : place.roomIds ? "Sonos" : place.type === "echo-group" ? "Alexa speaker group" : place.echoIds ? "Echo" : "Spotify"}
             selected={place.key === lastPlace}
             busy={busy !== null}
             disabled={busy !== null}

@@ -40,6 +40,7 @@
     "test:sonos-client": "node ./test/run-test.mjs sonos-client.test.ts",
     "test:voice-sonos": "node ./test/run-test.mjs voice-sonos.test.ts",
     "test:music-places": "node ./test/run-test.mjs music-places.test.ts",
+    "test:alexa": "node ./test/run-test.mjs alexa.test.ts",
     "test:sonos-favorites": "node ./test/run-test.mjs sonos-favorites.test.ts",
     "test:honeywell-client": "node ./test/run-test.mjs honeywell-client.test.ts",
     "test:ecobee-client": "node ./test/run-test.mjs ecobee-client.test.ts",
