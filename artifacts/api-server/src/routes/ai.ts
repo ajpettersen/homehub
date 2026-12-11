@@ -51,6 +51,7 @@ import {
   type StoredChatAttachment,
 } from "../lib/chatAttachmentStorage";
 import { upsertMealPlanSlot } from "../lib/mealPlanSlots";
+import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 
 // ── Authorization helper ──────────────────────────────────────────────────────
 
@@ -78,6 +79,22 @@ async function requireAiScope(
 }
 
 const RECIPE_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+
+// Photo reading (recipe photo, meal photo, pantry photos) is the costliest AI
+// call per request, so it has its own daily caps: per household and for the
+// whole server, in memory like the wall screen's limits.
+const PHOTO_AI_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(10, 60_000), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(40, 24 * 60 * 60_000), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(300, 24 * 60 * 60_000), perHousehold: false },
+];
+
+/** Counts one photo read, or answers 429 and returns false. */
+function takePhotoAiSlot(scope: PropertyAuthorizationScope, res: Response): boolean {
+  if (takeVoiceSlot(PHOTO_AI_LIMITS, scope.householdId)) return true;
+  res.status(429).json({ error: "That's a lot of photos today. Try again later." });
+  return false;
+}
 const RECIPE_STEP_MAX_LENGTH = 2_000;
 const RECIPE_IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
@@ -845,6 +862,7 @@ router.post("/ai/extract-recipe-image", async (req, res) => {
     res.status(400).json({ error: parsedImage.error });
     return;
   }
+  if (!takePhotoAiSlot(scope, res)) return;
   try {
     const response = await openai.chat.completions.create({
       model: "gpt-5.6-luna",
@@ -922,6 +940,7 @@ router.post("/ai/meal-from-photo", async (req, res) => {
     res.status(400).json({ error: parsedImage.error });
     return;
   }
+  if (!takePhotoAiSlot(scope, res)) return;
   try {
     const response = await openai.chat.completions.create({
       model: "gpt-5.6-luna",
@@ -1027,6 +1046,7 @@ router.post("/ai/scan-pantry", async (req, res) => {
       res.status(400).json({ error: badImage.error });
       return;
     }
+    if (!takePhotoAiSlot(scope, res)) return;
 
     const recentMeals = await db
       .select({ meal: mealPlansTable.meal })
@@ -1124,7 +1144,7 @@ For each meal give a short family-style name, one sentence, when it's eaten (bre
       }),
     });
   } catch (err) {
-    console.error("Pantry scan error:", err);
+    console.error("Pantry scan error:", (err as Error)?.name);
     res.status(500).json({ error: "Failed to scan pantry" });
   }
 });
