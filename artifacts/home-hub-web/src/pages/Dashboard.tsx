@@ -11,6 +11,7 @@ import { Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { HomeThermostats } from "@/components/thermostats/Thermostats";
+import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
 import {
   CheckCircle2, Clock, Utensils, AlertTriangle, CheckSquare,
   Sparkles, Send, Paperclip, X, Loader2, Brain, ChevronDown, ChevronUp, Bell, Check, MessageSquare,
@@ -737,6 +738,7 @@ export default function Dashboard() {
         <HouseholdChat defaultExpanded={preferences.tabs.home.focus === "assistant"} />
       </div>
 
+      {me?.role === "family" && <HomeCabinSecurity className="order-3" />}
       {me?.role === "family" && <HomeThermostats className="order-3" />}
 
       {/* Main content */}
