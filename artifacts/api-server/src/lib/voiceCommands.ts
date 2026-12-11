@@ -14,7 +14,7 @@ import { pickSoundAlike } from "./soundAlike";
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
-export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "reminders" | "fantasy" | "points";
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "reminders" | "fantasy" | "points" | "time" | "date";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type MusicControl = "play" | "pause" | "next" | "previous";
 /** What kind of thing someone asked to hear, when they said ("the album…", "songs by…"). Same names as lib/musicSearch.ts. */
@@ -35,7 +35,7 @@ export type VoiceAction =
   | { type: "chore.complete"; choreName: string; person: string | null }
   // person: whose fantasy team was asked about ("Liam" in "how's Liam's team doing"), for topic "fantasy",
   // or whose chore points ("how many points does Emma have"), for topic "points".
-  | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null }
+  | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null; day?: "today" | "tomorrow" }
   // Music: only playback on the household's Spotify speakers (lib/kioskMusic.ts).
   | { type: "music.control"; command: MusicControl; speaker: string | null }
   | { type: "music.volume"; change: "up" | "down" | "set"; percent: number | null; speaker: string | null }
@@ -360,7 +360,11 @@ const NOT_A_SPEAKER = /^(\d+(?: percent)?|music|songs?|tracks?|spotify|tunes|it|
 
 /** "play music in the kitchen" → speaker "kitchen". */
 function splitSpeaker(text: string): { rest: string; speaker: string | null } {
-  const match = /^(.+?)\s+(?:in|on|through) (?:the )?([a-z0-9' ]+?)(?: speakers?| room| tv)?$/.exec(text);
+  // "play Kidz Bop everywhere", "… all over the house"
+  const everywhere = /^(.+?)\s+(?:everywhere|all over the house|throughout the house)$/.exec(text);
+  if (everywhere && !/^(turn|switch|put|carry|keep|go)$/.test(everywhere[1])) return { rest: everywhere[1].trim(), speaker: "everywhere" };
+  // The last "in/on …" is the place: "put on some Taylor Swift in the kitchen".
+  const match = /^(.+)\s+(?:in|on|through) (?:the )?([a-z0-9' ]+?)(?: speakers?| room| tv)?$/.exec(text);
   if (!match || NOT_A_SPEAKER.test(match[2].trim()) || /^(turn|switch|put|carry|keep|go)$/.test(match[1])) return { rest: text, speaker: null };
   return { rest: match[1].trim(), speaker: match[2].trim() };
 }
@@ -424,7 +428,10 @@ function parseMusic(text: string): VoiceAction | null {
     const song = /^(?:the |a )?(?:song|track) (?:called |named )?(.+)$/.exec(said) ?? /^(?:the )?(.+?) (?:song|track)$/.exec(said);
     // "the album 1989", "the 1989 album"
     const album = /^(?:the |an )?(?:album|record) (?:called |named )?(.+)$/.exec(said) ?? /^(?:the )?(.+?) (?:album|record)$/.exec(said);
+    // "taylor swift music", "some kidz bop songs": the artist.
+    const artistMusic = /^(?:some |a few )?(.+?) (?:music|songs|tunes)$/.exec(said);
     if (by) [said, prefer] = [by[1], "artist"];
+    else if (artistMusic && !/^(?:some|any|the|my|our|this|that|more|other|good|new|relaxing|happy|quiet|calm|chill|fun|party|dance|christmas|holiday|kids|kid|bedtime|sleep|dinner|background)$/.test(artistMusic[1]) && !/\b(?:something|anything)\b/.test(artistMusic[1])) [said, prefer] = [artistMusic[1], "artist"];
     else if (song && !/^(?:a|any|some|this|that|another|next|new)$/.test(song[1])) [said, prefer] = [song[1], "track"];
     else if (album) [said, prefer] = [album[1], "album"];
     else if (/\bsoundtrack\b/.test(said)) prefer = "album";
@@ -639,18 +646,27 @@ function parseRead(text: string): VoiceAction | null {
     return { type: "read", topic: "fantasy", mealType: null, person };
   }
 
+  // The clock and the calendar date: free, and asked a lot.
+  if (/^(what|what's|whats|what is) (time|the time)( is it)?( now| right now)?$|^what time is it( now| right now)?$|^(do you know |tell me )?what time it is$/.test(text)) {
+    return { type: "read", topic: "time", mealType: null };
+  }
+  if (/^(what|what's|whats|what is) (day|the day|today|the date|today's date|todays date|the date today)( is it)?( today)?$|^what day is (it|today)( today)?$|^what's today$/.test(text)) {
+    return { type: "read", topic: "date", mealType: null };
+  }
+  const day = /\btomorrow('?s)?\b/.test(text) ? "tomorrow" as const : "today" as const;
+
   if (/\b(weather|temperature|forecast|degrees|outside|rain|raining|snow|snowing|sunny|cold|hot|warm|jacket|coat|umbrella)\b/.test(text)) {
     return { type: "read", topic: "weather", mealType: null };
   }
   const meal = /\b(breakfast|lunch|dinner|supper|snack)\b/.exec(text);
   if (meal || /\b(meals?|menu|eating|to eat|for food)\b/.test(text)) {
     const mealType = meal ? (meal[1] === "supper" ? "dinner" : meal[1]) as MealType : null;
-    return { type: "read", topic: "meals", mealType };
+    return { type: "read", topic: "meals", mealType, day };
   }
   if (/\bchores?\b|\bjobs?\b/.test(text)) return { type: "read", topic: "chores", mealType: null };
   if (/\breminders?\b/.test(text)) return { type: "read", topic: "reminders", mealType: null };
   if (/\b(calendar|schedule|events?|appointments?|agenda|plans)\b/.test(text)) {
-    return { type: "read", topic: "calendar", mealType: null };
+    return { type: "read", topic: "calendar", mealType: null, day };
   }
   if (/\b(today|my day|our day|going on|happening|good morning|briefing|brief me|morning)\b/.test(text)) {
     return { type: "read", topic: "today", mealType: null };
@@ -717,7 +733,10 @@ const PLAIN_READ_WORDS = new Set([
   "weather", "forecast", "temperature", "chore", "chores", "job", "jobs", "reminder", "reminders",
   "calendar", "schedule", "agenda", "event", "events", "dinner", "lunch", "breakfast", "snack", "supper",
   "meal", "meals", "menu",
+  "be", "gonna", "it's", "its", "doing", "looking", "look", "up", "please", "can", "you", "know", "again",
 ]);
+/** Also plain for a read-out that has a tomorrow answer (meals, calendar). */
+const TOMORROW_WORDS = new Set(["tomorrow", "tomorrow's", "tomorrows"]);
 
 /**
  * True when the pattern matcher's answer may be a guess, so the AI should
@@ -733,9 +752,10 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   if (action.type === "music.playlist") return /\b(something|anything|some|music|songs?|tunes)\b/.test(action.name);
   if (action.type !== "read") return false;
   // Fantasy scores have a fixed, free answer (lib/espnFantasyLeagues.ts).
-  if (action.topic === "fantasy" || action.topic === "points") return false;
+  if (action.topic === "fantasy" || action.topic === "points" || action.topic === "time" || action.topic === "date") return false;
   const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
-  return words.some(word => !PLAIN_READ_WORDS.has(word));
+  const tomorrowOk = action.topic === "meals" || action.topic === "calendar";
+  return words.some(word => !PLAIN_READ_WORDS.has(word) && !(tomorrowOk && TOMORROW_WORDS.has(word)));
 }
 
 // ---------------------------------------------------------------------------
@@ -859,21 +879,53 @@ export function choresReply(chores: SpokenChore[]): string {
 
 const MEAL_ORDER = ["breakfast", "lunch", "dinner", "snack"];
 
-export function mealsReply(meals: SpokenMeal[], mealType: MealType | null): string {
+export function mealsReply(meals: SpokenMeal[], mealType: MealType | null, day: "today" | "tomorrow" = "today"): string {
   if (mealType) {
     const found = meals.filter(meal => meal.mealType === mealType).map(meal => meal.meal);
-    if (found.length === 0) return `There's nothing on the meal plan for ${mealType} today.`;
-    return `${capitalize(mealType)} today is ${joinForSpeech(found)}.`;
+    if (found.length === 0) return `There's nothing on the meal plan for ${mealType} ${day}.`;
+    return `${capitalize(mealType)} ${day} is ${joinForSpeech(found)}.`;
   }
-  if (meals.length === 0) return "There's nothing on the meal plan for today.";
+  if (meals.length === 0) return `There's nothing on the meal plan for ${day}.`;
   const sorted = [...meals].sort((a, b) => MEAL_ORDER.indexOf(a.mealType) - MEAL_ORDER.indexOf(b.mealType));
-  return `Today's meals: ${joinForSpeech(sorted.map(meal => `${meal.mealType}, ${meal.meal}`))}.`;
+  return `${capitalize(day)}'s meals: ${joinForSpeech(sorted.map(meal => `${meal.mealType}, ${meal.meal}`))}.`;
 }
 
-export function calendarReply(events: SpokenEvent[]): string {
-  if (events.length === 0) return "There's nothing on the calendar today.";
+export function calendarReply(events: SpokenEvent[], day: "today" | "tomorrow" = "today"): string {
+  if (events.length === 0) return `There's nothing on the calendar ${day}.`;
   const items = events.map(event => (event.allDay || !event.time ? `${event.title}, all day` : `${event.title} at ${event.time}`));
-  return `${events.length === 1 ? "There's 1 thing" : `There are ${events.length} things`} on the calendar today: ${capList(items, "events")}.`;
+  return `${events.length === 1 ? "There's 1 thing" : `There are ${events.length} things`} on the calendar ${day}: ${capList(items, "events")}.`;
+}
+
+/** "It's 5:30." from the screen's "HH:MM". */
+export function timeReply(localTime: string): string {
+  return `It's ${speakTime(localTime)}.`;
+}
+
+/** "Today is Friday, December 11th." */
+export function dateReply(now: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", timeZone }).formatToParts(now);
+  const get = (type: string) => parts.find(part => part.type === type)?.value ?? "";
+  const day = Number(get("day"));
+  const suffix = day % 100 >= 11 && day % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][day % 10] ?? "th";
+  return `Today is ${get("weekday")}, ${get("month")} ${day}${suffix}.`;
+}
+
+/**
+ * Takes the household's wake name off the front of what was heard ("Hey
+ * Homie, set a timer" → "set a timer"), so saying it again doesn't stop a
+ * plain command from matching. The name's last word alone counts too
+ * ("Homie, …" for "Hey Homie").
+ */
+export function stripWakeName(heard: string, wakeName: string | null | undefined): string {
+  if (!wakeName) return heard;
+  const words = wakeName.toLowerCase().replace(/[^a-z' ]+/g, " ").split(" ").filter(Boolean);
+  if (!words.length) return heard;
+  const escape = (word: string) => word.replace(/'/g, "'?");
+  const name = words.map(escape).join("[\\s,.!-]+");
+  const last = escape(words[words.length - 1]);
+  const pattern = new RegExp(`^\\s*(?:(?:hey|hi|ok|okay)[\\s,.!-]+)?(?:${name}|${last})\\b[\\s,.!?-]*`, "i");
+  const stripped = heard.replace(pattern, "");
+  return stripped.trim() ? stripped.trim() : heard;
 }
 
 export function remindersReply(reminders: SpokenReminder[], nowTime: string | null): string {
@@ -993,7 +1045,41 @@ export function pickMusic(action: Extract<VoiceAction, { type: "music.playlist" 
  * Decides what one music action should do, given what Spotify says right now.
  * Speakers and playlists are only ever the household's own, as listed.
  */
-export function planMusic(action: MusicAction, state: VoiceMusicState): MusicPlan {
+/**
+ * Spotify problems that mean playing can't work until a parent does something.
+ * Anything else (a slow or busy Spotify) is no reason not to try.
+ */
+export function musicBlockedBy(problem: string): boolean {
+  return problem === "not_connected" || problem === "reconnect" || problem === "premium";
+}
+
+/**
+ * `unknownPlayer`: what's playing couldn't be read just now, so nothing is
+ * known about speakers. Commands go to Spotify as they are (it plays on the
+ * active speaker, or says there's none), and only volume steps, which need
+ * the current volume, are given up.
+ */
+export function planMusic(action: MusicAction, state: VoiceMusicState, options: { unknownPlayer?: boolean } = {}): MusicPlan {
+  if (options.unknownPlayer && action.type !== "music.status") {
+    const unknownWhere = action.speaker ? ` on ${action.speaker}` : "";
+    if (action.type === "music.playlist") {
+      const pick = pickMusic(action, state.playlists);
+      if (pick.kind === "reply") return pick;
+      if (pick.kind === "search") return { kind: "search", query: pick.query, prefer: pick.prefer, deviceId: null, where: "" };
+      return { kind: "command", command: { kind: "play", playlistId: pick.id, deviceId: null }, reply: `Playing ${pick.name}.` };
+    }
+    if (action.type === "music.control") {
+      if (action.command === "play") return { kind: "command", command: { kind: "play", playlistId: null, deviceId: null }, reply: "Playing." };
+      if (action.command === "pause") return { kind: "command", command: { kind: "pause" }, reply: "Paused." };
+      if (action.command === "next") return { kind: "command", command: { kind: "next" }, reply: "Skipping." };
+      return { kind: "command", command: { kind: "previous" }, reply: "Going back." };
+    }
+    if (action.change === "set" && action.percent !== null && action.percent !== undefined) {
+      const percent = Math.max(0, Math.min(100, Math.round(action.percent)));
+      return { kind: "command", command: { kind: "volume", percent }, reply: percent === 0 ? "Muted." : `Volume ${Math.round(percent / 10)}.` };
+    }
+    return { kind: "reply", reply: `Spotify didn't say how loud it is${unknownWhere} just now, so I couldn't turn it ${action.change}. Try again in a moment.` };
+  }
   if (action.type === "music.status") {
     const playing = state.nowPlaying;
     if (!playing || !playing.title) return { kind: "reply", reply: "Nothing is playing right now." };

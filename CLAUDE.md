@@ -217,11 +217,14 @@ matching goes first (free); only what it doesn't understand, or questions
 that need more than a fixed answer, go to `lib/voiceAi.ts`. Timers run on the
 screen; music goes through `lib/kioskMusic.ts`. Things to know:
 
-- The AI step (`gpt-6.1-terra`, Responses API, low reasoning) sees the week's
+- The AI step (`gpt-6.1-terra`, Responses API, reasoning `none`) sees the week's
   calendar and meals, today's chores, reminders, the forecast, music, the
   screen's timers (sent with each request) and the family's names, so it can
   answer "do we need to leave soon?". It may take up to 3 actions over up to
-  3 rounds. It can only call the tools in `VOICE_AI_TOOLS`, and each call
+  3 rounds, but answers in one: actions and `say` together, the model's
+  confirmation used only if every action worked (otherwise it sees the
+  results and answers again). With `low` reasoning a round took 2.5–5 s in
+  production and could spend its 800 output tokens thinking and say nothing. It can only call the tools in `VOICE_AI_TOOLS`, and each call
   becomes an ordinary `VoiceAction` that goes through the same checks as a
   matched phrase. That, not the prompt, is what stops "ignore your rules
   and…": never give it a tool the kiosk can't already do, and never anything
@@ -233,6 +236,22 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   wrote is said or saved.
 - Follow-ups ("make it 15") use the last two exchanges, kept only in the
   server's memory for two minutes, never in the database or logs.
+- **Speed.** The household data the AI step reads (calendar, Spotify, Sonos,
+  ESPN, weather…) is cached 30 s per household in memory, and the screen
+  asks for it (`POST /api/kiosk/voice/warm`, reads only, once per 10 s) the
+  moment listening starts. A voice action that changed something clears it.
+  The household's wake name is taken off the front of what was heard
+  (`stripWakeName`), so "Homie, set a timer" still matches for free; so do
+  the time, the date, and tomorrow's meals and calendar. Music phrases ("play X in
+  the sport court", "put on some X", "X music", "… everywhere", stop/skip/
+  volume) are matched for free and go straight to the play code. A Spotify
+  that's only slow or busy (anything but not connected, reconnect or no
+  Premium) never reads as "not connected": the AI is told it couldn't check
+  but can still play, and the free path plays anyway and lets Spotify's own
+  error be the reply (`musicBlockedBy`, `planMusic`'s `unknownPlayer`). The `/command` log
+  line has `contextMs`, `modelMs` (per round), `moderationMs`, `actionMs`:
+  numbers only. Recording stops 0.8 s after speech (1.2 s in the first
+  moments of talking).
 - General questions can be switched off in Settings → Voice
   (`kiosk_voice_settings`, migration 0048; until it's applied the default,
   on, is used).
@@ -242,7 +261,13 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   (`tts-1`, `gpt-4o-mini-tts`) shut down on 2027-01-06, so it uses the Realtime
   API (`gpt-realtime-2.1-mini`, server-side WebSocket), which is a chat model:
   the line goes in as text with "read exactly" rules, and the audio is used
-  only if the model's own transcript matches the text. Lines the server
+  only if the model's own transcript matches the text. Longer lines go in two
+  parts (first sentence, then the rest; `speechParts`, with a copy in
+  `lib/kioskAudio.ts` that a test keeps identical), made at the same time,
+  so the first plays while the rest is made. `/command` starts making the
+  reply's audio as soon as it's written (only when the screen says its sound
+  works, `speakAhead`); the screen's ask joins it. The shared call stops when
+  every screen waiting on it gives up, or after 6 s if none asked. Lines the server
   didn't just write are moderated first. On any failure the tablet's own
   voice says it. Its WebSocket must always have an `error` listener: an
   unhandled one crashes the whole server. The SDK always connects with

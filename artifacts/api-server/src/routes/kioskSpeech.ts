@@ -8,6 +8,7 @@ import {
   SpeechError,
   cachedSpeech,
   clipForSpeech,
+  speechParts,
   storeSpeech,
   synthesizeSpeech,
   wasIssuedLine,
@@ -35,6 +36,66 @@ export type SpeakOutcome =
  * Realtime call. `checked` lines skip moderation (the server just wrote them,
  * or they're a fixed sample); anything else is moderated first.
  */
+interface Shared { made: Promise<SpeakOutcome>; cancel: AbortController; waiting: number; prepared: boolean }
+const inFlight = new Map<string, Shared>();
+/** How long a reply made ahead keeps going with no screen asking for it. */
+const PREPARED_WAIT_MS = 6_000;
+
+/**
+ * Like speakLine, but a second ask for the same line while the first is
+ * still being made waits for it instead of paying again (the reply is
+ * started on the server as soon as it's written; the screen asks right after).
+ */
+export function speakLineShared(
+  householdId: number,
+  text: string,
+  voice: SpeechVoice,
+  options: { checked: boolean; limits: Parameters<typeof takeVoiceSlot>[0]; signal?: AbortSignal },
+): Promise<SpeakOutcome> {
+  const key = `${householdId}\u0000${voice}\u0000${clipForSpeech(text)}`;
+  let entry = inFlight.get(key);
+  const joined = Boolean(entry);
+  if (!entry) {
+    const cancel = new AbortController();
+    const made = speakLine(householdId, text, voice, { ...options, signal: cancel.signal });
+    const created: Shared = { made, cancel, waiting: 0, prepared: false };
+    inFlight.set(key, created);
+    void made.finally(() => { if (inFlight.get(key) === created) inFlight.delete(key); });
+    entry = created;
+  }
+  const shared = entry;
+  if (options.signal) {
+    // A screen waiting for it. When every screen that asked has given up
+    // (and it isn't a reply made ahead), stop the paid call too.
+    shared.waiting += 1;
+    shared.prepared = false;
+    options.signal.addEventListener("abort", () => {
+      shared.waiting -= 1;
+      if (shared.waiting <= 0 && !shared.prepared) shared.cancel.abort();
+    }, { once: true });
+  } else if (!joined) {
+    shared.prepared = true;
+    // Made ahead with nobody asking yet: if no screen asks soon, stop paying.
+    setTimeout(() => { if (shared.waiting <= 0 && inFlight.get(key) === shared) shared.cancel.abort(); }, PREPARED_WAIT_MS).unref?.();
+  }
+  return joined ? shared.made.then(outcome => (outcome.ok ? { ...outcome, cached: true } : outcome)) : shared.made;
+}
+
+/**
+ * Starts making the audio for a reply the screen is about to speak, part by
+ * part (speechParts), so it's ready (or nearly) when the screen asks. Same
+ * checks, caps and cache as asking for it; failures are left for the screen
+ * to hit again and fall back from.
+ */
+export async function prepareSpeech(householdId: number, text: string, checked: boolean): Promise<void> {
+  try {
+    const { speechVoice } = await getVoiceSettings(householdId);
+    await Promise.all(speechParts(text).map(part => speakLineShared(householdId, part, speechVoice, { checked, limits: SPEECH_LIMITS })));
+  } catch {
+    // The screen asks again and falls back to its own voice if it must.
+  }
+}
+
 export async function speakLine(
   householdId: number,
   text: string,
@@ -87,7 +148,7 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
     // If the screen gives up waiting, stop the paid call too.
     const cancel = new AbortController();
     res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
-    const outcome = await speakLine(scope.householdId, text, speechVoice, {
+    const outcome = await speakLineShared(scope.householdId, text, speechVoice, {
       checked: wasIssuedLine(scope.householdId, text),
       limits: SPEECH_LIMITS,
       signal: cancel.signal,

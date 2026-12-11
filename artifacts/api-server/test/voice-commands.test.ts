@@ -538,3 +538,114 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log("voice command tests passed");
+
+// ---------------------------------------------------------------------------
+// Faster and smarter (free answers that used to wait for the AI)
+
+{
+  const { stripWakeName, timeReply, dateReply, voiceNeedsAi: needsAi, parseVoiceCommand: parse } = await import("../src/lib/voiceCommands");
+  const strip = (text: string) => stripWakeName(text, "Hey Homie");
+  assert.equal(strip("Hey Homie, set a timer for 10 minutes"), "set a timer for 10 minutes");
+  assert.equal(strip("hey homie set a timer"), "set a timer");
+  assert.equal(strip("Homie, what's the weather?"), "what's the weather?");
+  assert.equal(strip("Okay Homie. Pause the music."), "Pause the music.");
+  assert.equal(strip("homies are great"), "homies are great");
+  assert.equal(strip("Hey Homie"), "Hey Homie");
+  assert.equal(stripWakeName("Hey Homie, stop", null), "Hey Homie, stop");
+  assert.equal(stripWakeName("O'Malley, play jazz", "O'Malley"), "play jazz");
+  assert.equal(parse(strip("Hey Homie, set a timer for 10 minutes")).type, "timer.start");
+
+  for (const phrase of ["what time is it", "what's the time", "What time is it right now?"]) {
+    const action = parse(phrase);
+    assert.equal(action.type === "read" && action.topic, "time", phrase);
+    assert.equal(needsAi(action, phrase), false, phrase);
+  }
+  for (const phrase of ["what day is it", "what's the date", "what's today's date", "what day is it today"]) {
+    const action = parse(phrase);
+    assert.equal(action.type === "read" && action.topic, "date", phrase);
+    assert.equal(needsAi(action, phrase), false, phrase);
+  }
+  assert.equal(timeReply("17:30"), "It's 5:30 PM.");
+  assert.equal(dateReply(new Date("2026-12-11T18:00:00Z"), "America/Chicago"), "Today is Friday, December 11th.");
+  assert.equal(dateReply(new Date("2026-12-02T18:00:00Z"), "America/Chicago"), "Today is Wednesday, December 2nd.");
+  assert.equal(dateReply(new Date("2026-12-12T03:00:00Z"), "America/Chicago"), "Today is Friday, December 11th.");
+
+  for (const phrase of ["what's for dinner tomorrow", "what are we having for dinner tomorrow", "what's on the calendar tomorrow", "what's for dinner please"]) {
+    const action = parse(phrase);
+    assert.equal(action.type, "read", phrase);
+    assert.equal(needsAi(action, phrase), false, phrase);
+  }
+  const tomorrow = parse("what's for dinner tomorrow");
+  assert.equal(tomorrow.type === "read" && tomorrow.day, "tomorrow");
+  // Still the AI's: a question the fixed answer can't really answer.
+  for (const phrase of ["do I need a jacket", "what's the weather tomorrow", "is it time to leave for soccer"]) {
+    assert.equal(needsAi(parse(phrase), phrase), true, phrase);
+  }
+  console.log("faster/smarter voice checks passed");
+}
+
+// ---------------------------------------------------------------------------
+// Music by voice goes straight to the play code (never the AI), and a busy
+// Spotify doesn't stop it.
+
+{
+  const { parseVoiceCommand: parse, voiceNeedsAi: needsAi, stripWakeName: strip, planMusic: plan, musicBlockedBy } = await import("../src/lib/voiceCommands");
+  const rooms = ["Sport Court", "Sport Court 2", "Kitchen", "Basement", "Hailey's Room"];
+  const cases: Array<[string, { type: string; name?: string; speaker?: string | null; prefer?: string | null; rooms?: string[] }]> = [
+    ["play Taylor Swift in the sport court", { type: "music.playlist", name: "taylor swift", speaker: "sport court" }],
+    ["Hey Homie, play Taylor Swift in the sport court", { type: "music.playlist", name: "taylor swift", speaker: "sport court" }],
+    ["can you play Taylor Swift in the sport court", { type: "music.playlist", name: "taylor swift", speaker: "sport court" }],
+    ["put on some Taylor Swift in the kitchen", { type: "music.playlist", name: "taylor swift", speaker: "kitchen" }],
+    ["play some Taylor Swift", { type: "music.playlist", name: "taylor swift", speaker: null }],
+    ["play taylor swift music", { type: "music.playlist", name: "taylor swift", prefer: "artist" }],
+    ["play Kidz Bop everywhere", { type: "music.playlist", name: "kidz bop", speaker: "everywhere" }],
+    ["play the Frozen soundtrack in Hailey's room", { type: "music.playlist", name: "frozen soundtrack", prefer: "album" }],
+    ["play songs by Taylor Swift in the kitchen", { type: "music.playlist", name: "taylor swift", speaker: "kitchen", prefer: "artist" }],
+    ["I want to listen to Moana", { type: "music.playlist", name: "moana" }],
+    ["could you play Bluey please", { type: "music.playlist", name: "bluey" }],
+    ["stop the music", { type: "music.control" }],
+    ["pause", { type: "music.control" }],
+    ["skip this song", { type: "music.control" }],
+    ["next song please", { type: "music.control" }],
+    ["turn it up", { type: "music.volume" }],
+    ["can you turn the music down", { type: "music.volume" }],
+    ["volume 5", { type: "music.volume" }],
+    ["stop the music in the basement", { type: "rooms.stop", rooms: ["Basement"] }],
+    ["turn the kitchen down", { type: "rooms.volume", rooms: ["Kitchen"] }],
+  ];
+  for (const [said, want] of cases) {
+    const text = strip(said, "Hey Homie");
+    const action = parse(text, { localTime: "17:00", roomNames: rooms }) as Record<string, unknown>;
+    assert.equal(action.type, want.type, said);
+    for (const key of ["name", "speaker", "prefer", "rooms"] as const) {
+      if (key in want) assert.deepEqual(action[key], want[key], `${said}: ${key}`);
+    }
+    assert.equal(needsAi(action as never, text), false, `${said} should be free`);
+  }
+  // A mood still goes to the AI to pick a playlist.
+  assert.equal(needsAi(parse("play something relaxing"), "play something relaxing"), true);
+  // "turn on the kitchen" isn't a song called "on the kitchen".
+  assert.notEqual((parse("put on the dinner playlist") as { name?: string }).name, undefined);
+
+  assert.equal(musicBlockedBy("rate_limited"), false);
+  assert.equal(musicBlockedBy("unavailable"), false);
+  assert.equal(musicBlockedBy("not_connected"), true);
+  assert.equal(musicBlockedBy("reconnect"), true);
+
+  // Spotify couldn't be read: play anyway, and let Spotify say what's wrong.
+  const blind = { nowPlaying: null, speakers: [], playlists: [{ id: "p1", name: "Dinner Jazz" }] };
+  const search = plan({ type: "music.playlist", name: "taylor swift", speaker: null, prefer: null }, blind as never, { unknownPlayer: true });
+  assert.equal(search.kind, "search");
+  const own = plan({ type: "music.playlist", name: "dinner jazz", speaker: null, prefer: null }, blind as never, { unknownPlayer: true });
+  assert.equal(own.kind === "command" && own.command.kind, "play");
+  for (const command of ["pause", "next", "play"] as const) {
+    const p = plan({ type: "music.control", command, speaker: null }, blind as never, { unknownPlayer: true });
+    assert.equal(p.kind, "command", command);
+  }
+  const louder = plan({ type: "music.volume", change: "up", percent: 10, speaker: null }, blind as never, { unknownPlayer: true });
+  assert.equal(louder.kind, "reply");
+  assert.doesNotMatch(louder.kind === "reply" ? louder.reply : "", /connect/i);
+  // Without the flag, the old checks still apply.
+  assert.equal(plan({ type: "music.control", command: "pause", speaker: null }, blind as never).kind, "reply");
+  console.log("music by voice checks passed");
+}

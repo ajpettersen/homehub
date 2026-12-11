@@ -10,8 +10,10 @@ import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
 import { noteIssuedLine } from "../lib/voiceSpeech";
+import { prepareSpeech } from "./kioskSpeech";
+import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { MAX_SCREEN_TIMERS, runVoiceAi, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { MAX_SCREEN_TIMERS, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
 import {
@@ -21,6 +23,9 @@ import {
   choresReply,
   matchChore,
   mealsReply,
+  timeReply,
+  dateReply,
+  stripWakeName,
   parseVoiceCommand,
   reminderReply,
   remindersReply,
@@ -31,6 +36,7 @@ import {
   type SpokenEvent,
   type VoiceAction,
   planMusic,
+  musicBlockedBy,
   searchPlayReply,
   speakTime,
   voiceNeedsAi,
@@ -276,16 +282,23 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
       return fantasySpokenReply(await loadKioskFantasy(scope.householdId).catch(() => null), action.person ?? null);
     case "chores":
       return choresReply(toSpokenChores(await loadOpenChores(scope, today)));
-    case "meals":
-      return mealsReply(await loadMeals(scope, today), action.mealType);
+    case "meals": {
+      const day = action.day ?? "today";
+      return mealsReply(await loadMeals(scope, day === "tomorrow" ? addMaintenanceDays(today, 1) : today), action.mealType, day);
+    }
+    case "time":
+      return timeReply(nowTime);
+    case "date":
+      return dateReply(new Date(), timeZone);
     case "reminders":
       return remindersReply(await loadReminders(scope, today), nowTime);
     case "weather":
       return weatherReply(await loadWeather(scope).catch(() => null));
     case "calendar": {
-      const events = await loadEvents(scope, today, timeZone).catch(() => undefined);
+      const day = action.day ?? "today";
+      const events = await loadEvents(scope, day === "tomorrow" ? addMaintenanceDays(today, 1) : today, timeZone).catch(() => undefined);
       if (events === undefined) return "Sorry, I couldn't reach the calendar just now.";
-      return events === null ? "The calendar isn't set up on this screen yet." : calendarReply(events);
+      return events === null ? "The calendar isn't set up on this screen yet." : calendarReply(events, day);
     }
     case "today": {
       // One slow or broken feed shouldn't stop the rest from being read out.
@@ -376,11 +389,17 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
 async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard: string) {
   const config = spotifyConfig();
   const spotify = config ? { config, store: spotifyTokenStore } : null;
-  const state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore) : null;
+  let state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore) : null;
+  // A slow or busy Spotify is read once more (a free read, never a paid call).
+  if (config && state?.error && !musicBlockedBy(state.error.problem)) state = await getMusicState(scope.householdId, config, spotifyTokenStore);
+  // Couldn't see what's playing, but playing may well still work: try it and let Spotify say.
+  const unknownPlayer = !!state?.error && !musicBlockedBy(state.error.problem);
 
   if (action.type !== "music.status" && action.speaker) {
     const sonos = await loadSonos(scope);
     const place = placeForVoice(action.speaker, heard, sonos?.state.rooms ?? [], state && !state.error ? state.speakers : []);
+    // A place that might be a Spotify speaker we couldn't list: say the real problem.
+    if (place.kind === "reply" && unknownPlayer && state?.error) return { done: false, reply: voiceMusicProblem(state.error.problem) };
     if (place.kind === "reply") return { done: false, reply: place.reply };
     if (place.kind === "rooms" && sonos && playsInRooms(action)) {
       return runMusicInRooms(action, place.rooms, sonos.state.groups, {
@@ -395,8 +414,9 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
   }
 
   if (!config || !state) return { done: false, reply: "Spotify isn't set up for this screen yet." };
-  if (state.error) return { done: false, reply: voiceMusicProblem(state.error.problem) };
-  const plan = planMusic(action, state);
+  if (state.error && !unknownPlayer) return { done: false, reply: voiceMusicProblem(state.error.problem) };
+  if (state.error && action.type === "music.status") return { done: false, reply: voiceMusicProblem(state.error.problem) };
+  const plan = planMusic(action, state, { unknownPlayer });
   if (plan.kind === "reply") return { done: false, reply: plan.reply };
   if (plan.kind === "search") {
     try {
@@ -511,7 +531,39 @@ function parseScreenTimers(value: unknown): ScreenTimer[] {
 }
 
 /** Everything the screen knows, for the model to connect the dots. Each part fails on its own. */
-async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
+// What the AI step knows about the household, kept for a short while: it
+// takes several lookups (calendar, Spotify, Sonos, ESPN, weather), and the
+// screen asks for it to be fetched as soon as someone starts talking
+// (POST /kiosk/voice/warm), so it's ready when the words arrive. Only in
+// this server's memory, never logged; a parent's change shows within 30 s.
+const AI_DATA_MS = 30_000;
+const AI_DATA_MAX = 50;
+type AiData = Awaited<ReturnType<typeof fetchAiData>>;
+const aiData = new Map<string, { at: number; data: Promise<AiData> }>();
+
+function aiDataFor(scope: KioskScope, today: string, timeZone: string): Promise<AiData> {
+  const key = `${scope.householdId}|${today}|${timeZone}`;
+  const now = Date.now();
+  const cached = aiData.get(key);
+  if (cached && now - cached.at < AI_DATA_MS) return cached.data;
+  const data = fetchAiData(scope, today, timeZone);
+  aiData.set(key, { at: now, data });
+  // A failed lookup isn't kept.
+  data.catch(() => { if (aiData.get(key)?.data === data) aiData.delete(key); });
+  // Oldest first; never more than AI_DATA_MAX households' worth.
+  for (const oldKey of aiData.keys()) {
+    if (aiData.size <= AI_DATA_MAX) break;
+    if (oldKey !== key) aiData.delete(oldKey);
+  }
+  return data;
+}
+
+/** Forget the household's cached data (after a voice action changed something). */
+function forgetAiData(householdId: number) {
+  for (const key of aiData.keys()) if (key.startsWith(`${householdId}|`)) aiData.delete(key);
+}
+
+async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
   const tomorrow = addMaintenanceDays(today, 1);
   const config = spotifyConfig();
   const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos] = await Promise.all([
@@ -528,6 +580,21 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
     loadKioskFantasy(scope.householdId).then(fantasyVoiceLines).catch(() => []),
     loadSonos(scope),
   ]);
+  return { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos };
+}
+
+function musicStatus(config: unknown, music: { error: SpotifyError | null } | null): AiMusic["status"] {
+  if (!config) return "not_connected";
+  if (!music) return "unknown";
+  if (!music.error) return "ok";
+  if (music.error.problem === "not_connected") return "not_connected";
+  if (music.error.problem === "reconnect") return "reconnect";
+  if (music.error.problem === "premium") return "premium";
+  return "unknown";
+}
+
+async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
+  const { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos } = await aiDataFor(scope, today, timeZone);
   return {
     dateLabel: new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone }).format(now),
     localTime: nowTime,
@@ -565,7 +632,10 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
       })),
     } : null,
     music: {
-      connected: !!music && !music.error,
+      // "Not connected" only when it truly isn't (nothing set up, or a parent
+      // must reconnect); a busy or slow Spotify just means unknown, and
+      // playing still works (the play itself reports any real problem).
+      status: musicStatus(spotifyConfig(), music),
       nowPlaying: music?.nowPlaying ? {
         title: music.nowPlaying.title,
         by: music.nowPlaying.subtitle,
@@ -701,6 +771,30 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
   }
 }
 
+const WARM_EVERY_MS = 10_000;
+const lastWarm = new Map<number, number>();
+
+/**
+ * POST /api/kiosk/voice/warm {timezone} — someone started talking: fetch the
+ * household data the AI step may need, so it's ready. Reads only; nothing
+ * paid (no OpenAI call), and repeat calls within 30 s reuse the same lookup.
+ */
+router.post("/kiosk/voice/warm", requireKioskPairing, (req, res) => {
+  const timeZone = resolveMaintenanceTimeZone(req.body?.timezone);
+  if (!timeZone) {
+    res.status(400).json({ error: "Send { timezone }." });
+    return;
+  }
+  const scope = getKioskScope(res);
+  const now = Date.now();
+  // At most one warm-up per household every 10 s, whatever time zone it names.
+  if (now - (lastWarm.get(scope.householdId) ?? 0) >= WARM_EVERY_MS) {
+    lastWarm.set(scope.householdId, now);
+    aiDataFor(scope, dateInMaintenanceTimeZone(timeZone, new Date()), timeZone).catch(() => undefined);
+  }
+  res.status(204).end();
+});
+
 router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
@@ -717,19 +811,26 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     if (!takeVoiceSlot(COMMAND_LIMITS, scope.householdId)) return limitReached(res);
 
     const heard = text.trim().replace(/\s+/g, " ").slice(0, VOICE_TEXT_MAX);
+    // Only start making the reply's audio when the screen says it can play it.
+    const speakAhead = req.body?.speakAhead === true;
     const now = new Date();
     const today = dateInMaintenanceTimeZone(timeZone, now);
     const nowTime = localTimeIn(timeZone, now);
     const timers = parseScreenTimers(req.body?.timers);
-    // Sonos is only asked for room names when what was said could be about rooms (not "set a timer").
-    const sonos = mightBeAboutRooms(heard) ? await loadSonos(scope) : null;
-    const matched = parseVoiceCommand(heard, { localTime: nowTime, roomNames: sonos?.state.rooms.map(room => room.name) });
+    // Sonos is only asked for room names when what was said could be about
+    // rooms (not "set a timer"); names from the warmed data are fine for that.
+    // Saying the wake name again ("Homie, set a timer") shouldn't stop a plain command matching.
+    const wakeName = await getWakeSettings(scope.householdId).then(settings => settings.wakeName).catch(() => null);
+    const plain = stripWakeName(heard, wakeName);
+    const sonos = mightBeAboutRooms(plain) ? await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope)) : null;
+    const matched = parseVoiceCommand(plain, { localTime: nowTime, roomNames: sonos?.state.rooms.map(room => room.name) });
 
-    if (voiceNeedsAi(matched, heard) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
+    if (voiceNeedsAi(matched, plain) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
       const started = Date.now();
       const done: Done[] = [];
       try {
         const context = await buildAiContext(scope, today, timeZone, nowTime, now, timers);
+        const contextMs = Date.now() - started;
         // How many timers the screen will have, as this request's actions add and cancel them.
         let screenTimers = timers.length;
         const result = await runVoiceAi(voiceAiClient, heard, context, recentTurns(scope.householdId), async action => {
@@ -743,10 +844,16 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           return { ok: outcome.ok, result: outcome.reply };
         });
         // Timing only: no transcript or reply in the log.
-        req.log.info({ ms: Date.now() - started, rounds: result.rounds, actions: result.actions.length, type: result.type }, "Wall screen voice AI");
+        req.log.info({
+          ms: Date.now() - started, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
+          actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type,
+        }, "Wall screen voice AI");
+        if (done.some(item => item.ok)) forgetAiData(scope.householdId);
         remember(scope.householdId, { heard, reply: result.reply });
         // Already moderated by the AI step, so speaking it needn't check again.
         noteIssuedLine(scope.householdId, result.reply);
+        // Start making the audio now; the screen asks for it right after this answer arrives.
+        if (speakAhead) void prepareSpeech(scope.householdId, result.reply, true);
         res.json({
           heard,
           // done: true only when everything it tried worked (the screen shows a partial failure in amber).
@@ -769,10 +876,16 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       }
     }
 
-    const outcome = await runOne(matched, scope, today, timeZone, nowTime, heard);
+    const matchedStarted = Date.now();
+    const outcome = await runOne(matched, scope, today, timeZone, nowTime, plain);
+    if (outcome.ok && matched.type !== "read") forgetAiData(scope.householdId);
+    req.log.info({ ms: Date.now() - matchedStarted, matched: matched.type }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
-    // Not marked as checked: matched replies can repeat what was typed or outside text (calendar titles).
+    // Not marked as checked: matched replies can repeat what was typed or
+    // outside text (calendar titles), so speaking them moderates them first.
+    // Timer replies are rewritten by the screen, which runs the timers.
+    if (speakAhead && !matched.type.startsWith("timer.")) void prepareSpeech(scope.householdId, outcome.reply, false);
     res.json({ heard, action: outcome.action, reply: outcome.reply });
   } catch (err) {
     // Not the whole error: a database error's message includes the query's values (a spoken reminder title).

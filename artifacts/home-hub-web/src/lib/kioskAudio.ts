@@ -149,20 +149,53 @@ const SERVER_SPEECH_TIMEOUT_MS = 15_000;
 let speechQueue: Promise<void> = Promise.resolve();
 
 /** One queued line. `owner` lets the voice sheet drop its own reply without touching a reminder. */
-type Line = { text: string; owner: string | null; cancelled: boolean };
+type Line = { text: string; parts: string[]; owner: string | null; cancelled: boolean };
 const pending = new Set<Line>();
 let current: Line | null = null;
 let currentSource: AudioBufferSourceNode | null = null;
-let currentFetch: AbortController | null = null;
+const currentFetches = new Set<AbortController>();
 
-function speakWithDevice(line: Line): Promise<void> {
+/**
+ * A line split so speaking can start sooner: the first sentence, then the
+ * rest. Must match speechParts in the server's lib/voiceSpeech.ts (the server
+ * starts making exactly these parts as soon as it writes a reply).
+ */
+/** The server's clipForSpeech (lib/voiceSpeech.ts): what one request may speak, cut at a word. */
+const SPEECH_MAX_CHARS = 450;
+function clipForSpeech(text: string): string {
+  const flat = text.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
+  if (flat.length <= SPEECH_MAX_CHARS) return flat;
+  const cut = flat.slice(0, SPEECH_MAX_CHARS);
+  const space = cut.lastIndexOf(" ");
+  return `${space > SPEECH_MAX_CHARS * 0.7 ? cut.slice(0, space) : cut}…`;
+}
+
+export function speechParts(text: string): string[] {
+  const line = clipForSpeech(text);
+  const end = /[.!?](?=\s)/g;
+  let match: RegExpExecArray | null;
+  while ((match = end.exec(line))) {
+    const at = match.index + 1;
+    if (at < 15) continue;
+    if (at > 200) break;
+    // A long first sentence: start with its first clause instead, so there's less to make before the first word.
+    const comma = at > 80 ? line.slice(20, 80).indexOf(", ") : -1;
+    const cut = comma >= 0 ? 20 + comma + 1 : at;
+    const first = line.slice(0, cut).trim();
+    const rest = line.slice(cut).trim();
+    return rest.length >= 15 ? [first, rest] : [line];
+  }
+  return [line];
+}
+
+function speakWithDevice(line: Line, text = line.text): Promise<void> {
   if (!("speechSynthesis" in window) || line.cancelled) return Promise.resolve();
   return new Promise(resolve => {
-    const utterance = new SpeechSynthesisUtterance(line.text);
+    const utterance = new SpeechSynthesisUtterance(text);
     utterance.rate = 0.95;
     utterance.lang = navigator.language || "en-US";
     // Some browsers never fire onend; don't hold the queue forever.
-    const fallback = window.setTimeout(resolve, 2_000 + line.text.length * 90);
+    const fallback = window.setTimeout(resolve, 2_000 + text.length * 90);
     utterance.onend = utterance.onerror = () => {
       window.clearTimeout(fallback);
       resolve();
@@ -173,7 +206,7 @@ function speakWithDevice(line: Line): Promise<void> {
 
 async function serverAudio(text: string, ctx: AudioContext): Promise<AudioBuffer | null> {
   const controller = new AbortController();
-  currentFetch = controller;
+  currentFetches.add(controller);
   const timer = window.setTimeout(() => controller.abort(), SERVER_SPEECH_TIMEOUT_MS);
   try {
     const response = await fetch("/api/kiosk/voice/speak", {
@@ -189,7 +222,7 @@ async function serverAudio(text: string, ctx: AudioContext): Promise<AudioBuffer
     return null;
   } finally {
     window.clearTimeout(timer);
-    if (currentFetch === controller) currentFetch = null;
+    currentFetches.delete(controller);
   }
 }
 
@@ -200,20 +233,29 @@ async function speakNow(line: Line): Promise<void> {
   try {
     const ctx = audioContext();
     // Sound still locked until a tap: only the (already primed) device voice can get through.
-    const audio = ctx && ctx.state === "running" ? await serverAudio(line.text, ctx) : null;
-    if (line.cancelled) return;
-    if (!audio || !ctx) return await speakWithDevice(line);
-    await new Promise<void>(resolve => {
-      const source = ctx.createBufferSource();
-      source.buffer = audio;
-      source.connect(ctx.destination);
-      source.onended = () => {
-        if (currentSource === source) currentSource = null;
-        resolve();
-      };
-      currentSource = source;
-      source.start();
-    });
+    if (!ctx || ctx.state !== "running") return await speakWithDevice(line);
+    // Ask for every part at once; play each as soon as it and the ones before it are ready.
+    const audios = line.parts.map(part => serverAudio(part, ctx));
+    for (let i = 0; i < line.parts.length; i++) {
+      const audio = await audios[i];
+      if (line.cancelled) return;
+      if (!audio) {
+        // That part failed: the tablet's own voice says it.
+        await speakWithDevice(line, line.parts[i]);
+        continue;
+      }
+      await new Promise<void>(resolve => {
+        const source = ctx.createBufferSource();
+        source.buffer = audio;
+        source.connect(ctx.destination);
+        source.onended = () => {
+          if (currentSource === source) currentSource = null;
+          resolve();
+        };
+        currentSource = source;
+        source.start();
+      });
+    }
   } finally {
     if (current === line) current = null;
     // The room still echoes for a moment after the last word.
@@ -228,7 +270,7 @@ async function speakNow(line: Line): Promise<void> {
 export function speak(text: string, owner: string | null = null): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
-  const line: Line = { text: trimmed, owner, cancelled: false };
+  const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false };
   pending.add(line);
   const next = speechQueue.then(() => speakNow(line)).catch(() => undefined);
   speechQueue = next;
@@ -244,7 +286,7 @@ export function stopSpeaking(owner?: string): void {
   for (const line of pending) if (matches(line)) line.cancelled = true;
   if (!current || !matches(current)) return;
   current.cancelled = true;
-  currentFetch?.abort();
+  for (const controller of currentFetches) controller.abort();
   try {
     currentSource?.stop();
   } catch {

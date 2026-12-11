@@ -93,16 +93,19 @@ export const AI_LIMITS: LimitRule[] = [
 // Speaking (lib/voiceSpeech.ts): one line read aloud by gpt-realtime-2.1-mini,
 // $20 per million audio output tokens. A usual reply (a few seconds) is
 // roughly half a cent, and repeated lines (reminders, "Done.") come from the
-// cache for free. One line is capped at 2,000 output tokens (at most about
-// 4 cents) and is never retried. Worst case about $4 a day per household and
-// $12 for the whole server, plus Settings samples (below, at most about $1.60
-// a day server-wide); the log records each line's token use (never
-// its text) so the estimate can be checked against real use.
+// cache for free. Longer replies go in two calls (first sentence, then the
+// rest). One call is capped at 1,000 output tokens (at most about 2 cents)
+// and is never retried. Worst case about $4 a day per household and $12 for
+// the whole server, plus Settings samples (below, at most about $0.80 a day
+// server-wide); the log records each call's token use (never its text) so
+// the estimate can be checked against real use.
 export const SPEECH_LIMITS: LimitRule[] = [
-  { limiter: new SlidingWindowLimiter(20, MINUTE), perHousehold: true },
-  { limiter: new SlidingWindowLimiter(100, DAY), perHousehold: true },
-  { limiter: new SlidingWindowLimiter(40, MINUTE), perHousehold: false },
-  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
+  // Doubled when replies started being spoken in two parts (first sentence,
+  // then the rest): the same audio, so about the same cost, in twice the calls.
+  { limiter: new SlidingWindowLimiter(40, MINUTE), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(200, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(80, MINUTE), perHousehold: false },
+  { limiter: new SlidingWindowLimiter(600, DAY), perHousehold: false },
 ];
 
 // "Play a sample" in Settings (signed-in admins), each voice cached after its first play.

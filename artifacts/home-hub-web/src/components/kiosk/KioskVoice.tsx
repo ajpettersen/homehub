@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
-import { speak, stopSpeaking } from "@/lib/kioskAudio";
+import { kioskAudioLocked, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
@@ -10,8 +10,15 @@ import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 // which can do just the few things the wall screen allows.
 
 const MAX_RECORD_MS = 10_000;
-/** Stop on our own once someone has spoken and then gone quiet this long. */
-const SILENCE_STOP_MS = 1_400;
+/**
+ * Stop on our own once someone has spoken and then gone quiet this long:
+ * shorter once they've been talking a while (a whole request), longer just
+ * after they start ("Set a timer for… ten minutes").
+ */
+const SILENCE_STOP_MS = 800;
+const EARLY_SILENCE_STOP_MS = 1_200;
+/** Talking for less than this counts as "just started". */
+const EARLY_SPEECH_MS = 1_200;
 /** Give up if nobody says anything for this long. */
 const NO_SPEECH_MS = 6_000;
 const SPEECH_LEVEL = 0.035;
@@ -266,7 +273,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The running timers, so "how long is left" or "make it 15" can be answered.
-        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers) }),
+        // speakAhead: the screen can play the server's voice (sound isn't locked), so making it now isn't wasted.
+        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked() }),
         signal: controller.signal,
       });
       const result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
@@ -325,6 +333,12 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       return;
     }
     setPhase({ kind: "starting" });
+    // Have the server fetch what an answer might need while they're still talking (reads only, nothing paid).
+    void fetch("/api/kiosk/voice/warm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ timezone: timeZone }),
+    }).catch(() => undefined);
     musicPaused.current = pauseMusicIfPlaying();
     let media: MediaStream;
     try {
@@ -370,6 +384,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       context.createMediaStreamSource(media).connect(analyser);
       const samples = new Float32Array(analyser.fftSize);
       let lastLoud = startedAt;
+      let firstLoud = 0;
       const check = () => {
         analyser.getFloatTimeDomainData(samples);
         let sum = 0;
@@ -378,9 +393,11 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         const now = Date.now();
         if (level > SPEECH_LEVEL) {
           lastLoud = now;
+          if (!firstLoud) firstLoud = now;
           if (!speechSeen) { speechSeen = true; setPhase({ kind: "listening", startedAt, heardSound: true }); }
         }
-        if ((speechSeen && now - lastLoud > SILENCE_STOP_MS) || (!speechSeen && now - startedAt > NO_SPEECH_MS)) {
+        const quietFor = lastLoud - firstLoud < EARLY_SPEECH_MS ? EARLY_SILENCE_STOP_MS : SILENCE_STOP_MS;
+        if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > NO_SPEECH_MS)) {
           gaveUp.current = !speechSeen;
           if (recorder.current?.state === "recording") recorder.current.stop();
           return;
@@ -395,7 +412,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     rec.start();
     stopTimer.current = window.setTimeout(() => { if (rec.state === "recording") rec.stop(); }, MAX_RECORD_MS);
     setPhase({ kind: "listening", startedAt, heardSound: false });
-  }, [finish, handleClip, phase.kind, releaseMic]);
+  }, [finish, handleClip, phase.kind, releaseMic, timeZone]);
 
   const close = useCallback(() => {
     const wasBusy = phase.kind === "starting" || phase.kind === "listening";
