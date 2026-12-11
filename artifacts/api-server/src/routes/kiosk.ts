@@ -39,8 +39,8 @@ import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, precheckMusicCommand, runMusicCommand } from "../lib/kioskMusic";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosFavorites, getSonosState, playSonosFavorite, readyRoomsForSpotify } from "../lib/kioskSonos";
-import { didYouMeanFavorite, favoriteMissingReply, matchFavorite } from "../lib/favoriteMatch";
+import { getSonosFavorites, getSonosState, playSonosFavorite, readyRoomsForSpotify, spotifyWakeFailed } from "../lib/kioskSonos";
+import { didYouMeanFavorite, favoriteMissingReply, matchFavorite, spotifyAccountReply } from "../lib/favoriteMatch";
 import { roomNotInSpotifyReply } from "../lib/musicPlaces";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 
@@ -436,6 +436,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     res.status(400).json({ error: "Invalid request" });
     return;
   }
+  let undoWake: (() => Promise<void>) | undefined;
   if (roomIds && (command.kind === "play" || command.kind === "play_item")) {
     // Sonos rooms: group them and start Spotify on them, then play there.
     const sonos = sonosConfig();
@@ -455,6 +456,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     try {
       const ready = await readyRoomsForSpotify(scope.householdId, roomIds, sonos, sonosTokenStore, { config, store: spotifyTokenStore });
       command.deviceId = ready.deviceId;
+      undoWake = ready.undoWake;
     } catch (err) {
       const known = err instanceof SonosError ? err.problem : "unavailable";
       if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Sonos couldn't get rooms ready for Spotify");
@@ -479,7 +481,9 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
         } else if (found.kind === "ambiguous") {
           error = didYouMeanFavorite(found.options);
         } else if (names.length) {
-          error = name ? favoriteMissingReply(name, names, favorites) : roomNotInSpotifyReply(names);
+          const woke = spotifyWakeFailed(scope.householdId);
+          error = woke ? spotifyAccountReply(names, woke.favoriteName, favorites)
+            : name ? favoriteMissingReply(name, names, favorites) : roomNotInSpotifyReply(names);
         }
       }
       res.json({ ok: false, problem: known, error });
@@ -491,6 +495,8 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
     res.json({ ok: true });
   } catch (err) {
+    // A room woken for this play doesn't keep playing the waking favorite.
+    await undoWake?.().catch(() => undefined);
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
     res.json({ ok: false, problem: known, error: problemMessage(known) });

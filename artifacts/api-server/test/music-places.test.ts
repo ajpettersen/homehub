@@ -11,7 +11,8 @@ import {
   type PlaceRoom,
   type PlaceSpeaker,
 } from "../src/lib/musicPlaces";
-import { forgetSonosCache, getSonosState, readyRoomsForSpotify } from "../src/lib/kioskSonos";
+import { SPOTIFY_WAKE, forgetSonosCache, forgetSpotifyWake, getSonosState, readyRoomsForSpotify, spotifyWakeFailed } from "../src/lib/kioskSonos";
+SPOTIFY_WAKE.gapMs = 1;
 import { forgetMusicCache, parsePlaceRooms } from "../src/lib/kioskMusic";
 import { SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
 import type { SpotifyTokenStore } from "../src/lib/spotifyClient";
@@ -259,11 +260,16 @@ try {
   assert.deepEqual(groupOf(SPORT).playerIds, [SPORT]);
   assert.equal(groupOf(SPORT).coordinatorId, SPORT);
 
-  // A room Spotify can't see: plain words, and the speakers are left as they were.
+  // A room Spotify can't see, even after waking it with a Spotify favorite: the favorite is stopped, and
+  // it isn't woken again for a while (lib/kioskSonos.ts wakeForSpotify; the waking itself: sonos-favorites test).
   fakePlay(fakeState, [KITCHEN, PATIO]);
+  await assert.rejects(readyRoomsForSpotify(10, [PATIO], sonosConfig, sonosStore, spotify), (e: SonosError) => e.problem === "spotify_not_found");
+  assert.equal(groupOf(PATIO).playback, "PLAYBACK_STATE_PAUSED");
+  assert.equal(spotifyWakeFailed(10)?.favoriteName, "Hailey's Mix");
   const before = fakeState.calls.filter((call: string) => call.startsWith("POST")).length;
   await assert.rejects(readyRoomsForSpotify(10, [PATIO], sonosConfig, sonosStore, spotify), (e: SonosError) => e.problem === "spotify_not_found");
-  assert.equal(fakeState.calls.filter((call: string) => call.startsWith("POST")).length, before, "no regrouping");
+  assert.equal(fakeState.calls.filter((call: string) => call.startsWith("POST")).length, before, "no regrouping the second time");
+  forgetSpotifyWake(10);
   await assert.rejects(readyRoomsForSpotify(10, ["RINCON_NOPE01400"], sonosConfig, sonosStore, spotify), (e: SonosError) => e.problem === "unknown_room");
   await assert.rejects(readyRoomsForSpotify(10, [SPORT], sonosConfig, sonosStore, null), (e: SonosError) => e.problem === "spotify_problem");
 
@@ -300,9 +306,10 @@ try {
   // Pause, skip and volume go to the Sonos room.
   forgetSonosCache(10);
   const now = await getSonosState(10, sonosConfig, sonosStore);
+  const pausesBefore = fakeState.calls.filter((call: string) => call.endsWith("/playback/pause")).length;
   result = await runMusicInRooms({ type: "music.control", command: "pause", speaker: "kitchen" }, [room("Kitchen"), room("Sport Court")], now.groups, links);
   assert.deepEqual(result, { done: true, reply: "Paused in the Kitchen and the Sport Court." });
-  assert.equal(fakeState.calls.filter((call: string) => call.endsWith("/playback/pause")).length, 1, "grouped rooms are paused once");
+  assert.equal(fakeState.calls.filter((call: string) => call.endsWith("/playback/pause")).length - pausesBefore, 1, "grouped rooms are paused once");
   result = await runMusicInRooms({ type: "music.volume", change: "set", percent: 50, speaker: "patio" }, [room("Patio")], now.groups, links);
   assert.deepEqual(result, { done: true, reply: "Volume 5 in the Patio." });
 

@@ -52,6 +52,11 @@ export function noSuchPlaylistReply(name: string, playlists: string[], favorites
   return `I couldn't find a playlist called ${cleanPlaceName(name)}.${yours}${favoritesOffer(favorites)}`;
 }
 
+/** Waking the room with a Spotify favorite didn't make Spotify list it: the likely reason, where to look, and what can play. */
+export function spotifyAccountReply(roomNames: string[], favoriteName: string, favorites: SonosFavorite[]): string {
+  return `Spotify can't reach ${spokenPlace(roomNames)}, even after I started ${cleanPlaceName(favoriteName)} there. That usually means the Sonos app uses a different Spotify account than HomeHub: check Sonos app → Settings → Services → Spotify.${favoritesOffer(favorites)}`;
+}
+
 export function didYouMeanFavorite(options: SonosFavorite[]): string {
   const names = options.slice(0, LIST_MAX).map(item => cleanPlaceName(item.name));
   return `Did you mean ${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}?`;

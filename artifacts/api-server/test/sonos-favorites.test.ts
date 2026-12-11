@@ -3,7 +3,7 @@
 // owner's, lists no Sonos rooms at all.
 import assert from "node:assert/strict";
 import { parseSonosFavorites, parseSonosPlaylists, SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
-import { forgetSonosCache, forgetSonosFavorites, getSonosFavorites, getSonosState, playSonosFavorite } from "../src/lib/kioskSonos";
+import { SPOTIFY_WAKE, readyRoomsForSpotify, forgetSonosCache, forgetSonosFavorites, forgetSpotifyWake, getSonosFavorites, getSonosState, playSonosFavorite, spotifyWakeFailed } from "../src/lib/kioskSonos";
 import { forgetMusicCache } from "../src/lib/kioskMusic";
 import { favoriteMissingReply, matchFavorite, noSuchPlaylistReply } from "../src/lib/favoriteMatch";
 import { parseVoiceCommand } from "../src/lib/voiceCommands";
@@ -71,20 +71,37 @@ const spotifyStore: SpotifyTokenStore = {
 };
 const spotify = { config: { clientId: "s", clientSecret: "s", redirectUri: "https://x" }, store: spotifyStore };
 const original = globalThis.fetch;
+let wakeWorks = false;
+let keepWake = false;
+SPOTIFY_WAKE.gapMs = 5;
 const spotifyPlays: string[] = [];
 globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
   const url = String(input);
   if (url.startsWith("https://accounts.spotify.com/")) return Response.json({ access_token: "sat", expires_in: 3600 });
   if (!url.startsWith("https://api.spotify.com/")) return original(input, init);
   const path = new URL(url).pathname.replace(/^\/v1/, "");
-  // Like the owner's: Spotify sees a phone, never the Sonos rooms.
-  if (path === "/me/player/devices") return Response.json({ devices: [{ id: "phone", name: "Adam's iPhone", type: "Smartphone", is_active: false, volume_percent: 50 }] });
+  // Like the owner's: Spotify sees a phone, and an idle Sonos room not at all. A room playing a Spotify
+  // favorite shows up when the Sonos app's Spotify account is HomeHub's (wakeWorks).
+  if (path === "/me/player/devices") {
+    const sport = groupOf(SPORT);
+    const woken = wakeWorks && sport.playback === "PLAYBACK_STATE_PLAYING" && (sport.track as { service?: { name: string } } | null)?.service?.name === "Spotify";
+    return Response.json({ devices: [
+      { id: "phone", name: "Adam's iPhone", type: "Smartphone", is_active: false, volume_percent: 50 },
+      ...(woken ? [{ id: "sonos-sport", name: "Sport Court", type: "Speaker", is_active: false, volume_percent: 30 }] : []),
+    ] });
+  }
   if (path === "/me/player") return new Response(null, { status: 204 });
   if (path === "/me/playlists") return Response.json({ items: [{ id: "dinner1", name: "Dinner", tracks: { total: 10 } }, { id: "road1", name: "Road Trip", tracks: { total: 10 } }, { id: "hailey1", name: "Hailey's Mix", tracks: { total: 10 } }] });
-  if (path === "/search") return Response.json({ tracks: { items: [{ type: "track", id: "shake", name: "Shake It Off", explicit: false, uri: "spotify:track:shake", artists: [{ id: "t", name: "Taylor Swift" }], album: { images: [] } }] }, artists: { items: [] }, albums: { items: [] }, playlists: { items: [] } });
+  if (path === "/search") {
+    const q = new URL(url).searchParams.get("q") ?? "";
+    if (/kelsea/i.test(q) && new URL(url).searchParams.get("type") === "track") return Response.json({ tracks: { items: [{ type: "track", id: "k1", name: "Peter Pan", explicit: false, uri: "spotify:track:k1", artists: [{ id: "kelsea", name: "Kelsea Ballerini" }], album: { images: [] } }] } });
+    if (/kelsea/i.test(q)) return Response.json({ tracks: { items: [] }, artists: { items: [{ type: "artist", id: "kelsea", name: "Kelsea Ballerini", uri: "spotify:artist:kelsea", images: [], followers: { total: 1 }, popularity: 70 }] }, albums: { items: [] }, playlists: { items: [] } });
+    return Response.json({ tracks: { items: [{ type: "track", id: "shake", name: "Shake It Off", explicit: false, uri: "spotify:track:shake", artists: [{ id: "t", name: "Taylor Swift" }], album: { images: [] } }] }, artists: { items: [] }, albums: { items: [] }, playlists: { items: [] } });
+  }
+  if (path === "/artists/kelsea") return Response.json({ id: "kelsea", name: "Kelsea Ballerini", type: "artist" });
   if (/^\/playlists\/\w+\/items$/.test(path)) return Response.json({ total: 1, items: [{ track: { type: "track", id: "clean1", name: "Clean", explicit: false, uri: "spotify:track:clean1", is_playable: true } }] });
   if (/^\/tracks\/\w+$/.test(path)) return Response.json({ type: "track", id: "shake", name: "Shake It Off", explicit: false, uri: "spotify:track:shake" });
-  if (path.startsWith("/me/player/play")) { spotifyPlays.push(path); return new Response(null, { status: 204 }); }
+  if (path.startsWith("/me/player/play")) { spotifyPlays.push(url); return new Response(null, { status: 204 }); }
   return Response.json({ error: { status: 404, message: "Not found" } }, { status: 404 });
 }) as typeof fetch;
 
@@ -121,6 +138,7 @@ try {
   const state = await getSonosState(20, sonosConfig, sonosStore);
   const links: MusicLinks = { householdId: 20, spotify, sonos: { config: sonosConfig, store: sonosStore }, allowExplicit: async () => false };
   const say = async (heard: string) => {
+    if (!keepWake) forgetSpotifyWake(20);
     const action = parseVoiceCommand(heard, { localTime: "12:00", roomNames: state.rooms.map(room => room.name) });
     assert.equal(action.type, "music.playlist", heard);
     const a = action as Extract<typeof action, { type: "music.playlist" }>;
@@ -128,6 +146,58 @@ try {
     assert.equal(place.kind, "rooms", heard);
     return runMusicInRooms(a, (place as { rooms: typeof state.rooms }).rooms, state.groups, links);
   };
+
+  // Any Spotify search plays in a room Spotify can't see, by waking it with a Spotify favorite first.
+  wakeWorks = true;
+  const favoritePostsBefore = fakeState.calls.filter((c: string) => /POST .*\/favorites$/.test(c)).length;
+  let woke = await say("Play songs by Kelsea Ballerini in the sport court");
+  assert.equal(woke.done, true, woke.reply);
+  assert.match(woke.reply, /Kelsea Ballerini.*in the Sport Court/);
+  assert.equal(fakeState.calls.filter((c: string) => /POST .*\/favorites$/.test(c)).length, favoritePostsBefore + 1, "woken once with a favorite");
+  assert.equal(fakeState.lastBodies.filter((b: { favoriteId?: string }) => b.favoriteId).at(-1)?.favoriteId, "fav-1", "a Spotify favorite, not the radio station");
+  assert.ok(spotifyPlays.some(p => p.includes("device_id=sonos-sport")), "then Spotify plays it on the room");
+  assert.equal(spotifyWakeFailed(20), null);
+
+  // Different Spotify account in the Sonos app: the room never shows up. The favorite is stopped, the reply says why, no retry for a while.
+  wakeWorks = false;
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  spotifyPlays.length = 0;
+  woke = await say("Play songs by Kelsea Ballerini in the sport court");
+  assert.equal(woke.done, false);
+  assert.equal(woke.reply, "Spotify can't reach the Sport Court, even after I started Hailey's Mix there. That usually means the Sonos app uses a different Spotify account than HomeHub: check Sonos app → Settings → Services → Spotify. I can play these there: Hailey's Mix, Dinner Jazz and Kids Radio.");
+  assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PAUSED", "the waking favorite is stopped");
+  assert.equal(spotifyPlays.length, 0);
+  assert.equal(spotifyWakeFailed(20)?.favoriteName, "Hailey's Mix");
+  const postsAfterFail = posts().length;
+  keepWake = true;
+  woke = await say("Play songs by Kelsea Ballerini in the sport court");
+  assert.equal(woke.done, false);
+  assert.equal(posts().length, postsAfterFail, "no second wake while the last one failed");
+  keepWake = false;
+
+  // Only one wake at a time per household: a second tap while one is waking is turned away.
+  forgetSpotifyWake(20);
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  const favoritePosts = () => fakeState.calls.filter((c: string) => /POST .*\/favorites$/.test(c)).length;
+  const wakesBefore = favoritePosts();
+  const [first, second] = await Promise.all([
+    readyRoomsForSpotify(20, [SPORT], sonosConfig, sonosStore, spotify).catch((e: SonosError) => e.problem),
+    new Promise(resolve => setTimeout(resolve, 2)).then(() => readyRoomsForSpotify(20, [SPORT], sonosConfig, sonosStore, spotify).catch((e: SonosError) => e.problem)),
+  ]);
+  assert.deepEqual([first, second], ["spotify_not_found", "rate_limited"]);
+  assert.equal(favoritePosts(), wakesBefore + 1, "woken once");
+  assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PAUSED");
+
+  // A woken room whose play then fails stops the waking favorite.
+  forgetSpotifyWake(20);
+  wakeWorks = true;
+  const ready = await readyRoomsForSpotify(20, [SPORT], sonosConfig, sonosStore, spotify);
+  assert.equal(ready.deviceId, "sonos-sport");
+  assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PLAYING");
+  await ready.undoWake!();
+  assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PAUSED");
+  wakeWorks = false;
+  forgetSpotifyWake(20);
 
   // "Holdy's" is the household's Hailey's Mix, saved as a Sonos Favorite: Sonos plays it itself.
   let result = await say("Play Holdy's playlist in the sport court.");
@@ -138,10 +208,18 @@ try {
   result = await say("play dinner jazz in the sporkord");
   assert.deepEqual(result, { done: true, reply: "Playing Dinner Jazz in the Sport Court." });
 
-  // A song that isn't a favorite: how to fix it, and what can play.
+  // A song that isn't a favorite, and waking the room didn't help: the likely reason, and what can play.
   result = await say("play shake it off in the sport court");
   assert.equal(result.done, false);
-  assert.equal(result.reply, "Add Shake It Off to your Sonos Favorites in the Sonos app (… → Add to My Sonos), and I can play it in the Sport Court any time. I can play these there: Hailey's Mix, Dinner Jazz and Kids Radio.");
+  assert.equal(result.reply, "Spotify can't reach the Sport Court, even after I started Hailey's Mix there. That usually means the Sonos app uses a different Spotify account than HomeHub: check Sonos app → Settings → Services → Spotify. I can play these there: Hailey's Mix, Dinner Jazz and Kids Radio.");
+  // With no Spotify favorite to wake the room with, it says how to add one.
+  const saved = fakeState.favorites;
+  fakeState.favorites = saved.filter((item: { service?: { name: string } }) => item.service?.name !== "Spotify");
+  forgetSonosFavorites(20);
+  result = await say("play shake it off in the sport court");
+  assert.equal(result.reply, "Add Shake It Off to your Sonos Favorites in the Sonos app (… → Add to My Sonos), and I can play it in the Sport Court any time. I can play these there: Kids Radio and Party Mix.");
+  fakeState.favorites = saved;
+  forgetSonosFavorites(20);
 
   // A playlist nobody has: say so, rather than blaming the speaker.
   fakeState.favorites = fakeState.favorites.filter((item: { id: string }) => item.id !== "fav-1");
@@ -153,7 +231,7 @@ try {
 
   // Hailey's Mix is a Spotify playlist but not a Sonos Favorite any more.
   result = await say("play hailey's mix playlist in the sport court");
-  assert.match(result.reply, /^Add Hailey's Mix to your Sonos Favorites/);
+  assert.match(result.reply, /^Spotify can't reach the Sport Court, even after I started Dinner Jazz there\./);
 
   // Explicit off and Spotify's only match is explicit: says so, and doesn't play a favorite that sounds like it.
   const searchBefore = globalThis.fetch;
@@ -165,6 +243,13 @@ try {
   assert.match(result.reply, /marked explicit, and explicit music is off/);
 
     // "Play music in the sport court" with nothing queued: says what can play.
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  result = await runMusicInRooms({ type: "music.control", command: "play", speaker: "sport court" }, [state.rooms.find(r => r.id === SPORT)!], state.groups, links);
+  // The room is first woken with a Spotify favorite; Spotify still can't see it, so that favorite is stopped
+  // again (not resumed) and the reply says why.
+  assert.deepEqual(result, { done: false, reply: "Spotify can't reach the Sport Court, even after I started Dinner Jazz there. That usually means the Sonos app uses a different Spotify account than HomeHub: check Sonos app → Settings → Services → Spotify. I can play these there: Dinner Jazz, Kids Radio and Party Mix." });
+  assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PAUSED");
+  // Once a wake has failed, nothing is queued and nothing new is started: it says what can play.
   fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
   result = await runMusicInRooms({ type: "music.control", command: "play", speaker: "sport court" }, [state.rooms.find(r => r.id === SPORT)!], state.groups, links);
   assert.deepEqual(result, { done: false, reply: "Nothing is queued in the Sport Court. I can play these there: Dinner Jazz, Kids Radio and Party Mix." });
