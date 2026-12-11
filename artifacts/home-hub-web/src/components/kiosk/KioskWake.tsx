@@ -53,16 +53,22 @@ export function inQuietHours(start: string | null, end: string | null, now: Date
 }
 
 /**
- * Is this the installed "Wall Screen" app (kiosk-manifest.json, display: fullscreen)?
- * A browser signed in to HomeHub normally never listens, so a parent's laptop or
- * phone doesn't; the installed wall-screen app on the tablet listens even when it
- * is also signed in. The main HomeHub app installs as "standalone", never fullscreen.
+ * Is this the wall tablet? A browser signed in to HomeHub normally never
+ * listens, so a parent's laptop showing the wall screen doesn't. But the wall
+ * tablet is often paired through a HomeHub sign-in and stays signed in, so it
+ * listens anyway when it is:
+ * - the installed Wall Screen app (fullscreen, or launched with ?app=wall), or
+ * - a touchscreen tablet: touch is its main input, it can't hover, and it is
+ *   tablet-sized (at least 600 px on its short side), so not a phone or laptop.
  */
-export function isInstalledWallScreen(): boolean {
+export function isWallTablet(): boolean {
   try {
     if (new URLSearchParams(window.location.search).get("app") === "wall") sessionStorage.setItem("homehub-wall-app", "1");
     if (sessionStorage.getItem("homehub-wall-app") === "1") return true;
-    return window.matchMedia("(display-mode: fullscreen)").matches;
+    if (window.matchMedia("(display-mode: fullscreen)").matches) return true;
+    const touchOnly = window.matchMedia("(pointer: coarse) and (hover: none)").matches;
+    const shortSide = Math.min(window.screen.width, window.screen.height);
+    return touchOnly && shortSide >= 600;
   } catch {
     return false;
   }
@@ -95,7 +101,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
    * wall screen never is; only the wall screen listens. Unknown until checked.
    */
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
-  const [installedApp] = useState(isInstalledWallScreen);
+  const [installedApp] = useState(isWallTablet);
 
   // What to listen for. Rechecked every few minutes, so Settings changes arrive without a reload.
   useEffect(() => {
