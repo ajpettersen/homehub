@@ -111,9 +111,9 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
                     ? <Briefcase className="h-4 w-4 shrink-0 text-muted-foreground" aria-label="Work" />
                     : <Home className="h-4 w-4 shrink-0 text-primary" aria-label="Family" />}
                   <div className="min-w-0 flex-1">
-                    <p className={`truncate text-sm font-semibold ${event.kind === "work" ? "text-muted-foreground line-through decoration-muted-foreground/40" : ""}`}>{event.title}</p>
+                    <p className={`truncate text-sm font-semibold ${event.kind === "work" && sorting.familyOnly ? "text-muted-foreground line-through decoration-muted-foreground/40" : ""}`}>{event.title}</p>
                     <p className="truncate text-xs text-muted-foreground">
-                      {when(event)} · {event.calendar} · {event.kind === "work" ? "Work" : "Family"}, {BY_TEXT[event.by]}
+                      {event.kind === "work" ? "Work" : "Family"}, {BY_TEXT[event.by]} · {when(event)} · {event.calendar}
                     </p>
                   </div>
                   {event.by === "parent" && (
@@ -122,7 +122,7 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
                       <RotateCcw className="h-4 w-4" />
                     </Button>
                   )}
-                  <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={() => void correct(event, other)} disabled={busy !== null}>
+                  <Button type="button" variant="outline" className="h-10 shrink-0" onClick={() => void correct(event, other)} disabled={busy !== null}>
                     {busy === event.key ? <Loader2 className="h-4 w-4 animate-spin" /> : other === "family" ? "This is family" : "This is work"}
                   </Button>
                 </li>

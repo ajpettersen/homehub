@@ -181,7 +181,7 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
               </div>
               {!feeds.calendarsFromEnv && (
                 <select
-                  className={`${selectClass} h-9 max-w-[11rem]`}
+                  className={`${selectClass} max-w-[9.5rem]`}
                   value={calendar.kind}
                   aria-label={`What ${calendar.label} has`}
                   disabled={busy !== null}
