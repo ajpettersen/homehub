@@ -333,7 +333,7 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
     return { ok: false as const, reply: `There are already ${MAX_REMINDERS} reminders. Remove some in the HomeHub app first.` };
   }
   const [created] = await db.insert(kioskRemindersTable)
-    .values({ ...parsed.value, householdId: scope.householdId })
+    .values({ ...parsed.value, householdId: scope.householdId, source: "voice" })
     .returning({ id: kioskRemindersTable.id });
   return { ok: true as const, id: String(created.id), onDate, reply: reminderReply(parsed.value.title, action.day, parsed.value.time) };
 }

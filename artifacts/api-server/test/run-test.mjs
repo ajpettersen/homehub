@@ -50,6 +50,7 @@ const allowedTests = new Set([
     "simplisafe-client.test.ts",
     "chore-points.integration.ts",
     "kiosk-chores.integration.ts",
+    "kids-batch.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

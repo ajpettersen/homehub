@@ -6,13 +6,13 @@ import {
   propertiesTable,
   walletTransactionsTable,
 } from "@workspace/db";
-import { eq, and, inArray, isNull, lt } from "drizzle-orm";
+import { eq, and, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import {
   getApprovedHouseholdScope,
   isApprovedLinkedAdultScope,
   requireApprovedLinkedAdult,
 } from "../middlewares/requireApprovedHousehold";
-import { awardChorePoints, occurrenceKeyFor, parseChorePoints } from "../lib/chorePoints";
+import { KIDS_BY_AGE, awardChorePoints, occurrenceKeyFor, parseChorePoints } from "../lib/chorePoints";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 
 const router = Router();
@@ -81,6 +81,71 @@ function parsePaidChoreFields(rewardCents: unknown, bundleItems: unknown) {
       ? undefined
       : (bundleItems as string[]).map(item => item.trim()),
   };
+}
+
+/** How often a chore comes back. "once" is a one-off: a task with a deadline that stays done. */
+export const CHORE_FREQUENCIES = ["once", "daily", "weekly", "biweekly", "monthly", "custom"] as const;
+
+function parseFrequency(value: unknown): string | null {
+  return typeof value === "string" && (CHORE_FREQUENCIES as readonly string[]).includes(value) ? value : null;
+}
+
+/** undefined = not sent; null = no date; otherwise a real "YYYY-MM-DD". */
+function parseDueDate(value: unknown): { ok: true; value: string | null | undefined } | { ok: false } {
+  if (value === undefined) return { ok: true, value: undefined };
+  if (value === null || value === "") return { ok: true, value: null };
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return { ok: false };
+  const date = new Date(`${value}T12:00:00Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return { ok: false };
+  return { ok: true, value };
+}
+
+/** The household's kids, oldest first, for "everyone has to do it". */
+async function householdChildIds(householdId: number): Promise<number[]> {
+  const rows = await db.select({ id: familyMembersTable.id }).from(familyMembersTable)
+    .where(and(eq(familyMembersTable.householdId, householdId), eq(familyMembersTable.role, "child")))
+    .orderBy(...KIDS_BY_AGE);
+  return rows.map(row => row.id);
+}
+
+/**
+ * Brings back recurring chores whose completion window has passed, as their
+ * next occurrence. Run by the app's chore list and by the wall screen, so a
+ * daily chore checked off yesterday is back today wherever someone looks
+ * first. Pending paid work is never reopened: a parent reviews it.
+ */
+export async function reopenDueChores(chores: Array<typeof choresTable.$inferSelect>, propertyIds: number[], now = Date.now()) {
+  const reopened = await Promise.all(chores
+    .filter(chore => chore.status === "approved" && completionWindowElapsed(chore, now))
+    .map(async chore => {
+      const [updated] = await db.update(choresTable).set({
+        status: "open",
+        completedAt: null,
+        completedBy: null,
+        completionNote: null,
+      }).where(and(
+        eq(choresTable.id, chore.id),
+        eq(choresTable.status, "approved"),
+        eq(choresTable.completedAt, chore.completedAt!),
+        inArray(choresTable.propertyId, propertyIds),
+      )).returning();
+      return updated;
+    }));
+  return new Map(
+    reopened.filter((chore): chore is typeof choresTable.$inferSelect => Boolean(chore)).map(chore => [chore.id, chore]),
+  );
+}
+
+/** The wall screen's version: looks up done recurring chores itself. */
+export async function reopenDueChoresIn(propertyIds: number[]) {
+  if (!propertyIds.length) return;
+  const done = await db.select().from(choresTable).where(and(
+    inArray(choresTable.propertyId, propertyIds),
+    eq(choresTable.status, "approved"),
+    isNotNull(choresTable.completedAt),
+    ne(choresTable.frequency, "once"),
+  )).limit(500);
+  await reopenDueChores(done, propertyIds);
 }
 
 function completionWindowElapsed(
@@ -180,30 +245,7 @@ router.get("/chores", async (req, res) => {
     // A recurring occurrence is a fresh submission once its completion window
     // passes. Pending paid work is intentionally excluded: it must be reviewed
     // or rejected, never silently reopened by a list request.
-    const now = Date.now();
-    const reopened = await Promise.all(rows
-      .filter(row =>
-        row.chore.status === "approved" &&
-        completionWindowElapsed(row.chore, now),
-      )
-      .map(async row => {
-        const [updated] = await db.update(choresTable).set({
-          status: "open",
-          completedAt: null,
-          completedBy: null,
-          completionNote: null,
-        }).where(and(
-          eq(choresTable.id, row.chore.id),
-          eq(choresTable.status, "approved"),
-          eq(choresTable.completedAt, row.chore.completedAt!),
-          inArray(choresTable.propertyId, scopedPropertyIds),
-        )).returning();
-        return updated;
-      }));
-    const reopenedById = new Map(
-      reopened.filter((chore): chore is typeof choresTable.$inferSelect => Boolean(chore))
-        .map(chore => [chore.id, chore]),
-    );
+    const reopenedById = await reopenDueChores(rows.map(row => row.chore), scopedPropertyIds);
     const currentRows = rows.map(row => ({
       ...row,
       chore: reopenedById.get(row.chore.id) ?? row.chore,
@@ -238,10 +280,24 @@ router.post("/chores", async (req, res) => {
   try {
     const choreToday = requestToday(req.query.timezone) ?? dateInMaintenanceTimeZone("UTC");
     const scope = getApprovedHouseholdScope(res);
-    const { title, assigneeId, propertyId, frequency, dueDate, points, rewardCents, bundleItems } = req.body;
+    const { title, assigneeId, propertyId, frequency, dueDate, points, rewardCents, bundleItems, assignToAllKids } = req.body;
 
     if (!title || !propertyId || !frequency) {
       res.status(400).json({ error: "title, propertyId, frequency required" });
+      return;
+    }
+    if (!parseFrequency(frequency)) {
+      res.status(400).json({ error: `frequency must be one of ${CHORE_FREQUENCIES.join(", ")}` });
+      return;
+    }
+    const parsedDue = parseDueDate(dueDate);
+    if (!parsedDue.ok) {
+      res.status(400).json({ error: "dueDate must be a date (YYYY-MM-DD)" });
+      return;
+    }
+    const everyKid = assignToAllKids === true ? await householdChildIds(scope.householdId) : null;
+    if (everyKid && everyKid.length === 0) {
+      res.status(400).json({ error: "Add a child in Family first" });
       return;
     }
 
@@ -272,7 +328,7 @@ router.post("/chores", async (req, res) => {
       res.status(400).json({ error: parsedPoints.error });
       return;
     }
-    if ((paidFields.reward ?? 0) > 0) {
+    if ((paidFields.reward ?? 0) > 0 && !everyKid) {
       if (assignee.value === null) {
         res.status(400).json({ error: "Paid chores require a child assignee" });
         return;
@@ -289,21 +345,22 @@ router.post("/chores", async (req, res) => {
       }
     }
 
+    // "Everyone has to do it": one chore per kid, so each checks off their own.
     const [chore] = await db
       .insert(choresTable)
-      .values({
+      .values((everyKid ?? [assignee.value]).map(kidId => ({
         title,
-        assigneeId: assignee.value,
+        assigneeId: kidId,
         propertyId: propertyIdNum,
         frequency,
-        dueDate: dueDate ?? null,
+        dueDate: parsedDue.value ?? null,
         // Points are a parent's call: anyone else's new chore is worth 0
         // until a parent sets it, so nobody can mint their own points.
         points: isApprovedLinkedAdultScope(scope) ? parsedPoints.value ?? 10 : 0,
         rewardCents: paidFields.reward ?? 0,
         bundleItems: paidFields.bundleItems ?? [],
         status: "open",
-      })
+      })))
       .returning();
 
     const rows = await db
@@ -341,7 +398,20 @@ router.put("/chores/:id", async (req, res) => {
       res.status(404).json({ error: "Not found" });
       return;
     }
-    const { title, assigneeId, propertyId, frequency, dueDate, points, rewardCents, bundleItems } = req.body;
+    const { title, assigneeId, propertyId, frequency, dueDate, points, rewardCents, bundleItems, assignToAllKids } = req.body;
+    if (frequency !== undefined && !parseFrequency(frequency)) {
+      res.status(400).json({ error: `frequency must be one of ${CHORE_FREQUENCIES.join(", ")}` });
+      return;
+    }
+    const parsedDue = parseDueDate(dueDate);
+    if (!parsedDue.ok) {
+      res.status(400).json({ error: "dueDate must be a date (YYYY-MM-DD)" });
+      return;
+    }
+    if (typeof title === "string" && !title.trim()) {
+      res.status(400).json({ error: "title must not be empty" });
+      return;
+    }
 
     // Ensure the target chore exists within the authorized properties.
     const [existing] = await db
@@ -363,8 +433,8 @@ router.put("/chores/:id", async (req, res) => {
     // Only a parent changes what a chore is worth, or who earns its points.
     if (!isApprovedLinkedAdultScope(scope)) {
       const pointsChange = points !== undefined && Number(points) !== existing.points;
-      const assigneeChange = assigneeId !== undefined && existing.points > 0
-        && String(assigneeId ?? "") !== String(existing.assigneeId ?? "");
+      const assigneeChange = existing.points > 0 && (assignToAllKids === true
+        || (assigneeId !== undefined && String(assigneeId ?? "") !== String(existing.assigneeId ?? "")));
       if (pointsChange || assigneeChange) {
         res.status(403).json({ error: "Only a parent can change a chore's points or who earns them" });
         return;
@@ -406,7 +476,18 @@ router.put("/chores/:id", async (req, res) => {
       resolvedAssigneeId = assignee.value;
     }
     const resultingReward = paidFields.reward ?? existing.rewardCents;
-    const resultingAssignee = assigneeId !== undefined
+    const everyKid = assignToAllKids === true ? await householdChildIds(scope.householdId) : null;
+    if (everyKid && everyKid.length === 0) {
+      res.status(400).json({ error: "Add a child in Family first" });
+      return;
+    }
+    // "Everyone has to do it": this chore stays with its kid (or goes to the
+    // oldest), and every other kid gets their own copy below.
+    if (everyKid) {
+      const current = assigneeId !== undefined ? resolvedAssigneeId : existing.assigneeId;
+      resolvedAssigneeId = current != null && everyKid.includes(current) ? current : everyKid[0];
+    }
+    const resultingAssignee = assigneeId !== undefined || everyKid
       ? resolvedAssigneeId
       : existing.assigneeId;
     if (resultingReward > 0) {
@@ -430,10 +511,10 @@ router.put("/chores/:id", async (req, res) => {
       .update(choresTable)
       .set({
         ...(title !== undefined && { title }),
-        ...(assigneeId !== undefined && { assigneeId: resolvedAssigneeId }),
+        ...((assigneeId !== undefined || everyKid) && { assigneeId: resolvedAssigneeId }),
         ...(propertyIdNum !== undefined && { propertyId: propertyIdNum }),
         ...(frequency !== undefined && { frequency }),
-        ...(dueDate !== undefined && { dueDate: dueDate ?? null }),
+        ...(parsedDue.value !== undefined && { dueDate: parsedDue.value }),
         ...(parsedPoints.value !== undefined && { points: parsedPoints.value }),
         ...(paidFields.reward !== undefined && { rewardCents: paidFields.reward }),
         ...(paidFields.bundleItems !== undefined && { bundleItems: paidFields.bundleItems }),
@@ -442,6 +523,34 @@ router.put("/chores/:id", async (req, res) => {
         eq(choresTable.id, id),
         inArray(choresTable.propertyId, scope.propertyIds),
       ));
+
+    if (everyKid) {
+      const [saved] = await db.select().from(choresTable).where(eq(choresTable.id, id)).limit(1);
+      if (saved) {
+        // Skip kids who already have this chore still to do.
+        const already = await db.select({ assigneeId: choresTable.assigneeId }).from(choresTable).where(and(
+          eq(choresTable.propertyId, saved.propertyId),
+          sql`lower(${choresTable.title}) = lower(${saved.title})`,
+          inArray(choresTable.assigneeId, everyKid),
+          isNull(choresTable.completedAt),
+        ));
+        const has = new Set(already.map(row => row.assigneeId));
+        const missing = everyKid.filter(kidId => !has.has(kidId));
+        if (missing.length) {
+          await db.insert(choresTable).values(missing.map(kidId => ({
+            title: saved.title,
+            assigneeId: kidId,
+            propertyId: saved.propertyId,
+            frequency: saved.frequency,
+            dueDate: saved.dueDate,
+            points: saved.points,
+            rewardCents: saved.rewardCents,
+            bundleItems: saved.bundleItems,
+            status: "open",
+          })));
+        }
+      }
+    }
 
     const rows = await db
       .select({
@@ -489,7 +598,8 @@ router.post("/chores/snooze-overdue", async (req, res) => {
         inArray(choresTable.propertyId, scope.propertyIds),
       ));
 
-    const overdue = stale.filter((c) => !c.completedAt);
+    // A one-off's date is a deadline: it stays overdue rather than moving.
+    const overdue = stale.filter((c) => !c.completedAt && c.frequency !== "once");
     if (!overdue.length) {
       res.json({ updated: 0 });
       return;

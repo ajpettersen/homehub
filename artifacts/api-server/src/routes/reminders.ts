@@ -18,6 +18,8 @@ function toJson(reminder: KioskReminder) {
     days: reminder.days,
     onDate: reminder.onDate,
     enabled: reminder.enabled,
+    // "screen": a kid added it at the wall screen; "voice": said to the wall screen.
+    source: reminder.source,
   };
 }
 

@@ -5,6 +5,7 @@ import {
   db,
   choresTable,
   familyMembersTable,
+  groceryRequestsTable,
   kioskPhotosTable,
   kioskSettingsTable,
   kioskRemindersTable,
@@ -30,9 +31,10 @@ import { getKioskWeather } from "../lib/kioskFeeds";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
-import { markChoreComplete } from "./chores";
+import { markChoreComplete, reopenDueChoresIn } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
-import { kioskPoints, requestReward } from "../lib/chorePoints";
+import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
+import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
 import { reminderIsOn } from "../lib/reminders";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
@@ -124,13 +126,30 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // applied (or on any failure) the screen just shows no points.
     const points = kioskPoints(scope.householdId)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen points"); return null; });
+    // Grocery requests still waiting for a parent, so a kid can see theirs went through.
+    const groceryRequests = db.select({
+      id: groceryRequestsTable.id,
+      text: groceryRequestsTable.text,
+      memberId: groceryRequestsTable.memberId,
+    }).from(groceryRequestsTable).where(and(
+      eq(groceryRequestsTable.householdId, scope.householdId),
+      eq(groceryRequestsTable.status, "pending"),
+    )).orderBy(groceryRequestsTable.createdAt).limit(30)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load grocery requests"); return []; });
+    // A daily chore checked off yesterday is today's chore again, even if
+    // nobody has opened the app's chore list since.
+    if (!noProperties) {
+      await reopenDueChoresIn(scope.propertyIds)
+        .catch(err => req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"));
+    }
     const [members, chores, maintenance, meals, calendar, weather, photo, hatch, reminders] = await Promise.all([
       db.select({
         id: familyMembersTable.id,
         name: familyMembersTable.name,
         color: familyMembersTable.color,
         initials: familyMembersTable.avatarInitials,
-      }).from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId)),
+        role: familyMembersTable.role,
+      }).from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId)).orderBy(...KIDS_BY_AGE),
       noProperties ? [] : db.select({
         id: choresTable.id,
         title: choresTable.title,
@@ -198,6 +217,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const memberById = new Map(members.map(member => [member.id, member]));
     res.json({
       householdName: scope.householdName,
+      // The household's kids, oldest first: chores are grouped in this order,
+      // and kids pick their name from it to add a reminder or grocery request.
+      kids: members.filter(member => member.role === "child").map(member => ({
+        id: String(member.id), name: member.name, color: member.color, initials: member.initials,
+      })),
+      groceryRequests: (await groceryRequests).map(request => ({
+        id: String(request.id),
+        text: request.text,
+        personName: memberById.get(request.memberId)?.name ?? null,
+      })),
       today,
       weekStart,
       weekEnd,
@@ -340,6 +369,59 @@ router.post("/kiosk/rewards/:id/request", requireKioskPairing, async (req, res) 
     }
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to request a reward from the wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// A kid adds their own reminder for today or tomorrow. Plain words only,
+// moderated, and shares voice's allowance of 10 new reminders a day; parents
+// see and remove them in Settings.
+router.post("/kiosk/kid-reminders", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const timeZone = resolveMaintenanceTimeZone(req.body?.timezone);
+    const memberId = Number(req.body?.memberId);
+    if (!timeZone || !Number.isInteger(memberId) || memberId <= 0) {
+      res.status(400).json({ error: "Invalid request" });
+      return;
+    }
+    const result = await addKidReminder({
+      householdId: scope.householdId,
+      memberId,
+      title: req.body?.title,
+      day: req.body?.day,
+      time: req.body?.time,
+      today: dateInMaintenanceTimeZone(timeZone),
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ ok: true, id: String(result.id), onDate: result.onDate, title: result.title });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to add a kid's reminder from the wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// A kid asks for something on the grocery list. It waits for a parent in the
+// app; nothing is added to a real list from here.
+router.post("/kiosk/grocery-requests", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const memberId = Number(req.body?.memberId);
+    if (!Number.isInteger(memberId) || memberId <= 0) {
+      res.status(400).json({ error: "Invalid request" });
+      return;
+    }
+    const result = await requestGroceryItem({ householdId: scope.householdId, memberId, text: req.body?.text });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ ok: true, id: String(result.id), text: result.text });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to add a grocery request from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });

@@ -13,8 +13,13 @@ import {
 } from "../middlewares/requireApprovedHousehold";
 import {
   ADJUSTMENT_MAX,
+  CENTS_PER_POINT_MAX,
   NOTE_MAX,
+  WALLET_MOVE_MAX,
   adjustPoints,
+  centsPerPoint,
+  movePointsToWallet,
+  setCentsPerPoint,
   approveRewardRequest,
   childPointSummaries,
   declineRewardRequest,
@@ -89,11 +94,11 @@ function familyOnly(res: Response) {
 router.get("/points", async (req, res) => {
   const scope = familyOnly(res);
   if (!scope) {
-    res.json({ kids: [], rewards: [], pendingRequests: [] });
+    res.json({ kids: [], rewards: [], pendingRequests: [], centsPerPoint: null });
     return;
   }
   try {
-    const [kids, rewards, requests] = await Promise.all([
+    const [kids, rewards, requests, cents] = await Promise.all([
       childPointSummaries(db, scope.householdId),
       db.select().from(rewardsTable)
         .where(eq(rewardsTable.householdId, scope.householdId))
@@ -106,8 +111,10 @@ router.get("/points", async (req, res) => {
           eq(rewardRequestsTable.status, "pending"),
         ))
         .orderBy(asc(rewardRequestsTable.createdAt)),
+      centsPerPoint(db, scope.householdId),
     ]);
     res.json({
+      centsPerPoint: cents,
       kids: kids.map(kid => ({ ...kid, memberId: String(kid.memberId) })),
       rewards: rewards.map(formatReward),
       pendingRequests: requests.map(row => formatRequest(row.request, row.memberName)),
@@ -168,6 +175,62 @@ router.post("/points/:memberId/adjust", async (req, res) => {
     res.status(201).json(formatTransaction(result.transaction, new Set()));
   } catch (err) {
     req.log.error({ err }, "Failed to adjust points");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// What a point is worth, so a parent can move points into a kid's wallet.
+// null turns that off. Money stays a record only.
+router.put("/points/value", async (req, res) => {
+  const scope = requireApprovedLinkedAdult(res);
+  if (!scope) return;
+  const raw = req.body?.centsPerPoint;
+  const cents = raw === null ? null : Number(raw);
+  if (cents !== null && (!Number.isInteger(cents) || cents < 1 || cents > CENTS_PER_POINT_MAX)) {
+    res.status(400).json({ error: `A point can be worth 1 to ${CENTS_PER_POINT_MAX} cents, or nothing` });
+    return;
+  }
+  try {
+    await setCentsPerPoint(db, scope.householdId, cents, scope.clerkId);
+    res.json({ centsPerPoint: cents });
+  } catch (err) {
+    req.log.error({ err }, "Failed to set point value");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.post("/points/:memberId/to-wallet", async (req, res) => {
+  const scope = requireApprovedLinkedAdult(res);
+  if (!scope) return;
+  const memberId = parseId(req.params.memberId);
+  const points = Number(req.body?.points);
+  if (!memberId) {
+    res.status(400).json({ error: "Invalid memberId" });
+    return;
+  }
+  if (!Number.isInteger(points) || points < 1 || points > WALLET_MOVE_MAX) {
+    res.status(400).json({ error: `Move 1 to ${WALLET_MOVE_MAX} points` });
+    return;
+  }
+  try {
+    const result = await movePointsToWallet(db, {
+      householdId: scope.householdId, memberId, points, createdBy: scope.clerkId,
+    });
+    switch (result.kind) {
+      case "missing":
+        res.status(404).json({ error: "Child not found" });
+        return;
+      case "noValue":
+        res.status(409).json({ error: "Give points a dollar value first" });
+        return;
+      case "notEnough":
+        res.status(409).json({ error: `Only ${result.available} points can move right now` });
+        return;
+      default:
+        res.status(201).json({ points: result.points, amountCents: result.cents });
+    }
+  } catch (err) {
+    req.log.error({ err }, "Failed to move points to wallet");
     res.status(500).json({ error: "Internal server error" });
   }
 });

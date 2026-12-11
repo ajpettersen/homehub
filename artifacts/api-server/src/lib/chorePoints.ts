@@ -1,7 +1,10 @@
 /**
  * Chore reward points: a per-kid ledger (`point_transactions`), the rewards
- * parents set up, and kids' requests for them. Points are not money and never
- * touch `wallet_transactions`.
+ * parents set up, and kids' requests for them. Points are not money. The one
+ * bridge is a parent moving points into a kid's wallet when the household has
+ * given points a value (`household_point_settings`): a 'wallet' spend here,
+ * linked one-to-one to a 'points' credit in `wallet_transactions`. Money is a
+ * record only; nothing is ever paid out.
  *
  * Rules the database and this module keep together:
  * - A chore completion earns its points once (unique chore + occurrence), and
@@ -13,11 +16,13 @@
  * - Only a parent can take points back or adjust them, and those may leave a
  *   balance negative on purpose (the parent decided it).
  */
-import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   db,
   choresTable,
   familyMembersTable,
+  householdPointSettingsTable,
+  walletTransactionsTable,
   pointTransactionsTable,
   rewardRequestsTable,
   rewardsTable,
@@ -28,6 +33,17 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 export type Executor = Db | Tx;
 
 export const CHORE_POINTS_MAX = 1000;
+/** Most a point can be worth, in cents ($10). */
+export const CENTS_PER_POINT_MAX = 1000;
+/** Most points one move into a wallet can take. */
+export const WALLET_MOVE_MAX = 100_000;
+
+/** Kids oldest first (by birthday), then those with none by name. */
+export const KIDS_BY_AGE = [
+  sql`${familyMembersTable.birthDate} ASC NULLS LAST`,
+  asc(familyMembersTable.name),
+  asc(familyMembersTable.id),
+];
 export const REWARD_COST_MAX = 100_000;
 export const ADJUSTMENT_MAX = 100_000;
 export const REWARD_TITLE_MAX = 60;
@@ -109,7 +125,7 @@ export async function childPointSummaries(ex: Executor, householdId: number) {
   }).from(familyMembersTable).where(and(
     eq(familyMembersTable.householdId, householdId),
     eq(familyMembersTable.role, "child"),
-  )).orderBy(familyMembersTable.name);
+  )).orderBy(...KIDS_BY_AGE);
   if (!children.length) return [];
   const ids = children.map(child => child.id);
   const [balances, pending] = await Promise.all([
@@ -441,4 +457,70 @@ export async function reversedIds(ex: Executor, householdId: number, ids: number
       inArray(pointTransactionsTable.reversesId, ids),
     ));
   return new Set(rows.map(row => row.reversesId!));
+}
+
+/** What a point is worth in the household, in cents; null = no money value. */
+export async function centsPerPoint(ex: Executor, householdId: number): Promise<number | null> {
+  const [row] = await ex.select({ cents: householdPointSettingsTable.centsPerPoint })
+    .from(householdPointSettingsTable)
+    .where(eq(householdPointSettingsTable.householdId, householdId))
+    .limit(1);
+  return row?.cents ?? null;
+}
+
+export async function setCentsPerPoint(ex: Executor, householdId: number, cents: number | null, updatedBy: string) {
+  await ex.insert(householdPointSettingsTable)
+    .values({ householdId, centsPerPoint: cents, updatedBy })
+    .onConflictDoUpdate({
+      target: householdPointSettingsTable.householdId,
+      set: { centsPerPoint: cents, updatedBy, updatedAt: new Date() },
+    });
+}
+
+export type MoveToWalletResult =
+  | { kind: "ok"; points: number; cents: number; walletTransactionId: number }
+  | { kind: "missing" }
+  | { kind: "noValue" }
+  | { kind: "notEnough"; available: number };
+
+/**
+ * A parent moves `points` of a kid's points into their wallet, at the
+ * household's value per point. Refused unless the kid's balance, less points
+ * held by waiting reward requests, covers it, so it never leaves a request
+ * unpayable. Runs with the kid's row locked, like reward approvals.
+ */
+export async function movePointsToWallet(
+  ex: Executor,
+  args: { householdId: number; memberId: number; points: number; createdBy: string },
+): Promise<MoveToWalletResult> {
+  return ex.transaction(async tx => {
+    const child = await findChild(tx, args.householdId, args.memberId, true);
+    if (!child) return { kind: "missing" } as const;
+    const cents = await centsPerPoint(tx, args.householdId);
+    if (!cents) return { kind: "noValue" } as const;
+    const balance = await balanceOf(tx, args.householdId, child.id);
+    const pending = await pendingTotalOf(tx, args.householdId, child.id);
+    const available = balance - pending.total;
+    if (args.points > available) return { kind: "notEnough", available: Math.max(0, available) } as const;
+    const amountCents = args.points * cents;
+    const dollars = (amountCents / 100).toFixed(2);
+    const [wallet] = await tx.insert(walletTransactionsTable).values({
+      householdId: args.householdId,
+      memberId: child.id,
+      amountCents,
+      type: "points",
+      description: `${args.points} points moved to wallet`,
+      createdBy: args.createdBy,
+    }).returning({ id: walletTransactionsTable.id });
+    await tx.insert(pointTransactionsTable).values({
+      householdId: args.householdId,
+      memberId: child.id,
+      points: -args.points,
+      type: "wallet",
+      description: "Moved to wallet ($" + dollars + ")",
+      walletTransactionId: wallet.id,
+      createdBy: args.createdBy,
+    });
+    return { kind: "ok", points: args.points, cents: amountCents, walletTransactionId: wallet.id } as const;
+  });
 }
