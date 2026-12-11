@@ -44,7 +44,7 @@ import { pickBestResult, searchMusic } from "../lib/musicSearch";
 import { sonosConfig } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState } from "../lib/kioskSonos";
-import { resolveRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
+import { mightBeAboutRooms, resolveRooms, roomNamedIn, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
@@ -378,8 +378,8 @@ async function loadSonos(scope: KioskScope) {
  * Rooms by voice: "play it everywhere", "add the kitchen"… The same commands
  * the Rooms view sends (lib/kioskSonos.ts), with its room check and command limit.
  */
-async function runVoiceRooms(action: RoomVoiceAction, scope: KioskScope) {
-  const sonos = await loadSonos(scope);
+async function runVoiceRooms(action: RoomVoiceAction, scope: KioskScope, loaded?: Awaited<ReturnType<typeof loadSonos>>) {
+  const sonos = loaded ?? await loadSonos(scope);
   if (!sonos) return { done: false, reply: "The Sonos speakers aren't available right now." };
   const spotify = spotifyConfig();
   const result = await runRoomAction(scope.householdId, action, sonos.state.rooms, sonos.config, sonosTokenStore, spotify ? { config: spotify, store: spotifyTokenStore } : null);
@@ -557,7 +557,7 @@ function remember(householdId: number, turn: VoiceTurn, now = Date.now()) {
 type Done = { action: Record<string, unknown>; reply: string; ok: boolean };
 
 /** Carries out one allowed action, with all its usual checks. */
-async function runOne(action: VoiceAction, scope: KioskScope, today: string, timeZone: string, nowTime: string): Promise<Done> {
+async function runOne(action: VoiceAction, scope: KioskScope, today: string, timeZone: string, nowTime: string, heard: string): Promise<Done> {
   switch (action.type) {
     case "timer.start":
     case "timer.cancel":
@@ -595,10 +595,11 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       // "Turn it up in the kitchen": a Sonos room's group volume, when that's a room.
       if (action.speaker && action.change !== "set") {
         const sonos = await loadSonos(scope);
-        const rooms = sonos ? resolveRooms(action.speaker, sonos.state.rooms.map(room => room.name)) : [];
+        // Only rooms the person actually named: the AI's speaker is its own words.
+        const rooms = sonos ? resolveRooms(action.speaker, sonos.state.rooms.map(room => room.name)).filter(room => roomNamedIn(room, heard)) : [];
         if (rooms.length) {
           const roomsAction: RoomVoiceAction = { type: "rooms.volume", rooms, change: action.change, percent: action.percent ?? 10 };
-          const result = await runVoiceRooms(roomsAction, scope);
+          const result = await runVoiceRooms(roomsAction, scope, sonos);
           return { action: { ...roomsAction, done: result.done }, reply: result.reply, ok: result.done };
         }
       }
@@ -641,7 +642,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const today = dateInMaintenanceTimeZone(timeZone, now);
     const nowTime = localTimeIn(timeZone, now);
     const timers = parseScreenTimers(req.body?.timers);
-    const sonos = await loadSonos(scope);
+    // Sonos is only asked for room names when what was said could be about rooms (not "set a timer").
+    const sonos = mightBeAboutRooms(heard) ? await loadSonos(scope) : null;
     const matched = parseVoiceCommand(heard, { localTime: nowTime, roomNames: sonos?.state.rooms.map(room => room.name) });
 
     if (voiceNeedsAi(matched, heard) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
@@ -655,7 +657,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           if (action.type === "timer.start" && screenTimers >= MAX_SCREEN_TIMERS) {
             return { ok: false, result: "Not done: the screen already has the most timers it can run." };
           }
-          const outcome = await runOne(action, scope, today, timeZone, nowTime);
+          const outcome = await runOne(action, scope, today, timeZone, nowTime, heard);
           if (action.type === "timer.start") screenTimers++;
           if (action.type === "timer.cancel") screenTimers = action.all ? 0 : Math.max(0, screenTimers - 1);
           done.push(outcome);
@@ -685,7 +687,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       }
     }
 
-    const outcome = await runOne(matched, scope, today, timeZone, nowTime);
+    const outcome = await runOne(matched, scope, today, timeZone, nowTime, heard);
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
     res.json({ heard, action: outcome.action, reply: outcome.reply });

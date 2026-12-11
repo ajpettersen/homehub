@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseRoomPhrase, resolveRooms, roomCommands, roomReply } from "../src/lib/voiceSonos";
+import { mightBeAboutRooms, parseRoomPhrase, resolveRooms, roomCommands, roomNamedIn, roomReply } from "../src/lib/voiceSonos";
 
 const ROOMS = ["Kitchen", "Living Room", "Basement", "Upstairs Bath", "Upstairs Hall", "Kids Room"];
 const parse = (text: string) => parseRoomPhrase(text, ROOMS);
@@ -50,5 +50,26 @@ assert.deepEqual(roomCommands({ type: "rooms.move", rooms: ["Basement", "Kitchen
 assert.deepEqual(roomCommands({ type: "rooms.volume", rooms: ["Kitchen"], change: "down", percent: 10 }, ids), [{ kind: "volumeBy", roomId: "RINCON_0", delta: -10 }]);
 assert.deepEqual(roomCommands({ type: "rooms.stop", rooms: ["Nowhere"] }, ids), []);
 assert.equal(roomReply({ type: "rooms.stop", rooms: ["Upstairs Bath", "Upstairs Hall"] }), "Stopped the music in the Upstairs Bath and the Upstairs Hall.");
+
+// Whole words only, so a room "Den" isn't named by "dentist".
+assert.equal(roomNamedIn("Den", "turn off my dentist reminder"), false);
+assert.equal(roomNamedIn("Den", "stop the music in the den"), true);
+assert.equal(roomNamedIn("Upstairs Bath", "stop the music upstairs"), true);
+assert.equal(roomNamedIn("Bath", "it's bathtime"), false);
+assert.equal(roomNamedIn("Kids Room", "turn up the kid's music"), false);
+assert.equal(roomNamedIn("Kids Room", "turn up the kids"), true);
+
+// Spoken names are clipped and capped.
+const many = Array.from({ length: 9 }, (_, i) => `Room ${i} ${"x".repeat(60)}<script>`);
+const reply = roomReply({ type: "rooms.stop", rooms: many });
+assert.ok(!reply.includes("<"), "no markup read aloud");
+assert.match(reply, /and 3 more\.$/);
+assert.ok(reply.length < 400);
+
+// Only room-ish requests look Sonos up.
+assert.equal(mightBeAboutRooms("set a timer for 10 minutes"), false);
+assert.equal(mightBeAboutRooms("Emmy finished the dishes"), false);
+assert.equal(mightBeAboutRooms("play it everywhere"), true);
+assert.equal(mightBeAboutRooms("add the kitchen"), true);
 
 console.log("voice-sonos tests passed");

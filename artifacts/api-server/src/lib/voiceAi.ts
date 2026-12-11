@@ -30,7 +30,7 @@ import {
   speakTime,
   type VoiceAction,
 } from "./voiceCommands";
-import { ROOM_VOLUME_STEP } from "./voiceSonos";
+import { ROOM_VOLUME_STEP, roomNamedIn } from "./voiceSonos";
 
 /**
  * Reasons well and is OpenAI's "fast responses" model (Responses API; tool
@@ -295,7 +295,7 @@ const CUES = {
   music: /\b(music|songs?|tracks?|tunes|volume|louder|quieter|softer|pause|unpause|resume|skip|playlists?|speakers?|put on|turn (?:it|the music|that) (?:up|down))\b|(?<!\b(?:the|a|school|class|kids'?) )\bplay\b/,
   // Saying a chore is finished. complete_chore also needs a word from the
   // chore's own name (see choreNamed).
-  // Where music plays (Sonos). music_rooms also needs the room's own name said (see roomNamed).
+  // Where music plays (Sonos). music_rooms also needs the room's own name said (see roomNamedIn).
   rooms: /\b(music|songs?|play|playing|add|move|stop|turn|louder|quieter|softer|volume|speakers?|everywhere|too|off|loud)\b/,
   chore: /\b(done|finished|finish|completed?|check(?:ed)? off|tick(?:ed)? off|cross(?:ed)? off|mark(?:ed)?|fed|walked|cleaned|emptied|took out|vacuumed|swept|mopped|folded|washed|unloaded|loaded|cleared|watered|practi[cs]ed|brushed|tidied|wiped|dusted|mowed|raked|scooped)\b/,
 };
@@ -407,7 +407,7 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
       const rooms: string[] = [];
       for (const raw of a.rooms) {
         const name = roomNames.find(room => room.toLowerCase() === str(raw, 80)?.toLowerCase());
-        if (!name || !roomNamed(name, context.said)) return notUnderstood();
+        if (!name || !roomNamedIn(name, context.said)) return notUnderstood();
         if (!rooms.includes(name)) rooms.push(name);
       }
       switch (action) {
@@ -424,11 +424,6 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
   }
 }
 
-/** True when what was said has a word from the room's name ("upstairs" for "Upstairs Bath"). */
-function roomNamed(roomName: string, said: string): boolean {
-  const spoken = plainWords(said);
-  return roomName.toLowerCase().split(/[^a-z0-9']+/).some(word => word.length >= 3 && word !== "room" && !STOP_WORDS.has(word) && spoken.includes(` ${word.replace(/s$/, "")}`));
-}
 
 // ---------------------------------------------------------------------------
 // The client (anything shaped like the OpenAI SDK) and moderation

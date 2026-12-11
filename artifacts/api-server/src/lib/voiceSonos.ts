@@ -97,10 +97,40 @@ export function parseRoomPhrase(text: string, roomNames: string[]): RoomVoiceAct
   return null;
 }
 
-/** Joins names for speech: "the Kitchen", "the Kitchen and the Basement". */
+/**
+ * True when what was said has a whole word from the room's name ("upstairs"
+ * for "Upstairs Bath"), so an AI-picked room is one the person named. Whole
+ * words only: a room "Den" isn't named by "dentist".
+ */
+export function roomNamedIn(roomName: string, said: string): boolean {
+  const spoken = ` ${words(said)} `;
+  return words(roomName).split(" ").some(word => {
+    if (word.length < 3 || /^(room|the|and|our|my)$/.test(word)) return false;
+    const stem = word.replace(/s$/, "");
+    return spoken.includes(` ${stem} `) || spoken.includes(` ${stem}s `);
+  });
+}
+
+const SPOKEN_ROOMS_MAX = 6;
+
+/**
+ * Joins names for speech: "the Kitchen", "the Kitchen and the Basement".
+ * Room names come from the Sonos app (anyone on the home Wi-Fi can rename a
+ * room), so each is clipped and the list capped before it's read aloud.
+ */
 function spokenRooms(names: string[]): string {
-  const said = names.map(name => (/^(the |my |our )/i.test(name) ? name : `the ${name}`));
+  const clipped = names.slice(0, SPOKEN_ROOMS_MAX).map(name => name.replace(/[\u0000-\u001f\u007f<>]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40));
+  const said = clipped.map(name => (/^(the |my |our )/i.test(name) ? name : `the ${name}`));
+  if (names.length > SPOKEN_ROOMS_MAX) said.push(`${names.length - SPOKEN_ROOMS_MAX} more`);
   return said.length <= 1 ? said.join("") : `${said.slice(0, -1).join(", ")} and ${said[said.length - 1]}`;
+}
+
+/** Words that can be about where music plays; anything else (timers, chores…) doesn't need Sonos looked up. */
+const ROOMISH = /\b(add|include|join|group|move|take|send|switch|bring|put|play|playing|stop|pause|turn|remove|drop|ungroup|louder|quieter|softer|loud|everywhere|whole house|rooms?|music|kill|end|silence|volume|speakers?)\b/;
+
+/** True when a transcript might be about rooms, so the voice route only asks Sonos for room names when it could matter. */
+export function mightBeAboutRooms(text: string): boolean {
+  return ROOMISH.test(words(text));
 }
 
 /** The kiosk commands an action becomes, in order. Rooms are named; this looks up their ids. */
