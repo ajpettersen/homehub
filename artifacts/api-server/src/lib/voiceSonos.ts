@@ -9,6 +9,7 @@
 
 import { SonosError, sonosProblemMessage, type SonosAppConfig, type SonosRoom, type SonosTokenStore } from "./sonosClient";
 import { runSonosCommand, type SonosCommand, type SpotifyLink } from "./kioskSonos";
+import { matchPlaces, meansEverywhere } from "./musicPlaces";
 
 export const ROOM_VOLUME_STEP = 10;
 
@@ -33,19 +34,10 @@ const NOT_A_ROOM = /^(music|it|this|that|the music|volume|the volume|sound|spoti
  */
 export function resolveRooms(spoken: string, roomNames: string[]): string[] {
   const phrase = words(spoken).replace(/^(?:the |in the |in |on the |on )/, "").replace(/ (?:speakers?|too|as well|also)$/, "").trim();
-  if (!phrase || NOT_A_ROOM.test(phrase)) return [];
-  const names = roomNames.map(name => ({ name, key: words(name) })).filter(room => room.key);
-  const found = new Set<string>();
-  for (const part of phrase.split(/ and |, | & /).map(p => p.replace(/^the /, "").trim()).filter(Boolean)) {
-    const singular = part.replace(/s$/, "");
-    const exact = names.filter(room => room.key === part || room.key === `${part} room` || room.key.replace(/s$/, "") === singular);
-    if (exact.length) { exact.forEach(room => found.add(room.name)); continue; }
-    // "upstairs" → every room whose name has that word in it.
-    const partial = names.filter(room => ` ${room.key} `.includes(` ${part} `));
-    if (partial.length === 0) return [];
-    partial.forEach(room => found.add(room.name));
-  }
-  return [...found];
+  if (!phrase || NOT_A_ROOM.test(phrase) || meansEverywhere(phrase)) return [];
+  // Same loose matching as everywhere else (lib/musicPlaces.ts): plurals, "the", small typos.
+  const found = matchPlaces(phrase, roomNames.map((name, index) => ({ id: String(index), name })), []);
+  return found.kind === "match" && found.target.kind === "rooms" ? [...new Set(found.target.rooms.map(room => room.name))] : [];
 }
 
 const IT = String.raw`(?:it|this|that|the music|music|this song|the song|this music)`;

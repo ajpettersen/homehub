@@ -35,7 +35,11 @@ import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClien
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
-import { getMusicState, parseMusicCommand, runMusicCommand } from "../lib/kioskMusic";
+import { getMusicState, parseMusicCommand, parsePlaceRooms, precheckMusicCommand, runMusicCommand } from "../lib/kioskMusic";
+import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
+import { sonosTokenStore } from "../lib/sonosConnection";
+import { getSonosState, readyRoomsForSpotify } from "../lib/kioskSonos";
+import { roomNotInSpotifyReply } from "../lib/musicPlaces";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 
 const router = Router();
@@ -379,6 +383,43 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
   if (!config) {
     res.json({ ok: false, problem: "not_set_up", error: "Spotify isn't set up for this screen yet." });
     return;
+  }
+  const roomIds = parsePlaceRooms(req.body);
+  if (roomIds === undefined || (roomIds && command.kind !== "play" && command.kind !== "play_item")) {
+    res.status(400).json({ error: "Invalid request" });
+    return;
+  }
+  if (roomIds && (command.kind === "play" || command.kind === "play_item")) {
+    // Sonos rooms: group them and start Spotify on them, then play there.
+    const sonos = sonosConfig();
+    if (!sonos) {
+      res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });
+      return;
+    }
+    // Everything that could refuse the play is checked before the speakers are regrouped.
+    try {
+      await precheckMusicCommand(scope.householdId, command, config, spotifyTokenStore, await getAllowExplicit(scope.householdId));
+    } catch (err) {
+      const known = err instanceof SpotifyError ? err.problem : "unavailable";
+      if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command check failed");
+      res.json({ ok: false, problem: known, error: problemMessage(known) });
+      return;
+    }
+    try {
+      const ready = await readyRoomsForSpotify(scope.householdId, roomIds, sonos, sonosTokenStore, { config, store: spotifyTokenStore });
+      command.deviceId = ready.deviceId;
+    } catch (err) {
+      const known = err instanceof SonosError ? err.problem : "unavailable";
+      if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Sonos couldn't get rooms ready for Spotify");
+      let error = sonosProblemMessage(known);
+      if (known === "spotify_not_found") {
+        const state = await getSonosState(scope.householdId, sonos, sonosTokenStore).catch(() => null);
+        const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name).filter((name): name is string => !!name);
+        if (names.length) error = roomNotInSpotifyReply(names);
+      }
+      res.json({ ok: false, problem: known, error });
+      return;
+    }
   }
   try {
     const allowExplicit = command.kind === "play_item" || command.kind === "play" ? await getAllowExplicit(scope.householdId) : false;

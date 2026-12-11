@@ -292,7 +292,7 @@ check("plans music commands", () => {
   assert.equal(plan("play the album dinner jazz").kind, "search");
   assert.equal(plan("play songs by dinner jazz").kind, "search");
   assert.match((plan("play taylor swift", nothing) as { reply: string }).reply, /^Which speaker\? Say something like "play taylor swift in the kitchen"/);
-  assert.match((plan("play music in the garage") as { reply: string }).reply, /couldn't find a speaker called garage/);
+  assert.match((plan("play music in the garage") as { reply: string }).reply, /I can.t see the garage right now\. If it.s an Echo/);
   assert.deepEqual(plan("pause the music in the den"), { kind: "reply", reply: "Music isn't playing on Den TV right now." });
   assert.deepEqual(plan("skip", nothing), { kind: "reply", reply: "Nothing is playing right now." });
   assert.match((plan("play", nothing) as { reply: string }).reply, /^Which speaker\?/);

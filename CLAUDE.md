@@ -464,6 +464,17 @@ Things to know:
   "play this in the basement", "turn the kitchen down", "stop the music
   upstairs" into the same kiosk commands. A phrase only counts when it names
   rooms that exist ("upstairs" means every room with that word in its name).
+- **Places** (`lib/musicPlaces.ts`): one resolver for "where" by voice and
+  touch, over Sonos rooms and Spotify Connect speakers (Echos, phones…),
+  loose about case, "the", plurals and small typos; a Sonos room wins a tie.
+  "Play X in the sport court (and kitchen)" groups exactly those rooms, led by
+  one Spotify lists, then plays with that `device_id`
+  (`readyRoomsForSpotify`, `lib/voicePlaces.ts`). Spotify is checked before
+  regrouping, so a room it can't see is left alone. The Music tab sends
+  `roomIds` on play/play-item, asks "Where should it play?" only when it isn't
+  clear, and remembers the last place in localStorage. Sonos's Control API
+  has no documented way to load Spotify content by id, so Spotify Connect is
+  the only route. Test: `test:music-places`.
 - `SONOS_LOGIN_URL` / `SONOS_API_URL` point at a fake Sonos for local testing
   and are ignored in production: `node artifacts/api-server/test/fake-sonos.mjs`
   serves one on port 5071 (connecting "signs in" at once). Tests:

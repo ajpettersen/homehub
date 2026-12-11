@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
-import { SonosRooms, useSonosRooms } from "@/components/kiosk/KioskSonosRooms";
+import { SonosRooms, useSonosRooms, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
 import {
   Cast, Check, ChevronLeft, ChevronRight, Disc3, Laptop, ListMusic, Loader2, Mic2, Music, Pause, Play, Search, SkipBack,
@@ -41,6 +41,8 @@ const TILE_MIN_W_PX = 300;
 /** The gap between tiles, and the Previous / Next row with the gap above it (px). */
 const GAP_PX = 12;
 const PAGER_PX = 64 + 12;
+/** Too short for a row and the Previous / Next row: the two buttons sit beside the one row instead (px across). */
+const SIDE_PAGER_W_PX = 2 * (64 + 12);
 /** The wall screen's frosted panels over the background photo (same as pages/Kiosk.tsx). */
 const GLASS = "border border-white/40 bg-white/72 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/55";
 /** Landscape screens with this much height put the full player beside the list instead of above it. */
@@ -48,6 +50,38 @@ const SIDE_BY_SIDE_MIN_W = 960;
 const SIDE_BY_SIDE_MIN_H = 440;
 /** Below this tab height, open Rooms takes the compact player's place too. */
 const ROOMS_ALONE_MAX_H = 760;
+
+/**
+ * Somewhere music can play: Sonos rooms (one, or every room) or one Spotify
+ * speaker. Sonos rooms come first, and a Spotify speaker that is a Sonos room
+ * isn't listed twice.
+ */
+interface Place { key: string; name: string; roomIds: string[] | null; deviceId: string | null; type: string }
+const LAST_PLACE_KEY = "homehub.kiosk.music.lastPlace";
+
+/** "Kitchen + 1" is Spotify's name for the Kitchen leading a Sonos group. */
+function placeName(name: string): string {
+  return name.replace(/\s*\+\s*\d+\s*$/, "").trim().toLowerCase();
+}
+
+function placesFrom(rooms: SonosRoom[], speakers: MusicSpeaker[]): Place[] {
+  const roomPlaces: Place[] = rooms.map(room => ({ key: `room:${room.id}`, name: room.name, roomIds: [room.id], deviceId: null, type: "speaker" }));
+  // Everywhere first, so it's on the first page however many rooms there are.
+  if (rooms.length > 1) roomPlaces.unshift({ key: "everywhere", name: "Everywhere", roomIds: rooms.map(room => room.id), deviceId: null, type: "speaker" });
+  const roomNames = new Set(rooms.map(room => placeName(room.name)));
+  const others = speakers
+    .filter(speaker => !roomNames.has(placeName(speaker.name)))
+    .map(speaker => ({ key: `speaker:${speaker.id}`, name: speaker.name, roomIds: null, deviceId: speaker.id, type: speaker.type }));
+  return [...roomPlaces, ...others];
+}
+
+function readLastPlace(): string | null {
+  try { return window.localStorage.getItem(LAST_PLACE_KEY); } catch { return null; }
+}
+
+function rememberPlace(key: string): void {
+  try { window.localStorage.setItem(LAST_PLACE_KEY, key); } catch { /* private mode: just don't remember */ }
+}
 
 function speakerIcon(type: string): LucideIcon {
   switch (type.toLowerCase()) {
@@ -125,7 +159,8 @@ function useTileRoom() {
     // Everything in the panel that isn't tiles (padding, title, message, pager).
     const chrome = panel.offsetHeight - grid.offsetHeight - (panel.dataset.pager === "1" ? PAGER_PX : 0);
     const height = Math.max(0, box.clientHeight - chrome);
-    const columns = Math.min(3, Math.max(2, Math.floor((grid.clientWidth + GAP_PX) / (TILE_MIN_W_PX + GAP_PX))));
+    const across = grid.clientWidth - (panel.dataset.sidePager === "1" ? SIDE_PAGER_W_PX : 0);
+    const columns = Math.min(3, Math.max(2, Math.floor((across + GAP_PX) / (TILE_MIN_W_PX + GAP_PX))));
     setRoom(current => (current.height === height && current.columns === columns ? current : { height, columns }));
   }, []);
   // After every render too (a message line appearing changes the room), before it's painted.
@@ -192,10 +227,15 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
   // tall as its tiles so the photo shows below. Otherwise the panel fills the
   // space and the rows stretch a little so no strip is left empty.
   const onePage = items.length <= rowsIn(height) * columns;
-  const rows = onePage ? Math.ceil(items.length / columns) : rowsIn(height - PAGER_PX);
+  // Room for one row but not for the Previous / Next row under it (a short
+  // window, or the keyboard up): the buttons go beside that row instead, so
+  // something always shows. It leaves the panel's height alone, so the
+  // measured room doesn't flip back and forth.
+  const sidePager = !onePage && rowsIn(height - PAGER_PX) === 0 && rowsIn(height) > 0;
+  const rows = onePage ? Math.ceil(items.length / columns) : sidePager ? 1 : rowsIn(height - PAGER_PX);
   const perPage = rows * columns;
   const pages = onePage || perPage === 0 ? 1 : Math.ceil(items.length / perPage);
-  const rowPx = onePage || rows === 0 ? TILE_PX
+  const rowPx = onePage || rows === 0 || sidePager ? TILE_PX
     : Math.min(TILE_MAX_PX, Math.floor((height - PAGER_PX - GAP_PX * (rows - 1)) / rows));
   const [page, setPage] = useState(0);
   useEffect(() => { setPage(0); }, [resetKey]);
@@ -205,12 +245,16 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
     <div ref={boxRef} className="flex min-h-0 flex-1 flex-col">
     <section
       ref={panelRef}
-      data-pager={pages > 1 ? "1" : "0"}
+      data-pager={pages > 1 && !sidePager ? "1" : "0"}
+      data-side-pager={sidePager ? "1" : "0"}
       className={`flex flex-col overflow-hidden rounded-[1.75rem] p-5 ${GLASS} ${onePage ? "max-h-full" : "min-h-0 flex-1"}`}
     >
       {/* A title on its own is one line; only a button beside it (Close) needs the 48 px row. */}
       <div className={`mb-3 flex shrink-0 items-center gap-3 ${extra ? "min-h-12" : ""}`}>
         <div className="min-w-0 flex-1 text-base font-bold uppercase tracking-[0.12em] text-foreground/75">{title}</div>
+        {sidePager && pages > 1 && (
+          <span className="shrink-0 text-base font-semibold tabular-nums text-foreground/75">{current + 1} of {pages}</span>
+        )}
         {extra}
       </div>
       {message && (
@@ -222,15 +266,41 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
         {items.length === 0 ? empty : rows === 0 ? (
           <p className="truncate text-base leading-7 text-foreground/75">Not enough room here. Close the keyboard or make the window taller.</p>
         ) : (
-          <ul
-            className="grid"
-            style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowPx }}
-          >
-            {shown.map(item => <li key={keyOf(item)} className="min-w-0">{render(item)}</li>)}
-          </ul>
+          <div className="flex" style={{ gap: GAP_PX }}>
+            <ul
+              className="grid min-w-0 flex-1"
+              style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowPx }}
+            >
+              {shown.map(item => <li key={keyOf(item)} className="min-w-0">{render(item)}</li>)}
+            </ul>
+            {sidePager && pages > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPage(current - 1)}
+                  disabled={current === 0}
+                  aria-label="Previous page"
+                  style={{ height: rowPx }}
+                  className="flex w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-8 w-8" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPage(current + 1)}
+                  disabled={current >= pages - 1}
+                  aria-label="Next page"
+                  style={{ height: rowPx }}
+                  className="flex w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40"
+                >
+                  <ChevronRight className="h-8 w-8" />
+                </button>
+              </>
+            )}
+          </div>
         )}
       </div>
-      {pages > 1 && (
+      {pages > 1 && !sidePager && (
       <div className="mt-3 flex shrink-0 items-center gap-3">
         <button
           type="button"
@@ -272,6 +342,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const [note, setNote] = useState<string | null>(null);
   const [volume, setVolume] = useState<number | null>(null);
   const [pickingSpeaker, setPickingSpeaker] = useState(false);
+  // Something chosen with nowhere obvious to play it: "Where should it play?"
+  const [placeFor, setPlaceFor] = useState<{ label: string; play: (place: Place) => Promise<boolean> } | null>(null);
   // Sonos rooms (where the music plays), when the household connected Sonos.
   const sonos = useSonosRooms();
   const [showRooms, setShowRooms] = useState(false);
@@ -375,51 +447,62 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   const speakers = state.speakers;
   const activeSpeaker = nowPlaying?.speaker ?? speakers.find(speaker => speaker.isActive) ?? null;
-  const targetSpeaker = activeSpeaker ?? speakers[0] ?? null;
   // Spotify down or rate-limited: say so, and don't offer controls that can't work.
   const outage = state.problem !== null || offline;
-  const noSpeakers = !outage && speakers.length === 0;
   const canVolume = !outage && !!activeSpeaker?.supportsVolume && volume !== null;
   const playingHere = !!webPlayback?.deviceId && activeSpeaker?.id === webPlayback.deviceId;
   const searching = search.query.trim().length >= 2;
   const webMessage = webPlayback?.problem ? WEB_PLAYBACK_MESSAGES[webPlayback.problem] : null;
   const message = note ?? webMessage;
 
-  const deviceFor = () => (activeSpeaker ? null : targetSpeaker?.id ?? null);
+  const places = outage ? [] : placesFrom(sonos.available ? sonos.state?.rooms ?? [] : [], speakers);
+  const noPlaces = !outage && places.length === 0;
+  const lastPlace = readLastPlace();
 
   /**
-   * Where a chosen song or playlist plays: Spotify's speaker if it has one.
-   * Spotify often lists no speakers while Sonos plays through the Sonos app,
-   * so with Sonos connected, start Spotify on the Sonos room that's playing
-   * (or the first room) and play there. Null when neither works; the reason
-   * is already on screen.
+   * Where a chosen song or playlist plays, without asking when it's clear:
+   * wherever Spotify is playing; else the Sonos rooms that are playing (Spotify
+   * often lists no speakers while Sonos plays); else the place used last time;
+   * else the only place there is. Null means ask.
    */
-  const playTarget = async (): Promise<{ deviceId: string | null } | null> => {
-    if (targetSpeaker) return { deviceId: deviceFor() };
-    const groups = sonos.available ? sonos.state?.groups ?? [] : [];
-    const room = (groups.find(group => group.playback === "playing") ?? groups.find(group => group.nowPlaying) ?? groups[0])?.coordinatorId;
-    if (!room) { setNote(NO_SPEAKERS); return null; }
-    setNote(null);
-    setBusy("sonos");
-    const problem = await sonos.send("spotify", { roomId: room });
-    setBusy(null);
-    if (problem) { setNote(problem); return null; }
-    return { deviceId: null };
+  const placeNow = (): Place | "current" | null => {
+    if (activeSpeaker) return "current";
+    const playing = sonos.available ? sonos.state?.groups.find(group => group.playback === "playing") : undefined;
+    if (playing) return { key: "", name: playing.name, roomIds: playing.roomIds, deviceId: null, type: "speaker" };
+    return places.find(place => place.key === lastPlace) ?? (places.length === 1 ? places[0] : null);
+  };
+  const at = (place: Place | "current") => (place === "current" ? {} : place.roomIds ? { roomIds: place.roomIds } : { deviceId: place.deviceId });
+  const remember = (place: Place | "current") => { if (place !== "current" && place.key) rememberPlace(place.key); };
+
+  /** Plays now if it's clear where, else asks with one list of places. */
+  const playSomewhere = async (label: string, play: (place: Place | "current") => Promise<boolean>): Promise<boolean> => {
+    if (places.length === 0 && !activeSpeaker) { setNote(NO_SPEAKERS); return false; }
+    const place = placeNow();
+    if (place) {
+      const ok = await play(place);
+      if (ok) remember(place);
+      return ok;
+    }
+    setShowRooms(false);
+    setPickingSpeaker(false);
+    setPlaceFor({ label, play: async chosen => { const ok = await play(chosen); if (ok) remember(chosen); return ok; } });
+    return false;
   };
 
-  const playPlaylist = async (playlist: MusicPlaylist) => {
-    const target = await playTarget();
-    if (target) void send("play", { playlistId: playlist.id, deviceId: target.deviceId });
-  };
+  const playPlaylist = (playlist: MusicPlaylist) => playSomewhere(playlist.name, place => send("play", { playlistId: playlist.id, ...at(place) }));
 
   const playResult = async (result: MusicSearchResult) => {
     setPlayingResult(`${result.type}:${result.id}`);
     try {
-      const target = await playTarget();
-      if (target && await send("play-item", { type: result.type, id: result.id, deviceId: target.deviceId })) {
+      const played = () => {
         search.clear();
         searchInput.current?.blur(); // put the tablet's keyboard away
-      }
+      };
+      await playSomewhere(result.name, async place => {
+        const ok = await send("play-item", { type: result.type, id: result.id, ...at(place) });
+        if (ok) played();
+        return ok;
+      });
     } finally {
       setPlayingResult(null);
     }
@@ -454,9 +537,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: false } } : current);
       void send("pause");
     } else {
-      if (!targetSpeaker) { setNote(NO_SPEAKERS); return; }
+      // Nothing active: the same choice as a playlist (playing rooms, last place, or ask).
+      if (!activeSpeaker) { void playSomewhere("music", place => send("play", at(place))); return; }
       setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: true } } : current);
-      void send("play", { deviceId: deviceFor() });
+      void send("play", { deviceId: null });
     }
   };
 
@@ -468,8 +552,38 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   // ── the paged area: speakers, search results or playlists ──
   let area: React.ReactNode;
-  const roomsOpen = showRooms && sonos.available && !searching;
-  if (roomsOpen) {
+  const roomsOpen = showRooms && sonos.available && !searching && !placeFor;
+  const choosingPlace = !!placeFor && !outage;
+  if (placeFor && !outage) {
+    area = (
+      <PagedArea
+        title="Where should it play?"
+        message={message}
+        alert
+        resetKey="places"
+        items={places}
+        keyOf={place => place.key}
+        extra={(
+          <button type="button" onClick={() => setPlaceFor(null)} className="flex h-14 items-center gap-2 rounded-2xl bg-primary px-5 text-lg font-bold text-primary-foreground active:scale-95">
+            <X className="h-6 w-6" /> Close
+          </button>
+        )}
+        empty={<p className="px-2 py-3 text-xl text-foreground/75">Open Spotify on a speaker, TV or phone and it will show up here.</p>}
+        render={place => (
+          <Tile
+            label={`Play ${placeFor.label} on ${place.name}`}
+            Icon={place.roomIds ? Speaker : speakerIcon(place.type)}
+            title={place.name}
+            detail={place.key === "everywhere" ? "Every Sonos room" : place.roomIds ? "Sonos" : "Spotify"}
+            selected={place.key === lastPlace}
+            busy={busy !== null}
+            disabled={busy !== null}
+            onClick={async () => { if (await placeFor.play(place)) setPlaceFor(null); }}
+          />
+        )}
+      />
+    );
+  } else if (roomsOpen) {
     area = (
       <SonosRooms
         sonos={sonos}
@@ -612,14 +726,15 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   // results get the room. Nothing ever scrolls. The same elements are kept in
   // both layouts, so the search box never loses focus when the keyboard opens.
   const sideBySide = tabWidth >= SIDE_BY_SIDE_MIN_W && tabWidth > tabHeight * 1.2 && tabHeight >= SIDE_BY_SIDE_MIN_H;
-  const compact = !sideBySide && (searching || searchFocused || pickingSpeaker || roomsOpen || tabHeight < 900);
+  const compact = !sideBySide && (searching || searchFocused || pickingSpeaker || roomsOpen || choosingPlace || tabHeight < 900);
   // On a short screen the Rooms view needs the player's strip too; it shows the
   // same music with its own play button and Close.
   // Search results need it just as much: on a short window (or with the
   // tablet's keyboard up) the strip left no room for a single result.
-  const hidePlayer = (roomsOpen || searching) && !sideBySide && tabHeight < ROOMS_ALONE_MAX_H;
+  const hidePlayer = (roomsOpen || searching || choosingPlace) && !sideBySide && tabHeight < ROOMS_ALONE_MAX_H;
   /** The speaker button opens Rooms when Sonos is connected, else Spotify's speaker list. */
   const openSpeakers = () => {
+    setPlaceFor(null);
     if (sonos.available) { setPickingSpeaker(false); setShowRooms(open => !open); search.clear(); return; }
     setPickingSpeaker(open => !open);
   };
@@ -656,7 +771,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             spellCheck={false}
             maxLength={search.maxLength}
             value={search.query}
-            onChange={event => { search.setQuery(event.target.value); setPickingSpeaker(false); setShowRooms(false); }}
+            onChange={event => { search.setQuery(event.target.value); setPickingSpeaker(false); setShowRooms(false); setPlaceFor(null); }}
             onFocus={() => setSearchFocused(true)}
             onBlur={() => setSearchFocused(false)}
             placeholder="Search songs, artists, albums"
@@ -700,7 +815,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               type="button"
               aria-label={nowPlaying?.isPlaying ? "Pause" : "Play"}
               onClick={togglePlay}
-              disabled={outage || noSpeakers || busy !== null}
+              disabled={outage || noPlaces || busy !== null}
               className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md active:scale-95 disabled:opacity-40"
             >
               {busy === "play" || busy === "pause"
@@ -722,7 +837,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               {nowPlaying ? nowPlaying.title : outage ? "Can't see what's playing" : "Nothing playing"}
             </p>
             <p className="mt-1 truncate text-xl font-semibold text-foreground/75">
-              {nowPlaying ? nowPlaying.subtitle : outage ? "Try again in a moment." : noSpeakers ? "Open Spotify on a speaker or phone first." : "Search, or pick a playlist below."}
+              {nowPlaying ? nowPlaying.subtitle : outage ? "Try again in a moment." : noPlaces ? "Open Spotify on a speaker or phone first." : "Search, or pick a playlist below."}
             </p>
             {nowPlaying?.durationMs && progress !== null ? (
               <div className="mt-3">
@@ -745,7 +860,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             big
             label={nowPlaying?.isPlaying ? "Pause" : "Play"}
             onClick={togglePlay}
-            disabled={outage || noSpeakers || busy !== null}
+            disabled={outage || noPlaces || busy !== null}
           >
             {busy === "play" || busy === "pause"
               ? <Loader2 className="h-11 w-11 animate-spin" />

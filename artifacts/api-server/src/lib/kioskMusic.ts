@@ -75,6 +75,23 @@ export function parseMusicCommand(action: string, body: unknown): MusicCommand |
   }
 }
 
+/** Most Sonos rooms one "play here" may name (lib/kioskSonos.ts's MAX_PLACE_ROOMS). */
+const MAX_ROOM_IDS = 32;
+/** Sonos player ids, as lib/sonosClient.ts's SONOS_ID. */
+const ROOM_ID = /^(?!\.+$)[A-Za-z0-9_:.\-]{1,64}$/;
+
+/**
+ * Optional `roomIds` on play and play-item: Sonos rooms to play on (Spotify
+ * is started on them first). Null when there are none, undefined when malformed.
+ */
+export function parsePlaceRooms(body: unknown): string[] | null | undefined {
+  const value = (body && typeof body === "object" ? body as Record<string, unknown> : {}).roomIds;
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_ROOM_IDS) return undefined;
+  if (!value.every(id => typeof id === "string" && ROOM_ID.test(id))) return undefined;
+  return [...new Set(value as string[])];
+}
+
 export interface MusicState {
   nowPlaying: MusicNowPlaying | null;
   speakers: MusicSpeaker[];
@@ -151,6 +168,29 @@ export async function getMusicState(householdId: number, config: SpotifyAppConfi
     // Don't call Spotify again while it's failing; the last list we had is still useful.
     return { nowPlaying: null, speakers: [], playlists: playlistCache.get(householdId)?.playlists ?? [], error };
   }
+}
+
+/**
+ * Checks a play command without playing it: the command limit has room, the
+ * playlist is one of the household's, and the item may play under the
+ * explicit setting (its play body is then cached for runMusicCommand). Run
+ * before anything else changes for it, like regrouping Sonos rooms.
+ */
+export async function precheckMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore, allowExplicit = false): Promise<void> {
+  const now = Date.now();
+  const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
+  if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
+    throw new SpotifyError("rate_limited", "Too many music commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
+  }
+  const session = spotifySession(householdId, config, store);
+  if (command.kind === "play" && command.playlistId) {
+    const playlists = await loadPlaylists(householdId, config, store);
+    if (!playlists.some(playlist => playlist.id === command.playlistId)) {
+      throw new SpotifyError("unknown_playlist", "That playlist isn't one of the household's");
+    }
+    if (!allowExplicit) await cachedPlayBody(householdId, { type: "playlist", id: command.playlistId }, false, session);
+  }
+  if (command.kind === "play_item") await cachedPlayBody(householdId, command.item, allowExplicit, session);
 }
 
 /**
