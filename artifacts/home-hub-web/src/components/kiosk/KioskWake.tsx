@@ -53,6 +53,22 @@ export function inQuietHours(start: string | null, end: string | null, now: Date
 }
 
 /**
+ * Is this the installed "Wall Screen" app (kiosk-manifest.json, display: fullscreen)?
+ * A browser signed in to HomeHub normally never listens, so a parent's laptop or
+ * phone doesn't; the installed wall-screen app on the tablet listens even when it
+ * is also signed in. The main HomeHub app installs as "standalone", never fullscreen.
+ */
+export function isInstalledWallScreen(): boolean {
+  try {
+    if (new URLSearchParams(window.location.search).get("app") === "wall") sessionStorage.setItem("homehub-wall-app", "1");
+    if (sessionStorage.getItem("homehub-wall-app") === "1") return true;
+    return window.matchMedia("(display-mode: fullscreen)").matches;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Listens for the wake name and calls `onWake` when it's heard.
  * `busy` pauses listening (Talk is open, or the screen is otherwise occupied).
  */
@@ -79,6 +95,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
    * wall screen never is; only the wall screen listens. Unknown until checked.
    */
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const [installedApp] = useState(isInstalledWallScreen);
 
   // What to listen for. Rechecked every few minutes, so Settings changes arrive without a reload.
   useEffect(() => {
@@ -125,7 +142,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
   }, [pausedUntil]);
 
   const keywords = config?.enabled ? config.keywords : null;
-  const shouldListen = keywords !== null && visible && !quiet && signedIn === false && pausedUntil === 0;
+  const shouldListen = keywords !== null && visible && !quiet && (signedIn === false || (signedIn === true && installedApp)) && pausedUntil === 0;
 
   useEffect(() => {
     if (!shouldListen || !keywords) return;
@@ -252,7 +269,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
     // `attempt` restarts it after a failure.
   }, [shouldListen, keywords, attempt]);
 
-  if (!config?.enabled || !config.name || signedIn === true) return { kind: "off" };
+  if (!config?.enabled || !config.name || (signedIn === true && !installedApp)) return { kind: "off" };
   const name = config.name;
   if (pausedUntil > 0) return { kind: "error", name, message: "Paused for 15 minutes: it woke too often. Tap Talk instead." };
   if (quiet) return { kind: "quiet", name };
