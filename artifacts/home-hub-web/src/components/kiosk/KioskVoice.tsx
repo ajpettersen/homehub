@@ -179,7 +179,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   const finish = useCallback((next: Phase, actions: VoiceAction[]) => {
     setPhase(next);
     // Queued after anything already being said (a reminder, say), not over it.
-    if (next.kind === "result" && next.reply) void speak(next.reply);
+    if (next.kind === "result" && next.reply) void speak(next.reply, "voice");
     void resumeMusic(actions);
   }, [resumeMusic]);
 
@@ -405,6 +405,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     inFlight.current = null;
     if (recorder.current?.state === "recording") recorder.current.stop();
     releaseMic();
+    // Closed by hand: don't say the reply after all (a reminder still gets said).
+    stopSpeaking("voice");
     setPhase({ kind: "idle" });
     if (wasBusy) void resumeMusic([]);
   }, [phase.kind, releaseMic, resumeMusic]);

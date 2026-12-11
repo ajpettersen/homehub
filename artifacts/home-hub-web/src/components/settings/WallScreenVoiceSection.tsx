@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Loader2, Play, Square } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 
 type VoiceSettings = { generalQuestions: boolean; speechVoice: string; voices: string[] };
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
 
 /** Settings → Voice (Wall screen group): the screen's speaking voice, and whether Talk answers general questions with AI. */
 export function WallScreenVoiceSection() {
@@ -16,12 +17,22 @@ export function WallScreenVoiceSection() {
   const [voiceSaving, setVoiceSaving] = useState<string | null>(null);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [sample, setSample] = useState<{ voice: string; state: "loading" | "playing" } | null>(null);
-  const player = useRef<HTMLAudioElement | null>(null);
+  const player = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
+  // Bumped whenever a sample starts or stops, so a slow one that was cancelled never plays.
+  const sampleRun = useRef(0);
+  const radios = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const releasePlayer = () => {
+    if (!player.current) return;
+    player.current.audio.pause();
+    URL.revokeObjectURL(player.current.url);
+    player.current = null;
+  };
 
   // Stop a sample when leaving the page.
   useEffect(() => () => {
-    player.current?.pause();
-    player.current = null;
+    sampleRun.current += 1;
+    releasePlayer();
   }, []);
 
   useEffect(() => {
@@ -87,14 +98,15 @@ export function WallScreenVoiceSection() {
   };
 
   const stopSample = () => {
-    player.current?.pause();
-    player.current = null;
+    sampleRun.current += 1;
+    releasePlayer();
     setSample(null);
   };
 
   const playSample = async (voice: string) => {
     if (sample?.voice === voice) return stopSample();
     stopSample();
+    const run = sampleRun.current;
     setSample({ voice, state: "loading" });
     setVoiceError(null);
     try {
@@ -107,24 +119,36 @@ export function WallScreenVoiceSection() {
         const body = await response.json().catch(() => null) as { error?: string } | null;
         throw new Error(response.status === 429 ? "That's enough samples for today. Try again tomorrow." : body?.error ?? "Couldn't play that sample.");
       }
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      if (run !== sampleRun.current) return; // cancelled, or another sample started
+      const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
-      player.current = audio;
+      player.current = { audio, url };
       const done = () => {
-        URL.revokeObjectURL(url);
-        if (player.current === audio) {
-          player.current = null;
-          setSample(null);
-        }
+        if (player.current?.audio !== audio) return;
+        releasePlayer();
+        setSample(null);
       };
       audio.onended = done;
       audio.onerror = done;
       setSample({ voice, state: "playing" });
       await audio.play();
     } catch (err) {
+      if (run !== sampleRun.current) return;
+      releasePlayer();
       setSample(null);
       setVoiceError((err as Error).message);
     }
+  };
+
+  // Arrow keys move between voices (one tab stop for the whole list), like a radio group should.
+  const onRadioKey = (event: KeyboardEvent, index: number) => {
+    const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const next = (index + step + voices.length) % voices.length;
+    radios.current[next]?.focus();
+    void chooseVoice(voices[next]);
   };
 
   return (
@@ -137,6 +161,9 @@ export function WallScreenVoiceSection() {
             new line, with a daily limit). If it isn't available, the tablet's own voice speaks instead.
           </p>
         </div>
+        {speechVoice === null && !error && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+        )}
         {speechVoice !== null && voices.length > 0 && (
           <div role="radiogroup" aria-label="Speaking voice" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {voices.map((voice, index) => {
@@ -150,8 +177,12 @@ export function WallScreenVoiceSection() {
                   <button
                     type="button"
                     role="radio"
+                    ref={element => { radios.current[index] = element; }}
                     aria-checked={chosen}
-                    disabled={voiceSaving !== null}
+                    aria-label={index === 0 ? `${capitalize(voice)}, recommended` : capitalize(voice)}
+                    tabIndex={chosen ? 0 : -1}
+                    disabled={voiceSaving !== null && voiceSaving !== voice}
+                    onKeyDown={event => onRadioKey(event, index)}
                     onClick={() => void chooseVoice(voice)}
                     className="flex min-h-10 flex-1 items-center gap-3 text-left text-sm disabled:opacity-70"
                   >
@@ -164,13 +195,15 @@ export function WallScreenVoiceSection() {
                   <button
                     type="button"
                     onClick={() => void playSample(voice)}
-                    aria-label={playing && sample?.state === "playing" ? `Stop the ${capitalize(voice)} sample` : `Play a ${capitalize(voice)} sample`}
+                    aria-label={playing
+                      ? sample?.state === "loading" ? `Cancel the ${capitalize(voice)} sample` : `Stop the ${capitalize(voice)} sample`
+                      : `Play ${withArticle(capitalize(voice))} sample`}
                     className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     {playing
                       ? sample?.state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-3.5 w-3.5" />
                       : <Play className="h-4 w-4" />}
-                    {playing && sample?.state === "playing" ? "Stop" : "Sample"}
+                    {playing ? sample?.state === "loading" ? "Cancel" : "Stop" : "Sample"}
                   </button>
                 </div>
               );

@@ -67,18 +67,22 @@ export function playChime(kind: keyof typeof NOTES): Promise<void> {
 // Longer than the server's own limits (moderation, then up to 12 s of speech), so it never pays for audio nobody waits for.
 const SERVER_SPEECH_TIMEOUT_MS = 18_000;
 let speechQueue: Promise<void> = Promise.resolve();
-let speechRun = 0;
+
+/** One queued line. `owner` lets the voice sheet drop its own reply without touching a reminder. */
+type Line = { text: string; owner: string | null; cancelled: boolean };
+const pending = new Set<Line>();
+let current: Line | null = null;
 let currentSource: AudioBufferSourceNode | null = null;
 let currentFetch: AbortController | null = null;
 
-function speakWithDevice(text: string, run: number): Promise<void> {
-  if (!("speechSynthesis" in window) || run !== speechRun) return Promise.resolve();
+function speakWithDevice(line: Line): Promise<void> {
+  if (!("speechSynthesis" in window) || line.cancelled) return Promise.resolve();
   return new Promise(resolve => {
-    const utterance = new SpeechSynthesisUtterance(text);
+    const utterance = new SpeechSynthesisUtterance(line.text);
     utterance.rate = 0.95;
     utterance.lang = navigator.language || "en-US";
     // Some browsers never fire onend; don't hold the queue forever.
-    const fallback = window.setTimeout(resolve, 2_000 + text.length * 90);
+    const fallback = window.setTimeout(resolve, 2_000 + line.text.length * 90);
     utterance.onend = utterance.onerror = () => {
       window.clearTimeout(fallback);
       resolve();
@@ -109,39 +113,55 @@ async function serverAudio(text: string, ctx: AudioContext): Promise<AudioBuffer
   }
 }
 
-async function speakNow(text: string, run: number): Promise<void> {
-  if (run !== speechRun) return;
-  const ctx = audioContext();
-  // Sound still locked until a tap: only the (already primed) device voice can get through.
-  const audio = ctx && ctx.state === "running" ? await serverAudio(text, ctx) : null;
-  if (run !== speechRun) return;
-  if (!audio || !ctx) return speakWithDevice(text, run);
-  await new Promise<void>(resolve => {
-    const source = ctx.createBufferSource();
-    source.buffer = audio;
-    source.connect(ctx.destination);
-    source.onended = () => {
-      if (currentSource === source) currentSource = null;
-      resolve();
-    };
-    currentSource = source;
-    source.start();
-  });
+async function speakNow(line: Line): Promise<void> {
+  pending.delete(line);
+  if (line.cancelled) return;
+  current = line;
+  try {
+    const ctx = audioContext();
+    // Sound still locked until a tap: only the (already primed) device voice can get through.
+    const audio = ctx && ctx.state === "running" ? await serverAudio(line.text, ctx) : null;
+    if (line.cancelled) return;
+    if (!audio || !ctx) return await speakWithDevice(line);
+    await new Promise<void>(resolve => {
+      const source = ctx.createBufferSource();
+      source.buffer = audio;
+      source.connect(ctx.destination);
+      source.onended = () => {
+        if (currentSource === source) currentSource = null;
+        resolve();
+      };
+      currentSource = source;
+      source.start();
+    });
+  } finally {
+    if (current === line) current = null;
+  }
 }
 
-/** Says it after anything already being said. Resolves when it has been said (or skipped). */
-export function speak(text: string): Promise<void> {
-  const line = text.trim();
-  if (!line) return Promise.resolve();
-  const run = speechRun;
-  const next = speechQueue.then(() => speakNow(line, run)).catch(() => undefined);
+/**
+ * Says it after anything already being said. Resolves when it has been said
+ * (or skipped). `owner` names who asked, so stopSpeaking(owner) can drop it.
+ */
+export function speak(text: string, owner: string | null = null): Promise<void> {
+  const trimmed = text.trim();
+  if (!trimmed) return Promise.resolve();
+  const line: Line = { text: trimmed, owner, cancelled: false };
+  pending.add(line);
+  const next = speechQueue.then(() => speakNow(line)).catch(() => undefined);
   speechQueue = next;
   return next;
 }
 
-/** Stops what's being said and drops anything waiting (e.g. when someone taps Talk). */
-export function stopSpeaking(): void {
-  speechRun += 1;
+/**
+ * Stops speech. With an owner, only that owner's lines (said now or waiting);
+ * without one, everything, e.g. when someone taps Talk.
+ */
+export function stopSpeaking(owner?: string): void {
+  const matches = (line: Line) => owner === undefined || line.owner === owner;
+  for (const line of pending) if (matches(line)) line.cancelled = true;
+  if (!current || !matches(current)) return;
+  current.cancelled = true;
   currentFetch?.abort();
   try {
     currentSource?.stop();
