@@ -11,18 +11,27 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 const MAX_STEPS = 60;
 const MAX_INGREDIENTS = 60;
 
-/** Lower-cased names (of these meals) that have a cookbook recipe with steps. */
-export async function cookableMealNames(propertyIds: number[], mealNames: string[]): Promise<Set<string>> {
-  const names = [...new Set(mealNames.map(name => name.trim().toLowerCase()).filter(Boolean))];
+/** A meal's key for cookableMeals: its property plus its lower-cased name. */
+export function cookableKey(propertyId: number, meal: string): string {
+  return `${propertyId}:${meal.trim().toLowerCase()}`;
+}
+
+/**
+ * Which of these meals have a cookbook recipe with steps in the meal's own
+ * property (the same place the recipe route looks), as cookableKey values.
+ */
+export async function cookableMeals(propertyIds: number[], meals: Array<{ propertyId: number; meal: string }>): Promise<Set<string>> {
+  const names = [...new Set(meals.map(item => item.meal.trim().toLowerCase()).filter(Boolean))];
   if (propertyIds.length === 0 || names.length === 0) return new Set();
-  const rows = await db.select({ name: sql<string>`lower(btrim(${recipesTable.name}))` })
+  const rows = await db.select({ propertyId: recipesTable.propertyId, name: sql<string>`lower(btrim(${recipesTable.name}))` })
     .from(recipesTable)
     .where(and(
       inArray(recipesTable.propertyId, propertyIds),
       inArray(sql`lower(btrim(${recipesTable.name}))`, names),
-      sql`jsonb_array_length(${recipesTable.instructions}) > 0`,
+      // A malformed row must not break the query for the whole household.
+      sql`jsonb_typeof(${recipesTable.instructions}) = 'array' AND jsonb_array_length(${recipesTable.instructions}) > 0`,
     ));
-  return new Set(rows.map(row => row.name));
+  return new Set(rows.map(row => cookableKey(row.propertyId, row.name)));
 }
 
 export type KioskRecipe = {
@@ -57,7 +66,7 @@ export async function kioskRecipeForMeal(propertyIds: number[], mealPlanId: numb
     .where(and(
       eq(recipesTable.propertyId, plan.propertyId),
       eq(sql`lower(btrim(${recipesTable.name}))`, plan.meal.trim().toLowerCase()),
-      sql`jsonb_array_length(${recipesTable.instructions}) > 0`,
+      sql`jsonb_typeof(${recipesTable.instructions}) = 'array' AND jsonb_array_length(${recipesTable.instructions}) > 0`,
     ))
     .limit(1);
   if (!recipe) return null;

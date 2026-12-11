@@ -1017,9 +1017,14 @@ function mealsFit(height: number, wide: boolean): { types: string[]; lines: numb
 function MealName({ meal, className, onCook }: { meal: KioskMeal | undefined; className: string; onCook: (meal: KioskMeal) => void }) {
   if (!meal) return <span className={`${className} text-muted-foreground/70`}>—</span>;
   if (!meal.hasRecipe) return <span className={`${className} font-semibold`}>{meal.meal}</span>;
+  // The clamp sits on the inner text (a `block` button would override its
+  // display and let a long name wrap past its fixed row), and the button's
+  // py-3/-my-3 makes the tap area 24 px taller than the text without moving it.
   return (
-    <button type="button" onClick={() => onCook(meal)} aria-label={`Cook ${meal.meal}`} className={`${className} block w-full rounded-lg text-left font-semibold text-primary underline decoration-primary/40 decoration-2 underline-offset-4 active:bg-primary/10`}>
-      <ChefHat className="mr-1.5 inline h-[1em] w-[1em] align-[-0.125em]" />{meal.meal}
+    <button type="button" onClick={() => onCook(meal)} aria-label={`Cook ${meal.meal}`} className="-my-3 block w-full min-w-0 rounded-lg py-3 text-left active:bg-primary/10">
+      <span className={`${className} font-semibold text-primary underline decoration-primary/40 decoration-2 underline-offset-4`}>
+        <ChefHat className="mr-1.5 inline h-[1em] w-[1em] align-[-0.125em]" />{meal.meal}
+      </span>
     </button>
   );
 }
@@ -1561,6 +1566,7 @@ export default function Kiosk() {
           timers={timers}
           onStartTimer={startTimer}
           onRemoveTimer={removeTimer}
+          onTalk={() => void voice.listen()}
           onClose={() => setCooking(null)}
         />
       )}

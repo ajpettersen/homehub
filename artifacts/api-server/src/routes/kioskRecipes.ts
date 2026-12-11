@@ -8,6 +8,7 @@ import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZo
 const router = Router();
 
 router.get("/kiosk/meals/:id/recipe", requireKioskPairing, async (req, res) => {
+  res.set("Cache-Control", "no-store");
   try {
     const scope = getKioskScope(res);
     const id = Number(req.params.id);
@@ -24,7 +25,6 @@ router.get("/kiosk/meals/:id/recipe", requireKioskPairing, async (req, res) => {
       res.status(404).json({ error: "No recipe for that meal" });
       return;
     }
-    res.set("Cache-Control", "no-store");
     res.json(recipe);
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Couldn't load a wall screen recipe");

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChefHat, ChevronLeft, ChevronRight, List, Loader2, Timer, X } from "lucide-react";
+import { ChefHat, ChevronLeft, ChevronRight, List, Loader2, Mic, Timer, X } from "lucide-react";
 import { ingredientView } from "@/lib/ingredients";
 import { TimerStrip, type KioskTimer } from "./KioskTimers";
 
@@ -33,16 +33,13 @@ export function stepTimes(step: string): number[] {
   return found.slice(0, 2);
 }
 
-function stepSize(text: string): string {
-  if (text.length <= 110) return "text-[clamp(1.75rem,5vw,3.25rem)] leading-tight";
-  if (text.length <= 220) return "text-[clamp(1.5rem,4vw,2.5rem)] leading-snug";
-  if (text.length <= 420) return "text-[clamp(1.25rem,3.2vw,2rem)] leading-snug";
-  return "text-[clamp(1.1rem,2.6vw,1.6rem)] leading-snug";
-}
+/** Step text sizes, in px: as big as fits the card, never below readable across a kitchen. */
+const STEP_MAX = 76;
+const STEP_MIN = 18;
 
 const ROW = 64;
 
-export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStartTimer, onRemoveTimer, onClose }: {
+export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStartTimer, onRemoveTimer, onTalk, onClose }: {
   mealId: string;
   mealName: string;
   timeZone: string;
@@ -50,6 +47,8 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
   timers: KioskTimer[];
   onStartTimer: (minutes: number, label: string) => void;
   onRemoveTimer: (id: string) => void;
+  /** Talk, since the cooking view covers the tab bar ("set a timer for 5 minutes"). */
+  onTalk: () => void;
   onClose: () => void;
 }) {
   const [recipe, setRecipe] = useState<Recipe | null>(null);
@@ -59,6 +58,8 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
   const [page, setPage] = useState(0);
   const [started, setStarted] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const fitRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLParagraphElement>(null);
   const [perPage, setPerPage] = useState(6);
 
   useEffect(() => {
@@ -84,14 +85,41 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
     return () => observer.disconnect();
   }, [view, recipe]);
 
+  const steps = recipe?.steps ?? [];
+  const text = steps[step] ?? "";
+
+  // The step text takes the biggest size that fits the space it has (so a
+  // short step is huge and a long one still fits a short window). Set on the
+  // element directly; React never manages its font size.
+  useLayoutEffect(() => {
+    const box = fitRef.current;
+    const el = textRef.current;
+    if (!box || !el) return;
+    const fit = () => {
+      const room = box.clientHeight;
+      if (room <= 0) return;
+      let low = STEP_MIN;
+      let high = Math.min(STEP_MAX, Math.max(STEP_MIN, Math.floor(box.clientWidth / 9)));
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        el.style.fontSize = `${mid}px`;
+        if (el.scrollHeight <= room && el.scrollWidth <= box.clientWidth) low = mid;
+        else high = mid - 1;
+      }
+      el.style.fontSize = `${low}px`;
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [text, view, recipe]);
+
   useEffect(() => {
     if (!started) return;
     const timer = setTimeout(() => setStarted(null), 3_000);
     return () => clearTimeout(timer);
   }, [started]);
 
-  const steps = recipe?.steps ?? [];
-  const text = steps[step] ?? "";
   const times = stepTimes(text);
   const ingredients = recipe?.ingredients ?? [];
   const pages = Math.max(1, Math.ceil(ingredients.length / perPage));
@@ -104,13 +132,16 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
         <ChefHat className="h-8 w-8 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-2xl font-bold">{recipe?.meal ?? mealName}</p>
-          {recipe && <p className="truncate text-base text-muted-foreground">{view === "steps" ? `Step ${step + 1} of ${steps.length}` : `${ingredients.length} ingredients${recipe.servings ? ` · serves ${recipe.servings}` : ""}`}</p>}
+          {recipe && <p className="truncate text-base text-muted-foreground">{view === "steps" ? (steps.length ? `Step ${step + 1} of ${steps.length}` : "No steps yet") : `${ingredients.length} ingredients${recipe.servings ? ` · serves ${recipe.servings}` : ""}`}</p>}
         </div>
         {recipe && ingredients.length > 0 && (
           <button type="button" onClick={() => { setView(view === "steps" ? "ingredients" : "steps"); setPage(0); }} className={`${big} border border-border bg-card`}>
             {view === "steps" ? <><List className="h-6 w-6" /> Ingredients</> : <><ChefHat className="h-6 w-6" /> Steps</>}
           </button>
         )}
+        <button type="button" onClick={onTalk} className={`${big} border border-border bg-card`}>
+          <Mic className="h-6 w-6" /> Talk
+        </button>
         <button type="button" onClick={onClose} aria-label="Stop cooking" className={`${big} border border-border bg-card`}>
           <X className="h-6 w-6" /> Done
         </button>
@@ -145,13 +176,15 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
         </>
       ) : (
         <>
-          <div className={`flex min-h-0 flex-1 flex-col justify-center overflow-hidden rounded-[1.75rem] p-6 ${glass}`}>
+          <div className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-[1.75rem] p-6 ${glass}`}>
             <div className="mb-5 h-2 shrink-0 overflow-hidden rounded-full bg-primary/15">
-              <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${((step + 1) / steps.length) * 100}%` }} />
+              <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${steps.length ? ((step + 1) / steps.length) * 100 : 0}%` }} />
             </div>
-            <p className={`min-h-0 overflow-hidden font-serif font-semibold ${stepSize(text)}`}>{text}</p>
+            <div ref={fitRef} className="flex min-h-0 flex-1 flex-col justify-center overflow-hidden">
+              <p ref={textRef} className="shrink-0 font-serif font-semibold leading-snug [overflow-wrap:anywhere]">{text || "This recipe has no steps yet."}</p>
+            </div>
             {times.length > 0 && (
-              <div className="mt-6 flex shrink-0 flex-wrap items-center gap-3">
+              <div className="mt-5 flex shrink-0 flex-wrap items-center gap-3">
                 {times.map(minutes => (
                   <button
                     key={minutes}
