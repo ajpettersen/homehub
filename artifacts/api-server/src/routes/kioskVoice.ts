@@ -4,7 +4,8 @@ import { and, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { AUDIO_MIME, AUDIO_UPLOAD_MAX_BYTES, checkVoiceClip } from "../lib/voiceAudio";
 import { getKioskScope, requireKioskPairing, type KioskScope } from "../lib/kioskAccess";
-import { getKioskCalendar, getKioskWeather } from "../lib/kioskFeeds";
+import { getKioskWeather } from "../lib/kioskFeeds";
+import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
 import { MAX_SCREEN_TIMERS, runVoiceAi, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
@@ -194,7 +195,8 @@ interface DayEvent { date: string; title: string; allDay: boolean; start: string
 async function loadCalendar(scope: KioskScope, today: string, timeZone: string, days: number): Promise<DayEvent[] | null> {
   const { calendars } = await getKioskFeedConfig(scope.householdId);
   if (calendars.length === 0) return null;
-  const { events } = await getKioskCalendar(calendars, days + 1);
+  // The same events the screen shows: with "family events only" on, no work ones.
+  const { events } = await getWallScreenCalendar(scope.householdId, calendars, days + 1);
   const dates = Array.from({ length: days }, (_, index) => addMaintenanceDays(today, index));
   const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone });
   const speak = (date: Date) => timeFormat.format(date).replace(":00", "");

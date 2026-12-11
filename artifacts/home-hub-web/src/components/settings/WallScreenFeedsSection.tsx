@@ -2,9 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, CloudSun, Loader2, MapPin, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { WallScreenCalendarSorting } from "./WallScreenCalendarSorting";
+
+type CalendarKind = "family" | "work" | "mixed";
+const KIND_OPTIONS: Array<{ value: CalendarKind; label: string }> = [
+  { value: "family", label: "Family" },
+  { value: "work", label: "Work" },
+  { value: "mixed", label: "Mixed: let AI decide" },
+];
+const selectClass = "h-11 rounded-md border border-input bg-background px-3 text-sm";
 
 interface Feeds {
-  calendars: Array<{ label: string; host: string }>;
+  calendars: Array<{ label: string; host: string; kind: CalendarKind }>;
   calendarsFromEnv: boolean;
   location: { name: string } | null;
   locationFromEnv: boolean;
@@ -25,6 +34,7 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
 
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
+  const [kind, setKind] = useState<CalendarKind>("mixed");
   const [query, setQuery] = useState("");
   const [places, setPlaces] = useState<Place[] | null>(null);
 
@@ -57,8 +67,14 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
   const addCalendar = () => run("add", () => fetch("/api/household/kiosk-calendars", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ label, url }),
-  }), "Couldn't add that calendar.", () => { setLabel(""); setUrl(""); });
+    body: JSON.stringify({ label, url, kind }),
+  }), "Couldn't add that calendar.", () => { setLabel(""); setUrl(""); setKind("mixed"); });
+
+  const setCalendarKind = (index: number, value: CalendarKind) => run(`kind-${index}`, () => fetch(`/api/household/kiosk-calendars/${index}/kind`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind: value }),
+  }), "Couldn't change that calendar's label.");
 
   const removeCalendar = (index: number, name: string) => {
     if (!window.confirm(`Take "${name}" off the wall screen?`)) return;
@@ -142,7 +158,8 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Add each calendar the family should see, and leave work calendars off. For a Google calendar, open Google Calendar
+        Add each calendar the family should see, and label it Family, Work, or Mixed if it has both (the AI sorts those
+        event by event). For a Google calendar, open Google Calendar
         on a computer → Settings → the calendar → <strong>Integrate calendar</strong> → copy <strong>Secret address in iCal format</strong>.
         Team and school sites usually have a "Subscribe" or "Sync to calendar" link; copy that.
       </p>
@@ -163,6 +180,17 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
                 <p className="truncate text-xs text-muted-foreground">{calendar.host}</p>
               </div>
               {!feeds.calendarsFromEnv && (
+                <select
+                  className={`${selectClass} h-9 max-w-[11rem]`}
+                  value={calendar.kind}
+                  aria-label={`What ${calendar.label} has`}
+                  disabled={busy !== null}
+                  onChange={event => void setCalendarKind(index, event.target.value as CalendarKind)}
+                >
+                  {KIND_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </select>
+              )}
+              {!feeds.calendarsFromEnv && (
                 <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${calendar.label}`} onClick={() => removeCalendar(index, calendar.label)} disabled={busy !== null}>
                   {busy === `remove-${index}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                 </Button>
@@ -178,6 +206,9 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
         <form className="grid gap-2 rounded-xl border border-dashed border-border p-4" onSubmit={event => { event.preventDefault(); void addCalendar(); }}>
           <Input value={label} onChange={event => setLabel(event.target.value)} placeholder="Name, like Family or Soccer" aria-label="Calendar name" maxLength={40} className="h-11" />
           <Input value={url} onChange={event => setUrl(event.target.value)} placeholder="https://… or webcal://…" aria-label="Calendar link" className="h-11" autoComplete="off" spellCheck={false} />
+          <select className={selectClass} value={kind} aria-label="What this calendar has" onChange={event => setKind(event.target.value as CalendarKind)}>
+            {KIND_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
           <Button type="submit" className="h-11 justify-self-start" disabled={busy !== null || !label.trim() || !url.trim()}>
             {busy === "add" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
             {busy === "add" ? "Checking the calendar…" : "Add calendar"}
@@ -188,6 +219,9 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
       )}
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
       <p className="text-xs text-muted-foreground">Links are stored encrypted and never shown again; the wall screen refreshes them every 10 minutes.</p>
+      {feeds.calendars.length > 0 && (
+        <WallScreenCalendarSorting version={feeds.calendars.map(calendar => `${calendar.label}:${calendar.kind}`).join("|")} />
+      )}
     </div>
   );
 }

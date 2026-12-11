@@ -38,3 +38,4 @@ export * from "./kioskSettings";
 export * from "./kioskVoiceSettings";
 export * from "./kioskExitPins";
 export * from "./kioskMusicSettings";
+export * from "./calendarSorting";
