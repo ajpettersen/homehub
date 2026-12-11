@@ -33,6 +33,7 @@ const allowedTests = new Set([
     "spotify-client.test.ts",
     "spotify-player.test.ts",
     "music-search.test.ts",
+    "calendar-sorting.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

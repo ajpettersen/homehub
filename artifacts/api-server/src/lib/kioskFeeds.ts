@@ -2,6 +2,7 @@ import { lookup } from "node:dns";
 import { request } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import ical, { type VEvent } from "node-ical";
+import { eventSortKey } from "./calendarSorting";
 
 export interface KioskCalendarEvent {
   id: string;
@@ -11,6 +12,12 @@ export interface KioskCalendarEvent {
   end: string | null;
   allDay: boolean;
   calendar: string;
+  /**
+   * Which calendar and title this is, hashed (lib/calendarSorting.ts), for
+   * sorting family from work events. Server-side only: the wall screen's
+   * summary drops it.
+   */
+  sortKey: string;
 }
 
 export interface KioskWeather {
@@ -258,13 +265,15 @@ async function readCalendarEvents(label: string, url: string, from: Date, to: Da
       if (events.length >= MAX_EVENTS_PER_CALENDAR) break;
       const allDay = Boolean((instance as { isFullDay?: boolean }).isFullDay);
       const summary = typeof instance.summary === "string" ? instance.summary : (instance.summary as { val?: string } | undefined)?.val;
+      const title = summary?.trim() || "(No title)";
       events.push({
         id: `${label}:${event.uid}:${start.toISOString()}`,
-        title: summary?.trim() || "(No title)",
+        title,
         start: allDay ? localDateOnly(start) : start.toISOString(),
         end: end ? (allDay ? localDateOnly(end) : end.toISOString()) : null,
         allDay,
         calendar: label,
+        sortKey: eventSortKey(url, title),
       });
     }
   }

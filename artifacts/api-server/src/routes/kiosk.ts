@@ -24,7 +24,8 @@ import {
 } from "../lib/kioskAccess";
 import { getHatchSnapshot } from "../lib/hatchClient";
 import { loadHatchAccount } from "../lib/hatchCredentials";
-import { getKioskCalendar, getKioskWeather } from "../lib/kioskFeeds";
+import { getKioskWeather } from "../lib/kioskFeeds";
+import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete } from "./chores";
@@ -143,7 +144,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         eq(mealPlansTable.weekStart, weekStart),
       )),
       calendarSources.length > 0
-        ? getKioskCalendar(calendarSources).catch(() => ({ events: [], errors: calendarSources.map(source => source.label), pending: [] as string[] }))
+        // Work events left out when Settings says "family events only".
+        ? getWallScreenCalendar(scope.householdId, calendarSources).catch(() => ({ events: [], errors: calendarSources.map(source => source.label), pending: [] as string[] }))
         : Promise.resolve(null),
       feeds.location ? getKioskWeather(feeds.location.latitude, feeds.location.longitude) : Promise.resolve(null),
       Promise.all([

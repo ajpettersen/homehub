@@ -34,6 +34,7 @@
     "test:spotify-client": "node ./test/run-test.mjs spotify-client.test.ts",
     "test:spotify-player": "node ./test/run-test.mjs spotify-player.test.ts",
     "test:music-search": "node ./test/run-test.mjs music-search.test.ts",
+    "test:calendar-sorting": "node ./test/run-test.mjs calendar-sorting.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
   "dependencies": {

@@ -143,6 +143,19 @@ dark from sunset to sunrise. Railway env vars:
   and events (500) are capped, and a feed that fails keeps its last events for
   a day. Settings says why a link failed (not found, refused, too big…). The weather place is a town search
   (Open-Meteo geocoding) rounded to two decimals.
+- **Family events only** (Settings → Calendar & weather, `lib/calendarSorting.ts`,
+  `lib/calendarSortingService.ts`, migration 0053): each calendar is labelled
+  Family, Work or Mixed (stored in the encrypted calendars JSON as `kind`;
+  missing = mixed). With the switch on, `/api/kiosk/summary` and the voice
+  context leave out work events. Order: a parent's correction, then the
+  calendar's label, then for Mixed calendars an AI sort (`gpt-5.6-luna`,
+  batches of 40 from one calendar, title/time/all-day/calendar name only,
+  never the link; 12 calls a day per household, 100 server-wide).
+  Sorts are keyed by a hash of calendar link + title (`calendar_event_sorts`;
+  no titles stored; AI rows unused for 90 days are pruned), so a series is
+  sorted once and a renamed event again.
+  The screen waits at most 1.5 s for the AI; anything unsorted, failed or
+  over the daily cap counts as family. Never log event titles.
 - `KIOSK_CALENDAR_ICS_URLS` / `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional,
   older) — used only until a parent sets calendars or a place in Settings.
 
