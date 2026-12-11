@@ -7,8 +7,8 @@
 
 import { SonosError, type SonosAppConfig, type SonosFavorite, type SonosTokenStore } from "./sonosClient";
 import { SpotifyError, problemMessage } from "./spotifyClient";
-import { getSonosFavorites, playSonosFavorite, readyRoomsForSpotify, runSonosCommand, type SonosGroupState, type SpotifyLink } from "./kioskSonos";
-import { didYouMeanFavorite, favoriteMissingReply, favoritesOffer, matchFavorite, noSuchPlaylistReply } from "./favoriteMatch";
+import { getSonosFavorites, playSonosFavorite, readyRoomsForSpotify, spotifyWakeFailed, runSonosCommand, type SonosGroupState, type SpotifyLink } from "./kioskSonos";
+import { didYouMeanFavorite, favoriteMissingReply, spotifyAccountReply, favoritesOffer, matchFavorite, noSuchPlaylistReply } from "./favoriteMatch";
 import { getMusicState, precheckMusicCommand, runMusicCommand } from "./kioskMusic";
 import { pickBestResult, searchMusic } from "./musicSearch";
 import { pickMusic, searchPlayReply, type VoiceAction } from "./voiceCommands";
@@ -248,6 +248,8 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
     // A playlist none of the household's playlists sounds like: say that, not that the speaker is missing.
     if (askedForPlaylist && !playlist) return { done: false, reply: noSuchPlaylistReply(action.name, householdPlaylists, favorites) };
     if (!playlist && !best && spotify) return { done: false, reply: `I couldn't find ${cleanPlaceName(action.name)} on Spotify or in your Sonos Favorites.${favoritesOffer(favorites)}` };
+    const woke = spotify ? spotifyWakeFailed(householdId) : null;
+    if (woke) return { done: false, reply: spotifyAccountReply(roomNames, woke.favoriteName, favorites) };
     return { done: false, reply: favoriteMissingReply(playlist?.name ?? best?.name ?? action.name, roomNames, favorites) };
   } catch (error) {
     if (error instanceof SpotifyError) return { done: false, reply: voiceMusicProblem(error.problem) };

@@ -39,8 +39,8 @@ import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, precheckMusicCommand, runMusicCommand } from "../lib/kioskMusic";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosFavorites, getSonosState, playSonosFavorite, readyRoomsForSpotify } from "../lib/kioskSonos";
-import { didYouMeanFavorite, favoriteMissingReply, matchFavorite } from "../lib/favoriteMatch";
+import { getSonosFavorites, getSonosState, playSonosFavorite, readyRoomsForSpotify, spotifyWakeFailed } from "../lib/kioskSonos";
+import { didYouMeanFavorite, favoriteMissingReply, matchFavorite, spotifyAccountReply } from "../lib/favoriteMatch";
 import { roomNotInSpotifyReply } from "../lib/musicPlaces";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 
@@ -479,7 +479,9 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
         } else if (found.kind === "ambiguous") {
           error = didYouMeanFavorite(found.options);
         } else if (names.length) {
-          error = name ? favoriteMissingReply(name, names, favorites) : roomNotInSpotifyReply(names);
+          const woke = spotifyWakeFailed(scope.householdId);
+          error = woke ? spotifyAccountReply(names, woke.favoriteName, favorites)
+            : name ? favoriteMissingReply(name, names, favorites) : roomNotInSpotifyReply(names);
         }
       }
       res.json({ ok: false, problem: known, error });
