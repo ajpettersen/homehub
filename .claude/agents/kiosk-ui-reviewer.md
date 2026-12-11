@@ -34,7 +34,8 @@ Sizes (`resize_window`):
 - 600×960 small portrait
 
 Data: `empty`, `busy`, `long`. Tabs: Home, Calendar, Chores, Meals, Music,
-plus the Timer sheet, the Talk sheet and the Exit PIN pad.
+plus running timers on Home (put some in the `kiosk-timers` localStorage key), the
+"Timer done" alarm overlay, the Talk sheet and the Exit PIN pad.
 
 For each one, take a screenshot and also run this in the page (it lists
 anything cut off or scrolling):

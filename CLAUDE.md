@@ -162,6 +162,20 @@ dark from sunset to sunrise. Railway env vars:
   sorted once and a renamed event again.
   The screen waits at most 1.5 s for the AI; anything unsorted, failed or
   over the daily cap counts as family. Never log event titles.
+  The sort runs **even with the switch off** (so Mixed calendars' titles go
+  to the sorting model for every household with calendars, and share its
+  daily caps): every event the screen gets
+  carries `kind: "family" | "work"` (`eventsForScreen`, never the sort key),
+  and the screen shows work ones quieter (a briefcase, a muted title, the
+  calendar's colour kept). Home gives today's family things its limited rows
+  first; work fills in only if there's room, otherwise "+N work".
+- **Home is a glance that fills the screen** (`HomeTab` in `pages/Kiosk.tsx`):
+  clock, date and weather (`HomeHero`, sized in container units so a quiet
+  day gets a bigger clock instead of empty glass), running timers, "Coming
+  up" (today, then tomorrow), dinner and chores, the forecast. Heights are
+  fixed and handed out by priority in that order; whatever is left grows the
+  clock. Wide screens put the clock column beside "Coming up"; timers then
+  run along the bottom. Other tabs keep the slim `TopBar`.
 - `KIOSK_CALENDAR_ICS_URLS` / `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional,
   older) — used only until a parent sets calendars or a place in Settings.
 
@@ -175,6 +189,12 @@ Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
   speaks it (the browser's own speech), and remembers what it already said in
   localStorage so a reload doesn't repeat it.
 - Timers never touch the server; they live in the screen's localStorage.
+  They're started by voice only (there's no Timer button), show as big
+  countdowns with a cancel button on Home (a slim strip on other tabs), and
+  when one runs out the screen says so once, then `startAlarm` in
+  `lib/kioskAudio.ts` beeps loudly every 1.4 s over a full-screen "Timer
+  done" overlay on whatever tab is open, until someone taps Stop or 5
+  minutes pass.
 - Browsers keep sound off until the page is tapped once. Fully Kiosk
   Browser's autoplay setting avoids that; otherwise the screen shows "Sound is
   off" until someone taps it.

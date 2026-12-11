@@ -57,7 +57,11 @@ export const AI_UNAVAILABLE_REPLY = "Sorry, I can't answer that right now.";
 // ---------------------------------------------------------------------------
 // What the model is told
 
-export interface AiEvent { dayLabel: string; title: string; start: string | null; end: string | null; allDay: boolean; calendar: string | null }
+export interface AiEvent {
+  dayLabel: string; title: string; start: string | null; end: string | null; allDay: boolean; calendar: string | null;
+  /** Sorted as a work event (lib/calendarSorting.ts). */
+  work?: boolean;
+}
 export interface AiChore { title: string; person: string | null; waitingForApproval: boolean }
 export interface AiMeal { dayLabel: string; mealType: string; meal: string }
 export interface AiReminder { day: "today" | "tomorrow"; title: string; time: string; person: string | null; done: boolean }
@@ -129,7 +133,7 @@ export function describeHousehold(context: VoiceAiContext): string {
     lines.push("Calendar, next 7 days:");
     for (const event of context.events.slice(0, 40)) {
       const when = event.allDay || !event.start ? "all day" : event.end ? `${event.start} to ${event.end}` : event.start;
-      lines.push(`- ${event.dayLabel}, ${when}: ${clip(event.title)}${event.calendar ? ` [${clip(event.calendar, 30)}]` : ""}`);
+      lines.push(`- ${event.dayLabel}, ${when}: ${clip(event.title)}${event.calendar ? ` [${clip(event.calendar, 30)}]` : ""}${event.work ? " (work)" : ""}`);
     }
   }
 

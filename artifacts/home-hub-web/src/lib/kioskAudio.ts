@@ -59,6 +59,70 @@ export function playChime(kind: keyof typeof NOTES): Promise<void> {
   return new Promise(resolve => window.setTimeout(resolve, lengthMs));
 }
 
+// The timer alarm: loud, repeating beeps (like an alarm clock) until
+// stopAlarm(), and never longer than `maxMs`. While sound is still locked it
+// keeps trying, so the first tap on the screen lets it be heard.
+
+const ALARM_EVERY_MS = 1_400;
+const ALARM_BEEPS = [2093, 1760, 2093, 1760];
+let alarmTimer: number | null = null;
+let alarmStopAt = 0;
+let alarmOut: AudioNode | null = null;
+const alarmNodes = new Set<OscillatorNode>();
+
+function alarmOutput(ctx: AudioContext): AudioNode {
+  if (alarmOut) return alarmOut;
+  // A compressor lets the beeps run hot without clipping into a crackle.
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.value = -6;
+  compressor.ratio.value = 4;
+  compressor.connect(ctx.destination);
+  alarmOut = compressor;
+  return compressor;
+}
+
+function alarmBurst(ctx: AudioContext): void {
+  const out = alarmOutput(ctx);
+  const start = ctx.currentTime + 0.02;
+  ALARM_BEEPS.forEach((frequency, index) => {
+    const oscillator = ctx.createOscillator();
+    const gain = ctx.createGain();
+    oscillator.type = "square";
+    oscillator.frequency.value = frequency;
+    const at = start + index * 0.2;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.9, at + 0.01);
+    gain.gain.setValueAtTime(0.9, at + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.14);
+    oscillator.connect(gain).connect(out);
+    alarmNodes.add(oscillator);
+    oscillator.onended = () => alarmNodes.delete(oscillator);
+    oscillator.start(at);
+    oscillator.stop(at + 0.15);
+  });
+}
+
+export function startAlarm(maxMs = 5 * 60_000): void {
+  alarmStopAt = Date.now() + maxMs;
+  if (alarmTimer !== null) return;
+  const ring = () => {
+    if (Date.now() > alarmStopAt) { stopAlarm(); return; }
+    const ctx = audioContext();
+    if (ctx && ctx.state === "running") alarmBurst(ctx);
+  };
+  ring();
+  alarmTimer = window.setInterval(ring, ALARM_EVERY_MS);
+}
+
+export function stopAlarm(): void {
+  if (alarmTimer !== null) window.clearInterval(alarmTimer);
+  alarmTimer = null;
+  for (const node of alarmNodes) {
+    try { node.stop(); } catch { /* already stopped */ }
+  }
+  alarmNodes.clear();
+}
+
 // Speech goes through the server first, in the voice picked in Settings →
 // Voice (/api/kiosk/voice/speak). If that fails for any reason (offline, the
 // day's cap, the service down) the tablet's own voice says it instead. Lines

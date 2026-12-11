@@ -3,7 +3,8 @@
 // /api/kiosk/summary response in this tab only, then reloads the data.
 //   window.__kioskFake = "busy"    (default) two calendars ("AJ" busy, "Emily" lighter) over this week and
 //                                  next: ~90 events, all-day and multi-day trips, something starting soon,
-//                                  13 chores, a full week of meals
+//                                  13 chores, a full week of meals. AJ's work meetings (and "Focus time",
+//                                  the Chicago trip) are marked kind: "work", the rest "family"
 //   window.__kioskFake = "empty"   nothing scheduled, no chores, no meals, no weather
 //   window.__kioskFake = "long"    busy, with very long titles
 //   window.__kioskFake = "loading" calendars still downloading (right after a server restart)
@@ -23,25 +24,27 @@
     const emily = ["Book club", "Yoga", "Dentist – Emma", "Piano lesson – Liam", "PTA meeting", "Haircut", "Volunteer at school library"];
     const events = [];
     let id = 0;
-    const add = (calendar, title, start, end, allDay = false) => events.push({ id: `f${id++}`, title, start, end, allDay, calendar });
+    const add = (calendar, title, start, end, allDay = false, kind = "family") => events.push({ id: `f${id++}`, title, start, end, allDay, calendar, kind });
     for (let n = monday; n < monday + 14; n++) {
       const dow = (n - monday) % 7;
       const weekend = dow >= 5;
       // AJ: a work calendar mixed with family, ~6 a weekday.
       const ajCount = weekend ? (dow === 5 ? 2 : 0) : 4 + ((n + 7) % 4);
-      for (let i = 0; i < ajCount; i++) add("AJ", weekend ? ["Soccer – Liam vs. Eagan", "Hockey practice"][i] : ajWork[(n * 3 + i + 20) % ajWork.length], at(n, 8 + i * 1.5 | 0, (i % 2) * 30), at(n, 9 + i * 1.5 | 0, (i % 2) * 30));
+      for (let i = 0; i < ajCount; i++) add("AJ", weekend ? ["Soccer – Liam vs. Eagan", "Hockey practice"][i] : ajWork[(n * 3 + i + 20) % ajWork.length], at(n, 8 + i * 1.5 | 0, (i % 2) * 30), at(n, 9 + i * 1.5 | 0, (i % 2) * 30), false, weekend ? "family" : "work");
       // Emily: lighter, ~8 a week.
       if (dow % 2 === 0 || dow === 5) add("Emily", emily[(n + 10) % emily.length], at(n, 17 + (n % 2)), at(n, 18 + (n % 2)));
     }
     // Something starting soon and something on now, today.
     const nowD = new Date();
     add("Emily", "Pick up Emma from swim", new Date(nowD.getTime() + 25 * 60_000).toISOString(), new Date(nowD.getTime() + 55 * 60_000).toISOString());
-    add("AJ", "Focus time", new Date(nowD.getTime() - 20 * 60_000).toISOString(), new Date(nowD.getTime() + 40 * 60_000).toISOString());
+    add("AJ", "Focus time", new Date(nowD.getTime() - 20 * 60_000).toISOString(), new Date(nowD.getTime() + 40 * 60_000).toISOString(), false, "work");
+    // A family thing late today, after the work meetings, so Home has to choose.
+    add("Emily", "Family movie night", at(0, 19, 30), at(0, 21, 30));
     // All-day and multi-day: bars along the top.
     add("Emily", "No school – teacher workday", day(0), day(1), true);
     add("AJ", "Cabin weekend", day(monday + 4), day(monday + 7), true);
     add("Emily", "Grandma visiting", day(monday + 2), day(monday + 5), true);
-    add("AJ", "Chicago work trip", at(monday + 8, 6), at(monday + 10, 20));
+    add("AJ", "Chicago work trip", at(monday + 8, 6), at(monday + 10, 20), false, "work");
     add("Emily", "Liam's birthday", day(monday + 10), day(monday + 11), true);
     add("AJ", "Christmas break", day(monday + 11), day(monday + 21), true);
     add("Emily", "Trash & recycling", day(monday + 3), null, true);
