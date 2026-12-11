@@ -99,6 +99,12 @@ const limitsOf = (perDay: number) => [{ limiter: new SlidingWindowLimiter(perDay
   assert.notEqual(contentKey(URL_A, "u", "Show", { description: "", attendees: [] }), contentKey(URL_A, "u", "Show", { description: "", attendees: ["Daphne"] }), "attendees change the content key");
   assert.equal(attendeeName({ params: { CN: "Daphne Pettersen" }, val: "mailto:d@example.com" }), "Daphne Pettersen");
   assert.equal(attendeeName("mailto:holden.p@example.com"), "holden p", "never the domain");
+  assert.equal(attendeeName({ params: { CN: "d@example.com" }, val: "mailto:d@example.com" }), "d", "Google's address-as-name");
+  assert.equal(attendeeName({ params: { CN: "Smith, John (john.smith@corp.com)" }, val: "mailto:john.smith@corp.com" }), "Smith, John john smith");
+  for (const value of ["zoom.us/j/123?pwd=abc", "meet.google.com/abc-defg-hij", "www.example.com", "Passcode: 482913", "Dial +1 312-555-0199 ##"]) {
+    const cleaned = cleanDescription(`Bring skates. ${value}`);
+    assert.ok(!/\d{3}|zoom|meet\.google|www\./.test(cleaned), `${value} -> ${cleaned}`);
+  }
   assert.equal(cleanDescription("Join https://meet.example.com/abc or mail a@b.com. Bring skates!"), "Join or mail Bring skates!");
   assert.deepEqual(peopleByName({ title: "Daphne's recital", details: { description: "", attendees: [] } }, FAMILY), [3]);
   assert.deepEqual(peopleByName({ title: "Brody & Holden swim", details: { description: "", attendees: [] } }, FAMILY), [4, 5]);

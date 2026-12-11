@@ -99,19 +99,33 @@ function clip(text: string, max: number): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
-/** Description text for the AI: links and email addresses removed (meeting links, private addresses), cut short. */
+/**
+ * Description text for the AI: links (with or without https://), email
+ * addresses and long numbers (dial-in PINs, passcodes) removed, cut short.
+ */
 export function cleanDescription(text: string): string {
   return clip(text
     .replace(/<[^>]*>/g, " ")
-    .replace(/\bhttps?:\/\/\S+/gi, " ")
-    .replace(/\S+@\S+\.\S+/g, " "), DESCRIPTION_CHARS);
+    .replace(/\S+@\S+\.\S+/g, " ")
+    .replace(/\b[a-z][\w+.-]*:\/\/\S+/gi, " ")
+    .replace(/\bwww\.\S+/gi, " ")
+    .replace(/\b[\w-]+(?:\.[\w-]+)+\/\S*/g, " ")
+    .replace(/\d[\d\s#*-]{4,}\d/g, " "), DESCRIPTION_CHARS);
 }
 
 /** An attendee's name: its CN, else the part of the address before @. Never the domain. */
 export function attendeeName(value: unknown): string | null {
   const entry = value as { params?: { CN?: unknown }; val?: unknown } | string | null;
   const cn = typeof entry === "object" && entry ? entry.params?.CN : undefined;
-  if (typeof cn === "string" && cn.trim()) return clip(cn.replace(/^"|"$/g, ""), 60);
+  if (typeof cn === "string" && cn.trim()) {
+    // Google puts the address itself in CN when there's no display name, and
+    // Outlook writes "Smith, John (john@corp.com)": keep names, never domains.
+    const name = cn.replace(/^"|"$/g, "")
+      .replace(/\(?\s*([^\s()<>@]+)@\S+?\s*\)?(?=\s|$)/g, (_match, local: string) => local.replace(/[._+-]+/g, " "))
+      .replace(/[<>()]/g, " ")
+      .trim();
+    if (name) return clip(name, 60);
+  }
   const address = typeof entry === "string" ? entry : typeof entry?.val === "string" ? entry.val : "";
   const local = address.replace(/^mailto:/i, "").split("@")[0];
   return local ? clip(local.replace(/[._+-]+/g, " "), 60) : null;
