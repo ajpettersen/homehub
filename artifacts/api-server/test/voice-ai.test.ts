@@ -168,7 +168,7 @@ check("the request: allowed tools only, data as quoted user content, no retries,
   assert.equal(body.model, VOICE_AI_MODEL);
   assert.equal(body.tool_choice, "required");
   assert.equal(body.store, false);
-  assert.deepEqual(body.reasoning, { effort: "low" });
+  assert.deepEqual(body.reasoning, { effort: "none" });
   assert.deepEqual(options, { timeout: 6000, maxRetries: 0 });
   const names = (body.tools as typeof VOICE_AI_TOOLS).map(tool => tool.name).sort();
   assert.deepEqual(names, ["add_reminder", "cancel_timer", "complete_chore", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
@@ -361,29 +361,61 @@ check("spoken answers are short and plain", () => {
 // ---------------------------------------------------------------------------
 // The loop
 
-check("several actions in one request, then one spoken reply", async () => {
+check("several actions and the reply in one round", async () => {
   const { client, seen } = fakeClient({
     rounds: [
-      [{ name: "music_control", args: { command: "pause", speaker: null } }, { name: "start_timer", args: { seconds: 600, label: null } }],
-      [say("Paused the music and started a 10 minute timer.", "done")],
+      [{ name: "music_control", args: { command: "pause", speaker: null } }, { name: "start_timer", args: { seconds: 600, label: null } }, say("Pausing the music and starting a 10 minute timer.", "done")],
     ],
   });
   const r = runner();
   const result = await runVoiceAi(client, "pause the music and set a 10 minute timer", context, [], r.run);
   assert.deepEqual(r.ran.map(action => action.type), ["music.control", "timer.start"]);
   assert.equal(result.type, "done");
+  assert.equal(result.rounds, 1);
+  assert.equal(seen.requests.length, 1);
+  assert.equal(result.reply, "Pausing the music and starting a 10 minute timer.");
+});
+
+check("actions with no reply: the results are the reply, still one round", async () => {
+  const { client, seen } = fakeClient({
+    rounds: [[{ name: "music_control", args: { command: "pause", speaker: null } }, { name: "start_timer", args: { seconds: 600, label: null } }]],
+  });
+  const r = runner();
+  const result = await runVoiceAi(client, "pause the music and set a 10 minute timer", context, [], r.run);
+  assert.equal(seen.requests.length, 1);
+  assert.equal(result.rounds, 1);
+  assert.equal(result.type, "done");
+  assert.equal(result.reply, "Done: music.control. Done: timer.start.");
+});
+
+check("a confirmation written before an action failed isn't used: it sees the result and answers again", async () => {
+  const { client, seen } = fakeClient({
+    rounds: [
+      [{ name: "music_control", args: { command: "pause", speaker: null } }, say("Paused the music.", "done")],
+      [say("Sorry, I couldn't pause the music.", "done")],
+    ],
+  });
+  const r = runner({ "music.control": { ok: false, result: "Not done: the speakers did not answer." } });
+  const result = await runVoiceAi(client, "pause the music", context, [], r.run);
   assert.equal(result.rounds, 2);
-  assert.equal(result.reply, "Paused the music and started a 10 minute timer.");
-  // The second round saw what happened.
+  assert.equal(result.reply, "Sorry, I couldn't pause the music.");
   const input = seen.requests[1].body.input as Array<{ type?: string; output?: string }>;
-  assert.deepEqual(input.filter(item => item.type === "function_call_output").map(item => item.output), ["Done: music.control.", "Done: timer.start."]);
+  assert.ok(input.some(item => item.type === "function_call_output" && /Not done|couldn't|failed/i.test(item.output ?? "")));
+});
+
+check("on the last round, a confirmation next to a failed action falls back to the results", async () => {
+  const failing = [{ name: "music_control", args: { command: "pause", speaker: null } }, say("Paused the music.", "done")];
+  const { client } = fakeClient({ rounds: [failing, failing, failing] });
+  const r = runner({ "music.control": { ok: false, result: "Not done: the speakers did not answer." } });
+  const result = await runVoiceAi(client, "pause the music", context, [], r.run);
+  assert.equal(result.rounds, 3);
+  assert.notEqual(result.reply, "Paused the music.");
 });
 
 check("a follow-up can change a timer", async () => {
   const { client } = fakeClient({
     rounds: [
-      [{ name: "cancel_timer", args: { timer: 1, all: false } }, { name: "start_timer", args: { seconds: 900, label: "Pasta" } }],
-      [say("Okay, the pasta timer is 15 minutes now.", "done")],
+      [{ name: "cancel_timer", args: { timer: 1, all: false } }, { name: "start_timer", args: { seconds: 900, label: "Pasta" } }, say("Okay, the pasta timer is 15 minutes now.", "done")],
     ],
   });
   const r = runner();

@@ -538,3 +538,48 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log("voice command tests passed");
+
+// ---------------------------------------------------------------------------
+// Faster and smarter (free answers that used to wait for the AI)
+
+{
+  const { stripWakeName, timeReply, dateReply, voiceNeedsAi: needsAi, parseVoiceCommand: parse } = await import("../src/lib/voiceCommands");
+  const strip = (text: string) => stripWakeName(text, "Hey Homie");
+  assert.equal(strip("Hey Homie, set a timer for 10 minutes"), "set a timer for 10 minutes");
+  assert.equal(strip("hey homie set a timer"), "set a timer");
+  assert.equal(strip("Homie, what's the weather?"), "what's the weather?");
+  assert.equal(strip("Okay Homie. Pause the music."), "Pause the music.");
+  assert.equal(strip("homies are great"), "homies are great");
+  assert.equal(strip("Hey Homie"), "Hey Homie");
+  assert.equal(stripWakeName("Hey Homie, stop", null), "Hey Homie, stop");
+  assert.equal(stripWakeName("O'Malley, play jazz", "O'Malley"), "play jazz");
+  assert.equal(parse(strip("Hey Homie, set a timer for 10 minutes")).type, "timer.start");
+
+  for (const phrase of ["what time is it", "what's the time", "What time is it right now?"]) {
+    const action = parse(phrase);
+    assert.equal(action.type === "read" && action.topic, "time", phrase);
+    assert.equal(needsAi(action, phrase), false, phrase);
+  }
+  for (const phrase of ["what day is it", "what's the date", "what's today's date", "what day is it today"]) {
+    const action = parse(phrase);
+    assert.equal(action.type === "read" && action.topic, "date", phrase);
+    assert.equal(needsAi(action, phrase), false, phrase);
+  }
+  assert.equal(timeReply("17:30"), "It's 5:30 PM.");
+  assert.equal(dateReply(new Date("2026-12-11T18:00:00Z"), "America/Chicago"), "Today is Friday, December 11th.");
+  assert.equal(dateReply(new Date("2026-12-02T18:00:00Z"), "America/Chicago"), "Today is Wednesday, December 2nd.");
+  assert.equal(dateReply(new Date("2026-12-12T03:00:00Z"), "America/Chicago"), "Today is Friday, December 11th.");
+
+  for (const phrase of ["what's for dinner tomorrow", "what are we having for dinner tomorrow", "what's on the calendar tomorrow", "what's for dinner please"]) {
+    const action = parse(phrase);
+    assert.equal(action.type, "read", phrase);
+    assert.equal(needsAi(action, phrase), false, phrase);
+  }
+  const tomorrow = parse("what's for dinner tomorrow");
+  assert.equal(tomorrow.type === "read" && tomorrow.day, "tomorrow");
+  // Still the AI's: a question the fixed answer can't really answer.
+  for (const phrase of ["do I need a jacket", "what's the weather tomorrow", "is it time to leave for soccer"]) {
+    assert.equal(needsAi(parse(phrase), phrase), true, phrase);
+  }
+  console.log("faster/smarter voice checks passed");
+}

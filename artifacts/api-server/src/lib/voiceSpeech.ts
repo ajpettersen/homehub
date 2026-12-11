@@ -24,8 +24,11 @@ export const SPEECH_MAX_CHARS = 450;
 export const SPEECH_TIMEOUT_MS = 10_000;
 export const SPEECH_CONNECT_TIMEOUT_MS = 4_000;
 const SAMPLE_RATE = 24_000;
-// A 450-character line is about 30 s of speech; 2,000 output tokens is room for that and caps the cost of one line.
-const MAX_OUTPUT_TOKENS = 2_000;
+// Caps the cost of one call. Production replies of a few seconds used 150–200
+// output tokens, so a 450-character line (about 30 s) needs roughly 700.
+// Halved from 2,000 when replies started going in two parts, so the worst
+// case stays the same.
+const MAX_OUTPUT_TOKENS = 1_000;
 // 24 kHz 16-bit mono is 48 KB a second; 45 seconds is far more than any line.
 const MAX_AUDIO_BYTES = 45 * 2 * SAMPLE_RATE;
 
@@ -62,6 +65,30 @@ export class SpeechError extends Error {
 }
 
 /** Clips text to what one request may speak, at a word boundary. */
+/**
+ * A line split so speaking can start sooner: the first sentence, or the first
+ * clause of a long one (made and played first, while the rest is still being
+ * made), and the rest. Short
+ * lines stay whole. The screen's copy in lib/kioskAudio.ts must match.
+ */
+export function speechParts(text: string): string[] {
+  const line = clipForSpeech(text);
+  const end = /[.!?](?=\s)/g;
+  let match: RegExpExecArray | null;
+  while ((match = end.exec(line))) {
+    const at = match.index + 1;
+    if (at < 15) continue;
+    if (at > 200) break;
+    // A long first sentence: start with its first clause instead, so there's less to make before the first word.
+    const comma = at > 80 ? line.slice(20, 80).indexOf(", ") : -1;
+    const cut = comma >= 0 ? 20 + comma + 1 : at;
+    const first = line.slice(0, cut).trim();
+    const rest = line.slice(cut).trim();
+    return rest.length >= 15 ? [first, rest] : [line];
+  }
+  return [line];
+}
+
 export function clipForSpeech(text: string): string {
   const flat = text.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim();
   if (flat.length <= SPEECH_MAX_CHARS) return flat;
@@ -286,6 +313,8 @@ function issuedKey(householdId: number, text: string): string {
 
 export function noteIssuedLine(householdId: number, text: string, now = Date.now()): void {
   issued.set(issuedKey(householdId, text), now);
+  // The screen speaks long lines in parts (speechParts); those were checked with the whole.
+  for (const part of speechParts(text)) issued.set(issuedKey(householdId, part), now);
   for (const [key, at] of issued) if (now - at > ISSUED_MS) issued.delete(key);
 }
 

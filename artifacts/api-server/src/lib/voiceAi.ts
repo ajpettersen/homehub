@@ -33,13 +33,14 @@ import {
 import { ROOM_VOLUME_STEP, roomNamedIn } from "./voiceSonos";
 
 /**
- * Reasons well and is OpenAI's "fast responses" model (Responses API; tool
- * calling on Chat Completions is limited for the GPT-6 family). Low reasoning
- * effort keeps a round to a second or two.
+ * OpenAI's "fast responses" model (Responses API; tool calling on Chat
+ * Completions is limited for the GPT-6 family). Reasoning "none" is what
+ * OpenAI recommends for voice: with "low" a round took 2.5–5 s in production,
+ * and a round could spend its whole output budget thinking and say nothing.
  */
 export const VOICE_AI_MODEL = "gpt-6.1-terra";
-export const VOICE_AI_REASONING = "low";
-/** Per model round. Two rounds (act, then answer) is the usual case. */
+export const VOICE_AI_REASONING = "none";
+/** Per model round. One round (act and/or answer) is the usual case. */
 export const VOICE_AI_TIMEOUT_MS = 6_000;
 export const VOICE_AI_MAX_ROUNDS = 3;
 /** Actions in one request ("pause the music and set a 10 minute timer"). */
@@ -193,7 +194,7 @@ export function systemPrompt(generalQuestions: boolean): string {
     "You are the voice of a family's kitchen wall screen. Children often talk to it on their own. Be warm, brief and practical.",
     "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, the forecast, music, the screen's timers, the kids' fantasy football teams (if listed) and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
     "To do something, call a tool. The tools are everything you can do: start or cancel timers, add a one-off reminder for today or tomorrow (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood), or find any song, artist, album or playlist on Spotify by name with play_music. If the household data lists Sonos rooms, music_rooms chooses where music plays: everywhere, add rooms to what's playing, move it to rooms, stop it in rooms, or turn rooms up or down. You may call up to three action tools for one request.",
-    "Always finish by calling say with what to tell them. After an action, wait for its result before saying it worked. If an action failed, say so plainly.",
+    "Answer in a single turn: call the action tools you need and say together. With actions, say is a short confirmation of what you're doing (\"Okay, 10 minutes for the pasta.\"); if an action fails, the screen tells them instead. If there's nothing to do, just call say.",
     generalQuestions
       ? "You may also answer simple general-knowledge questions a child might ask, like spelling, arithmetic, unit conversions and basic facts, with kind \"general\". You can't look anything up, so don't answer about news, sports scores (other than the household's own fantasy teams in the data), prices or anything else that changes."
       : "General-knowledge questions are switched off: for those, call say with kind \"refuse\" and say a parent can switch them on in HomeHub's settings.",
@@ -472,6 +473,13 @@ export async function isFlagged(client: VoiceAiClient, texts: string[]): Promise
  */
 export type VoiceActionRunner = (action: VoiceAction) => Promise<{ ok: boolean; result: string }>;
 
+/** How long each part took, in ms, for the log (never any text). */
+export interface VoiceAiTimings {
+  model: number[];
+  moderation: number;
+  actions: number;
+}
+
 export interface VoiceAiResult {
   /** What the screen says. */
   reply: string;
@@ -481,6 +489,7 @@ export interface VoiceAiResult {
   /** The actions that were carried out (or handed to the screen), in order. */
   actions: VoiceAction[];
   rounds: number;
+  timings: VoiceAiTimings;
 }
 
 /**
@@ -512,10 +521,14 @@ export async function runVoiceAi(
   const outcomes: string[] = [];
   let final: { reply: string | null; kind: unknown } | null = null;
   let rounds = 0;
+  /** Set when an action that was tried didn't work: the model's own confirmation is then not used. */
+  let unsureFinal = false;
+  const timings: VoiceAiTimings = { model: [], moderation: 0, actions: 0 };
 
   while (rounds < VOICE_AI_MAX_ROUNDS && !final) {
     rounds++;
     let output: OutputItem[];
+    const modelStarted = Date.now();
     try {
       const response = await client.responses.create({
         model: VOICE_AI_MODEL,
@@ -532,13 +545,17 @@ export async function runVoiceAi(
         include: ["reasoning.encrypted_content"],
       }, { timeout: VOICE_AI_TIMEOUT_MS, maxRetries: 0 });
       output = response.output ?? [];
+      timings.model.push(Date.now() - modelStarted);
     } catch (err) {
+      timings.model.push(Date.now() - modelStarted);
       if (rounds === 1) throw err;
       break;
     }
     const calls = output.filter(item => item?.type === "function_call" && typeof item.name === "string");
     if (calls.length === 0) break;
     input.push(...output);
+    const actionsBefore = actions.length;
+    let failedThisRound = false;
 
     for (const call of calls) {
       let args: unknown = null;
@@ -556,24 +573,41 @@ export async function runVoiceAi(
         let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers, roomNames: context.rooms?.flatMap(group => group.rooms) });
         if (action.type === "reminder.add") {
           // Saved and spoken later, so the model's words are checked first.
+          const checkStarted = Date.now();
           const flagged = await isFlagged(client, [action.title]).catch(() => true);
+          timings.moderation += Date.now() - checkStarted;
           if (flagged) action = { type: "not_understood", reply: "" };
         }
         if (action.type === "not_understood" || action.type === "refused") {
           result = action.reply.startsWith("It's already past") ? `Not done: ${action.reply}` : "Not done: that isn't allowed or wasn't asked for.";
+          failedThisRound = true;
         } else {
+          const actionStarted = Date.now();
           const outcome = await runAction(action);
+          timings.actions += Date.now() - actionStarted;
           if (outcome.ok) actions.push(action);
+          else failedThisRound = true;
           outcomes.push(outcome.result);
           result = outcome.result;
         }
       }
       input.push({ type: "function_call_output", call_id: call.call_id, output: result });
     }
+    // Everything it tried worked: the results (or its own confirmation) are
+    // the answer, with no second round to word them.
+    if (!final && actions.length > actionsBefore && !failedThisRound) break;
+    // Something it tried didn't happen: its confirmation may claim it did, so
+    // let it see the result and answer again (a second round), or, on the
+    // last round, fall back to the results themselves.
+    if (final && failedThisRound) {
+      if (rounds < VOICE_AI_MAX_ROUNDS) final = null;
+      else unsureFinal = true;
+    }
   }
+  if (unsureFinal) final = null;
 
   // What to say. Our own fixed words need no check; anything the model wrote does.
-  const fixed = (type: VoiceAiResult["type"], reply: string): VoiceAiResult => ({ reply, type, general: false, actions, rounds });
+  const fixed = (type: VoiceAiResult["type"], reply: string): VoiceAiResult => ({ reply, type, general: false, actions, rounds, timings });
   let type: VoiceAiResult["type"];
   let spoken: string | null;
   let general = false;
@@ -610,12 +644,14 @@ export async function runVoiceAi(
   }
   if (!spoken) return fixed(actions.length ? "done" : "not_understood", actions.length ? "Done." : NOT_UNDERSTOOD_REPLY);
   let flagged: boolean;
+  const checkStarted = Date.now();
   try {
     flagged = await isFlagged(client, [heard, spoken]);
+    timings.moderation += Date.now() - checkStarted;
   } catch {
     // Can't check it, so don't say it.
     return fixed(actions.length ? "done" : "refused", actions.length ? "Done." : AI_UNAVAILABLE_REPLY);
   }
   if (flagged) return fixed(actions.length ? "done" : "refused", actions.length ? "Done." : UNSUITABLE_REPLY);
-  return { reply: spoken, type, general, actions, rounds };
+  return { reply: spoken, type, general, actions, rounds, timings };
 }

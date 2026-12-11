@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  speechParts,
   DEFAULT_SPEECH_VOICE,
   SPEECH_MAX_CHARS,
   SPEECH_MODEL,
@@ -231,6 +232,41 @@ check("speech has per-household and server-wide caps, and samples their own", ()
 });
 
 await Promise.all(pending);
+check("long lines are spoken in two parts; short ones stay whole", () => {
+  assert.deepEqual(speechParts("Okay."), ["Okay."]);
+  assert.deepEqual(speechParts("Timer set for 5 minutes."), ["Timer set for 5 minutes."]);
+  assert.deepEqual(
+    speechParts("Soccer starts at 5:30 at Lincoln Park. Leave in about 20 minutes and bring water."),
+    ["Soccer starts at 5:30 at Lincoln Park.", "Leave in about 20 minutes and bring water."],
+  );
+  // A tiny first sentence isn't worth its own call; nor is a tiny rest.
+  assert.deepEqual(speechParts("Okay. Pasta for ten minutes and rice for twenty."), ["Okay. Pasta for ten minutes and rice for twenty."]);
+  assert.deepEqual(speechParts("Pasta for ten minutes is set. Okay."), ["Pasta for ten minutes is set. Okay."]);
+  // A long first sentence starts with its first clause.
+  assert.deepEqual(
+    speechParts("Soccer starts at 5:30 at Lincoln Park, so you'll want to leave in about 20 minutes to get there on time. Bring water."),
+    ["Soccer starts at 5:30 at Lincoln Park,", "so you'll want to leave in about 20 minutes to get there on time. Bring water."],
+  );
+  // "5.30" or "Dr. Smith" don't split mid-sentence only because of a dot.
+  assert.equal(speechParts("It's 38.5 degrees outside and windy, so wear a coat.").length, 1);
+});
+
+check("the parts of a line the server wrote count as checked too", () => {
+  resetSpeechMemory();
+  const line = "Soccer starts at 5:30 at Lincoln Park. Leave in about 20 minutes and bring water.";
+  noteIssuedLine(7, line, 1_000);
+  for (const part of speechParts(line)) assert.ok(wasIssuedLine(7, part, 2_000), part);
+  assert.ok(!wasIssuedLine(7, "Leave in about 20 minutes", 2_000));
+  assert.ok(!wasIssuedLine(8, "Soccer starts at 5:30 at Lincoln Park.", 2_000));
+});
+
+check("the screen's copy of the split matches the server's", async () => {
+  const source = await import("node:fs").then(fs => fs.readFileSync(new URL("../../home-hub-web/src/lib/kioskAudio.ts", import.meta.url), "utf8"));
+  const body = (text: string) => text.slice(text.indexOf("const end ="), text.indexOf("return [line];"));
+  const server = await import("node:fs").then(fs => fs.readFileSync(new URL("../src/lib/voiceSpeech.ts", import.meta.url), "utf8"));
+  assert.equal(body(source.slice(source.indexOf("export function speechParts"))), body(server.slice(server.indexOf("export function speechParts"))));
+});
+
 if (failures > 0) {
   console.error(`\n${failures} voice speech check(s) failed.`);
   process.exit(1);
