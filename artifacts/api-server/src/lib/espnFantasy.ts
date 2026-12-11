@@ -1,0 +1,689 @@
+// Read-only client for ESPN's (unofficial) fantasy API, for the kids' teams on
+// the wall screen. Nothing here can change a lineup or a league: it only ever
+// sends GET requests to ESPN's read host.
+//
+// ESPN has no documented API, so everything is parsed defensively, failures
+// become a plain-language `problem`, results are cached (about a minute while
+// games are live, ten minutes otherwise), failures back off, and the last good
+// data is kept for a day. An ESPN outage must never take the wall screen down.
+//
+// Private leagues need two cookies from a signed-in ESPN browser (`espn_s2`
+// and `SWID`). They are a full ESPN login, so callers store them encrypted
+// and only hand them to `getLeagueSnapshot`; this module never logs them, and
+// they only ever go to ESPN's own host.
+
+import { createHash } from "node:crypto";
+
+export type FantasySport = "ffl" | "fba" | "flb";
+
+/** Sports the wall screen can show today. The rest parse, and are refused politely. */
+export const SUPPORTED_SPORTS: readonly FantasySport[] = ["ffl"];
+
+const SPORT_BY_PATH: Record<string, FantasySport> = { football: "ffl", basketball: "fba", baseball: "flb" };
+export const SPORT_NAMES: Record<FantasySport, string> = { ffl: "football", fba: "basketball", flb: "baseball" };
+
+const DEFAULT_API_URL = "https://lm-api-reads.fantasy.espn.com";
+const REQUEST_TIMEOUT_MS = 8_000;
+/** A 14-team league's whole season is well under this; anything bigger is refused, not parsed. */
+export const MAX_RESPONSE_BYTES = 3 * 1024 * 1024;
+const LIVE_TTL_MS = 60_000;
+const IDLE_TTL_MS = 10 * 60_000;
+const MIN_TTL_MS = 60_000;
+/** Keep showing the last good data through an outage for this long. */
+const STALE_LIMIT_MS = 24 * 60 * 60_000;
+const FIRST_BACKOFF_MS = 30_000;
+const MAX_BACKOFF_MS = 15 * 60_000;
+const PRO_SCHEDULE_TTL_MS = 6 * 60 * 60_000;
+/** How long after kickoff a game counts as still being played. */
+const GAME_LENGTH_MS: Record<FantasySport, number> = { ffl: 4 * 60 * 60_000, fba: 3 * 60 * 60_000, flb: 4 * 60 * 60_000 };
+const MAX_CACHE_ENTRIES = 50;
+
+/**
+ * ESPN_FANTASY_API_URL points the client at a fake ESPN for local testing
+ * (see test/fakeEspn.mjs); production always uses ESPN's own host.
+ */
+export function espnApiBase(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.NODE_ENV !== "production" ? env.ESPN_FANTASY_API_URL?.trim() : "";
+  return (override || DEFAULT_API_URL).replace(/\/+$/, "");
+}
+
+// ── league links and seasons ──────────────────────────────────────────────────
+
+export interface ParsedLeagueLink {
+  sport: FantasySport;
+  leagueId: string;
+  /** The season in the link, if it had one. The wall screen always shows the current season. */
+  season: number | null;
+  /** The team in the link (`teamId=`), a handy default when picking. */
+  teamId: number | null;
+}
+
+/**
+ * Accepts the links ESPN shows in the browser and the app's share links, e.g.
+ * https://fantasy.espn.com/football/league?leagueId=123456&seasonId=2026 or
+ * …/football/team?leagueId=123456&teamId=3. Only ESPN hosts are accepted.
+ */
+export function parseLeagueLink(input: unknown): ParsedLeagueLink | { error: string } {
+  if (typeof input !== "string" || !input.trim() || input.length > 2000) {
+    return { error: "Paste the link to the league from ESPN's website." };
+  }
+  let url: URL;
+  try {
+    url = new URL(input.trim().replace(/^(?!https?:\/\/)/i, "https://"));
+  } catch {
+    return { error: "That doesn't look like a link. Copy it from the address bar on ESPN's fantasy site." };
+  }
+  const host = url.hostname.toLowerCase();
+  if (host !== "espn.com" && !host.endsWith(".espn.com")) {
+    return { error: "That isn't an ESPN link. Open the league on fantasy.espn.com and copy the address." };
+  }
+  const leagueId = url.searchParams.get("leagueId")?.trim() ?? "";
+  if (!/^\d{1,12}$/.test(leagueId)) {
+    return { error: "That link doesn't name a league. Open the league's page on ESPN (it has leagueId= in the address) and copy that." };
+  }
+  const sportPath = url.pathname.split("/").filter(Boolean)[0]?.toLowerCase() ?? "";
+  const sport = SPORT_BY_PATH[sportPath] ?? null;
+  if (!sport) {
+    return { error: "That link isn't for a football, basketball or baseball league." };
+  }
+  const seasonText = url.searchParams.get("seasonId") ?? "";
+  const season = /^\d{4}$/.test(seasonText) ? Number(seasonText) : null;
+  const teamText = url.searchParams.get("teamId") ?? "";
+  const teamId = /^\d{1,3}$/.test(teamText) ? Number(teamText) : null;
+  return { sport, leagueId, season, teamId };
+}
+
+/**
+ * The season ESPN files games under right now. Football seasons are named for
+ * the fall they start in (the 2026 season ends in January 2027), basketball
+ * for the spring they end in, baseball for the calendar year.
+ */
+export function currentSeason(sport: FantasySport, now = new Date()): number {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() + 1;
+  if (sport === "ffl") return month <= 7 ? year - 1 : year;
+  if (sport === "fba") return month >= 9 ? year + 1 : year;
+  return year;
+}
+
+// ── the private-league login (two cookies) ────────────────────────────────────
+
+export interface EspnLogin {
+  espnS2: string;
+  swid: string;
+}
+
+/**
+ * Cleans what a parent pasted. Both values go into a Cookie header, so only
+ * the characters ESPN actually uses are allowed (no `;`, spaces or line breaks).
+ */
+export function normalizeEspnLogin(espnS2: unknown, swid: unknown): EspnLogin | { error: string } {
+  const s2 = typeof espnS2 === "string" ? espnS2.trim().replace(/^espn_s2=/i, "").replace(/^"|"$/g, "") : "";
+  const rawSwid = typeof swid === "string" ? swid.trim().replace(/^swid=/i, "").replace(/^"|"$/g, "") : "";
+  if (!/^[A-Za-z0-9%+/=_.-]{40,2000}$/.test(s2)) {
+    return { error: "That espn_s2 value doesn't look right. It's a long string of letters, numbers and % signs." };
+  }
+  const guid = /^\{?([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\}?$/.exec(rawSwid);
+  if (!guid) {
+    return { error: "That SWID doesn't look right. It looks like {1A2B3C4D-…} with the curly braces." };
+  }
+  return { espnS2: s2, swid: `{${guid[1].toUpperCase()}}` };
+}
+
+// ── errors ────────────────────────────────────────────────────────────────────
+
+export type EspnProblem =
+  | "private" // the league isn't public and we have no login for it
+  | "login_rejected" // we sent the cookies and ESPN still said no (signed out, expired)
+  | "not_found" // no such league, or it has no season this year yet
+  | "unsupported" // a sport the wall screen can't show yet
+  | "unavailable"; // ESPN is down, slow, or sent something we can't read
+
+export class EspnError extends Error {
+  constructor(public readonly problem: EspnProblem, message?: string) {
+    super(message ?? problem);
+    this.name = "EspnError";
+  }
+}
+
+/** What the wall screen and Settings say for each problem. Never includes a cookie or league data. */
+export function problemMessage(problem: EspnProblem): string {
+  switch (problem) {
+    case "private": return "This league is private. In ESPN's League Manager, make it viewable to the public, or add the ESPN login in Settings.";
+    case "login_rejected": return "ESPN didn't accept the saved login. A parent can paste new espn_s2 and SWID values in Settings.";
+    case "not_found": return "ESPN can't find this league for this season.";
+    case "unsupported": return "Only football leagues can be shown so far.";
+    default: return "ESPN isn't answering right now. Showing the last scores we had.";
+  }
+}
+
+// ── fetching ──────────────────────────────────────────────────────────────────
+
+interface FetchOptions {
+  login?: EspnLogin | null;
+  /** ESPN's X-Fantasy-Filter header (narrows big lists like the schedule). */
+  filter?: unknown;
+  env?: NodeJS.ProcessEnv;
+}
+
+async function readCapped(response: Response, limit: number): Promise<string> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) throw new EspnError("unavailable", "ESPN response too large");
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => {});
+      throw new EspnError("unavailable", "ESPN response too large");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** One GET to ESPN. Redirects aren't followed, so cookies can never be sent anywhere but ESPN's read host. */
+export async function espnGet(path: string, params: Array<[string, string]>, options: FetchOptions = {}): Promise<unknown> {
+  const url = new URL(`${espnApiBase(options.env)}${path}`);
+  for (const [key, value] of params) url.searchParams.append(key, value);
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (options.login) headers.Cookie = `espn_s2=${options.login.espnS2}; SWID=${options.login.swid}`;
+  if (options.filter !== undefined) headers["X-Fantasy-Filter"] = JSON.stringify(options.filter);
+  let response: Response;
+  try {
+    response = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch {
+    throw new EspnError("unavailable", "ESPN request failed");
+  }
+  if (response.status === 401 || response.status === 403) {
+    await response.body?.cancel().catch(() => {});
+    throw new EspnError(options.login ? "login_rejected" : "private");
+  }
+  if (response.status === 404) {
+    await response.body?.cancel().catch(() => {});
+    throw new EspnError("not_found");
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new EspnError("unavailable", `ESPN answered ${response.status}`);
+  }
+  const text = await readCapped(response, MAX_RESPONSE_BYTES);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new EspnError("unavailable", "ESPN sent something that isn't JSON");
+  }
+}
+
+// ── the parsed league ─────────────────────────────────────────────────────────
+
+export type GameState = "to_play" | "playing" | "done" | "bye" | "unknown";
+
+export interface FantasyPlayer {
+  name: string;
+  /** Lineup slot as ESPN shows it: QB, RB, FLEX, D/ST… */
+  slot: string;
+  points: number;
+  projected: number | null;
+  game: GameState;
+  /** Epoch ms of kickoff, when known. */
+  kickoff: number | null;
+  /** ESPN's short status (Q, O, IR…), or null when healthy. */
+  injury: string | null;
+}
+
+export interface FantasySide {
+  teamId: number;
+  points: number;
+  projected: number | null;
+  starters: FantasyPlayer[];
+}
+
+export interface FantasyMatchup {
+  matchupPeriod: number;
+  home: FantasySide;
+  /** Null for a playoff bye. */
+  away: FantasySide | null;
+  winner: "home" | "away" | "tie" | null;
+  playoff: boolean;
+}
+
+export interface FantasyTeam {
+  id: number;
+  name: string;
+  abbrev: string;
+  /** League members who own the team, display names only (Settings uses them to pick). */
+  owners: string[];
+  wins: number;
+  losses: number;
+  ties: number;
+  pointsFor: number;
+  /** 1 = first place. */
+  standing: number;
+}
+
+export interface LeagueSnapshot {
+  sport: FantasySport;
+  season: number;
+  leagueId: string;
+  leagueName: string;
+  matchupPeriod: number;
+  scoringPeriod: number;
+  seasonOver: boolean;
+  teams: FantasyTeam[];
+  /** This week's matchups only. */
+  matchups: FantasyMatchup[];
+  /** Whether any starter's game is being played right now. */
+  live: boolean;
+  /** When the next starter's game starts (epoch ms), if any. */
+  nextKickoff: number | null;
+  fetchedAt: number;
+}
+
+// Football lineup slots and positions (ESPN's ids).
+const FFL_SLOTS: Record<number, string> = {
+  0: "QB", 1: "TQB", 2: "RB", 3: "RB/WR", 4: "WR", 5: "WR/TE", 6: "TE", 7: "OP", 8: "DT", 9: "DE", 10: "LB", 11: "DL",
+  12: "CB", 13: "S", 14: "DB", 15: "DP", 16: "D/ST", 17: "K", 18: "P", 19: "HC", 20: "BE", 21: "IR", 23: "FLEX", 24: "ER",
+};
+const FFL_SLOT_ORDER = [0, 1, 2, 3, 4, 5, 6, 23, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+const NOT_STARTING = new Set([20, 21]);
+
+const INJURY_SHORT: Record<string, string> = {
+  QUESTIONABLE: "Q", DOUBTFUL: "D", OUT: "O", INJURY_RESERVE: "IR", SUSPENSION: "SSPD", DAY_TO_DAY: "DTD",
+};
+
+type Json = Record<string, unknown>;
+const obj = (value: unknown): Json => (value && typeof value === "object" && !Array.isArray(value) ? value as Json : {});
+const arr = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const num = (value: unknown, fallback = 0): number => (typeof value === "number" && Number.isFinite(value) ? value : fallback);
+const optNum = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+
+/** League members name their own teams; keep the names short and printable. */
+export function cleanName(value: unknown, max = 40): string {
+  if (typeof value !== "string") return "";
+  // eslint-disable-next-line no-control-regex
+  const cleaned = value.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, "").replace(/\s+/g, " ").trim();
+  return cleaned.length > max ? `${cleaned.slice(0, max - 1).trimEnd()}…` : cleaned;
+}
+
+const round = (value: number): number => Math.round(value * 100) / 100;
+
+export interface ProGame { kickoff: number; }
+/** proTeamId → scoring period → kickoff. */
+export type ProSchedule = Map<number, Map<number, ProGame>>;
+
+export function parseProSchedule(raw: unknown): ProSchedule {
+  const schedule: ProSchedule = new Map();
+  for (const team of arr(obj(obj(raw).settings).proTeams)) {
+    const id = optNum(obj(team).id);
+    if (id === null) continue;
+    const byPeriod = new Map<number, ProGame>();
+    for (const [period, games] of Object.entries(obj(obj(team).proGamesByScoringPeriod))) {
+      const first = obj(arr(games)[0]);
+      const kickoff = optNum(first.date);
+      if (kickoff !== null && /^\d+$/.test(period)) byPeriod.set(Number(period), { kickoff });
+    }
+    schedule.set(id, byPeriod);
+  }
+  return schedule;
+}
+
+export function gameState(kickoff: number | null, sport: FantasySport, now: number): GameState {
+  if (kickoff === null) return "unknown";
+  if (now < kickoff) return "to_play";
+  if (now < kickoff + GAME_LENGTH_MS[sport]) return "playing";
+  return "done";
+}
+
+function parsePlayer(entry: unknown, scoringPeriod: number, sport: FantasySport, pro: ProSchedule | null, now: number): (FantasyPlayer & { slotId: number }) | null {
+  const e = obj(entry);
+  const slotId = num(e.lineupSlotId, -1);
+  const pool = obj(e.playerPoolEntry);
+  const player = obj(pool.player);
+  const name = cleanName(player.fullName, 32);
+  if (!name) return null;
+  let points: number | null = null;
+  let projected: number | null = null;
+  for (const stat of arr(player.stats)) {
+    const s = obj(stat);
+    if (num(s.scoringPeriodId, -1) !== scoringPeriod) continue;
+    if (s.statSourceId === 0) points = optNum(s.appliedTotal);
+    if (s.statSourceId === 1) projected = optNum(s.appliedTotal);
+  }
+  points ??= optNum(pool.appliedStatTotal) ?? 0;
+  const proTeamId = optNum(player.proTeamId);
+  let kickoff: number | null = null;
+  let game: GameState = "unknown";
+  if (pro && proTeamId !== null) {
+    const teamGames = pro.get(proTeamId);
+    if (teamGames) {
+      kickoff = teamGames.get(scoringPeriod)?.kickoff ?? null;
+      game = kickoff === null ? "bye" : gameState(kickoff, sport, now);
+    }
+  }
+  const injuryRaw = typeof player.injuryStatus === "string" ? player.injuryStatus : "ACTIVE";
+  const injury = injuryRaw === "ACTIVE" || injuryRaw === "NORMAL" ? null : (INJURY_SHORT[injuryRaw] ?? null);
+  return {
+    slotId,
+    name,
+    slot: FFL_SLOTS[slotId] ?? "",
+    points: round(points),
+    projected: projected === null ? null : round(projected),
+    game,
+    kickoff,
+    injury,
+  };
+}
+
+function parseSide(raw: unknown, scoringPeriod: number, sport: FantasySport, pro: ProSchedule | null, now: number): FantasySide | null {
+  const side = obj(raw);
+  const teamId = optNum(side.teamId);
+  if (teamId === null) return null;
+  const starters = arr(obj(side.rosterForCurrentScoringPeriod).entries)
+    .map(entry => parsePlayer(entry, scoringPeriod, sport, pro, now))
+    .filter((player): player is FantasyPlayer & { slotId: number } => player !== null && !NOT_STARTING.has(player.slotId))
+    .sort((a, b) => {
+      const ai = FFL_SLOT_ORDER.indexOf(a.slotId);
+      const bi = FFL_SLOT_ORDER.indexOf(b.slotId);
+      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+    })
+    .slice(0, 20)
+    .map(({ slotId: _slotId, ...player }) => player);
+  const live = optNum(side.totalPointsLive);
+  return {
+    teamId,
+    points: round(live ?? num(side.totalPoints)),
+    projected: optNum(side.totalProjectedPointsLive) === null ? null : round(num(side.totalProjectedPointsLive)),
+    starters,
+  };
+}
+
+function teamName(team: Json): string {
+  const full = cleanName(team.name);
+  if (full) return full;
+  const joined = cleanName([team.location, team.nickname].filter(part => typeof part === "string").join(" "));
+  return joined || `Team ${num(team.id)}`;
+}
+
+/** Turns ESPN's league + matchup responses into what the wall screen shows. */
+export function parseLeague(
+  leagueRaw: unknown,
+  matchupRaw: unknown,
+  pro: ProSchedule | null,
+  details: { sport: FantasySport; season: number; leagueId: string },
+  now = Date.now(),
+): LeagueSnapshot {
+  const league = obj(leagueRaw);
+  const status = obj(league.status);
+  const settings = obj(league.settings);
+  const scoringPeriod = num(league.scoringPeriodId, num(status.latestScoringPeriod, 1));
+  const matchupPeriod = num(status.currentMatchupPeriod, scoringPeriod);
+
+  const owners = new Map<string, string>();
+  for (const member of arr(league.members)) {
+    const m = obj(member);
+    if (typeof m.id === "string") owners.set(m.id, cleanName(m.displayName, 30) || cleanName(`${m.firstName ?? ""} ${m.lastName ?? ""}`, 30));
+  }
+
+  const teams: FantasyTeam[] = arr(league.teams).slice(0, 40).map(raw => {
+    const team = obj(raw);
+    const overall = obj(obj(team.record).overall);
+    return {
+      id: num(team.id),
+      name: teamName(team),
+      abbrev: cleanName(team.abbrev, 5).toUpperCase(),
+      owners: arr(team.owners).filter((id): id is string => typeof id === "string").map(id => owners.get(id) ?? "").filter(Boolean).slice(0, 3),
+      wins: num(overall.wins),
+      losses: num(overall.losses),
+      ties: num(overall.ties),
+      pointsFor: round(num(overall.pointsFor)),
+      standing: num(team.rankCalculatedFinal) || num(team.playoffSeed),
+    };
+  });
+  // When ESPN gives no seed, rank by wins, then points.
+  if (teams.some(team => team.standing <= 0) || new Set(teams.map(team => team.standing)).size !== teams.length) {
+    [...teams]
+      .sort((a, b) => (b.wins + b.ties / 2) - (a.wins + a.ties / 2) || b.pointsFor - a.pointsFor)
+      .forEach((team, index) => { team.standing = index + 1; });
+  }
+  teams.sort((a, b) => a.standing - b.standing);
+
+  const matchups: FantasyMatchup[] = [];
+  for (const raw of arr(obj(matchupRaw).schedule)) {
+    const m = obj(raw);
+    if (num(m.matchupPeriodId, -1) !== matchupPeriod) continue;
+    const home = parseSide(m.home, scoringPeriod, details.sport, pro, now);
+    if (!home) continue;
+    const away = parseSide(m.away, scoringPeriod, details.sport, pro, now);
+    const winner = m.winner === "HOME" ? "home" : m.winner === "AWAY" ? "away" : m.winner === "TIE" ? "tie" : null;
+    const tier = typeof m.playoffTierType === "string" ? m.playoffTierType : "NONE";
+    matchups.push({ matchupPeriod, home, away, winner, playoff: tier !== "NONE" });
+  }
+
+  const starters = matchups.flatMap(m => [...m.home.starters, ...(m.away?.starters ?? [])]);
+  const live = starters.some(player => player.game === "playing");
+  const upcoming = starters.map(player => player.kickoff).filter((kickoff): kickoff is number => kickoff !== null && kickoff > now);
+  // ESPN marks a finished season inactive; until then, a team with no game is on a bye or out of the playoffs.
+  const seasonOver = status.isActive === false;
+
+  return {
+    sport: details.sport,
+    season: details.season,
+    leagueId: details.leagueId,
+    leagueName: cleanName(settings.name, 50) || "Fantasy league",
+    matchupPeriod,
+    scoringPeriod,
+    seasonOver,
+    teams,
+    matchups,
+    live,
+    nextKickoff: upcoming.length ? Math.min(...upcoming) : null,
+    fetchedAt: now,
+  };
+}
+
+/** How long a snapshot is good for: a minute while games are on, otherwise until the next kickoff (at most 10 minutes). */
+export function snapshotTtl(snapshot: LeagueSnapshot, now = Date.now()): number {
+  if (snapshot.live) return LIVE_TTL_MS;
+  if (snapshot.nextKickoff !== null) return Math.max(MIN_TTL_MS, Math.min(IDLE_TTL_MS, snapshot.nextKickoff - now + 5_000));
+  return IDLE_TTL_MS;
+}
+
+// ── caching and backoff ───────────────────────────────────────────────────────
+
+interface CacheEntry {
+  snapshot: LeagueSnapshot | null;
+  goodAt: number;
+  freshUntil: number;
+  failures: number;
+  retryAt: number;
+  lastProblem: EspnProblem | null;
+}
+
+const cache = new Map<string, CacheEntry>();
+const inFlight = new Map<string, Promise<LeagueResult>>();
+const proCache = new Map<string, { at: number; schedule: ProSchedule }>();
+
+export interface LeagueResult {
+  snapshot: LeagueSnapshot | null;
+  /** Set when the latest try failed; `snapshot` may still hold older data. */
+  problem: EspnProblem | null;
+  /** True when `snapshot` is older data kept through a failure. */
+  stale: boolean;
+}
+
+/** Tests and Settings (after a new login or league is saved) start fresh. */
+export function forgetEspnCache(): void {
+  cache.clear();
+  inFlight.clear();
+  proCache.clear();
+}
+
+function cacheKey(sport: FantasySport, season: number, leagueId: string, login: EspnLogin | null): string {
+  // The login is part of the key (hashed) so one household's private access is never served to another.
+  const who = login ? createHash("sha256").update(`${login.espnS2}|${login.swid}`).digest("base64url").slice(0, 16) : "public";
+  return `${sport}:${season}:${leagueId}:${who}`;
+}
+
+async function getProSchedule(sport: FantasySport, season: number, env: NodeJS.ProcessEnv | undefined, now: number): Promise<ProSchedule | null> {
+  const key = `${sport}:${season}`;
+  const cached = proCache.get(key);
+  if (cached && now - cached.at < PRO_SCHEDULE_TTL_MS) return cached.schedule;
+  try {
+    const raw = await espnGet(`/apps/fantasy/${sport}/seasons/${season}`, [["view", "proTeamSchedules_wl"]], { env });
+    const schedule = parseProSchedule(raw);
+    proCache.set(key, { at: now, schedule });
+    return schedule;
+  } catch {
+    // Without the NFL schedule, players just show no "to play" status.
+    return cached?.schedule ?? null;
+  }
+}
+
+async function fetchSnapshot(sport: FantasySport, season: number, leagueId: string, login: EspnLogin | null, env: NodeJS.ProcessEnv | undefined, now: number): Promise<LeagueSnapshot> {
+  const path = `/apps/fantasy/${sport}/seasons/${season}/segments/0/leagues/${leagueId}`;
+  const leagueRaw = await espnGet(path, [["view", "mSettings"], ["view", "mTeam"], ["view", "mStatus"]], { login, env });
+  const league = obj(leagueRaw);
+  const scoringPeriod = num(league.scoringPeriodId, 1);
+  const matchupPeriod = num(obj(league.status).currentMatchupPeriod, scoringPeriod);
+  const [matchupRaw, pro] = await Promise.all([
+    espnGet(path, [["view", "mMatchupScore"], ["view", "mBoxscore"], ["scoringPeriodId", String(scoringPeriod)]], {
+      login,
+      env,
+      filter: { schedule: { filterMatchupPeriodIds: { value: [matchupPeriod] } } },
+    }),
+    getProSchedule(sport, season, env, now),
+  ]);
+  return parseLeague(leagueRaw, matchupRaw, pro, { sport, season, leagueId }, now);
+}
+
+export interface LeagueRequest {
+  sport: FantasySport;
+  leagueId: string;
+  season?: number;
+  login?: EspnLogin | null;
+  env?: NodeJS.ProcessEnv;
+  now?: number;
+  /** Skip the cache (Settings, right after a parent saves). Still counts toward backoff. */
+  fresh?: boolean;
+}
+
+/**
+ * The league as the wall screen shows it. Never throws: failures come back as
+ * a `problem`, with the last good snapshot (up to a day old) when there is one.
+ */
+export async function getLeagueSnapshot(request: LeagueRequest): Promise<LeagueResult> {
+  const now = request.now ?? Date.now();
+  if (!SUPPORTED_SPORTS.includes(request.sport)) return { snapshot: null, problem: "unsupported", stale: false };
+  if (!/^\d{1,12}$/.test(request.leagueId)) return { snapshot: null, problem: "not_found", stale: false };
+  const season = request.season ?? currentSeason(request.sport, new Date(now));
+  const login = request.login ?? null;
+  const key = cacheKey(request.sport, season, request.leagueId, login);
+  const entry = cache.get(key);
+
+  const keep = (): LeagueResult => {
+    const usable = entry?.snapshot && now - entry.goodAt < STALE_LIMIT_MS ? entry.snapshot : null;
+    return { snapshot: usable, problem: entry?.lastProblem ?? null, stale: usable !== null && entry?.lastProblem !== null };
+  };
+  if (entry && !request.fresh && now < entry.freshUntil && entry.lastProblem === null) return { snapshot: entry.snapshot, problem: null, stale: false };
+  if (entry && now < entry.retryAt) return keep();
+
+  const running = inFlight.get(key);
+  if (running) return running;
+
+  const attempt = (async (): Promise<LeagueResult> => {
+    try {
+      const snapshot = await fetchSnapshot(request.sport, season, request.leagueId, login, request.env, now);
+      if (cache.size >= MAX_CACHE_ENTRIES && !cache.has(key)) cache.delete(cache.keys().next().value!);
+      cache.set(key, { snapshot, goodAt: now, freshUntil: now + snapshotTtl(snapshot, now), failures: 0, retryAt: 0, lastProblem: null });
+      return { snapshot, problem: null, stale: false };
+    } catch (err) {
+      const problem: EspnProblem = err instanceof EspnError ? err.problem : "unavailable";
+      const failures = (entry?.failures ?? 0) + 1;
+      // A private league or a missing one won't fix itself in 30 seconds; wait the full backoff.
+      const backoff = problem === "unavailable" ? Math.min(MAX_BACKOFF_MS, FIRST_BACKOFF_MS * 2 ** (failures - 1)) : MAX_BACKOFF_MS;
+      const next: CacheEntry = {
+        snapshot: entry?.snapshot ?? null,
+        goodAt: entry?.goodAt ?? 0,
+        freshUntil: 0,
+        failures,
+        retryAt: now + backoff,
+        lastProblem: problem,
+      };
+      cache.set(key, next);
+      const usable = next.snapshot && now - next.goodAt < STALE_LIMIT_MS ? next.snapshot : null;
+      return { snapshot: usable, problem, stale: usable !== null };
+    } finally {
+      inFlight.delete(key);
+    }
+  })();
+  inFlight.set(key, attempt);
+  return attempt;
+}
+
+// ── one kid's view ────────────────────────────────────────────────────────────
+
+export interface TeamView {
+  team: FantasyTeam;
+  teamCount: number;
+  matchup: {
+    week: number;
+    playoff: boolean;
+    bye: boolean;
+    myPoints: number;
+    myProjected: number | null;
+    opponent: { name: string; abbrev: string; points: number; projected: number | null; record: string } | null;
+    /** Whether the week is over and who won it. */
+    result: "won" | "lost" | "tied" | null;
+    starters: FantasyPlayer[];
+    /** Starters whose game hasn't finished yet (to play or playing). */
+    leftToPlay: number;
+    playingNow: number;
+  } | null;
+}
+
+export const recordText = (team: Pick<FantasyTeam, "wins" | "losses" | "ties">): string =>
+  team.ties > 0 ? `${team.wins}-${team.losses}-${team.ties}` : `${team.wins}-${team.losses}`;
+
+/** One team's slice of the league: record, standing, and this week's game. */
+export function teamView(snapshot: LeagueSnapshot, teamId: number): TeamView | null {
+  const team = snapshot.teams.find(candidate => candidate.id === teamId);
+  if (!team) return null;
+  const matchup = snapshot.matchups.find(m => m.home.teamId === teamId || m.away?.teamId === teamId);
+  if (!matchup) {
+    return { team, teamCount: snapshot.teams.length, matchup: null };
+  }
+  const isHome = matchup.home.teamId === teamId;
+  const mine = isHome ? matchup.home : matchup.away!;
+  const theirs = isHome ? matchup.away : matchup.home;
+  const opponentTeam = theirs ? snapshot.teams.find(candidate => candidate.id === theirs.teamId) : undefined;
+  const result = matchup.winner === null ? null
+    : matchup.winner === "tie" ? "tied"
+      : (matchup.winner === "home") === isHome ? "won" : "lost";
+  return {
+    team,
+    teamCount: snapshot.teams.length,
+    matchup: {
+      week: matchup.matchupPeriod,
+      playoff: matchup.playoff,
+      bye: theirs === null,
+      myPoints: mine.points,
+      myProjected: mine.projected,
+      opponent: theirs ? {
+        name: opponentTeam?.name ?? `Team ${theirs.teamId}`,
+        abbrev: opponentTeam?.abbrev ?? "",
+        points: theirs.points,
+        projected: theirs.projected,
+        record: opponentTeam ? recordText(opponentTeam) : "",
+      } : null,
+      result,
+      starters: mine.starters,
+      leftToPlay: mine.starters.filter(player => player.game === "to_play" || player.game === "playing").length,
+      playingNow: mine.starters.filter(player => player.game === "playing").length,
+    },
+  };
+}

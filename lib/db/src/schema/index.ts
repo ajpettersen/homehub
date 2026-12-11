@@ -37,3 +37,4 @@ export * from "./kioskReminders";
 export * from "./kioskSettings";
 export * from "./kioskVoiceSettings";
 export * from "./kioskExitPins";
+export * from "./espnFantasy";

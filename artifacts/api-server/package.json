@@ -32,6 +32,7 @@
     "test:kiosk-exit-pin": "node ./test/run-test.mjs kiosk-exit-pin.test.ts",
     "test:spotify-client": "node ./test/run-test.mjs spotify-client.test.ts",
     "test:spotify-player": "node ./test/run-test.mjs spotify-player.test.ts",
+    "test:espn-fantasy": "node ./test/run-test.mjs espn-fantasy.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
   "dependencies": {
