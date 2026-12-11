@@ -22,6 +22,7 @@ import {
 } from "./sonosClient";
 import { SpotifyError, parseSpeakers, spotifySession, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
 import { spotifySpeakerForRoom } from "./musicPlaces";
+import { noteVoiceNames } from "./voiceVocabulary";
 
 const STATE_FRESH_MS = 3_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
@@ -160,6 +161,7 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
   try {
     const state = await cached!.value;
     lastGood.set(householdId, state);
+    noteVoiceNames(householdId, "rooms", state.rooms.map(room => room.name));
     return { ...state, error: null };
   } catch (err) {
     const error = err instanceof SonosError ? err : new SonosError("unavailable", err instanceof Error ? err.message : "Sonos request failed");

@@ -15,7 +15,8 @@ import { forgetSonosCache, getSonosState, readyRoomsForSpotify } from "../src/li
 import { forgetMusicCache, parsePlaceRooms } from "../src/lib/kioskMusic";
 import { SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
 import type { SpotifyTokenStore } from "../src/lib/spotifyClient";
-import { parseVoiceCommand } from "../src/lib/voiceCommands";
+import { parseVoiceCommand, pickMusic } from "../src/lib/voiceCommands";
+import { forgetVoiceNames, noteVoiceNames, transcriptionPrompt } from "../src/lib/voiceVocabulary";
 import { placeForVoice, runMusicInRooms, type MusicLinks } from "../src/lib/voicePlaces";
 // @ts-expect-error plain JS test helper
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, fakePlay, startFakeSonos } from "./fake-sonos.mjs";
@@ -108,13 +109,69 @@ assert.deepEqual(heardPlace(null, "play the beatles"), { kind: "default" });
 const notThere = heardPlace("garage", "play the beatles in the garage");
 assert.equal(notThere.kind, "reply");
 assert.match((notThere as { reply: string }).reply, /The places I can see are Sport Court, Sport Court 2, Kitchen, Living Room, Upstairs Bath, Upstairs Hall and 4 more\.$/, "Kitchen isn't listed twice");
-assert.match((heardPlace("echo", "play jazz on the echo") as { reply: string }).reply, /^Which one: Kitchen Echo or Office Echo\?$/);
+assert.match((heardPlace("echo", "play jazz on the echo") as { reply: string }).reply, /^Did you mean Kitchen Echo or Office Echo\?$/);
 
 // Voice phrases carry the place through.
 const action = (text: string) => parseVoiceCommand(text, { localTime: "12:00", roomNames: ROOMS.map(room => room.name) });
 assert.deepEqual(action("play the beatles in the sport court"), { type: "music.playlist", name: "beatles", speaker: "sport court", prefer: null });
 assert.deepEqual(action("play shake it off in the sports court and the kitchen"), { type: "music.playlist", name: "shake it off", speaker: "sports court and the kitchen", prefer: null });
 assert.deepEqual(action("play dinner music on the kitchen echo"), { type: "music.playlist", name: "dinner music", speaker: "kitchen echo", prefer: null });
+
+// ── what the owner actually said, as transcribed ──
+// "Play holey's playlist in the Sporkord." with rooms Sport Court and Sport Court 2.
+{
+  const house: PlaceRoom[] = [{ id: "RA", name: "Sport Court" }, { id: "RB", name: "Sport Court 2" }];
+  const heard = "Play holey's playlist in the Sporkord.";
+  const said = parseVoiceCommand(heard, { localTime: "12:00", roomNames: house.map(room => room.name) });
+  assert.deepEqual(said, { type: "music.playlist", name: "holey's", speaker: "sporkord", prefer: "playlist" });
+  assert.deepEqual(placeForVoice("sporkord", heard, house, []), { kind: "rooms", rooms: [house[0]] }, "the base name unless a number was said");
+  assert.deepEqual(placeForVoice("sporkord two", "play it in the sporkord two", house, []), { kind: "rooms", rooms: [house[1]] });
+  assert.deepEqual(placeForVoice("sports cord 2", "play dinner in the sports cord 2", house, []), { kind: "rooms", rooms: [house[1]] });
+  assert.deepEqual(placeForVoice("sport court", "play dinner in the sport court", house, []), { kind: "rooms", rooms: [house[0]] });
+  // Too close to call: ask, don't fail.
+  const close = placeForVoice("porch", "play dinner on the porch", [{ id: "P1", name: "Porch" }, { id: "P2", name: "Perch" }, ...house], []);
+  assert.deepEqual(close, { kind: "rooms", rooms: [{ id: "P1", name: "Porch" }] });
+  const unsure = placeForVoice("sport cart", "play dinner in the sport cart", [{ id: "C1", name: "Sport Cart" }, { id: "C2", name: "Sport Card" }], []);
+  assert.equal(unsure.kind, "rooms", "an exact name still wins");
+  const both = placeForVoice("spor cord", "play dinner in the spor cord", [{ id: "C1", name: "Sport Cord" }, { id: "C2", name: "Sport Card" }], []);
+  assert.deepEqual(both, { kind: "reply", reply: "Did you mean Sport Cord or Sport Card?" });
+
+  // "holey's" is the household's "Hailey's Mix" (said with "playlist").
+  const playlists = [{ id: "p1", name: "Hailey's Mix" }, { id: "p2", name: "Dinner" }, { id: "p3", name: "Road Trip" }];
+  assert.deepEqual(pickMusic(said as Extract<typeof said, { type: "music.playlist" }>, playlists), { kind: "playlist", id: "p1", name: "Hailey's Mix" });
+  assert.deepEqual(pickMusic({ type: "music.playlist", name: "holly's", speaker: null, prefer: "playlist" }, [...playlists, { id: "p4", name: "Holly's Songs" }]),
+    { kind: "playlist", id: "p4", name: "Holly's Songs" }, "the closer of two");
+  assert.deepEqual(pickMusic({ type: "music.playlist", name: "haileys", speaker: null, prefer: "playlist" }, [{ id: "a", name: "Hailey's Mix" }, { id: "b", name: "Hailey's Bedtime" }]),
+    { kind: "reply", reply: "Did you mean Hailey's Mix or Hailey's Bedtime?" });
+  // Without "playlist", a loose guess doesn't take over a real Spotify search.
+  assert.equal(pickMusic({ type: "music.playlist", name: "hells bells", speaker: null, prefer: null }, playlists).kind, "search");
+  assert.equal(pickMusic({ type: "music.playlist", name: "hells", speaker: null, prefer: null }, playlists).kind, "search");
+
+  // No Echo talk when Spotify only lists the Sonos rooms themselves.
+  const missingRoom = placeForVoice("garage", "play dinner in the garage", house, [{ id: "s", name: "Sport Court", type: "Speaker" }]);
+  assert.equal((missingRoom as { reply: string }).reply, "I can't see the garage right now. The places I can see are Sport Court and Sport Court 2.");
+  const withEcho = placeForVoice("garage", "play dinner in the garage", house, [{ id: "e", name: "Kitchen Echo", type: "Speaker" }]);
+  assert.match((withEcho as { reply: string }).reply, /If it's an Echo/);
+  // The sound-alike counts as having said the place, so the AI step's pick of it stands.
+  assert.equal(placeNamedIn("Sport Court", heard), true);
+  assert.equal(placeNamedIn("Sport Court", "play holey's playlist"), false);
+}
+
+// ── words the transcription should expect ──
+{
+  assert.equal(transcriptionPrompt(77), "A family talking to their kitchen wall screen: timers, reminders, chores, meals, weather, calendar, music.");
+  noteVoiceNames(77, "rooms", ["Sport Court", "Sport Court 2"]);
+  noteVoiceNames(77, "speakers", ["Sport Court + 1", "Kitchen Echo", "Kitchen Echo"]);
+  noteVoiceNames(77, "playlists", ["Hailey's Mix", "Dinner<script>\u0007"]);
+  noteVoiceNames(77, "people", ["Hailey", "Ella"]);
+  assert.equal(transcriptionPrompt(77),
+    "A family talking to their kitchen wall screen: timers, reminders, chores, meals, weather, calendar, music. Names: Hailey, Ella. Rooms: Sport Court, Sport Court 2. Speakers: Kitchen Echo. Playlists: Hailey's Mix, Dinner script.");
+  noteVoiceNames(78, "playlists", Array.from({ length: 50 }, (_, i) => `Playlist number ${i} ${"x".repeat(60)}`));
+  assert.ok(transcriptionPrompt(78).length <= 700, "capped");
+  assert.equal(transcriptionPrompt(77, Date.now() + 25 * 60 * 60_000), "A family talking to their kitchen wall screen: timers, reminders, chores, meals, weather, calendar, music.", "old names expire");
+  forgetVoiceNames(77);
+  forgetVoiceNames(78);
+}
 
 // The screen's "play here" rooms.
 assert.equal(parsePlaceRooms({}), null);

@@ -8,6 +8,8 @@
 // speaker, the Sonos room wins: Sonos rooms also show up in Spotify's list
 // under the same name, and grouping only works through Sonos.
 
+import { pickSoundAlike, soundsNamedIn } from "./soundAlike";
+
 export interface PlaceRoom { id: string; name: string }
 export interface PlaceSpeaker { id: string; name: string; type?: string }
 
@@ -129,8 +131,22 @@ export function matchPlaces(spoken: string, rooms: PlaceRoom[], speakers: PlaceS
   let speaker: PlaceSpeaker | null = null;
   for (const part of parts) {
     const fits = <T extends { name: string }>(items: T[], fit: "exact" | "partial") => items.filter(item => placeFit(part, item.name) === fit);
-    const exactRooms = fits(rooms, "exact");
-    const exactSpeakers = fits(speakers, "exact");
+    // Spelled exactly beats a typo match: "porch" is the Porch, not also the Perch.
+    const spelled = <T extends { name: string }>(items: T[]) => {
+      const key = placeTokens(part).join(" ");
+      const same = items.filter(item => placeTokens(item.name).join(" ") === key);
+      if (same.length) return same;
+      const near = fits(items, "exact");
+      // Two near misses ("spor cord" for "Sport Cord" and "Sport Card"): the one it sounds most like, if clearly.
+      if (near.length < 2) return near;
+      const best = pickSoundAlike(part, near, item => item.name, { minScore: 0 });
+      return best.kind === "match" ? [best.item] : best.kind === "ambiguous" ? best.options : near;
+    };
+    const exactRooms = spelled(rooms);
+    const exactSpeakers = spelled(speakers);
+    if (exactRooms.length > 1 && !exactRooms.every(room => words(room.name) === words(exactRooms[0].name))) {
+      return { kind: "ambiguous", options: exactRooms.map(room => room.name) };
+    }
     const partialRooms = exactRooms.length || exactSpeakers.length ? [] : fits(rooms, "partial");
     const partialSpeakers = exactRooms.length || exactSpeakers.length || partialRooms.length ? [] : fits(speakers, "partial");
     // Rooms first: "upstairs" plays in every room with that word in its name.
@@ -140,7 +156,24 @@ export function matchPlaces(spoken: string, rooms: PlaceRoom[], speakers: PlaceS
       continue;
     }
     const speakersHere = exactSpeakers.length ? exactSpeakers : partialSpeakers;
-    if (speakersHere.length === 0) return { kind: "none" };
+    if (speakersHere.length === 0) {
+      // Nothing by spelling: what it sounds like ("Sporkord" for "Sport Court"). Sonos rooms first on a tie.
+      const roomNames = new Set(rooms.map(room => words(room.name)));
+      const candidates: Array<{ room?: PlaceRoom; speaker?: PlaceSpeaker; name: string }> = [
+        ...rooms.map(room => ({ room, name: room.name })),
+        ...speakers.filter(item => !roomNames.has(words(item.name.replace(/\s*\+\s*\d+\s*$/, "")))).map(item => ({ speaker: item, name: item.name })),
+      ];
+      const heard = pickSoundAlike(part, candidates, candidate => candidate.name);
+      if (heard.kind === "none") return { kind: "none" };
+      if (heard.kind === "ambiguous") return { kind: "ambiguous", options: heard.options.map(candidate => candidate.name) };
+      if (heard.item.room) {
+        if (!foundRooms.some(found => found.id === heard.item.room!.id)) foundRooms.push(heard.item.room);
+        continue;
+      }
+      if (speaker && speaker.id !== heard.item.speaker!.id) return { kind: "mixed" };
+      speaker = heard.item.speaker!;
+      continue;
+    }
     if (speakersHere.length > 1) return { kind: "ambiguous", options: speakersHere.map(item => item.name) };
     if (speaker && speaker.id !== speakersHere[0].id) return { kind: "mixed" };
     speaker = speakersHere[0];
@@ -159,7 +192,9 @@ export function placeNamedIn(name: string, said: string): boolean {
   if (meansEverywhere(name)) return /\b(everywhere|every room|whole house|all (?:the )?(?:rooms|speakers)|all over)\b/.test(words(said));
   const spoken = words(said).split(" ").map(stem);
   return placeTokens(name).some(word => word.length >= 3 && !/^(room|the|and|our|my)$/.test(word)
-    && spoken.some(token => sameWord(token, word)));
+    && spoken.some(token => sameWord(token, word)))
+    // Or something that sounds like it: "the Sporkord" names the Sport Court.
+    || soundsNamedIn(name, said);
 }
 
 /**
@@ -193,12 +228,12 @@ export function spokenPlace(names: string[]): string {
 }
 
 /** What to say when nothing by that name can be seen. */
-export function placeNotFoundReply(spoken: string, known: string[]): string {
+export function placeNotFoundReply(spoken: string, known: string[], hasOtherSpeakers = known.length > 0): string {
   const said = cleanPlaceName(spoken);
   const shown = known.slice(0, SPOKEN_PLACES_MAX).map(cleanPlaceName);
   if (known.length > SPOKEN_PLACES_MAX) shown.push(`${known.length - SPOKEN_PLACES_MAX} more`);
   const list = shown.length ? ` The places I can see are ${shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`}.` : "";
-  return `I can't see ${/^(the |my |our )/i.test(said) ? said : `the ${said}`} right now. If it's an Echo, say "Alexa, play Spotify" on it once, then try again.${list}`;
+  return `I can't see ${/^(the |my |our )/i.test(said) ? said : `the ${said}`} right now.${hasOtherSpeakers || /\b(echo|alexa|dot)\b/i.test(spoken) ? ` If it's an Echo, say "Alexa, play Spotify" on it once, then try again.` : ""}${list}`;
 }
 
 /** What to say when Spotify can't see the Sonos room it should play on. */

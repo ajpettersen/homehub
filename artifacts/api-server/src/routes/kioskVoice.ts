@@ -9,6 +9,7 @@ import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
 import { noteIssuedLine } from "../lib/voiceSpeech";
+import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
 import { MAX_SCREEN_TIMERS, runVoiceAi, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
@@ -85,6 +86,25 @@ function checkTranscribeLimit(_req: Request, res: Response, next: NextFunction) 
   next();
 }
 
+/** Family first names are read at most every 10 minutes; the rest comes from the Music tab's polling. */
+const FAMILY_NAMES_FRESH_MS = 10 * 60_000;
+const familyNamesAt = new Map<number, number>();
+
+async function transcriptionPromptFor(householdId: number): Promise<string> {
+  if (Date.now() - (familyNamesAt.get(householdId) ?? 0) > FAMILY_NAMES_FRESH_MS) {
+    familyNamesAt.set(householdId, Date.now());
+    try {
+      const rows = await db.select({ name: familyMembersTable.name }).from(familyMembersTable)
+        .where(eq(familyMembersTable.householdId, householdId)).limit(20);
+      noteVoiceNames(householdId, "people", rows.map(row => row.name.split(" ")[0] ?? ""));
+    } catch {
+      // Names only help; transcribe without them.
+      familyNamesAt.delete(householdId);
+    }
+  }
+  return transcriptionPrompt(householdId);
+}
+
 router.post("/kiosk/voice/transcribe", requireKioskPairing, checkTranscribeLimit, readAudioBody, async (req, res) => {
   try {
     const audio = req.body;
@@ -102,7 +122,8 @@ router.post("/kiosk/voice/transcribe", requireKioskPairing, checkTranscribeLimit
       file: new File([new Uint8Array(audio)], `clip.${clip.format}`, { type: AUDIO_MIME[clip.format] }),
       model: TRANSCRIBE_MODEL,
       language: "en",
-      prompt: "A family talking to their kitchen wall screen: timers, reminders, chores, meals, weather, calendar.",
+      // The household's room, speaker, playlist and family names, so they're heard right. Never logged.
+      prompt: await transcriptionPromptFor(getKioskScope(res).householdId),
     }, { timeout: TRANSCRIBE_TIMEOUT_MS, maxRetries: 0 }); // A retry could be billed twice for one clip.
     res.json({ text: (result.text ?? "").trim().slice(0, VOICE_TEXT_MAX) });
   } catch (err) {

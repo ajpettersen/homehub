@@ -475,6 +475,14 @@ Things to know:
   clear, and remembers the last place in localStorage. Sonos's Control API
   has no documented way to load Spotify content by id, so Spotify Connect is
   the only route. Test: `test:music-places`.
+- **Misheard names** ("Sporkord" for Sport Court, "holey's" for Hailey's): the
+  transcription prompt lists the household's rooms, speakers, playlists and
+  first names (`lib/voiceVocabulary.ts`, filled from the Music tab's own
+  polling, never logged). When spelling finds nothing, `lib/soundAlike.ts`
+  compares a rough sound key plus spelling, run together; a clear winner
+  plays, two close ones get "Did you mean A or B?". A numbered room ("Sport
+  Court 2") only wins when the number was said. Playlists guess loosely only
+  when "playlist" was said, so a real Spotify search isn't taken over.
 - `SONOS_LOGIN_URL` / `SONOS_API_URL` point at a fake Sonos for local testing
   and are ignored in production: `node artifacts/api-server/test/fake-sonos.mjs`
   serves one on port 5071 (connecting "signs in" at once). Tests:
