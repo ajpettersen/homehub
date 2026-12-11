@@ -1,0 +1,92 @@
+import { Sandwich } from "lucide-react";
+
+/**
+ * School lunch on the wall screen's Home, on school-day mornings: what each
+ * kid's school serves today (from Nutrislice, Settings → Calendar & weather).
+ */
+
+export interface LunchDay { date: string; entrees: string[]; sides: string[]; note: string | null }
+export interface KioskLunch { label: string; status: "ok" | "pending" | "failed"; today: LunchDay | null; tomorrow: LunchDay | null }
+export interface KioskSchool { recess: { label: string; time: string } | null; lunches: KioskLunch[] }
+
+/** Lunch shows until this time on the screen's clock (it's served around 11–12:30). */
+const LUNCH_UNTIL_MINUTES = 12 * 60 + 30;
+
+/** Calendar events that mean "no school" (all-day ones only). */
+const NO_SCHOOL = /no school|school (is )?closed|\b(winter|spring|christmas|holiday|thanksgiving|fall|mid-?winter|summer) break\b|teacher (work|prep|in-?service)|staff development|non[- ]?school day|snow day|e-?learning day|distance learning day/i;
+
+interface DayEvent { title: string; start: string; end: string | null; allDay: boolean }
+
+function addDays(dateOnly: string, days: number): string {
+  const date = new Date(`${dateOnly}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+/**
+ * Whether `date` is a school day: a weekday, with no all-day "No school" or
+ * break event on the family calendar, and (when a lunch menu is set and
+ * read) a menu with lunch on it. Nutrislice has no lunch on days off.
+ */
+export function isSchoolDay(date: string, events: DayEvent[], school: KioskSchool | null | undefined): boolean {
+  const dow = new Date(`${date}T12:00:00Z`).getUTCDay();
+  if (dow === 0 || dow === 6) return false;
+  const offToday = events.some(event => {
+    if (!event.allDay || !NO_SCHOOL.test(event.title)) return false;
+    const last = event.end && event.end > event.start ? addDays(event.end, -1) : event.start;
+    return event.start <= date && date <= last;
+  });
+  if (offToday) return false;
+  const read = (school?.lunches ?? []).filter(lunch => lunch.status === "ok");
+  if (read.length === 0) return true;
+  return read.some(lunch => {
+    const day = lunch.today?.date === date ? lunch.today : lunch.tomorrow?.date === date ? lunch.tomorrow : null;
+    return !!day && day.entrees.length > 0;
+  });
+}
+
+/** Today's lunches worth showing now, or none (not a school day, past lunchtime, nothing on the menu). */
+export function lunchesToShow(school: KioskSchool | null | undefined, today: string, now: Date, schoolDay: boolean): Array<{ label: string; day: LunchDay }> {
+  if (!school || !schoolDay) return [];
+  if (now.getHours() * 60 + now.getMinutes() >= LUNCH_UNTIL_MINUTES) return [];
+  return school.lunches.flatMap(lunch => lunch.today && lunch.today.date === today && lunch.today.entrees.length > 0 ? [{ label: lunch.label, day: lunch.today }] : []);
+}
+
+const CHROME = { normal: 64, compact: 56 };
+const ONE_MENU = { normal: 84, compact: 72 };
+const MENU_ROW = { normal: 52, compact: 46 };
+
+export function lunchCardHeight(count: number, compact: boolean): number {
+  if (count === 0) return 0;
+  const size = compact ? "compact" : "normal";
+  return CHROME[size] + (count === 1 ? ONE_MENU[size] : count * MENU_ROW[size]);
+}
+
+const or = (names: string[]) => names.length <= 1 ? names[0] ?? "" : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+
+export function LunchCard({ lunches, glass, compact, height }: { lunches: Array<{ label: string; day: LunchDay }>; glass: string; compact: boolean; height: number }) {
+  const one = lunches.length === 1 ? lunches[0] : null;
+  return (
+    <section className={`flex shrink-0 flex-col overflow-hidden rounded-[1.75rem] ${compact ? "px-4 py-2" : "px-5 py-3"} ${glass}`} style={{ height }} aria-label="School lunch today">
+      <h2 className="flex h-10 shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-500/15 text-orange-700 dark:text-orange-300"><Sandwich className="h-5 w-5" /></span>
+        <span className="min-w-0 flex-1 truncate uppercase tracking-[0.14em]">{one ? `${one.label}'s lunch today` : "School lunch today"}</span>
+      </h2>
+      {one ? (
+        <div className="flex min-h-0 flex-1 flex-col justify-center">
+          <p className={`truncate font-semibold leading-tight ${compact ? "text-2xl" : "text-3xl"}`}>{or(one.day.entrees)}</p>
+          {one.day.sides.length > 0 && <p className={`mt-1 truncate text-muted-foreground ${compact ? "text-base" : "text-lg"}`}>with {one.day.sides.join(" · ")}</p>}
+        </div>
+      ) : (
+        <ul className="flex min-h-0 flex-1 flex-col justify-center">
+          {lunches.map(lunch => (
+            <li key={lunch.label} className="flex min-w-0 items-baseline gap-3" style={{ height: MENU_ROW[compact ? "compact" : "normal"] }}>
+              <span className="w-24 shrink-0 truncate text-lg font-bold text-orange-700 dark:text-orange-300">{lunch.label}</span>
+              <span className={`min-w-0 flex-1 truncate font-semibold ${compact ? "text-xl" : "text-2xl"}`}>{or(lunch.day.entrees)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}

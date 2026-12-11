@@ -9,8 +9,20 @@
 //   window.__kioskFake = "long"    busy, with very long titles
 //   window.__kioskFake = "loading" calendars still downloading (right after a server restart)
 //   window.__kioskFake = "partial" AJ loaded, Emily still downloading
+//   window.__kioskFakeTime = "08:15"  run the screen's clock at that time today (school-morning lunch, recess)
+// Busy and long include hourly weather (snow at recess), "Brody's recess" at 1 PM and Brody's school lunch.
 // Reload the page to go back to real data.
 (() => {
+  if (window.__kioskFakeTime && !window.__RealDate) {
+    const RealDate = Date; window.__RealDate = RealDate;
+    const [h, m] = window.__kioskFakeTime.split(":").map(Number);
+    const target = new RealDate(); target.setHours(h, m, 0, 0);
+    const offset = target.getTime() - RealDate.now();
+    window.Date = class extends RealDate {
+      constructor(...args) { if (args.length === 0) super(RealDate.now() + offset); else super(...args); }
+      static now() { return RealDate.now() + offset; }
+    };
+  }
   const real = window.__realFetch || window.fetch; window.__realFetch = real;
   window.fetch = async (input, init) => {
     const response = await real(input, init);
@@ -41,7 +53,7 @@
     // A family thing late today, after the work meetings, so Home has to choose.
     add("Emily", "Family movie night", at(0, 19, 30), at(0, 21, 30));
     // All-day and multi-day: bars along the top.
-    add("Emily", "No school – teacher workday", day(0), day(1), true);
+    add("Emily", "No school – teacher workday", day(monday + 7), day(monday + 8), true);
     add("AJ", "Cabin weekend", day(monday + 4), day(monday + 7), true);
     add("Emily", "Grandma visiting", day(monday + 2), day(monday + 5), true);
     add("AJ", "Chicago work trip", at(monday + 8, 6), at(monday + 10, 20), false, "work");
@@ -77,11 +89,27 @@
     // Kids oldest first (Noah, Emma, Liam): chores group in that order. Two grocery asks waiting.
     const kids = [people[2], people[0], people[1]].map(([name, color, initials], i) => ({ id: `k${[2, 0, 1][i]}`, name, color, initials }));
     const groceryRequests = [{ id: "g1", text: "Goldfish crackers", personName: "Emma" }, { id: "g2", text: "Strawberry yogurt tubes", personName: "Liam" }];
+    // Hourly: cold, light snow around midday today, clear tomorrow.
+    weather.hourly = [0, 1].flatMap(n => Array.from({ length: 24 }, (_, h) => ({
+      time: `${day(n)}T${String(h).padStart(2, "0")}:00`,
+      tempF: n === 0 ? Math.round(22 + 12 * Math.sin((h - 9) / 24 * Math.PI * 2 * 0.9)) : 18 + Math.round(h / 3),
+      feelsLikeF: n === 0 ? Math.round(16 + 12 * Math.sin((h - 9) / 24 * Math.PI * 2 * 0.9)) : 12 + Math.round(h / 3),
+      code: n === 0 ? (h >= 11 && h <= 15 ? 73 : h >= 16 ? 3 : 2) : 0,
+      isDay: h >= 7 && h < 17,
+      snowDepthIn: 3,
+    })));
+    const lunchDay = (n, entrees, sides) => ({ date: day(n), entrees, sides, note: null });
+    const school = {
+      recess: { label: "Brody's recess", time: "13:00" },
+      lunches: [{ label: "Brody", status: "ok", today: lunchDay(0, ["Beef Hot Dog", "Veggie Dog"], ["French Fries", "Steamed Green Beans", "Fresh Sliced Bell Peppers", "Fruit Choice"]),
+        tomorrow: lunchDay(1, ["Cheese Tortellini"], ["Garlic Toast", "Steamed Broccoli"]) }],
+    };
+    if (window.__kioskFakeTwoLunches) school.lunches.push({ label: "Emma", status: "ok", today: lunchDay(0, ["Orange Chicken", "Teriyaki Tofu Bowl"], ["Brown Rice"]), tomorrow: null });
     const mode = window.__kioskFake || "busy";
-    if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
-    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const g of groceryRequests) g.text += " the big family-size box please"; }
-    const merged = { ...s, weather, meals, chores, reminders, points, kids, groceryRequests, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; school.recess.label = "Brody and Emma's afternoon recess"; for (const l of school.lunches) { l.label = "Maximilian-Alexander"; l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const g of groceryRequests) g.text += " the big family-size box please"; }
+    const merged = { ...s, weather, school, meals, chores, reminders, points, kids, groceryRequests, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };
