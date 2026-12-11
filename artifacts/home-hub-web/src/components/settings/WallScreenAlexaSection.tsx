@@ -131,7 +131,7 @@ export function WallScreenAlexaSection() {
             <div className="text-sm">
               <p className="font-semibold text-foreground">Echos the wall screen can play on</p>
               <ul className="mt-1 list-disc pl-5 text-muted-foreground">
-                {connection.echos.map(echo => <li key={echo.name} className="break-words">{echo.name}{echo.group ? " (speaker group)" : ""}</li>)}
+                {connection.echos.map((echo, index) => <li key={`${index}:${echo.name}`} className="break-words">{echo.name}{echo.group ? " (speaker group)" : ""}</li>)}
               </ul>
             </div>
           )}
