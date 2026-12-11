@@ -39,6 +39,15 @@ import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 
 const router = Router();
 
+/** How long the summary waits on a slow outside service before answering without it. */
+const SLOW_SOURCE_WAIT_MS = 3_000;
+function withinTime<T, F>(work: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<F>(resolve => { timer = setTimeout(() => resolve(fallback), ms); timer.unref?.(); });
+  work.catch(() => undefined);
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 // Meal plan weeks start Monday everywhere (see CLAUDE.md "Data model gotchas").
 function mondayOf(dateOnly: string): string {
   const day = new Date(`${dateOnly}T00:00:00Z`).getUTCDay();
@@ -134,7 +143,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         eq(mealPlansTable.weekStart, weekStart),
       )),
       calendarSources.length > 0
-        ? getKioskCalendar(calendarSources).catch(() => ({ events: [], errors: calendarSources.map(source => source.label) }))
+        ? getKioskCalendar(calendarSources).catch(() => ({ events: [], errors: calendarSources.map(source => source.label), pending: [] as string[] }))
         : Promise.resolve(null),
       feeds.location ? getKioskWeather(feeds.location.latitude, feeds.location.longitude) : Promise.resolve(null),
       Promise.all([
@@ -150,7 +159,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       // Hatch is an unofficial service; a failure there must never take the screen down.
       loadHatchAccount(scope.householdId)
         .then(found => found
-          ? getHatchSnapshot(found.account).then(snapshot => ({ configured: true, snapshot }))
+          // Hatch's cloud can be slow; the screen shows without alarms rather than wait.
+          ? withinTime(getHatchSnapshot(found.account), SLOW_SOURCE_WAIT_MS, null).then(snapshot => ({ configured: true, snapshot }))
           : { configured: false, snapshot: null })
         .catch(() => ({ configured: false, snapshot: null })),
       db.select().from(kioskRemindersTable).where(and(
@@ -223,7 +233,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       }),
       calendar: calendar === null
         ? { configured: false, events: [], failedCalendars: [] }
-        : { configured: true, events: calendar.events, failedCalendars: calendar.errors },
+        // `pending`: still downloading for the first time; the next refresh has them.
+        : { configured: true, events: calendar.events, failedCalendars: calendar.errors, pending: calendar.pending },
     });
   } catch (err) {
     req.log.error({ err }, "Failed to build kiosk summary");
