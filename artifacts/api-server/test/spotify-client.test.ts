@@ -257,7 +257,7 @@ commandAnswer = () => new Response(null, { status: 204 });
 calls.length = 0;
 await runMusicCommand(1, { kind: "volume", percent: 55 }, config, store);
 await runMusicCommand(1, { kind: "transfer", deviceId: "kitchen" }, config, store);
-await runMusicCommand(1, { kind: "play", playlistId: "abc123", deviceId: "kitchen" }, config, store);
+await runMusicCommand(1, { kind: "play", playlistId: "abc123", deviceId: "kitchen" }, config, store, true);
 const commands = calls.filter(call => call.url.pathname !== "/v1/me/playlists");
 assert.equal(commands[0].method, "PUT");
 assert.equal(commands[0].url.pathname + commands[0].url.search, "/v1/me/player/volume?volume_percent=55");

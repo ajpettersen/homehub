@@ -61,12 +61,13 @@ export const spotifyTokenStore: SpotifyTokenStore = {
     const [row] = await db.select({
       encryptedRefreshToken: spotifyConnectionsTable.encryptedRefreshToken,
       needsReconnect: spotifyConnectionsTable.needsReconnect,
+      spotifyUserId: spotifyConnectionsTable.spotifyUserId,
     }).from(spotifyConnectionsTable).where(eq(spotifyConnectionsTable.householdId, householdId)).limit(1);
     if (!row) return null;
     const refreshToken = decryptSecret(row.encryptedRefreshToken, sessionSecret(), SPOTIFY_TOKEN_PURPOSE);
     // A token that won't decrypt (SESSION_SECRET changed) is as good as revoked.
-    if (!refreshToken) return { refreshToken: "", needsReconnect: true };
-    return { refreshToken, needsReconnect: row.needsReconnect };
+    if (!refreshToken) return { refreshToken: "", needsReconnect: true, spotifyUserId: row.spotifyUserId };
+    return { refreshToken, needsReconnect: row.needsReconnect, spotifyUserId: row.spotifyUserId };
   },
   async saveRefreshToken(householdId, refreshToken) {
     await db.update(spotifyConnectionsTable)

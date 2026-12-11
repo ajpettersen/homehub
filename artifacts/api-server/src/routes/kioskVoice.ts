@@ -26,6 +26,7 @@ import {
   type SpokenEvent,
   type VoiceAction,
   planMusic,
+  searchPlayReply,
   speakTime,
   voiceNeedsAi,
   weatherWords,
@@ -36,6 +37,8 @@ import { countLiveReminders } from "./reminders";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
+import { getAllowExplicit } from "../lib/kioskMusicSettings";
+import { pickBestResult, searchMusic } from "../lib/musicSearch";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
@@ -315,7 +318,9 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
 
 /**
  * Music by voice: the same playback-only commands as the Music tab, through
- * lib/kioskMusic.ts (its playlist check and command limit still apply).
+ * lib/kioskMusic.ts (its playlist check and command limit still apply). A
+ * name that isn't one of the household's playlists becomes a Spotify search
+ * (lib/musicSearch.ts: same search limit, same explicit setting).
  */
 async function runVoiceMusic(action: Extract<VoiceAction, { type: `music.${string}` }>, scope: KioskScope) {
   const config = spotifyConfig();
@@ -324,8 +329,28 @@ async function runVoiceMusic(action: Extract<VoiceAction, { type: `music.${strin
   if (state.error) return { done: false, reply: voiceProblem(state.error.problem) };
   const plan = planMusic(action, state);
   if (plan.kind === "reply") return { done: false, reply: plan.reply };
+  if (plan.kind === "search") {
+    try {
+      const allowExplicit = await getAllowExplicit(scope.householdId);
+      const results = await searchMusic(scope.householdId, plan.query, allowExplicit, config, spotifyTokenStore);
+      const best = pickBestResult(plan.query, results, plan.prefer);
+      if (!best) {
+        return {
+          done: false,
+          reply: results.hiddenExplicit > 0
+            ? `What I found for ${plan.query} is marked explicit, and explicit music is off.`
+            : `I couldn't find ${plan.query} on Spotify.`,
+        };
+      }
+      await runMusicCommand(scope.householdId, { kind: "play_item", item: { type: best.type, id: best.id }, deviceId: plan.deviceId }, config, spotifyTokenStore, allowExplicit);
+      return { done: true, reply: searchPlayReply(best, allowExplicit, plan.where) };
+    } catch (err) {
+      return { done: false, reply: voiceProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
+    }
+  }
   try {
-    await runMusicCommand(scope.householdId, plan.command, config, spotifyTokenStore);
+    const allowExplicit = plan.command.kind === "play" ? await getAllowExplicit(scope.householdId) : false;
+    await runMusicCommand(scope.householdId, plan.command, config, spotifyTokenStore, allowExplicit);
     return { done: true, reply: plan.reply };
   } catch (err) {
     return { done: false, reply: voiceProblem(err instanceof SpotifyError ? err.problem : "unavailable") };

@@ -80,6 +80,9 @@ export type SpotifyProblem =
   | "no_device" // nothing is playing anywhere, so there's nothing to pause/skip
   | "restricted" // the speaker refused this command (e.g. skipping during an ad)
   | "unknown_playlist" // the screen asked for a playlist that isn't one of the household's
+  | "explicit" // explicit music is off, and what was picked is (all) marked explicit
+  | "cant_filter" // explicit music is off, and Spotify won't show us what's inside a playlist to check it
+  | "not_found" // the song, album, artist or playlist isn't on Spotify (anymore)
   | "rate_limited"
   | "unavailable";
 
@@ -99,6 +102,9 @@ export function problemMessage(problem: SpotifyProblem): string {
     case "no_device": return "Nothing is playing right now. Pick a speaker to play on.";
     case "restricted": return "That speaker didn't allow that right now.";
     case "unknown_playlist": return "That playlist isn't on this screen's list anymore. Pick another one.";
+    case "explicit": return "That's marked explicit, and explicit music is off. A parent can change that in HomeHub's Settings → Wall Screen.";
+    case "cant_filter": return "Spotify doesn't let HomeHub look inside that playlist to skip explicit songs, so it can't play while explicit music is off. Try an album or artist instead.";
+    case "not_found": return "Spotify couldn't find that anymore. Try searching again.";
     case "rate_limited": return "Spotify asked us to slow down. Try again in a moment.";
     case "unavailable": return "Spotify isn't available right now.";
   }
@@ -358,7 +364,8 @@ export function parsePlaylists(body: unknown, limit = 12): MusicPlaylist[] {
 
 /** Where the refresh token lives (the database in the app; a fake in tests). */
 export interface SpotifyTokenStore {
-  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean } | null>;
+  /** `spotifyUserId`: the connected account's id, to tell its own playlists from others'. */
+  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean; spotifyUserId?: string | null } | null>;
   /** Called when Spotify rotates the refresh token. */
   saveRefreshToken(householdId: number, refreshToken: string): Promise<void>;
   markNeedsReconnect(householdId: number): Promise<void>;

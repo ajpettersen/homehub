@@ -32,6 +32,7 @@ const allowedTests = new Set([
     "kiosk-exit-pin.test.ts",
     "spotify-client.test.ts",
     "spotify-player.test.ts",
+    "music-search.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);
