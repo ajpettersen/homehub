@@ -6,7 +6,9 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from './adjustPointsInput';
 export * from './aiMemory';
+export * from './childPoints';
 export * from './childWallet';
 export * from './chore';
 export * from './choreFrequency';
@@ -122,6 +124,9 @@ export * from './person';
 export * from './personalSetupInput';
 export * from './personalSetupInputColor';
 export * from './personalSetupResult';
+export * from './pointsOverview';
+export * from './pointTransaction';
+export * from './pointTransactionType';
 export * from './property';
 export * from './propertyDependencyCounts';
 export * from './propertyType';
@@ -136,6 +141,12 @@ export * from './recipeStepAudioMimeType';
 export * from './recommendedExercise';
 export * from './recommendWorkoutInput';
 export * from './redeemedHouseholdInvite';
+export * from './redeemRewardInput';
+export * from './reward';
+export * from './rewardInput';
+export * from './rewardRequest';
+export * from './rewardRequestSource';
+export * from './rewardRequestStatus';
 export * from './saveWorkoutWeekPlanInput';
 export * from './scanPantryBody';
 export * from './searchGroceryCatalogParams';
@@ -146,6 +157,7 @@ export * from './storeDepartment';
 export * from './storeInput';
 export * from './storeInputDepartmentsItem';
 export * from './suggestMealsResult';
+export * from './takeBackResult';
 export * from './todoItem';
 export * from './todoItemBulkEntry';
 export * from './todoItemBulkInput';

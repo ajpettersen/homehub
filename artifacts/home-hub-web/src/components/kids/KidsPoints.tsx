@@ -1,0 +1,495 @@
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  useGetPoints, getGetPointsQueryKey,
+  useGetPointHistory, getGetPointHistoryQueryKey,
+  useAdjustPoints,
+  useTakeBackChorePoints,
+  useCreateReward,
+  useUpdateReward,
+  useDeleteReward,
+  useRedeemReward,
+  useApproveRewardRequest,
+  useDeclineRewardRequest,
+  getGetChoresQueryKey,
+  type ChildPoints,
+  type Reward,
+} from "@workspace/api-client-react";
+import { AlertTriangle, Check, Gift, Minus, Pencil, Plus, Star, Trash2, Undo2, X } from "lucide-react";
+import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
+
+// Kids → Points: each kid's balance and history, the rewards parents set up,
+// and requests kids made at the wall screen. Only parents change anything;
+// the server checks that too.
+
+function errorText(err: unknown, fallback: string) {
+  const message = (err as { data?: { error?: unknown } } | null)?.data?.error;
+  return typeof message === "string" && message ? message : fallback;
+}
+
+function pts(n: number) {
+  return `${n.toLocaleString()} ${Math.abs(n) === 1 ? "pt" : "pts"}`;
+}
+
+const inputClass = "w-full bg-background border-2 border-border rounded-xl px-3 py-2 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all";
+const primaryButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:bg-primary/90 transition-colors disabled:opacity-50";
+const quietButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-muted text-foreground font-bold text-sm hover:bg-foreground hover:text-background transition-colors disabled:opacity-50";
+
+function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-foreground/20 backdrop-blur-sm animate-in fade-in duration-200" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="bg-card w-full max-w-md rounded-[2rem] shadow-2xl border-2 border-border overflow-hidden animate-in zoom-in-95 duration-300">
+        <div className="px-6 py-4 border-b border-border/50 flex items-center justify-between bg-muted/30">
+          <h2 className="font-serif text-xl font-bold text-foreground">{title}</h2>
+          <button onClick={onClose} aria-label="Close" className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-muted text-muted-foreground transition-colors">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="p-6">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function AdjustModal({ kid, onClose, onDone }: { kid: ChildPoints; onClose: () => void; onDone: () => void }) {
+  const adjust = useAdjustPoints();
+  const [direction, setDirection] = useState<"add" | "remove">("add");
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const n = Number(amount);
+  const valid = Number.isInteger(n) && n > 0 && note.trim().length > 0;
+
+  return (
+    <Modal title={`Adjust ${kid.name}'s points`} onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={e => {
+          e.preventDefault();
+          if (!valid) return;
+          setError("");
+          adjust.mutate(
+            { memberId: kid.memberId, data: { points: direction === "add" ? n : -n, note: note.trim() } },
+            { onSuccess: onDone, onError: err => setError(errorText(err, "Couldn't save. Please try again.")) },
+          );
+        }}
+      >
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted/60 p-1" role="radiogroup" aria-label="Add or remove">
+          {(["add", "remove"] as const).map(d => (
+            <button
+              key={d}
+              type="button"
+              role="radio"
+              aria-checked={direction === d}
+              onClick={() => setDirection(d)}
+              className={`flex min-h-11 items-center justify-center gap-2 rounded-lg text-sm font-bold transition-colors ${direction === d ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"}`}
+            >
+              {d === "add" ? <Plus className="w-4 h-4" /> : <Minus className="w-4 h-4" />} {d === "add" ? "Add" : "Remove"}
+            </button>
+          ))}
+        </div>
+        <label className="block">
+          <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Points</span>
+          <input type="number" min="1" step="1" inputMode="numeric" required value={amount} onChange={e => setAmount(e.target.value)} className={inputClass} placeholder="e.g. 20" />
+        </label>
+        <label className="block">
+          <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Note (they'll see it in their history)</span>
+          <input required maxLength={200} value={note} onChange={e => setNote(e.target.value)} className={inputClass} placeholder="e.g. Helped with groceries" />
+        </label>
+        {error && <p className="text-sm font-medium text-destructive">{error}</p>}
+        <button type="submit" disabled={!valid || adjust.isPending} className={`${primaryButton} w-full`}>
+          {adjust.isPending ? "Saving…" : direction === "add" ? `Add ${n > 0 ? pts(n) : "points"}` : `Remove ${n > 0 ? pts(n) : "points"}`}
+        </button>
+      </form>
+    </Modal>
+  );
+}
+
+function GiveRewardModal({ kid, rewards, onClose, onDone }: { kid: ChildPoints; rewards: Reward[]; onClose: () => void; onDone: () => void }) {
+  const redeem = useRedeemReward();
+  const [error, setError] = useState("");
+  return (
+    <Modal title={`Give ${kid.name} a reward`} onClose={onClose}>
+      <p className="text-sm text-muted-foreground mb-4">{kid.name} has {pts(kid.balance)}. The points are spent now.</p>
+      {rewards.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Add a reward first.</p>
+      ) : (
+        <ul className="space-y-2">
+          {rewards.map(reward => {
+            const affordable = kid.balance >= reward.cost;
+            return (
+              <li key={reward.id}>
+                <button
+                  disabled={!affordable || redeem.isPending}
+                  onClick={() => {
+                    setError("");
+                    redeem.mutate(
+                      { id: reward.id, data: { memberId: kid.memberId } },
+                      { onSuccess: onDone, onError: err => setError(errorText(err, "Couldn't give that reward. Please try again.")) },
+                    );
+                  }}
+                  className="w-full flex items-center justify-between gap-3 min-h-12 px-4 rounded-xl border-2 border-border bg-background text-left hover:border-primary transition-colors disabled:opacity-50 disabled:hover:border-border"
+                >
+                  <span className="font-bold text-foreground truncate">{reward.title}</span>
+                  <span className="shrink-0 text-sm font-bold tabular-nums text-muted-foreground">{pts(reward.cost)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error && <p className="mt-3 text-sm font-medium text-destructive">{error}</p>}
+    </Modal>
+  );
+}
+
+function History({ memberId, isParent, onTakeBack }: { memberId: string; isParent: boolean; onTakeBack: (id: string, description: string, points: number) => void }) {
+  const { data, isLoading, isError } = useGetPointHistory(memberId, { query: { queryKey: getGetPointHistoryQueryKey(memberId) } });
+  const [showAll, setShowAll] = useState(false);
+  if (isLoading) return <div className="mt-4 h-16 rounded-xl bg-muted/40 animate-pulse" />;
+  if (isError) return <p className="mt-4 border-t border-border pt-3 text-sm text-destructive">Couldn't load history.</p>;
+  if (!data?.length) return <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">No points yet. Checking off chores earns them.</p>;
+  const rows = showAll ? data : data.slice(0, 5);
+  return (
+    <>
+      <ul className="mt-4 divide-y divide-border border-t border-border">
+        {rows.map(row => (
+          <li key={row.id} className="flex items-center justify-between gap-3 py-2.5">
+            <div className="min-w-0">
+              <p className={`text-sm font-semibold truncate ${row.type === "chore_undo" ? "text-muted-foreground" : "text-foreground"}`}>
+                {row.type === "reward" ? `Reward: ${row.description}` : row.type === "chore_undo" ? `Taken back: ${row.description}` : row.description}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {new Date(row.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                {row.type === "adjustment" ? " · by a parent" : ""}
+              </p>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <span className={`text-sm font-bold tabular-nums ${row.points < 0 ? "text-destructive" : "text-green-600 dark:text-green-500"}`}>
+                {row.points > 0 ? "+" : "−"}{Math.abs(row.points).toLocaleString()}
+              </span>
+              {isParent && row.canTakeBack && (
+                <button
+                  onClick={() => onTakeBack(row.id, row.description, row.points)}
+                  className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                  aria-label={`Take back points for ${row.description}`}
+                  title="Take back (wasn't really done)"
+                >
+                  <Undo2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {data.length > 5 && (
+        <button onClick={() => setShowAll(v => !v)} className="mt-1 min-h-11 text-sm font-bold text-primary hover:underline">
+          {showAll ? "Show less" : `Show all ${data.length}`}
+        </button>
+      )}
+    </>
+  );
+}
+
+function RewardRow({ reward, isParent, onDelete }: { reward: Reward; isParent: boolean; onDelete: () => void }) {
+  const queryClient = useQueryClient();
+  const update = useUpdateReward();
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(reward.title);
+  const [cost, setCost] = useState(String(reward.cost));
+  const [error, setError] = useState("");
+
+  if (editing) {
+    return (
+      <li className="py-3">
+        <form
+          className="flex flex-col sm:flex-row gap-2"
+          onSubmit={e => {
+            e.preventDefault();
+            setError("");
+            update.mutate(
+              { id: reward.id, data: { title: title.trim(), cost: Number(cost) } },
+              {
+                onSuccess: () => {
+                  setEditing(false);
+                  void queryClient.invalidateQueries({ queryKey: getGetPointsQueryKey() });
+                },
+                onError: err => setError(errorText(err, "Couldn't save. Please try again.")),
+              },
+            );
+          }}
+        >
+          <input aria-label="Reward name" required maxLength={60} value={title} onChange={e => setTitle(e.target.value)} className={`${inputClass} flex-1`} />
+          <input aria-label="Cost in points" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} />
+          <div className="flex gap-2">
+            <button type="submit" disabled={update.isPending} className={primaryButton} aria-label="Save reward"><Check className="w-4 h-4" /></button>
+            <button type="button" onClick={() => { setEditing(false); setTitle(reward.title); setCost(String(reward.cost)); }} className={quietButton} aria-label="Cancel"><X className="w-4 h-4" /></button>
+          </div>
+        </form>
+        {error && <p className="mt-2 text-sm font-medium text-destructive">{error}</p>}
+      </li>
+    );
+  }
+  return (
+    <li className="flex items-center justify-between gap-3 py-2">
+      <div className="flex items-center gap-3 min-w-0">
+        <Gift className="w-4 h-4 shrink-0 text-accent-foreground" />
+        <span className="font-semibold text-foreground truncate">{reward.title}</span>
+      </div>
+      <div className="flex items-center gap-1 shrink-0">
+        <span className="text-sm font-bold tabular-nums text-muted-foreground mr-1">{pts(reward.cost)}</span>
+        {isParent && (
+          <>
+            <button onClick={() => setEditing(true)} className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors" aria-label={`Edit ${reward.title}`}>
+              <Pencil className="w-4 h-4" />
+            </button>
+            <button onClick={onDelete} className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors" aria-label={`Delete ${reward.title}`}>
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function AddReward() {
+  const queryClient = useQueryClient();
+  const create = useCreateReward();
+  const [title, setTitle] = useState("");
+  const [cost, setCost] = useState("");
+  const [error, setError] = useState("");
+  return (
+    <form
+      className="mt-3 flex flex-col sm:flex-row gap-2"
+      onSubmit={e => {
+        e.preventDefault();
+        setError("");
+        create.mutate(
+          { data: { title: title.trim(), cost: Number(cost) } },
+          {
+            onSuccess: () => {
+              setTitle("");
+              setCost("");
+              void queryClient.invalidateQueries({ queryKey: getGetPointsQueryKey() });
+            },
+            onError: err => setError(errorText(err, "Couldn't add that reward. Please try again.")),
+          },
+        );
+      }}
+    >
+      <input aria-label="New reward name" required maxLength={60} value={title} onChange={e => setTitle(e.target.value)} className={`${inputClass} flex-1`} placeholder="e.g. 30 min screen time" />
+      <input aria-label="Cost in points" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} placeholder="Points" />
+      <button type="submit" disabled={create.isPending || !title.trim() || !cost} className={primaryButton}>
+        <Plus className="w-4 h-4" /> Add
+      </button>
+      {error && <p className="text-sm font-medium text-destructive sm:basis-full">{error}</p>}
+    </form>
+  );
+}
+
+export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; activeMemberId: string | null }) {
+  const queryClient = useQueryClient();
+  const { data, isLoading, isError, refetch } = useGetPoints({ query: { queryKey: getGetPointsQueryKey() } });
+  const approve = useApproveRewardRequest();
+  const decline = useDeclineRewardRequest();
+  const takeBack = useTakeBackChorePoints();
+  const deleteReward = useDeleteReward();
+
+  const [adjusting, setAdjusting] = useState<ChildPoints | null>(null);
+  const [giving, setGiving] = useState<ChildPoints | null>(null);
+  const [takingBack, setTakingBack] = useState<{ id: string; memberId: string; description: string; points: number } | null>(null);
+  const [deleting, setDeleting] = useState<Reward | null>(null);
+  const [requestErrors, setRequestErrors] = useState<Record<string, string>>({});
+  const [dialogError, setDialogError] = useState<string | null>(null);
+
+  const refreshAll = () => {
+    void queryClient.invalidateQueries({ queryKey: getGetPointsQueryKey() });
+    void queryClient.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" && (q.queryKey[0] as string).startsWith("/api/points/") });
+  };
+
+  if (isLoading) {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="h-40 bg-muted/50 rounded-3xl animate-pulse" />
+        <div className="h-40 bg-muted/50 rounded-3xl animate-pulse" />
+      </div>
+    );
+  }
+  if (isError || !data) {
+    return (
+      <div className="rounded-3xl border-2 border-destructive/20 bg-destructive/5 p-4 flex items-center gap-3">
+        <AlertTriangle className="text-destructive w-5 h-5 shrink-0" />
+        <p className="text-sm font-medium text-destructive flex-1">Failed to load points.</p>
+        <button onClick={() => void refetch()} className="text-xs min-h-11 px-3 font-bold border border-destructive/30 rounded-lg hover:bg-destructive/10">Retry</button>
+      </div>
+    );
+  }
+
+  const kids = isParent ? data.kids : data.kids.filter(kid => kid.memberId === activeMemberId);
+  const requests = isParent ? data.pendingRequests : data.pendingRequests.filter(r => r.memberId === activeMemberId);
+
+  const decide = (id: string, action: "approve" | "decline") => {
+    setRequestErrors(prev => ({ ...prev, [id]: "" }));
+    const mutation = action === "approve" ? approve : decline;
+    mutation.mutate({ id }, {
+      onSuccess: refreshAll,
+      onError: err => setRequestErrors(prev => ({ ...prev, [id]: errorText(err, "Couldn't save. Please try again.") })),
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Waiting requests */}
+      {requests.length > 0 && (
+        <section className="rounded-3xl border-2 border-primary/40 bg-primary/5 p-5" aria-labelledby="reward-requests-heading">
+          <h2 id="reward-requests-heading" className="font-serif text-xl font-bold text-foreground flex items-center gap-2">
+            <Gift className="w-5 h-5 text-primary" /> {isParent ? "Reward requests" : "Waiting for a parent"}
+          </h2>
+          <ul className="mt-3 divide-y divide-primary/15">
+            {requests.map(request => {
+              const busy = (approve.isPending && approve.variables?.id === request.id) || (decline.isPending && decline.variables?.id === request.id);
+              return (
+                <li key={request.id} className="py-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-bold text-foreground truncate">{isParent ? `${request.memberName}: ${request.title}` : request.title}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {pts(request.cost)} · asked {new Date(request.createdAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}
+                        {request.source === "screen" ? " at the wall screen" : ""}
+                      </p>
+                    </div>
+                    {isParent && (
+                      <div className="flex gap-2 shrink-0">
+                        <button disabled={busy} onClick={() => decide(request.id, "approve")} className={`${primaryButton} flex-1 sm:flex-none`}>
+                          <Check className="w-4 h-4" /> Approve
+                        </button>
+                        <button disabled={busy} onClick={() => decide(request.id, "decline")} className={`${quietButton} flex-1 sm:flex-none`}>
+                          <X className="w-4 h-4" /> Decline
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {requestErrors[request.id] && <p className="mt-2 text-sm font-medium text-destructive">{requestErrors[request.id]}</p>}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* Balances */}
+      {kids.length === 0 ? (
+        <div className="py-16 flex flex-col items-center justify-center bg-card rounded-[2rem] border-2 border-dashed border-border text-center px-4">
+          <Star className="w-12 h-12 text-muted-foreground/30 mb-3" />
+          <h3 className="font-serif text-2xl font-bold text-foreground mb-2">No points yet</h3>
+          <p className="text-muted-foreground">Kids in the family earn points by checking off their chores.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {kids.map(kid => (
+            <section key={kid.memberId} className="bg-card border-2 border-border p-5 rounded-3xl shadow-sm">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-sm" style={{ backgroundColor: kid.color || "var(--color-primary)" }}>
+                    {kid.name.charAt(0)}
+                  </div>
+                  <h3 className="font-bold text-foreground truncate">{isParent ? kid.name : "My Points"}</h3>
+                </div>
+                {isParent && (
+                  <div className="flex gap-2 shrink-0">
+                    <button onClick={() => setGiving(kid)} className={quietButton} aria-label={`Give ${kid.name} a reward`}>
+                      <Gift className="w-4 h-4" /> <span className="hidden sm:inline">Reward</span>
+                    </button>
+                    <button onClick={() => setAdjusting(kid)} className={quietButton} aria-label={`Adjust points for ${kid.name}`}>
+                      <Plus className="w-4 h-4" /> <span className="hidden sm:inline">Adjust</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+              <p className={`mt-3 font-serif text-4xl font-bold tabular-nums flex items-center gap-2 ${kid.balance < 0 ? "text-destructive" : "text-foreground"}`}>
+                <Star className="w-7 h-7 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
+                {pts(kid.balance)}
+              </p>
+              {kid.pendingPoints > 0 && (
+                <p className="mt-1 text-sm text-muted-foreground">{pts(kid.pendingPoints)} asked for, waiting for a parent</p>
+              )}
+              <History
+                memberId={kid.memberId}
+                isParent={isParent}
+                onTakeBack={(id, description, points) => {
+                  setDialogError(null);
+                  setTakingBack({ id, memberId: kid.memberId, description, points });
+                }}
+              />
+            </section>
+          ))}
+        </div>
+      )}
+
+      {/* Rewards */}
+      <section className="bg-card border-2 border-border p-5 rounded-3xl shadow-sm" aria-labelledby="rewards-heading">
+        <h2 id="rewards-heading" className="font-serif text-xl font-bold text-foreground flex items-center gap-2">
+          <Gift className="w-5 h-5 text-accent-foreground" /> Rewards
+        </h2>
+        <p className="text-sm text-muted-foreground mt-1">
+          {isParent
+            ? "What points can buy. Kids can ask for these at the wall screen; nothing is spent until you approve."
+            : "What your points can buy. Ask for one at the wall screen."}
+        </p>
+        {data.rewards.length > 0 ? (
+          <ul className="mt-3 divide-y divide-border border-t border-border">
+            {data.rewards.map(reward => (
+              <RewardRow key={reward.id} reward={reward} isParent={isParent} onDelete={() => { setDialogError(null); setDeleting(reward); }} />
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 border-t border-border pt-3 text-sm text-muted-foreground">No rewards yet.</p>
+        )}
+        {isParent && <AddReward />}
+      </section>
+
+      {adjusting && <AdjustModal kid={adjusting} onClose={() => setAdjusting(null)} onDone={() => { setAdjusting(null); refreshAll(); }} />}
+      {giving && <GiveRewardModal kid={giving} rewards={data.rewards} onClose={() => setGiving(null)} onDone={() => { setGiving(null); refreshAll(); }} />}
+
+      <ConfirmActionDialog
+        open={!!takingBack}
+        onOpenChange={open => !open && setTakingBack(null)}
+        title="Take back these points?"
+        description={takingBack ? `Removes ${pts(takingBack.points)} for "${takingBack.description}". If it's still today's check-off, the chore goes back on the list.` : ""}
+        confirmLabel="Take back"
+        destructive
+        pending={takeBack.isPending}
+        error={dialogError}
+        onConfirm={() => {
+          if (!takingBack) return;
+          takeBack.mutate({ id: takingBack.id }, {
+            onSuccess: () => {
+              setTakingBack(null);
+              refreshAll();
+              void queryClient.invalidateQueries({ queryKey: getGetChoresQueryKey() });
+            },
+            onError: err => setDialogError(errorText(err, "Couldn't take those points back. Please try again.")),
+          });
+        }}
+      />
+      <ConfirmActionDialog
+        open={!!deleting}
+        onOpenChange={open => !open && setDeleting(null)}
+        title="Delete reward?"
+        description={deleting ? `"${deleting.title}" comes off the list. Requests already made for it can still be approved or declined.` : ""}
+        confirmLabel="Delete reward"
+        destructive
+        pending={deleteReward.isPending}
+        error={dialogError}
+        onConfirm={() => {
+          if (!deleting) return;
+          deleteReward.mutate({ id: deleting.id }, {
+            onSuccess: () => { setDeleting(null); refreshAll(); },
+            onError: err => setDialogError(errorText(err, "Couldn't delete that reward. Please try again.")),
+          });
+        }}
+      />
+    </div>
+  );
+}

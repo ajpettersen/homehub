@@ -11,6 +11,7 @@ import {
   useGetProperties, getGetPropertiesQueryKey,
   useGetFamilyMembers, getGetFamilyMembersQueryKey,
   useGetWallets, getGetWalletsQueryKey,
+  getGetPointsQueryKey,
   useCreateWalletTransaction,
   Chore,
   ChildWallet
@@ -19,9 +20,10 @@ import { useActiveMember } from "@/context/ActiveMemberContext";
 import { usePreferences } from "@/context/PreferencesContext";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock } from "lucide-react";
+import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star } from "lucide-react";
 import { useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
+import { KidsPoints } from "@/components/kids/KidsPoints";
 import { addDays, isToday, parseISO } from "date-fns";
 import { formatDateOnly, getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 
@@ -56,6 +58,7 @@ function ChoreCard({
   onUpdateDueDate,
   onApprove,
   onReject,
+  onUpdatePoints,
   updating,
   error,
   members,
@@ -67,6 +70,7 @@ function ChoreCard({
   onUpdateDueDate: (dueDate: string) => void;
   onApprove: () => void;
   onReject: () => void;
+  onUpdatePoints: (points: number) => void;
   updating: boolean;
   error: string | null;
   members: any[];
@@ -78,6 +82,8 @@ function ChoreCard({
   const overdue = chore.status === "open" && isChoreOverdue(chore);
   const dueToday = chore.status === "open" && chore.dueDate && isToday(parseISO(chore.dueDate));
   const hasReward = chore.rewardCents > 0;
+  const [editingPoints, setEditingPoints] = useState(false);
+  const [pointsDraft, setPointsDraft] = useState(String(chore.points));
 
   const assignee = members.find(m => m.id === chore.assigneeId);
 
@@ -188,6 +194,46 @@ function ChoreCard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 mt-3">
+            {editingPoints ? (
+              <form
+                className="inline-flex items-center gap-1"
+                onSubmit={e => {
+                  e.preventDefault();
+                  const n = Number(pointsDraft);
+                  if (!Number.isInteger(n) || n < 0 || n > 1000) return;
+                  onUpdatePoints(n);
+                  setEditingPoints(false);
+                }}
+              >
+                <input
+                  autoFocus
+                  aria-label={`Points for ${chore.title}`}
+                  type="number"
+                  min="0"
+                  max="1000"
+                  step="1"
+                  value={pointsDraft}
+                  onChange={e => setPointsDraft(e.target.value)}
+                  className="w-20 min-h-11 rounded-lg border-2 border-border bg-background px-2 text-sm font-bold focus:outline-none focus:border-primary"
+                />
+                <button type="submit" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-primary text-primary-foreground" aria-label="Save points"><Check className="w-4 h-4" /></button>
+                <button type="button" onClick={() => { setEditingPoints(false); setPointsDraft(String(chore.points)); }} className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-muted text-foreground" aria-label="Cancel"><X className="w-4 h-4" /></button>
+              </form>
+            ) : isParent && chore.status === "open" ? (
+              <button
+                type="button"
+                onClick={() => { setPointsDraft(String(chore.points)); setEditingPoints(true); }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 min-h-8 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-xs font-bold shadow-sm hover:ring-2 hover:ring-amber-400/50 transition-shadow"
+                aria-label={`${chore.points} points. Change points for ${chore.title}`}
+                title="Change points"
+              >
+                <Star className="w-3.5 h-3.5" /> {chore.points} pts
+              </button>
+            ) : chore.points > 0 ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-xs font-bold shadow-sm">
+                <Star className="w-3.5 h-3.5" /> {chore.points} pts
+              </span>
+            ) : null}
             {hasReward && (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 text-xs font-bold shadow-sm">
                 <CreditCard className="w-3.5 h-3.5" /> {formatMoney(chore.rewardCents)}
@@ -315,6 +361,7 @@ function AddChoreForm({
   const [frequency, setFrequency] = useState<Frequency>("weekly");
   const [assigneeId, setAssigneeId] = useState("");
   const [rewardAmount, setRewardAmount] = useState("");
+  const [pointsAmount, setPointsAmount] = useState("10");
   const [bundleItems, setBundleItems] = useState<string[]>([]);
   const [newItem, setNewItem] = useState("");
   const [formError, setFormError] = useState("");
@@ -349,7 +396,7 @@ function AddChoreForm({
       propertyId,
       frequency,
       assigneeId: assigneeId || null,
-      points: 0,
+      points: Math.min(1000, Math.max(0, Math.round(Number(pointsAmount) || 0))),
       rewardCents,
       bundleItems: bundleItems.length > 0 ? bundleItems : undefined
     });
@@ -419,9 +466,30 @@ function AddChoreForm({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+          {/* Points */}
+          <div>
+            <label htmlFor="chore-points" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Points</label>
+            <div className="relative">
+              <Star className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-amber-500" aria-hidden="true" />
+              <input
+                id="chore-points"
+                type="number"
+                min="0"
+                max="1000"
+                step="1"
+                inputMode="numeric"
+                value={pointsAmount}
+                onChange={e => setPointsAmount(e.target.value)}
+                className="w-full bg-background border-2 border-border rounded-xl pl-9 pr-4 py-3 min-h-11 font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all"
+              />
+            </div>
+            <p className="mt-1.5 text-xs text-muted-foreground">{!assigneeId ? "Go to the kid it's assigned to." : isPaid ? "Earned when you approve it." : "Earned when it's checked off."}</p>
+          </div>
+
           {/* Reward */}
           <div>
-            <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Allowance Reward (Optional)</label>
+            <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Allowance (Optional)</label>
             <div className="relative">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground font-bold text-lg">$</span>
               <input
@@ -434,6 +502,7 @@ function AddChoreForm({
                 placeholder="0.00"
               />
             </div>
+          </div>
           </div>
 
           {/* Checklist Bundles */}
@@ -615,8 +684,8 @@ export default function Chores() {
 
   const [location, setLocation] = useLocation();
   const viewParam = new URLSearchParams(useSearch()).get("view");
-  const view: "chores" | "wallet" | "alarms" = viewParam === "wallet" || viewParam === "alarms" ? viewParam : "chores";
-  const setView = (next: "chores" | "wallet" | "alarms") => setLocation(next === "chores" ? location : `${location}?view=${next}`);
+  const view: "chores" | "points" | "wallet" | "alarms" = viewParam === "points" || viewParam === "wallet" || viewParam === "alarms" ? viewParam : "chores";
+  const setView = (next: "chores" | "points" | "wallet" | "alarms") => setLocation(next === "chores" ? location : `${location}?view=${next}`);
 
   const choresParams = { timezone: getResolvedTimeZone() };
   const { data: chores, isLoading, isError: isChoresError, refetch: refetchChores } = useGetChores(choresParams, { query: { queryKey: getGetChoresQueryKey(choresParams), retry: false } });
@@ -649,6 +718,8 @@ export default function Chores() {
   const invalidateChores = () => {
     queryClient.invalidateQueries({ queryKey: getGetChoresQueryKey() });
     queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
+    queryClient.invalidateQueries({ queryKey: getGetPointsQueryKey() });
+    queryClient.invalidateQueries({ predicate: q => typeof q.queryKey[0] === "string" && (q.queryKey[0] as string).startsWith("/api/points/") });
   };
 
   const invalidateWallets = () => {
@@ -678,6 +749,17 @@ export default function Chores() {
       {
         onSuccess: invalidateChores,
         onError: () => setActionErrors(prev => ({ ...prev, [id]: "Failed to update date. Please try again." }))
+      }
+    );
+  };
+
+  const handleUpdatePoints = (id: string, points: number) => {
+    clearError(id);
+    updateChore.mutate(
+      { id, data: { points } },
+      {
+        onSuccess: invalidateChores,
+        onError: () => setActionErrors(prev => ({ ...prev, [id]: "Failed to update points. Please try again." }))
       }
     );
   };
@@ -780,7 +862,7 @@ export default function Chores() {
             <Smile className="w-8 h-8 text-accent-foreground" />
             Kids
           </h1>
-          <p className="text-muted-foreground mt-2 text-lg">Chores, allowance and wake-up alarms.</p>
+          <p className="text-muted-foreground mt-2 text-lg">Chores, points, allowance and wake-up alarms.</p>
         </div>
         {view === "chores" && (
           <button
@@ -796,9 +878,10 @@ export default function Chores() {
       </div>
 
       {/* Sections */}
-      <div role="tablist" aria-label="Kids sections" className="grid grid-cols-3 gap-1 rounded-2xl bg-muted/60 p-1">
+      <div role="tablist" aria-label="Kids sections" className="grid grid-cols-4 gap-1 rounded-2xl bg-muted/60 p-1">
         {([
           { id: "chores", label: "Chores", Icon: ListChecks },
+          { id: "points", label: "Points", Icon: Star },
           { id: "wallet", label: "Wallet", Icon: Wallet },
           { id: "alarms", label: "Alarms", Icon: AlarmClock },
         ] as const).map(({ id, label, Icon }) => (
@@ -891,6 +974,9 @@ export default function Chores() {
         </div>
       )}
 
+      {/* Points */}
+      {view === "points" && <KidsPoints isParent={isParent} activeMemberId={activeMember?.id ?? null} />}
+
       {/* Alarms */}
       {view === "alarms" && <KidsAlarms />}
 
@@ -944,6 +1030,7 @@ export default function Chores() {
               onUpdateDueDate={(date) => handleUpdateDueDate(chore.id, date)}
               onApprove={() => handleApprove(chore.id)}
               onReject={() => handleReject(chore.id)}
+              onUpdatePoints={(points) => handleUpdatePoints(chore.id, points)}
               onDelete={() => handleDelete(chore)}
             />
           ))
