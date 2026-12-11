@@ -36,7 +36,7 @@ import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
-import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
+import { cleanSearchQuery, pickBestResult, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
@@ -417,7 +417,8 @@ router.get("/kiosk/music/search", requireKioskPairing, async (req, res) => {
   const allowExplicit = await getAllowExplicit(scope.householdId);
   try {
     const results = await searchMusic(scope.householdId, query, allowExplicit, config, spotifyTokenStore);
-    res.json({ problem: null, message: null, allowExplicit, results });
+    // The Music tab shows the best match first, the way voice would pick it.
+    res.json({ problem: null, message: null, allowExplicit, results, top: pickBestResult(query, results) });
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify search failed");

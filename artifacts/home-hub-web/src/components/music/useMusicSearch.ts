@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // Spotify search for the wall screen (/api/kiosk/music/search) and the
 // desktop player (/api/spotify/player/search). The server leaves out explicit
 // songs unless a household admin allows them, and limits how often a
-// household can search, so this waits for a pause in typing.
+// household can search (30 a minute), so this waits for a short pause in
+// typing and remembers answers for two minutes, so backspacing or searching
+// the same thing again costs nothing.
 
 export type MusicItemType = "track" | "artist" | "album" | "playlist";
 
@@ -29,15 +31,20 @@ interface SearchAnswer {
   message: string | null;
   allowExplicit?: boolean;
   results: MusicSearchResults | null;
+  /** The best match, picked the way voice picks it (lib/musicSearch.ts pickBestResult). */
+  top?: MusicSearchResult | null;
 }
 
-const PAUSE_MS = 700;
+const PAUSE_MS = 400;
+const REMEMBER_MS = 2 * 60_000;
 const MIN_CHARS = 2;
 const MAX_CHARS = 100;
 
 export function useMusicSearch(url: string) {
   const [query, setQueryState] = useState("");
   const [results, setResults] = useState<MusicSearchResults | null>(null);
+  const [top, setTop] = useState<MusicSearchResult | null>(null);
+  const remembered = useRef(new Map<string, { at: number; answer: SearchAnswer }>());
   const [allowExplicit, setAllowExplicit] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -49,8 +56,21 @@ export function useMusicSearch(url: string) {
     const clean = text.trim().slice(0, MAX_CHARS);
     if (timer.current !== null) window.clearTimeout(timer.current);
     if (clean.length < MIN_CHARS || clean.toLowerCase() === lastSearched.current) return;
-    lastSearched.current = clean.toLowerCase();
+    const key = clean.toLowerCase();
+    lastSearched.current = key;
     const mine = ++latest.current;
+    const show = (answer: SearchAnswer) => {
+      setAllowExplicit(answer.allowExplicit === true);
+      setResults(answer.results);
+      setTop(answer.results ? answer.top ?? null : null);
+    };
+    const known = remembered.current.get(key);
+    if (known && Date.now() - known.at < REMEMBER_MS) {
+      show(known.answer);
+      setMessage(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setMessage(null);
     try {
@@ -58,17 +78,18 @@ export function useMusicSearch(url: string) {
       const answer = await response.json().catch(() => null) as SearchAnswer | null;
       if (mine !== latest.current) return;
       if (!response.ok || !answer) throw new Error(String(response.status));
-      setAllowExplicit(answer.allowExplicit === true);
+      show(answer);
       if (answer.results) {
-        setResults(answer.results);
+        remembered.current.set(key, { at: Date.now(), answer });
+        if (remembered.current.size > 50) remembered.current.delete(remembered.current.keys().next().value!);
       } else {
-        setResults(null);
         setMessage(answer.message ?? "Spotify isn't available right now.");
         lastSearched.current = ""; // let the same search be tried again
       }
     } catch {
       if (mine !== latest.current) return;
       setResults(null);
+      setTop(null);
       setMessage("Couldn't search right now. Try again in a moment.");
       lastSearched.current = "";
     } finally {
@@ -83,6 +104,7 @@ export function useMusicSearch(url: string) {
       latest.current++;
       lastSearched.current = "";
       setResults(null);
+      setTop(null);
       setMessage(null);
       setLoading(false);
       return;
@@ -95,7 +117,7 @@ export function useMusicSearch(url: string) {
   useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current); }, []);
 
   const empty = !!results && results.tracks.length + results.artists.length + results.albums.length + results.playlists.length === 0;
-  return { query, setQuery, search: () => void run(query), clear, results, empty, allowExplicit, loading, message, maxLength: MAX_CHARS };
+  return { query, setQuery, search: () => void run(query), clear, results, top, empty, allowExplicit, loading, message, maxLength: MAX_CHARS };
 }
 
 export function resultKindLabel(type: MusicItemType): string {
