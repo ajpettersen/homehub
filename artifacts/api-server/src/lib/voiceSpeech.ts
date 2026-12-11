@@ -21,7 +21,7 @@ export function isSpeechVoice(value: unknown): value is SpeechVoice {
 
 /** Longest line spoken in one go (the voice step's answers are capped at 420). */
 export const SPEECH_MAX_CHARS = 450;
-export const SPEECH_TIMEOUT_MS = 7_000;
+export const SPEECH_TIMEOUT_MS = 12_000;
 export const SPEECH_CONNECT_TIMEOUT_MS = 4_000;
 const SAMPLE_RATE = 24_000;
 // A 450-character line is about 30 s of speech; 2,000 output tokens is room for that and caps the cost of one line.
@@ -89,22 +89,34 @@ function words(text: string): string[] {
     .filter(Boolean);
 }
 
+/** Length of the longest run of `a`'s words found in `b` in the same order. */
+function inOrder(a: string[], b: string[]): number {
+  let previous = new Array<number>(b.length + 1).fill(0);
+  for (const word of a) {
+    const row = new Array<number>(b.length + 1).fill(0);
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = word === b[j - 1] ? previous[j - 1] + 1 : Math.max(previous[j], row[j - 1]);
+    }
+    previous = row;
+  }
+  return previous[b.length];
+}
+
 /**
- * True when the transcript says the text: no more than a word or two the text
- * doesn't have (other than how numbers are said), and most of its words there.
+ * True when the transcript says the text: in the same order, not much longer,
+ * and with at most two words the text doesn't have (other than how numbers are said).
  */
 export function saidTheText(text: string, transcript: string): boolean {
   const expected = words(text);
   const heard = words(transcript);
   if (heard.length === 0) return expected.length === 0;
+  if (heard.length > Math.ceil(expected.length * 1.3) + 3) return false;
   const expectedSet = new Set(expected);
   const extra = heard.filter(word => !expectedSet.has(word) && !SPOKEN_NUMBER_WORDS.has(word) && !/\d/.test(word));
-  if (extra.length > 1 + Math.floor(expected.length / 12)) return false;
-  const heardSet = new Set(heard);
+  if (extra.length > 2) return false;
   const plain = expected.filter(word => !/\d/.test(word));
   if (plain.length === 0) return true;
-  const found = plain.filter(word => heardSet.has(word)).length;
-  return found / plain.length >= 0.8;
+  return inOrder(plain, heard) / plain.length >= 0.85;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,11 +146,13 @@ export function pcmToWav(pcm: Buffer, sampleRate = SAMPLE_RATE): Buffer {
  */
 export interface SpeechResult {
   audio: Buffer;
+  /** What the model says it said (moderated by the caller before the audio is used). */
+  transcript: string;
   /** Output tokens the model reported (for checking the cost estimate), if it said. */
   outputTokens: number | null;
 }
 
-export async function synthesizeSpeech(connect: ConnectRealtime, text: string, voice: SpeechVoice): Promise<SpeechResult> {
+export async function synthesizeSpeech(connect: ConnectRealtime, text: string, voice: SpeechVoice, signal?: AbortSignal): Promise<SpeechResult> {
   const line = clipForSpeech(text);
   if (!line) throw new SpeechError("failed", "Nothing to say");
   const started = Date.now();
@@ -163,6 +177,9 @@ export async function synthesizeSpeech(connect: ConnectRealtime, text: string, v
         Math.max(1_000, SPEECH_TIMEOUT_MS - (Date.now() - started)),
       );
       link.onError(err => finish(new SpeechError("failed", err.message)));
+      // The screen gave up: stop paying for the rest.
+      if (signal?.aborted) return finish(new SpeechError("failed", "Cancelled"));
+      signal?.addEventListener("abort", () => finish(new SpeechError("failed", "Cancelled")), { once: true });
       link.onEvent(event => {
         switch (event.type) {
           case "response.output_audio.delta": {
@@ -186,7 +203,7 @@ export async function synthesizeSpeech(connect: ConnectRealtime, text: string, v
               return finish(new SpeechError("drifted", "The spoken words didn't match the text"));
             }
             const outputTokens = typeof response?.usage?.output_tokens === "number" ? response.usage.output_tokens : null;
-            return finish(null, { audio: pcmToWav(Buffer.concat(chunks)), outputTokens });
+            return finish(null, { audio: pcmToWav(Buffer.concat(chunks)), transcript, outputTokens });
           }
           case "error":
             return finish(new SpeechError("failed", "Realtime error"));

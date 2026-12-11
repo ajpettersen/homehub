@@ -39,7 +39,7 @@ export async function speakLine(
   householdId: number,
   text: string,
   voice: SpeechVoice,
-  options: { checked: boolean; limits: Parameters<typeof takeVoiceSlot>[0] },
+  options: { checked: boolean; limits: Parameters<typeof takeVoiceSlot>[0]; signal?: AbortSignal },
 ): Promise<SpeakOutcome> {
   const started = Date.now();
   const line = clipForSpeech(text);
@@ -53,7 +53,10 @@ export async function speakLine(
     if (flagged !== false) return fail(422, "That line can't be spoken in this voice.", flagged === null ? "moderation_failed" : "flagged");
   }
   try {
-    const result = await synthesizeSpeech(connectRealtime, line, voice);
+    const result = await synthesizeSpeech(connectRealtime, line, voice, options.signal);
+    // What was actually said is moderated too, before anyone hears it or it's cached.
+    const saidFlagged = await isFlagged(moderation as never, [result.transcript]).catch(() => null);
+    if (saidFlagged !== false) return fail(502, "Couldn't make that voice just now.", saidFlagged === null ? "moderation_failed" : "flagged_output");
     storeSpeech(line, voice, result.audio);
     return { ok: true, audio: result.audio, cached: false, ms: Date.now() - started, outputTokens: result.outputTokens };
   } catch (err) {
@@ -81,9 +84,13 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
       return;
     }
     const { speechVoice } = await getVoiceSettings(scope.householdId);
+    // If the screen gives up waiting, stop the paid call too.
+    const cancel = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
     const outcome = await speakLine(scope.householdId, text, speechVoice, {
       checked: wasIssuedLine(scope.householdId, text),
       limits: SPEECH_LIMITS,
+      signal: cancel.signal,
     });
     // Timing and cost only: never the line itself.
     req.log.info(

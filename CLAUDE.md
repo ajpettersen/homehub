@@ -209,9 +209,22 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
 - General questions can be switched off in Settings → Voice
   (`kiosk_voice_settings`, migration 0048; until it's applied the default,
   on, is used).
+- The screen speaks (replies, reminders, timers) in an OpenAI voice picked
+  in Settings → Voice (`speech_voice`, migration 0051; `lib/voiceSpeech.ts`,
+  `routes/kioskSpeech.ts`, `lib/kioskAudio.ts`). OpenAI's read-aloud models
+  (`tts-1`, `gpt-4o-mini-tts`) shut down on 2027-01-06, so it uses the Realtime
+  API (`gpt-realtime-2.1-mini`, server-side WebSocket), which is a chat model:
+  the line goes in as text with "read exactly" rules, and the audio is used
+  only if the model's own transcript matches the text. Lines the server
+  didn't just write are moderated first. On any failure the tablet's own
+  voice says it. Its WebSocket must always have an `error` listener: an
+  unhandled one crashes the whole server. The SDK always connects with
+  `wss`, so a local fake needs TLS (and `NODE_TLS_REJECT_UNAUTHORIZED=0`
+  locally only).
 - Cost is bounded by the clip checks (compressed audio ≤ 256 KB, WAV only plain
   PCM/float with an honest header and ≤ 12 s), no retries on the paid call, and
-  per-household plus server-wide daily caps (`AI_LIMITS` for the AI step).
+  per-household plus server-wide daily caps (`AI_LIMITS` for the AI step,
+  `SPEECH_LIMITS` for speaking, plus its cache).
   Keep all of them if you change any. Don't log transcripts.
 - WAV files can put other chunks before `fmt ` (macOS's `say` writes `JUNK`
   first), so the header is read by walking chunks.

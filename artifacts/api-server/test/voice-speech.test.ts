@@ -87,6 +87,7 @@ check("a line that's read exactly comes back as WAV, and the request is shaped r
   assert.equal(result.audio.subarray(0, 4).toString("ascii"), "RIFF");
   assert.equal(result.audio.length, 44 + pcm.length * 2);
   assert.equal(result.outputTokens, 42);
+  assert.equal(result.transcript, "Dinner is at 6:30 PM.");
   assert.deepEqual(fake.calls, [{ model: "gpt-realtime-2.1-mini" }]);
   assert.equal(fake.closed, 1);
   const [session, item, create] = fake.sent as Array<{ type: string; session?: any; item?: any }>;
@@ -166,6 +167,22 @@ check("saidTheText: lenient on numbers and punctuation, strict on added words", 
   assert.ok(!saidTheText("The pasta timer is done.", "The pasta timer is done. Enjoy your meal, everyone, and have fun."));
   assert.ok(!saidTheText("Swim meet on Saturday at nine.", "Swim."));
   assert.ok(!saidTheText("Hello.", ""));
+  // Same words, different order: not the line.
+  assert.ok(!saidTheText("Feed the dog then walk the cat before dinner tonight.", "Tonight dinner before cat the walk then dog the feed."));
+  // Three new words is too many, however long the line.
+  const long = "Soccer practice is at five thirty and swim is at nine on Saturday morning so pack the bags tonight please";
+  assert.ok(!saidTheText(long, `${long} buy cheap stuff`));
+  // Padding with number words still runs into the length limit.
+  assert.ok(!saidTheText("Done.", "Done one two three four five six seven"));
+});
+
+check("if the screen gives up, the paid call stops", async () => {
+  const fake = fakeRealtime(() => undefined); // never answers
+  const controller = new AbortController();
+  const pending = synthesizeSpeech(fake.connect, "Hello there.", "marin", controller.signal);
+  setTimeout(() => controller.abort(), 20);
+  await assert.rejects(pending, (err: SpeechError) => err.reason === "failed");
+  assert.equal(fake.closed, 1);
 });
 
 check("lines are flattened and capped before they're spoken", () => {
@@ -209,7 +226,8 @@ check("issued lines are per household and expire after two minutes", () => {
 check("speech has per-household and server-wide caps, and samples their own", () => {
   assert.ok(SPEECH_LIMITS.some(rule => rule.perHousehold));
   assert.ok(SPEECH_LIMITS.some(rule => !rule.perHousehold));
-  assert.ok(SPEECH_SAMPLE_LIMITS.every(rule => rule.perHousehold));
+  assert.ok(SPEECH_SAMPLE_LIMITS.some(rule => rule.perHousehold));
+  assert.ok(SPEECH_SAMPLE_LIMITS.some(rule => !rule.perHousehold));
 });
 
 await Promise.all(pending);

@@ -95,7 +95,8 @@ export const AI_LIMITS: LimitRule[] = [
 // roughly half a cent, and repeated lines (reminders, "Done.") come from the
 // cache for free. One line is capped at 2,000 output tokens (at most about
 // 4 cents) and is never retried. Worst case about $4 a day per household and
-// $12 for the whole server; the log records each line's token use (never
+// $12 for the whole server, plus Settings samples (below, at most about $1.60
+// a day server-wide); the log records each line's token use (never
 // its text) so the estimate can be checked against real use.
 export const SPEECH_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(20, MINUTE), perHousehold: true },
@@ -107,4 +108,5 @@ export const SPEECH_LIMITS: LimitRule[] = [
 // "Play a sample" in Settings (signed-in admins), each voice cached after its first play.
 export const SPEECH_SAMPLE_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(20, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(40, DAY), perHousehold: false },
 ];

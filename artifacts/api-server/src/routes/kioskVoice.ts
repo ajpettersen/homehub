@@ -612,6 +612,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         // Timing only: no transcript or reply in the log.
         req.log.info({ ms: Date.now() - started, rounds: result.rounds, actions: result.actions.length, type: result.type }, "Wall screen voice AI");
         remember(scope.householdId, { heard, reply: result.reply });
+        // Already moderated by the AI step, so speaking it needn't check again.
         noteIssuedLine(scope.householdId, result.reply);
         res.json({
           heard,
@@ -638,7 +639,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const outcome = await runOne(matched, scope, today, timeZone, nowTime);
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
-    noteIssuedLine(scope.householdId, outcome.reply);
+    // Not marked as checked: matched replies can repeat what was typed or outside text (calendar titles).
     res.json({ heard, action: outcome.action, reply: outcome.reply });
   } catch (err) {
     // Not the whole error: a database error's message includes the query's values (a spoken reminder title).
