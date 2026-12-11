@@ -50,6 +50,7 @@ export const ScanPantryResponse = zod.object({
   "mealSuggestions": zod.array(zod.object({
   "name": zod.string(),
   "description": zod.string(),
+  "mealType": zod.enum(['breakfast', 'lunch', 'dinner', 'snack']).optional(),
   "usesIngredients": zod.array(zod.string()).optional(),
   "missingIngredients": zod.array(zod.string())
 }))
@@ -142,6 +143,7 @@ export const SuggestMealsResponse = zod.object({
   "mealSuggestions": zod.array(zod.object({
   "name": zod.string(),
   "description": zod.string(),
+  "mealType": zod.enum(['breakfast', 'lunch', 'dinner', 'snack']).optional(),
   "usesIngredients": zod.array(zod.string()).optional(),
   "missingIngredients": zod.array(zod.string())
 }))
@@ -1382,12 +1384,21 @@ export const UpdateMealPlanEntryParams = zod.object({
 
 export const updateMealPlanEntryBodyMealMax = 100;
 
+export const updateMealPlanEntryBodyNotesMax = 2000;
+
+export const updateMealPlanEntryBodyDayOfWeekMin = 0;
+export const updateMealPlanEntryBodyDayOfWeekMax = 6;
+
 
 
 export const UpdateMealPlanEntryBody = zod.object({
   "meal": zod.string().min(1).max(updateMealPlanEntryBodyMealMax).optional(),
   "rating": zod.enum(['love', 'ok', 'skip']).nullish(),
-  "notes": zod.string().nullish()
+  "notes": zod.string().max(updateMealPlanEntryBodyNotesMax).nullish(),
+  "weekStart": zod.coerce.date().optional().describe('Move the meal to this week (a Monday).'),
+  "dayOfWeek": zod.number().min(updateMealPlanEntryBodyDayOfWeekMin).max(updateMealPlanEntryBodyDayOfWeekMax).optional().describe('Move the meal to this day (0 = Sunday).'),
+  "mealType": zod.enum(['breakfast', 'lunch', 'dinner', 'snack']).optional().describe('Move the meal to this slot.'),
+  "swap": zod.boolean().optional().describe('When moving onto a planned slot, trade places with that meal instead of answering 409.')
 })
 
 export const updateMealPlanEntryResponseDayOfWeekMin = 0;
@@ -1543,6 +1554,8 @@ export const GetRecipesResponseItem = zod.object({
   "prepMinutes": zod.number().nullish(),
   "cookMinutes": zod.number().nullish(),
   "sourceType": zod.enum(['manual', 'image', 'url', 'ai']).nullish(),
+  "mealTypes": zod.array(zod.enum(['breakfast', 'lunch', 'dinner', 'snack'])).nullish().describe('When it\'s eaten; null until sorted (see POST \/recipes\/auto-tag).'),
+  "favorite": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 })
 export const GetRecipesResponse = zod.array(GetRecipesResponseItem)
@@ -1628,7 +1641,22 @@ export const CreateRecipeResponse = zod.object({
   "prepMinutes": zod.number().nullish(),
   "cookMinutes": zod.number().nullish(),
   "sourceType": zod.enum(['manual', 'image', 'url', 'ai']).nullish(),
+  "mealTypes": zod.array(zod.enum(['breakfast', 'lunch', 'dinner', 'snack'])).nullish().describe('When it\'s eaten; null until sorted (see POST \/recipes\/auto-tag).'),
+  "favorite": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Sort untagged recipes into breakfast/lunch/dinner/snack once (past meals, name, then AI)
+ */
+export const AutoTagRecipesBody = zod.object({
+  "propertyId": zod.string()
+})
+
+export const AutoTagRecipesResponse = zod.object({
+  "tagged": zod.number(),
+  "needsMigration": zod.boolean()
 })
 
 
@@ -1665,6 +1693,8 @@ export const updateRecipeBodyPrepMinutesMax = 1440;
 export const updateRecipeBodyCookMinutesMin = 0;
 export const updateRecipeBodyCookMinutesMax = 1440;
 
+export const updateRecipeBodyMealTypesMax = 4;
+
 
 
 export const UpdateRecipeBody = zod.object({
@@ -1682,7 +1712,9 @@ export const UpdateRecipeBody = zod.object({
   "servings": zod.number().min(1).max(updateRecipeBodyServingsMax).nullish(),
   "prepMinutes": zod.number().min(updateRecipeBodyPrepMinutesMin).max(updateRecipeBodyPrepMinutesMax).nullish(),
   "cookMinutes": zod.number().min(updateRecipeBodyCookMinutesMin).max(updateRecipeBodyCookMinutesMax).nullish(),
-  "sourceType": zod.enum(['manual', 'image', 'url', 'ai']).nullish()
+  "sourceType": zod.enum(['manual', 'image', 'url', 'ai']).nullish(),
+  "mealTypes": zod.array(zod.enum(['breakfast', 'lunch', 'dinner', 'snack'])).max(updateRecipeBodyMealTypesMax).optional(),
+  "favorite": zod.boolean().optional()
 })
 
 export const updateRecipeResponseNameMax = 300;
@@ -1717,6 +1749,8 @@ export const UpdateRecipeResponse = zod.object({
   "prepMinutes": zod.number().nullish(),
   "cookMinutes": zod.number().nullish(),
   "sourceType": zod.enum(['manual', 'image', 'url', 'ai']).nullish(),
+  "mealTypes": zod.array(zod.enum(['breakfast', 'lunch', 'dinner', 'snack'])).nullish().describe('When it\'s eaten; null until sorted (see POST \/recipes\/auto-tag).'),
+  "favorite": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 })
 

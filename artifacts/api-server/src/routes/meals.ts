@@ -138,6 +138,16 @@ router.post("/meal-plans/bulk-upsert", async (req, res) => {
   }
 });
 
+const MEAL_SLOT_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
+const MAX_MEAL_NOTES = 2_000;
+
+/** A Monday as YYYY-MM-DD (meal plan weeks are Monday-based, in UTC). */
+function isMondayDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value && date.getUTCDay() === 1;
+}
+
 router.patch("/meal-plans/:id", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
@@ -147,7 +157,7 @@ router.patch("/meal-plans/:id", async (req, res) => {
       return;
     }
 
-    const { meal, rating, notes } = req.body ?? {};
+    const { meal, rating, notes, weekStart, dayOfWeek, mealType, swap } = req.body ?? {};
     const VALID_PLAN_RATINGS = ["love", "ok", "skip", null];
 
     const updates: Record<string, unknown> = {};
@@ -165,26 +175,100 @@ router.patch("/meal-plans/:id", async (req, res) => {
       }
       updates.rating = rating;
     }
-    if (notes !== undefined) updates.notes = notes ?? null;
+    if (notes !== undefined) {
+      if (notes !== null && (typeof notes !== "string" || notes.length > MAX_MEAL_NOTES)) {
+        res.status(400).json({ error: `notes must be text up to ${MAX_MEAL_NOTES} characters` });
+        return;
+      }
+      updates.notes = typeof notes === "string" && notes.trim() ? notes.trim() : null;
+    }
+
+    // Moving to another slot: any of weekStart / dayOfWeek / mealType.
+    const moving = weekStart !== undefined || dayOfWeek !== undefined || mealType !== undefined;
+    if (weekStart !== undefined && !isMondayDate(weekStart)) {
+      res.status(400).json({ error: "weekStart must be a Monday (YYYY-MM-DD)" });
+      return;
+    }
+    if (dayOfWeek !== undefined && (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6)) {
+      res.status(400).json({ error: "dayOfWeek must be 0–6" });
+      return;
+    }
+    if (mealType !== undefined && !MEAL_SLOT_TYPES.includes(mealType)) {
+      res.status(400).json({ error: "mealType must be breakfast | lunch | dinner | snack" });
+      return;
+    }
+    if (!moving && Object.keys(updates).length === 0) {
+      res.status(400).json({ error: "Nothing to change" });
+      return;
+    }
 
     if (scope.propertyIds.length === 0) {
       res.status(404).json({ error: "Not found" });
       return;
     }
 
-    const [entry] = await db
-      .update(mealPlansTable)
-      .set(updates)
-      .where(and(eq(mealPlansTable.id, id), inArray(mealPlansTable.propertyId, scope.propertyIds)))
-      .returning();
-    if (!entry) {
+    const result = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(mealPlansTable)
+        .where(and(eq(mealPlansTable.id, id), inArray(mealPlansTable.propertyId, scope.propertyIds)))
+        .for("update");
+      if (!current) return { status: 404 as const };
+      if (moving) {
+        const target = {
+          weekStart: (weekStart ?? current.weekStart) as string,
+          dayOfWeek: (dayOfWeek ?? current.dayOfWeek) as number,
+          mealType: (mealType ?? current.mealType) as string,
+        };
+        const sameSlot = target.weekStart === current.weekStart
+          && target.dayOfWeek === current.dayOfWeek && target.mealType === current.mealType;
+        if (!sameSlot) {
+          const [occupant] = await tx
+            .select()
+            .from(mealPlansTable)
+            .where(and(
+              eq(mealPlansTable.propertyId, current.propertyId),
+              eq(mealPlansTable.weekStart, target.weekStart),
+              eq(mealPlansTable.dayOfWeek, target.dayOfWeek),
+              eq(mealPlansTable.mealType, target.mealType),
+            ))
+            .for("update");
+          if (occupant && swap !== true) {
+            return { status: 409 as const, occupant: occupant.meal };
+          }
+          if (occupant) {
+            // Park the other meal outside any real slot, then trade places.
+            await tx.update(mealPlansTable).set({ dayOfWeek: -1 }).where(eq(mealPlansTable.id, occupant.id));
+            await tx.update(mealPlansTable).set({ ...updates, ...target }).where(eq(mealPlansTable.id, current.id));
+            await tx.update(mealPlansTable).set({
+              weekStart: current.weekStart,
+              dayOfWeek: current.dayOfWeek,
+              mealType: current.mealType,
+            }).where(eq(mealPlansTable.id, occupant.id));
+          } else {
+            await tx.update(mealPlansTable).set({ ...updates, ...target }).where(eq(mealPlansTable.id, current.id));
+          }
+          const [moved] = await tx.select().from(mealPlansTable).where(eq(mealPlansTable.id, current.id));
+          return { status: 200 as const, entry: moved };
+        }
+      }
+      if (Object.keys(updates).length === 0) return { status: 200 as const, entry: current };
+      const [entry] = await tx.update(mealPlansTable).set(updates).where(eq(mealPlansTable.id, current.id)).returning();
+      return { status: 200 as const, entry };
+    });
+
+    if (result.status === 404) {
       res.status(404).json({ error: "Not found" });
+      return;
+    }
+    if (result.status === 409) {
+      res.status(409).json({ error: "That slot already has a meal", occupant: result.occupant });
       return;
     }
     if (rating !== undefined) {
       await extractAndSaveMealMemories(scope.householdId, id);
     }
-    res.json(entryToJson(entry));
+    res.json(entryToJson(result.entry));
   } catch (err) {
     req.log.error({ err }, "Failed to update meal plan entry");
     res.status(500).json({ error: "Internal server error" });

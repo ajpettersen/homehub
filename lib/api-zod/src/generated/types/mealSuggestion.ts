@@ -5,10 +5,12 @@
  * HomeHub household management API
  * OpenAPI spec version: 0.1.0
  */
+import type { MealSuggestionMealType } from './mealSuggestionMealType';
 
 export interface MealSuggestion {
   name: string;
   description: string;
+  mealType?: MealSuggestionMealType;
   usesIngredients?: string[];
   missingIngredients: string[];
 }

@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { RecipeIngredient } from './recipeIngredient';
+import type { RecipeMealType } from './recipeMealType';
 import type { UpdateRecipeInputAggregateRating } from './updateRecipeInputAggregateRating';
 import type { UpdateRecipeInputSourceType } from './updateRecipeInputSourceType';
 
@@ -41,4 +42,7 @@ export interface UpdateRecipeInput {
      */
   cookMinutes?: number | null;
   sourceType?: UpdateRecipeInputSourceType;
+  /** @maxItems 4 */
+  mealTypes?: RecipeMealType[];
+  favorite?: boolean;
 }
