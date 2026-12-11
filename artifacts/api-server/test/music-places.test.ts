@@ -260,6 +260,12 @@ try {
   assert.equal(fakeState.calls.filter((call: string) => call.startsWith("POST")).length, posts);
   globalThis.fetch = stub;
 
+  // A play that will be refused (explicit music off and the song can't be checked) leaves the speakers alone.
+  const postsBefore = fakeState.calls.filter((call: string) => call.startsWith("POST")).length;
+  result = await runMusicInRooms({ type: "music.playlist", name: "here comes the sun", speaker: "patio", prefer: null }, [room("Patio"), room("Kitchen")], now.groups, { ...links, allowExplicit: async () => false });
+  assert.equal(result.done, false);
+  assert.equal(fakeState.calls.filter((call: string) => call.startsWith("POST")).length, postsBefore, "no regrouping before a refused play");
+
   // An Echo Spotify can't see.
   devices = devices.filter(device => device.id !== "echo");
   const echo = placeForVoice("kitchen echo", "play jazz on the kitchen echo", now.rooms, devices.map(d => ({ id: d.id, name: d.name, type: d.type })));

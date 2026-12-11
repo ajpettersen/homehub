@@ -35,7 +35,7 @@ import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClien
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
-import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
+import { getMusicState, parseMusicCommand, parsePlaceRooms, precheckMusicCommand, runMusicCommand } from "../lib/kioskMusic";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState, readyRoomsForSpotify } from "../lib/kioskSonos";
@@ -394,6 +394,15 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     const sonos = sonosConfig();
     if (!sonos) {
       res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });
+      return;
+    }
+    // Everything that could refuse the play is checked before the speakers are regrouped.
+    try {
+      await precheckMusicCommand(scope.householdId, command, config, spotifyTokenStore, await getAllowExplicit(scope.householdId));
+    } catch (err) {
+      const known = err instanceof SpotifyError ? err.problem : "unavailable";
+      if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command check failed");
+      res.json({ ok: false, problem: known, error: problemMessage(known) });
       return;
     }
     try {

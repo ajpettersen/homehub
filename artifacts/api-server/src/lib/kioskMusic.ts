@@ -171,6 +171,29 @@ export async function getMusicState(householdId: number, config: SpotifyAppConfi
 }
 
 /**
+ * Checks a play command without playing it: the command limit has room, the
+ * playlist is one of the household's, and the item may play under the
+ * explicit setting (its play body is then cached for runMusicCommand). Run
+ * before anything else changes for it, like regrouping Sonos rooms.
+ */
+export async function precheckMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore, allowExplicit = false): Promise<void> {
+  const now = Date.now();
+  const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
+  if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
+    throw new SpotifyError("rate_limited", "Too many music commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
+  }
+  const session = spotifySession(householdId, config, store);
+  if (command.kind === "play" && command.playlistId) {
+    const playlists = await loadPlaylists(householdId, config, store);
+    if (!playlists.some(playlist => playlist.id === command.playlistId)) {
+      throw new SpotifyError("unknown_playlist", "That playlist isn't one of the household's");
+    }
+    if (!allowExplicit) await cachedPlayBody(householdId, { type: "playlist", id: command.playlistId }, false, session);
+  }
+  if (command.kind === "play_item") await cachedPlayBody(householdId, command.item, allowExplicit, session);
+}
+
+/**
  * Sends one command to Spotify. Throws SpotifyError with a problem the screen
  * can explain. `allowExplicit` is the household's setting (off unless an admin
  * turned it on); it matters for search results (`play_item`) and playlists.

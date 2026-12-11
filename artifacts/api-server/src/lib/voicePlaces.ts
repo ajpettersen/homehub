@@ -8,7 +8,7 @@
 import { SonosError, type SonosAppConfig, type SonosTokenStore } from "./sonosClient";
 import { SpotifyError, problemMessage } from "./spotifyClient";
 import { readyRoomsForSpotify, runSonosCommand, type SonosGroupState, type SpotifyLink } from "./kioskSonos";
-import { getMusicState, runMusicCommand } from "./kioskMusic";
+import { getMusicState, precheckMusicCommand, runMusicCommand } from "./kioskMusic";
 import { pickBestResult, searchMusic } from "./musicSearch";
 import { pickMusic, searchPlayReply, type VoiceAction } from "./voiceCommands";
 import {
@@ -149,6 +149,10 @@ export async function runMusicInRooms(
         play = { kind: "playlist", id: null, name: "" };
       }
 
+      // The play could still be refused (command limit, explicit setting): find out before regrouping.
+      await precheckMusicCommand(householdId, play.kind === "item"
+        ? { kind: "play_item", item: { type: play.best.type, id: play.best.id }, deviceId: null }
+        : { kind: "play", playlistId: play.id, deviceId: null }, spotify.config, spotify.store, allowExplicit);
       let ready;
       try {
         ready = await readyRoomsForSpotify(householdId, rooms.map(room => room.id), sonos.config, sonos.store, spotify);
