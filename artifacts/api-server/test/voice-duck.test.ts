@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DUCK_EVERY_MS, duckMusic, duckedVolume, isDucked, planDuck, resetDucks, restoreMusic, type DuckOps, type DuckReading } from "../src/lib/voiceDuck";
+import { DUCK_EVERY_MS, DUCK_HARD_MAX_MS, duckMusic, forgetDuck, planRestore, duckedVolume, isDucked, planDuck, resetDucks, restoreMusic, type DuckOps, type DuckReading } from "../src/lib/voiceDuck";
 
 let failures = 0;
 async function check(name: string, fn: () => void | Promise<void>) {
@@ -83,6 +83,49 @@ await check("a speaker that refuses isn't 'put back' later", async () => {
   assert.equal(isDucked(4), false);
   assert.equal(await restoreMusic(4), false);
   assert.deepEqual(calls, ["spotify 21"]);
+});
+
+await check("restore leaves alone what someone changed meanwhile", () => {
+  const duck = { spotify: { from: 60, to: 21, speaker: "echo" }, sonos: [{ roomId: "k", from: 80, to: 28 }, { roomId: "b", from: 50, to: 18 }] };
+  const now: DuckReading = {
+    spotify: { isPlaying: true, speakerName: "Echo", volume: 21, supportsVolume: true },
+    sonos: { rooms: [{ id: "k", name: "Kitchen" }, { id: "b", name: "Basement" }], groups: [{ roomIds: ["k"], playing: true, volume: 28 }, { roomIds: ["b"], playing: true, volume: 10 }] },
+  };
+  const plan = planRestore(duck, now);
+  assert.deepEqual(plan.sonos.map(item => item.roomId), ["k"], "basement was turned down by hand");
+  assert.ok(plan.spotify);
+  assert.equal(planRestore(duck, { ...now, spotify: { ...now.spotify!, speakerName: "Phone" } }).spotify, null, "music moved to another speaker");
+  assert.equal(planRestore(duck, { ...now, spotify: { ...now.spotify!, volume: 60 } }).spotify?.from, 60, "a cache still showing the old level is fine");
+  assert.equal(planRestore(duck, null).sonos.length, 2, "couldn't read: put back as it was");
+});
+
+await check("follow-ups can't keep it down past the hard limit", async () => {
+  resetDucks();
+  const { o } = ops(spotifyOnly);
+  await duckMusic(1, o, 0);
+  assert.deepEqual(await duckMusic(1, o, DUCK_HARD_MAX_MS - 1_000), { ducked: true, needsPause: false });
+  resetDucks();
+});
+
+await check("a volume set by hand forgets the duck", async () => {
+  resetDucks();
+  const { o, calls } = ops(spotifyOnly);
+  await duckMusic(1, o, 500_000);
+  forgetDuck(1);
+  assert.equal(await restoreMusic(1), false);
+  assert.deepEqual(calls, ["spotify 21"]);
+});
+
+await check("a restore that fails is tried once more", async () => {
+  resetDucks();
+  const { o } = ops(spotifyOnly, { spotify: true });
+  // Lowering fails too, so set up a duck that lowered fine, then fails to restore.
+  const good = ops(spotifyOnly);
+  await duckMusic(1, good.o, 600_000);
+  good.o.setSpotifyVolume = o.setSpotifyVolume;
+  await restoreMusic(1);
+  assert.ok(isDucked(1), "kept for one more try");
+  resetDucks();
 });
 
 resetDucks();

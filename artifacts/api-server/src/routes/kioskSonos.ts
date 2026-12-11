@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { forgetDuck } from "../lib/voiceDuck";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { SONOS_FAVORITE_ID, SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { parsePlaceRooms } from "../lib/kioskMusic";
@@ -68,6 +69,8 @@ router.post("/kiosk/sonos/:action", requireKioskPairing, async (req, res) => {
     res.status(400).json({ error: "Invalid request" });
     return;
   }
+  // Set by hand (volume, a regroup, a move): voice mustn't later put its old volume back.
+  if (command.kind !== "play" && command.kind !== "pause" && command.kind !== "next") forgetDuck(getKioskScope(res).householdId);
   const config = sonosConfig();
   if (!config) {
     res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });

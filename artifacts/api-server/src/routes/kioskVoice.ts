@@ -885,6 +885,17 @@ router.post("/kiosk/voice/duck", requireKioskPairing, async (req, res) => {
   }
 });
 
+/** Only known, finite, sensible numbers from the screen's timing report; anything else is dropped. */
+function screenTimings(value: unknown): Record<string, number> | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const out: Record<string, number> = {};
+  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "load"] as const) {
+    const number = (value as Record<string, unknown>)[key];
+    if (typeof number === "number" && Number.isFinite(number) && number >= 0 && number <= 600_000) out[key] = Math.round(number * 100) / 100;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 const WARM_EVERY_MS = 10_000;
 const lastWarm = new Map<number, number>();
 
@@ -929,6 +940,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const speakAhead = req.body?.speakAhead === true;
     // Where this screen last played music, for "play X" with no place.
     const lastPlace = cleanLastPlace(req.body?.lastPlace);
+    // The screen's own timings (numbers only), for tuning the wake and the answer speed on the tablet.
+    const screen = screenTimings(req.body?.timing);
     const now = new Date();
     const today = dateInMaintenanceTimeZone(timeZone, now);
     const nowTime = localTimeIn(timeZone, now);
@@ -961,7 +974,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         });
         // Timing only: no transcript or reply in the log.
         req.log.info({
-          ms: Date.now() - started, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
+          ms: Date.now() - started, screen, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
           actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type,
         }, "Wall screen voice AI");
         if (done.some(item => item.ok)) forgetAiData(scope.householdId);
@@ -995,7 +1008,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const matchedStarted = Date.now();
     const outcome = await runOne(matched, scope, today, timeZone, nowTime, plain, lastPlace);
     if (outcome.ok && matched.type !== "read") forgetAiData(scope.householdId);
-    req.log.info({ ms: Date.now() - matchedStarted, matched: matched.type }, "Wall screen voice command");
+    req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
     // Not marked as checked: matched replies can repeat what was typed or

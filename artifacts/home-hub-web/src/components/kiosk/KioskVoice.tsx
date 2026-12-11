@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
 import { kioskAudioLocked, kioskMakingSound, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
+import { noteWakeTiming, recentWake, recordSharedMic, sharedMicLive } from "@/lib/kioskMic";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
 // and closed as soon as the clip is done (at most 10 seconds), so audio never
@@ -162,7 +163,10 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   onChanged: () => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  const recorder = useRef<MediaRecorder | null>(null);
+  /** The recording in progress (its own microphone, or the wake listener's shared one). */
+  const recorder = useRef<{ stop(): void } | null>(null);
+  /** Numbers only, for tuning on the tablet; sent with /command. */
+  const timing = useRef<Record<string, number>>({});
   const stream = useRef<MediaStream | null>(null);
   const meter = useRef<{ context: AudioContext; frame: number } | null>(null);
   const stopTimer = useRef<number | null>(null);
@@ -195,7 +199,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
 
   useEffect(() => () => {
     cancelled.current = true;
-    if (recorder.current?.state === "recording") recorder.current.stop();
+    recorder.current?.stop();
     releaseMic();
   }, [releaseMic]);
 
@@ -301,6 +305,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     setPhase({ kind: "thinking", heard: null, since: Date.now() });
     let actions: VoiceAction[] = [];
     try {
+      const sentAt = performance.now();
       const transcribed = await fetch("/api/kiosk/voice/transcribe", {
         method: "POST",
         headers: { "Content-Type": blob.type || "application/octet-stream" },
@@ -308,6 +313,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         signal: controller.signal,
       });
       const transcript = await transcribed.json().catch(() => null) as { text?: string; error?: string } | null;
+      timing.current.transcribeMs = performance.now() - sentAt;
       if (stale()) return;
       if (!transcribed.ok) {
         finish({ kind: "error", title: "Sorry", message: transcript?.error ?? "I couldn't understand that. Try again." }, []);
@@ -326,7 +332,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         headers: { "Content-Type": "application/json" },
         // The running timers, so "how long is left" or "make it 15" can be answered.
         // speakAhead: the screen can play the server's voice (sound isn't locked), so making it now isn't wasted.
-        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace() }),
+        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace(), timing: timing.current }),
         signal: controller.signal,
       });
       const result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
@@ -389,20 +395,99 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     gaveUp.current = false;
     run.current += 1;
     stopSpeaking();
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setPhase({ kind: "error", micProblem: true, title: "Voice isn't available here", message: "This browser can't record from the microphone. Voice needs a secure (https) page in a current browser." });
-      return;
-    }
     setPhase({ kind: "starting", followUp });
+    const listenAt = performance.now();
+    const wake = followUp ? null : recentWake();
+    timing.current = {};
     // Have the server fetch what an answer might need while they're still talking (reads only, nothing paid).
     void fetch("/api/kiosk/voice/warm", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ timezone: timeZone }),
     }).catch(() => undefined);
-    // Quiet the music for the whole conversation; each follow-up keeps it down a little longer.
+    // Quiet the music for the whole conversation, alongside listening (never waited on);
+    // each follow-up keeps it down a little longer.
     if (!musicLowered.current) musicLowered.current = lowerMusic();
-    else if ((await musicLowered.current) === "ducked") void lowerMusic();
+    else void musicLowered.current.then(how => { if (how === "ducked") void lowerMusic(); });
+
+    // Watch the sound level so the clip ends when the person stops talking.
+    let speechSeen = false;
+    const startedAt = Date.now();
+    let lastLoud = startedAt;
+    let firstLoud = 0;
+    let loudRun = 0;
+    /** One reading of the sound level (ms: how much sound it covers). True: stop now. */
+    const hear = (level: number, ms: number): boolean => {
+      const now = Date.now();
+      if (level > SPEECH_LEVEL) {
+        lastLoud = now;
+        if (!firstLoud) firstLoud = now;
+        loudRun += ms;
+        // A follow-up needs a moment of unbroken talking, so a clatter, a TV or the
+        // lowered music doesn't get sent.
+        if (!speechSeen && (!followUp || loudRun >= FOLLOW_UP_SPEECH_MS)) { speechSeen = true; setPhase({ kind: "listening", startedAt, heardSound: true, followUp }); }
+      } else {
+        loudRun = 0;
+      }
+      const quietFor = lastLoud - firstLoud < EARLY_SPEECH_MS ? EARLY_SILENCE_STOP_MS : SILENCE_STOP_MS;
+      if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > (followUp ? FOLLOW_UP_MS : NO_SPEECH_MS))) {
+        gaveUp.current = !speechSeen;
+        if (speechSeen) timing.current.speechEndMs = now - lastLoud;
+        return true;
+      }
+      return false;
+    };
+    const done = (clip: Blob | null) => {
+      recorder.current = null;
+      if (cancelled.current) return;
+      if (gaveUp.current || !clip) {
+        // Nobody followed up: go quiet, like a smart speaker does.
+        if (followUp) {
+          setPhase({ kind: "idle" });
+          void resumeMusic();
+          return;
+        }
+        finish({ kind: "error", title: "I didn't hear anything", message: "Tap Talk and start speaking right away, close to the screen." }, []);
+        return;
+      }
+      void handleClip(clip);
+    };
+
+    // The wake listener already has the microphone open: record from it. No second
+    // getUserMedia (slow on Android), and the words said right after the name, while
+    // it was being recognised, are kept.
+    if (sharedMicLive()) {
+      const preRollMs = wake ? Math.min(1_000, Math.max(0, performance.now() - wake.at + (wake.spotLagMs ?? 0))) : 0;
+      let stopped = false;
+      const shared = recordSharedMic({
+        preRollMs,
+        maxMs: MAX_RECORD_MS,
+        onLevel: (level, ms) => { if (!stopped && hear(level, ms)) recorder.current?.stop(); },
+      });
+      recorder.current = {
+        stop() {
+          if (stopped) return;
+          stopped = true;
+          if (stopTimer.current !== null) window.clearTimeout(stopTimer.current);
+          stopTimer.current = null;
+          const clip = shared.stop();
+          done(cancelled.current ? null : clip);
+        },
+      };
+      stopTimer.current = window.setTimeout(() => recorder.current?.stop(), MAX_RECORD_MS);
+      if (wake) {
+        timing.current.spotLagMs = wake.spotLagMs ?? 0;
+        timing.current.wakeToRecordMs = listenAt - wake.at;
+        noteWakeTiming({ spotMs: wake.spotLagMs ?? 0, chimeMs: 0, recordingMs: performance.now() - wake.at, load: null });
+      }
+      setPhase({ kind: "listening", startedAt, heardSound: false, followUp });
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setPhase({ kind: "error", micProblem: true, title: "Voice isn't available here", message: "This browser can't record from the microphone. Voice needs a secure (https) page in a current browser." });
+      return;
+    }
     let media: MediaStream;
     try {
       media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
@@ -423,59 +508,29 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       finish(micErrorPhase(error), []);
       return;
     }
-    recorder.current = rec;
+    recorder.current = { stop: () => { if (rec.state === "recording") rec.stop(); } };
     const chunks: Blob[] = [];
     rec.ondataavailable = event => { if (event.data.size > 0) chunks.push(event.data); };
     rec.onstop = () => {
       releaseMic();
-      recorder.current = null;
-      if (cancelled.current) return;
-      if (gaveUp.current) {
-        // Nobody followed up: go quiet, like a smart speaker does.
-        if (followUp) {
-          setPhase({ kind: "idle" });
-          void resumeMusic();
-          return;
-        }
-        finish({ kind: "error", title: "I didn't hear anything", message: "Tap Talk and start speaking right away, close to the screen." }, []);
-        return;
-      }
-      void handleClip(new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" }));
+      done(new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" }));
     };
 
-    // Watch the sound level so the clip ends when the person stops talking.
-    let speechSeen = false;
-    const startedAt = Date.now();
     try {
       const context = new AudioContext();
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;
       context.createMediaStreamSource(media).connect(analyser);
       const samples = new Float32Array(analyser.fftSize);
-      let lastLoud = startedAt;
-      let firstLoud = 0;
-      let loudMs = 0;
-      let lastCheck = startedAt;
+      let lastCheck = performance.now();
       const check = () => {
         analyser.getFloatTimeDomainData(samples);
         let sum = 0;
         for (const sample of samples) sum += sample * sample;
-        const level = Math.sqrt(sum / samples.length);
-        const now = Date.now();
-        if (level > SPEECH_LEVEL) {
-          lastLoud = now;
-          if (!firstLoud) firstLoud = now;
-          loudMs += now - lastCheck;
-          // A follow-up needs a moment of real talking, so a clatter doesn't get sent.
-          if (!speechSeen && (!followUp || loudMs >= FOLLOW_UP_SPEECH_MS)) { speechSeen = true; setPhase({ kind: "listening", startedAt, heardSound: true, followUp }); }
-        }
+        const now = performance.now();
+        const stop = hear(Math.sqrt(sum / samples.length), now - lastCheck);
         lastCheck = now;
-        const quietFor = lastLoud - firstLoud < EARLY_SPEECH_MS ? EARLY_SILENCE_STOP_MS : SILENCE_STOP_MS;
-        if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > (followUp ? FOLLOW_UP_MS : NO_SPEECH_MS))) {
-          gaveUp.current = !speechSeen;
-          if (recorder.current?.state === "recording") recorder.current.stop();
-          return;
-        }
+        if (stop) { recorder.current?.stop(); return; }
         if (meter.current) meter.current.frame = requestAnimationFrame(check);
       };
       meter.current = { context, frame: requestAnimationFrame(check) };
@@ -494,7 +549,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     run.current += 1;
     inFlight.current?.abort();
     inFlight.current = null;
-    if (recorder.current?.state === "recording") recorder.current.stop();
+    recorder.current?.stop();
     releaseMic();
     // Closed by hand: don't say the reply after all (a reminder still gets said).
     stopSpeaking("voice");
@@ -506,7 +561,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   stopRef.current = () => {
     // Waiting for a follow-up and nobody has spoken: tapping just closes it.
     if (phase.kind === "listening" && phase.followUp !== undefined && !phase.heardSound) { close(); return; }
-    if (recorder.current?.state === "recording") recorder.current.stop();
+    if (recorder.current) recorder.current.stop();
     else if (phase.kind === "starting") close();
   };
 

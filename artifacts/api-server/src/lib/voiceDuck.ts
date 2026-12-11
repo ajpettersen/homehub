@@ -12,6 +12,10 @@ export const DUCK_SHARE = 0.35;
 export const DUCK_MIN_VOLUME = 15;
 /** The music comes back by itself after this long, whatever happens. */
 export const DUCK_MAX_MS = 45_000;
+/** However many follow-ups keep it down, it comes back this long after it was first lowered. */
+export const DUCK_HARD_MAX_MS = 120_000;
+/** A restore that failed (a busy speaker, the command limit) is tried once more after this. */
+export const RESTORE_RETRY_MS = 4_000;
 /** At most one duck per household this often (each is a volume command or two). */
 export const DUCK_EVERY_MS = 3_000;
 
@@ -37,10 +41,17 @@ export interface DuckOps {
 }
 
 interface Duck {
-  spotify: { from: number } | null;
-  sonos: Array<{ roomId: string; from: number }>;
+  spotify: { from: number; to: number; speaker: string | null } | null;
+  sonos: Array<{ roomId: string; from: number; to: number }>;
   ops: DuckOps;
+  since: number;
   timer: ReturnType<typeof setTimeout>;
+}
+
+function restoreLater(householdId: number, ms: number): ReturnType<typeof setTimeout> {
+  const timer = setTimeout(() => void restoreMusic(householdId), Math.max(0, ms));
+  (timer as { unref?: () => void }).unref?.();
+  return timer;
 }
 
 const ducks = new Map<number, Duck>();
@@ -78,9 +89,9 @@ export async function duckMusic(householdId: number, ops: DuckOps, now = Date.no
   const existing = ducks.get(householdId);
   if (existing) {
     // Still talking (a follow-up): keep it down a while longer.
+    // Never past DUCK_HARD_MAX_MS from when it was first lowered, however often it's asked.
     clearTimeout(existing.timer);
-    existing.timer = setTimeout(() => void restoreMusic(householdId), DUCK_MAX_MS);
-    (existing.timer as { unref?: () => void }).unref?.();
+    existing.timer = restoreLater(householdId, Math.min(DUCK_MAX_MS, existing.since + DUCK_HARD_MAX_MS - now));
     return { ducked: true, needsPause: false };
   }
   if (now - (lastDuck.get(householdId) ?? 0) < DUCK_EVERY_MS) return { ducked: false, needsPause: false };
@@ -93,17 +104,17 @@ export async function duckMusic(householdId: number, ops: DuckOps, now = Date.no
     spotify: null,
     sonos: [],
     ops,
-    timer: setTimeout(() => void restoreMusic(householdId), DUCK_MAX_MS),
+    since: now,
+    timer: restoreLater(householdId, DUCK_MAX_MS),
   };
-  (duck.timer as { unref?: () => void }).unref?.();
   ducks.set(householdId, duck);
   // Each one on its own: one speaker refusing doesn't stop the rest.
   await Promise.all([
     ...plan.sonos.map(async item => {
-      try { await ops.setSonosVolume(item.roomId, item.to); duck.sonos.push({ roomId: item.roomId, from: item.from }); } catch { /* left as it was */ }
+      try { await ops.setSonosVolume(item.roomId, item.to); duck.sonos.push({ roomId: item.roomId, from: item.from, to: item.to }); } catch { /* left as it was */ }
     }),
     plan.spotify ? (async () => {
-      try { await ops.setSpotifyVolume(plan.spotify!.to); duck.spotify = { from: plan.spotify!.from }; } catch { /* left as it was */ }
+      try { await ops.setSpotifyVolume(plan.spotify!.to); duck.spotify = { from: plan.spotify!.from, to: plan.spotify!.to, speaker: reading.spotify?.speakerName ? placeKey(reading.spotify.speakerName) : null }; } catch { /* left as it was */ }
     })() : Promise.resolve(),
   ]);
   if (!duck.spotify && !duck.sonos.length) {
@@ -114,17 +125,57 @@ export async function duckMusic(householdId: number, ops: DuckOps, now = Date.no
   return { ducked: true, needsPause: false };
 }
 
+const near = (a: number | null, b: number) => a !== null && Math.abs(a - b) <= 2;
+
+/**
+ * What can be put back, from a fresh reading: only a speaker that's still at the
+ * level it was lowered to (or still reads its old level, from a cache that hasn't
+ * caught up), and Spotify only on the same speaker. Someone who turned it down,
+ * regrouped the rooms or moved the music meanwhile is left alone.
+ */
+export function planRestore(duck: Pick<Duck, "spotify" | "sonos">, reading: DuckReading | null): Pick<Duck, "spotify" | "sonos"> {
+  if (!reading) return { spotify: duck.spotify, sonos: duck.sonos };
+  const sonos = duck.sonos.filter(item => {
+    const group = reading.sonos?.groups.find(g => g.roomIds.includes(item.roomId));
+    if (!reading.sonos) return true; // Sonos couldn't be read: put it back as it was.
+    return !!group && (near(group.volume, item.to) || near(group.volume, item.from));
+  });
+  const s = reading.spotify;
+  const spotify = duck.spotify && (!s || (
+    (s.speakerName ? placeKey(s.speakerName) : null) === duck.spotify.speaker
+    && (near(s.volume, duck.spotify.to) || near(s.volume, duck.spotify.from))
+  )) ? duck.spotify : null;
+  return { spotify, sonos };
+}
+
 /** Puts the volume back where it was. Safe to call when nothing is lowered. */
-export async function restoreMusic(householdId: number): Promise<boolean> {
+export async function restoreMusic(householdId: number, retry = true): Promise<boolean> {
   const duck = ducks.get(householdId);
   if (!duck) return false;
   ducks.delete(householdId);
   clearTimeout(duck.timer);
+  const reading = await duck.ops.read().catch(() => null);
+  const plan = planRestore(duck, reading);
+  const failed: Pick<Duck, "spotify" | "sonos"> = { spotify: null, sonos: [] };
   await Promise.all([
-    ...duck.sonos.map(item => duck.ops.setSonosVolume(item.roomId, item.from).catch(() => undefined)),
-    duck.spotify ? duck.ops.setSpotifyVolume(duck.spotify.from).catch(() => undefined) : Promise.resolve(),
+    ...plan.sonos.map(item => duck.ops.setSonosVolume(item.roomId, item.from).catch(() => { failed.sonos.push(item); })),
+    plan.spotify ? duck.ops.setSpotifyVolume(plan.spotify.from).catch(() => { failed.spotify = plan.spotify; }) : Promise.resolve(),
   ]);
+  // A speaker that refused (busy, or the command limit): try once more shortly, so the music isn't left quiet.
+  if (retry && (failed.spotify || failed.sonos.length) && !ducks.has(householdId)) {
+    const again: Duck = { ...failed, ops: duck.ops, since: duck.since, timer: setTimeout(() => void restoreMusic(householdId, false), RESTORE_RETRY_MS) };
+    (again.timer as { unref?: () => void }).unref?.();
+    ducks.set(householdId, again);
+  }
   return true;
+}
+
+/** Someone set the volume or moved the music by hand: whatever voice lowered is theirs now. */
+export function forgetDuck(householdId: number): void {
+  const duck = ducks.get(householdId);
+  if (!duck) return;
+  clearTimeout(duck.timer);
+  ducks.delete(householdId);
 }
 
 export function isDucked(householdId: number): boolean {

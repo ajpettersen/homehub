@@ -1,9 +1,10 @@
-// HomeHub wall screen: hands microphone audio to the page in ~100 ms chunks,
+// HomeHub wall screen: hands microphone audio to the page in 20 ms chunks
+// (small, so the wake name is noticed sooner and Talk can record from them),
 // for the on-device wake-word listener. Nothing here leaves the tablet.
 class WakeCapture extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.size = Math.round(sampleRate / 10);
+    this.size = Math.round(sampleRate / 50);
     this.buffer = new Float32Array(this.size);
     this.filled = 0;
   }
