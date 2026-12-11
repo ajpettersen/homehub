@@ -290,6 +290,50 @@ sees a token. Things to know:
   script (`sdk.scdn.co`) loads only when someone presses play. Test:
   `test:spotify-player`.
 
+## ESPN fantasy (wall screen → Teams)
+
+The kids' ESPN fantasy teams, read-only (`lib/espnFantasy.ts`,
+`lib/espnFantasyLeagues.ts`, `routes/fantasy.ts`, `routes/kioskFantasy.ts`,
+`components/kiosk/KioskFantasy.tsx`, `components/settings/WallScreenFantasySection.tsx`).
+A household admin pastes a league's ESPN link in Settings → Fantasy teams and
+picks which team is whose (`espn_fantasy_leagues`, `espn_fantasy_teams`,
+migration 0052). The Teams tab appears only once a team is picked, and Talk
+answers "how's Liam's team doing?". Things to know:
+
+- ESPN has no official API. The client reads
+  `lm-api-reads.fantasy.espn.com/apps/fantasy/{sport}/seasons/{year}/segments/0/leagues/{id}`
+  (views `mSettings`+`mTeam`+`mStatus`, then `mMatchupScore`+`mBoxscore` for
+  this week with an `X-Fantasy-Filter` header) plus the pro schedule
+  (`/seasons/{year}?view=proTeamSchedules_wl`) for kickoff times. Parse
+  defensively; if ESPN changes shape, the community library
+  `cwendt94/espn-api` is the place to check.
+- Only GETs, only to ESPN's read host, redirects not followed, 3 MB cap.
+  Nothing anywhere changes a lineup or a league; never add that.
+- Football (`ffl`) only so far. `sport` is a parameter everywhere and
+  basketball/baseball links parse, but they need their own lineup-slot maps
+  and a different idea of "this week" (daily scoring periods) first.
+- The season is worked out from today's date (`currentSeason`; football's
+  2026 season runs into January 2027), not from the pasted link.
+- Cached about a minute while a starter's game is on, otherwise until the next
+  kickoff (at most 10 minutes). Failures back off (30 s doubling to 15 min;
+  private/not found wait the full 15) and the last good data is shown for a
+  day, marked stale. "Playing" is a guess from kickoff time (4 hours).
+- **Public leagues first.** The league manager sets LM Tools → Basic Settings
+  → "Make League Viewable to Public". Private leagues need the `espn_s2` and
+  `SWID` cookies from a signed-in browser. Those are a full ESPN login: they
+  are encrypted (`ESPN_LOGIN_PURPOSE` in `hatchCrypto`), write-only (no
+  response includes them, even masked), never logged, sent only in the
+  Cookie header to ESPN, and part of the cache key (hashed) so one login's
+  data is never served to another household.
+- The wall screen and voice never see owners' names or a login. Team names
+  are chosen by league members, so the free spoken answer
+  (`fantasySpokenReply`) never reads them aloud; the AI gets them as quoted
+  household data, and what it says goes through moderation as usual.
+- `ESPN_FANTASY_API_URL` points at a fake ESPN for local work
+  (`node artifacts/api-server/scripts/fake-espn.mjs`, port 5070; league
+  111111 is public, 222222 private with `FAKE_LOGIN` from
+  `test/fakeEspn.mjs`). Ignored in production. Test: `test:espn-fantasy`.
+
 ## Data model gotchas
 
 - **Meal plan weeks are Monday-based, everywhere, in UTC.** See
