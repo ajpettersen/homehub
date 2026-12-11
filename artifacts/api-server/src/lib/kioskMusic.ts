@@ -14,6 +14,7 @@ import {
   type SpotifyAppConfig,
   type SpotifyTokenStore,
 } from "./spotifyClient";
+import { noteVoiceNames } from "./voiceVocabulary";
 import { ITEM_ID, MUSIC_ITEM_TYPES, playBodyFor, type MusicItemRef, type MusicItemType, type PlayBody } from "./musicSearch";
 
 const PLAYER_FRESH_MS = 2_500;
@@ -162,6 +163,9 @@ export async function getMusicState(householdId: number, config: SpotifyAppConfi
   try {
     const { nowPlaying, speakers } = await cached.value;
     const playlists = await loadPlaylists(householdId, config, store).catch(() => []);
+    // Words for the next voice transcription to expect (lib/voiceVocabulary.ts).
+    noteVoiceNames(householdId, "speakers", speakers.map(speaker => speaker.name));
+    if (playlists.length) noteVoiceNames(householdId, "playlists", playlists.map(playlist => playlist.name));
     return { nowPlaying, speakers, playlists, error: null };
   } catch (err) {
     const error = err instanceof SpotifyError ? err : new SpotifyError("unavailable", err instanceof Error ? err.message : "Spotify request failed");

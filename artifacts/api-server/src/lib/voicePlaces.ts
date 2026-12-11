@@ -51,11 +51,13 @@ export function placeForVoice(spoken: string | null, heard: string, rooms: Place
   if (found.kind === "none") {
     // The AI's own words for a place nobody named: ignore them.
     if (!placeNamedIn(spoken, heard)) return { kind: "default" };
-    return { kind: "reply", reply: placeNotFoundReply(spoken, placeNames(rooms, speakers)) };
+    // Echos only come up when Spotify lists speakers besides the Sonos rooms.
+    const others = placeNames(rooms, speakers).length > rooms.length;
+    return { kind: "reply", reply: placeNotFoundReply(spoken, placeNames(rooms, speakers), others) };
   }
   if (found.kind === "ambiguous") {
     const options = found.options.slice(0, 3).map(cleanPlaceName);
-    return { kind: "reply", reply: `Which one: ${options.slice(0, -1).join(", ")} or ${options[options.length - 1]}?` };
+    return { kind: "reply", reply: `Did you mean ${options.slice(0, -1).join(", ")} or ${options[options.length - 1]}?` };
   }
   if (found.kind === "mixed") {
     return { kind: "reply", reply: "I can play on several Sonos rooms together, but not on a Sonos room and another speaker at the same time." };
