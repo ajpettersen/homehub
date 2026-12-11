@@ -53,28 +53,6 @@ export function inQuietHours(start: string | null, end: string | null, now: Date
 }
 
 /**
- * Is this the wall tablet? A browser signed in to HomeHub normally never
- * listens, so a parent's laptop showing the wall screen doesn't. But the wall
- * tablet is often paired through a HomeHub sign-in and stays signed in, so it
- * listens anyway when it is:
- * - the installed Wall Screen app (fullscreen, or launched with ?app=wall), or
- * - a touchscreen tablet: touch is its main input, it can't hover, and it is
- *   tablet-sized (at least 600 px on its short side), so not a phone or laptop.
- */
-export function isWallTablet(): boolean {
-  try {
-    if (new URLSearchParams(window.location.search).get("app") === "wall") sessionStorage.setItem("homehub-wall-app", "1");
-    if (sessionStorage.getItem("homehub-wall-app") === "1") return true;
-    if (window.matchMedia("(display-mode: fullscreen)").matches) return true;
-    const touchOnly = window.matchMedia("(pointer: coarse) and (hover: none)").matches;
-    const shortSide = Math.min(window.screen.width, window.screen.height);
-    return touchOnly && shortSide >= 600;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Listens for the wake name and calls `onWake` when it's heard.
  * `busy` pauses listening (Talk is open, or the screen is otherwise occupied).
  */
@@ -96,24 +74,11 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
   /** When recent wakes happened, for the burst pause. */
   const recentWakes = useRef<number[]>([]);
   const [pausedUntil, setPausedUntil] = useState(0);
-  /**
-   * Whether this browser is signed in to HomeHub (a parent's computer). The
-   * wall screen never is; only the wall screen listens. Unknown until checked.
-   */
-  const [signedIn, setSignedIn] = useState<boolean | null>(null);
-  const [installedApp] = useState(isWallTablet);
 
   // What to listen for. Rechecked every few minutes, so Settings changes arrive without a reload.
   useEffect(() => {
     let stopped = false;
     const load = async () => {
-      try {
-        const session = await fetch("/api/auth/session", { credentials: "include", cache: "no-store" })
-          .then(response => (response.ok ? response.json() as Promise<{ signedIn?: boolean }> : { signedIn: false }));
-        if (!stopped) setSignedIn(session.signedIn === true);
-      } catch {
-        // Offline: keep what we had.
-      }
       try {
         const response = await fetch("/api/kiosk/voice/wake", { cache: "no-store" });
         if (!response.ok) return;
@@ -148,7 +113,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
   }, [pausedUntil]);
 
   const keywords = config?.enabled ? config.keywords : null;
-  const shouldListen = keywords !== null && visible && !quiet && (signedIn === false || (signedIn === true && installedApp)) && pausedUntil === 0;
+  const shouldListen = keywords !== null && visible && !quiet && pausedUntil === 0;
 
   useEffect(() => {
     if (!shouldListen || !keywords) return;
@@ -275,7 +240,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
     // `attempt` restarts it after a failure.
   }, [shouldListen, keywords, attempt]);
 
-  if (!config?.enabled || !config.name || (signedIn === true && !installedApp)) return { kind: "off" };
+  if (!config?.enabled || !config.name) return { kind: "off" };
   const name = config.name;
   if (pausedUntil > 0) return { kind: "error", name, message: "Paused for 15 minutes: it woke too often. Tap Talk instead." };
   if (quiet) return { kind: "quiet", name };
