@@ -1,0 +1,293 @@
+// Honeywell Home thermostats through Resideo's official consumer API
+// (developer.honeywellhome.com): OAuth 2 Authorization Code, then
+// GET /v2/locations for every thermostat the account can see. Read-only.
+//
+// The server holds the tokens; browsers only ever get the shaped readings.
+// Resideo asks apps to poll no more than every five minutes, so readings are
+// cached (see lib/thermostats.ts). Everything here fails into a
+// HoneywellError with a short `problem` code, so an outage can never take the
+// rest of the app down and nothing provider-written ends up in a log.
+
+// HONEYWELL_API_URL lets local tests point at a pretend Resideo; it is ignored in production.
+function apiBase(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.NODE_ENV !== "production" ? env.HONEYWELL_API_URL?.trim() : "";
+  return (override || "https://api.honeywellhome.com").replace(/\/+$/, "");
+}
+
+const DEFAULT_APP_URL = "https://homehub-production-5db0.up.railway.app";
+const REQUEST_TIMEOUT_MS = 10_000;
+/** Refresh this long before Resideo says the access token expires. */
+const EXPIRY_MARGIN_MS = 60_000;
+/** Resideo's access tokens last about 30 minutes; assume that if it doesn't say. */
+const DEFAULT_TOKEN_SECONDS = 1_799;
+
+export interface HoneywellAppConfig {
+  /** Resideo's "Consumer Key". Also sent as `apikey` on every API call. */
+  consumerKey: string;
+  consumerSecret: string;
+  redirectUri: string;
+}
+
+/** The callback URL the Resideo app must have on file, exactly. Shown in Settings so it can be copied. */
+export function honeywellRedirectUri(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.HONEYWELL_REDIRECT_URI?.trim();
+  if (explicit) return explicit;
+  const appUrl = (env.HOMEHUB_APP_URL?.trim() || DEFAULT_APP_URL).replace(/\/+$/, "");
+  return `${appUrl}/api/honeywell/callback`;
+}
+
+/** Null until HONEYWELL_CONSUMER_KEY and HONEYWELL_CONSUMER_SECRET are both set. */
+export function honeywellConfig(env: NodeJS.ProcessEnv = process.env): HoneywellAppConfig | null {
+  const consumerKey = env.HONEYWELL_CONSUMER_KEY?.trim();
+  const consumerSecret = env.HONEYWELL_CONSUMER_SECRET?.trim();
+  if (!consumerKey || !consumerSecret) return null;
+  return { consumerKey, consumerSecret, redirectUri: honeywellRedirectUri(env) };
+}
+
+// ── errors ───────────────────────────────────────────────────────────────────
+
+export type HoneywellProblem =
+  | "not_connected" // nobody has connected Honeywell yet
+  | "reconnect" // Resideo stopped accepting our login; a parent reconnects in Settings
+  | "rate_limited"
+  | "unavailable";
+
+export class HoneywellError extends Error {
+  constructor(public readonly problem: HoneywellProblem, message: string) {
+    super(message);
+    this.name = "HoneywellError";
+  }
+}
+
+export function honeywellProblemMessage(problem: HoneywellProblem): string {
+  switch (problem) {
+    case "not_connected": return "Honeywell isn't connected yet. A parent can connect it in Settings → Thermostats.";
+    case "reconnect": return "Honeywell needs to be connected again. A parent can do that in Settings → Thermostats.";
+    case "rate_limited": return "Honeywell asked us to slow down. The thermostat will update in a few minutes.";
+    case "unavailable": return "The Honeywell thermostat isn't available right now.";
+  }
+}
+
+// ── sign-in (Authorization Code) ─────────────────────────────────────────────
+
+export function buildHoneywellAuthorizeUrl(config: HoneywellAppConfig, state: string, env: NodeJS.ProcessEnv = process.env): string {
+  const url = new URL(`${apiBase(env)}/oauth2/authorize`);
+  url.search = new URLSearchParams({
+    response_type: "code",
+    client_id: config.consumerKey,
+    redirect_uri: config.redirectUri,
+    state,
+    // Lets the parent pick the Resideo (Honeywell Home) account rather than First Alert.
+    appSelect: "1",
+  }).toString();
+  return url.toString();
+}
+
+export interface HoneywellTokens {
+  accessToken: string;
+  /** Resideo may hand back a new refresh token; when it does, save it. */
+  refreshToken: string | null;
+  expiresAt: number;
+}
+
+/** Parses a token response. Resideo sends `expires_in` as a string ("1799"). */
+export function parseHoneywellTokens(body: unknown, now = Date.now()): HoneywellTokens {
+  const data = body as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown } | null;
+  if (!data || typeof data.access_token !== "string" || !data.access_token) {
+    throw new HoneywellError("unavailable", "token response had no access token");
+  }
+  const seconds = Number(data.expires_in);
+  const expiresIn = Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_TOKEN_SECONDS;
+  return {
+    accessToken: data.access_token,
+    refreshToken: typeof data.refresh_token === "string" && data.refresh_token ? data.refresh_token : null,
+    expiresAt: now + expiresIn * 1000,
+  };
+}
+
+async function timedFetch(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch {
+    throw new HoneywellError("unavailable", "couldn't reach Resideo");
+  }
+}
+
+async function tokenRequest(config: HoneywellAppConfig, params: Record<string, string>, refreshing: boolean): Promise<HoneywellTokens> {
+  const response = await timedFetch(`${apiBase()}/oauth2/token`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+      Authorization: `Basic ${Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString("base64")}`,
+    },
+    body: new URLSearchParams({ ...params, client_id: config.consumerKey }).toString(),
+  });
+  const body = await response.json().catch(() => null);
+  if (response.ok) return parseHoneywellTokens(body);
+  if (response.status === 429) throw new HoneywellError("rate_limited", "token request rate-limited");
+  // A refresh token that is revoked, expired or already used comes back as 400/401.
+  // (A failed code exchange is just a failed connect, not a stored login gone bad.)
+  if (refreshing && (response.status === 400 || response.status === 401)) {
+    throw new HoneywellError("reconnect", `token refresh refused (${response.status})`);
+  }
+  throw new HoneywellError("unavailable", `token endpoint said ${response.status}`);
+}
+
+export function exchangeHoneywellCode(config: HoneywellAppConfig, code: string): Promise<HoneywellTokens> {
+  return tokenRequest(config, { grant_type: "authorization_code", code, redirect_uri: config.redirectUri }, false);
+}
+
+export function refreshHoneywellToken(config: HoneywellAppConfig, refreshToken: string): Promise<HoneywellTokens> {
+  return tokenRequest(config, { grant_type: "refresh_token", refresh_token: refreshToken }, true);
+}
+
+// ── readings ─────────────────────────────────────────────────────────────────
+
+export type ThermostatMode = "heat" | "cool" | "auto" | "off" | "other";
+export type ThermostatHold = "schedule" | "temporary" | "permanent";
+
+/**
+ * One thermostat, shaped for HomeHub. Deliberately leaves out device ids
+ * (Resideo's contain the MAC address), serial numbers and location ids.
+ */
+export interface ThermostatReading {
+  provider: "honeywell" | "ecobee";
+  /** The place the provider files it under, e.g. "Cabin". */
+  place: string;
+  name: string;
+  unit: "F" | "C";
+  temperature: number | null;
+  humidity: number | null;
+  outdoorTemperature: number | null;
+  mode: ThermostatMode;
+  heatSetpoint: number | null;
+  coolSetpoint: number | null;
+  hold: ThermostatHold | null;
+  online: boolean;
+}
+
+function finite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function cleanText(value: unknown, max = 60): string {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "";
+}
+
+function parseMode(value: unknown): ThermostatMode {
+  switch (typeof value === "string" ? value.toLowerCase() : "") {
+    case "heat": case "emergencyheat": return "heat";
+    case "cool": return "cool";
+    case "auto": return "auto";
+    case "off": return "off";
+    default: return "other";
+  }
+}
+
+function parseHold(value: unknown): ThermostatHold | null {
+  switch (value) {
+    case "NoHold": return "schedule";
+    case "TemporaryHold": case "HoldUntil": return "temporary";
+    case "PermanentHold": case "VacationHold": return "permanent";
+    default: return null;
+  }
+}
+
+/** GET /v2/locations → every thermostat, in the order Resideo lists them. Other devices (leak sensors, valves, cameras) are skipped. */
+export function parseHoneywellLocations(body: unknown): ThermostatReading[] {
+  if (!Array.isArray(body)) return [];
+  const readings: ThermostatReading[] = [];
+  for (const rawLocation of body) {
+    const location = rawLocation as { name?: unknown; devices?: unknown } | null;
+    if (!location || !Array.isArray(location.devices)) continue;
+    const place = cleanText(location.name) || "Honeywell";
+    for (const rawDevice of location.devices) {
+      const device = rawDevice as Record<string, unknown> | null;
+      if (!device || device.deviceClass !== "Thermostat") continue;
+      const values = (device.changeableValues ?? {}) as Record<string, unknown>;
+      const humidity = finite(device.indoorHumidity);
+      readings.push({
+        provider: "honeywell",
+        place,
+        name: cleanText(device.userDefinedDeviceName) || cleanText(device.name) || "Thermostat",
+        unit: device.units === "Celsius" ? "C" : "F",
+        temperature: finite(device.indoorTemperature),
+        humidity: humidity === null ? null : Math.max(0, Math.min(100, Math.round(humidity))),
+        outdoorTemperature: finite(device.outdoorTemperature),
+        mode: parseMode(values.mode),
+        heatSetpoint: finite(values.heatSetpoint),
+        coolSetpoint: finite(values.coolSetpoint),
+        hold: parseHold(values.thermostatSetpointStatus),
+        online: device.isAlive !== false,
+      });
+    }
+  }
+  return readings;
+}
+
+// ── the session: one cached access token per household ───────────────────────
+
+export interface HoneywellTokenStore {
+  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean } | null>;
+  /** Called when Resideo rotates the refresh token. */
+  saveRefreshToken(householdId: number, refreshToken: string): Promise<void>;
+  markNeedsReconnect(householdId: number): Promise<void>;
+}
+
+const accessTokens = new Map<number, { token: string; expiresAt: number }>();
+const refreshing = new Map<number, Promise<string>>();
+
+export function forgetHoneywellSession(householdId: number): void {
+  accessTokens.delete(householdId);
+  refreshing.delete(householdId);
+}
+
+async function accessTokenFor(householdId: number, config: HoneywellAppConfig, store: HoneywellTokenStore): Promise<string> {
+  const cached = accessTokens.get(householdId);
+  if (cached && cached.expiresAt - EXPIRY_MARGIN_MS > Date.now()) return cached.token;
+  // One refresh at a time per household, so a rotated refresh token is never used twice.
+  const pending = refreshing.get(householdId);
+  if (pending) return pending;
+  const work = (async () => {
+    const stored = await store.load(householdId);
+    if (!stored) throw new HoneywellError("not_connected", "not connected");
+    if (stored.needsReconnect) throw new HoneywellError("reconnect", "needs reconnecting");
+    try {
+      const tokens = await refreshHoneywellToken(config, stored.refreshToken);
+      if (tokens.refreshToken && tokens.refreshToken !== stored.refreshToken) {
+        await store.saveRefreshToken(householdId, tokens.refreshToken);
+      }
+      accessTokens.set(householdId, { token: tokens.accessToken, expiresAt: tokens.expiresAt });
+      return tokens.accessToken;
+    } catch (error) {
+      // Stop using a refused login until a parent reconnects, so we never loop against Resideo.
+      if (error instanceof HoneywellError && error.problem === "reconnect") await store.markNeedsReconnect(householdId);
+      throw error;
+    }
+  })();
+  refreshing.set(householdId, work);
+  try {
+    return await work;
+  } finally {
+    refreshing.delete(householdId);
+  }
+}
+
+/** Every thermostat on the connected account. One API call (plus a token refresh about every half hour). */
+export async function fetchHoneywellThermostats(householdId: number, config: HoneywellAppConfig, store: HoneywellTokenStore): Promise<ThermostatReading[]> {
+  const url = `${apiBase()}/v2/locations?${new URLSearchParams({ apikey: config.consumerKey })}`;
+  const send = async (token: string) => timedFetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } });
+  let response = await send(await accessTokenFor(householdId, config, store));
+  if (response.status === 401) {
+    // The access token expired early or was revoked: get a fresh one and try once more.
+    accessTokens.delete(householdId);
+    response = await send(await accessTokenFor(householdId, config, store));
+  }
+  if (response.status === 429) throw new HoneywellError("rate_limited", "locations rate-limited");
+  if (!response.ok) throw new HoneywellError("unavailable", `locations said ${response.status}`);
+  const body = await response.json().catch(() => {
+    throw new HoneywellError("unavailable", "locations answer wasn't JSON");
+  });
+  return parseHoneywellLocations(body);
+}

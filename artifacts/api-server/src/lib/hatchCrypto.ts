@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 
 // Encrypts stored third-party logins at rest (AES-256-GCM): the Hatch password,
-// the Spotify and Sonos refresh tokens, and a private ESPN league's login cookies. Each kind gets its own key (the `purpose`),
+// the Spotify, Sonos and Honeywell refresh tokens, and a private ESPN league's login cookies. Each kind gets its own key (the `purpose`),
 // so one can never be decrypted as the other. The key is derived from
 // SESSION_SECRET, which production already has, so there is no extra setup.
 // If that secret ever changes, stored passwords simply stop decrypting and the
@@ -13,6 +13,8 @@ export const SONOS_TOKEN_PURPOSE = "sonos-refresh-token-v1";
 export const KIOSK_CALENDARS_PURPOSE = "kiosk-calendar-links-v1";
 /** A private ESPN league's espn_s2 + SWID cookies (a full ESPN login). */
 export const ESPN_LOGIN_PURPOSE = "espn-fantasy-login-v1";
+/** The Honeywell Home (Resideo) OAuth refresh token. */
+export const HONEYWELL_TOKEN_PURPOSE = "honeywell-refresh-token-v1";
 
 function keyFor(secret: string, purpose: string): Buffer {
   // The salt stays "homehub-hatch" so Hatch passwords saved before this was shared still decrypt.

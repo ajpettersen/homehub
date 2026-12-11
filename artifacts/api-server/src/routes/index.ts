@@ -32,6 +32,7 @@ import hatchRouter from "./hatch";
 import spotifyRouter from "./spotify";
 import spotifyPlayerRouter from "./spotifyPlayer";
 import sonosRouter from "./sonos";
+import honeywellRouter from "./honeywell";
 import remindersRouter from "./reminders";
 import { requireApprovedHousehold } from "../middlewares/requireApprovedHousehold";
 
@@ -57,6 +58,7 @@ router.use(walletsRouter);
 router.use(hatchRouter);
 router.use(spotifyRouter);
 router.use(spotifyPlayerRouter);
+router.use(honeywellRouter);
 router.use(fantasyRouter);
 router.use(sonosRouter);
 router.use(remindersRouter);
