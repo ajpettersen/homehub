@@ -71,7 +71,18 @@ app.use("/api", router);
 if (process.env.NODE_ENV === "production") {
   const staticDir = path.resolve(import.meta.dirname, "../../home-hub-web/dist/public");
   if (fs.existsSync(staticDir)) {
-    app.use(express.static(staticDir));
+    app.use(express.static(staticDir, {
+      setHeaders(res, filePath) {
+        // Vite's hashed bundles never change under the same name: keep them a year,
+        // so a restarted wall screen doesn't download or re-check them.
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        } else if (filePath.includes(`${path.sep}kiosk-wake${path.sep}`)) {
+          // The ~9 MB wake-name model: a day, then a cheap re-check.
+          res.setHeader("Cache-Control", "public, max-age=86400");
+        }
+      },
+    }));
     app.get(/^\/(?!api\/).*/, (_req, res) => {
       res.sendFile(path.join(staticDir, "index.html"));
     });

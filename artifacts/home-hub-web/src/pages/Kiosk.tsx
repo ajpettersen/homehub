@@ -571,6 +571,11 @@ const HOME_TILES = { normal: 96, compact: 76 };
 const HOME_FORECAST = 152;
 /** The clock and weather never get less than this; whatever Home doesn't need also goes to them. */
 const HERO_MIN = { tall: 220, wide: 150, compact: 96 };
+/**
+ * Portrait with something coming up: the clock takes this share of Home on a
+ * busy day, up to the larger share on a quiet one, and the cards fill the rest.
+ */
+const HERO_TALL_SHARE = { busy: 0.27, quiet: 0.48 };
 /** A glance, not the calendar: on the tall tablet, at most this many rows of what's coming. */
 const HOME_TALL_MAX_ROWS = 6;
 /** The forecast's five days need about this much width. */
@@ -598,7 +603,8 @@ function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { width: 
  * isn't an item (not counted in "+N more"). `work`: a work event, which only
  * gets a slot today once every family thing today has one.
  */
-interface HomeRow { key: string; height: number; heading?: boolean; note?: boolean; work?: boolean; today?: boolean; node: React.ReactNode }
+/** `extra`: later in the week, only to fill space left over; never counted in "+N more". */
+interface HomeRow { key: string; height: number; heading?: boolean; note?: boolean; work?: boolean; today?: boolean; extra?: boolean; node: React.ReactNode }
 interface HomeFit { shown: HomeRow[]; hidden: number; hiddenWork: number; height: number }
 
 const isHomeItem = (row: HomeRow) => !row.heading && !row.note;
@@ -635,7 +641,7 @@ function fitHomeRows(rows: HomeRow[], space: number, maxItems: number): HomeFit 
     fit = fitInOrder(candidates, space, maxItems);
   }
   const shownKeys = new Set(fit.shown.map(row => row.key));
-  const left = rows.filter(row => isHomeItem(row) && !shownKeys.has(row.key));
+  const left = rows.filter(row => isHomeItem(row) && !row.extra && !shownKeys.has(row.key));
   return { ...fit, hidden: left.filter(row => !row.work).length, hiddenWork: left.filter(row => row.work).length };
 }
 
@@ -644,8 +650,10 @@ function fitHomeRows(rows: HomeRow[], space: number, maxItems: number): HomeFit 
  * height Home has left and scale to it (container units), so a quiet day
  * gets a big clock instead of empty glass.
  */
-function HomeHero({ summary, now, exit, stacked }: {
+function HomeHero({ summary, now, exit, stacked, height }: {
   summary: KioskSummary; now: Date; exit: React.ReactNode;
+  /** A fixed height (portrait with cards to fill); otherwise it takes whatever Home has left. */
+  height?: number;
   /** Wide screens: the hero is a column, so the weather goes under the date. */
   stacked: boolean;
 }) {
@@ -653,7 +661,7 @@ function HomeHero({ summary, now, exit, stacked }: {
   const WeatherIcon = weather ? weatherIcon(weather.code, weather.isDay) : null;
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
   // With no weather beside it, the clock can take more of the width.
-  const clock = stacked ? "min(50cqh, 30cqw, 18rem)" : `min(55cqh, ${weather || exit ? 24 : 30}cqw, 18rem)`;
+  const clock = stacked ? "min(47cqh, 30cqw, 18rem)" : `min(55cqh, ${weather || exit ? 24 : 30}cqw, 18rem)`;
   const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   const clockText = (
     <>
@@ -666,37 +674,39 @@ function HomeHero({ summary, now, exit, stacked }: {
   if (stacked) {
     return (
       <section className={`flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-hidden px-3 ${ON_PHOTO}`} style={{ containerType: "size" }} aria-label="Clock and weather">
-        {clockText}
-        {(weather || exit) && (
-          <div className="mt-[0.6em] flex min-w-0 items-center gap-4" style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
-            {weather && WeatherIcon && (
-              <div className="flex min-w-0 flex-1 items-center gap-[0.5em]">
-                <WeatherIcon className="h-[2.2em] w-[2.2em] shrink-0" />
-                <span className="font-serif text-[2.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
-                <span className="min-w-0 truncate font-semibold leading-snug">{weatherLabel(weather.code)}<br />H {weather.highF}° · L {weather.lowF}°</span>
-              </div>
-            )}
-            <div className="ml-auto shrink-0">{exit}</div>
-          </div>
-        )}
+        <div className="relative min-w-0">
+          {/* Exit level with the top of the clock, not beside the weather mid-screen. */}
+          {exit && <div className="absolute right-0 top-0">{exit}</div>}
+          {clockText}
+          {weather && WeatherIcon && (
+            <div className="mt-[0.6em] flex min-w-0 items-center gap-[0.5em]" style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
+              <WeatherIcon className="h-[2.2em] w-[2.2em] shrink-0" />
+              <span className="font-serif text-[2.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
+              <span className="min-w-0 truncate font-semibold leading-snug">{weatherLabel(weather.code)}<br />H {weather.highF}° · L {weather.lowF}°</span>
+            </div>
+          )}
+        </div>
       </section>
     );
   }
   return (
-    <section className={`flex min-h-0 min-w-0 flex-1 items-center justify-between gap-4 overflow-hidden px-3 ${ON_PHOTO}`} style={{ containerType: "size" }} aria-label="Clock and weather">
-      <div className="min-w-0">{clockText}</div>
-      <div className="flex shrink-0 flex-col items-end gap-3 text-right">
-        {exit}
-        {weather && WeatherIcon && (
-          <div style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
-            <div className="flex items-center justify-end gap-[0.4em]">
-              <WeatherIcon className="h-[2.6em] w-[2.6em]" />
-              <span className="font-serif text-[3.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
+    <section className={`flex min-h-0 min-w-0 flex-col justify-center overflow-hidden px-3 ${height ? "shrink-0" : "flex-1"} ${ON_PHOTO}`} style={{ containerType: "size", height }} aria-label="Clock and weather">
+      {/* Exit level with the top of the clock; the weather centred beside it. */}
+      <div className="flex min-w-0 items-stretch justify-between gap-4">
+        <div className="min-w-0">{clockText}</div>
+        <div className="flex shrink-0 flex-col items-end gap-3 text-right">
+          {exit}
+          {weather && WeatherIcon && (
+            <div className="my-auto" style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
+              <div className="flex items-center justify-end gap-[0.4em]">
+                <WeatherIcon className="h-[2.6em] w-[2.6em]" />
+                <span className="font-serif text-[3.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
+              </div>
+              <p className="mt-[0.3em] font-semibold">{weatherLabel(weather.code)}</p>
+              <p className="font-semibold text-white/85">H {weather.highF}° · L {weather.lowF}°</p>
             </div>
-            <p className="mt-[0.3em] font-semibold">{weatherLabel(weather.code)}</p>
-            <p className="font-semibold text-white/85">H {weather.highF}° · L {weather.lowF}°</p>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </section>
   );
@@ -801,6 +811,17 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, exit }: {
       result.push({ key: "h-tomorrow", height: HOME_DAY_HEADING, heading: true, node: <DayHeading>Tomorrow</DayHeading> });
       result.push(...tomorrowEvents.map(event => row({ kind: "event", key: `t${event.id}`, sort: "", event }, false)));
     }
+    // The rest of the week, so a quiet day's card is filled with what's next instead of empty glass.
+    for (let n = 2; n <= 6; n++) {
+      const day = addDays(today, n);
+      const dayEvents = eventsOnDay(summary.calendar.events, day);
+      if (dayEvents.length === 0) continue;
+      if (result.length === 0) result.push({ key: "nothing-soon", height: rowHeight, note: true, node: <p className="text-xl text-muted-foreground">Nothing else today.</p> });
+      result.push({ key: `h-${day}`, height: HOME_DAY_HEADING, heading: true, extra: true, node: <DayHeading>{dayHeading(day, today)}</DayHeading> });
+      result.push(...dayEvents.map(event => ({ ...row({ kind: "event", key: `d${day}${event.id}`, sort: "", event }, false), extra: true })));
+    }
+    // Shown only when everything above fits: says the list is complete rather than leaving bare glass.
+    if (result.length > 0) result.push({ key: "end", height: rowHeight, note: true, extra: true, node: <p className="text-xl text-muted-foreground">Nothing else this week.</p> });
     return result;
   }, [summary.calendar.events, summary.reminders, today, tomorrow, now, rowHeight, colors, compact]);
 
@@ -817,6 +838,9 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, exit }: {
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - heroMin - HOME_GAP), HOME_GAP);
   const contentHeight = height - (timerLayout ? timerLayout.height + HOME_GAP : 0);
   let comingUp: ReturnType<typeof fitHomeRows> | null = null;
+  /** Portrait: the clock gets a fixed share and "Coming up" stretches to fill, so there's no gap under the cards. */
+  let heroHeight: number | undefined;
+  let comingUpFill: number | undefined;
   let showTiles: boolean;
   let showForecast: boolean;
   const fitComingUp = (space: number, maxItems: number) => {
@@ -831,6 +855,22 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, exit }: {
     if (showTiles) left -= tilesHeight + HOME_GAP;
     showForecast = !!summary.weather && columnWidth >= FORECAST_MIN_WIDTH && left >= HOME_FORECAST + HOME_GAP;
     comingUp = fitComingUp(contentHeight, Infinity);
+  } else if (!compact && rows.length > 0) {
+    const baseHero = Math.max(heroMin, Math.round(contentHeight * HERO_TALL_SHARE.busy));
+    let left = contentHeight - baseHero;
+    showTiles = left >= tilesHeight + HOME_GAP + comingUpMin + HOME_GAP;
+    if (showTiles) left -= tilesHeight + HOME_GAP;
+    // The forecast only if "Coming up" still gets a few rows.
+    const fewRows = chrome + rows.slice(0, 3).reduce((sum, row) => sum + row.height, 0);
+    showForecast = !!summary.weather && left >= HOME_FORECAST + HOME_GAP + fewRows + HOME_GAP;
+    if (showForecast) left -= HOME_FORECAST + HOME_GAP;
+    // What the rows need; the clock grows into what they don't (up to the quiet share).
+    const needed = chrome + rows.reduce((sum, row) => sum + row.height, 0);
+    const spare = Math.max(0, left - HOME_GAP - needed);
+    const grow = Math.min(spare, Math.round(contentHeight * (HERO_TALL_SHARE.quiet - HERO_TALL_SHARE.busy)));
+    left -= grow;
+    comingUp = fitComingUp(left - HOME_GAP, Infinity);
+    if (comingUp) { heroHeight = baseHero + grow; comingUpFill = left - HOME_GAP; }
   } else {
     let left = contentHeight - heroMin;
     showTiles = left >= tilesHeight + HOME_GAP;
@@ -841,7 +881,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, exit }: {
   }
 
   const comingUpCard = comingUp && (
-    <section className={`flex shrink-0 flex-col rounded-[1.75rem] ${compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"} ${GLASS}`} style={{ height: chrome + comingUp.height }} aria-label="Coming up">
+    <section className={`flex shrink-0 flex-col rounded-[1.75rem] ${compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"} ${GLASS}`} style={{ height: comingUpFill ?? chrome + comingUp.height }} aria-label="Coming up">
       <h2 className={`flex h-12 shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground ${compact ? "" : "mb-1"}`}>
         <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES.primary}`}><CalendarDays className="h-5 w-5" /></span>
         <span className="flex-1 truncate uppercase tracking-[0.14em]">Coming up</span>
@@ -888,7 +928,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, exit }: {
           </>
         ) : (
           <>
-            <HomeHero summary={summary} now={now} exit={exit} stacked={false} />
+            <HomeHero summary={summary} now={now} exit={exit} stacked={false} height={heroHeight} />
             {timerGrid}
             {comingUpCard}
             {tiles}
@@ -1042,11 +1082,41 @@ function MealsTab({ summary, wide }: { summary: KioskSummary; wide: boolean }) {
  * kids' tablet never gets a button to a sign-in page.
  */
 function ExitButton({ pinSet, onAsk }: { pinSet: boolean; onAsk: () => void }) {
-  const className = "flex items-center gap-2 rounded-full border border-white/30 bg-white/15 px-4 py-2 text-base font-bold text-white backdrop-blur-xl [text-shadow:none] active:bg-white/25";
+  const className = "flex min-h-12 items-center gap-2 rounded-full border border-white/30 bg-white/15 px-4 py-2 text-base font-bold text-white backdrop-blur-xl [text-shadow:none] active:bg-white/25";
   if (pinSet) {
     return <button type="button" onClick={onAsk} className={className} data-testid="kiosk-exit"><LogOut className="h-5 w-5" /> Exit</button>;
   }
   return <a href="/" className={className} data-testid="kiosk-exit"><LogOut className="h-5 w-5" /> Exit</a>;
+}
+
+const SAVED_SUMMARY_KEY = "homehub-kiosk-last-summary";
+const SAVED_SUMMARY_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * The last summary this paired screen loaded, so a restart shows the house at
+ * once while the fresh one loads. Only today's, and at most 12 hours old; it's
+ * the same data the screen already shows, and it's dropped when the screen is
+ * un-paired.
+ */
+function readSavedSummary(): KioskSummary | null {
+  try {
+    const raw = localStorage.getItem(SAVED_SUMMARY_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as { savedAt?: number; summary?: KioskSummary };
+    if (!saved.summary || typeof saved.savedAt !== "number" || Date.now() - saved.savedAt > SAVED_SUMMARY_MAX_AGE_MS) return null;
+    const today = new Date().toLocaleDateString("en-CA");
+    return saved.summary.today === today ? saved.summary : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveSummary(summary: KioskSummary): void {
+  try { localStorage.setItem(SAVED_SUMMARY_KEY, JSON.stringify({ savedAt: Date.now(), summary })); } catch { /* full or blocked: just load normally next time */ }
+}
+
+function forgetSavedSummary(): void {
+  try { localStorage.removeItem(SAVED_SUMMARY_KEY); } catch { /* nothing to do */ }
 }
 
 const PIN_IDLE_MS = 30_000;
@@ -1249,7 +1319,10 @@ function useSignedInToApp(): boolean {
 }
 
 export default function Kiosk() {
-  const [state, setState] = useState<LoadState>({ kind: "loading" });
+  const [state, setState] = useState<LoadState>(() => {
+    const saved = readSavedSummary();
+    return saved ? { kind: "ready", summary: saved } : { kind: "loading" };
+  });
   const signedInToApp = useSignedInToApp();
   const shape = useScreenShape();
   // Lives here, not in the Music tab, so music on this computer keeps playing
@@ -1275,12 +1348,13 @@ export default function Kiosk() {
     try {
       const response = await fetch(`/api/kiosk/summary?timezone=${encodeURIComponent(timeZone)}`, { cache: "no-store" });
       if (response.status === 401) {
+        forgetSavedSummary();
         setState({ kind: "needsPairing" });
         return;
       }
       if (response.status === 503) {
         const body = await response.json().catch(() => null) as { code?: string; error?: string } | null;
-        if (body?.code === "not_configured") { setState({ kind: "notConfigured" }); return; }
+        if (body?.code === "not_configured") { forgetSavedSummary(); setState({ kind: "notConfigured" }); return; }
         throw new Error(body?.error ?? "Server said 503");
       }
       if (!response.ok) throw new Error(`Server said ${response.status}`);
@@ -1291,6 +1365,7 @@ export default function Kiosk() {
         return;
       }
       loadedDay.current = summary.today;
+      saveSummary(summary);
       setOffline(false);
       setState({ kind: "ready", summary });
     } catch (error) {
