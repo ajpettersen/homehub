@@ -224,7 +224,14 @@ export function fetchPublicText(url: string, options: PublicFetchOptions, deadli
       const status = response.statusCode ?? 0;
       if (status >= 300 && status < 400 && response.headers.location) {
         response.resume();
-        const next = normalizeCalendarUrl(new URL(response.headers.location, url).toString());
+        // A bad Location must reject, not throw: this callback is outside the
+        // Promise executor, so a throw here would crash the whole server.
+        let next: string | null = null;
+        try {
+          next = normalizeCalendarUrl(new URL(response.headers.location, url).toString());
+        } catch {
+          next = null;
+        }
         if (!next || redirects >= MAX_REDIRECTS) return reject(new CalendarFetchError("blocked", "Calendar redirected somewhere HomeHub won't follow"));
         return resolve(fetchPublicText(next, options, deadline, redirects + 1));
       }
@@ -251,6 +258,10 @@ export function fetchPublicText(url: string, options: PublicFetchOptions, deadli
       response.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
       response.on("error", reject);
     });
+    // `timeout` above is only an idle timeout; this is the overall deadline,
+    // so a host trickling a byte at a time can't hold the fetch open.
+    const deadlineTimer = setTimeout(() => req.destroy(new CalendarFetchError("timeout", "Calendar took too long")), remaining);
+    req.on("close", () => clearTimeout(deadlineTimer));
     req.on("timeout", () => req.destroy(new CalendarFetchError("timeout", "Calendar took too long")));
     req.on("error", error => reject(error instanceof CalendarFetchError ? error
       : (error as { code?: string }).code === "ENOTPUBLIC" ? new CalendarFetchError("blocked", error.message)
