@@ -223,7 +223,7 @@ function ChoreCard({
               <button
                 type="button"
                 onClick={() => { setPointsDraft(String(chore.points)); setEditingPoints(true); }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 min-h-8 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-xs font-bold shadow-sm hover:ring-2 hover:ring-amber-400/50 transition-shadow"
+                className="relative inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-xs font-bold shadow-sm hover:ring-2 hover:ring-amber-400/50 transition-shadow after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-['']"
                 aria-label={`${chore.points} points. Change points for ${chore.title}`}
                 title="Change points"
               >
@@ -859,7 +859,7 @@ export default function Chores() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="font-serif text-4xl font-bold text-foreground flex items-center gap-3">
-            <Smile className="w-8 h-8 text-accent-foreground" />
+            <Smile className="w-8 h-8 text-foreground" aria-hidden="true" />
             Kids
           </h1>
           <p className="text-muted-foreground mt-2 text-lg">Chores, points, allowance and wake-up alarms.</p>
@@ -890,9 +890,9 @@ export default function Chores() {
             role="tab"
             aria-selected={view === id}
             onClick={() => setView(id)}
-            className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-bold transition-colors ${view === id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+            className={`flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl px-2 sm:px-3 text-sm font-bold transition-colors ${view === id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
           >
-            <Icon className="h-4 w-4" /> {label}
+            <Icon className="hidden sm:block h-4 w-4 shrink-0" aria-hidden="true" /> {label}
           </button>
         ))}
       </div>
@@ -991,7 +991,7 @@ export default function Chores() {
       </div>
 
       {/* Chores Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
         {isLoading ? (
           <>
             <div className="h-48 bg-muted/30 rounded-3xl animate-pulse" />
