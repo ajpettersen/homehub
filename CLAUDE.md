@@ -512,6 +512,48 @@ Things to know:
   Sonos hands over when the coordinator leaves a group, and whether Spotify
   lists every Sonos room as a Connect device.
 
+## Amazon Echos (wall screen → Music, through Alexa)
+
+Echos as music places ("play Hailey's playlist in the kitchen", "pause the
+basement"), because idle Echos drop out of Spotify Connect's device list.
+Amazon has no public API for this: `lib/alexaClient.ts` does what the Alexa
+phone app does, as the community libraries do (ioBroker `alexa-remote` /
+`alexa-cookie`, Home Assistant's Alexa Media Player; check them first when
+Amazon changes something). US Amazon only. Things to know:
+
+- **Sign-in never sees the password.** Settings → Wall Screen → Amazon Echos
+  opens Amazon's own sign-in (PKCE, as the Alexa iOS app, device type
+  `A2IVLV5VM2W81`) in a new tab. Amazon ends on a "page not found"
+  `/ap/maplanding?…openid.oa2.authorization_code=…` address; the parent
+  pastes it back, and HomeHub registers itself as a device named HomeHub
+  (`/auth/register`). Only the refresh token and Alexa cookies are kept,
+  encrypted as one JSON blob in `alexa_connections` (migration 0059, purpose
+  `alexa-login-v1`). Never log the pasted address or Amazon's errors: they can
+  hold the one-time code or tokens.
+- **The session can do anything the Alexa app can** (lists, smart home,
+  maybe purchases) and can't be narrowed. `ALLOWED` in `alexaClient.ts` is the
+  limit: the device list, now-playing volume, `np/command` Play/Pause/Next/
+  VolumeLevel, and a PREVIEW sequence of `Alexa.Music.PlaySearchPhrase` with
+  Spotify. Never widen it (no announcements, routines, lists, smart home).
+- Cookies last about 14 days; they're refreshed from the refresh token after
+  4 days or on a 401. A refused refresh sets `needs_reconnect`, and nothing
+  more is sent until a parent reconnects.
+- Music is found on Spotify first (playlists, then search, with the explicit
+  setting's checks), then Alexa is asked for the same words
+  (`phraseFor`). Alexa picks the exact songs, so the owner should also turn on
+  Alexa's own explicit filter and turn off Voice Purchasing.
+- Places: `lib/echoPlaces.ts` splits a spoken place into Echos and the rest.
+  A Sonos room spelled the same wins unless they said "echo"; an Echo Spotify
+  lists stays with Spotify Connect. Several Echos use the Alexa speaker group
+  with exactly those members, else each plays separately (and says they won't
+  be in sync). "Everywhere" is the Sonos rooms plus each Echo.
+- The wall screen sees Echo names and serials only (`GET /api/kiosk/alexa`)
+  and plays with `POST /api/kiosk/alexa/play|play-item`; the server makes the
+  words from Spotify, never from the screen. 30 Echo commands a minute per
+  household.
+- `ALEXA_WWW_URL` / `ALEXA_AUTH_URL` / `ALEXA_SITE_URL` point at a fake Amazon
+  (`test/fake-alexa.mjs`) and are ignored in production. Test: `test:alexa`.
+
 ## Thermostats (ecobee at Home, Honeywell at the cabin)
 
 Read-only so far. Settings → Thermostats connects each provider (household
