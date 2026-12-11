@@ -429,7 +429,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
 }
 
 /** The big Talk button in the bottom bar. */
-export function VoiceButton({ phase, onListen, onStop }: { phase: Phase; onListen: () => void; onStop: () => void }) {
+export function VoiceButton({ phase, onListen, onStop, compact = false }: { phase: Phase; onListen: () => void; onStop: () => void; compact?: boolean }) {
   const listening = phase.kind === "listening" || phase.kind === "starting";
   return (
     <button
@@ -437,12 +437,16 @@ export function VoiceButton({ phase, onListen, onStop }: { phase: Phase; onListe
       onClick={listening ? onStop : onListen}
       aria-label={listening ? "Stop listening" : "Talk to the screen"}
       aria-pressed={listening}
-      className={`relative flex min-h-20 flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold text-white shadow-md transition-transform active:scale-95 ${listening
+      className={`relative flex items-center justify-center rounded-[1.5rem] font-bold text-white ${compact
+        ? "min-h-14 flex-col gap-0.5 text-sm min-[900px]:flex-row min-[900px]:gap-2 min-[900px]:text-base"
+        : "min-h-20 flex-col gap-1 text-base sm:text-lg"} shadow-md transition-transform active:scale-95 ${listening
         ? "bg-rose-600 shadow-rose-600/40"
         : "bg-gradient-to-br from-violet-600 to-primary shadow-primary/30"}`}
     >
       {listening && <span className="absolute inset-0 rounded-[1.5rem] ring-4 ring-rose-400/70 motion-safe:animate-pulse" />}
-      {listening ? <Square className="h-7 w-7 fill-current" /> : <Mic className="h-8 w-8" />}
+      {listening
+        ? <Square className={compact ? "h-5 w-5 fill-current min-[900px]:h-6 min-[900px]:w-6" : "h-7 w-7 fill-current"} />
+        : <Mic className={compact ? "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" : "h-8 w-8"} />}
       {listening ? "Stop" : "Talk"}
     </button>
   );
@@ -480,9 +484,15 @@ const EXAMPLES = ["“Set a timer for 10 minutes”", "“Pause the music”", "
  * The sheet that says, unmistakably, when the screen is listening, what it
  * heard, and what it did.
  */
-export function VoiceSheet({ phase, onStop, onClose, onRetry }: { phase: Phase; onStop: () => void; onClose: () => void; onRetry: () => void }) {
+export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }: {
+  phase: Phase; onStop: () => void; onClose: () => void; onRetry: () => void;
+  /** A short window: smaller type and buttons so the sheet fits under the top of the screen. */
+  compact?: boolean;
+}) {
   if (phase.kind === "idle") return null;
   const listening = phase.kind === "listening" || phase.kind === "starting";
+  const action = compact ? "min-h-14 px-8 text-xl" : "min-h-20 px-10 text-2xl";
+  const gap = compact ? "gap-3" : "gap-5";
   return (
     <div className="fixed inset-0 z-40 flex items-end bg-black/50 backdrop-blur-sm" onClick={onClose}>
       <div
@@ -490,75 +500,77 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry }: { phase: Phase; 
         aria-label="Voice"
         aria-live="polite"
         onClick={event => event.stopPropagation()}
-        className={`relative w-full rounded-t-[2.25rem] px-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-10 text-center shadow-2xl ${listening
+        className={`relative w-full rounded-t-[2.25rem] text-center ${compact ? "px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6" : "px-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-10"} shadow-2xl ${listening
           ? "bg-gradient-to-b from-rose-600 to-rose-700 text-white"
           : "bg-card text-foreground"}`}
       >
-        <button type="button" onClick={onClose} aria-label="Close" className={`absolute right-6 top-6 flex h-16 w-16 items-center justify-center rounded-full ${listening ? "active:bg-white/15" : "active:bg-muted"}`}>
+        <button type="button" onClick={onClose} aria-label="Close" className={`absolute flex items-center ${compact ? "right-4 top-4 h-12 w-12" : "right-6 top-6 h-16 w-16"} justify-center rounded-full ${listening ? "active:bg-white/15" : "active:bg-muted"}`}>
           <X className="h-8 w-8" />
         </button>
 
         {listening && (
-          <div className="flex flex-col items-center gap-6">
-            <button type="button" onClick={onStop} aria-label="Done talking" className="relative flex h-44 w-44 items-center justify-center">
+          <div className={`flex flex-col items-center ${compact ? "gap-3" : "gap-6"}`}>
+            <button type="button" onClick={onStop} aria-label="Done talking" className={`relative flex items-center justify-center ${compact ? "h-28 w-28" : "h-44 w-44"}`}>
               <span className="absolute inset-0 rounded-full bg-white/20 motion-safe:animate-ping" />
               <span className="absolute inset-3 rounded-full bg-white/25" />
-              <span className="relative flex h-32 w-32 items-center justify-center rounded-full bg-white text-rose-600 shadow-2xl">
-                <Mic className="h-16 w-16" />
+              <span className={`relative flex items-center justify-center rounded-full bg-white text-rose-600 shadow-2xl ${compact ? "h-20 w-20" : "h-32 w-32"}`}>
+                <Mic className={compact ? "h-10 w-10" : "h-16 w-16"} />
               </span>
             </button>
-            <p className="font-serif text-6xl font-bold">{phase.kind === "starting" ? "Getting ready…" : "Listening…"}</p>
-            <p className="text-2xl font-semibold text-white/85">
+            <p className={`font-serif font-bold ${compact ? "text-4xl" : "text-6xl"}`}>{phase.kind === "starting" ? "Getting ready…" : "Listening…"}</p>
+            <p className={`font-semibold text-white/85 ${compact ? "text-xl" : "text-2xl"}`}>
               {phase.kind === "listening" && phase.heardSound ? "Tap when you're done, or just stop talking." : "Say what you'd like."}
             </p>
             {phase.kind === "listening" && <Countdown startedAt={phase.startedAt} />}
             {!(phase.kind === "listening" && phase.heardSound) && (
-              <ul className="flex flex-wrap justify-center gap-2 text-lg font-semibold text-white/80">
-                {EXAMPLES.map(example => <li key={example} className="rounded-full bg-white/15 px-4 py-2">{example}</li>)}
+              <ul className={`flex flex-wrap justify-center gap-2 font-semibold text-white/80 ${compact ? "text-base" : "text-lg"}`}>
+                {EXAMPLES.map(example => <li key={example} className={`rounded-full bg-white/15 px-4 ${compact ? "py-1" : "py-2"}`}>{example}</li>)}
               </ul>
             )}
           </div>
         )}
 
         {phase.kind === "thinking" && (
-          <div className="flex flex-col items-center gap-6 py-4">
-            <Loader2 className="h-20 w-20 animate-spin text-primary" />
+          <div className={`flex flex-col items-center ${compact ? "gap-3 py-2" : "gap-6 py-4"}`}>
+            <Loader2 className={`animate-spin text-primary ${compact ? "h-12 w-12" : "h-20 w-20"}`} />
             {phase.heard ? (
               <>
                 <p className="text-xl font-bold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
-                <p className="font-serif text-5xl font-semibold leading-tight">“{phase.heard}”</p>
+                <p className={`font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-5xl"}`}>“{phase.heard}”</p>
                 <ThinkingNote since={phase.since} />
               </>
             ) : (
-              <p className="font-serif text-5xl font-semibold">One moment…</p>
+              <p className={`font-serif font-semibold ${compact ? "text-4xl" : "text-5xl"}`}>One moment…</p>
             )}
           </div>
         )}
 
         {phase.kind === "result" && (
-          <div className="flex flex-col items-center gap-5 py-2">
+          <div className={`flex flex-col items-center py-2 ${gap}`}>
             <p className="text-xl font-bold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
-            <p className="font-serif text-4xl font-semibold leading-tight text-muted-foreground">“{phase.heard}”</p>
-            <p className={`max-w-3xl font-serif font-bold leading-tight ${phase.reply.length > 140 ? "text-3xl" : "text-5xl"} ${phase.ok ? "" : "text-amber-700 dark:text-amber-400"}`}>{phase.reply}</p>
-            <div className="mt-4 flex gap-4">
-              <button type="button" onClick={onRetry} className="flex min-h-20 items-center gap-3 rounded-full bg-primary px-10 text-2xl font-bold text-primary-foreground shadow-lg shadow-primary/30">
+            <p className={`font-serif font-semibold leading-tight text-muted-foreground ${compact ? "text-3xl" : "text-4xl"}`}>“{phase.heard}”</p>
+            <p className={`max-w-3xl font-serif font-bold leading-tight ${phase.reply.length > 140 ? (compact ? "text-2xl" : "text-3xl") : (compact ? "text-4xl" : "text-5xl")} ${phase.ok ? "" : "text-amber-700 dark:text-amber-400"}`}>{phase.reply}</p>
+            <div className={`flex gap-4 ${compact ? "mt-1" : "mt-4"}`}>
+              <button type="button" onClick={onRetry} className={`flex items-center gap-3 rounded-full bg-primary ${action} font-bold text-primary-foreground shadow-lg shadow-primary/30`}>
                 <Mic className="h-8 w-8" /> Ask again
               </button>
-              <button type="button" onClick={onClose} className="min-h-20 rounded-full border-2 border-border px-10 text-2xl font-bold active:bg-muted">Done</button>
+              <button type="button" onClick={onClose} className={`rounded-full border-2 border-border ${action} font-bold active:bg-muted`}>Done</button>
             </div>
           </div>
         )}
 
         {phase.kind === "error" && (
-          <div className="flex flex-col items-center gap-5 py-2">
-            {phase.micProblem ? <MicOff className="h-20 w-20 text-destructive" /> : <AlertCircle className="h-20 w-20 text-amber-600" />}
-            <p className="font-serif text-5xl font-bold">{phase.title}</p>
-            <p className="max-w-2xl text-2xl text-muted-foreground">{phase.message}</p>
-            <div className="mt-4 flex gap-4">
-              <button type="button" onClick={onRetry} className="flex min-h-20 items-center gap-3 rounded-full bg-primary px-10 text-2xl font-bold text-primary-foreground shadow-lg shadow-primary/30">
+          <div className={`flex flex-col items-center py-2 ${gap}`}>
+            {phase.micProblem
+              ? <MicOff className={`text-destructive ${compact ? "h-12 w-12" : "h-20 w-20"}`} />
+              : <AlertCircle className={`text-amber-600 ${compact ? "h-12 w-12" : "h-20 w-20"}`} />}
+            <p className={`font-serif font-bold ${compact ? "text-4xl" : "text-5xl"}`}>{phase.title}</p>
+            <p className={`max-w-2xl text-muted-foreground ${compact ? "text-xl" : "text-2xl"}`}>{phase.message}</p>
+            <div className={`flex gap-4 ${compact ? "mt-1" : "mt-4"}`}>
+              <button type="button" onClick={onRetry} className={`flex items-center gap-3 rounded-full bg-primary ${action} font-bold text-primary-foreground shadow-lg shadow-primary/30`}>
                 <RotateCcw className="h-8 w-8" /> Try again
               </button>
-              <button type="button" onClick={onClose} className="min-h-20 rounded-full border-2 border-border px-10 text-2xl font-bold active:bg-muted">Close</button>
+              <button type="button" onClick={onClose} className={`rounded-full border-2 border-border ${action} font-bold active:bg-muted`}>Close</button>
             </div>
           </div>
         )}
