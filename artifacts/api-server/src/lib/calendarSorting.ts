@@ -338,3 +338,31 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
 }
 
 export type CalendarSorter = ReturnType<typeof createCalendarSorter>;
+
+/** An event as the wall screen gets it: its kind attached, never its sort key. */
+export type ScreenEvent<E extends SortableEvent> = Omit<E, "sortKey"> & { kind: EventKind };
+
+/**
+ * The wall screen's events, each marked family or work so the screen can
+ * show work ones quieter. With `familyOnly` (the Settings switch), work ones
+ * are left out. Anything not sorted yet (still waiting, over the daily cap,
+ * failed) counts as family.
+ */
+export async function eventsForScreen<E extends SortableEvent>(
+  sorter: CalendarSorter,
+  householdId: number,
+  sources: Array<{ url: string; kind?: unknown }>,
+  events: E[],
+  familyOnly: boolean,
+  waitMs: number,
+): Promise<Array<ScreenEvent<E>>> {
+  if (events.length === 0) return [];
+  const sorted = await sorter.sort(householdId, sources, events, waitMs)
+    .catch(() => events.map(event => ({ event, kind: "family" as EventKind, by: "unsorted" as SortedBy })));
+  return sorted
+    .filter(result => !familyOnly || result.kind === "family")
+    .map(({ event, kind }) => {
+      const { sortKey: _sortKey, ...rest } = event;
+      return { ...rest, kind };
+    });
+}
