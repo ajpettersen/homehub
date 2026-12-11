@@ -38,6 +38,7 @@ import { countLiveReminders } from "./reminders";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
+import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/espnFantasyLeagues";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { pickBestResult, searchMusic } from "../lib/musicSearch";
 
@@ -237,6 +238,8 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
     awaitingApproval: chore.status === "pending",
   }));
   switch (action.topic) {
+    case "fantasy":
+      return fantasySpokenReply(await loadKioskFantasy(scope.householdId).catch(() => null), action.person ?? null);
     case "chores":
       return choresReply(toSpokenChores(await loadOpenChores(scope, today)));
     case "meals":
@@ -419,7 +422,7 @@ function parseScreenTimers(value: unknown): ScreenTimer[] {
 async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
   const tomorrow = addMaintenanceDays(today, 1);
   const config = spotifyConfig();
-  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions] = await Promise.all([
+  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy] = await Promise.all([
     loadFamily(scope).catch(() => []),
     loadCalendar(scope, today, timeZone, 7).catch(() => null),
     loadWeekMeals(scope, today).catch(() => []),
@@ -429,6 +432,8 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
     loadWeather(scope).catch(() => null),
     config ? getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null) : Promise.resolve(null),
     getVoiceGeneralQuestions(scope.householdId),
+    // Read-only ESPN fantasy scores; an ESPN problem just leaves them out.
+    loadKioskFantasy(scope.householdId).then(fantasyVoiceLines).catch(() => []),
   ]);
   return {
     dateLabel: new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone }).format(now),
@@ -478,6 +483,7 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
     },
     timers,
     generalQuestions,
+    fantasy,
   };
 }
 

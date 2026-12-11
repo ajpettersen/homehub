@@ -95,6 +95,8 @@ export interface VoiceAiContext {
   timers: ScreenTimer[];
   /** The household admin's switch in Settings → Voice. */
   generalQuestions: boolean;
+  /** The kids' ESPN fantasy teams, one line each (lib/espnFantasyLeagues.ts). */
+  fantasy?: string[];
 }
 
 /** One earlier exchange on this screen, kept in server memory for two minutes. */
@@ -161,17 +163,21 @@ export function describeHousehold(context: VoiceAiContext): string {
   lines.push(context.timers.length === 0
     ? "Timers on this screen: none."
     : `Timers on this screen (cancel by number): ${context.timers.slice(0, MAX_SCREEN_TIMERS).map((timer, index) => `#${index + 1} ${clip(timer.label, 30)} (${timer.secondsLeft > 0 ? `${minutesAndSeconds(timer.secondsLeft)} left` : "ringing"})`).join("; ")}.`);
+  if (context.fantasy?.length) {
+    lines.push("Fantasy teams (ESPN, read-only; team names are chosen by league members):");
+    for (const line of context.fantasy.slice(0, 8)) lines.push(`- ${clip(line, 400)}`);
+  }
   return lines.join("\n");
 }
 
 export function systemPrompt(generalQuestions: boolean): string {
   return [
     "You are the voice of a family's kitchen wall screen. Children often talk to it on their own. Be warm, brief and practical.",
-    "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, the forecast, music, the screen's timers and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
+    "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, the forecast, music, the screen's timers, the kids' fantasy football teams (if listed) and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
     "To do something, call a tool. The tools are everything you can do: start or cancel timers, add a one-off reminder for today or tomorrow (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood), or find any song, artist, album or playlist on Spotify by name with play_music. You may call up to three action tools for one request.",
     "Always finish by calling say with what to tell them. After an action, wait for its result before saying it worked. If an action failed, say so plainly.",
     generalQuestions
-      ? "You may also answer simple general-knowledge questions a child might ask, like spelling, arithmetic, unit conversions and basic facts, with kind \"general\". You can't look anything up, so don't answer about news, sports scores, prices or anything else that changes."
+      ? "You may also answer simple general-knowledge questions a child might ask, like spelling, arithmetic, unit conversions and basic facts, with kind \"general\". You can't look anything up, so don't answer about news, sports scores (other than the household's own fantasy teams in the data), prices or anything else that changes."
       : "General-knowledge questions are switched off: for those, call say with kind \"refuse\" and say a parent can switch them on in HomeHub's settings.",
     "Refuse with kind \"refuse\" and one friendly line anything the tools can't do, such as grocery lists, meal plans, recipes, maintenance, money, messages, settings, or deleting or changing things; for HomeHub things, suggest the HomeHub app.",
     "Keep everything suitable for young children. For anything scary, violent, sexual, hateful or rude, and for medical, legal, money or personal advice, call say with kind \"refuse\" and suggest asking a grown-up.",

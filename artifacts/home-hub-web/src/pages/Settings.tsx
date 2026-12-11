@@ -41,7 +41,7 @@ import {
   Home, Users, Plus, Pencil, Trash2, X, Check, MapPin, Image, Mountain,
   CalendarDays, Wrench, Droplets, Filter, Leaf, Repeat, ChevronDown,
   ClipboardList, Brain, Sparkles, Bell, BellOff, Smartphone,
-  SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound, BellRing, Music, ArrowLeft, Palette, UserRound, Sparkle, CloudSun, Mic
+  SlidersHorizontal, UserCog, Merge, AlertTriangle, Link as LinkIcon, Copy, Loader2, Store, ChevronUp, ChevronRight, Contact, Monitor, KeyRound, BellRing, Music, ArrowLeft, Palette, UserRound, Sparkle, CloudSun, Mic, Trophy
 } from "lucide-react";
 import { postAuth, useAuth } from "@/context/AuthContext";
 import { usePreferences } from "@/context/PreferencesContext";
@@ -57,6 +57,7 @@ import { YourProfile } from "@/components/settings/YourProfile";
 import { WallScreenPhotoSection } from "@/components/settings/WallScreenPhotoSection";
 import { openWallScreen } from "@/lib/wallScreen";
 import { WallScreenSpotifySection, cameBackFromSpotify } from "@/components/settings/WallScreenSpotifySection";
+import { WallScreenFantasySection } from "@/components/settings/WallScreenFantasySection";
 import { WallScreenMusicSettings } from "@/components/settings/WallScreenMusicSettings";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
@@ -2702,6 +2703,13 @@ export default function Settings() {
         </AccordionSection>
         <AccordionSection icon={<CloudSun className="w-4 h-4" />} title="Weather">
           <WallScreenFeedsSection part="weather" />
+        </AccordionSection>
+      </> },
+    { id: "fantasy", group: "Wall screen", title: "Fantasy teams", description: "The kids' ESPN fantasy teams on the wall screen",
+      show: me?.role === "family" && !!me?.isAdmin,
+      icon: <Trophy className="h-6 w-6" />, tone: TILE_TONES.amber, content: <>
+        <AccordionSection icon={<Trophy className="w-4 h-4" />} title="ESPN fantasy leagues">
+          <WallScreenFantasySection />
         </AccordionSection>
       </> },
     { id: "reminders", group: "Wall screen", title: "Reminders", description: "Routines the wall screen says out loud",

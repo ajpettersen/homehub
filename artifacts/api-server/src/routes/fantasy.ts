@@ -1,0 +1,336 @@
+import { Router, type Request, type Response } from "express";
+import { db, familyMembersTable } from "@workspace/db";
+import { eq } from "drizzle-orm";
+import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
+import {
+  EspnError,
+  SPORT_NAMES,
+  SUPPORTED_SPORTS,
+  findAccountLeagues,
+  getLeagueSnapshot,
+  normalizeEspnLogin,
+  parseLeagueLink,
+  settingsProblemMessage,
+  type FantasySport,
+} from "../lib/espnFantasy";
+import {
+  MAX_PICKS_PER_LEAGUE,
+  addLeague,
+  deleteAccount,
+  deleteLeague,
+  describeAccount,
+  fetchLeagueWithAccount,
+  findLeague,
+  listLeagues,
+  loadAccount,
+  markAccountNeedsReconnect,
+  saveAccount,
+  savePicks,
+} from "../lib/espnFantasyLeagues";
+import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
+
+// Settings → Fantasy teams (Wall screen group). Mounted after
+// requireApprovedHousehold, and every route is household-admin only: it shows
+// other league members' team and owner names, and it holds the household's
+// ESPN account. That account (espn_s2 + SWID cookies, a full ESPN login) is
+// write-only: it is encrypted before saving and no response ever includes
+// it, not even masked. Request bodies are never logged, and errors here log
+// only their name and code (a database error's message carries the query's
+// values, which can include the encrypted login).
+
+const router = Router();
+
+/** Calls that skip the ESPN cache (checking a login, adding or finding leagues). */
+const ESPN_CHECK_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(10, 10 * 60_000), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(60, 10 * 60_000), perHousehold: false },
+];
+
+function requireWallScreenAdmin(res: Response) {
+  const scope = getApprovedHouseholdScope(res);
+  if (scope.role !== "family" || !scope.isAdmin) {
+    res.status(403).json({ error: "Only a household admin can change the wall screen." });
+    return null;
+  }
+  return scope;
+}
+
+function failed(req: Request, res: Response, err: unknown, what: string) {
+  req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, what);
+  res.status(500).json({ error: "Internal server error" });
+}
+
+function tooMany(res: Response) {
+  res.status(429).json({ error: "That's a lot of tries. Wait ten minutes and try again." });
+}
+
+function leagueRowId(raw: unknown): number | null {
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+// ── the household's ESPN account ──────────────────────────────────────────────
+
+router.get("/fantasy/account", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    res.json(describeAccount(await loadAccount(scope.householdId)));
+  } catch (err) {
+    failed(req, res, err, "Failed to load the ESPN account");
+  }
+});
+
+/** PUT /api/fantasy/account {espnS2, swid} — connect or replace the account, after ESPN accepts it. */
+router.put("/fantasy/account", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const login = normalizeEspnLogin(req.body?.espnS2, req.body?.swid);
+    if ("error" in login) {
+      res.status(400).json({ error: login.error });
+      return;
+    }
+    if (!takeVoiceSlot(ESPN_CHECK_LIMITS, scope.householdId)) return tooMany(res);
+    // Check it with ESPN first: the fan profile lists the account's leagues.
+    // If ESPN's fan API is down or changed shape, a saved league can still show a refusal.
+    let checked: "ok" | "rejected" | "unknown" = "unknown";
+    try {
+      await findAccountLeagues(login);
+      checked = "ok";
+    } catch (err) {
+      if (err instanceof EspnError && err.problem === "login_rejected") checked = "rejected";
+    }
+    if (checked === "unknown") {
+      const [league] = await listLeagues(scope.householdId);
+      if (league) {
+        const result = await getLeagueSnapshot({ sport: league.sport, leagueId: league.leagueId, login, fresh: true });
+        // A league answering proves nothing (it may be public); only a refusal counts.
+        if (result.problem === "login_rejected") checked = "rejected";
+      }
+    }
+    if (checked === "rejected") {
+      res.status(422).json({ error: "ESPN didn't accept those values. Copy them again from a browser that's signed in to ESPN." });
+      return;
+    }
+    await saveAccount(scope.householdId, login, scope.clerkId);
+    res.json({ ...describeAccount(await loadAccount(scope.householdId)), checked: checked === "ok" });
+  } catch (err) {
+    failed(req, res, err, "Failed to save the ESPN account");
+  }
+});
+
+/** DELETE /api/fantasy/account — forget the ESPN account (public leagues keep working). */
+router.delete("/fantasy/account", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    await deleteAccount(scope.householdId);
+    res.json({ ok: true });
+  } catch (err) {
+    failed(req, res, err, "Failed to remove the ESPN account");
+  }
+});
+
+/** GET /api/fantasy/account/leagues — the leagues the account is in this season, to add without pasting links. */
+router.get("/fantasy/account/leagues", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const account = await loadAccount(scope.householdId);
+    if (!account.login) {
+      res.status(409).json({ error: account.needsReconnect ? "Reconnect the ESPN account first." : "Connect an ESPN account first.", needsReconnect: account.needsReconnect });
+      return;
+    }
+    if (!takeVoiceSlot(ESPN_CHECK_LIMITS, scope.householdId)) return tooMany(res);
+    const stored = await listLeagues(scope.householdId);
+    try {
+      const found = await findAccountLeagues(account.login);
+      res.json({
+        leagues: found.map(league => ({
+          ...league,
+          sportName: SPORT_NAMES[league.sport],
+          supported: SUPPORTED_SPORTS.includes(league.sport),
+          added: stored.some(row => row.sport === league.sport && row.leagueId === league.leagueId),
+        })),
+      });
+    } catch (err) {
+      const problem = err instanceof EspnError ? err.problem : "unavailable";
+      if (problem === "login_rejected") {
+        await markAccountNeedsReconnect(scope.householdId);
+        res.status(422).json({ error: settingsProblemMessage("login_rejected"), needsReconnect: true });
+        return;
+      }
+      res.status(502).json({ error: "ESPN wouldn't list the account's leagues right now. You can paste a league's link instead." });
+    }
+  } catch (err) {
+    failed(req, res, err, "Failed to find the ESPN account's leagues");
+  }
+});
+
+// ── leagues ───────────────────────────────────────────────────────────────────
+
+router.get("/fantasy/leagues", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const [leagues, members, account] = await Promise.all([
+      listLeagues(scope.householdId),
+      db.select({ id: familyMembersTable.id, name: familyMembersTable.name, role: familyMembersTable.role, color: familyMembersTable.color })
+        .from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId)),
+      loadAccount(scope.householdId),
+    ]);
+    const results = await Promise.all(leagues.map(league => fetchLeagueWithAccount(scope.householdId, account, league)));
+    res.json({
+      // Only whether an account is connected. The login itself never leaves the server.
+      account: describeAccount(account),
+      members: members.filter(member => member.role !== "pet").sort((a, b) => a.name.localeCompare(b.name)),
+      leagues: leagues.map((league, index) => {
+        const result = results[index];
+        return {
+          id: league.id,
+          sport: league.sport,
+          sportName: SPORT_NAMES[league.sport],
+          leagueId: league.leagueId,
+          name: result.snapshot?.leagueName ?? league.name,
+          season: result.snapshot?.season ?? null,
+          problem: result.problem,
+          // A private league while the account is refused: the fix is reconnecting it.
+          problemMessage: result.problem
+            ? settingsProblemMessage(result.problem === "private" && account.needsReconnect ? "login_rejected" : result.problem)
+            : null,
+          teams: (result.snapshot?.teams ?? []).map(team => ({ id: team.id, name: team.name, abbrev: team.abbrev, owners: team.owners })),
+          picks: league.picks,
+        };
+      }),
+    });
+  } catch (err) {
+    failed(req, res, err, "Failed to load fantasy leagues");
+  }
+});
+
+/** POST /api/fantasy/leagues {link} or {sport, leagueId} — follow a league. ESPN must answer for it first. */
+router.post("/fantasy/leagues", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    let sport: FantasySport;
+    let leagueId: string;
+    let suggestedTeamId: number | null = null;
+    if (req.body?.link !== undefined) {
+      const link = parseLeagueLink(req.body.link);
+      if ("error" in link) {
+        res.status(400).json({ error: link.error });
+        return;
+      }
+      ({ sport, leagueId } = link);
+      suggestedTeamId = link.teamId;
+    } else {
+      const rawSport = req.body?.sport;
+      const rawId = String(req.body?.leagueId ?? "");
+      if (!(rawSport === "ffl" || rawSport === "fba" || rawSport === "flb") || !/^\d{1,12}$/.test(rawId)) {
+        res.status(400).json({ error: "Send { link } or { sport, leagueId }." });
+        return;
+      }
+      sport = rawSport;
+      leagueId = rawId;
+    }
+    if (!SUPPORTED_SPORTS.includes(sport)) {
+      res.status(422).json({ error: `Only football leagues work on the wall screen so far, and that's a ${SPORT_NAMES[sport]} league.` });
+      return;
+    }
+    if (!takeVoiceSlot(ESPN_CHECK_LIMITS, scope.householdId)) return tooMany(res);
+    const account = await loadAccount(scope.householdId);
+    // Never marks the account: a wrong link to a league it isn't in is the usual reason ESPN says no here.
+    const result = await getLeagueSnapshot({ sport, leagueId, login: account.login, fresh: true });
+    if (!result.snapshot || result.stale) {
+      const problem = result.problem === "login_rejected" ? "private" : result.problem ?? "unavailable";
+      res.status(problem === "unavailable" ? 502 : 422).json({
+        error: settingsProblemMessage(problem),
+        problem,
+        needsAccount: problem === "private" && !account.login,
+      });
+      return;
+    }
+    const added = await addLeague(scope.householdId, { sport, leagueId, name: result.snapshot.leagueName, addedBy: scope.clerkId });
+    if (added === "exists") {
+      res.status(409).json({ error: "That league is already on the wall screen." });
+      return;
+    }
+    if (added === "too_many") {
+      res.status(422).json({ error: "That's the most leagues the wall screen can follow. Remove one first." });
+      return;
+    }
+    res.status(201).json({ id: added, suggestedTeamId });
+  } catch (err) {
+    failed(req, res, err, "Failed to add a fantasy league");
+  }
+});
+
+/** PUT /api/fantasy/leagues/:id/picks {picks: [{familyMemberId, teamId}]} — which team is whose. */
+router.put("/fantasy/leagues/:id/picks", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const id = leagueRowId(req.params.id);
+    const league = id ? await findLeague(scope.householdId, id) : null;
+    if (!id || !league) {
+      res.status(404).json({ error: "That league isn't on the wall screen." });
+      return;
+    }
+    const raw = req.body?.picks;
+    if (!Array.isArray(raw) || raw.length > MAX_PICKS_PER_LEAGUE) {
+      res.status(400).json({ error: "Send { picks: [{ familyMemberId, teamId }] }." });
+      return;
+    }
+    const picks = raw.map(pick => ({ familyMemberId: Number(pick?.familyMemberId), teamId: Number(pick?.teamId) }));
+    if (picks.some(pick => !Number.isInteger(pick.familyMemberId) || !Number.isInteger(pick.teamId))) {
+      res.status(400).json({ error: "Send { picks: [{ familyMemberId, teamId }] }." });
+      return;
+    }
+    if (new Set(picks.map(pick => pick.familyMemberId)).size !== picks.length) {
+      res.status(400).json({ error: "Each person can have one team per league." });
+      return;
+    }
+    const members = await db.select({ id: familyMembersTable.id, role: familyMembersTable.role })
+      .from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId));
+    const allowed = new Set(members.filter(member => member.role !== "pet").map(member => member.id));
+    if (picks.some(pick => !allowed.has(pick.familyMemberId))) {
+      res.status(400).json({ error: "That person isn't in your family." });
+      return;
+    }
+    const account = await loadAccount(scope.householdId);
+    const result = await fetchLeagueWithAccount(scope.householdId, account, league);
+    if (!result.snapshot) {
+      const problem = result.problem ?? "unavailable";
+      res.status(problem === "unavailable" ? 502 : 422).json({ error: settingsProblemMessage(problem), problem });
+      return;
+    }
+    const teams = new Map(result.snapshot.teams.map(team => [team.id, team]));
+    if (picks.some(pick => !teams.has(pick.teamId))) {
+      res.status(400).json({ error: "That team isn't in this league." });
+      return;
+    }
+    await savePicks(scope.householdId, id, picks.map(pick => ({ ...pick, teamName: teams.get(pick.teamId)!.name })), result.snapshot.leagueName);
+    res.json({ ok: true });
+  } catch (err) {
+    failed(req, res, err, "Failed to save fantasy team picks");
+  }
+});
+
+router.delete("/fantasy/leagues/:id", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const id = leagueRowId(req.params.id);
+    if (!id || !(await deleteLeague(scope.householdId, id))) {
+      res.status(404).json({ error: "That league isn't on the wall screen." });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    failed(req, res, err, "Failed to remove a fantasy league");
+  }
+});
+
+export default router;

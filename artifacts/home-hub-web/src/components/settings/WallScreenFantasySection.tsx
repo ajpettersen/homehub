@@ -1,0 +1,401 @@
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, CheckCircle2, KeyRound, Link as LinkIcon, Loader2, Plus, Search, Trash2, Unplug } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+
+interface FantasyTeamOption { id: number; name: string; abbrev: string; owners: string[] }
+interface FantasyLeague {
+  id: number;
+  sport: string;
+  sportName: string;
+  leagueId: string;
+  name: string;
+  season: number | null;
+  problem: string | null;
+  problemMessage: string | null;
+  teams: FantasyTeamOption[];
+  picks: Array<{ familyMemberId: number; teamId: number; teamName: string }>;
+}
+interface FantasyMember { id: number; name: string; role: string; color: string }
+interface EspnAccountStatus { connected: boolean; needsReconnect: boolean; updatedAt: string | null }
+interface FoundLeague {
+  sport: string; sportName: string; leagueId: string; season: number; leagueName: string;
+  teamId: number | null; teamName: string; supported: boolean; added: boolean;
+}
+
+async function send(url: string, method: string, body?: unknown): Promise<{ ok: boolean; body: Record<string, unknown> | null }> {
+  const response = await fetch(url, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { ok: response.ok, body: await response.json().catch(() => null) as Record<string, unknown> | null };
+}
+
+const errorText = (body: Record<string, unknown> | null, fallback: string): string =>
+  typeof body?.error === "string" ? body.error : fallback;
+
+function Steps() {
+  return (
+    <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+      <li>On a computer (not a phone), go to <strong className="text-foreground">espn.com</strong> and sign in with the ESPN account that has the kids' teams.</li>
+      <li>
+        Open the browser's developer tools: in Chrome or Edge, press <kbd>F12</kbd> (Windows) or <kbd>⌥ Option</kbd>+<kbd>⌘ Cmd</kbd>+<kbd>I</kbd> (Mac).
+        In Safari, first turn on Settings → Advanced → "Show features for web developers", then press <kbd>⌥ Option</kbd>+<kbd>⌘ Cmd</kbd>+<kbd>I</kbd>.
+      </li>
+      <li>Open the <strong className="text-foreground">Application</strong> tab (Safari and Firefox call it <strong className="text-foreground">Storage</strong>), then <strong className="text-foreground">Cookies → https://www.espn.com</strong>.</li>
+      <li>Find the row named <code>espn_s2</code> and copy its whole Value (it's long). Then find <code>SWID</code> and copy its Value, including the curly braces.</li>
+      <li>Paste both below and press Connect.</li>
+    </ol>
+  );
+}
+
+/** The household's one ESPN account. The two values are write-only: the page never gets them back. */
+function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onChanged: () => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const [espnS2, setEspnS2] = useState("");
+  const [swid, setSwid] = useState("");
+  const [busy, setBusy] = useState<"save" | "disconnect" | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const showForm = !account.connected || account.needsReconnect || editing;
+
+  const save = async () => {
+    setBusy("save");
+    setMessage(null);
+    const result = await send("/api/fantasy/account", "PUT", { espnS2, swid }).catch(() => null);
+    setBusy(null);
+    if (!result?.ok) { setMessage({ ok: false, text: errorText(result?.body ?? null, "Couldn't save the ESPN account.") }); return; }
+    setEspnS2("");
+    setSwid("");
+    setEditing(false);
+    setMessage({
+      ok: true,
+      text: result.body?.checked === false
+        ? "Saved, but ESPN couldn't be reached to check it. If the wall screen asks to reconnect, paste them again."
+        : "ESPN accepted the account.",
+    });
+    await onChanged();
+  };
+
+  const disconnect = async () => {
+    if (!window.confirm("Disconnect ESPN? Private leagues will stop showing on the wall screen until you connect it again.")) return;
+    setBusy("disconnect");
+    const result = await send("/api/fantasy/account", "DELETE").catch(() => null);
+    setBusy(null);
+    if (!result?.ok) { setMessage({ ok: false, text: errorText(result?.body ?? null, "Couldn't disconnect ESPN.") }); return; }
+    setMessage({ ok: true, text: "Disconnected. HomeHub no longer has the ESPN account." });
+    await onChanged();
+  };
+
+  return (
+    <div className="space-y-3 rounded-xl border border-border p-4" data-testid="espn-account">
+      <p className="flex items-center gap-2 font-semibold"><KeyRound className="h-4 w-4" /> ESPN account</p>
+
+      {account.connected && !account.needsReconnect && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex items-center gap-1.5 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+            <CheckCircle2 className="h-4 w-4" /> Connected
+          </span>
+          {!editing && (
+            <>
+              <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)} disabled={busy !== null}>Replace</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => void disconnect()} disabled={busy !== null}>
+                {busy === "disconnect" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Unplug className="mr-2 h-4 w-4" />} Disconnect
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {account.connected && account.needsReconnect && (
+        <div className="space-y-2">
+          <p className="flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            ESPN stopped accepting the saved account. That happens after about a year, or when the ESPN password changes.
+            Paste fresh values below to reconnect. Until then the wall screen asks the kids to get a parent.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => void disconnect()} disabled={busy !== null}>
+            <Unplug className="mr-2 h-4 w-4" /> Disconnect
+          </Button>
+        </div>
+      )}
+      {!account.connected && (
+        <p className="text-sm text-muted-foreground">
+          The kids' leagues are private, so HomeHub reads them as the ESPN account that has their teams. ESPN has no
+          "connect" button for this, so it takes two values copied from a signed-in browser, once.
+        </p>
+      )}
+
+      {showForm && (
+        <div className="space-y-3">
+          <Steps />
+          <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">
+            <strong className="text-foreground">These two values are a full ESPN login</strong> for that account: anyone who has them can use it.
+            HomeHub encrypts them, uses them only to read your leagues, never shows them again, never logs them and never sends them to the
+            wall screen. They stop working after about a year or when the ESPN password changes; changing the password is also how to cut them off.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="space-y-1">
+              <span className="text-xs font-semibold">espn_s2</span>
+              <Input type="password" value={espnS2} autoComplete="off" spellCheck={false} placeholder="AEB…" onChange={event => setEspnS2(event.target.value)} />
+            </label>
+            <label className="space-y-1">
+              <span className="text-xs font-semibold">SWID</span>
+              <Input type="password" value={swid} autoComplete="off" spellCheck={false} placeholder="{1A2B3C4D-…}" onChange={event => setSwid(event.target.value)} />
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" onClick={() => void save()} disabled={busy !== null || !espnS2.trim() || !swid.trim()}>
+              {busy === "save" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
+              {account.connected ? "Reconnect" : "Connect"}
+            </Button>
+            {editing && <Button type="button" variant="ghost" onClick={() => { setEditing(false); setEspnS2(""); setSwid(""); }}>Cancel</Button>}
+          </div>
+        </div>
+      )}
+
+      {message && (
+        <p role="status" className={`text-sm font-semibold ${message.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}>{message.text}</p>
+      )}
+    </div>
+  );
+}
+
+/** "Find my leagues": what the account is in this season, added with one tap. */
+function FindLeagues({ onAdded }: { onAdded: () => Promise<void> }) {
+  const [found, setFound] = useState<FoundLeague[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const find = async () => {
+    setBusy("find");
+    setError(null);
+    try {
+      const response = await fetch("/api/fantasy/account/leagues", { cache: "no-store" });
+      const body = await response.json().catch(() => null) as { leagues?: FoundLeague[]; error?: string; needsReconnect?: boolean } | null;
+      if (!response.ok || !body?.leagues) {
+        setError(body?.error ?? "Couldn't ask ESPN for the account's leagues.");
+        if (body?.needsReconnect) await onAdded();
+        return;
+      }
+      setFound(body.leagues);
+    } catch {
+      setError("Couldn't ask ESPN for the account's leagues.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const add = async (league: FoundLeague) => {
+    const key = `${league.sport}:${league.leagueId}`;
+    setBusy(key);
+    setError(null);
+    const result = await send("/api/fantasy/leagues", "POST", { sport: league.sport, leagueId: league.leagueId }).catch(() => null);
+    setBusy(null);
+    if (!result?.ok) { setError(errorText(result?.body ?? null, "Couldn't add that league.")); return; }
+    setFound(current => current?.map(item => (item === league ? { ...item, added: true } : item)) ?? null);
+    await onAdded();
+  };
+
+  return (
+    <div className="space-y-2">
+      <Button type="button" variant="outline" onClick={() => void find()} disabled={busy !== null}>
+        {busy === "find" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />} Find my leagues
+      </Button>
+      {found && found.length === 0 && <p className="text-sm text-muted-foreground">ESPN didn't list any leagues for this season. You can paste a league's link below.</p>}
+      {found && found.length > 0 && (
+        <ul className="divide-y divide-border rounded-xl border border-border">
+          {found.map(league => (
+            <li key={`${league.sport}:${league.leagueId}:${league.season}`} className="flex items-center gap-3 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold">{league.leagueName || `League ${league.leagueId}`}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  ESPN {league.sportName} · {league.season}{league.teamName ? ` · ${league.teamName}` : ""}
+                </p>
+              </div>
+              {league.added ? <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Added</span>
+                : !league.supported ? <span className="text-xs text-muted-foreground">Football only, for now</span>
+                  : (
+                    <Button type="button" size="sm" onClick={() => void add(league)} disabled={busy !== null}>
+                      {busy === `${league.sport}:${league.leagueId}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />} Add
+                    </Button>
+                  )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+function LeagueCard({ league, members, onChanged }: { league: FantasyLeague; members: FantasyMember[]; onChanged: () => Promise<void> }) {
+  const [picks, setPicks] = useState<Record<number, string>>(() =>
+    Object.fromEntries(league.picks.map(pick => [pick.familyMemberId, String(pick.teamId)])));
+  const [busy, setBusy] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    setPicks(Object.fromEntries(league.picks.map(pick => [pick.familyMemberId, String(pick.teamId)])));
+  }, [league.picks]);
+
+  const savePicks = async () => {
+    setBusy("picks");
+    setMessage(null);
+    const chosen = Object.entries(picks).filter(([, teamId]) => teamId !== "")
+      .map(([familyMemberId, teamId]) => ({ familyMemberId: Number(familyMemberId), teamId: Number(teamId) }));
+    const result = await send(`/api/fantasy/leagues/${league.id}/picks`, "PUT", { picks: chosen }).catch(() => null);
+    setBusy(null);
+    if (!result?.ok) { setMessage({ ok: false, text: errorText(result?.body ?? null, "Couldn't save the teams.") }); return; }
+    setMessage({ ok: true, text: "Saved. The wall screen's Teams tab shows them within a minute." });
+    await onChanged();
+  };
+
+  const remove = async () => {
+    if (!window.confirm(`Stop showing ${league.name || "this league"} on the wall screen?`)) return;
+    setBusy("remove");
+    const result = await send(`/api/fantasy/leagues/${league.id}`, "DELETE").catch(() => null);
+    setBusy(null);
+    if (!result?.ok) { setMessage({ ok: false, text: errorText(result?.body ?? null, "Couldn't remove the league.") }); return; }
+    await onChanged();
+  };
+
+  // While ESPN is down, keep showing the teams that were picked so nothing looks lost.
+  const teamOptions = league.teams.length > 0 ? league.teams
+    : league.picks.map(pick => ({ id: pick.teamId, name: pick.teamName || `Team ${pick.teamId}`, abbrev: "", owners: [] }));
+
+  return (
+    <div className="space-y-3 rounded-xl border border-border p-4" data-testid={`fantasy-league-${league.id}`}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="truncate font-semibold">{league.name || `League ${league.leagueId}`}</p>
+          <p className="text-xs text-muted-foreground">
+            ESPN {league.sportName} · league {league.leagueId}{league.season ? ` · ${league.season} season` : ""}
+          </p>
+        </div>
+        <Button type="button" variant="ghost" size="sm" onClick={() => void remove()} disabled={busy !== null} aria-label="Remove league">
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      </div>
+
+      {league.problemMessage && (
+        <p className="flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {league.problemMessage}
+        </p>
+      )}
+
+      {teamOptions.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-sm font-semibold">Whose team is whose</p>
+          {members.map(member => (
+            <label key={member.id} className="flex items-center gap-3">
+              <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: member.color }} />
+              <span className="w-28 shrink-0 truncate text-sm">{member.name}</span>
+              <select
+                value={picks[member.id] ?? ""}
+                onChange={event => setPicks({ ...picks, [member.id]: event.target.value })}
+                className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm"
+                aria-label={`${member.name}'s team`}
+              >
+                <option value="">No team</option>
+                {teamOptions.map(team => (
+                  <option key={team.id} value={team.id}>
+                    {team.name}{team.owners.length ? ` (${team.owners.join(", ")})` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <Button type="button" size="sm" onClick={() => void savePicks()} disabled={busy !== null || league.teams.length === 0}>
+            {busy === "picks" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Save teams
+          </Button>
+        </div>
+      )}
+
+      {message && (
+        <p role="status" className={`text-sm font-semibold ${message.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}>{message.text}</p>
+      )}
+    </div>
+  );
+}
+
+/** Settings → Fantasy teams (Wall screen group): the ESPN account, its leagues, and whose team is whose. */
+export function WallScreenFantasySection() {
+  const [data, setData] = useState<{ account: EspnAccountStatus; leagues: FantasyLeague[]; members: FantasyMember[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [link, setLink] = useState("");
+  const [showLink, setShowLink] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const response = await fetch("/api/fantasy/leagues", { cache: "no-store" });
+      if (!response.ok) throw new Error();
+      setData(await response.json() as { account: EspnAccountStatus; leagues: FantasyLeague[]; members: FantasyMember[] });
+      setError(null);
+    } catch {
+      setError("Couldn't load the fantasy leagues.");
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const addByLink = async () => {
+    setAdding(true);
+    setAddError(null);
+    const result = await send("/api/fantasy/leagues", "POST", { link }).catch(() => null);
+    setAdding(false);
+    if (!result?.ok) { setAddError(errorText(result?.body ?? null, "Couldn't add that league.")); return; }
+    setLink("");
+    await load();
+  };
+
+  const accountUsable = !!data?.account.connected && !data.account.needsReconnect;
+
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Shows each kid's ESPN fantasy team on the wall screen's Teams tab: this week's score against their opponent,
+        their record and place in the league, and which players still have to play. Kids can also ask Talk
+        "how's my team doing?". It only reads from ESPN; nothing on the wall screen can change a lineup or the league.
+        Football works now; basketball and baseball can come later.
+      </p>
+
+      {data === null && !error && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
+      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+
+      {data && <AccountCard account={data.account} onChanged={load} />}
+      {data && accountUsable && <FindLeagues onAdded={load} />}
+
+      {data?.leagues.map(league => (
+        <LeagueCard key={league.id} league={league} members={data.members} onChanged={load} />
+      ))}
+
+      {data && (showLink || !accountUsable ? (
+        <form className="space-y-2" onSubmit={event => { event.preventDefault(); void addByLink(); }}>
+          <label className="block space-y-1">
+            <span className="text-sm font-semibold">Add a league by its link</span>
+            <Input
+              value={link}
+              inputMode="url"
+              placeholder="https://fantasy.espn.com/football/league?leagueId=…"
+              onChange={event => setLink(event.target.value)}
+            />
+            <span className="block text-xs text-muted-foreground">
+              Open the league on ESPN's website and copy the address. A private league needs the ESPN account above;
+              a league that's "viewable to the public" (LM Tools → Basic Settings) works without it.
+            </span>
+          </label>
+          <Button type="submit" variant="outline" disabled={adding || !link.trim()}>
+            {adding ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />} Add league
+          </Button>
+          {addError && <p role="alert" className="text-sm font-semibold text-destructive">{addError}</p>}
+        </form>
+      ) : (
+        <button type="button" className="flex items-center gap-1.5 text-sm text-muted-foreground underline" onClick={() => setShowLink(true)}>
+          <LinkIcon className="h-4 w-4" /> Add a league by pasting its link instead
+        </button>
+      ))}
+    </div>
+  );
+}
