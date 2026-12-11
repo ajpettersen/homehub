@@ -54,7 +54,8 @@
     "test:kids-batch": "node ./test/run-test.mjs kids-batch.integration.ts",
     "auth": "node ./scripts/run-auth-cli.mjs",
     "test:wake-word": "node ./test/run-test.mjs wake-word.test.ts",
-    "test:recipe-meal-types": "node ./test/run-test.mjs recipe-meal-types.test.ts"
+    "test:recipe-meal-types": "node ./test/run-test.mjs recipe-meal-types.test.ts",
+    "test:school-lunch": "node ./test/run-test.mjs school-lunch.test.ts"
   },
   "dependencies": {
     "@workspace/api-zod": "workspace:*",

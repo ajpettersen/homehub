@@ -48,6 +48,8 @@ import {
   ListChecks,
   AlarmClock,
   Baby,
+  Sandwich,
+  Timer,
 } from "lucide-react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -62,6 +64,7 @@ import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylist
 import { WallScreenSonosSection } from "@/components/settings/WallScreenSonosSection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
+import { WallScreenSchoolSection } from "@/components/settings/WallScreenSchoolSection";
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
 import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
 import { WallScreenBabysitterSection } from "@/components/settings/WallScreenBabysitterSection";
@@ -356,7 +359,7 @@ export default function Settings() {
           <WallScreenSonosSection />
         </AccordionSection>
       </> },
-    { id: "calendar-weather", group: "Calendar & weather", title: "Calendar & weather", description: "Family calendars and the forecast on the wall screen",
+    { id: "calendar-weather", group: "Calendar & weather", title: "Calendar & weather", description: "Family calendars, the forecast, recess and school lunch on the wall screen",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <CalendarDays className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
         <AccordionSection icon={<CalendarDays className="w-4 h-4" />} title="Calendars">
@@ -364,6 +367,12 @@ export default function Settings() {
         </AccordionSection>
         <AccordionSection icon={<CloudSun className="w-4 h-4" />} title="Weather">
           <WallScreenFeedsSection part="weather" />
+        </AccordionSection>
+        <AccordionSection icon={<Timer className="w-4 h-4" />} title="Recess weather">
+          <WallScreenSchoolSection part="recess" />
+        </AccordionSection>
+        <AccordionSection icon={<Sandwich className="w-4 h-4" />} title="School lunch">
+          <WallScreenSchoolSection part="lunch" />
         </AccordionSection>
       </> },
     { id: "stores", group: "Kitchen", title: "Grocery stores", description: "Stores and their aisle order",
