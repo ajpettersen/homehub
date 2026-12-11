@@ -84,7 +84,11 @@ export function useReminderAnnouncements(active: KioskReminder[], now: Date, tod
   }, [active, now, today]);
 }
 
-function ReminderCard({ reminder, onDone, compact = false }: { reminder: KioskReminder; onDone: (id: string) => Promise<string | null>; compact?: boolean }) {
+function ReminderCard({ reminder, onDone, compact = false, slim = false }: {
+  reminder: KioskReminder; onDone: (id: string) => Promise<string | null>; compact?: boolean;
+  /** A short or landscape screen: a little less padding so the tab below keeps its room. */
+  slim?: boolean;
+}) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const color = reminder.personColor ?? "#6366f1";
@@ -96,7 +100,7 @@ function ReminderCard({ reminder, onDone, compact = false }: { reminder: KioskRe
   };
   if (compact) {
     return (
-      <li className="flex items-center gap-4 rounded-2xl border-l-8 bg-card py-2 pl-4 pr-2 shadow-md shadow-black/5 dark:ring-1 dark:ring-white/15" style={{ borderLeftColor: color }}>
+      <li className={`flex min-w-0 items-center gap-4 rounded-2xl border-l-8 bg-card pl-4 pr-2 ${slim ? "py-1.5" : "py-2"} shadow-md shadow-black/5 dark:ring-1 dark:ring-white/15`} style={{ borderLeftColor: color }}>
         <span className="w-24 shrink-0 text-lg font-bold tabular-nums text-muted-foreground">{reminderTimeLabel(reminder.time)}</span>
         <span className="min-w-0 flex-1 truncate text-xl font-semibold">
           {reminder.title}{reminder.personName && <span className="text-lg font-medium text-muted-foreground"> · {reminder.personName}</span>}
@@ -107,7 +111,7 @@ function ReminderCard({ reminder, onDone, compact = false }: { reminder: KioskRe
           disabled={saving}
           onClick={() => void markDone()}
           aria-label={`${reminder.title} is done`}
-          className="flex min-h-14 shrink-0 items-center gap-2 rounded-full bg-emerald-600 px-5 text-lg font-bold text-white active:bg-emerald-700"
+          className={`flex shrink-0 items-center gap-2 rounded-full bg-emerald-600 px-5 text-lg ${slim ? "min-h-12" : "min-h-14"} font-bold text-white active:bg-emerald-700`}
         >
           {saving ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check className="h-6 w-6" />}
           Done
@@ -117,7 +121,7 @@ function ReminderCard({ reminder, onDone, compact = false }: { reminder: KioskRe
   }
   return (
     <li
-      className="flex items-center gap-5 rounded-[1.75rem] border-2 bg-card p-5 shadow-xl shadow-black/10 ring-1 ring-transparent dark:ring-white/20 motion-safe:animate-in motion-safe:slide-in-from-top-4"
+      className={`col-span-full flex items-center gap-5 rounded-[1.75rem] border-2 bg-card shadow-xl ${slim ? "px-5 py-3" : "p-5"} shadow-black/10 ring-1 ring-transparent dark:ring-white/20 motion-safe:animate-in motion-safe:slide-in-from-top-4`}
       style={{ borderColor: color }}
     >
       <span
@@ -131,7 +135,7 @@ function ReminderCard({ reminder, onDone, compact = false }: { reminder: KioskRe
         <p className="text-lg font-bold uppercase tracking-[0.12em] text-muted-foreground">
           {reminderTimeLabel(reminder.time)}{reminder.personName ? ` · ${reminder.personName}` : ""}
         </p>
-        <p className="text-3xl font-bold leading-tight">{reminder.title}</p>
+        <p className={`font-bold leading-tight ${slim ? "line-clamp-1 text-2xl" : "text-3xl"}`}>{reminder.title}</p>
         {error && <p role="alert" className="mt-2 rounded-xl bg-destructive/10 px-3 py-1.5 text-xl font-bold text-destructive dark:bg-destructive/25 dark:text-red-200">{error}</p>}
       </div>
       <button
@@ -139,7 +143,7 @@ function ReminderCard({ reminder, onDone, compact = false }: { reminder: KioskRe
         disabled={saving}
         onClick={() => void markDone()}
         aria-label={`${reminder.title} is done`}
-        className="flex min-h-20 shrink-0 items-center gap-2 rounded-full bg-emerald-600 px-7 text-2xl font-bold text-white shadow-md shadow-emerald-600/30 active:bg-emerald-700"
+        className={`flex shrink-0 items-center gap-2 rounded-full bg-emerald-600 px-7 text-2xl ${slim ? "min-h-16" : "min-h-20"} font-bold text-white shadow-md shadow-emerald-600/30 active:bg-emerald-700`}
       >
         {saving ? <Loader2 className="h-7 w-7 animate-spin" /> : <Check className="h-7 w-7" />}
         Done
@@ -149,12 +153,21 @@ function ReminderCard({ reminder, onDone, compact = false }: { reminder: KioskRe
 }
 
 /** Reminders whose time has come, pinned above whatever tab is showing. */
-export function ReminderAlerts({ reminders, onDone }: { reminders: KioskReminder[]; onDone: (id: string) => Promise<string | null> }) {
+export function ReminderAlerts({ reminders, onDone, short = false, wide = false }: {
+  reminders: KioskReminder[]; onDone: (id: string) => Promise<string | null>;
+  /**
+   * A short or landscape screen: one full card, slimmer, and the
+   * rest as compact rows, two to a line when it's also wide, so a few
+   * reminders at once don't push the tab below off the screen.
+   */
+  short?: boolean; wide?: boolean;
+}) {
   if (reminders.length === 0) return null;
+  const maxFull = short ? 1 : MAX_FULL_CARDS;
   return (
-    <ul className="mx-6 mb-3 space-y-3" aria-live="polite" aria-label="Reminders">
+    <ul className={`mx-6 mb-3 grid ${short ? "gap-2" : "gap-3"} ${short && wide ? "grid-cols-2" : "grid-cols-1"}`} aria-live="polite" aria-label="Reminders">
       {reminders.map((reminder, index) => (
-        <ReminderCard key={reminder.id} reminder={reminder} onDone={onDone} compact={index >= MAX_FULL_CARDS} />
+        <ReminderCard key={reminder.id} reminder={reminder} onDone={onDone} compact={index >= maxFull} slim={short} />
       ))}
     </ul>
   );

@@ -229,18 +229,21 @@ interface ScreenShape {
   wide: boolean;
   /** A short laptop window: slimmer clock, tab bar, pagers and sheets so the content keeps its room. */
   compact: boolean;
+  /** Tall enough (the portrait tablet) for full-size reminder cards stacked above the tab. */
+  tall: boolean;
 }
 function useScreenShape(): ScreenShape {
   const read = () => ({
     short: window.innerHeight < 900,
     wide: window.innerWidth > window.innerHeight * 1.15,
     compact: window.innerHeight < 680,
+    tall: window.innerHeight >= 1100,
   });
   const [shape, setShape] = useState<ScreenShape>(read);
   useEffect(() => {
     const update = () => setShape(current => {
       const next = read();
-      return next.short === current.short && next.wide === current.wide && next.compact === current.compact ? current : next;
+      return next.short === current.short && next.wide === current.wide && next.compact === current.compact && next.tall === current.tall ? current : next;
     });
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
@@ -366,10 +369,14 @@ function PagedList({ rows, resetKey, pager = "below" }: { rows: PagedRow[]; rese
   );
 }
 
-/** How a tab's PagedList should place its Back/Next buttons on this screen. */
+/**
+ * How a tab's PagedList should place its Back/Next buttons on this screen:
+ * beside the list on any short, wide screen (a landscape tablet has width to
+ * spare and no height), so a pager bar never costs a row there.
+ */
 function pagerFor(shape: ScreenShape): "below" | "compact" | "side" {
-  if (!shape.compact) return "below";
-  return shape.wide ? "side" : "compact";
+  if (shape.short && shape.wide) return "side";
+  return shape.compact ? "compact" : "below";
 }
 
 /** Lets a chore row check itself off; null where the screen can't (it never is today). */
@@ -573,7 +580,7 @@ const HOME_CARD_CHROME = { normal: 76, compact: 64 };
 const HOME_TILES = { normal: 96, compact: 76 };
 const HOME_FORECAST = 152;
 /** The clock and weather never get less than this; whatever Home doesn't need also goes to them. */
-const HERO_MIN = { tall: 220, wide: 150, compact: 96 };
+const HERO_MIN = { tall: 220, wide: 150, compact: 96, compactWide: 120 };
 /**
  * Portrait with something coming up: the clock takes this share of Home on a
  * busy day, up to the larger share on a quiet one, and the cards fill the rest.
@@ -829,7 +836,8 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
   const measured = height > 0;
   // Nothing coming up: no point in a column for it, so the one-column layout (clock and weather across the top).
   const wide = shape.wide && rows.length > 0;
-  const heroMin = compact ? HERO_MIN.compact : wide ? HERO_MIN.wide : HERO_MIN.tall;
+  // The stacked clock, date and weather (wide) need a little more than the one slim line.
+  const heroMin = wide ? (compact ? HERO_MIN.compactWide : HERO_MIN.wide) : compact ? HERO_MIN.compact : HERO_MIN.tall;
   const comingUpMin = chrome + (rows.length === 0 ? 52 : rowHeight);
 
   // Who gets the height, most important first: the clock (at its smallest),
@@ -1500,14 +1508,18 @@ export default function Kiosk() {
   const soundOff = kioskAudioLocked() && (reminders.length > 0 || timers.length > 0);
   // Settings → Wall screen → Light & dark; automatic is dark from sunset to sunrise.
   const isDark = kioskIsDark(summary.display, now, summary.weather ? summary.weather.isDay : null);
+  // Anything but the tall portrait tablet: height is what runs out, so pinned alerts take less of it.
+  const pinnedTight = !shape.tall || shape.wide;
   const exit = summary.exitPinSet || signedInToApp ? <ExitButton pinSet={summary.exitPinSet === true} onAsk={() => setPinPadOpen(true)} /> : null;
   return (
     <CompleteChoreContext.Provider value={completeChore}>
     <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
       <KioskModeBar exit={exit} compact={shape.compact} />
-      {/* Home draws its own, bigger clock and weather. */}
-      {tab !== "home" && <TopBar summary={summary} now={now} size={shape.compact ? "compact" : "normal"} />}
+      {/* Home draws its own, bigger clock and weather. One slim line on a
+          landscape or short screen while reminders or timers are pinned, so
+          the tab keeps its room. */}
+      {tab !== "home" && <TopBar summary={summary} now={now} size={shape.compact || (pinnedTight && (dueReminders.length > 0 || timers.length > 0)) ? "compact" : "normal"} />}
       <div className={`shrink-0 empty:hidden ${tab === "home" ? "pt-1" : ""}`}>
       {offline && (
         <p className="mx-4 mb-2 flex items-center gap-2 rounded-2xl bg-amber-100/95 px-5 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/25 dark:text-amber-100">
@@ -1519,7 +1531,7 @@ export default function Kiosk() {
           <Volume2 className="h-5 w-5" /> Sound is off until someone taps the screen.
         </p>
       )}
-      <ReminderAlerts reminders={dueReminders} onDone={completeReminder} />
+      <ReminderAlerts reminders={dueReminders} onDone={completeReminder} short={pinnedTight} wide={shape.wide} />
       {tab !== "home" && <TimerStrip timers={timers} onRemove={removeTimer} glass={GLASS} />}
       </div>
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
