@@ -710,14 +710,19 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
     <RewardsSheet points={points} compact={shape.compact} onClose={() => setRewardsOpen(false)} onRequested={onRefresh} />
   );
   if (rows.length === 0 && !points) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
+  // The sheet sits outside the glass: its backdrop blur would otherwise hold a
+  // fixed overlay inside the card instead of over the whole screen.
   return (
-    <section className={`flex h-full flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${GLASS}`}>
-      {points && <PointsBar points={points} onOpen={() => setRewardsOpen(true)} />}
-      {rows.length === 0
-        ? <div className="flex min-h-0 flex-1 items-center justify-center text-2xl text-muted-foreground">Nothing due. Nice work, everyone. 🎉</div>
-        : <PagedList rows={rows} pager={pagerFor(shape)} />}
+    <>
+      {/* With nothing due, the card ends after its one line and the photo shows below. */}
+      <section className={`flex flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${rows.length === 0 ? "" : "h-full"} ${GLASS}`}>
+        {points && <PointsBar points={points} onOpen={() => setRewardsOpen(true)} />}
+        {rows.length === 0
+          ? <div className="flex h-20 shrink-0 items-center text-2xl text-muted-foreground">Nothing due. Nice work, everyone. 🎉</div>
+          : <PagedList rows={rows} pager={pagerFor(shape)} />}
+      </section>
       {sheet}
-    </section>
+    </>
   );
 }
 

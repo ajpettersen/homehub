@@ -20,6 +20,10 @@ export interface KioskPoints { kids: KioskPointsKid[]; rewards: KioskReward[] }
 export const POINTS_BAR_HEIGHT = 64;
 const ROW = 80;
 const PAGER = 72;
+/** Rewards go in two columns once the list is this wide (landscape, laptop, monitor). */
+const TWO_COLUMNS = 840;
+/** The sheet's padding, title row and "to spend" line around the rewards, plus room for an error line. */
+const PICK_CHROME = { compact: 148 + 40, normal: 172 + 40 };
 const CONFIRM_MS = 4_000;
 const DONE_CLOSE_MS = 5_000;
 
@@ -38,10 +42,11 @@ function KidDot({ kid, size = "h-10 w-10 text-sm" }: { kid: KioskPointsKid; size
 /** One line above the Chores tab's list: each kid's stars and a Rewards button. */
 export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: () => void }) {
   return (
-    <div className="flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: POINTS_BAR_HEIGHT }}>
-      <div className="flex min-w-0 flex-1 items-center gap-x-5 overflow-hidden">
+    <div className="@container flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: POINTS_BAR_HEIGHT }}>
+      {/* Kids that don't fit wrap onto a hidden second line: never one cut in half. */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 overflow-hidden" style={{ height: POINTS_BAR_HEIGHT }}>
         {points.kids.map(kid => (
-          <span key={kid.memberId} className="flex shrink-0 items-center gap-2 text-xl font-bold tabular-nums" aria-label={`${kid.name}: ${pts(kid.balance)}`}>
+          <span key={kid.memberId} className="flex shrink-0 items-center gap-1.5 text-xl font-bold tabular-nums" style={{ height: POINTS_BAR_HEIGHT }} aria-label={`${kid.name}: ${pts(kid.balance)}`}>
             <KidDot kid={kid} size="h-9 w-9 text-sm" />
             <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />
             {kid.balance.toLocaleString()}
@@ -49,27 +54,30 @@ export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: () 
         ))}
       </div>
       {points.rewards.length > 0 && (
-        <button type="button" onClick={onOpen} className="flex min-h-12 shrink-0 items-center gap-2 rounded-full bg-amber-100 px-5 text-lg font-bold text-amber-900 active:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-200">
-          <Gift className="h-6 w-6" /> Rewards
+        <button type="button" onClick={onOpen} aria-label="Rewards" className="flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full bg-amber-100 px-3 text-lg font-bold text-amber-900 active:bg-amber-200 @[36rem]:px-5 dark:bg-amber-500/20 dark:text-amber-200">
+          {/* A narrow screen keeps the kids' stars and shows just the gift. */}
+          <Gift className="h-6 w-6" /> <span className="hidden @[36rem]:inline">Rewards</span>
         </button>
       )}
     </div>
   );
 }
 
-function useHeight<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
+function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { width: number; height: number }] {
   const ref = useRef<T | null>(null);
-  const [height, setHeight] = useState(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    const update = () => setHeight(element.clientHeight);
+    const update = () => setSize(current => current.width === element.clientWidth && current.height === element.clientHeight
+      ? current
+      : { width: element.clientWidth, height: element.clientHeight });
     update();
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  return [ref, height];
+  return [ref, size];
 }
 
 type Step =
@@ -85,6 +93,10 @@ export function RewardsSheet({ points, compact, onClose, onRequested }: {
   points: KioskPoints; compact: boolean; onClose: () => void; onRequested: () => void;
 }) {
   const [step, setStep] = useState<Step>(() => points.kids.length === 1 ? { kind: "pick", kid: points.kids[0] } : { kind: "who" });
+  // Rows the rewards need at the sheet's width: the sheet grows to show them
+  // all when the screen has room (the portrait tablet fits a dozen), and ends
+  // with the list rather than leaving a tall empty card.
+  const [pickRows, setPickRows] = useState(0);
 
   useEffect(() => {
     if (step.kind !== "done") return;
@@ -99,7 +111,8 @@ export function RewardsSheet({ points, compact, onClose, onRequested }: {
         role="dialog"
         aria-label={title}
         onClick={event => event.stopPropagation()}
-        className={`flex h-full max-h-[56rem] w-full max-w-3xl flex-col rounded-[2.25rem] bg-card shadow-2xl ${compact ? "p-5" : "p-7"}`}
+        className={`flex w-full max-w-5xl flex-col rounded-[2.25rem] bg-card shadow-2xl ${step.kind === "pick" ? "h-full" : "max-h-full"} ${compact ? "p-5" : "p-7"}`}
+        style={step.kind === "pick" ? { maxHeight: pickRows > 0 ? pickRows * ROW + PICK_CHROME[compact ? "compact" : "normal"] : "56rem" } : undefined}
       >
         <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-3" : "mb-5"}`}>
           {step.kind === "pick" && points.kids.length > 1 && (
@@ -120,14 +133,15 @@ export function RewardsSheet({ points, compact, onClose, onRequested }: {
           <PickStep
             kid={step.kid}
             rewards={points.rewards}
+            onRows={setPickRows}
             onAsked={(title, already) => { setStep({ kind: "done", kid: step.kid, title, already }); onRequested(); }}
           />
         )}
         {step.kind === "done" && (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-center">
             <span className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-14 w-14" /></span>
-            <p className="line-clamp-2 max-w-full text-3xl font-bold">{step.title}</p>
-            <p className="text-2xl text-muted-foreground">
+            <p className="line-clamp-2 max-w-2xl text-3xl font-bold">{step.title}</p>
+            <p className="max-w-2xl text-2xl text-muted-foreground">
               {step.already ? "Already asked. " : ""}A parent will say yes or no in the HomeHub app. No points are spent until then.
             </p>
             <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-xl font-bold text-primary-foreground">OK</button>
@@ -139,9 +153,13 @@ export function RewardsSheet({ points, compact, onClose, onRequested }: {
 }
 
 function WhoStep({ kids, onPick }: { kids: KioskPointsKid[]; onPick: (kid: KioskPointsKid) => void }) {
+  const shown = kids.slice(0, 9);
+  // One row for up to three kids, then rows of two or three: tiles sized to
+  // their content (shrinking on a short window), never stretched into empty glass.
+  const cols = shown.length === 4 ? 2 : Math.max(1, Math.min(shown.length, 3));
   return (
-    <div className="grid min-h-0 flex-1 auto-rows-fr grid-cols-2 gap-3 overflow-hidden">
-      {kids.slice(0, 8).map(kid => (
+    <div className="grid min-h-0 gap-3 overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: "minmax(0,12rem)" }}>
+      {shown.map(kid => (
         <button key={kid.memberId} type="button" onClick={() => onPick(kid)} className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10">
           <KidDot kid={kid} size="h-16 w-16 text-2xl" />
           <span className="max-w-full truncate text-2xl font-bold">{kid.name}</span>
@@ -154,8 +172,10 @@ function WhoStep({ kids, onPick }: { kids: KioskPointsKid[]; onPick: (kid: Kiosk
   );
 }
 
-function PickStep({ kid, rewards, onAsked }: { kid: KioskPointsKid; rewards: KioskReward[]; onAsked: (title: string, already: boolean) => void }) {
-  const [ref, height] = useHeight<HTMLDivElement>();
+function PickStep({ kid, rewards, onRows, onAsked }: {
+  kid: KioskPointsKid; rewards: KioskReward[]; onRows: (rows: number) => void; onAsked: (title: string, already: boolean) => void;
+}) {
+  const [ref, { width, height }] = useSize<HTMLDivElement>();
   const [page, setPage] = useState(0);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -167,8 +187,11 @@ function PickStep({ kid, rewards, onAsked }: { kid: KioskPointsKid; rewards: Kio
     return () => window.clearTimeout(timer);
   }, [confirming]);
 
-  const fitsAll = height === 0 || rewards.length * ROW <= height;
-  const perPage = fitsAll ? Math.max(1, rewards.length) : Math.max(1, Math.floor((height - PAGER) / ROW));
+  const cols = width >= TWO_COLUMNS ? 2 : 1;
+  const rowsNeeded = Math.max(1, Math.ceil(rewards.length / cols));
+  useEffect(() => { if (width > 0) onRows(rowsNeeded); }, [width, rowsNeeded, onRows]);
+  const fitsAll = height === 0 || Math.ceil(rewards.length / cols) * ROW <= height;
+  const perPage = fitsAll ? Math.max(1, rewards.length) : Math.max(1, Math.floor((height - PAGER) / ROW)) * cols;
   const pages = Math.max(1, Math.ceil(rewards.length / perPage));
   const shown = Math.min(page, pages - 1);
   const visible = rewards.slice(shown * perPage, shown * perPage + perPage);
@@ -202,13 +225,14 @@ function PickStep({ kid, rewards, onAsked }: { kid: KioskPointsKid; rewards: Kio
       </p>
       {error && <p role="alert" className="mb-2 shrink-0 truncate text-lg font-semibold text-destructive">{error}</p>}
       <div ref={ref} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <ul className="min-h-0 flex-1 overflow-hidden">
-          {visible.map(reward => {
+        <ul className="grid min-h-0 flex-1 content-start gap-x-10 overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: ROW }}>
+          {visible.map((reward, index) => {
             const short = reward.cost - kid.available;
             const canAsk = short <= 0;
             const isConfirming = confirming === reward.id;
+            const lastRow = index >= visible.length - (visible.length % cols || cols);
             return (
-              <li key={reward.id} style={{ height: ROW }} className="flex items-center gap-4 border-b border-border/60 last:border-0">
+              <li key={reward.id} className={`flex min-w-0 items-center gap-4 ${lastRow ? "" : "border-b border-border/60"}`}>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-2xl font-semibold">{reward.title}</p>
                   <p className="text-lg tabular-nums text-muted-foreground">{pts(reward.cost)}</p>
@@ -227,12 +251,14 @@ function PickStep({ kid, rewards, onAsked }: { kid: KioskPointsKid; rewards: Kio
                     {isConfirming ? "Tap to ask" : "Ask"}
                   </button>
                 ) : (
-                  <span className="shrink-0 rounded-full bg-muted px-4 py-2 text-lg font-semibold tabular-nums text-muted-foreground">{short.toLocaleString()} more</span>
+                  <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-muted px-4 py-2 text-lg font-semibold tabular-nums text-muted-foreground" aria-label={`${pts(short)} to go`}>
+                    <Star className="h-4 w-4 text-amber-500" aria-hidden="true" />{short.toLocaleString()} to go
+                  </span>
                 )}
               </li>
             );
           })}
-          {rewards.length === 0 && <li className="py-6 text-2xl text-muted-foreground">No rewards yet. A parent can add some in the app.</li>}
+          {rewards.length === 0 && <li className="col-span-full py-6 text-2xl text-muted-foreground">No rewards yet. A parent can add some in the app.</li>}
         </ul>
         {pages > 1 && (
           <div style={{ height: PAGER }} className="flex shrink-0 items-center gap-3 pt-2">
