@@ -755,7 +755,7 @@ export default function Chores() {
     <button
       onClick={() => setFilter(id)}
       aria-pressed={filter === id}
-      className={`flex items-center gap-1.5 px-4 py-2 min-h-11 rounded-xl text-sm font-bold transition-all border-2 shrink-0 ${
+      className={`flex items-center gap-1.5 whitespace-nowrap px-4 py-2 min-h-11 rounded-xl text-sm font-bold transition-all border-2 shrink-0 ${
         filter === id
           ? "bg-foreground text-background border-foreground shadow-md"
           : "border-transparent bg-muted/50 text-muted-foreground hover:bg-muted"
@@ -772,7 +772,7 @@ export default function Chores() {
   );
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-12">
+    <div className="space-y-6 pb-12">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -896,7 +896,7 @@ export default function Chores() {
 
       {view === "chores" && (<>
       {/* Filters */}
-      <div className="flex flex-wrap gap-2 pb-2" aria-label="Chore filters">
+      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" aria-label="Chore filters">
         <FilterPill id="all" label="All Open" count={stats.total} icon={CheckCircle2} />
         {activeMember && <FilterPill id="mine" label="My Chores" count={stats.mine} icon={CheckCircle2} />}
         <FilterPill id="today" label="Due Today" count={stats.today} icon={CalendarClock} />

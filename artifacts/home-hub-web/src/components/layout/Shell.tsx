@@ -1,7 +1,7 @@
 import { Link, useLocation, useSearch } from "wouter";
 import { Home, CheckSquare, Settings, Utensils, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, type LucideIcon } from "lucide-react";
 import { openWallScreen } from "@/lib/wallScreen";
-import { DesktopMusicPlayer } from "@/components/music/DesktopMusicPlayer";
+import { MusicPlayer } from "@/components/music/MusicPlayer";
 import { useActiveMember } from "@/context/ActiveMemberContext";
 import { useHomeHubSignOut } from "@/hooks/useHomeHubSignOut";
 import {
@@ -46,6 +46,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { data: familyMembers } = useGetFamilyMembers({ query: { queryKey: getGetFamilyMembersQueryKey() } });
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
+  const [musicBarShown, setMusicBarShown] = useState(false);
   const [wallScreen, setWallScreen] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const signOut = useHomeHubSignOut();
 
@@ -97,9 +98,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
-
-        {/* Spotify for parents: kept mounted here so music keeps going between pages. */}
-        {me?.role === "family" && me.linkedFamilyMemberId && <DesktopMusicPlayer canManageSpotify={me.isAdmin} />}
 
         {me?.role === "family" && me.isAdmin && (
           <div className="mb-1">
@@ -227,10 +225,20 @@ export function Shell({ children }: { children: React.ReactNode }) {
             {children}
           </div>
           <div
-            className={"h-[calc(6.5rem+env(safe-area-inset-bottom))] shrink-0 md:hidden"}
+            className={`${musicBarShown ? "h-[calc(10.5rem+env(safe-area-inset-bottom))]" : "h-[calc(6.5rem+env(safe-area-inset-bottom))]"} shrink-0 md:hidden`}
             aria-hidden="true"
           />
         </div>
+
+        {/* Spotify for parents: a now-playing bar under the page (above the tab bar on phones).
+            Mounted once here, outside the page, so music keeps going between pages. */}
+        {me?.role === "family" && me.linkedFamilyMemberId && (
+          <MusicPlayer
+            canManageSpotify={me.isAdmin}
+            compact={preferences.appearance.density === "compact"}
+            onVisibleChange={setMusicBarShown}
+          />
+        )}
       </main>
 
       {/* ── Mobile bottom tab bar ── */}

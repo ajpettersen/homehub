@@ -239,6 +239,11 @@ as project manager; the helpers live in `.claude/agents/`:
   long-text data, and fixes layout problems. Runs on every change to
   `pages/Kiosk.tsx` or `components/kiosk/` before merging. Fake data:
   `artifacts/home-hub-web/dev/kiosk-fake-summary.js`.
+- `app-ui-designer`: owns how the signed-in app looks (`Shell.tsx` and the
+  pages, not `/kiosk`): spacing, type, color, cards, empty states and
+  navigation, light and dark, at desktop, laptop, tablet and phone sizes,
+  with before/after screenshots. Styling and layout only. Runs on every
+  visual change to the app before merging.
 
 Ground rules: one agent at a time edits `pages/Kiosk.tsx`. Every agent works
 on its own branch and ends with a pull request; nobody merges or applies
@@ -296,7 +301,7 @@ sees a token. Things to know:
   testing and are ignored in production. Test: `test:spotify-client`.
 - Pairing cookies are per host, not per port: two local HomeHub servers on
   `127.0.0.1` with different `KIOSK_PAIRING_KEY`s un-pair each other's screens.
-- **"Play on this computer"** (desktop sidebar, `components/music/`,
+- **"Play on this computer"** (the app's music bar, `components/music/`,
   `routes/spotifyPlayer.ts`) uses Spotify's Web Playback SDK, which needs a
   real access token in the browser. `POST /api/spotify/player/token` gives one
   (about an hour) to approved adults linked to a parent record only, rate
@@ -308,7 +313,7 @@ sees a token. Things to know:
   script (`sdk.scdn.co`) loads only when someone presses play. Test:
   `test:spotify-player`.
 - **Search** (`lib/musicSearch.ts`): the wall screen (`/api/kiosk/music/search`),
-  the sidebar player (`/api/spotify/player/search`) and voice can find and
+  the app's music bar (`/api/spotify/player/search`) and voice can find and
   play any song, artist, album or playlist (`play-item` command). It needs no
   extra scopes. Searches are limited to 30 a minute per household and
   remembered for two minutes. Spotify's 2026 API caps search at 10 per type,

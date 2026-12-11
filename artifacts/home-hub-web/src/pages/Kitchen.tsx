@@ -2005,7 +2005,7 @@ export default function Meals() {
       <div className="grid w-full max-w-2xl grid-cols-4 gap-1 rounded-xl bg-muted/50 p-1 mb-6" role="tablist" aria-label="Meal and shopping views">
         {[
           { key: "meals",    label: "Meal Plan" },
-          { key: "shopping", label: "Shopping List" },
+          { key: "shopping", label: "Shopping List", short: "Shopping" },
           { key: "inventory",label: "Inventory" },
           { key: "recipes",  label: "Cookbook" },
         ].map(tab => (
@@ -2014,9 +2014,9 @@ export default function Meals() {
             onClick={() => setActiveTab(tab.key as any)}
             role="tab"
             aria-selected={activeTab === tab.key}
-            className={`min-w-0 px-1.5 py-2 rounded-lg font-bold text-xs sm:text-sm transition-all ${activeTab === tab.key ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+            className={`min-w-0 truncate px-1.5 py-2 rounded-lg font-bold text-xs sm:text-sm transition-all ${activeTab === tab.key ? "bg-card shadow-sm text-foreground" : "text-muted-foreground hover:text-foreground"}`}
           >
-            {tab.label}
+            {"short" in tab ? <><span className="sm:hidden">{tab.short}</span><span className="hidden sm:inline">{tab.label}</span></> : tab.label}
           </button>
         ))}
       </div>

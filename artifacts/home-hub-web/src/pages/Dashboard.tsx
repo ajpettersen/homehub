@@ -515,7 +515,7 @@ function HouseholdChat({ defaultExpanded }: { defaultExpanded: boolean }) {
           placeholder={expanded ? "Ask anything… or attach a photo" : "Ask HomeHub anything…"}
           aria-label="Ask the HomeHub Assistant"
           rows={1}
-          className="flex-1 bg-muted/50 border border-border rounded-xl px-3 py-2.5 text-base resize-none focus:outline-none focus:border-primary transition-colors min-h-[44px] max-h-[120px]"
+          className="min-w-0 flex-1 bg-muted/50 border border-border rounded-xl px-3 py-2.5 text-base placeholder:text-sm placeholder:whitespace-nowrap sm:placeholder:text-base resize-none focus:outline-none focus:border-primary transition-colors min-h-[44px] max-h-[120px]"
           style={{ height: "44px" }}
         />
 
@@ -676,54 +676,54 @@ export default function Dashboard() {
       ) : null}
 
       {/* Summary cards */}
-      {summaryCardCount > 0 && <div className={`grid grid-cols-1 ${summaryCardCount === 3 ? "md:grid-cols-3" : summaryCardCount === 2 ? "md:grid-cols-2" : ""} gap-6 ${preferences.tabs.home.focus === "assistant" ? "order-2" : "order-1"}`}>
+      {summaryCardCount > 0 && <div className={`grid ${summaryCardCount === 3 ? "grid-cols-3" : summaryCardCount === 2 ? "grid-cols-2" : "grid-cols-1"} gap-3 lg:gap-6 ${preferences.tabs.home.focus === "assistant" ? "order-2" : "order-1"}`}>
         {showChores && <Link href="/chores" className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
           <Card className="bg-primary/10 border-primary/20 shadow-sm relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer">
-            <div className="absolute -right-4 -top-4 opacity-10"><CheckCircle2 className="w-32 h-32" /></div>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-primary text-sm uppercase tracking-wider font-sans">Chores Due Today</CardTitle>
+            <div className="absolute -right-4 -top-4 opacity-10"><CheckCircle2 className="h-20 w-20 lg:h-32 lg:w-32" /></div>
+            <CardHeader className="p-3 pb-1 sm:p-4 sm:pb-2 lg:p-6 lg:pb-2">
+              <CardTitle className="text-primary text-[11px] leading-tight sm:text-xs lg:text-sm uppercase tracking-wider font-sans">Chores Due Today</CardTitle>
             </CardHeader>
-            <CardContent>
-              <div className="text-5xl font-serif font-bold text-primary">{dashboard.choresToday}</div>
+            <CardContent className="p-3 pt-0 sm:p-4 sm:pt-0 lg:p-6 lg:pt-0">
+              <div className="text-3xl sm:text-4xl lg:text-5xl font-serif font-bold text-primary">{dashboard.choresToday}</div>
               {dashboard.choresOverdue > 0 && (
-                <p className="text-sm font-medium text-destructive mt-2 flex items-center gap-1">
-                  <AlertTriangle className="w-4 h-4" /> {dashboard.choresOverdue} overdue
+                <p className="text-xs lg:text-sm font-medium text-destructive mt-1 lg:mt-2 flex items-center gap-1">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 lg:h-4 lg:w-4" /> {dashboard.choresOverdue} overdue
                 </p>
               )}
-              <p className="text-xs font-semibold text-primary/70 mt-3">View chores →</p>
+              <p className="hidden sm:block text-xs font-semibold text-primary/70 mt-3">View chores →</p>
             </CardContent>
           </Card>
         </Link>}
 
         {showMeals && <Link href="/meals" className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
           <Card className="bg-secondary/10 border-secondary/20 shadow-sm relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer">
-            <div className="absolute -right-4 -top-4 opacity-10"><Utensils className="w-32 h-32" /></div>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-secondary text-sm uppercase tracking-wider font-sans">Today's Meals</CardTitle>
+            <div className="absolute -right-4 -top-4 opacity-10"><Utensils className="h-20 w-20 lg:h-32 lg:w-32" /></div>
+            <CardHeader className="p-3 pb-1 sm:p-4 sm:pb-2 lg:p-6 lg:pb-2">
+              <CardTitle className="text-secondary text-[11px] leading-tight sm:text-xs lg:text-sm uppercase tracking-wider font-sans">Today's Meals</CardTitle>
             </CardHeader>
-            <CardContent>
-              <div className="text-5xl font-serif font-bold text-secondary">{dashboard.todaysMeals.length}</div>
-              <p className="text-xs font-semibold text-secondary/70 mt-3">Open meal plan →</p>
+            <CardContent className="p-3 pt-0 sm:p-4 sm:pt-0 lg:p-6 lg:pt-0">
+              <div className="text-3xl sm:text-4xl lg:text-5xl font-serif font-bold text-secondary">{dashboard.todaysMeals.length}</div>
+              <p className="hidden sm:block text-xs font-semibold text-secondary/70 mt-3">Open meal plan →</p>
             </CardContent>
           </Card>
         </Link>}
 
         {showTasksArea && <Link href={showTodos ? "/tasks" : "/tasks?view=maintenance"} className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
           <Card className="bg-accent/20 border-accent/30 shadow-sm relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer">
-            <div className="absolute -right-4 -top-4 opacity-10 text-accent-foreground"><CheckSquare className="w-32 h-32" /></div>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-accent-foreground text-sm uppercase tracking-wider font-sans">{showTodos ? "Tasks" : "Maintenance"}</CardTitle>
+            <div className="absolute -right-4 -top-4 opacity-10 text-accent-foreground"><CheckSquare className="h-20 w-20 lg:h-32 lg:w-32" /></div>
+            <CardHeader className="p-3 pb-1 sm:p-4 sm:pb-2 lg:p-6 lg:pb-2">
+              <CardTitle className="text-accent-foreground text-[11px] leading-tight sm:text-xs lg:text-sm uppercase tracking-wider font-sans">{showTodos ? "Tasks" : "Maintenance"}</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-3 pt-0 sm:p-4 sm:pt-0 lg:p-6 lg:pt-0">
               <div className="flex items-baseline gap-2">
-                <div className="text-5xl font-serif font-bold text-accent-foreground">{(showTodos ? dashboard.activeTodoItems : 0) + (showMaintenance ? dashboard.maintenanceDueSoon : 0)}</div>
+                <div className="text-3xl sm:text-4xl lg:text-5xl font-serif font-bold text-accent-foreground">{(showTodos ? dashboard.activeTodoItems : 0) + (showMaintenance ? dashboard.maintenanceDueSoon : 0)}</div>
               </div>
               {showMaintenance && dashboard.maintenanceOverdue > 0 && (
-                <p className="text-sm font-medium text-destructive mt-2 flex items-center gap-1">
-                  <AlertTriangle className="w-4 h-4" /> {dashboard.maintenanceOverdue} maintenance overdue
+                <p className="text-xs lg:text-sm font-medium text-destructive mt-1 lg:mt-2 flex items-center gap-1">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 lg:h-4 lg:w-4" /> {dashboard.maintenanceOverdue} maintenance overdue
                 </p>
               )}
-              <p className="text-xs font-semibold text-accent-foreground/70 mt-3">
+              <p className="hidden sm:block text-xs font-semibold text-accent-foreground/70 mt-3">
                 {showTodos && showMaintenance ? "View to-dos and maintenance →" : showTodos ? "View to-dos →" : "View maintenance →"}
               </p>
             </CardContent>
