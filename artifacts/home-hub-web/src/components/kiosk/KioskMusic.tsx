@@ -41,6 +41,8 @@ const TILE_MIN_W_PX = 300;
 /** The gap between tiles, and the Previous / Next row with the gap above it (px). */
 const GAP_PX = 12;
 const PAGER_PX = 64 + 12;
+/** Too short for a row and the Previous / Next row: the two buttons sit beside the one row instead (px across). */
+const SIDE_PAGER_W_PX = 2 * (64 + 12);
 /** The wall screen's frosted panels over the background photo (same as pages/Kiosk.tsx). */
 const GLASS = "border border-white/40 bg-white/72 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/55";
 /** Landscape screens with this much height put the full player beside the list instead of above it. */
@@ -156,7 +158,8 @@ function useTileRoom() {
     // Everything in the panel that isn't tiles (padding, title, message, pager).
     const chrome = panel.offsetHeight - grid.offsetHeight - (panel.dataset.pager === "1" ? PAGER_PX : 0);
     const height = Math.max(0, box.clientHeight - chrome);
-    const columns = Math.min(3, Math.max(2, Math.floor((grid.clientWidth + GAP_PX) / (TILE_MIN_W_PX + GAP_PX))));
+    const across = grid.clientWidth - (panel.dataset.sidePager === "1" ? SIDE_PAGER_W_PX : 0);
+    const columns = Math.min(3, Math.max(2, Math.floor((across + GAP_PX) / (TILE_MIN_W_PX + GAP_PX))));
     setRoom(current => (current.height === height && current.columns === columns ? current : { height, columns }));
   }, []);
   // After every render too (a message line appearing changes the room), before it's painted.
@@ -223,10 +226,15 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
   // tall as its tiles so the photo shows below. Otherwise the panel fills the
   // space and the rows stretch a little so no strip is left empty.
   const onePage = items.length <= rowsIn(height) * columns;
-  const rows = onePage ? Math.ceil(items.length / columns) : rowsIn(height - PAGER_PX);
+  // Room for one row but not for the Previous / Next row under it (a short
+  // window, or the keyboard up): the buttons go beside that row instead, so
+  // something always shows. It leaves the panel's height alone, so the
+  // measured room doesn't flip back and forth.
+  const sidePager = !onePage && rowsIn(height - PAGER_PX) === 0 && rowsIn(height) > 0;
+  const rows = onePage ? Math.ceil(items.length / columns) : sidePager ? 1 : rowsIn(height - PAGER_PX);
   const perPage = rows * columns;
   const pages = onePage || perPage === 0 ? 1 : Math.ceil(items.length / perPage);
-  const rowPx = onePage || rows === 0 ? TILE_PX
+  const rowPx = onePage || rows === 0 || sidePager ? TILE_PX
     : Math.min(TILE_MAX_PX, Math.floor((height - PAGER_PX - GAP_PX * (rows - 1)) / rows));
   const [page, setPage] = useState(0);
   useEffect(() => { setPage(0); }, [resetKey]);
@@ -236,12 +244,16 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
     <div ref={boxRef} className="flex min-h-0 flex-1 flex-col">
     <section
       ref={panelRef}
-      data-pager={pages > 1 ? "1" : "0"}
+      data-pager={pages > 1 && !sidePager ? "1" : "0"}
+      data-side-pager={sidePager ? "1" : "0"}
       className={`flex flex-col overflow-hidden rounded-[1.75rem] p-5 ${GLASS} ${onePage ? "max-h-full" : "min-h-0 flex-1"}`}
     >
       {/* A title on its own is one line; only a button beside it (Close) needs the 48 px row. */}
       <div className={`mb-3 flex shrink-0 items-center gap-3 ${extra ? "min-h-12" : ""}`}>
         <div className="min-w-0 flex-1 text-base font-bold uppercase tracking-[0.12em] text-foreground/75">{title}</div>
+        {sidePager && pages > 1 && (
+          <span className="shrink-0 text-base font-semibold tabular-nums text-foreground/75">{current + 1} of {pages}</span>
+        )}
         {extra}
       </div>
       {message && (
@@ -253,15 +265,41 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
         {items.length === 0 ? empty : rows === 0 ? (
           <p className="truncate text-base leading-7 text-foreground/75">Not enough room here. Close the keyboard or make the window taller.</p>
         ) : (
-          <ul
-            className="grid"
-            style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowPx }}
-          >
-            {shown.map(item => <li key={keyOf(item)} className="min-w-0">{render(item)}</li>)}
-          </ul>
+          <div className="flex" style={{ gap: GAP_PX }}>
+            <ul
+              className="grid min-w-0 flex-1"
+              style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowPx }}
+            >
+              {shown.map(item => <li key={keyOf(item)} className="min-w-0">{render(item)}</li>)}
+            </ul>
+            {sidePager && pages > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPage(current - 1)}
+                  disabled={current === 0}
+                  aria-label="Previous page"
+                  style={{ height: rowPx }}
+                  className="flex w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-8 w-8" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPage(current + 1)}
+                  disabled={current >= pages - 1}
+                  aria-label="Next page"
+                  style={{ height: rowPx }}
+                  className="flex w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40"
+                >
+                  <ChevronRight className="h-8 w-8" />
+                </button>
+              </>
+            )}
+          </div>
         )}
       </div>
-      {pages > 1 && (
+      {pages > 1 && !sidePager && (
       <div className="mt-3 flex shrink-0 items-center gap-3">
         <button
           type="button"
