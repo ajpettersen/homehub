@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  BellRing, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
+  BellRing, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Timer, Trophy, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -14,6 +14,7 @@ import {
 import { MAX_TIMERS, TimerLayer, TimerSheet, useKioskTimers } from "@/components/kiosk/KioskTimers";
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { MusicTab } from "@/components/kiosk/KioskMusic";
+import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 
 interface KioskWeather {
@@ -54,7 +55,7 @@ interface KioskSummary {
   calendar: { configured: boolean; events: KioskEvent[]; failedCalendars: string[] };
 }
 
-type Tab = "home" | "calendar" | "chores" | "meals" | "music";
+type Tab = "home" | "calendar" | "chores" | "meals" | "teams" | "music";
 type LoadState =
   | { kind: "loading" }
   | { kind: "needsPairing"; message?: string }
@@ -75,6 +76,8 @@ const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: "calendar", label: "Calendar", Icon: CalendarDays },
   { id: "chores", label: "Chores", Icon: ListChecks },
   { id: "meals", label: "Meals", Icon: UtensilsCrossed },
+  // Only when a parent has picked fantasy teams (Settings → Fantasy teams).
+  { id: "teams", label: "Teams", Icon: Trophy },
   { id: "music", label: "Music", Icon: Music },
 ];
 
@@ -902,6 +905,8 @@ export default function Kiosk() {
   const webPlayback = useWebPlayback(() => undefined);
   const canPlayHere = signedInToApp && canPlayInThisBrowser();
   const [tab, setTab] = useState<Tab>("home");
+  const fantasy = useKioskFantasy(tab === "teams");
+  const tabs = fantasy.configured ? TABS : TABS.filter(t => t.id !== "teams");
   const [offline, setOffline] = useState(false);
   const [peekUntil, setPeekUntil] = useState(0);
   const now = useNow(15_000);
@@ -1080,10 +1085,11 @@ export default function Kiosk() {
         {tab === "calendar" && <CalendarTab summary={summary} />}
         {tab === "chores" && <ChoresTab summary={summary} />}
         {tab === "meals" && <MealsTab summary={summary} />}
+        {tab === "teams" && <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
       </main>
-      <nav className={`mx-4 mb-[max(1rem,env(safe-area-inset-bottom))] grid shrink-0 grid-cols-[repeat(6,minmax(0,1fr))_minmax(0,1.35fr)] gap-1.5 rounded-[2rem] p-2 ${GLASS}`} aria-label="Screens">
-        {TABS.map(({ id, label, Icon }) => (
+      <nav className={`mx-4 mb-[max(1rem,env(safe-area-inset-bottom))] grid shrink-0 gap-1.5 rounded-[2rem] p-2 ${GLASS}`} style={{ gridTemplateColumns: `repeat(${tabs.length + 1},minmax(0,1fr)) minmax(0,1.35fr)` }} aria-label="Screens">
+        {tabs.map(({ id, label, Icon }) => (
           <button
             key={id}
             type="button"
