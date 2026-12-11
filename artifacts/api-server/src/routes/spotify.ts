@@ -16,7 +16,8 @@ import {
 } from "../lib/spotifyClient";
 import { deleteSpotifyConnection, getSpotifyConnectionInfo, saveSpotifyConnection } from "../lib/spotifyConnection";
 import { forgetMusicCache } from "../lib/kioskMusic";
-import { forgetRoomSpeakers, forgetSpotifyWake } from "../lib/kioskSonos";
+import { deleteSpotifySpeakers } from "../lib/spotifySpeakerStore";
+import { forgetKeepReady, forgetRoomSpeakers, forgetSpotifyWake } from "../lib/kioskSonos";
 
 // Connecting Spotify, from Settings → Wall Screen. Mounted after
 // requireApprovedHousehold, so a signed-in household member is required, and
@@ -116,6 +117,7 @@ router.get("/spotify/callback", async (req, res) => {
       }
       throw error;
     }
+    const before = await getSpotifyConnectionInfo(scope.householdId).catch(() => null);
     await saveSpotifyConnection(scope.householdId, {
       spotifyUserId: profile.id,
       displayName: profile.displayName,
@@ -126,8 +128,11 @@ router.get("/spotify/callback", async (req, res) => {
     forgetSpotifySession(scope.householdId);
     forgetMusicCache(scope.householdId);
     // Another (or no) Spotify account: the rooms' old Spotify ids and wake results no longer apply.
+    // The same account reconnected keeps its speakers' ids; another account's are no use (database first, then memory).
+    if (before?.spotifyUserId !== profile.id) await deleteSpotifySpeakers(scope.householdId).catch(() => undefined);
     forgetRoomSpeakers(scope.householdId);
     forgetSpotifyWake(scope.householdId);
+    forgetKeepReady(scope.householdId);
     back("connected");
   } catch (err) {
     req.log.warn({ err: err instanceof SpotifyError ? { problem: err.problem, message: err.message } : err }, "Spotify connection failed");
@@ -143,8 +148,10 @@ router.delete("/spotify/connection", async (req, res) => {
     forgetSpotifySession(scope.householdId);
     forgetMusicCache(scope.householdId);
     // Another (or no) Spotify account: the rooms' old Spotify ids and wake results no longer apply.
+    await deleteSpotifySpeakers(scope.householdId).catch(() => undefined);
     forgetRoomSpeakers(scope.householdId);
     forgetSpotifyWake(scope.householdId);
+    forgetKeepReady(scope.householdId);
     res.status(204).send();
   } catch (err) {
     req.log.error({ err }, "Failed to disconnect Spotify");

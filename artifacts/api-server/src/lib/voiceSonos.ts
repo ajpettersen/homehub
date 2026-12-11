@@ -59,6 +59,16 @@ export function parseRoomPhrase(text: string, roomNames: string[]): RoomVoiceAct
     ?? new RegExp(String.raw`^(?:play|put) ${IT} (?:in|on) (.+?) (?:too|as well|also)$`).exec(t);
   if (match) return action(rooms(match[1]), found => ({ type: "rooms.add", rooms: found }));
 
+  // "just the sport court", "only the kitchen", "play it only in the patio", "the basement only": like the Sonos app's
+  // "just this room", everything else stops playing along.
+  match = /^(?:just|only) (?:play )?(?:it |this |that |the music |music )?(?:in |on )?(.+?)(?: now| please)?$/.exec(t)
+    ?? new RegExp(String.raw`^(?:play|keep|put) ${IT} (?:just|only) (?:in|on) (.+?)(?: now)?$`).exec(t)
+    ?? /^(?:play (?:it |music |the music )?)?(?:in |on )?(.+?) only$/.exec(t);
+  if (match) {
+    const found = rooms(match[1]);
+    if (found.length) return { type: "rooms.move", rooms: found };
+  }
+
   // "play this in the basement", "move the music to the patio", "take it to the kitchen instead"
   match = new RegExp(String.raw`^(?:play|put|move|take|send|switch|bring) ${IT} (?:in|on|to|into|over to|over in) (.+?)(?: instead| only| now)?$`).exec(t)
     ?? /^(?:move|switch) (?:the )?(?:music|it) (?:to )?(.+?)(?: instead| only)?$/.exec(t);

@@ -5,11 +5,12 @@
 // and lib/kioskSonos.ts), with their command limits, so voice can't do
 // anything a tap can't.
 
+import { playIn, type PlayInResult } from "./playInRooms";
 import { SonosError, type SonosAppConfig, type SonosFavorite, type SonosTokenStore } from "./sonosClient";
 import { SpotifyError, problemMessage } from "./spotifyClient";
-import { getSonosFavorites, playSonosFavorite, readyRoomsForSpotify, spotifyWakeFailed, runSonosCommand, type SonosGroupState, type SpotifyLink } from "./kioskSonos";
+import { getSonosFavorites, playSonosFavorite, spotifyWakeFailed, runSonosCommand, type SonosGroupState, type SpotifyLink } from "./kioskSonos";
 import { didYouMeanFavorite, favoriteMissingReply, roomUnreachableReply, favoritesOffer, matchFavorite, noSuchPlaylistReply } from "./favoriteMatch";
-import { getMusicState, precheckMusicCommand, runMusicCommand } from "./kioskMusic";
+import { getMusicState } from "./kioskMusic";
 import { pickBestResult, searchMusic } from "./musicSearch";
 import { pickMusic, searchPlayReply, type VoiceAction } from "./voiceCommands";
 import {
@@ -95,6 +96,12 @@ function sonosReply(error: unknown, rooms: PlaceRoom[]): string {
   return roomProblemReply(error);
 }
 
+/** A failed room play, said aloud: Spotify's problems in voice words, Sonos's as the screen says them. */
+function playProblemReply(played: Extract<PlayInResult, { ok: false }>, rooms: PlaceRoom[]): string {
+  if (played.from === "spotify") return voiceMusicProblem(played.problem as SpotifyError["problem"]);
+  return sonosReply(new SonosError(played.problem as SonosError["problem"], played.reply), rooms);
+}
+
 /** One room per group, so pause and skip go to each group once. */
 function oneRoomPerGroup(rooms: PlaceRoom[], groups: Pick<SonosGroupState, "roomIds">[]): PlaceRoom[] {
   const seen = new Set<number>();
@@ -130,20 +137,13 @@ export async function runMusicInRooms(
     try {
       const failedBefore = spotifyWakeFailed(householdId);
       if (spotify) {
-        const allowExplicit = await links.allowExplicit();
-        await precheckMusicCommand(householdId, { kind: "play", playlistId: null, deviceId: null }, spotify.config, spotify.store, allowExplicit);
-        try {
-          const ready = await readyRoomsForSpotify(householdId, rooms.map(room => room.id), sonos.config, sonos.store, spotify);
-          await runMusicCommand(householdId, { kind: "play", playlistId: null, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit)
-            .catch(async error => { await ready.undoWake?.(); throw error; });
-          return { done: true, reply: `Playing in ${spokenPlace(ready.roomNames)}.` };
-        } catch (error) {
-          if (!(error instanceof SonosError && error.problem === "spotify_not_found")) throw error;
-          // A wake that just failed stopped its favorite: don't resume it, say why instead.
-          const woke = spotifyWakeFailed(householdId);
-          if (woke?.outcome === "not_listed" && !failedBefore) {
-            return { done: false, reply: roomUnreachableReply(rooms.map(room => room.name), woke) };
-          }
+        const played = await playIn({ householdId, spotify, sonos, allowExplicit: await links.allowExplicit() }, rooms.map(room => room.id), { kind: "play", playlistId: null, deviceId: null });
+        if (played.ok) return { done: true, reply: `Playing in ${spokenPlace(played.roomNames)}.` };
+        if (played.problem !== "spotify_not_found") return { done: false, reply: playProblemReply(played, rooms) };
+        // A wake that just failed stopped its favorite: don't resume it, say why instead.
+        const woke = spotifyWakeFailed(householdId);
+        if (woke?.outcome === "not_listed" && !failedBefore) {
+          return { done: false, reply: roomUnreachableReply(rooms.map(room => room.name), woke) };
         }
       }
       try {
@@ -231,17 +231,13 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
       const command = best
         ? { kind: "play_item" as const, item: { type: best.type, id: best.id }, deviceId: null }
         : { kind: "play" as const, playlistId: playlist!.id, deviceId: null };
-      // A play Spotify would refuse (limit, explicit) is refused before any regrouping.
-      await precheckMusicCommand(householdId, command, spotify.config, spotify.store, allowExplicit);
-      try {
-        const ready = await readyRoomsForSpotify(householdId, roomIds, sonos.config, sonos.store, spotify);
-        await runMusicCommand(householdId, { ...command, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit)
-          .catch(async error => { await ready.undoWake?.(); throw error; });
-        const said = ` in ${spokenPlace(ready.roomNames)}`;
+      // The same play as the screen's (lib/playInRooms.ts): a play Spotify would refuse is refused before any regrouping.
+      const played = await playIn({ householdId, spotify, sonos, allowExplicit }, roomIds, command);
+      if (played.ok) {
+        const said = ` in ${spokenPlace(played.roomNames)}`;
         return { done: true, reply: best ? searchPlayReply(best, allowExplicit, said) : `Playing ${playlist!.name}${said}.` };
-      } catch (error) {
-        if (!(error instanceof SonosError && error.problem === "spotify_not_found")) throw error;
       }
+      if (played.problem !== "spotify_not_found") return { done: false, reply: playProblemReply(played, rooms) };
     }
 
     // Spotify hid an explicit match while explicit is off: say so, rather than playing a favorite that sounds like it.

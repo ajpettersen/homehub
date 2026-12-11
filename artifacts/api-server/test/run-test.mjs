@@ -41,6 +41,7 @@ const allowedTests = new Set([
     "voice-sonos.test.ts",
     "music-places.test.ts",
     "sonos-favorites.test.ts",
+    "sonos-ready.test.ts",
     "honeywell-client.test.ts",
     "ecobee-client.test.ts",
     "simplisafe-client.test.ts",

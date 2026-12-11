@@ -546,9 +546,40 @@ Things to know:
   and are ignored in production: `node artifacts/api-server/test/fake-sonos.mjs`
   serves one on port 5071 (connecting "signs in" at once). Tests:
   `test:sonos-client`, `test:voice-sonos`.
+- **One play path** (`lib/playInRooms.ts` `playIn`) for the Music tab,
+  the signed-in app's Music page and voice, so they behave the same. The
+  play's checks (limit, explicit) run alongside Sonos's groups and Spotify's
+  device list; nothing regroups unless they pass, and rooms already grouped
+  exactly aren't regrouped. Keep new room plays on it rather than calling
+  `readyRoomsForSpotify` + `runMusicCommand` again.
+- **Grouped rooms**: Spotify lists a Sonos group only under the room leading
+  it ("Kitchen + 1"). A room grouped under another is reached through that
+  leader, which leaves the group once the music plays (`how: "group"`).
+- **Idle rooms drop out of Spotify Connect.** Every Spotify device list the
+  server reads remembers each speaker's id (`lib/spotifySpeakerMemory.ts`,
+  saved in `spotify_speakers`, migration 0061, so a deploy doesn't forget
+  them; memory only until it's applied). A room Spotify no longer lists is reached by, in order: a
+  transfer to its old id (only when nothing plays on another device), then
+  waking it with a favorite (Spotify, else a Sonos playlist, else a station;
+  stopped again if it doesn't help). The wall screen's Sonos poll also keeps
+  the room HomeHub last played in ready (`keepRoomsReady`, every 5 minutes at
+  most, for an hour after that play): a paused transfer to its old id, only
+  when nothing at all is the current Spotify speaker and the room isn't playing
+  something else; one refusal stops it until the next play. Voice "move it",
+  "add the kitchen" and "everywhere" never take Spotify off a phone or car
+  that's playing; they say where it's playing instead.
+- **Tracing "Spotify can't reach the Sport Court"**: a household admin opens
+  `/api/sonos/check` while signed in. It lists the Sonos rooms (and what each
+  plays), the favorites Sonos sent against those HomeHub kept, Spotify's
+  devices, which rooms Spotify lists, and plain findings. Read-only.
+- **Outcomes are logged** as "Sonos speakers for Spotify" (`event`
+  play_in_rooms / wake_failed / keep_ready / sonos_favorites, outcome, counts,
+  ms; never names). Check those in Railway to see which case happens on real speakers.
+  Test: `test:sonos-ready`.
 - Not verified on real speakers yet: the playbackMetadata field names, how
-  Sonos hands over when the coordinator leaves a group, and whether Spotify
-  lists every Sonos room as a Connect device.
+  Sonos hands over when the coordinator leaves a group, whether Spotify takes
+  a transfer to an idle room's old id, and whether a station or Sonos
+  playlist makes Spotify list a room.
 
 ## Thermostats (ecobee at Home, Honeywell at the cabin)
 

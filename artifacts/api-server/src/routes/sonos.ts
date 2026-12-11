@@ -1,4 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { checkSonosAndSpotify } from "../lib/sonosSpotifyCheck";
+import { spotifyConfig } from "../lib/spotifyClient";
+import { spotifyTokenStore } from "../lib/spotifyConnection";
+import { sonosTokenStore } from "../lib/sonosConnection";
 import { Router, type Response } from "express";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
@@ -55,6 +59,37 @@ router.get("/sonos/connection", async (req, res) => {
   } catch (err) {
     req.log.error({ err }, "Failed to load Sonos connection");
     res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+const CHECKS_PER_MINUTE = 6;
+const checkTimes = new Map<number, number[]>();
+
+// For a parent tracing "Spotify can't reach the Sport Court": the Sonos rooms next to what Spotify lists,
+// with plain findings (lib/sonosSpotifyCheck.ts). Read-only; names appear only in this signed-in answer.
+router.get("/sonos/check", async (req, res) => {
+  const scope = requireWallScreenAdmin(res);
+  if (!scope) return;
+  const config = sonosConfig();
+  if (!config) {
+    res.status(503).json({ error: "Sonos isn't set up yet." });
+    return;
+  }
+  const now = Date.now();
+  const recent = (checkTimes.get(scope.householdId) ?? []).filter(at => now - at < 60_000);
+  if (recent.length >= CHECKS_PER_MINUTE) {
+    res.status(429).json({ error: "Try again in a minute." });
+    return;
+  }
+  checkTimes.set(scope.householdId, [...recent, now]);
+  try {
+    const spotify = spotifyConfig();
+    const result = await checkSonosAndSpotify(scope.householdId, { config, store: sonosTokenStore }, spotify ? { config: spotify, store: spotifyTokenStore } : null);
+    res.set("Cache-Control", "no-store");
+    res.json(result);
+  } catch (err) {
+    req.log.warn({ err: err instanceof Error ? err.name : "error" }, "Sonos/Spotify check failed");
+    res.status(500).json({ error: "The check couldn't run. Try again." });
   }
 });
 

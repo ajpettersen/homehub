@@ -37,16 +37,20 @@ import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClien
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
-import { getMusicState, parseMusicCommand, parsePlaceRooms, precheckMusicCommand, runMusicCommand } from "../lib/kioskMusic";
+import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosFavorites, getSonosState, playSonosFavorite, readyRoomsForSpotify, reportWakeFailuresTo, spotifyWakeFailed } from "../lib/kioskSonos";
-import { didYouMeanFavorite, matchFavorite, roomUnreachableReply } from "../lib/favoriteMatch";
-import { roomNotInSpotifyReply } from "../lib/musicPlaces";
+import { getSonosFavorites, playSonosFavorite, reportSpeakerEventsTo } from "../lib/kioskSonos";
+import { playIn } from "../lib/playInRooms";
+import { storeSpotifySpeakersIn } from "../lib/spotifySpeakerMemory";
+import { spotifySpeakerStore } from "../lib/spotifySpeakerStore";
+import { didYouMeanFavorite, matchFavorite } from "../lib/favoriteMatch";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 
 // Enough to tell from Railway's logs why a room couldn't play Spotify.
-reportWakeFailuresTo(info => logger.info(info, "Sonos room not reachable by Spotify"));
+reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
+// Remembered Spotify speaker ids survive a deploy (migration 0061; memory alone until it's applied).
+storeSpotifySpeakersIn(spotifySpeakerStore);
 
 const router = Router();
 
@@ -440,66 +444,54 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     res.status(400).json({ error: "Invalid request" });
     return;
   }
-  let undoWake: (() => Promise<void>) | undefined;
   if (roomIds && (command.kind === "play" || command.kind === "play_item")) {
-    // Sonos rooms: group them and start Spotify on them, then play there.
+    // Sonos rooms: the same play as voice and the app's Music page (lib/playInRooms.ts).
     const sonos = sonosConfig();
     if (!sonos) {
       res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });
       return;
     }
-    // Everything that could refuse the play is checked before the speakers are regrouped.
-    try {
-      await precheckMusicCommand(scope.householdId, command, config, spotifyTokenStore, await getAllowExplicit(scope.householdId));
-    } catch (err) {
-      const known = err instanceof SpotifyError ? err.problem : "unavailable";
-      if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command check failed");
-      res.json({ ok: false, problem: known, error: problemMessage(known) });
+    const result = await playIn({
+      householdId: scope.householdId,
+      spotify: { config, store: spotifyTokenStore },
+      sonos: { config: sonos, store: sonosTokenStore },
+      allowExplicit: await getAllowExplicit(scope.householdId),
+    }, roomIds, command);
+    if (result.ok) {
+      res.json({ ok: true, roomNames: result.roomNames });
       return;
     }
-    try {
-      const ready = await readyRoomsForSpotify(scope.householdId, roomIds, sonos, sonosTokenStore, { config, store: spotifyTokenStore });
-      command.deviceId = ready.deviceId;
-      undoWake = ready.undoWake;
-    } catch (err) {
-      const known = err instanceof SonosError ? err.problem : "unavailable";
-      if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Sonos couldn't get rooms ready for Spotify");
-      let error = sonosProblemMessage(known);
-      if (known === "spotify_not_found") {
-        // Spotify can't reach the room: play the household's Sonos Favorite of the same name, if there is one.
-        const state = await getSonosState(scope.householdId, sonos, sonosTokenStore).catch(() => null);
-        const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name).filter((name): name is string => !!name);
-        const name = command.kind === "play" && command.playlistId
-          ? (await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null))?.playlists.find(item => item.id === command.playlistId)?.name ?? null
-          : typeof req.body?.name === "string" ? req.body.name.slice(0, 100) : null;
-        const favorites = await getSonosFavorites(scope.householdId, sonos, sonosTokenStore).catch(() => []);
-        const found = name ? matchFavorite(name, favorites) : { kind: "none" as const };
-        if (found.kind === "match") {
-          try {
-            await playSonosFavorite(scope.householdId, roomIds, found.item, sonos, sonosTokenStore);
-            res.json({ ok: true, sonosFavorite: found.item.name });
-            return;
-          } catch (favoriteErr) {
-            error = sonosProblemMessage(favoriteErr instanceof SonosError ? favoriteErr.problem : "unavailable");
-          }
-        } else if (found.kind === "ambiguous") {
-          error = didYouMeanFavorite(found.options);
-        } else if (names.length) {
-          // Why Spotify can't reach the room, and what fixes it; never "add it to Sonos Favorites".
-          error = roomUnreachableReply(names, spotifyWakeFailed(scope.householdId));
+    if (result.problem === "unavailable") req.log.warn("Couldn't play in Sonos rooms");
+    if (result.problem === "spotify_not_found") {
+      // Spotify can't reach the room: the household's Sonos Favorite of the same name, if there is one.
+      const name = command.kind === "play" && command.playlistId
+        ? (await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null))?.playlists.find(item => item.id === command.playlistId)?.name ?? null
+        : typeof req.body?.name === "string" ? req.body.name.slice(0, 100) : null;
+      const favorites = await getSonosFavorites(scope.householdId, sonos, sonosTokenStore).catch(() => []);
+      const found = name ? matchFavorite(name, favorites) : { kind: "none" as const };
+      if (found.kind === "match") {
+        try {
+          await playSonosFavorite(scope.householdId, roomIds, found.item, sonos, sonosTokenStore);
+          res.json({ ok: true, sonosFavorite: found.item.name });
+          return;
+        } catch (favoriteErr) {
+          res.json({ ok: false, problem: "spotify_not_found", error: sonosProblemMessage(favoriteErr instanceof SonosError ? favoriteErr.problem : "unavailable") });
+          return;
         }
       }
-      res.json({ ok: false, problem: known, error });
-      return;
+      if (found.kind === "ambiguous") {
+        res.json({ ok: false, problem: "spotify_not_found", error: didYouMeanFavorite(found.options) });
+        return;
+      }
     }
+    res.json({ ok: false, problem: result.problem, error: result.reply });
+    return;
   }
   try {
     const allowExplicit = command.kind === "play_item" || command.kind === "play" ? await getAllowExplicit(scope.householdId) : false;
     await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
     res.json({ ok: true });
   } catch (err) {
-    // A room woken for this play doesn't keep playing the waking favorite.
-    await undoWake?.().catch(() => undefined);
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
     res.json({ ok: false, problem: known, error: problemMessage(known) });

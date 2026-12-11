@@ -1,4 +1,5 @@
 import express, { Router, type NextFunction, type Request, type Response } from "express";
+import { cleanPlaceName } from "../lib/musicPlaces";
 import { db, choresTable, familyMembersTable, kioskRemindersTable, mealPlansTable } from "@workspace/db";
 import { and, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
@@ -434,6 +435,20 @@ async function loadSonos(scope: KioskScope) {
 }
 
 /**
+ * What "move it", "add the kitchen" or "everywhere" should do when no Sonos room
+ * is playing: "start" Spotify in the rooms (every room idle, Spotify not playing
+ * anywhere), or leave someone's Spotify alone when it's playing on another device
+ * (a phone, the car): that isn't the wall screen's to take. "sonos" regroups as usual.
+ */
+async function roomsMusicSource(scope: KioskScope, groups: Array<{ playback: string }>): Promise<{ kind: "sonos" | "start" } | { kind: "elsewhere"; speaker: string }> {
+  if (groups.some(group => group.playback === "playing")) return { kind: "sonos" };
+  const config = spotifyConfig();
+  const state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null) : null;
+  if (state?.nowPlaying?.isPlaying) return { kind: "elsewhere", speaker: state.nowPlaying.speaker?.name ?? "another device" };
+  return groups.every(group => group.playback === "idle") ? { kind: "start" } : { kind: "sonos" };
+}
+
+/**
  * Rooms by voice: "play it everywhere", "add the kitchen"… The same commands
  * the Rooms view sends (lib/kioskSonos.ts), with its room check and command limit.
  */
@@ -637,11 +652,19 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
         ok: result.ok,
       };
     }
-    case "rooms.move": {
-      // "Play music in the kitchen" with nothing playing anywhere: nothing to move, so start Spotify there.
+    case "rooms.move":
+    case "rooms.add":
+    case "rooms.everywhere": {
+      // Nothing playing on the speakers: nothing to move or join, so the household's Spotify plays there
+      // (picking up what a phone is playing, like choosing the room in the Spotify app).
       const sonos = await loadSonos(scope);
-      if (sonos && !sonos.state.groups.some(group => group.playback !== "idle")) {
-        const rooms = sonos.state.rooms.filter(room => action.rooms.includes(room.name));
+      const source = sonos ? await roomsMusicSource(scope, sonos.state.groups) : null;
+      if (source?.kind === "elsewhere") {
+        const reply = `Spotify is playing on ${cleanPlaceName(source.speaker)}. Move it from there, or tell me what to play here.`;
+        return { action: { ...action, done: false }, reply, ok: false };
+      }
+      if (sonos && source?.kind === "start") {
+        const rooms = action.type === "rooms.everywhere" ? sonos.state.rooms : sonos.state.rooms.filter(room => action.rooms.includes(room.name));
         if (rooms.length) {
           const spotify = spotifyConfig();
           const result = await runMusicInRooms({ type: "music.control", command: "play", speaker: null }, rooms, sonos.state.groups, {
@@ -656,8 +679,6 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       const result = await runVoiceRooms(action, scope, sonos);
       return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
     }
-    case "rooms.everywhere":
-    case "rooms.add":
     case "rooms.stop":
     case "rooms.volume": {
       const result = await runVoiceRooms(action, scope);

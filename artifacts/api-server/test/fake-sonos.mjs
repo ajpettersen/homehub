@@ -41,6 +41,7 @@ export function createFakeSonosState(rooms = DEFAULT_ROOMS) {
     calls: [],
     lastBodies: [],
     refusePause: false,
+    delayMs: 0,
     /** Sonos Favorites (saved in the Sonos app) and Sonos playlists. */
     favorites: [
       { id: "fav-1", name: "Hailey's Mix", description: "Spotify playlist", service: { name: "Spotify", id: "9" } },
@@ -113,6 +114,8 @@ export function handleFakeSonos(state) {
   return async (req, res) => {
     const url = new URL(req.url, "http://fake");
     const raw = await readBody(req);
+    // Like a real network round trip, when a test wants to measure how many happen one after another.
+    if (state.delayMs && !url.pathname.startsWith("/login")) await new Promise(done => setTimeout(done, state.delayMs));
     const send = (status, body, headers = {}) => {
       res.writeHead(status, { "Content-Type": "application/json", ...headers });
       res.end(body === undefined ? "" : JSON.stringify(body));

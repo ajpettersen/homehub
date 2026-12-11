@@ -3,7 +3,7 @@ import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middle
 import { SpotifyError, dropSpotifyAccessToken, getSpotifyAccessToken, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { getSpotifyConnectionInfo, spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
-import { listPlaceRooms, prepareRoomsForPlay } from "../lib/musicPlaceRooms";
+import { listPlaceRooms, playInRoomsFromApp } from "../lib/musicPlaceRooms";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, searchMusic } from "../lib/musicSearch";
 import {
@@ -145,11 +145,9 @@ router.post("/spotify/player/command/:action", async (req: Request, res: Respons
       return;
     }
     if (roomIds && (command.kind === "play" || command.kind === "play_item")) {
-      const prep = await prepareRoomsForPlay(householdId, command, roomIds, config, req.log);
-      if (!prep.ok) {
-        res.json({ ok: false, problem: prep.problem, error: prep.error });
-        return;
-      }
+      const played = await playInRoomsFromApp(householdId, command, roomIds, config, req.log);
+      res.json(played.ok ? { ok: true } : { ok: false, problem: played.problem, error: played.error });
+      return;
     }
     try {
       const allowExplicit = command.kind === "play_item" || command.kind === "play" ? await getAllowExplicit(householdId) : false;

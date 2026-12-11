@@ -240,7 +240,7 @@ const plays = () => spotifyCalls.filter(call => call.path.startsWith("/me/player
 try {
   // One room Spotify can see: nothing to regroup, its Spotify id comes back.
   const one = await readyRoomsForSpotify(10, [SPORT], sonosConfig, sonosStore, spotify);
-  assert.deepEqual(one, { deviceId: "sp-sport", roomNames: ["Sport Court"] });
+  assert.deepEqual(one, { deviceId: "sp-sport", roomNames: ["Sport Court"], how: "ready" });
 
   // Several rooms: grouped, led by one Spotify can see.
   const two = await readyRoomsForSpotify(10, [PATIO, SPORT, KITCHEN], sonosConfig, sonosStore, spotify);
@@ -262,7 +262,8 @@ try {
 
   // A room Spotify can't see, even after waking it with a Spotify favorite: the favorite is stopped, and
   // it isn't woken again for a while (lib/kioskSonos.ts wakeForSpotify; the waking itself: sonos-favorites test).
-  fakePlay(fakeState, [KITCHEN, PATIO]);
+  // (On its own: grouped under a room Spotify lists, it would be reached through that room; sonos-ready test.)
+  fakePlay(fakeState, [PATIO]);
   await assert.rejects(readyRoomsForSpotify(10, [PATIO], sonosConfig, sonosStore, spotify), (e: SonosError) => e.problem === "spotify_not_found");
   assert.equal(groupOf(PATIO).playback, "PLAYBACK_STATE_PAUSED");
   assert.equal(spotifyWakeFailed(10)?.favoriteName, "Hailey's Mix");
