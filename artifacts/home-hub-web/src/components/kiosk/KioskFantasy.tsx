@@ -97,7 +97,23 @@ export interface KioskKit {
   PagedList: (props: { rows: PagedRow[]; resetKey?: string }) => React.ReactNode;
 }
 
+/** Starter rows: roomy on a tall screen, tighter where height is scarce (landscape, short windows) so a full lineup fits on one page. */
 const PLAYER_ROW = 60;
+const PLAYER_ROW_TIGHT = 50;
+/** The starters card's padding plus its heading, for capping it to the rows it holds. */
+const STARTERS_CHROME = 60;
+
+function useMedia(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const list = window.matchMedia(query);
+    const update = () => setMatches(list.matches);
+    update();
+    list.addEventListener("change", update);
+    return () => list.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}
 
 function PlayerRow({ player }: { player: FantasyPlayer }) {
   return (
@@ -182,50 +198,63 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
   const entry = entries.find(candidate => candidate.key === selected) ?? entries[0];
   const sameNameTwice = (name: string) => entries.filter(other => other.memberName === name).length > 1;
 
+  const tight = useMedia("(orientation: landscape), (max-height: 1000px)");
+  const rowHeight = tight ? PLAYER_ROW_TIGHT : PLAYER_ROW;
   const rows = useMemo<PagedRow[]>(() => (entry?.matchup?.starters ?? []).map((player, index) => ({
     key: `${index}-${player.name}`,
-    height: PLAYER_ROW,
+    height: rowHeight,
     node: <PlayerRow player={player} />,
-  })), [entry]);
+  })), [entry, rowHeight]);
 
   if (!entry) {
     return <section className={`rounded-[1.75rem] px-6 py-5 text-xl text-muted-foreground ${GLASS}`}>No teams yet. A parent can add them in HomeHub Settings → Fantasy teams.</section>;
   }
 
+  // Portrait: picker, scoreboard, then starters below. Landscape: picker and
+  // scoreboard on the left, starters down the whole right side.
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      {entries.length > 1 && (
-        <div className={`flex shrink-0 gap-2 overflow-hidden rounded-[1.75rem] p-2 ${GLASS}`} role="tablist" aria-label="Whose team">
-          {entries.map(candidate => (
-            <button
-              key={candidate.key}
-              type="button"
-              role="tab"
-              aria-selected={candidate.key === entry.key}
-              onClick={() => setSelected(candidate.key)}
-              className={`flex min-h-14 min-w-0 flex-1 items-center justify-center gap-2 rounded-[1.25rem] px-3 text-xl font-bold ${candidate.key === entry.key ? "bg-primary text-primary-foreground" : "active:bg-muted"}`}
-            >
-              <span className="h-3.5 w-3.5 shrink-0 rounded-full ring-2 ring-white/70" style={{ backgroundColor: candidate.color }} />
-              <span className="truncate">{candidate.memberName}{sameNameTwice(candidate.memberName) ? ` · ${candidate.leagueName}` : ""}</span>
-              {candidate.matchup && candidate.matchup.playingNow > 0 && <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-emerald-500" aria-label="playing now" />}
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)] gap-3 landscape:grid-cols-2 landscape:grid-rows-1">
-        <div className="flex min-h-0 flex-col gap-3">
-          {entry.team ? <Scoreboard entry={entry} glass={GLASS} /> : <Notice entry={entry} glass={GLASS} />}
-          {entry.team && entry.problem && (
-            <p className={`shrink-0 truncate rounded-2xl px-4 py-2 text-base font-semibold text-amber-800 dark:text-amber-300 ${GLASS}`}>{entry.problem}</p>
-          )}
-        </div>
-        {rows.length > 0 && (
-          <section className={`flex min-h-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS}`} aria-label="Starters">
-            <h2 className="mb-1 shrink-0 text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">{entry.memberName}'s starters</h2>
-            <PagedList rows={rows} resetKey={entry.key} />
-          </section>
+    <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-3 landscape:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] landscape:grid-rows-1">
+      <div className="flex min-h-0 flex-col gap-3">
+        {entries.length > 1 && (
+          <div className={`flex shrink-0 flex-wrap gap-2 rounded-[1.75rem] p-2 ${GLASS}`} role="tablist" aria-label="Whose team">
+            {entries.map(candidate => {
+              const chosen = candidate.key === entry.key;
+              const twice = sameNameTwice(candidate.memberName);
+              return (
+                <button
+                  key={candidate.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={chosen}
+                  onClick={() => setSelected(candidate.key)}
+                  className={`relative flex min-h-14 min-w-0 flex-[1_1_8rem] items-center justify-center gap-2 rounded-[1.25rem] px-3 py-1 ${chosen ? "bg-primary text-primary-foreground" : "active:bg-muted"}`}
+                >
+                  <span className="h-3.5 w-3.5 shrink-0 rounded-full ring-2 ring-white/70" style={{ backgroundColor: candidate.color }} />
+                  <span className="min-w-0 text-left">
+                    <span className={`block truncate font-bold leading-tight ${entries.length > 4 ? "text-lg" : "text-xl"}`}>{candidate.memberName}</span>
+                    {twice && <span className={`block truncate text-sm font-semibold leading-tight ${chosen ? "text-primary-foreground/85" : "text-muted-foreground"}`}>{candidate.leagueName}</span>}
+                  </span>
+                  {candidate.matchup && candidate.matchup.playingNow > 0 && <span className="absolute right-2.5 top-2.5 h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" aria-label="playing now" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {entry.team ? <Scoreboard entry={entry} glass={GLASS} /> : <Notice entry={entry} glass={GLASS} />}
+        {entry.team && entry.problem && (
+          <p className={`shrink-0 truncate rounded-2xl px-4 py-2 text-base font-semibold text-amber-800 dark:text-amber-300 ${GLASS}`}>{entry.problem}</p>
         )}
       </div>
+      {rows.length > 0 && (
+        <section
+          className={`flex min-h-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS}`}
+          style={{ maxHeight: STARTERS_CHROME + rows.length * rowHeight }}
+          aria-label="Starters"
+        >
+          <h2 className="mb-1 shrink-0 truncate text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">{entry.memberName}'s starters</h2>
+          <PagedList rows={rows} resetKey={entry.key} />
+        </section>
+      )}
     </div>
   );
 }

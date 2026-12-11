@@ -1098,7 +1098,7 @@ export default function Kiosk() {
             className={`flex min-h-[4.5rem] flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold transition-colors ${tab === id ? "bg-primary text-primary-foreground shadow-md shadow-primary/30" : "text-muted-foreground active:bg-muted"}`}
           >
             <Icon className="h-7 w-7" />
-            {label}
+            <span className="max-w-full truncate px-0.5 text-[clamp(0.8rem,2.2vw,1.125rem)]">{label}</span>
           </button>
         ))}
         <button
@@ -1107,7 +1107,7 @@ export default function Kiosk() {
           className="flex min-h-[4.5rem] flex-col items-center justify-center gap-1 rounded-[1.5rem] text-lg font-bold text-muted-foreground active:bg-muted"
         >
           <Timer className="h-7 w-7" />
-          Timer
+          <span className="max-w-full truncate px-0.5 text-[clamp(0.8rem,2.2vw,1.125rem)]">Timer</span>
         </button>
         <VoiceButton phase={voice.phase} onListen={() => { setTimerSheetOpen(false); void voice.listen(); }} onStop={voice.stop} />
       </nav>
