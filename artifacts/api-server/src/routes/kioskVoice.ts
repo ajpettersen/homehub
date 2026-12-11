@@ -45,7 +45,8 @@ import { pickBestResult, searchMusic } from "../lib/musicSearch";
 import { sonosConfig } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState } from "../lib/kioskSonos";
-import { mightBeAboutRooms, resolveRooms, roomNamedIn, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
+import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
+import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type VoiceMusicAction } from "../lib/voicePlaces";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
@@ -330,13 +331,33 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
  * Music by voice: the same playback-only commands as the Music tab, through
  * lib/kioskMusic.ts (its playlist check and command limit still apply). A
  * name that isn't one of the household's playlists becomes a Spotify search
- * (lib/musicSearch.ts: same search limit, same explicit setting).
+ * (lib/musicSearch.ts: same search limit, same explicit setting). A named
+ * place is looked up once among the Sonos rooms and Spotify speakers
+ * (lib/voicePlaces.ts); Sonos rooms get Spotify on them first.
  */
-async function runVoiceMusic(action: Extract<VoiceAction, { type: `music.${string}` }>, scope: KioskScope) {
+async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard: string) {
   const config = spotifyConfig();
-  if (!config) return { done: false, reply: "Spotify isn't set up for this screen yet." };
-  const state = await getMusicState(scope.householdId, config, spotifyTokenStore);
-  if (state.error) return { done: false, reply: voiceProblem(state.error.problem) };
+  const spotify = config ? { config, store: spotifyTokenStore } : null;
+  const state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore) : null;
+
+  if (action.type !== "music.status" && action.speaker) {
+    const sonos = await loadSonos(scope);
+    const place = placeForVoice(action.speaker, heard, sonos?.state.rooms ?? [], state && !state.error ? state.speakers : []);
+    if (place.kind === "reply") return { done: false, reply: place.reply };
+    if (place.kind === "rooms" && sonos && playsInRooms(action)) {
+      return runMusicInRooms(action, place.rooms, sonos.state.groups, {
+        householdId: scope.householdId,
+        spotify,
+        sonos: { config: sonos.config, store: sonosTokenStore },
+        allowExplicit: () => getAllowExplicit(scope.householdId),
+      });
+    }
+    // A Spotify speaker by its exact name, or (a place nobody said) as if none was named.
+    action = { ...action, speaker: place.kind === "speaker" ? place.name : null };
+  }
+
+  if (!config || !state) return { done: false, reply: "Spotify isn't set up for this screen yet." };
+  if (state.error) return { done: false, reply: voiceMusicProblem(state.error.problem) };
   const plan = planMusic(action, state);
   if (plan.kind === "reply") return { done: false, reply: plan.reply };
   if (plan.kind === "search") {
@@ -355,7 +376,7 @@ async function runVoiceMusic(action: Extract<VoiceAction, { type: `music.${strin
       await runMusicCommand(scope.householdId, { kind: "play_item", item: { type: best.type, id: best.id }, deviceId: plan.deviceId }, config, spotifyTokenStore, allowExplicit);
       return { done: true, reply: searchPlayReply(best, allowExplicit, plan.where) };
     } catch (err) {
-      return { done: false, reply: voiceProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
+      return { done: false, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
     }
   }
   try {
@@ -363,7 +384,7 @@ async function runVoiceMusic(action: Extract<VoiceAction, { type: `music.${strin
     await runMusicCommand(scope.householdId, plan.command, config, spotifyTokenStore, allowExplicit);
     return { done: true, reply: plan.reply };
   } catch (err) {
-    return { done: false, reply: voiceProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
+    return { done: false, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
   }
 }
 
@@ -385,12 +406,6 @@ async function runVoiceRooms(action: RoomVoiceAction, scope: KioskScope, loaded?
   const spotify = spotifyConfig();
   const result = await runRoomAction(scope.householdId, action, sonos.state.rooms, sonos.config, sonosTokenStore, spotify ? { config: spotify, store: spotifyTokenStore } : null);
   return { done: result.ok, reply: result.reply };
-}
-
-function voiceProblem(problem: SpotifyError["problem"]): string {
-  // The Music tab's words say "pick a speaker", which you can't do by voice.
-  if (problem === "no_device") return "Nothing is playing right now. Say which speaker, like \"play music in the kitchen\".";
-  return problemMessage(problem);
 }
 
 // ---------------------------------------------------------------------------
@@ -584,33 +599,37 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
         ok: result.ok,
       };
     }
+    case "rooms.move": {
+      // "Play music in the kitchen" with nothing playing anywhere: nothing to move, so start Spotify there.
+      const sonos = await loadSonos(scope);
+      if (sonos && !sonos.state.groups.some(group => group.playback !== "idle")) {
+        const rooms = sonos.state.rooms.filter(room => action.rooms.includes(room.name));
+        if (rooms.length) {
+          const spotify = spotifyConfig();
+          const result = await runMusicInRooms({ type: "music.control", command: "play", speaker: null }, rooms, sonos.state.groups, {
+            householdId: scope.householdId,
+            spotify: spotify ? { config: spotify, store: spotifyTokenStore } : null,
+            sonos: { config: sonos.config, store: sonosTokenStore },
+            allowExplicit: () => getAllowExplicit(scope.householdId),
+          });
+          return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
+        }
+      }
+      const result = await runVoiceRooms(action, scope, sonos);
+      return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
+    }
     case "rooms.everywhere":
     case "rooms.add":
-    case "rooms.move":
     case "rooms.stop":
     case "rooms.volume": {
       const result = await runVoiceRooms(action, scope);
       return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
     }
-    case "music.volume": {
-      // "Turn it up in the kitchen": a Sonos room's group volume, when that's a room.
-      if (action.speaker && action.change !== "set") {
-        const sonos = await loadSonos(scope);
-        // Only rooms the person actually named: the AI's speaker is its own words.
-        const rooms = sonos ? resolveRooms(action.speaker, sonos.state.rooms.map(room => room.name)).filter(room => roomNamedIn(room, heard)) : [];
-        if (rooms.length) {
-          const roomsAction: RoomVoiceAction = { type: "rooms.volume", rooms, change: action.change, percent: action.percent ?? 10 };
-          const result = await runVoiceRooms(roomsAction, scope, sonos);
-          return { action: { ...roomsAction, done: result.done }, reply: result.reply, ok: result.done };
-        }
-      }
-      const result = await runVoiceMusic(action, scope);
-      return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
-    }
+    case "music.volume":
     case "music.control":
     case "music.playlist":
     case "music.status": {
-      const result = await runVoiceMusic(action, scope);
+      const result = await runVoiceMusic(action, scope, heard);
       return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
     }
     case "read":

@@ -233,21 +233,21 @@ export const VOICE_AI_TOOLS = [
   }),
   tool("music_control", "Play, pause, skip or go back on the household's speakers.", {
     command: { type: "string", enum: ["play", "pause", "next", "previous"] },
-    speaker: { ...NULLABLE_STRING, description: "A speaker name from the household data, or null." },
+    speaker: { ...NULLABLE_STRING, description: "Where it plays, as the person said it: a Sonos room (or several, like \"kitchen and patio\"), a speaker name from the household data, or null." },
   }),
   tool("music_volume", "Change the volume.", {
     change: { type: "string", enum: ["up", "down", "set"] },
     percent: { type: ["integer", "null"], description: "0 to 100 for set, else null." },
-    speaker: { ...NULLABLE_STRING, description: "A speaker name from the household data, or null." },
+    speaker: { ...NULLABLE_STRING, description: "Where it plays, as the person said it: a Sonos room (or several, like \"kitchen and patio\"), a speaker name from the household data, or null." },
   }),
   tool("play_playlist", "Start one of the household's own playlists.", {
     playlist: { type: "string", description: "A playlist name exactly as in the household data." },
-    speaker: { ...NULLABLE_STRING, description: "A speaker name from the household data, or null." },
+    speaker: { ...NULLABLE_STRING, description: "Where it plays, as the person said it: a Sonos room (or several, like \"kitchen and patio\"), a speaker name from the household data, or null." },
   }),
   tool("play_music", "Find a song, artist, album or playlist on Spotify by name and play it. The household's own playlists still win if the name matches one. Explicit songs follow the household's setting.", {
     query: { type: "string", description: "What to search for, like \"Taylor Swift\" or \"Moana soundtrack\"; a few words, no commands." },
     kind: { type: "string", enum: ["any", "track", "artist", "album", "playlist"], description: "What was asked for, or any." },
-    speaker: { ...NULLABLE_STRING, description: "A speaker name from the household data, or null." },
+    speaker: { ...NULLABLE_STRING, description: "Where it plays, as the person said it: a Sonos room (or several, like \"kitchen and patio\"), a speaker name from the household data, or null." },
   }),
   tool("music_rooms", "Choose which Sonos rooms play the music that's on: everywhere, add rooms, move it to rooms, stop it in rooms, or turn rooms louder or quieter.", {
     action: { type: "string", enum: ["everywhere", "add", "move", "stop", "louder", "quieter"] },

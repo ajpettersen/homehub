@@ -75,6 +75,23 @@ export function parseMusicCommand(action: string, body: unknown): MusicCommand |
   }
 }
 
+/** Most Sonos rooms one "play here" may name (lib/kioskSonos.ts's MAX_PLACE_ROOMS). */
+const MAX_ROOM_IDS = 32;
+/** Sonos player ids, as lib/sonosClient.ts's SONOS_ID. */
+const ROOM_ID = /^(?!\.+$)[A-Za-z0-9_:.\-]{1,64}$/;
+
+/**
+ * Optional `roomIds` on play and play-item: Sonos rooms to play on (Spotify
+ * is started on them first). Null when there are none, undefined when malformed.
+ */
+export function parsePlaceRooms(body: unknown): string[] | null | undefined {
+  const value = (body && typeof body === "object" ? body as Record<string, unknown> : {}).roomIds;
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_ROOM_IDS) return undefined;
+  if (!value.every(id => typeof id === "string" && ROOM_ID.test(id))) return undefined;
+  return [...new Set(value as string[])];
+}
+
 export interface MusicState {
   nowPlaying: MusicNowPlaying | null;
   speakers: MusicSpeaker[];

@@ -8,6 +8,7 @@
 
 import { REMINDER_TITLE_MAX } from "./reminders";
 import { parseRoomPhrase, type RoomVoiceAction } from "./voiceSonos";
+import { placeNotFoundReply } from "./musicPlaces";
 
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
@@ -905,9 +906,25 @@ export type MusicPlan =
 
 type MusicAction = Extract<VoiceAction, { type: `music.${string}` }>;
 
-function listForSpeech(names: string[], noun: string): string {
-  if (names.length === 0) return `There aren't any ${noun} I can see right now.`;
-  return `The ${noun} I can see are ${capList(names, noun)}.`;
+export type MusicPick =
+  | { kind: "reply"; reply: string }
+  | { kind: "playlist"; id: string; name: string }
+  | { kind: "search"; query: string; prefer: MusicKind | null };
+
+/**
+ * What "play <name>" means: one of the household's own playlists when the
+ * name matches one, otherwise a Spotify search for it.
+ */
+export function pickMusic(action: Extract<VoiceAction, { type: "music.playlist" }>, playlists: VoicePlaylist[]): MusicPick {
+  const search: MusicPick = { kind: "search", query: action.name, prefer: action.prefer };
+  // "The album…", "songs by…", "the song…" ask for something else than a playlist.
+  if (action.prefer && action.prefer !== "playlist") return search;
+  const found = matchByName(action.name, playlists, item => item.name);
+  if (found.kind === "none") return search;
+  if (found.kind === "ambiguous") {
+    return { kind: "reply", reply: `Which one: ${joinForSpeech(found.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };
+  }
+  return { kind: "playlist", id: found.item.id, name: found.item.name };
 }
 
 /**
@@ -928,7 +945,7 @@ export function planMusic(action: MusicAction, state: VoiceMusicState): MusicPla
   if (action.speaker) {
     const found = matchByName(action.speaker, state.speakers, item => item.name);
     if (found.kind === "none") {
-      return { kind: "reply", reply: `I couldn't find a speaker called ${action.speaker}. ${listForSpeech(state.speakers.map(item => item.name), "speakers")}` };
+      return { kind: "reply", reply: placeNotFoundReply(action.speaker, state.speakers.map(item => item.name)) };
     }
     if (found.kind === "ambiguous") {
       return { kind: "reply", reply: `Which speaker: ${joinForSpeech(found.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };
@@ -942,19 +959,13 @@ export function planMusic(action: MusicAction, state: VoiceMusicState): MusicPla
     : null;
 
   if (action.type === "music.playlist") {
-    const search = (): MusicPlan => (!speaker && !active)
-      ? { kind: "reply", reply: `Which speaker? Say something like "play ${action.name} in the kitchen".` }
-      : { kind: "search", query: action.name, prefer: action.prefer, deviceId: speaker?.id ?? null, where };
-    // "The album…", "songs by…", "the song…" ask for something else than a playlist.
-    if (action.prefer && action.prefer !== "playlist") return search();
-    // The household's own playlists win when the name matches one.
-    const found = matchByName(action.name, state.playlists, item => item.name);
-    if (found.kind === "none") return search();
-    if (found.kind === "ambiguous") {
-      return { kind: "reply", reply: `Which one: ${joinForSpeech(found.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };
+    const pick = pickMusic(action, state.playlists);
+    if (pick.kind === "reply") return pick;
+    if (!speaker && !active) {
+      return { kind: "reply", reply: `Which speaker? Say something like "play ${pick.kind === "playlist" ? pick.name : action.name} in the kitchen".` };
     }
-    if (!speaker && !active) return { kind: "reply", reply: "Which speaker? Say something like \"play " + found.item.name + " in the kitchen\"." };
-    return { kind: "command", command: { kind: "play", playlistId: found.item.id, deviceId: speaker?.id ?? null }, reply: `Playing ${found.item.name}${where}.` };
+    if (pick.kind === "search") return { kind: "search", query: pick.query, prefer: pick.prefer, deviceId: speaker?.id ?? null, where };
+    return { kind: "command", command: { kind: "play", playlistId: pick.id, deviceId: speaker?.id ?? null }, reply: `Playing ${pick.name}${where}.` };
   }
 
   if (action.type === "music.control") {

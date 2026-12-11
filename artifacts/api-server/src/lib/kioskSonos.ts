@@ -21,6 +21,7 @@ import {
   type SonosTokenStore,
 } from "./sonosClient";
 import { SpotifyError, parseSpeakers, spotifySession, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
+import { spotifySpeakerForRoom } from "./musicPlaces";
 
 const STATE_FRESH_MS = 3_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
@@ -294,6 +295,15 @@ async function runOnce(householdId: number, command: SonosCommand, session: Sono
   }
 }
 
+function takeCommandSlot(householdId: number): void {
+  const now = Date.now();
+  const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
+  if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
+    throw new SonosError("rate_limited", "Too many speaker commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
+  }
+  commandTimes.set(householdId, [...recent, now]);
+}
+
 /** Sends one command. Throws SonosError with a problem the screen can explain. */
 export async function runSonosCommand(
   householdId: number,
@@ -302,12 +312,7 @@ export async function runSonosCommand(
   store: SonosTokenStore,
   spotify: SpotifyLink | null = null,
 ): Promise<void> {
-  const now = Date.now();
-  const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
-  if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
-    throw new SonosError("rate_limited", "Too many speaker commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
-  }
-  commandTimes.set(householdId, [...recent, now]);
+  takeCommandSlot(householdId);
 
   const session = sonosSession(householdId, config, store);
   try {
@@ -318,6 +323,83 @@ export async function runSonosCommand(
     await runOnce(householdId, command, session, spotify);
   } finally {
     // The next look should show the change, not a cached copy.
+    stateCache.delete(householdId);
+  }
+}
+
+/** At most this many rooms in one "play here" request (a house rarely has more). */
+export const MAX_PLACE_ROOMS = 32;
+
+export interface ReadyRooms {
+  /** The Spotify Connect id of the room that leads the group. */
+  deviceId: string;
+  /** The rooms that will play, lead first. */
+  roomNames: string[];
+}
+
+async function readyOnce(roomIds: string[], session: SonosSession, spotify: SpotifyLink, householdId: number): Promise<ReadyRooms> {
+  let { rooms, groups } = await loadGroups(session);
+  const wanted = roomIds.map(id => rooms.find(room => room.id === id));
+  if (wanted.length === 0 || wanted.some(room => !room)) throw new SonosError("unknown_room", "That room isn't in this Sonos system");
+  const named = wanted as SonosRoom[];
+
+  // Spotify first: a room it can't see leaves the speakers as they were.
+  let speakers;
+  try {
+    speakers = parseSpeakers(await spotifySession(householdId, spotify.config, spotify.store).request("GET", "/me/player/devices"));
+  } catch (error) {
+    throw new SonosError("spotify_problem", error instanceof SpotifyError ? error.problem : "Spotify request failed");
+  }
+  let lead: SonosRoom | null = null;
+  let deviceId = "";
+  for (const room of named) {
+    // A group shows up in Spotify under its lead ("Kitchen + 1"); that lead is checked under its own name.
+    const device = spotifySpeakerForRoom(room.name, speakers);
+    if (device) {
+      lead = room;
+      deviceId = device.id;
+      break;
+    }
+  }
+  if (!lead) throw new SonosError("spotify_not_found", `Spotify can't see a speaker named ${named[0].name}`);
+
+  const want = new Set(named.map(room => room.id));
+  const at = (group: SonosGroup) => `/groups/${encodeURIComponent(group.id)}/groups/modifyGroupMembers`;
+  let group = groupOf(groups, lead.id);
+  // The lead must run its group, or Spotify would pull it out of it: take it out on its own first.
+  if (group.coordinatorId !== lead.id && group.roomIds.length > 1) {
+    await session.request("POST", at(group), { playerIdsToAdd: [], playerIdsToRemove: [lead.id] });
+    ({ rooms, groups } = await loadGroups(session));
+    group = groupOf(groups, lead.id);
+  }
+  const add = [...want].filter(id => !group.roomIds.includes(id));
+  const remove = group.roomIds.filter(id => !want.has(id));
+  if (add.length || remove.length) await session.request("POST", at(group), { playerIdsToAdd: add, playerIdsToRemove: remove });
+  return { deviceId, roomNames: [lead.name, ...named.filter(room => room.id !== lead!.id).map(room => room.name)] };
+}
+
+/**
+ * Gets Sonos rooms ready to play the household's Spotify: exactly these rooms
+ * play together, led by one Spotify can see, and that room's Spotify Connect
+ * id comes back for the play command. Counts as one speaker command.
+ */
+export async function readyRoomsForSpotify(
+  householdId: number,
+  roomIds: string[],
+  config: SonosAppConfig,
+  store: SonosTokenStore,
+  spotify: SpotifyLink | null,
+): Promise<ReadyRooms> {
+  if (!spotify) throw new SonosError("spotify_problem", "Spotify isn't connected");
+  const ids = [...new Set(roomIds)].slice(0, MAX_PLACE_ROOMS);
+  takeCommandSlot(householdId);
+  const session = sonosSession(householdId, config, store);
+  try {
+    return await readyOnce(ids, session, spotify, householdId);
+  } catch (error) {
+    if (!(error instanceof SonosError) || error.problem !== "group_changed") throw error;
+    return await readyOnce(ids, session, spotify, householdId);
+  } finally {
     stateCache.delete(householdId);
   }
 }
