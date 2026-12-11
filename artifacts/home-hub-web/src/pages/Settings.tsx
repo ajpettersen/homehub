@@ -2693,7 +2693,7 @@ export default function Settings() {
           <WallScreenExitPinSection />
         </AccordionSection>
       </> },
-    { id: "voice", group: "Wall screen", title: "Voice", description: "What Talk on the wall screen can answer",
+    { id: "voice", group: "Wall screen", title: "Voice", description: "How the wall screen sounds and what Talk can answer",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Mic className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
         <AccordionSection icon={<Mic className="w-4 h-4" />} title="Voice and AI">

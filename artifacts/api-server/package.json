@@ -27,6 +27,7 @@
     "test:reminders": "node ./test/run-test.mjs reminders.test.ts",
     "test:voice-commands": "node ./test/run-test.mjs voice-commands.test.ts",
     "test:voice-ai": "node ./test/run-test.mjs voice-ai.test.ts",
+    "test:voice-speech": "node ./test/run-test.mjs voice-speech.test.ts",
     "test:kiosk-background": "node ./test/run-test.mjs kiosk-background.test.ts",
     "test:kiosk-feeds": "node ./test/run-test.mjs kiosk-feeds.test.ts",
     "test:kiosk-calendar-wait": "node ./test/run-test.mjs kiosk-calendar-wait.test.ts",

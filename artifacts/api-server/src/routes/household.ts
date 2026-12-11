@@ -10,9 +10,12 @@ import {
 } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
-import { getVoiceGeneralQuestions, saveVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
 import { getAllowExplicit, saveAllowExplicit } from "../lib/kioskMusicSettings";
 import { EXPLICIT_LIMITS, forgetSearchCache } from "../lib/musicSearch";
+import { VoiceSettingsNeedMigration, getVoiceSettings, saveVoiceGeneralQuestions, saveVoiceSpeechVoice } from "../lib/kioskVoiceSettings";
+import { SAMPLE_LINE, SPEECH_VOICES, isSpeechVoice } from "../lib/voiceSpeech";
+import { SPEECH_SAMPLE_LIMITS } from "../lib/voiceLimits";
+import { sendSpeech, speakLine } from "./kioskSpeech";
 import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
@@ -382,27 +385,55 @@ router.get("/household/kiosk-voice", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
-    res.json({ generalQuestions: await getVoiceGeneralQuestions(scope.householdId) });
+    res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES });
   } catch (err) {
     req.log.error({ err }, "Failed to load wall screen voice settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-/** PUT /api/household/kiosk-voice {generalQuestions} — whether voice answers general questions with AI (admin only). */
+/** PUT /api/household/kiosk-voice {generalQuestions?, speechVoice?} — the wall screen's voice choices (admin only). */
 router.put("/household/kiosk-voice", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
     const generalQuestions = req.body?.generalQuestions;
-    if (typeof generalQuestions !== "boolean") {
-      res.status(400).json({ error: "Send { generalQuestions: true or false }." });
+    const speechVoice = req.body?.speechVoice;
+    const hasGeneral = generalQuestions !== undefined;
+    const hasVoice = speechVoice !== undefined;
+    if ((!hasGeneral && !hasVoice) || (hasGeneral && typeof generalQuestions !== "boolean") || (hasVoice && !isSpeechVoice(speechVoice))) {
+      res.status(400).json({ error: "Send { generalQuestions: true or false } and/or { speechVoice: one of the listed voices }." });
       return;
     }
-    await saveVoiceGeneralQuestions(scope.householdId, generalQuestions);
-    res.json({ generalQuestions });
+    if (hasGeneral) await saveVoiceGeneralQuestions(scope.householdId, generalQuestions);
+    if (hasVoice) await saveVoiceSpeechVoice(scope.householdId, speechVoice);
+    res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES });
   } catch (err) {
-    req.log.error({ err }, "Failed to save wall screen voice settings");
+    if (err instanceof VoiceSettingsNeedMigration) {
+      res.status(503).json({ error: "Choosing a voice needs a database update (migration 0054) first." });
+      return;
+    }
+    req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to save wall screen voice settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** POST /api/household/kiosk-voice/sample {voice} — a fixed sample line in that voice, as WAV (admin only). */
+router.post("/household/kiosk-voice/sample", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const voice = req.body?.voice;
+    if (!isSpeechVoice(voice)) {
+      res.status(400).json({ error: "Send { voice: one of the listed voices }." });
+      return;
+    }
+    const outcome = await speakLine(scope.householdId, SAMPLE_LINE, voice, { checked: true, limits: SPEECH_SAMPLE_LIMITS });
+    if (outcome.ok) req.log.info({ ms: outcome.ms, cached: outcome.cached, outputTokens: outcome.outputTokens }, "Wall screen voice sample");
+    else req.log.warn({ ms: outcome.ms, reason: outcome.reason }, "Wall screen voice sample failed");
+    sendSpeech(res, outcome);
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name }, "Failed to play a wall screen voice sample");
     res.status(500).json({ error: "Internal server error" });
   }
 });

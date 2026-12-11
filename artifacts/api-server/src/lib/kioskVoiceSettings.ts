@@ -1,24 +1,71 @@
 import { db, kioskVoiceSettingsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { DEFAULT_SPEECH_VOICE, isSpeechVoice, type SpeechVoice } from "./voiceSpeech";
 
-/** Whether the wall screen's voice may answer general questions with AI. On unless a household admin turned it off. */
-export async function getVoiceGeneralQuestions(householdId: number): Promise<boolean> {
-  const row = await db.select({ generalQuestions: kioskVoiceSettingsTable.generalQuestions })
-    .from(kioskVoiceSettingsTable).where(eq(kioskVoiceSettingsTable.householdId, householdId))
-    .then(rows => rows[0] ?? null)
-    .catch(err => {
-      // Before migration 0048 the table doesn't exist yet: the default applies.
-      // (Not the shared logger: importing it here would start pino's worker in unit tests.)
-      const code = (err as { code?: string })?.code;
-      if (code !== "42P01") console.error("Failed to read wall screen voice settings", code ?? (err as Error)?.message);
-      return null;
-    });
-  return row?.generalQuestions ?? true;
+export interface VoiceSettings {
+  /** Whether voice may answer general questions with AI. On unless a household admin turned it off. */
+  generalQuestions: boolean;
+  /** The voice the screen speaks in. */
+  speechVoice: SpeechVoice;
 }
 
+function errorCode(err: unknown): string | undefined {
+  return (err as { code?: string })?.code;
+}
+
+function logReadError(err: unknown) {
+  // (Not the shared logger: importing it here would start pino's worker in unit tests.)
+  console.error("Failed to read wall screen voice settings", errorCode(err) ?? (err as Error)?.message);
+}
+
+export async function getVoiceSettings(householdId: number): Promise<VoiceSettings> {
+  const where = eq(kioskVoiceSettingsTable.householdId, householdId);
+  const row = await db.select({ generalQuestions: kioskVoiceSettingsTable.generalQuestions, speechVoice: kioskVoiceSettingsTable.speechVoice })
+    .from(kioskVoiceSettingsTable).where(where)
+    .then(rows => rows[0] ?? null)
+    .catch(async err => {
+      // Before migration 0054 there's no speech_voice column: read what there is.
+      if (errorCode(err) === "42703") {
+        return db.select({ generalQuestions: kioskVoiceSettingsTable.generalQuestions })
+          .from(kioskVoiceSettingsTable).where(where)
+          .then(rows => (rows[0] ? { ...rows[0], speechVoice: null } : null))
+          .catch(inner => {
+            if (errorCode(inner) !== "42P01") logReadError(inner);
+            return null;
+          });
+      }
+      // Before migration 0048 the table doesn't exist yet: the defaults apply.
+      if (errorCode(err) !== "42P01") logReadError(err);
+      return null;
+    });
+  return {
+    generalQuestions: row?.generalQuestions ?? true,
+    speechVoice: isSpeechVoice(row?.speechVoice) ? row.speechVoice : DEFAULT_SPEECH_VOICE,
+  };
+}
+
+export async function getVoiceGeneralQuestions(householdId: number): Promise<boolean> {
+  return (await getVoiceSettings(householdId)).generalQuestions;
+}
+
+// Each save names only its own column (Drizzle's insert would name every
+// column, so saving the general-questions switch would fail until 0054 runs).
 export async function saveVoiceGeneralQuestions(householdId: number, generalQuestions: boolean): Promise<void> {
-  const updatedAt = new Date();
-  await db.insert(kioskVoiceSettingsTable)
-    .values({ householdId, generalQuestions, updatedAt })
-    .onConflictDoUpdate({ target: kioskVoiceSettingsTable.householdId, set: { generalQuestions, updatedAt } });
+  await db.execute(sql`
+    INSERT INTO kiosk_voice_settings (household_id, general_questions, updated_at)
+    VALUES (${householdId}, ${generalQuestions}, now())
+    ON CONFLICT (household_id) DO UPDATE SET general_questions = EXCLUDED.general_questions, updated_at = now()`);
+}
+
+export class VoiceSettingsNeedMigration extends Error {}
+
+export async function saveVoiceSpeechVoice(householdId: number, speechVoice: SpeechVoice): Promise<void> {
+  await db.execute(sql`
+    INSERT INTO kiosk_voice_settings (household_id, speech_voice, updated_at)
+    VALUES (${householdId}, ${speechVoice}, now())
+    ON CONFLICT (household_id) DO UPDATE SET speech_voice = EXCLUDED.speech_voice, updated_at = now()`)
+    .catch(err => {
+      if (errorCode(err) === "42703") throw new VoiceSettingsNeedMigration("Migration 0054 hasn't been applied");
+      throw err;
+    });
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
-import { speak } from "@/lib/kioskAudio";
+import { speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
@@ -179,7 +179,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   const finish = useCallback((next: Phase, actions: VoiceAction[]) => {
     setPhase(next);
     // Queued after anything already being said (a reminder, say), not over it.
-    if (next.kind === "result" && next.reply) speak(next.reply);
+    if (next.kind === "result" && next.reply) void speak(next.reply, "voice");
     void resumeMusic(actions);
   }, [resumeMusic]);
 
@@ -319,7 +319,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     cancelled.current = false;
     gaveUp.current = false;
     run.current += 1;
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopSpeaking();
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setPhase({ kind: "error", micProblem: true, title: "Voice isn't available here", message: "This browser can't record from the microphone. Voice needs a secure (https) page in a current browser." });
       return;
@@ -405,6 +405,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     inFlight.current = null;
     if (recorder.current?.state === "recording") recorder.current.stop();
     releaseMic();
+    // Closed by hand: don't say the reply after all (a reminder still gets said).
+    stopSpeaking("voice");
     setPhase({ kind: "idle" });
     if (wasBusy) void resumeMusic([]);
   }, [phase.kind, releaseMic, resumeMusic]);

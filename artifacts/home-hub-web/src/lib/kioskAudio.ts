@@ -59,16 +59,121 @@ export function playChime(kind: keyof typeof NOTES): Promise<void> {
   return new Promise(resolve => window.setTimeout(resolve, lengthMs));
 }
 
-export function speak(text: string): void {
-  if (!("speechSynthesis" in window)) return;
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.rate = 0.95;
-  utterance.lang = navigator.language || "en-US";
-  window.speechSynthesis.speak(utterance);
+// Speech goes through the server first, in the voice picked in Settings →
+// Voice (/api/kiosk/voice/speak). If that fails for any reason (offline, the
+// day's cap, the service down) the tablet's own voice says it instead. Lines
+// are queued, so a reminder and a voice reply never talk over each other.
+
+// Longer than the server's own limits (moderation, then up to 10 s of speech), so it never pays for audio nobody waits for.
+const SERVER_SPEECH_TIMEOUT_MS = 15_000;
+let speechQueue: Promise<void> = Promise.resolve();
+
+/** One queued line. `owner` lets the voice sheet drop its own reply without touching a reminder. */
+type Line = { text: string; owner: string | null; cancelled: boolean };
+const pending = new Set<Line>();
+let current: Line | null = null;
+let currentSource: AudioBufferSourceNode | null = null;
+let currentFetch: AbortController | null = null;
+
+function speakWithDevice(line: Line): Promise<void> {
+  if (!("speechSynthesis" in window) || line.cancelled) return Promise.resolve();
+  return new Promise(resolve => {
+    const utterance = new SpeechSynthesisUtterance(line.text);
+    utterance.rate = 0.95;
+    utterance.lang = navigator.language || "en-US";
+    // Some browsers never fire onend; don't hold the queue forever.
+    const fallback = window.setTimeout(resolve, 2_000 + line.text.length * 90);
+    utterance.onend = utterance.onerror = () => {
+      window.clearTimeout(fallback);
+      resolve();
+    };
+    window.speechSynthesis.speak(utterance);
+  });
+}
+
+async function serverAudio(text: string, ctx: AudioContext): Promise<AudioBuffer | null> {
+  const controller = new AbortController();
+  currentFetch = controller;
+  const timer = window.setTimeout(() => controller.abort(), SERVER_SPEECH_TIMEOUT_MS);
+  try {
+    const response = await fetch("/api/kiosk/voice/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    return await ctx.decodeAudioData(await response.arrayBuffer());
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+    if (currentFetch === controller) currentFetch = null;
+  }
+}
+
+async function speakNow(line: Line): Promise<void> {
+  pending.delete(line);
+  if (line.cancelled) return;
+  current = line;
+  try {
+    const ctx = audioContext();
+    // Sound still locked until a tap: only the (already primed) device voice can get through.
+    const audio = ctx && ctx.state === "running" ? await serverAudio(line.text, ctx) : null;
+    if (line.cancelled) return;
+    if (!audio || !ctx) return await speakWithDevice(line);
+    await new Promise<void>(resolve => {
+      const source = ctx.createBufferSource();
+      source.buffer = audio;
+      source.connect(ctx.destination);
+      source.onended = () => {
+        if (currentSource === source) currentSource = null;
+        resolve();
+      };
+      currentSource = source;
+      source.start();
+    });
+  } finally {
+    if (current === line) current = null;
+  }
+}
+
+/**
+ * Says it after anything already being said. Resolves when it has been said
+ * (or skipped). `owner` names who asked, so stopSpeaking(owner) can drop it.
+ */
+export function speak(text: string, owner: string | null = null): Promise<void> {
+  const trimmed = text.trim();
+  if (!trimmed) return Promise.resolve();
+  const line: Line = { text: trimmed, owner, cancelled: false };
+  pending.add(line);
+  const next = speechQueue.then(() => speakNow(line)).catch(() => undefined);
+  speechQueue = next;
+  return next;
+}
+
+/**
+ * Stops speech. With an owner, only that owner's lines (said now or waiting);
+ * without one, everything, e.g. when someone taps Talk.
+ */
+export function stopSpeaking(owner?: string): void {
+  const matches = (line: Line) => owner === undefined || line.owner === owner;
+  for (const line of pending) if (matches(line)) line.cancelled = true;
+  if (!current || !matches(current)) return;
+  current.cancelled = true;
+  currentFetch?.abort();
+  try {
+    currentSource?.stop();
+  } catch {
+    // Already stopped.
+  }
+  currentSource = null;
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
 }
 
 /** Chime, then say it. */
 export async function announce(text: string, kind: keyof typeof NOTES = "reminder"): Promise<void> {
   await playChime(kind);
-  speak(text);
+  await speak(text);
 }

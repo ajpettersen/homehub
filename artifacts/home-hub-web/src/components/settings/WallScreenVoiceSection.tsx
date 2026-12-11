@@ -1,12 +1,39 @@
-import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Check, Loader2, Play, Square } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 
-/** Settings → Voice (Wall screen group): whether Talk answers general questions with AI. */
+type VoiceSettings = { generalQuestions: boolean; speechVoice: string; voices: string[] };
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
+
+/** Settings → Voice (Wall screen group): the screen's speaking voice, and whether Talk answers general questions with AI. */
 export function WallScreenVoiceSection() {
   const [generalQuestions, setGeneralQuestions] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [voices, setVoices] = useState<string[]>([]);
+  const [speechVoice, setSpeechVoice] = useState<string | null>(null);
+  const [voiceSaving, setVoiceSaving] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [sample, setSample] = useState<{ voice: string; state: "loading" | "playing" } | null>(null);
+  const player = useRef<{ audio: HTMLAudioElement; url: string } | null>(null);
+  // Bumped whenever a sample starts or stops, so a slow one that was cancelled never plays.
+  const sampleRun = useRef(0);
+  const radios = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const releasePlayer = () => {
+    if (!player.current) return;
+    player.current.audio.pause();
+    URL.revokeObjectURL(player.current.url);
+    player.current = null;
+  };
+
+  // Stop a sample when leaving the page.
+  useEffect(() => () => {
+    sampleRun.current += 1;
+    releasePlayer();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -14,8 +41,12 @@ export function WallScreenVoiceSection() {
       try {
         const response = await fetch("/api/household/kiosk-voice", { cache: "no-store" });
         if (!response.ok) throw new Error();
-        const body = await response.json() as { generalQuestions: boolean };
-        if (!cancelled) setGeneralQuestions(body.generalQuestions);
+        const body = await response.json() as VoiceSettings;
+        if (cancelled) return;
+        setGeneralQuestions(body.generalQuestions);
+        setVoices(Array.isArray(body.voices) ? body.voices : []);
+        setSpeechVoice(body.speechVoice ?? null);
+        savedVoice.current = body.speechVoice ?? null;
       } catch {
         if (!cancelled) setError("Couldn't load the voice settings.");
       }
@@ -43,8 +74,153 @@ export function WallScreenVoiceSection() {
     }
   };
 
+  // The last choice wins: quick arrow presses each save, and an older save
+  // finishing late never undoes a newer one.
+  const saveRun = useRef(0);
+  const savedVoice = useRef<string | null>(null);
+  const chooseVoice = async (voice: string) => {
+    if (voice === speechVoice) return;
+    const run = ++saveRun.current;
+    setSpeechVoice(voice);
+    setVoiceSaving(voice);
+    setVoiceError(null);
+    try {
+      const response = await fetch("/api/household/kiosk-voice", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ speechVoice: voice }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(body?.error ?? "Couldn't save that voice. Please try again.");
+      }
+      savedVoice.current = voice;
+    } catch (err) {
+      if (run !== saveRun.current) return;
+      setSpeechVoice(savedVoice.current);
+      setVoiceError((err as Error).message);
+    } finally {
+      if (run === saveRun.current) setVoiceSaving(null);
+    }
+  };
+
+  const stopSample = () => {
+    sampleRun.current += 1;
+    releasePlayer();
+    setSample(null);
+  };
+
+  const playSample = async (voice: string) => {
+    if (sample?.voice === voice) return stopSample();
+    stopSample();
+    const run = sampleRun.current;
+    setSample({ voice, state: "loading" });
+    setVoiceError(null);
+    try {
+      const response = await fetch("/api/household/kiosk-voice/sample", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voice }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(response.status === 429 ? "That's enough samples for today. Try again tomorrow." : body?.error ?? "Couldn't play that sample.");
+      }
+      const blob = await response.blob();
+      if (run !== sampleRun.current) return; // cancelled, or another sample started
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      player.current = { audio, url };
+      const done = () => {
+        if (player.current?.audio !== audio) return;
+        releasePlayer();
+        setSample(null);
+      };
+      audio.onended = done;
+      audio.onerror = done;
+      setSample({ voice, state: "playing" });
+      await audio.play();
+    } catch (err) {
+      if (run !== sampleRun.current) return;
+      releasePlayer();
+      setSample(null);
+      setVoiceError((err as Error).message);
+    }
+  };
+
+  // Arrow keys move between voices (one tab stop for the whole list), like a radio group should.
+  const onRadioKey = (event: KeyboardEvent, index: number) => {
+    const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const next = (index + step + voices.length) % voices.length;
+    radios.current[next]?.focus();
+    void chooseVoice(voices[next]);
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      <section className="space-y-3">
+        <div className="space-y-1">
+          <h4 className="text-sm font-semibold">Speaking voice</h4>
+          <p className="text-xs text-muted-foreground">
+            The voice the wall screen uses for answers, reminders and timers. It's an AI voice from OpenAI (a small cost per
+            new line, with a daily limit). If it isn't available, the tablet's own voice speaks instead.
+          </p>
+        </div>
+        {speechVoice === null && !error && (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+        )}
+        {speechVoice !== null && voices.length > 0 && (
+          <div role="radiogroup" aria-label="Speaking voice" className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {voices.map((voice, index) => {
+              const chosen = voice === speechVoice;
+              const playing = sample?.voice === voice;
+              return (
+                <div
+                  key={voice}
+                  className={`flex items-center gap-2 rounded-xl border p-2 pl-3 ${chosen ? "border-primary bg-primary/5" : "border-border"}`}
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    ref={element => { radios.current[index] = element; }}
+                    aria-checked={chosen}
+                    aria-label={index === 0 ? `${capitalize(voice)}, recommended` : capitalize(voice)}
+                    tabIndex={chosen ? 0 : -1}
+                    onKeyDown={event => onRadioKey(event, index)}
+                    onClick={() => void chooseVoice(voice)}
+                    className="flex min-h-10 flex-1 items-center gap-3 text-left text-sm disabled:opacity-70"
+                  >
+                    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${chosen ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40"}`}>
+                      {voiceSaving === voice ? <Loader2 className="h-3 w-3 animate-spin" /> : chosen && <Check className="h-3 w-3" />}
+                    </span>
+                    <span className="font-medium">{capitalize(voice)}</span>
+                    {index === 0 && <span className="text-xs text-muted-foreground">Recommended</span>}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void playSample(voice)}
+                    aria-label={playing
+                      ? sample?.state === "loading" ? `Cancel the ${capitalize(voice)} sample` : `Stop the ${capitalize(voice)} sample`
+                      : `Play ${withArticle(capitalize(voice))} sample`}
+                    className="flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    {playing
+                      ? sample?.state === "loading" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-3.5 w-3.5" />
+                      : <Play className="h-4 w-4" />}
+                    {playing ? sample?.state === "loading" ? "Cancel" : "Stop" : "Sample"}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {voiceError && <p role="alert" className="text-sm font-semibold text-destructive">{voiceError}</p>}
+      </section>
+
+      <section className="space-y-4">
+      <h4 className="text-sm font-semibold">Talk</h4>
       <p className="text-sm text-muted-foreground">
         Tap Talk on the wall screen to set timers, play music, check off chores, add a reminder or ask about the week.
         Simple commands are handled on their own. Anything else goes to AI, which sees the week's calendar, meals, chores,
@@ -70,6 +246,7 @@ export function WallScreenVoiceSection() {
           </label>
         )}
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+      </section>
     </div>
   );
 }
