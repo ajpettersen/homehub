@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
-import { kioskAudioLocked, kioskMakingSound, speak, stopSpeaking } from "@/lib/kioskAudio";
+import { kioskAudioLocked, kioskMakingSound, playChime, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { noteWakeTiming, recentWake, recordSharedMic, sharedMicLive } from "@/lib/kioskMic";
 
@@ -23,9 +23,14 @@ const EARLY_SPEECH_MS = 1_200;
 /** Give up if nobody says anything for this long. */
 const NO_SPEECH_MS = 6_000;
 const SPEECH_LEVEL = 0.035;
-const RESULT_CLOSE_MS = 10_000;
+/** A result whose speech never finishes (the audio stuck) still goes away after this. */
+const RESULT_CLOSE_MS = 8_000;
+/** After an action's confirmation (music, a timer…) with sound off: long enough to glance at. */
+const ACTION_CLOSE_MS = 1_500;
+/** After an answer is spoken: a moment to read it. */
+const ANSWER_LINGER_MS = 2_000;
 /** After an answer, keep listening this long for a follow-up, without the wake name. */
-const FOLLOW_UP_MS = 5_000;
+const FOLLOW_UP_MS = 4_000;
 /** Follow-ups in a row before it goes quiet and waits for the name again. */
 const MAX_FOLLOW_UPS = 3;
 /** In a follow-up, this much loud sound counts as someone talking (a door bang doesn't). */
@@ -34,7 +39,13 @@ const FOLLOW_UP_SPEECH_MS = 250;
 const MUSIC_OFF_KEY = "homehub.kiosk.voice.musicOffAt";
 /** The Music tab's last place, so "play X" goes where music last played from this screen. */
 const LAST_PLACE_KEY = "homehub.kiosk.music.lastPlace";
-const ERROR_CLOSE_MS = 45_000;
+const ERROR_CLOSE_MS = 7_000;
+/** A microphone problem says what to change, so it stays up long enough to do it. */
+const FIX_CLOSE_MS = 30_000;
+/** Action types that do something (as opposed to answering), so the sheet just goes away after them. */
+const DOING = /^(timer\.(start|cancel)|reminder\.add|chore\.complete|music\.(control|volume|playlist|shuffle|more|sleep)|rooms\.|done$)/;
+/** "Thanks", "that's all", "never mind": the conversation is over, nothing to send. */
+const ALL_DONE = /^(?:(?:ok(?:ay)?|no|nope|cool|great|perfect|awesome|all right|alright)[,.! ]+)*(?:thanks?(?: you)?(?: (?:so much|very much))?|that'?s (?:all|it)|that is all|never ?mind|nothing(?: else)?|no(?:pe)?(?: thanks?(?: you)?)?|all done|i'?m (?:done|good|all set)|we'?re (?:done|good)|bye|goodbye)(?:[,.! ]+(?:thanks?(?: you)?|bye))?[.!]*$/i;
 
 type VoiceAction = { type: string; [key: string]: unknown };
 interface CommandResponse {
@@ -51,7 +62,8 @@ type Phase =
   | { kind: "starting"; followUp?: string }
   | { kind: "listening"; startedAt: number; heardSound: boolean; followUp?: string }
   | { kind: "thinking"; heard: string | null; since: number }
-  | { kind: "result"; heard: string; reply: string; ok: boolean }
+  // doing: it did something (music, a timer…) rather than answering a question.
+  | { kind: "result"; heard: string; reply: string; ok: boolean; doing?: boolean }
   | { kind: "error"; title: string; message: string; micProblem?: boolean };
 
 /** What the server needs to know about this screen's timers. */
@@ -182,6 +194,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   const conversationActions = useRef<VoiceAction[]>([]);
   const followUps = useRef(0);
   const listenRef = useRef<(options?: { followUp?: string }) => Promise<void>>(async () => undefined);
+  const closeRef = useRef<() => void>(() => undefined);
   const timers = useRef(timerControls);
   timers.current = timerControls;
 
@@ -230,17 +243,33 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     const myRun = run.current;
     // Queued after anything already being said (a reminder, say), not over it.
     const said = next.kind === "result" && next.reply ? speak(next.reply, "voice") : Promise.resolve();
+    const shownAt = Date.now();
     void said.then(async () => {
       // Started over (the name again, a tap) or closed meanwhile: that takes over.
       if (cancelled.current || run.current !== myRun) return;
-      // An answer that worked: listen a few seconds more for a follow-up, no name needed.
-      if (next.kind === "result" && next.ok && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
+      // An answer that worked (or an action whose reply asks something): listen a few
+      // seconds more for a follow-up, no name needed. Plain actions just finish.
+      const asks = next.kind === "result" && /\?["”']?\s*$/.test(next.reply);
+      if (next.kind === "result" && next.ok && (!next.doing || asks) && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
         // Let the room's echo of the last word die down first.
         while (kioskMakingSound()) await new Promise(resolve => window.setTimeout(resolve, 100));
         if (cancelled.current || run.current !== myRun) return;
         followUps.current += 1;
         await listenRef.current({ followUp: next.reply });
         return;
+      }
+      if (next.kind === "result") {
+        // Get out of the way: an action as soon as its confirmation is said (or
+        // after a glance with sound off), an answer a moment after it's said.
+        // Something that didn't work stays a little longer: it may say what to do.
+        const soundOff = kioskAudioLocked();
+        const readFor = Math.max(next.ok ? ANSWER_LINGER_MS : 4_000, 1_500 + next.reply.length * 60);
+        const linger = next.ok && next.doing
+          ? (soundOff ? Math.max(0, ACTION_CLOSE_MS - (Date.now() - shownAt)) : 0)
+          : soundOff ? Math.max(0, readFor - (Date.now() - shownAt)) : next.ok ? ANSWER_LINGER_MS : 4_000;
+        window.setTimeout(() => {
+          if (!cancelled.current && run.current === myRun) setPhase(current => current === next ? { kind: "idle" } : current);
+        }, linger);
       }
       await resumeMusic();
     });
@@ -325,6 +354,13 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         return;
       }
       if (stale()) return;
+      // "Thanks", "that's all": the conversation is over. Nothing to send.
+      // ("Homie, thanks": one word said first, the name, doesn't count; "pause the music, thanks" is a command.)
+      if (ALL_DONE.test(text) || ALL_DONE.test(text.replace(/^(?:hey\s+)?[a-z']{2,20},\s*/i, ""))) {
+        closeRef.current();
+        void playChime("bye");
+        return;
+      }
       // Show what was heard before anything happens.
       setPhase({ kind: "thinking", heard: text, since: Date.now() });
       const commanded = await fetch("/api/kiosk/voice/command", {
@@ -374,7 +410,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         if (single.done === true) onChanged();
         actions = [single];
       }
-      finish({ kind: "result", heard: result.heard || text, reply, ok }, actions);
+      const doing = actions.some(item => DOING.test(item.type)) || action.type === "done";
+      finish({ kind: "result", heard: result.heard || text, reply, ok, doing }, actions);
     } catch {
       if (stale()) return;
       finish({ kind: "error", title: "No connection", message: "I couldn't reach HomeHub. Check the internet and try again." }, actions);
@@ -562,6 +599,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     setPhase({ kind: "idle" });
     void resumeMusic();
   }, [releaseMic, resumeMusic]);
+  closeRef.current = close;
 
   // Done talking: send the clip. Still getting the mic ready: there's nothing to send, so cancel.
   stopRef.current = () => {
@@ -591,7 +629,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   useEffect(() => {
     if (phase.kind !== "result" && phase.kind !== "error") return;
     // Long answers stay up while they're read out (about 15 characters a second), plus a moment.
-    const closeAfter = phase.kind === "error" ? ERROR_CLOSE_MS : Math.max(RESULT_CLOSE_MS, 4_000 + phase.reply.length * 70);
+    // (Results normally close sooner, once their speech ends; this is the backstop.)
+    const closeAfter = phase.kind === "error" ? (phase.micProblem ? FIX_CLOSE_MS : ERROR_CLOSE_MS) : Math.max(RESULT_CLOSE_MS, 4_000 + phase.reply.length * 70);
     const timer = window.setTimeout(() => setPhase({ kind: "idle" }), closeAfter);
     return () => window.clearTimeout(timer);
   }, [phase]);
@@ -601,7 +640,29 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
 
 /** The big Talk button in the bottom bar. */
 export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wakeLabel }: { phase: Phase; onListen: () => void; onStop: () => void; compact?: boolean; wake?: ReactNode; wakeLabel?: string | null }) {
-  const listening = phase.kind === "listening" || phase.kind === "starting";
+  // Listening for a follow-up: the screen stays as it is, and only the button glows.
+  const followUp = (phase.kind === "listening" || phase.kind === "starting") && phase.followUp !== undefined;
+  const listening = (phase.kind === "listening" || phase.kind === "starting") && !followUp;
+  if (followUp) {
+    const talking = phase.kind === "listening" && phase.heardSound;
+    return (
+      <button
+        type="button"
+        onClick={onStop}
+        aria-label={talking ? "Listening. Tap when you're done." : "Listening for anything else. Tap to stop."}
+        className={`relative flex items-center justify-center rounded-[1.5rem] font-bold text-white ${compact
+          ? "min-h-14 flex-col gap-0.5 text-sm min-[900px]:flex-row min-[900px]:gap-2 min-[900px]:text-base"
+          : "min-h-20 flex-col gap-1 text-base sm:text-lg"} bg-gradient-to-br from-violet-600 to-primary shadow-lg shadow-primary/50 transition-transform active:scale-95`}
+      >
+        {/* The ring draws 4px outside the button: clear of the bar's edge and the next tab. */}
+        <span className={`absolute inset-0 rounded-[1.5rem] ring-4 ${talking ? "ring-rose-400/80" : "ring-primary/50"} motion-safe:animate-pulse`} />
+        <Mic className={compact ? "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" : "h-8 w-8"} />
+        {/* Longer than "Talk": kept off the button's edges, a size smaller on narrow screens. */}
+        <span className={`max-w-full px-2 text-center leading-tight ${compact ? "" : "text-[clamp(0.875rem,2.5vw,1.125rem)]"}`}>{talking ? "Listening…" : "Anything else?"}</span>
+        {wake}
+      </button>
+    );
+  }
   return (
     <button
       type="button"
@@ -656,6 +717,30 @@ const EXAMPLES = ["“Set a timer for 10 minutes”", "“Pause the music”", "
  * The sheet that says, unmistakably, when the screen is listening, what it
  * heard, and what it did.
  */
+/**
+ * While it listens for a follow-up, the answer stays readable for a moment
+ * (it was just spoken; someone may look up a second late). It doesn't dim
+ * the screen or take taps, and it goes once someone talks or after a moment.
+ */
+function FollowUpAnswer({ text, hide, compact }: { text: string; hide: boolean; compact: boolean }) {
+  const [shown, setShown] = useState(true);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShown(false), Math.max(ANSWER_LINGER_MS, Math.min(5_000, text.length * 40)));
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  if (!shown || hide || !text) return null;
+  return (
+    // Sits above the bottom bar (about 114px tall with its margin, 106px compact) with room
+    // for the Talk button's ring. The clamp is on the text, not the padded card, so a
+    // fourth line can't show through the padding.
+    <div className={`pointer-events-none fixed inset-x-0 ${compact ? "bottom-32" : "bottom-36"} z-40 flex justify-center px-6`} aria-hidden="true">
+      <div className={`max-w-3xl rounded-[1.75rem] bg-card/95 text-center font-serif font-semibold leading-tight text-foreground shadow-2xl ${compact ? "px-6 py-3 text-xl" : "px-8 py-5 text-3xl"}`}>
+        <p className="line-clamp-3">{text}</p>
+      </div>
+    </div>
+  );
+}
+
 export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }: {
   phase: Phase; onStop: () => void; onClose: () => void; onRetry: () => void;
   /** A short window: smaller type and buttons so the sheet fits under the top of the screen. */
@@ -663,35 +748,10 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
 }) {
   if (phase.kind === "idle") return null;
   const listening = phase.kind === "listening" || phase.kind === "starting";
-  // Waiting a few seconds for a follow-up: the answer stays up, with a quiet "anything else?".
-  // A centred panel no wider than the text needs, with the text kept clear of the X.
+  // Waiting a few seconds for a follow-up: no sheet, the screen goes back to how it
+  // was and only the Talk button glows ("Anything else?").
   if (listening && phase.followUp !== undefined) {
-    const talking = phase.kind === "listening" && phase.heardSound;
-    return (
-      <div className="fixed inset-0 z-40 flex items-end bg-black/30" onClick={onClose}>
-        <div
-          role="dialog"
-          aria-label="Voice"
-          aria-live="polite"
-          onClick={event => event.stopPropagation()}
-          className={`relative mx-auto w-full max-w-4xl rounded-t-[2.25rem] bg-card text-center text-foreground shadow-2xl ${compact ? "px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6" : "px-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-10"}`}
-        >
-          <button type="button" onClick={onClose} aria-label="Close" className={`absolute flex items-center ${compact ? "right-4 top-4 h-12 w-12" : "right-6 top-6 h-16 w-16"} justify-center rounded-full active:bg-muted`}>
-            <X className="h-8 w-8" />
-          </button>
-          <div className={`flex flex-col items-center ${compact ? "gap-3" : "gap-5"}`}>
-            <p className={`line-clamp-2 max-w-3xl font-serif font-semibold leading-tight text-muted-foreground ${compact ? "px-10 text-2xl" : "px-14 text-3xl"}`}>{phase.followUp}</p>
-            <button type="button" onClick={onStop} aria-label={talking ? "Done talking" : "Stop listening"} className="flex items-center gap-3">
-              <span className={`relative flex items-center justify-center rounded-full ${talking ? "bg-rose-600 text-white" : "bg-primary/15 text-primary"} ${compact ? "h-14 w-14" : "h-20 w-20"}`}>
-                <span className={`absolute inset-0 rounded-full ${talking ? "bg-rose-500/40" : "bg-primary/20"} motion-safe:animate-ping`} />
-                <Mic className={compact ? "h-7 w-7" : "h-10 w-10"} />
-              </span>
-              <span className={`font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}>{talking ? "Listening…" : "Anything else?"}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    );
+    return <FollowUpAnswer key={phase.followUp} text={phase.followUp} hide={phase.kind === "listening" && phase.heardSound} compact={compact} />;
   }
   const action = compact ? "min-h-14 px-8 text-xl" : "min-h-20 px-10 text-2xl";
   const gap = compact ? "gap-3" : "gap-5";
@@ -701,7 +761,8 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
         role="dialog"
         aria-label="Voice"
         aria-live="polite"
-        onClick={event => event.stopPropagation()}
+        // A problem goes away with a tap anywhere (its buttons still work).
+        onClick={event => { if (phase.kind !== "error") event.stopPropagation(); }}
         className={`relative w-full rounded-t-[2.25rem] text-center ${compact ? "px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6" : "px-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-10"} shadow-2xl ${listening
           ? "bg-gradient-to-b from-rose-600 to-rose-700 text-white"
           : "bg-card text-foreground"}`}
@@ -769,10 +830,10 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
             <p className={`font-serif font-bold ${compact ? "text-4xl" : "text-5xl"}`}>{phase.title}</p>
             <p className={`max-w-2xl text-muted-foreground ${compact ? "text-xl" : "text-2xl"}`}>{phase.message}</p>
             <div className={`flex gap-4 ${compact ? "mt-1" : "mt-4"}`}>
-              <button type="button" onClick={onRetry} className={`flex items-center gap-3 rounded-full bg-primary ${action} font-bold text-primary-foreground shadow-lg shadow-primary/30`}>
+              <button type="button" onClick={event => { event.stopPropagation(); onRetry(); }} className={`flex items-center gap-3 rounded-full bg-primary ${action} font-bold text-primary-foreground shadow-lg shadow-primary/30`}>
                 <RotateCcw className="h-8 w-8" /> Try again
               </button>
-              <button type="button" onClick={onClose} className={`rounded-full border-2 border-border ${action} font-bold active:bg-muted`}>Close</button>
+              <button type="button" onClick={event => { event.stopPropagation(); onClose(); }} className={`rounded-full border-2 border-border ${action} font-bold active:bg-muted`}>Close</button>
             </div>
           </div>
         )}

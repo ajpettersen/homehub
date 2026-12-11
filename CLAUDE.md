@@ -262,9 +262,18 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     turned, regrouped or moved meanwhile; a volume or move from the Music tab
     forgets it (`forgetDuck`). A failed put-back is tried once more.
     A speaker whose volume can't be set is paused, as before.
-  - After an answer that worked it listens 5 s more for a follow-up without
+  - After an answer that worked it listens 4 s more for a follow-up without
     the name (at most 3 in a row; a follow-up needs 0.25 s of unbroken talking
-    before anything is sent). Nobody speaks: it goes quiet.
+    before anything is sent). Nobody speaks: it goes quiet. Plain actions
+    (music, timers, chores, reminders) don't listen again unless the reply
+    asks a question.
+  - **The sheet gets out of the way.** An action's sheet closes when its
+    confirmation has been said (1.5 s with sound off); an answer's goes into
+    the follow-up listen, shown only as the Talk button glowing "Anything
+    else?" plus the answer on a small card for 2–5 s; something that didn't
+    work stays about 4 s. Errors close after 7 s (microphone fixes 30 s) or a
+    tap anywhere. "Thanks", "that's all", "never mind" close everything with
+    a soft chime and send nothing.
   - The wake name works while the screen is talking and stops it (barge-in),
     except during a line that has the name in it. Alarms and chimes still
     pause listening.
@@ -329,8 +338,20 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   pieces and scores in `lib/wakeWordVocab.ts`) and sends the screen a
   keywords line. `test:wake-word` checks the split against the model's own
   examples. Change the model, regenerate that file.
-- Sensitivity 1–10 maps to the spotter's threshold and boost (`wakeTuning`);
-  those are starting points to tune on the real tablet.
+- A name is sent as a few keyword lines, all the same wake (`wakeSpellings`):
+  its own split, the next-best split of each word, and sound-alike endings
+  ("Homie" is often heard as `▁HOME Y`, so Homey and Homy are in too).
+  Sensitivity 1–10 maps to the threshold (0.30 down to 0.05, `wakeTuning`);
+  the boost stays 1, because a higher boost made this model miss *more*.
+  `dev/wake-eval.mjs` measures any keyword lines on `say` clips (clean,
+  across the room, echo, talk or music behind) plus about 20 minutes of TV
+  lines for false wakes. On those clips sensitivity 5 went from 33 to 58 of
+  225 heard (clean 20→29 of 45, across the room 12→24) with no false
+  wakes. Many `say` voices are robotic, so compare settings with it rather
+  than trusting the absolute rate. Two things it showed: pure digital
+  silence makes the model worse (the script adds room hum), and turning the
+  sound up in the worker hurt clean speech, so the worker leaves the level
+  to the browser's own gain control.
 - Audio isn't handed to the spotter while Talk, the PIN pad, a ringing timer
   or the screen's own sound is going (`kioskMakingSound`, which includes 0.7 s
   of echo after speech). It keeps listening during music, since "stop the

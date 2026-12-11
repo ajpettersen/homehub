@@ -37,6 +37,8 @@ const NOTES = {
   timer: [880, 1174.66],
   // Short and soft: "I heard my name, go ahead".
   wake: [659.25, 987.77],
+  // Falling pair: "OK, done" after a "thanks".
+  bye: [987.77, 659.25],
 };
 
 // When the screen itself is making sound (a chime, an alarm, speech), so the

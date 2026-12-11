@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeClock, normalizeWakeName, wakeKeywordLine, wakeNameAdvice, wakePieces, wakeTuning } from "../src/lib/wakeWord";
+import { normalizeClock, normalizeWakeName, wakeKeywordLine, wakeNameAdvice, wakePieces, wakeSpellings, wakeTuning } from "../src/lib/wakeWord";
 
 test("splits words the way the model's own tokenizer does", () => {
   // Reference splits shipped with the gigaspeech keyword model (keywords.txt, test_keywords.txt).
@@ -36,10 +36,18 @@ test("cleans up and limits wake names", () => {
   assert.equal(normalizeWakeName(42), null);
 });
 
-test("keyword line carries the tuning and a safe label", () => {
-  const line = wakeKeywordLine("Hey Homie", 5);
-  assert.match(line ?? "", /^▁HE Y ▁HO\S* .*:\d(\.\d+)? #0\.\d+ @HEY_HOMIE$/);
-  assert.ok(!(wakeKeywordLine("Hey Homie", 5) ?? "").includes("\n"));
+test("keyword lines carry the tuning and a safe label", () => {
+  const lines = (wakeKeywordLine("Hey Homie", 5) ?? "").split("\n");
+  // The name's own split first, then sound-alike spellings, all the same wake.
+  assert.equal(lines[0], "▁HE Y ▁HO M I E :1 #0.16 @HEY_HOMIE");
+  assert.ok(lines.includes("▁HE Y ▁HOME Y :1 #0.16 @HEY_HOMIE"));
+  assert.ok(lines.length <= 6);
+  for (const line of lines) assert.match(line, /^(▁?[A-Z']+ )+:1 #0\.\d+ @HEY_HOMIE$/);
+  // No spelling is a bare "▁" or drops a word.
+  for (const line of lines) assert.equal(line.split(" ").filter(piece => piece.startsWith("▁")).length, 2);
+  assert.deepEqual(wakeSpellings("Jarvis")?.[0], wakePieces("Jarvis"));
+  // A boost above 1 made the model miss more (dev/wake-eval.mjs), so it stays 1.
+  assert.equal(wakeTuning(10).boost, 1);
   // More sensitive = lower threshold.
   assert.ok(wakeTuning(10).threshold < wakeTuning(1).threshold);
   assert.ok(wakeTuning(10).threshold > 0);
