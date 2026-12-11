@@ -352,7 +352,7 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
 
           <div ref={grid.gridRef} className={`min-h-0 overflow-hidden ${onePage ? "" : "flex-1"}`}>
             {tooSmall ? (
-              <p className="line-clamp-2 text-lg text-foreground/75">Not enough room to show the rooms. Close the keyboard to see them.</p>
+              <p className="line-clamp-2 text-lg text-foreground/75">Not enough room for the rooms. Close the keyboard or make the window taller.</p>
             ) : (
               <div className="flex" style={{ gap: GAP_PX }}>
               {inlinePager && pages > 1 && (
