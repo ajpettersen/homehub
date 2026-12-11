@@ -80,8 +80,18 @@ function sendDecision(res: Response, result: DecideResult, memberName: string | 
   }
 }
 
-router.get("/points", async (req, res) => {
+// Kids' points are family business: a cleaner account sees none.
+function familyOnly(res: Response) {
   const scope = getApprovedHouseholdScope(res);
+  return scope.role === "family" ? scope : null;
+}
+
+router.get("/points", async (req, res) => {
+  const scope = familyOnly(res);
+  if (!scope) {
+    res.json({ kids: [], rewards: [], pendingRequests: [] });
+    return;
+  }
   try {
     const [kids, rewards, requests] = await Promise.all([
       childPointSummaries(db, scope.householdId),
@@ -109,7 +119,11 @@ router.get("/points", async (req, res) => {
 });
 
 router.get("/points/:memberId/history", async (req, res) => {
-  const scope = getApprovedHouseholdScope(res);
+  const scope = familyOnly(res);
+  if (!scope) {
+    res.json([]);
+    return;
+  }
   const memberId = parseId(req.params.memberId);
   if (!memberId) {
     res.status(400).json({ error: "Invalid memberId" });

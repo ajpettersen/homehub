@@ -609,6 +609,11 @@ Kids earn points for chores and spend them on rewards parents set up
   come with the parent's approval, next to the money. `chores.points` (0–1000,
   default 10) is the amount; it existed before the ledger but was unused, so
   older chores made in the app have 0.
+- **Only a parent sets what a chore is worth.** Chore create/edit (and the AI
+  assistant's `add_chore`) stay open to every approved account, but anyone who
+  isn't an approved linked adult gets 0 points on a new chore and can't change
+  a chore's points or reassign a chore worth points; otherwise a teen or
+  cleaner login could mint points. Cleaner accounts see no points at all.
 - **The ledger is the truth.** A balance is the sum of `point_transactions`;
   rows are never edited. Unique indexes do the "exactly once" work: one
   `chore` row per chore + completion (`occurrence_key` = completedAt in ms),

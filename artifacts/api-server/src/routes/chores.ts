@@ -9,6 +9,7 @@ import {
 import { eq, and, inArray, isNull, lt } from "drizzle-orm";
 import {
   getApprovedHouseholdScope,
+  isApprovedLinkedAdultScope,
   requireApprovedLinkedAdult,
 } from "../middlewares/requireApprovedHousehold";
 import { awardChorePoints, occurrenceKeyFor, parseChorePoints } from "../lib/chorePoints";
@@ -294,7 +295,9 @@ router.post("/chores", async (req, res) => {
         propertyId: propertyIdNum,
         frequency,
         dueDate: dueDate ?? null,
-        points: parsedPoints.value ?? 10,
+        // Points are a parent's call: anyone else's new chore is worth 0
+        // until a parent sets it, so nobody can mint their own points.
+        points: isApprovedLinkedAdultScope(scope) ? parsedPoints.value ?? 10 : 0,
         rewardCents: paidFields.reward ?? 0,
         bundleItems: paidFields.bundleItems ?? [],
         status: "open",
@@ -354,6 +357,16 @@ router.put("/chores/:id", async (req, res) => {
     if (existing.rewardCents > 0 && existing.status !== "open") {
       res.status(409).json({ error: "A submitted or approved paid chore cannot be edited" });
       return;
+    }
+    // Only a parent changes what a chore is worth, or who earns its points.
+    if (!isApprovedLinkedAdultScope(scope)) {
+      const pointsChange = points !== undefined && Number(points) !== existing.points;
+      const assigneeChange = assigneeId !== undefined && existing.points > 0
+        && String(assigneeId ?? "") !== String(existing.assigneeId ?? "");
+      if (pointsChange || assigneeChange) {
+        res.status(403).json({ error: "Only a parent can change a chore's points or who earns them" });
+        return;
+      }
     }
     const paidFields = parsePaidChoreFields(rewardCents, bundleItems);
     if ("error" in paidFields) {
