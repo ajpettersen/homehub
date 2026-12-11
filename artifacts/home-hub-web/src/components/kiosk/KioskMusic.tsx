@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
-import { SonosRooms, useSonosRooms, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
+import { SonosRooms, useSonosRooms, type SonosFavorite, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
 import {
   Cast, Check, ChevronLeft, ChevronRight, Disc3, Laptop, ListMusic, Loader2, Mic2, Music, Pause, Play, Search, SkipBack,
@@ -343,7 +343,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const [volume, setVolume] = useState<number | null>(null);
   const [pickingSpeaker, setPickingSpeaker] = useState(false);
   // Something chosen with nowhere obvious to play it: "Where should it play?"
-  const [placeFor, setPlaceFor] = useState<{ label: string; play: (place: Place) => Promise<boolean> } | null>(null);
+  // roomsOnly: a Sonos Favorite can only play on Sonos rooms.
+  const [placeFor, setPlaceFor] = useState<{ label: string; play: (place: Place) => Promise<boolean>; roomsOnly?: boolean } | null>(null);
   // Sonos rooms (where the music plays), when the household connected Sonos.
   const sonos = useSonosRooms();
   const [showRooms, setShowRooms] = useState(false);
@@ -499,7 +500,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         searchInput.current?.blur(); // put the tablet's keyboard away
       };
       await playSomewhere(result.name, async place => {
-        const ok = await send("play-item", { type: result.type, id: result.id, ...at(place) });
+        // The name lets the server play a Sonos Favorite of the same name when Spotify can't reach a room.
+        const ok = await send("play-item", { type: result.type, id: result.id, name: result.name, ...at(place) });
         if (ok) played();
         return ok;
       });
@@ -507,6 +509,43 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       setPlayingResult(null);
     }
   };
+
+  /**
+   * A Sonos Favorite plays on Sonos rooms only: the rooms playing now, the
+   * room Spotify is playing on, the last place if it was rooms, or the only
+   * room; otherwise ask, listing just the rooms.
+   */
+  const roomPlaces = places.filter(place => place.roomIds);
+  const roomsNow = (): Place | null => {
+    const playing = sonos.available ? sonos.state?.groups.find(group => group.playback === "playing") : undefined;
+    if (playing) return { key: "", name: playing.name, roomIds: playing.roomIds, deviceId: null, type: "speaker" };
+    const activeRoom = activeSpeaker ? roomPlaces.find(place => place.key !== "everywhere" && placeName(place.name) === placeName(activeSpeaker.name)) : undefined;
+    if (activeRoom) return activeRoom;
+    return roomPlaces.find(place => place.key === lastPlace) ?? (roomPlaces.length === 1 ? roomPlaces[0] : null);
+  };
+  const playFavorite = async (favorite: SonosFavorite) => {
+    const play = async (place: Place) => {
+      if (!place.roomIds) return false;
+      setBusy("favorite");
+      setNote(null);
+      const problem = await sonos.send("favorite", { roomIds: place.roomIds, kind: favorite.kind, id: favorite.id });
+      setBusy(null);
+      if (problem) { setNote(problem); return false; }
+      remember(place);
+      return true;
+    };
+    const place = roomsNow();
+    if (place) { await play(place); return; }
+    setShowRooms(false);
+    setPickingSpeaker(false);
+    setPlaceFor({ label: favorite.name, play, roomsOnly: true });
+  };
+  // With Sonos connected, the household's Sonos Favorites sit beside the Spotify playlists.
+  const favorites = sonos.available ? sonos.state?.favorites ?? [] : [];
+  const listItems: Array<{ spotify: MusicPlaylist } | { sonos: SonosFavorite }> = [
+    ...favorites.map(item => ({ sonos: item })),
+    ...state.playlists.map(item => ({ spotify: item })),
+  ];
 
   /** "Play on this computer": only on a browser also signed in to HomeHub, through the signed-in player routes. */
   const playHere = async () => {
@@ -561,7 +600,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         message={message}
         alert
         resetKey="places"
-        items={places}
+        items={placeFor.roomsOnly ? roomPlaces : places}
         keyOf={place => place.key}
         extra={(
           <button type="button" onClick={() => setPlaceFor(null)} className="flex h-14 items-center gap-2 rounded-2xl bg-primary px-5 text-lg font-bold text-primary-foreground active:scale-95">
@@ -700,10 +739,21 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         message={message}
         alert
         resetKey="playlists"
-        items={state.playlists}
-        keyOf={playlist => playlist.id}
+        items={listItems}
+        keyOf={item => ("sonos" in item ? `sonos:${item.sonos.kind}:${item.sonos.id}` : item.spotify.id)}
         empty={<p className="px-2 py-3 text-xl text-foreground/75">{outage ? "Playlists will be back when Spotify is." : "No playlists yet."}</p>}
-        render={playlist => (
+        render={item => "sonos" in item ? (
+          <Tile
+            label={`Play ${item.sonos.name}, a Sonos Favorite`}
+            Icon={item.sonos.kind === "playlist" ? ListMusic : Speaker}
+            image={item.sonos.imageUrl}
+            title={item.sonos.name}
+            detail={item.sonos.kind === "playlist" ? "Sonos playlist" : item.sonos.source ? `Sonos Favorite · ${item.sonos.source}` : "Sonos Favorite"}
+            busy={busy === "favorite"}
+            disabled={busy !== null}
+            onClick={() => void playFavorite(item.sonos)}
+          />
+        ) : ((playlist: MusicPlaylist) => (
           <Tile
             label={`Play ${playlist.name}`}
             Icon={ListMusic}
@@ -714,7 +764,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             disabled={outage || busy !== null}
             onClick={() => void playPlaylist(playlist)}
           />
-        )}
+        ))(item.spotify)}
       />
     );
   }
