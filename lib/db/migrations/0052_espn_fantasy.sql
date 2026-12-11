@@ -1,14 +1,23 @@
 -- The kids' ESPN fantasy teams on the wall screen. Additive only.
--- A league a household follows. encrypted_login holds a private league's
--- espn_s2 + SWID cookies (a full ESPN login), AES-GCM encrypted by the API
--- server; it is never sent back to a browser.
+
+-- The household's ESPN account: its espn_s2 + SWID cookies (a full ESPN
+-- login), AES-GCM encrypted by the API server, used for every league. Never
+-- sent back to a browser. needs_reconnect is set when ESPN refuses it.
+CREATE TABLE IF NOT EXISTS "espn_accounts" (
+  "household_id" integer PRIMARY KEY REFERENCES "households"("id") ON DELETE CASCADE,
+  "encrypted_login" text NOT NULL,
+  "needs_reconnect" boolean NOT NULL DEFAULT false,
+  "connected_by" text,
+  "updated_at" timestamp with time zone NOT NULL DEFAULT now()
+);
+
+-- A league a household follows.
 CREATE TABLE IF NOT EXISTS "espn_fantasy_leagues" (
   "id" serial PRIMARY KEY,
   "household_id" integer NOT NULL REFERENCES "households"("id") ON DELETE CASCADE,
   "sport" text NOT NULL,
   "league_id" text NOT NULL,
   "name" text NOT NULL DEFAULT '',
-  "encrypted_login" text,
   "added_by" text,
   "created_at" timestamp with time zone NOT NULL DEFAULT now(),
   "updated_at" timestamp with time zone NOT NULL DEFAULT now(),

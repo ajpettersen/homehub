@@ -146,14 +146,25 @@ export class EspnError extends Error {
   }
 }
 
-/** What the wall screen and Settings say for each problem. Never includes a cookie or league data. */
+/** What the wall screen (and voice) say for each problem: short and calm. Never includes a cookie or league data. */
 export function problemMessage(problem: EspnProblem): string {
   switch (problem) {
-    case "private": return "This league is private. In ESPN's League Manager, make it viewable to the public, or add the ESPN login in Settings.";
-    case "login_rejected": return "ESPN didn't accept the saved login. A parent can paste new espn_s2 and SWID values in Settings.";
+    case "private": return "Ask a parent to connect ESPN in HomeHub Settings.";
+    case "login_rejected": return "Ask a parent to reconnect ESPN.";
     case "not_found": return "ESPN can't find this league for this season.";
     case "unsupported": return "Only football leagues can be shown so far.";
     default: return "ESPN isn't answering right now. Showing the last scores we had.";
+  }
+}
+
+/** Settings' longer wording, for the parent who can fix it. */
+export function settingsProblemMessage(problem: EspnProblem): string {
+  switch (problem) {
+    case "private": return "ESPN says this league is private. Connect the ESPN account that's in it (above), or have the league manager make it viewable to the public.";
+    case "login_rejected": return "ESPN stopped accepting the saved account (it expires after about a year, or when the ESPN password changes). Paste new espn_s2 and SWID values above.";
+    case "not_found": return "ESPN can't find this league for this season.";
+    case "unsupported": return "Only football leagues can be shown so far.";
+    default: return "ESPN isn't answering right now. Try again in a few minutes.";
   }
 }
 
@@ -161,6 +172,8 @@ export function problemMessage(problem: EspnProblem): string {
 
 interface FetchOptions {
   login?: EspnLogin | null;
+  /** Another ESPN host (the fan API), same override rules. */
+  base?: string;
   /** ESPN's X-Fantasy-Filter header (narrows big lists like the schedule). */
   filter?: unknown;
   env?: NodeJS.ProcessEnv;
@@ -188,7 +201,7 @@ async function readCapped(response: Response, limit: number): Promise<string> {
 
 /** One GET to ESPN. Redirects aren't followed, so cookies can never be sent anywhere but ESPN's read host. */
 export async function espnGet(path: string, params: Array<[string, string]>, options: FetchOptions = {}): Promise<unknown> {
-  const url = new URL(`${espnApiBase(options.env)}${path}`);
+  const url = new URL(`${options.base ?? espnApiBase(options.env)}${path}`);
   for (const [key, value] of params) url.searchParams.append(key, value);
   const headers: Record<string, string> = { Accept: "application/json" };
   if (options.login) headers.Cookie = `espn_s2=${options.login.espnS2}; SWID=${options.login.swid}`;
@@ -548,6 +561,8 @@ async function fetchSnapshot(sport: FantasySport, season: number, leagueId: stri
   const path = `/apps/fantasy/${sport}/seasons/${season}/segments/0/leagues/${leagueId}`;
   const leagueRaw = await espnGet(path, [["view", "mSettings"], ["view", "mTeam"], ["view", "mStatus"]], { login, env });
   const league = obj(leagueRaw);
+  // ESPN sometimes answers an expired login with an empty league instead of a 401.
+  if (login && arr(league.teams).length === 0) throw new EspnError("login_rejected", "ESPN sent a league with no teams");
   const scoringPeriod = num(league.scoringPeriodId, 1);
   const matchupPeriod = num(obj(league.status).currentMatchupPeriod, scoringPeriod);
   const [matchupRaw, pro] = await Promise.all([
@@ -614,6 +629,7 @@ export async function getLeagueSnapshot(request: LeagueRequest): Promise<LeagueR
         retryAt: now + backoff,
         lastProblem: problem,
       };
+      if (cache.size >= MAX_CACHE_ENTRIES && !cache.has(key)) cache.delete(cache.keys().next().value!);
       cache.set(key, next);
       const usable = next.snapshot && now - next.goodAt < STALE_LIMIT_MS ? next.snapshot : null;
       return { snapshot: usable, problem, stale: usable !== null };
@@ -623,6 +639,66 @@ export async function getLeagueSnapshot(request: LeagueRequest): Promise<LeagueR
   })();
   inFlight.set(key, attempt);
   return attempt;
+}
+
+// ── finding the account's leagues ─────────────────────────────────────────────
+
+const DEFAULT_FAN_API_URL = "https://fan.api.espn.com";
+/** ESPN's game ids in the fan profile. */
+const SPORT_BY_GAME_ID: Record<number, FantasySport> = { 1: "ffl", 2: "flb", 3: "fba" };
+const SPORT_BY_ABBREV: Record<string, FantasySport> = { FFL: "ffl", FBA: "fba", FLB: "flb" };
+
+/** The fan API (lists an account's leagues). ESPN_FANTASY_API_URL stands in for it in tests, never in production. */
+export function espnFanBase(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.NODE_ENV !== "production" ? env.ESPN_FANTASY_API_URL?.trim() : "";
+  return (override || DEFAULT_FAN_API_URL).replace(/\/+$/, "");
+}
+
+export interface AccountLeague {
+  sport: FantasySport;
+  leagueId: string;
+  season: number;
+  leagueName: string;
+  /** The account's own team in that league. */
+  teamId: number | null;
+  teamName: string;
+}
+
+/** Reads the fan profile's fantasy entries. Unknown shapes give an empty list, never a throw. */
+export function parseFanLeagues(raw: unknown): AccountLeague[] {
+  const found = new Map<string, AccountLeague>();
+  for (const preference of arr(obj(raw).preferences).slice(0, 200)) {
+    const entry = obj(obj(obj(preference).metaData).entry);
+    const gameId = optNum(entry.gameId);
+    const abbrev = typeof entry.abbrev === "string" ? entry.abbrev.toUpperCase() : "";
+    const sport = (gameId !== null ? SPORT_BY_GAME_ID[gameId] : undefined) ?? SPORT_BY_ABBREV[abbrev];
+    const season = optNum(entry.seasonId);
+    if (!sport || season === null) continue;
+    for (const group of arr(entry.groups)) {
+      const g = obj(group);
+      const leagueId = String(optNum(g.groupId) ?? (typeof g.groupId === "string" ? g.groupId : ""));
+      if (!/^\d{1,12}$/.test(leagueId)) continue;
+      const teamName = cleanName(obj(entry.entryMetadata).teamName)
+        || cleanName([entry.entryLocation, entry.entryNickname].filter(part => typeof part === "string").join(" "));
+      const key = `${sport}:${leagueId}:${season}`;
+      if (!found.has(key)) {
+        found.set(key, { sport, leagueId, season, leagueName: cleanName(g.groupName, 50), teamId: optNum(entry.entryId), teamName });
+      }
+    }
+  }
+  return [...found.values()].sort((a, b) => b.season - a.season || a.leagueName.localeCompare(b.leagueName));
+}
+
+/**
+ * The leagues the household's ESPN account is in, this season, from ESPN's fan
+ * API. Throws EspnError ("login_rejected" when ESPN refuses the account).
+ */
+export async function findAccountLeagues(login: EspnLogin, options: { env?: NodeJS.ProcessEnv; now?: number } = {}): Promise<AccountLeague[]> {
+  const raw = await espnGet(`/apis/v2/fans/${encodeURIComponent(login.swid)}`, [
+    ["displayHiddenPrefs", "true"], ["context", "fantasy"], ["useCookieAuth", "true"], ["source", "fantasyapp-ios"],
+  ], { login, env: options.env, base: espnFanBase(options.env) });
+  const now = new Date(options.now ?? Date.now());
+  return parseFanLeagues(raw).filter(league => league.season >= currentSeason(league.sport, now));
 }
 
 // ── one kid's view ────────────────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-import { db, espnFantasyLeaguesTable, espnFantasyTeamsTable, familyMembersTable } from "@workspace/db";
+import { db, espnAccountsTable, espnFantasyLeaguesTable, espnFantasyTeamsTable, familyMembersTable } from "@workspace/db";
 import { and, asc, eq } from "drizzle-orm";
 import { ESPN_LOGIN_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import {
@@ -14,9 +14,11 @@ import {
 
 export { fantasySpokenReply, fantasyVoiceLines, type KioskFantasyTeam } from "./espnFantasy";
 
-// Where the household's ESPN leagues and "which team is whose" are kept, and
-// the read-only view the wall screen and voice get from them. A private
-// league's login is decrypted only here, right before it goes to ESPN.
+// Where the household's ESPN account, its leagues and "which team is whose"
+// are kept, and the read-only view the wall screen and voice get from them.
+// The account (espn_s2 + SWID cookies, a full ESPN login) is decrypted only
+// here, right before it goes to ESPN, and never leaves this module except
+// into lib/espnFantasy.ts's requests.
 
 export const MAX_LEAGUES = 6;
 export const MAX_PICKS_PER_LEAGUE = 12;
@@ -34,9 +36,9 @@ export function sealLogin(login: EspnLogin): string {
 /** Null when there is no login, or it no longer decrypts (SESSION_SECRET changed). */
 export function openLogin(sealed: string | null): EspnLogin | null {
   if (!sealed) return null;
-  const plain = decryptSecret(sealed, sessionSecret(), ESPN_LOGIN_PURPOSE);
-  if (!plain) return null;
   try {
+    const plain = decryptSecret(sealed, sessionSecret(), ESPN_LOGIN_PURPOSE);
+    if (!plain) return null;
     const parsed = JSON.parse(plain) as { espnS2?: unknown; swid?: unknown };
     const login = normalizeEspnLogin(parsed.espnS2, parsed.swid);
     return "error" in login ? null : login;
@@ -45,14 +47,56 @@ export function openLogin(sealed: string | null): EspnLogin | null {
   }
 }
 
+// ── the household's ESPN account ──────────────────────────────────────────────
+
+export interface EspnAccount {
+  connected: boolean;
+  /** ESPN refused it (expired, password changed), or it no longer decrypts. Not sent to ESPN again until replaced. */
+  needsReconnect: boolean;
+  updatedAt: Date | null;
+  /** Only for talking to ESPN; null unless connected and usable. Never put this in a response. */
+  login: EspnLogin | null;
+}
+
+const NO_ACCOUNT: EspnAccount = { connected: false, needsReconnect: false, updatedAt: null, login: null };
+
+export async function loadAccount(householdId: number): Promise<EspnAccount> {
+  const [row] = await db.select().from(espnAccountsTable).where(eq(espnAccountsTable.householdId, householdId)).limit(1);
+  if (!row) return NO_ACCOUNT;
+  const login = row.needsReconnect ? null : openLogin(row.encryptedLogin);
+  return { connected: true, needsReconnect: row.needsReconnect || login === null, updatedAt: row.updatedAt, login };
+}
+
+/** What Settings may see: never the login. */
+export function describeAccount(account: EspnAccount) {
+  return { connected: account.connected, needsReconnect: account.needsReconnect, updatedAt: account.updatedAt };
+}
+
+export async function saveAccount(householdId: number, login: EspnLogin, connectedBy: string): Promise<void> {
+  const values = { encryptedLogin: sealLogin(login), needsReconnect: false, connectedBy, updatedAt: new Date() };
+  await db.insert(espnAccountsTable).values({ householdId, ...values })
+    .onConflictDoUpdate({ target: espnAccountsTable.householdId, set: values });
+}
+
+export async function deleteAccount(householdId: number): Promise<boolean> {
+  const deleted = await db.delete(espnAccountsTable).where(eq(espnAccountsTable.householdId, householdId))
+    .returning({ householdId: espnAccountsTable.householdId });
+  return deleted.length > 0;
+}
+
+/** ESPN refused the account: stop sending it until a parent pastes a new one. */
+export async function markAccountNeedsReconnect(householdId: number): Promise<void> {
+  await db.update(espnAccountsTable).set({ needsReconnect: true, updatedAt: new Date() })
+    .where(eq(espnAccountsTable.householdId, householdId));
+}
+
+// ── leagues ───────────────────────────────────────────────────────────────────
+
 export interface StoredLeague {
   id: number;
   sport: FantasySport;
   leagueId: string;
   name: string;
-  hasLogin: boolean;
-  /** Only for talking to ESPN. Never put this in a response. */
-  sealedLogin: string | null;
   picks: Array<{ familyMemberId: number; teamId: number; teamName: string }>;
 }
 
@@ -70,8 +114,6 @@ export async function listLeagues(householdId: number): Promise<StoredLeague[]> 
     sport: league.sport as FantasySport,
     leagueId: league.leagueId,
     name: league.name,
-    hasLogin: league.encryptedLogin !== null,
-    sealedLogin: league.encryptedLogin,
     picks: picks.filter(pick => pick.leagueRowId === league.id)
       .map(pick => ({ familyMemberId: pick.familyMemberId, teamId: pick.teamId, teamName: pick.teamName })),
   }));
@@ -81,22 +123,25 @@ export async function findLeague(householdId: number, id: number): Promise<Store
   return (await listLeagues(householdId)).find(league => league.id === id) ?? null;
 }
 
-/** Fetches a stored league from ESPN (cached), with its login if it has one. Never throws. */
-export function fetchStoredLeague(league: Pick<StoredLeague, "sport" | "leagueId" | "sealedLogin">, fresh = false): Promise<LeagueResult> {
-  let login: EspnLogin | null = null;
-  try {
-    login = openLogin(league.sealedLogin);
-  } catch {
-    login = null;
+/**
+ * Fetches a league from ESPN (cached) with the household's account, if it has
+ * a usable one. When ESPN refuses the account, it is marked "needs reconnect"
+ * so it is never retried. Never throws.
+ */
+export async function fetchLeagueWithAccount(householdId: number, account: EspnAccount, league: Pick<StoredLeague, "sport" | "leagueId">, fresh = false): Promise<LeagueResult> {
+  const result = await getLeagueSnapshot({ sport: league.sport, leagueId: league.leagueId, login: account.login, fresh });
+  if (result.problem === "login_rejected" && account.login) {
+    account.login = null;
+    account.needsReconnect = true;
+    await markAccountNeedsReconnect(householdId).catch(() => {});
   }
-  return getLeagueSnapshot({ sport: league.sport, leagueId: league.leagueId, login, fresh });
+  return result;
 }
 
 export async function addLeague(householdId: number, details: {
   sport: FantasySport;
   leagueId: string;
   name: string;
-  login: EspnLogin | null;
   addedBy: string;
 }): Promise<number | "exists" | "too_many"> {
   const existing = await db.select({ id: espnFantasyLeaguesTable.id, sport: espnFantasyLeaguesTable.sport, leagueId: espnFantasyLeaguesTable.leagueId })
@@ -108,18 +153,9 @@ export async function addLeague(householdId: number, details: {
     sport: details.sport,
     leagueId: details.leagueId,
     name: details.name,
-    encryptedLogin: details.login ? sealLogin(details.login) : null,
     addedBy: details.addedBy,
   }).onConflictDoNothing().returning({ id: espnFantasyLeaguesTable.id });
   return row?.id ?? "exists";
-}
-
-export async function setLeagueLogin(householdId: number, id: number, login: EspnLogin | null, name?: string): Promise<boolean> {
-  const updated = await db.update(espnFantasyLeaguesTable)
-    .set({ encryptedLogin: login ? sealLogin(login) : null, ...(name ? { name } : {}), updatedAt: new Date() })
-    .where(and(eq(espnFantasyLeaguesTable.id, id), eq(espnFantasyLeaguesTable.householdId, householdId)))
-    .returning({ id: espnFantasyLeaguesTable.id });
-  return updated.length > 0;
 }
 
 export async function deleteLeague(householdId: number, id: number): Promise<boolean> {
@@ -150,7 +186,7 @@ export async function savePicks(householdId: number, leagueRowId: number, picks:
 
 /** Every kid's team, for /api/kiosk/fantasy and voice. Never throws for ESPN problems. */
 export async function loadKioskFantasy(householdId: number): Promise<KioskFantasyTeam[]> {
-  const [leagues, members] = await Promise.all([
+  const [leagues, members, account] = await Promise.all([
     listLeagues(householdId),
     db.select({
       id: familyMembersTable.id,
@@ -158,10 +194,14 @@ export async function loadKioskFantasy(householdId: number): Promise<KioskFantas
       color: familyMembersTable.color,
       initials: familyMembersTable.avatarInitials,
     }).from(familyMembersTable).where(eq(familyMembersTable.householdId, householdId)),
+    loadAccount(householdId).catch(() => NO_ACCOUNT),
   ]);
   const memberById = new Map(members.map(member => [member.id, member]));
   const withPicks = leagues.filter(league => league.picks.length > 0);
-  const results = await Promise.all(withPicks.map(league => fetchStoredLeague(league)));
+  const results = await Promise.all(withPicks.map(league => fetchLeagueWithAccount(householdId, account, league)));
+  // A refused account shows as one calm line on the screen, never an error wall.
+  const accountProblem = (problem: LeagueResult["problem"]) =>
+    (problem === "private" || problem === "login_rejected") && account.needsReconnect ? problemMessage("login_rejected") : problem ? problemMessage(problem) : null;
   const teams: KioskFantasyTeam[] = [];
   withPicks.forEach((league, index) => {
     const result = results[index];
@@ -177,7 +217,7 @@ export async function loadKioskFantasy(householdId: number): Promise<KioskFantas
         initials: member.initials,
         sport: league.sport,
         leagueName: result.snapshot?.leagueName ?? league.name,
-        problem: result.problem ? problemMessage(result.problem)
+        problem: result.problem ? accountProblem(result.problem)
           : result.snapshot && !view ? "That team isn't in the league anymore. A parent can pick it again in Settings." : null,
         stale: result.stale,
         seasonOver: result.snapshot?.seasonOver ?? false,

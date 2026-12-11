@@ -1,15 +1,25 @@
 import { sql } from "drizzle-orm";
-import { check, foreignKey, index, integer, pgTable, serial, text, timestamp, unique } from "drizzle-orm/pg-core";
+import { boolean, check, foreignKey, index, integer, pgTable, serial, text, timestamp, unique } from "drizzle-orm/pg-core";
 import { familyMembersTable } from "./familyMembers";
 import { householdsTable } from "./households";
 
 /**
- * ESPN fantasy leagues the wall screen follows (migration 0052). `sport` is
- * ESPN's code: ffl football, fba basketball, flb baseball. `encryptedLogin`
- * is a private league's espn_s2 + SWID cookies, encrypted with
- * ESPN_LOGIN_PURPOSE (api-server/src/lib/hatchCrypto.ts); it is a full ESPN
- * login, so it is never returned to a browser or logged.
+ * The household's ESPN account (migration 0052): its espn_s2 + SWID cookies,
+ * encrypted with ESPN_LOGIN_PURPOSE (api-server/src/lib/hatchCrypto.ts). They
+ * are a full ESPN login, so they are never returned to a browser or logged.
+ * Every league uses it. needsReconnect is set when ESPN refuses it (it
+ * expires after about a year, or when the password changes).
  */
+export const espnAccountsTable = pgTable("espn_accounts", {
+  householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
+  encryptedLogin: text("encrypted_login").notNull(),
+  needsReconnect: boolean("needs_reconnect").notNull().default(false),
+  /** Account id of the parent who connected it. */
+  connectedBy: text("connected_by"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** ESPN fantasy leagues the wall screen follows. `sport` is ESPN's code: ffl football, fba basketball, flb baseball. */
 export const espnFantasyLeaguesTable = pgTable(
   "espn_fantasy_leagues",
   {
@@ -19,7 +29,6 @@ export const espnFantasyLeaguesTable = pgTable(
     leagueId: text("league_id").notNull(),
     /** ESPN's league name, saved so Settings can show it while ESPN is down. */
     name: text("name").notNull().default(""),
-    encryptedLogin: text("encrypted_login"),
     /** Account id of the parent who added it. */
     addedBy: text("added_by"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

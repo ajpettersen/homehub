@@ -9,6 +9,10 @@ import {
   normalizeEspnLogin,
   parseLeagueLink,
   problemMessage,
+  settingsProblemMessage,
+  findAccountLeagues,
+  parseFanLeagues,
+  espnFanBase,
   snapshotTtl,
   teamView,
   cleanName,
@@ -62,7 +66,11 @@ assert.equal(gameState(null, "ffl", 0), "unknown");
 assert.equal(gameState(1000, "ffl", 0), "to_play");
 assert.equal(gameState(0, "ffl", 60_000), "playing");
 assert.equal(gameState(0, "ffl", 5 * 60 * 60_000), "done");
-assert.ok(problemMessage("private").includes("viewable to the public"));
+assert.equal(problemMessage("login_rejected"), "Ask a parent to reconnect ESPN.", "the wall screen just asks for a grown-up");
+assert.ok(settingsProblemMessage("login_rejected").includes("espn_s2"));
+for (const problem of ["private", "login_rejected", "not_found", "unsupported", "unavailable"] as const) {
+  assert.ok(!problemMessage(problem).includes(FAKE_LOGIN.swid));
+}
 
 // ── production ignores the fake server ───────────────────────────────────────
 assert.equal(espnApiBase({ NODE_ENV: "production", ESPN_FANTASY_API_URL: "http://127.0.0.1:1" }), "https://lm-api-reads.fantasy.espn.com");
@@ -181,6 +189,29 @@ try {
     assert.equal(request.headers.cookie, undefined);
   }
 
+  // An expired login: ESPN answers 401 (or, some days, a league with no teams).
+  for (const expired of ["expired", "empty"]) {
+    forgetEspnCache();
+    mode = expired;
+    const refused = await getLeagueSnapshot({ sport: "ffl", leagueId: "222222", env, now: clock, login: FAKE_LOGIN });
+    assert.equal(refused.problem, "login_rejected", expired);
+  }
+  mode = "ok";
+
+  // Finding the account's leagues through ESPN's fan profile.
+  const found = await findAccountLeagues(FAKE_LOGIN, { env, now: clock });
+  assert.deepEqual(found.map(league => [league.sport, league.leagueId, league.season, league.teamId]), [
+    ["fba", "444444", 2027, 4], ["ffl", "111111", 2026, 1], ["ffl", "222222", 2026, 9],
+  ], "this season only, every sport, newest first");
+  assert.equal(found.find(league => league.leagueId === "222222")!.leagueName, "Secret Squirrel League");
+  const fanRequest = fake.requests.filter((r: { path: string }) => r.path.startsWith("/apis/v2/fans/")).at(-1);
+  assert.equal(fanRequest.headers.cookie, `espn_s2=${FAKE_LOGIN.espnS2}; SWID=${FAKE_LOGIN.swid}`);
+  await assert.rejects(findAccountLeagues({ ...FAKE_LOGIN, swid: "{11111111-2222-3333-4444-555555555556}" }, { env, now: clock }),
+    (err: { problem?: string }) => err.problem === "login_rejected");
+  mode = "fan_down";
+  await assert.rejects(findAccountLeagues(FAKE_LOGIN, { env, now: clock }), (err: { problem?: string }) => err.problem === "unavailable");
+  mode = "ok";
+
   // Sports that aren't supported yet don't call ESPN.
   const count = fake.requests.length;
   assert.equal((await getLeagueSnapshot({ sport: "fba", leagueId: "111111", env, now: clock })).problem, "unsupported");
@@ -193,6 +224,11 @@ try {
 } finally {
   await fake.close();
 }
+
+// The fan profile: unknown shapes give nothing, never a throw.
+assert.deepEqual(parseFanLeagues(null), []);
+assert.deepEqual(parseFanLeagues({ preferences: [{ metaData: { entry: { gameId: 1, seasonId: 2026, groups: [{ groupId: "1/../2" }] } } }] }), []);
+assert.equal(espnFanBase({ NODE_ENV: "production", ESPN_FANTASY_API_URL: "http://127.0.0.1:1" }), "https://fan.api.espn.com");
 
 // Between games: refresh at the next kickoff, at most every 10 minutes, at least every minute.
 const idle = { live: false, nextKickoff: null } as Parameters<typeof snapshotTtl>[0];
@@ -209,6 +245,8 @@ assert.deepEqual(fantasyRead("what's the score in my fantasy league"), { type: "
 assert.equal(voiceNeedsAi(fantasyRead("How's Liam's team doing?"), "How's Liam's team doing?"), false, "fantasy scores are a free, fixed answer");
 assert.notEqual((fantasyRead("what's our game plan for today") as { topic?: string }).topic, "fantasy");
 assert.notEqual((fantasyRead("what's the weather") as { topic?: string }).topic, "fantasy");
+assert.notEqual((fantasyRead("when is Emma's game") as { topic?: string }).topic, "fantasy", "a real game is the calendar's");
+assert.notEqual((fantasyRead("what time is my game") as { topic?: string }).topic, "fantasy");
 assert.notEqual(fantasyRead("bench Mahomes on my team").type, "read", "no lineup changes, ever");
 
 const forgedSnapshot = (await (async () => {

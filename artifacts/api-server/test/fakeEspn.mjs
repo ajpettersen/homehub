@@ -3,6 +3,8 @@
 // shapes, for two leagues:
 //   111111 — public, 10 teams, week 14, games in every state
 //   222222 — private: needs espn_s2=FAKE… and SWID={…} below
+// and ESPN's fan profile (/apis/v2/fans/{SWID}), which lists the leagues the
+// FAKE_LOGIN account is in, the way "find my leagues" reads it.
 // Run it on its own with `node scripts/fake-espn.mjs` and set
 // ESPN_FANTASY_API_URL=http://127.0.0.1:5070 for the API server.
 
@@ -122,7 +124,8 @@ export function fakeEspnData(options = {}) {
  * Starts the fake server. `requests` records every request (path, query, and
  * headers) so tests can check what was sent.
  * @param {{ port?: number, now?: () => number, week?: number, mode?: () => string }} [options]
- *   mode(): "ok" (default), "down" (503), "slow" (never answers), "huge" (a 4 MB body), "garbage" (not JSON), "redirect"
+ *   mode(): "ok" (default), "down" (503), "slow" (never answers), "huge" (a 4 MB body), "garbage" (not JSON), "redirect",
+ *   "expired" (every login refused with 401), "empty" (a logged-in league comes back with no teams), "fan_down" (only the fan API is 503)
  */
 export function startFakeEspn(options = {}) {
   const requests = [];
@@ -141,8 +144,36 @@ export function startFakeEspn(options = {}) {
       return;
     }
     const data = fakeEspnData(options);
+    const cookie = req.headers.cookie ?? "";
+    const loggedIn = cookie.includes(`espn_s2=${FAKE_LOGIN.espnS2}`) && cookie.includes(`SWID=${FAKE_LOGIN.swid}`);
+    if (mode === "expired" && cookie) {
+      res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ messages: ["Not authorized"] }));
+      return;
+    }
     const send = (body) => { res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body)); };
 
+    if (url.pathname.startsWith("/apis/v2/fans/")) {
+      if (mode === "fan_down") { res.writeHead(503).end("{}"); return; }
+      if (!loggedIn || decodeURIComponent(url.pathname.slice("/apis/v2/fans/".length)) !== FAKE_LOGIN.swid) {
+        res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      const entry = (gameId, seasonId, groupId, groupName, entryId, teamName) => ({
+        id: `pref-${groupId}-${seasonId}`, type: { id: 9, code: "fantasy" },
+        metaData: { entry: { gameId, seasonId, entryId, abbrev: "FFL", entryMetadata: { teamName }, groups: [{ groupId, groupName, groupSize: 10 }] } },
+      });
+      send({
+        id: FAKE_LOGIN.swid,
+        preferences: [
+          entry(1, 2026, 222222, "Secret Squirrel League", 9, "Hail Mary Hens"),
+          entry(1, 2026, 111111, "Pettersen Family League", 1, "Liam's Lightning"),
+          entry(1, 2025, 333333, "Last Year's League", 2, "Old Team"),
+          entry(3, 2027, 444444, "Hoops League", 4, "Dunkers"),
+          { id: "not-fantasy", type: { id: 1, code: "team" }, metaData: { team: { id: 16 } } },
+        ],
+      });
+      return;
+    }
     let match = /^\/apps\/fantasy\/ffl\/seasons\/(\d{4})$/.exec(url.pathname);
     if (match) { send(data.proSchedule); return; }
     match = /^\/apps\/fantasy\/ffl\/seasons\/(\d{4})\/segments\/0\/leagues\/(\d+)$/.exec(url.pathname);
@@ -151,8 +182,7 @@ export function startFakeEspn(options = {}) {
       return;
     }
     if (match[2] === "222222") {
-      const cookie = req.headers.cookie ?? "";
-      if (!cookie.includes(`espn_s2=${FAKE_LOGIN.espnS2}`) || !cookie.includes(`SWID=${FAKE_LOGIN.swid}`)) {
+      if (!loggedIn) {
         res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ messages: ["You are not authorized to view this League."] }));
         return;
       }
@@ -164,7 +194,7 @@ export function startFakeEspn(options = {}) {
       send({ id: Number(match[2]), scoringPeriodId: data.league(match[2]).scoringPeriodId, schedule: data.schedule.filter(m => !filterIds || filterIds.includes(m.matchupPeriodId)) });
       return;
     }
-    send(data.league(match[2]));
+    send(mode === "empty" && cookie ? { ...data.league(match[2]), teams: [] } : data.league(match[2]));
   });
   return new Promise((resolve) => {
     server.listen(options.port ?? 0, "127.0.0.1", () => {

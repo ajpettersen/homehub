@@ -555,7 +555,10 @@ function parseRead(text: string): VoiceAction | null {
   if (!asks) return null;
 
   // The kids' ESPN fantasy teams: "how's Liam's team doing", "who's winning Emma's game", "how many points does my team have".
-  const team = /\b([a-z]+'s|my|our) (?:fantasy )?(?:football )?(?:team|matchup|game)\b(?! plan)/.exec(text);
+  // "game" alone is too often a real game ("when is Emma's game"), so it needs a score word.
+  const team = /\b([a-z]+'s|my|our) (?:fantasy )?(?:football )?(?:team|matchup)\b/.exec(text)
+    ?? (/\b(winning|losing|score|points|fantasy)\b/.test(text) && !/\b(when|what time)\b/.test(text)
+      ? /\b([a-z]+'s|my|our) (?:fantasy )?(?:football )?game\b/.exec(text) : null);
   if (team || /\bfantasy\b/.test(text)) {
     const owner = team?.[1].endsWith("'s") ? team[1].slice(0, -2) : null;
     const person = owner && !NOT_NAMES.has(owner) ? owner : null;

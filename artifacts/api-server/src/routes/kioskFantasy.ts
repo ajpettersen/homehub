@@ -40,7 +40,7 @@ router.get("/kiosk/fantasy", requireKioskPairing, async (req, res) => {
     });
   } catch (err) {
     // Before migration 0052 runs the tables don't exist: the screen just has no Teams tab.
-    req.log.warn({ err }, "Couldn't load fantasy teams for the wall screen");
+    req.log.warn({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Couldn't load fantasy teams for the wall screen");
     res.json({ configured: false, teams: [] });
   }
 });
