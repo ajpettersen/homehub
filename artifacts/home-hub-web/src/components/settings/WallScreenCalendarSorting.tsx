@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Briefcase, Home, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { personStyle } from "@/lib/personColors";
+import { personColor, personStyle } from "@/lib/personColors";
 
 type EventKind = "family" | "work";
 type SortedBy = "parent" | "calendar" | "ai" | "unsorted";
@@ -158,7 +158,7 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
                             disabled={busy !== null}
                             onClick={() => void togglePerson(event, person.id)}
                             className={`h-8 rounded-full border-2 px-3 text-xs font-bold transition-opacity ${on ? "border-transparent" : "bg-transparent text-muted-foreground opacity-80 hover:opacity-100"}`}
-                            style={on ? personStyle(person.color) : { borderColor: person.color }}
+                            style={on ? personStyle(person.color) : { borderColor: personColor(person.color) }}
                           >
                             {person.name}
                           </button>
