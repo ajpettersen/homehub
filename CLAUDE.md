@@ -412,8 +412,18 @@ sees a token. Things to know:
   other people's playlists are left out of search, and a song without
   Spotify's `explicit` flag counts as explicit.
 - The Music tab never scrolls (no wall-screen tab does): the area under the
-  player shows playlists, search results or speakers a page at a time, with
-  the page size measured to fit.
+  player shows playlists, search results or places a page at a time, with
+  the page size measured to fit. It's shaped like the Spotify app: search
+  answers as you type (400 ms pause, answers remembered two minutes on the
+  screen, Top result from `pickBestResult`), and "Playing on … [Change]" is
+  always on screen. Picking a place moves what's playing (Spotify through
+  play + `roomIds`/transfer, Sonos-only music through Sonos move/everywhere);
+  with nothing on, it's where the next thing plays. Plays go through the one
+  play endpoint with the place's `roomIds` or `deviceId`, so a shared
+  play-in-rooms server call can replace it without the screen changing. The
+  screen says "Connecting to …" while a room wakes, then the real outcome.
+  Recently played needs `user-read-recently-played` (read-only, not granted
+  today, so not shown).
 - Voice: "play X" plays a household playlist if the name matches one,
   otherwise the best search result ("the album…", "songs by…", "the song…"
   pick the kind). The AI's `play_music` tool becomes the same action. Test:

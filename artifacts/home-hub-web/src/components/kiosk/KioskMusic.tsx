@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
 import { SonosRooms, useSonosRooms, type SonosFavorite, type SonosGroup, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
@@ -37,8 +37,18 @@ const NO_SPEAKERS = "No speakers are on. Open Spotify on a speaker or phone firs
 const BLOCKING = new Set(["not_set_up", "not_connected", "reconnect"]);
 /** Row tiles (songs, places): smallest and largest height, narrowest width (px). */
 const ROW_TILE = { min: 80, max: 104, minWidth: 300 };
-/** Cover tiles (playlists, albums, artists): a picture with the name under it. */
+/**
+ * Cover tiles (playlists, albums, artists). With the height for it, a big
+ * square picture with the name under it (its heights come from the column
+ * width); otherwise the shelf shape, the picture beside the name.
+ */
 const COVER_TILE = { min: 140, max: 236, minWidth: 190 };
+const SHELF_TILE = { min: 96, max: 160, minWidth: 300 };
+/** A tall cover tile's padding, and everything in it that isn't the picture (padding, border, name, line under it) (px). */
+const COVER_PAD_PX = 10;
+const COVER_CHROME_PX = 2 * COVER_PAD_PX + 4 + 28 + 24 + 6;
+type CoverShape = "tall" | "wide";
+const CoverShapeContext = createContext<CoverShape>("tall");
 /** The gap between tiles, and the Previous / Next row with the gap above it (px). */
 const GAP_PX = 12;
 const PAGER_PX = 64 + 12;
@@ -54,6 +64,8 @@ const SIDE_BY_SIDE_MIN_H = 440;
 /** Below this tab height the player shrinks to a strip; below the second, a list open on its own hides it. */
 const FULL_PLAYER_MIN_H = 900;
 const PLAYER_HIDES_MAX_H = 760;
+/** Search results in a tab shorter than this show the Top result as an ordinary first row. */
+const TIGHT_RESULTS_MAX_H = 700;
 /** How long a "Playing on…" or a problem stays up. */
 const OK_MS = 4_000;
 const PROBLEM_MS = 12_000;
@@ -212,7 +224,7 @@ function useTileRoom(size: TileSize, maxColumns: number) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
-  const [room, setRoom] = useState({ height: 3 * size.min + 2 * GAP_PX, columns: 2 });
+  const [room, setRoom] = useState({ height: 3 * size.min + 2 * GAP_PX, columns: 2, across: 600 });
   const measure = useCallback(() => {
     const box = boxRef.current, panel = panelRef.current, grid = gridRef.current;
     if (!box || !panel || !grid) return;
@@ -221,7 +233,7 @@ function useTileRoom(size: TileSize, maxColumns: number) {
     const height = Math.max(0, box.clientHeight - chrome);
     const across = grid.clientWidth - (panel.dataset.sidePager === "1" ? SIDE_PAGER_W_PX : 0);
     const columns = Math.min(maxColumns, Math.max(2, Math.floor((across + GAP_PX) / (size.minWidth + GAP_PX))));
-    setRoom(current => (current.height === height && current.columns === columns ? current : { height, columns }));
+    setRoom(current => (current.height === height && current.columns === columns && current.across === across ? current : { height, columns, across }));
   }, [size.minWidth, maxColumns]);
   // After every render too (a message line appearing changes the room), before it's painted.
   useLayoutEffect(measure);
@@ -277,19 +289,33 @@ function CoverTile({ label, onClick, disabled, busy, image, round, Icon, title, 
   label: string; onClick: () => void; disabled?: boolean; busy?: boolean;
   image: string | null; round?: boolean; Icon: LucideIcon; title: string; detail?: string;
 }) {
+  const shape = useContext(CoverShapeContext);
   return (
     <button
       type="button"
       aria-label={label}
       onClick={onClick}
       disabled={disabled}
-      className={`relative flex h-full w-full flex-col items-stretch gap-1.5 rounded-2xl border-2 p-2.5 text-left disabled:opacity-60 ${TILE_LOOK}`}
+      style={{ padding: COVER_PAD_PX }}
+      className={`relative flex h-full w-full rounded-2xl border-2 text-left disabled:opacity-60 ${TILE_LOOK} ${shape === "wide" ? "items-center gap-3" : "flex-col items-stretch gap-1.5"}`}
     >
-      <span className="flex min-h-0 flex-1 justify-center">
-        <Art src={image} round={round} Icon={Icon} className="aspect-square h-full max-w-full shadow-md" />
-      </span>
-      <span className="block truncate text-lg font-bold leading-snug text-foreground">{title}</span>
-      {detail && <span className="-mt-1 block truncate text-base text-foreground/75">{detail}</span>}
+      {shape === "wide" ? (
+        <>
+          <Art src={image} round={round} Icon={Icon} className="aspect-square h-full shadow-md" />
+          <span className="min-w-0 flex-1">
+            <span className={`${detail ? "line-clamp-2" : "line-clamp-3"} text-lg font-bold leading-snug text-foreground`}>{title}</span>
+            {detail && <span className="block truncate text-base text-foreground/75">{detail}</span>}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="flex min-h-0 flex-1 justify-center">
+            <Art src={image} round={round} Icon={Icon} className="aspect-square h-full max-w-full shadow-md" />
+          </span>
+          <span className="block truncate text-lg font-bold leading-snug text-foreground">{title}</span>
+          {detail && <span className="-mt-1 block truncate text-base text-foreground/75">{detail}</span>}
+        </>
+      )}
       {busy && (
         <span className="absolute inset-0 flex items-center justify-center rounded-2xl bg-background/60">
           <Loader2 className="h-10 w-10 animate-spin text-primary" />
@@ -310,22 +336,48 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
   top?: React.ReactNode;
   resetKey: string; size?: TileSize; maxColumns?: number;
 }) {
-  const { boxRef, panelRef, gridRef, height, columns } = useTileRoom(size, maxColumns);
+  const { boxRef, panelRef, gridRef, height, columns: fitColumns, across } = useTileRoom(size, maxColumns);
+  const columnsFor = (minWidth: number) => Math.min(maxColumns, Math.max(2, Math.floor((across + GAP_PX) / (minWidth + GAP_PX))));
+  // Cover tiles: big square pictures with the name under them when there's
+  // the height for at least two rows of them (or for everything), otherwise
+  // the shelf shape (picture beside the name, like Spotify's home grid), so a
+  // short area doesn't end up with thumbnail-sized pictures in big tiles.
+  let tile = size;
+  let columns = fitColumns;
+  let coverShape: CoverShape = "tall";
+  if (size === COVER_TILE) {
+    const tallColumns = columnsFor(COVER_TILE.minWidth);
+    const columnPx = (across - GAP_PX * (tallColumns - 1)) / tallColumns;
+    const tall = {
+      min: Math.round(columnPx * 0.62) + COVER_CHROME_PX,
+      max: Math.round(columnPx - 2 * COVER_PAD_PX) + COVER_CHROME_PX,
+      minWidth: COVER_TILE.minWidth,
+    };
+    const tallFits = items.length <= rowsIn(height, tall.min) * tallColumns || rowsIn(height - PAGER_PX, tall.min) >= 2;
+    if (tallFits) {
+      tile = tall;
+      columns = tallColumns;
+    } else {
+      tile = SHELF_TILE;
+      columns = columnsFor(SHELF_TILE.minWidth);
+      coverShape = "wide";
+    }
+  }
   // Everything fits on one page: no Previous / Next, and the panel is only as
   // tall as its tiles so the photo shows below. Otherwise the panel fills the
   // space and the rows stretch a little so no strip is left empty.
-  const onePage = items.length <= rowsIn(height, size.min) * columns;
+  const onePage = items.length <= rowsIn(height, tile.min) * columns;
   // Room for one row but not for the Previous / Next row under it (a short
   // window, or the keyboard up): the buttons go beside that row instead.
-  const sidePager = !onePage && rowsIn(height - PAGER_PX, size.min) === 0 && rowsIn(height, size.min) > 0;
-  const rows = onePage ? Math.ceil(items.length / columns) : sidePager ? 1 : rowsIn(height - PAGER_PX, size.min);
+  const sidePager = !onePage && rowsIn(height - PAGER_PX, tile.min) === 0 && rowsIn(height, tile.min) > 0;
+  const rows = onePage ? Math.ceil(items.length / columns) : sidePager ? 1 : rowsIn(height - PAGER_PX, tile.min);
   const perPage = rows * columns;
   const pages = onePage || perPage === 0 ? 1 : Math.ceil(items.length / perPage);
   const tileRoom = onePage ? height : sidePager ? height : height - PAGER_PX;
   // Cover tiles grow to use the height even on one page (bigger pictures); row tiles only on a full page.
   const grow = !onePage || size === COVER_TILE;
-  const rowPx = rows === 0 ? size.min
-    : grow ? Math.max(size.min, Math.min(size.max, Math.floor((tileRoom - GAP_PX * (rows - 1)) / rows))) : size.min;
+  const rowPx = rows === 0 ? tile.min
+    : grow ? Math.max(tile.min, Math.min(tile.max, Math.floor((tileRoom - GAP_PX * (rows - 1)) / rows))) : tile.min;
   const [page, setPage] = useState(0);
   useEffect(() => { setPage(0); }, [resetKey]);
   const current = Math.min(page, pages - 1);
@@ -360,7 +412,9 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
               className="grid min-w-0 flex-1"
               style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: rowPx }}
             >
-              {shown.map(item => <li key={keyOf(item)} className="min-w-0">{render(item)}</li>)}
+              <CoverShapeContext.Provider value={coverShape}>
+                {shown.map(item => <li key={keyOf(item)} className="min-w-0">{render(item)}</li>)}
+              </CoverShapeContext.Provider>
             </ul>
             {sidePager && pages > 1 && (
               <>
@@ -814,9 +868,15 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     const everything = results
       ? [...results.tracks, ...results.artists, ...results.albums, ...results.playlists].filter(item => `${item.type}:${item.id}` !== topKey)
       : [];
-    const items = !results ? [] : resultKind === "all" ? everything : results[resultKind];
+    // A short tab (a landscape tablet or laptop, or the keyboard up) can't give
+    // the Top result its own big card and still show a page of results: it
+    // becomes the first row instead, and the explicit note keeps to one line.
+    const tight = tabSize.height < TIGHT_RESULTS_MAX_H;
+    const topCard = resultKind === "all" && !!top && !tight;
+    const items = !results ? [] : resultKind === "all" ? (top && !topCard ? [top, ...everything] : everything) : results[resultKind];
     const covers = resultKind === "artists" || resultKind === "albums" || resultKind === "playlists";
-    const hidden = hiddenExplicitNote(results, search.allowExplicit);
+    const fullHidden = hiddenExplicitNote(results, search.allowExplicit);
+    const hidden = fullHidden && tight ? fullHidden.replace(/\.\s.*$/, ".") : fullHidden;
     const label = (item: MusicSearchResult) =>
       `Play ${resultKindLabel(item.type).toLowerCase()} ${item.name}${item.type === "track" || item.type === "album" ? ` by ${item.subtitle}` : ""}`;
     area = (
@@ -848,7 +908,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         keyOf={item => `${item.type}:${item.id}`}
         size={covers ? COVER_TILE : ROW_TILE}
         maxColumns={covers ? 4 : 3}
-        top={resultKind === "all" && top ? (
+        top={topCard && top ? (
           <button
             type="button"
             aria-label={`Top result: ${label(top)}`}
@@ -896,7 +956,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             image={item.imageUrl}
             round={item.type === "artist"}
             title={item.name}
-            detail={resultKind === "all" ? resultDetail(item) : item.type === "artist" ? "Artist" : item.subtitle.replace(/^Playlist · /, "")}
+            detail={resultKind === "all" ? `${!topCard && `${item.type}:${item.id}` === topKey ? "Top result · " : ""}${resultDetail(item)}` : item.type === "artist" ? "Artist" : item.subtitle.replace(/^Playlist · /, "")}
             badge={item.explicit ? "E" : undefined}
             busy={playingKey === `${item.type}:${item.id}`}
             disabled={busy !== null || playingKey !== null}
@@ -989,7 +1049,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         {statusLine.kind === "busy" && slow && <span className="font-normal text-foreground/75"> Waking a speaker can take up to 20 seconds.</span>}
       </span>
       {statusLine.kind !== "busy" && status && (
-        <button type="button" aria-label="Dismiss" onClick={() => setStatus(null)} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full active:bg-black/10">
+        <button type="button" aria-label="Dismiss" onClick={() => setStatus(null)} className="-my-1 flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-black/10">
           <X className="h-6 w-6" />
         </button>
       )}
@@ -1038,8 +1098,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         }}
         onPointerUp={event => { draggingVolume.current = false; setVolumeTo(Number((event.target as HTMLInputElement).value)); }}
         onKeyUp={event => setVolumeTo(Number((event.target as HTMLInputElement).value))}
-        style={{ background: `linear-gradient(to right, hsl(var(--primary)) ${volumeNow}%, hsl(var(--muted)) ${volumeNow}%)` }}
-        className="h-3 flex-1 cursor-pointer appearance-none rounded-full [&::-moz-range-thumb]:h-9 [&::-moz-range-thumb]:w-9 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-4 [&::-moz-range-thumb]:border-card [&::-moz-range-thumb]:bg-primary [&::-webkit-slider-thumb]:h-9 [&::-webkit-slider-thumb]:w-9 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-4 [&::-webkit-slider-thumb]:border-card [&::-webkit-slider-thumb]:bg-primary [&::-webkit-slider-thumb]:shadow-md"
+        // A 56 px tall touch area with the 12 px track drawn across its middle.
+        style={{ background: `linear-gradient(to right, hsl(var(--primary)) ${volumeNow}%, hsl(var(--muted)) ${volumeNow}%) center / 100% 12px no-repeat` }}
+        className="h-14 flex-1 cursor-pointer appearance-none bg-transparent [&::-moz-range-thumb]:h-9 [&::-moz-range-thumb]:w-9 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-4 [&::-moz-range-thumb]:border-card [&::-moz-range-thumb]:bg-primary [&::-webkit-slider-thumb]:h-9 [&::-webkit-slider-thumb]:w-9 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-4 [&::-webkit-slider-thumb]:border-card [&::-webkit-slider-thumb]:bg-primary [&::-webkit-slider-thumb]:shadow-md"
       />
       <button type="button" aria-label="Louder" onClick={() => setVolumeTo(volumeNow + VOLUME_STEP)} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-border active:bg-muted">
         <Volume2 className="h-7 w-7" />

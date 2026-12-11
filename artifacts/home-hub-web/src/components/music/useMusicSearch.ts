@@ -78,6 +78,8 @@ export function useMusicSearch(url: string) {
       const answer = await response.json().catch(() => null) as SearchAnswer | null;
       if (mine !== latest.current) return;
       if (!response.ok || !answer) throw new Error(String(response.status));
+      // A parent changed the explicit setting: what was remembered was filtered the other way.
+      if (remembered.current.size && [...remembered.current.values()][0].answer.allowExplicit !== answer.allowExplicit) remembered.current.clear();
       show(answer);
       if (answer.results) {
         remembered.current.set(key, { at: Date.now(), answer });
