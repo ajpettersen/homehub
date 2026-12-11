@@ -72,23 +72,27 @@ export interface CalendarColor {
   vars?: React.CSSProperties;
 }
 
+/** A thin dark outline, so a pale colour (lime, baby blue) still shows as a dot or mark on light glass. */
+const PALE_EDGE = "shadow-[0_0_0_1px_rgba(0,0,0,0.28)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.3)]";
+
 /** Classes that read a person's colours from personVars (lib/personColors.ts). Text uses readable "ink" shades. */
 const PERSON_CLASSES: Omit<CalendarColor, "vars"> = {
-  dot: "[background:var(--pc-stripes)]",
+  dot: `[background:var(--pc-stripes)] ${PALE_EDGE}`,
   text: "text-[var(--pc-ink)] dark:text-[var(--pc-ink-dark)]",
-  soft: "bg-[color-mix(in_srgb,var(--pc)_16%,transparent)]",
+  soft: "bg-[color-mix(in_srgb,var(--pc)_24%,transparent)]",
   edge: "border-[var(--pc)]",
   bar: "bg-[var(--pc)] text-[var(--pc-fg)]",
   ring: "ring-[var(--pc)]",
 };
 
+// Bars carry white text, so each bar shade reads at 4.5:1 or better by day and by night.
 const PALETTE: CalendarColor[] = [
-  { dot: "bg-teal-500", text: "text-teal-700 dark:text-teal-300", soft: "bg-teal-500/12 dark:bg-teal-400/15", edge: "border-teal-500", bar: "bg-teal-600 text-white dark:bg-teal-500/85", ring: "ring-teal-500" },
-  { dot: "bg-violet-500", text: "text-violet-700 dark:text-violet-300", soft: "bg-violet-500/12 dark:bg-violet-400/15", edge: "border-violet-500", bar: "bg-violet-600 text-white dark:bg-violet-500/85", ring: "ring-violet-500" },
-  { dot: "bg-amber-500", text: "text-amber-700 dark:text-amber-300", soft: "bg-amber-500/14 dark:bg-amber-400/15", edge: "border-amber-500", bar: "bg-amber-600 text-white dark:bg-amber-500/85", ring: "ring-amber-500" },
-  { dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-300", soft: "bg-rose-500/12 dark:bg-rose-400/15", edge: "border-rose-500", bar: "bg-rose-600 text-white dark:bg-rose-500/85", ring: "ring-rose-500" },
-  { dot: "bg-sky-500", text: "text-sky-700 dark:text-sky-300", soft: "bg-sky-500/12 dark:bg-sky-400/15", edge: "border-sky-500", bar: "bg-sky-600 text-white dark:bg-sky-500/85", ring: "ring-sky-500" },
-  { dot: "bg-fuchsia-500", text: "text-fuchsia-700 dark:text-fuchsia-300", soft: "bg-fuchsia-500/12 dark:bg-fuchsia-400/15", edge: "border-fuchsia-500", bar: "bg-fuchsia-600 text-white dark:bg-fuchsia-500/85", ring: "ring-fuchsia-500" },
+  { dot: "bg-teal-500", text: "text-teal-700 dark:text-teal-300", soft: "bg-teal-500/15 dark:bg-teal-400/20", edge: "border-teal-500", bar: "bg-teal-700 text-white", ring: "ring-teal-500" },
+  { dot: "bg-violet-500", text: "text-violet-700 dark:text-violet-300", soft: "bg-violet-500/15 dark:bg-violet-400/20", edge: "border-violet-500", bar: "bg-violet-600 text-white", ring: "ring-violet-500" },
+  { dot: "bg-amber-500", text: "text-amber-700 dark:text-amber-300", soft: "bg-amber-500/18 dark:bg-amber-400/20", edge: "border-amber-500", bar: "bg-amber-700 text-white", ring: "ring-amber-500" },
+  { dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-300", soft: "bg-rose-500/15 dark:bg-rose-400/20", edge: "border-rose-500", bar: "bg-rose-600 text-white", ring: "ring-rose-500" },
+  { dot: "bg-sky-500", text: "text-sky-700 dark:text-sky-300", soft: "bg-sky-500/15 dark:bg-sky-400/20", edge: "border-sky-500", bar: "bg-sky-700 text-white", ring: "ring-sky-500" },
+  { dot: "bg-fuchsia-500", text: "text-fuchsia-700 dark:text-fuchsia-300", soft: "bg-fuchsia-500/15 dark:bg-fuchsia-400/20", edge: "border-fuchsia-500", bar: "bg-fuchsia-600 text-white", ring: "ring-fuchsia-500" },
 ];
 
 /**
@@ -122,7 +126,7 @@ export function PeopleDots({ event, className = "h-3 w-3" }: { event: KioskEvent
   return (
     <span className="flex shrink-0 items-center -space-x-1" aria-label={people.map(person => person.name).join(", ")}>
       {people.slice(0, 5).map(person => (
-        <span key={person.id} className={`${className} rounded-full ring-2 ring-white/80 dark:ring-black/40`} style={{ backgroundColor: person.color }} />
+        <span key={person.id} className={`${className} rounded-full ring-2 ring-white/80 dark:ring-black/40 ${PALE_EDGE}`} style={{ backgroundColor: person.color }} />
       ))}
     </span>
   );
@@ -302,6 +306,8 @@ function fitDay({ bars, events, room, barHeight, rowHeight, moreHeight, now, isT
 // ---------------------------------------------------------------------------
 
 const MORE_HEIGHT = 34;
+/** A big week block: a time chip and two lines of title at text-xl. */
+const WEEK_BIG_ROW = 96;
 const SMALL_MORE_HEIGHT = 28;
 
 function MoreLine({ hidden, small = false }: { hidden: number; small?: boolean }) {
@@ -326,23 +332,36 @@ function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "op
   );
 }
 
-/** One timed event as a two-line block (the 7-column week). */
-function EventBlock({ event, colors, now, height, dayPast = false, small = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; height: number; dayPast?: boolean; small?: boolean }) {
+/**
+ * One timed event as a block (the 7-column week): a solid edge in its
+ * colour(s) (several people show as stripes), its time on a chip in that
+ * colour (text chosen for contrast, so a pale colour still reads), and the
+ * title below. `big` blocks give the title two lines, for reading across a
+ * kitchen; small ones (short windows) keep one line.
+ */
+function EventBlock({ event, colors, now, height, dayPast = false, small = false, big = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; height: number; dayPast?: boolean; small?: boolean; big?: boolean }) {
   const color = colorOf(colors, event);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
+  const work = isWorkEvent(event);
+  const time = status === "now" ? "Now" : timeLabel(event.start);
   return (
     <div
       style={{ ...color.vars, height: height - 6 }}
-      className={`flex min-w-0 flex-col justify-center rounded-xl border-l-4 pl-2.5 pr-2 ${color.edge} ${isWorkEvent(event) ? "bg-muted/35" : color.soft} ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
+      className={`relative flex min-w-0 flex-col justify-center overflow-hidden rounded-xl pr-2 ${big ? "gap-1 pl-3.5" : "pl-3"} ${work ? "bg-muted/35" : color.soft} ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
     >
-      <span className={`truncate font-bold leading-tight tabular-nums ${small ? "text-sm" : "text-base"} ${color.text}`}>
-        {status === "now" ? "Now" : status === "soon" ? `Soon · ${timeLabel(event.start)}` : timeLabel(event.start)}
+      <span className={`absolute inset-y-0 left-0 ${big ? "w-1.5" : "w-1"} ${color.dot} ${work ? "opacity-60" : ""}`} aria-hidden="true" />
+      <span className="flex min-w-0 items-center gap-1.5">
+        {work ? (
+          <span className={`truncate font-bold leading-tight tabular-nums ${small ? "text-sm" : big ? "text-lg" : "text-base"} ${color.text}`}>{time}</span>
+        ) : (
+          <span className={`shrink-0 rounded-md px-1.5 font-bold tabular-nums ${small ? "text-sm leading-5" : big ? "text-lg leading-6" : "text-base leading-6"} ${color.bar}`}>{time}</span>
+        )}
+        {status === "soon" && <span className={`min-w-0 truncate font-bold ${small ? "text-sm" : "text-base"} ${color.text}`}>Soon</span>}
+        {work && <WorkMark className="ml-auto h-4 w-4" />}
       </span>
-      <span className={`flex min-w-0 items-center gap-1 leading-snug ${small ? "text-base" : "text-lg"} ${isWorkEvent(event) ? WORK_TITLE : "font-semibold"}`}>
-        {isWorkEvent(event) && <WorkMark className="h-3.5 w-3.5" />}
-        <PeopleDots event={event} className="h-2.5 w-2.5" />
-        <span className="truncate">{event.title}</span>
+      <span className={`min-w-0 ${big ? "line-clamp-2 text-xl leading-tight" : `truncate leading-snug ${small ? "text-base" : "text-lg"}`} ${work ? WORK_TITLE : "font-semibold text-foreground"}`}>
+        {event.title}
       </span>
     </div>
   );
@@ -381,13 +400,13 @@ function Legend({ colors, events }: { colors: Map<string, CalendarColor>; events
     <ul className="flex min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden" aria-label="Colours">
       {[...people.values()].map(person => (
         <li key={`p-${person.id}`} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
-          <span className="h-3.5 w-3.5 shrink-0 rounded-full" style={{ backgroundColor: person.color }} />
+          <span className={`h-4 w-4 shrink-0 rounded-full ${PALE_EDGE}`} style={{ backgroundColor: person.color }} />
           <span className="max-w-[9rem] truncate">{person.name}</span>
         </li>
       ))}
       {shownCalendars.map(([name, color]) => (
         <li key={`c-${name}`} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
-          <span className={`h-3.5 w-3.5 shrink-0 rounded-full ${color.dot}`} />
+          <span className={`h-4 w-4 shrink-0 rounded-full ${color.dot}`} />
           <span className="max-w-[9rem] truncate">{name}</span>
         </li>
       ))}
@@ -406,8 +425,11 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
 }) {
   const maxLanes = tight ? 0 : shape.compact ? 1 : shape.short ? 2 : 3;
   const lanes = Math.min(maxLanes, week.lanes);
-  const laneHeight = shape.compact ? 30 : 36;
-  const rowHeight = tight ? 48 : shape.compact ? 52 : 64;
+  const laneHeight = shape.compact ? 30 : 42;
+  // Big two-line blocks wherever there's the height (a landscape tablet and up),
+  // so titles read across a kitchen: fewer per day, "+N more" for the rest.
+  const big = !tight && !shape.compact;
+  const rowHeight = tight ? 48 : shape.compact ? 52 : WEEK_BIG_ROW;
   const todayIndex = week.days.indexOf(today);
   return (
     <div
@@ -439,7 +461,7 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
             style={{ gridColumn: index + 1, gridRow: 1 }}
             className={`flex min-w-0 items-baseline justify-center gap-2 px-1 ${tight ? "h-9 pt-1" : shape.compact ? "min-h-12 pt-1" : "min-h-12 pb-1 pt-2"} ${day < today ? "opacity-55" : ""}`}
           >
-            <span className={`truncate font-bold uppercase tracking-wide ${tight ? "text-base" : "text-lg"} ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
+            <span className={`truncate font-bold uppercase tracking-wide ${tight ? "text-base" : shape.compact ? "text-lg" : "text-xl"} ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
             <span className={`font-serif font-semibold tabular-nums ${tight ? "text-xl" : shape.compact ? "text-2xl" : "text-3xl"} ${isToday ? "text-primary" : ""}`}>{dayNumber(day)}</span>
           </button>
         );
@@ -453,7 +475,7 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
           style={{ gridColumn: `${bar.from + 1} / ${bar.to + 2}`, gridRow: bar.lane + 2 }}
           className="flex min-w-0 items-center px-0.5 py-[3px]"
         >
-          <BarPill bar={bar} colors={colors} className={`h-full w-full ${shape.compact ? "text-base" : "text-lg"}`} />
+          <BarPill bar={bar} colors={colors} className={`h-full w-full ${shape.compact ? "text-base" : "text-xl"}`} />
         </button>
       ))}
       {week.days.map((day, index) => (
@@ -467,8 +489,9 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
           now={now}
           today={today}
           rowHeight={rowHeight}
-          barHeight={shape.compact || tight ? 32 : 38}
+          barHeight={shape.compact || tight ? 32 : 44}
           small={tight}
+          big={big}
           loading={loading}
           onOpen={onOpen}
         />
@@ -477,9 +500,9 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
   );
 }
 
-function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, barHeight, small, loading, onOpen }: {
+function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, barHeight, small, big, loading, onOpen }: {
   day: string; index: number; week: Week; lanes: number; colors: Map<string, CalendarColor>; now: Date; today: string;
-  rowHeight: number; barHeight: number; small: boolean; loading: boolean; onOpen: (day: string) => void;
+  rowHeight: number; barHeight: number; small: boolean; big: boolean; loading: boolean; onOpen: (day: string) => void;
 }) {
   const [ref, size] = useSize<HTMLDivElement>();
   const events = week.timed[index];
@@ -500,13 +523,13 @@ function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, bar
             <BarPill
               bar={{ event: bar.event, openStart: bar.from < index || bar.openStart, openEnd: bar.to > index || bar.openEnd }}
               colors={colors}
-              className="h-full w-full text-base"
+              className={`h-full w-full ${big ? "text-lg" : "text-base"}`}
             />
           </div>
         ))}
         {fit.events.map(event => (
           <div key={event.id} style={{ height: rowHeight }} className="flex shrink-0 flex-col justify-start">
-            <EventBlock event={event} colors={colors} now={now} height={rowHeight} dayPast={day < today} small={small} />
+            <EventBlock event={event} colors={colors} now={now} height={rowHeight} dayPast={day < today} small={small} big={big} />
           </div>
         ))}
         {fit.hidden > 0 && <MoreLine hidden={fit.hidden} small={small} />}
