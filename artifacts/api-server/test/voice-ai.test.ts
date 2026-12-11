@@ -171,7 +171,7 @@ check("the request: allowed tools only, data as quoted user content, no retries,
   assert.deepEqual(body.reasoning, { effort: "low" });
   assert.deepEqual(options, { timeout: 6000, maxRetries: 0 });
   const names = (body.tools as typeof VOICE_AI_TOOLS).map(tool => tool.name).sort();
-  assert.deepEqual(names, ["add_reminder", "cancel_timer", "complete_chore", "music_control", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
+  assert.deepEqual(names, ["add_reminder", "cancel_timer", "complete_chore", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
   for (const tool of VOICE_AI_TOOLS) {
     assert.equal(tool.strict, true, tool.name);
     assert.equal(tool.parameters.additionalProperties, false, tool.name);
@@ -215,6 +215,49 @@ check("with general questions off, the rules say so", async () => {
 // Tool calls → actions
 
 const said = (words: string) => ({ localTime: context.localTime, said: words, timers: context.timers });
+
+// ---------------------------------------------------------------------------
+// Sonos rooms
+
+check("music_rooms: only real rooms the person named, with a rooms word", () => {
+  const rooms = { ...said(""), roomNames: ["Kitchen", "Living Room", "Upstairs Bath"] };
+  const call = (args: unknown, words: string) => aiCallToAction({ name: "music_rooms", args }, { ...rooms, said: words });
+  assert.deepEqual(call({ action: "everywhere", rooms: [] }, "put the music on everywhere"), { type: "rooms.everywhere" });
+  assert.deepEqual(call({ action: "add", rooms: ["kitchen"] }, "can the kitchen have the music too"), { type: "rooms.add", rooms: ["Kitchen"] });
+  assert.deepEqual(call({ action: "move", rooms: ["Living Room"] }, "move the songs to the living room"), { type: "rooms.move", rooms: ["Living Room"] });
+  assert.deepEqual(call({ action: "stop", rooms: ["Upstairs Bath"] }, "stop the music upstairs"), { type: "rooms.stop", rooms: ["Upstairs Bath"] });
+  assert.deepEqual(call({ action: "quieter", rooms: ["Kitchen"] }, "the kitchen is way too loud"), { type: "rooms.volume", rooms: ["Kitchen"], change: "down", percent: 10 });
+  const nope = (args: unknown, words: string) => assert.equal(call(args, words).type, "not_understood", words);
+  nope({ action: "everywhere", rooms: [] }, "play some music");
+  nope({ action: "add", rooms: ["Garage"] }, "add the garage to the music");
+  nope({ action: "add", rooms: ["Kitchen"] }, "add the living room too");
+  nope({ action: "stop", rooms: ["Kitchen"] }, "what's for dinner in the kitchen");
+  nope({ action: "follow", rooms: ["Kitchen"] }, "follow the kitchen music");
+  nope({ action: "add", rooms: [] }, "add the kitchen too");
+  assert.equal(aiCallToAction({ name: "music_rooms", args: { action: "everywhere", rooms: [] } }, said("play it everywhere")).type, "not_understood", "no Sonos, no rooms");
+});
+
+check("the household data lists Sonos rooms by group", () => {
+  const text = describeHousehold({ ...context, rooms: [
+    { rooms: ["Kitchen", "Living Room"], playing: "Here Comes the Sun", isPlaying: true, volume: 30 },
+    { rooms: ["Basement"], playing: null, isPlaying: false, volume: 20 },
+  ] });
+  assert.match(text, /Sonos rooms .*Kitchen \+ Living Room: playing "Here Comes the Sun" \(volume 30\); Basement: off\./);
+  assert.doesNotMatch(describeHousehold(context), /Sonos/);
+});
+
+check("room phrases are matched without the AI when Sonos is connected", () => {
+  const roomNames = ["Kitchen", "Basement", "Upstairs Hall"];
+  const everywhere = parseVoiceCommand("Play it everywhere", { roomNames });
+  assert.deepEqual(everywhere, { type: "rooms.everywhere" });
+  assert.equal(voiceNeedsAi(everywhere, "Play it everywhere"), false);
+  assert.deepEqual(parseVoiceCommand("Remove the basement.", { roomNames }), { type: "rooms.stop", rooms: ["Basement"] });
+  assert.deepEqual(parseVoiceCommand("Hey HomeHub, stop the music upstairs please", { roomNames }), { type: "rooms.stop", rooms: ["Upstairs Hall"] });
+  // Without Sonos, the old meanings stay.
+  assert.equal(parseVoiceCommand("remove the basement").type, "refused");
+  assert.equal(parseVoiceCommand("turn it up in the kitchen", { roomNames }).type, "music.volume");
+});
+
 
 check("each action tool becomes the matching ordinary action", () => {
   assert.deepEqual(aiCallToAction({ name: "start_timer", args: { seconds: 900, label: "pasta" } }, said("make it 15")), { type: "timer.start", seconds: 900, label: "pasta" });

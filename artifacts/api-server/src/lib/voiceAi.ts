@@ -30,6 +30,7 @@ import {
   speakTime,
   type VoiceAction,
 } from "./voiceCommands";
+import { ROOM_VOLUME_STEP, roomNamedIn } from "./voiceSonos";
 
 /**
  * Reasons well and is OpenAI's "fast responses" model (Responses API; tool
@@ -74,6 +75,8 @@ export interface AiMusic {
   playlists: string[];
 }
 export interface ScreenTimer { id: string; label: string; secondsLeft: number }
+/** One Sonos group: rooms that play the same music. */
+export interface AiRoomGroup { rooms: string[]; playing: string | null; isPlaying: boolean; volume: number | null }
 
 export interface VoiceAiContext {
   /** "Thursday, December 10, 2026" */
@@ -91,6 +94,8 @@ export interface VoiceAiContext {
   /** null = weather not set up or not reachable. */
   weather: AiWeather | null;
   music: AiMusic;
+  /** Sonos rooms, grouped as they play now. Absent when Sonos isn't connected. */
+  rooms?: AiRoomGroup[];
   /** Sent by the screen, which runs them. */
   timers: ScreenTimer[];
   /** The household admin's switch in Settings → Voice. */
@@ -160,6 +165,15 @@ export function describeHousehold(context: VoiceAiContext): string {
     lines.push(`Household playlists: ${context.music.playlists.length ? context.music.playlists.slice(0, 30).map(name => clip(name, 60)).join("; ") : "none"}.`);
   }
 
+  if (context.rooms?.length) {
+    const groups = context.rooms.slice(0, 16).map(group => {
+      const names = group.rooms.slice(0, 16).map(name => clip(name, 40)).join(" + ");
+      if (!group.playing) return `${names}: off`;
+      return `${names}: ${group.isPlaying ? "playing" : "paused"} "${clip(group.playing)}"${group.volume !== null ? ` (volume ${group.volume})` : ""}`;
+    });
+    lines.push(`Sonos rooms (rooms joined with + play the same music): ${groups.join("; ")}.`);
+  }
+
   lines.push(context.timers.length === 0
     ? "Timers on this screen: none."
     : `Timers on this screen (cancel by number): ${context.timers.slice(0, MAX_SCREEN_TIMERS).map((timer, index) => `#${index + 1} ${clip(timer.label, 30)} (${timer.secondsLeft > 0 ? `${minutesAndSeconds(timer.secondsLeft)} left` : "ringing"})`).join("; ")}.`);
@@ -174,7 +188,7 @@ export function systemPrompt(generalQuestions: boolean): string {
   return [
     "You are the voice of a family's kitchen wall screen. Children often talk to it on their own. Be warm, brief and practical.",
     "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, the forecast, music, the screen's timers, the kids' fantasy football teams (if listed) and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
-    "To do something, call a tool. The tools are everything you can do: start or cancel timers, add a one-off reminder for today or tomorrow (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood), or find any song, artist, album or playlist on Spotify by name with play_music. You may call up to three action tools for one request.",
+    "To do something, call a tool. The tools are everything you can do: start or cancel timers, add a one-off reminder for today or tomorrow (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood), or find any song, artist, album or playlist on Spotify by name with play_music. If the household data lists Sonos rooms, music_rooms chooses where music plays: everywhere, add rooms to what's playing, move it to rooms, stop it in rooms, or turn rooms up or down. You may call up to three action tools for one request.",
     "Always finish by calling say with what to tell them. After an action, wait for its result before saying it worked. If an action failed, say so plainly.",
     generalQuestions
       ? "You may also answer simple general-knowledge questions a child might ask, like spelling, arithmetic, unit conversions and basic facts, with kind \"general\". You can't look anything up, so don't answer about news, sports scores (other than the household's own fantasy teams in the data), prices or anything else that changes."
@@ -235,6 +249,10 @@ export const VOICE_AI_TOOLS = [
     kind: { type: "string", enum: ["any", "track", "artist", "album", "playlist"], description: "What was asked for, or any." },
     speaker: { ...NULLABLE_STRING, description: "A speaker name from the household data, or null." },
   }),
+  tool("music_rooms", "Choose which Sonos rooms play the music that's on: everywhere, add rooms, move it to rooms, stop it in rooms, or turn rooms louder or quieter.", {
+    action: { type: "string", enum: ["everywhere", "add", "move", "stop", "louder", "quieter"] },
+    rooms: { type: "array", items: { type: "string" }, description: "Room names exactly as in the household data; empty for everywhere." },
+  }),
   tool("say", "What to say out loud. Call it last, once.", {
     reply: { type: "string", description: "One or two short sentences (up to four for a summary)." },
     kind: { type: "string", enum: ["household", "general", "refuse", "unclear", "done"], description: "household: about the family's day; general: general knowledge; refuse; unclear; done: reporting actions." },
@@ -277,6 +295,8 @@ const CUES = {
   music: /\b(music|songs?|tracks?|tunes|volume|louder|quieter|softer|pause|unpause|resume|skip|playlists?|speakers?|put on|turn (?:it|the music|that) (?:up|down))\b|(?<!\b(?:the|a|school|class|kids'?) )\bplay\b/,
   // Saying a chore is finished. complete_chore also needs a word from the
   // chore's own name (see choreNamed).
+  // Where music plays (Sonos). music_rooms also needs the room's own name said (see roomNamedIn).
+  rooms: /\b(music|songs?|play|playing|add|move|stop|turn|louder|quieter|softer|volume|speakers?|everywhere|too|off|loud)\b/,
   chore: /\b(done|finished|finish|completed?|check(?:ed)? off|tick(?:ed)? off|cross(?:ed)? off|mark(?:ed)?|fed|walked|cleaned|emptied|took out|vacuumed|swept|mopped|folded|washed|unloaded|loaded|cleared|watered|practi[cs]ed|brushed|tidied|wiped|dusted|mowed|raked|scooped)\b/,
 };
 
@@ -307,7 +327,7 @@ const notUnderstood = (): VoiceAction => ({ type: "not_understood", reply: NOT_U
  * that doesn't fit (unknown tool, wrong types, out-of-range numbers, no
  * matching word in what was said) becomes not_understood.
  */
-export function aiCallToAction(call: { name: string; args: unknown }, context: { localTime: string; said: string; timers: ScreenTimer[] }): VoiceAction {
+export function aiCallToAction(call: { name: string; args: unknown }, context: { localTime: string; said: string; timers: ScreenTimer[]; roomNames?: string[] }): VoiceAction {
   if (typeof call.args !== "object" || call.args === null) return notUnderstood();
   const a = call.args as Record<string, unknown>;
   const label = () => str(a.label, 40);
@@ -375,10 +395,35 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
       const prefer = kind === "track" || kind === "artist" || kind === "album" || kind === "playlist" ? kind : null;
       return { type: "music.playlist", name: query.toLowerCase(), speaker: speaker(), prefer };
     }
+    case "music_rooms": {
+      const action = a.action;
+      const roomNames = context.roomNames ?? [];
+      if (roomNames.length === 0 || !cueAllows("rooms", context.said)) return notUnderstood();
+      if (action === "everywhere") {
+        return /\b(everywhere|every room|all (?:the )?rooms|whole house|all over|all (?:the )?speakers)\b/.test(plainWords(context.said)) ? { type: "rooms.everywhere" } : notUnderstood();
+      }
+      if (!Array.isArray(a.rooms) || a.rooms.length === 0 || a.rooms.length > 16) return notUnderstood();
+      // Only real rooms, and only ones the person actually named (a calendar title can't pick them).
+      const rooms: string[] = [];
+      for (const raw of a.rooms) {
+        const name = roomNames.find(room => room.toLowerCase() === str(raw, 80)?.toLowerCase());
+        if (!name || !roomNamedIn(name, context.said)) return notUnderstood();
+        if (!rooms.includes(name)) rooms.push(name);
+      }
+      switch (action) {
+        case "add": return { type: "rooms.add", rooms };
+        case "move": return { type: "rooms.move", rooms };
+        case "stop": return { type: "rooms.stop", rooms };
+        case "louder": return { type: "rooms.volume", rooms, change: "up", percent: ROOM_VOLUME_STEP };
+        case "quieter": return { type: "rooms.volume", rooms, change: "down", percent: ROOM_VOLUME_STEP };
+        default: return notUnderstood();
+      }
+    }
     default:
       return notUnderstood();
   }
 }
+
 
 // ---------------------------------------------------------------------------
 // The client (anything shaped like the OpenAI SDK) and moderation
@@ -504,7 +549,7 @@ export async function runVoiceAi(
       } else if (actions.length >= VOICE_AI_MAX_ACTIONS) {
         result = "Not done: that's the most actions for one request.";
       } else {
-        let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers });
+        let action = aiCallToAction({ name: call.name!, args }, { localTime: context.localTime, said: heard, timers: context.timers, roomNames: context.rooms?.flatMap(group => group.rooms) });
         if (action.type === "reminder.add") {
           // Saved and spoken later, so the model's words are checked first.
           const flagged = await isFlagged(client, [action.title]).catch(() => true);
