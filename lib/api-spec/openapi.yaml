@@ -2302,7 +2302,7 @@ paths:
     post:
       operationId: updateWorkoutSessionStatus
       tags: [workouts]
-      summary: Skip, cancel, or dismiss a workout session follow-up
+      summary: Skip, cancel, or dismiss a planned workout
       parameters:
         - name: id
           in: path
@@ -2316,6 +2316,23 @@ paths:
       responses:
         "200":
           description: Updated session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkoutDetail" }
+
+  /workout-sessions/{id}/reopen:
+    post:
+      operationId: reopenWorkoutSession
+      tags: [workouts]
+      summary: Uncheck a planned workout that was checked off by mistake
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The workout, back on the plan
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WorkoutDetail" }
@@ -2519,6 +2536,25 @@ paths:
       responses:
         "200":
           description: Editable week plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkoutWeekPlan"
+
+  /ai/workout-import:
+    post:
+      operationId: importWorkoutPlan
+      tags: [ai, workouts]
+      summary: Turn a pasted workout plan (text or screenshot) into an editable week plan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WorkoutImportInput"
+      responses:
+        "200":
+          description: Editable week plan for review; nothing is saved
           content:
             application/json:
               schema:
@@ -3442,6 +3478,15 @@ components:
         preferences:
           $ref: "#/components/schemas/WorkoutPreferencesInput"
 
+    WorkoutImportInput:
+      type: object
+      additionalProperties: false
+      required: [weekStart]
+      properties:
+        weekStart: { type: string, format: date }
+        text: { type: string, maxLength: 20000 }
+        image: { type: string, maxLength: 12000000 }
+
     WorkoutWeekPlanItem:
       type: object
       additionalProperties: false
@@ -3466,7 +3511,7 @@ components:
         timezone: { type: string }
         items:
           type: array
-          maxItems: 7
+          maxItems: 21
           items:
             $ref: "#/components/schemas/WorkoutWeekPlanItem"
 
@@ -3480,7 +3525,7 @@ components:
         items:
           type: array
           minItems: 1
-          maxItems: 7
+          maxItems: 21
           items:
             $ref: "#/components/schemas/WorkoutWeekPlanItem"
 

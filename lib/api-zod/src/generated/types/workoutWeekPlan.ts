@@ -10,6 +10,6 @@ import type { WorkoutWeekPlanItem } from './workoutWeekPlanItem';
 export interface WorkoutWeekPlan {
   weekStart: Date;
   timezone: string;
-  /** @maxItems 7 */
+  /** @maxItems 21 */
   items: WorkoutWeekPlanItem[];
 }

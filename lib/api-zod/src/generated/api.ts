@@ -2999,7 +2999,7 @@ export const CompleteWorkoutSessionResponse = zod.object({
 
 
 /**
- * @summary Skip, cancel, or dismiss a workout session follow-up
+ * @summary Skip, cancel, or dismiss a planned workout
  */
 export const UpdateWorkoutSessionStatusParams = zod.object({
   "id": zod.coerce.string()
@@ -3064,6 +3064,73 @@ export const UpdateWorkoutSessionStatusResponse = zod.object({
   "weightLbs": zod.number().min(updateWorkoutSessionStatusResponseExercisesItemWeightLbsMin).max(updateWorkoutSessionStatusResponseExercisesItemWeightLbsMax).nullish(),
   "durationSeconds": zod.number().min(1).max(updateWorkoutSessionStatusResponseExercisesItemDurationSecondsMax).nullish(),
   "notes": zod.string().max(updateWorkoutSessionStatusResponseExercisesItemNotesMax).nullish()
+})),
+  "createdAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Uncheck a planned workout that was checked off by mistake
+ */
+export const ReopenWorkoutSessionParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const reopenWorkoutSessionResponseScheduledTimeRegExp = new RegExp('^\\d{2}:\\d{2}$');
+export const reopenWorkoutSessionResponseTitleMax = 160;
+
+export const reopenWorkoutSessionResponseDurationMinutesMax = 1440;
+
+export const reopenWorkoutSessionResponseNotesMax = 4000;
+
+export const reopenWorkoutSessionResponseExercisesItemNameMax = 120;
+
+export const reopenWorkoutSessionResponseExercisesItemSetsMax = 100;
+
+export const reopenWorkoutSessionResponseExercisesItemRepsMax = 1000;
+
+export const reopenWorkoutSessionResponseExercisesItemWeightLbsMin = 0;
+export const reopenWorkoutSessionResponseExercisesItemWeightLbsMax = 5000;
+
+export const reopenWorkoutSessionResponseExercisesItemDurationSecondsMax = 86400;
+
+export const reopenWorkoutSessionResponseExercisesItemNotesMax = 500;
+
+
+
+export const ReopenWorkoutSessionResponse = zod.object({
+  "id": zod.string(),
+  "memberId": zod.string(),
+  "memberName": zod.string(),
+  "participantIds": zod.array(zod.string()),
+  "participants": zod.array(zod.object({
+  "id": zod.string(),
+  "name": zod.string(),
+  "color": zod.string()
+})),
+  "workoutDate": zod.coerce.date(),
+  "scheduledDate": zod.coerce.date().nullable(),
+  "scheduledTime": zod.string().regex(reopenWorkoutSessionResponseScheduledTimeRegExp).nullable(),
+  "scheduledTimezone": zod.string().nullable(),
+  "sessionStatus": zod.enum(['scheduled', 'completed', 'skipped', 'missed', 'cancelled']),
+  "sessionKind": zod.enum(['weekly_plan', 'ad_hoc']),
+  "completedAt": zod.coerce.date().nullable(),
+  "followUpDismissedAt": zod.coerce.date().nullable(),
+  "rescheduledFromWorkoutId": zod.string().nullable(),
+  "title": zod.string().min(1).max(reopenWorkoutSessionResponseTitleMax),
+  "durationMinutes": zod.number().min(1).max(reopenWorkoutSessionResponseDurationMinutesMax).nullish(),
+  "notes": zod.string().max(reopenWorkoutSessionResponseNotesMax).nullish(),
+  "exercises": zod.array(zod.object({
+  "id": zod.string(),
+  "workoutId": zod.string(),
+  "name": zod.string().min(1).max(reopenWorkoutSessionResponseExercisesItemNameMax),
+  "libraryExerciseId": zod.string().nullish(),
+  "muscleGroups": zod.array(zod.enum(['full_body', 'chest', 'back', 'shoulders', 'arms', 'core', 'glutes', 'quadriceps', 'hamstrings', 'calves', 'cardio', 'mobility'])),
+  "sets": zod.number().min(1).max(reopenWorkoutSessionResponseExercisesItemSetsMax).nullish(),
+  "reps": zod.number().min(1).max(reopenWorkoutSessionResponseExercisesItemRepsMax).nullish(),
+  "weightLbs": zod.number().min(reopenWorkoutSessionResponseExercisesItemWeightLbsMin).max(reopenWorkoutSessionResponseExercisesItemWeightLbsMax).nullish(),
+  "durationSeconds": zod.number().min(1).max(reopenWorkoutSessionResponseExercisesItemDurationSecondsMax).nullish(),
+  "notes": zod.string().max(reopenWorkoutSessionResponseExercisesItemNotesMax).nullish()
 })),
   "createdAt": zod.coerce.date()
 })
@@ -3511,7 +3578,7 @@ export const generateWorkoutWeekPlanResponseItemsItemWorkoutExercisesItemNotesMa
 
 export const generateWorkoutWeekPlanResponseItemsItemWorkoutExercisesMax = 30;
 
-export const generateWorkoutWeekPlanResponseItemsMax = 7;
+export const generateWorkoutWeekPlanResponseItemsMax = 21;
 
 
 
@@ -3538,6 +3605,77 @@ export const GenerateWorkoutWeekPlanResponse = zod.object({
 })).min(1).max(generateWorkoutWeekPlanResponseItemsItemWorkoutExercisesMax)
 })
 })).max(generateWorkoutWeekPlanResponseItemsMax)
+})
+
+
+/**
+ * @summary Turn a pasted workout plan (text or screenshot) into an editable week plan
+ */
+export const importWorkoutPlanBodyTextMax = 20000;
+
+export const importWorkoutPlanBodyImageMax = 12000000;
+
+
+
+export const ImportWorkoutPlanBody = zod.object({
+  "weekStart": zod.coerce.date(),
+  "text": zod.string().max(importWorkoutPlanBodyTextMax).optional(),
+  "image": zod.string().max(importWorkoutPlanBodyImageMax).optional()
+})
+
+export const importWorkoutPlanResponseItemsItemParticipantIdsMax = 20;
+
+export const importWorkoutPlanResponseItemsItemWorkoutTitleMax = 160;
+
+export const importWorkoutPlanResponseItemsItemWorkoutDurationMinutesMax = 1440;
+
+export const importWorkoutPlanResponseItemsItemWorkoutNotesMax = 4000;
+
+export const importWorkoutPlanResponseItemsItemWorkoutRationaleMax = 2000;
+
+export const importWorkoutPlanResponseItemsItemWorkoutExercisesItemNameMax = 120;
+
+
+export const importWorkoutPlanResponseItemsItemWorkoutExercisesItemSetsMax = 100;
+
+export const importWorkoutPlanResponseItemsItemWorkoutExercisesItemRepsMax = 1000;
+
+export const importWorkoutPlanResponseItemsItemWorkoutExercisesItemWeightLbsMin = 0;
+export const importWorkoutPlanResponseItemsItemWorkoutExercisesItemWeightLbsMax = 5000;
+
+export const importWorkoutPlanResponseItemsItemWorkoutExercisesItemDurationSecondsMax = 86400;
+
+export const importWorkoutPlanResponseItemsItemWorkoutExercisesItemNotesMax = 500;
+
+export const importWorkoutPlanResponseItemsItemWorkoutExercisesMax = 30;
+
+export const importWorkoutPlanResponseItemsMax = 21;
+
+
+
+export const ImportWorkoutPlanResponse = zod.object({
+  "weekStart": zod.coerce.date(),
+  "timezone": zod.string(),
+  "items": zod.array(zod.object({
+  "workoutDate": zod.coerce.date(),
+  "participantIds": zod.array(zod.string()).min(1).max(importWorkoutPlanResponseItemsItemParticipantIdsMax),
+  "workout": zod.object({
+  "intent": zod.enum(['plan', 'log_completed']).optional().describe('Whether this draft is meant for a future workout plan or records an already completed workout. Older saved drafts may omit this and are treated as plans.'),
+  "title": zod.string().min(1).max(importWorkoutPlanResponseItemsItemWorkoutTitleMax),
+  "durationMinutes": zod.number().min(1).max(importWorkoutPlanResponseItemsItemWorkoutDurationMinutesMax),
+  "notes": zod.string().max(importWorkoutPlanResponseItemsItemWorkoutNotesMax).nullable(),
+  "rationale": zod.string().min(1).max(importWorkoutPlanResponseItemsItemWorkoutRationaleMax),
+  "exercises": zod.array(zod.object({
+  "name": zod.string().min(1).max(importWorkoutPlanResponseItemsItemWorkoutExercisesItemNameMax),
+  "muscleGroups": zod.array(zod.enum(['full_body', 'chest', 'back', 'shoulders', 'arms', 'core', 'glutes', 'quadriceps', 'hamstrings', 'calves', 'cardio', 'mobility'])).min(1),
+  "sets": zod.number().min(1).max(importWorkoutPlanResponseItemsItemWorkoutExercisesItemSetsMax).nullable(),
+  "reps": zod.number().min(1).max(importWorkoutPlanResponseItemsItemWorkoutExercisesItemRepsMax).nullable(),
+  "weightLbs": zod.number().min(importWorkoutPlanResponseItemsItemWorkoutExercisesItemWeightLbsMin).max(importWorkoutPlanResponseItemsItemWorkoutExercisesItemWeightLbsMax).nullable(),
+  "durationSeconds": zod.number().min(1).max(importWorkoutPlanResponseItemsItemWorkoutExercisesItemDurationSecondsMax).nullable(),
+  "notes": zod.string().max(importWorkoutPlanResponseItemsItemWorkoutExercisesItemNotesMax).nullable()
+})).min(1).max(importWorkoutPlanResponseItemsItemWorkoutExercisesMax)
+})
+})).max(importWorkoutPlanResponseItemsMax)
 })
 
 
@@ -3573,7 +3711,7 @@ export const saveWorkoutWeekPlanBodyItemsItemWorkoutExercisesItemNotesMax = 500;
 
 export const saveWorkoutWeekPlanBodyItemsItemWorkoutExercisesMax = 30;
 
-export const saveWorkoutWeekPlanBodyItemsMax = 7;
+export const saveWorkoutWeekPlanBodyItemsMax = 21;
 
 
 

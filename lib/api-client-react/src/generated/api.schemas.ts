@@ -592,6 +592,14 @@ export interface WorkoutWeekPlanInput {
   preferences?: WorkoutPreferencesInput;
 }
 
+export interface WorkoutImportInput {
+  weekStart: string;
+  /** @maxLength 20000 */
+  text?: string;
+  /** @maxLength 12000000 */
+  image?: string;
+}
+
 export interface WorkoutWeekPlanItem {
   workoutDate: string;
   /**
@@ -605,7 +613,7 @@ export interface WorkoutWeekPlanItem {
 export interface WorkoutWeekPlan {
   weekStart: string;
   timezone: string;
-  /** @maxItems 7 */
+  /** @maxItems 21 */
   items: WorkoutWeekPlanItem[];
 }
 
@@ -619,7 +627,7 @@ export interface SaveWorkoutWeekPlanInput {
   timezone: string;
   /**
      * @minItems 1
-     * @maxItems 7
+     * @maxItems 21
      */
   items: WorkoutWeekPlanItem[];
 }

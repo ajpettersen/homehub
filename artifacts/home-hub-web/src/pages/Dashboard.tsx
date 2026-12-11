@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  useCompleteWorkoutSession, useGetDashboard, useGetOverdueWorkoutSessions, useUpdateWorkoutSessionStatus,
-  getGetDashboardQueryKey, getGetOverdueWorkoutSessionsQueryKey, getGetWorkoutsQueryKey, getGetWorkoutSessionsQueryKey,
+  useGetDashboard,
+  getGetDashboardQueryKey,
   useListAiMemories, getListAiMemoriesQueryKey, useDeleteAiMemory,
   getGetChoresQueryKey, getGetMealPlansQueryKey, getGetGroceryListsQueryKey,
   getGetMaintenanceTasksQueryKey, useGetMe, getGetMeQueryKey, type HomeHubWebTab
@@ -14,7 +14,7 @@ import { HomeThermostats } from "@/components/thermostats/Thermostats";
 import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
 import {
   CheckCircle2, Clock, Utensils, AlertTriangle, CheckSquare,
-  Sparkles, Send, Paperclip, X, Loader2, Brain, ChevronDown, ChevronUp, Bell, Check, MessageSquare,
+  Sparkles, Send, Paperclip, X, Loader2, Brain, ChevronDown, ChevronUp, MessageSquare,
 } from "lucide-react";
 import { format } from "date-fns";
 import { formatDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -533,19 +533,6 @@ function HouseholdChat({ defaultExpanded }: { defaultExpanded: boolean }) {
   );
 }
 
-function overdueWorkoutQuestion(scheduledDate: string | null, workoutDate: string): string {
-  const dateStr = scheduledDate ?? workoutDate;
-  const [year, month, day] = dateStr.split('-').map(Number);
-  const scheduled = new Date(year, month - 1, day);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const daysAgo = Math.max(1, Math.round((today.getTime() - scheduled.getTime()) / 86_400_000));
-
-  return daysAgo === 1
-    ? "Did you complete your workout yesterday?"
-    : `Did you complete your workout ${daysAgo} days ago?`;
-}
-
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 
 export default function Dashboard() {
@@ -558,7 +545,6 @@ export default function Dashboard() {
   const showMeals = tabOn("meals");
   const showTodos = tabOn("tasks");
   const showMaintenance = tabOn("properties");
-  const showWorkouts = tabOn("workouts");
   const showTasksArea = showTodos || showMaintenance;
   const summaryCardCount = [showChores, showMeals, showTasksArea].filter(Boolean).length;
   const dashboardParams = { timezone: getResolvedTimeZone() };
@@ -569,22 +555,6 @@ export default function Dashboard() {
     isError,
     refetch: retryDashboard,
   } = useGetDashboard(dashboardParams, { query: { queryKey: getGetDashboardQueryKey(dashboardParams), retry: false } });
-  const { data: overdueSessions, isLoading: overdueLoading } = useGetOverdueWorkoutSessions({
-    query: { queryKey: getGetOverdueWorkoutSessionsQueryKey() },
-  });
-  const completeSession = useCompleteWorkoutSession();
-  const updateSessionStatus = useUpdateWorkoutSessionStatus();
-  const overdueWorkout = overdueSessions?.[0];
-  const isUpdatingOverdueWorkout = completeSession.isPending || updateSessionStatus.isPending;
-  const [overdueError, setOverdueError] = useState<string | null>(null);
-
-  const invalidateWorkoutViews = () => {
-    queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getGetOverdueWorkoutSessionsQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getGetWorkoutsQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getGetWorkoutSessionsQueryKey() });
-  };
-
   if (isLoading) {
     return <div className="p-8 animate-pulse flex flex-col gap-6">
       <div className="h-12 bg-muted rounded-xl w-1/3"></div>
@@ -625,57 +595,6 @@ export default function Dashboard() {
         </h1>
         <p className="text-muted-foreground text-lg">Here's what's happening around the house today.</p>
       </div>
-
-      {/* Workout follow-up */}
-      {!showWorkouts ? null : overdueLoading ? (
-        <div className="h-36 rounded-2xl bg-muted animate-pulse" data-testid="loading-overdue-workout" />
-      ) : overdueWorkout ? (
-        <aside className="rounded-2xl border border-primary/30 bg-gradient-to-r from-primary/10 to-amber-100/50 p-5 shadow-sm" data-testid={`overdue-workout-${overdueWorkout.id}`}>
-          <div className="flex gap-3">
-            <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
-              <Bell className="w-4 h-4 text-primary" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-[10px] uppercase tracking-[.13em] font-bold text-primary">Workout check-in</p>
-              <h2 className="font-serif font-bold text-xl mt-0.5" data-testid={`text-overdue-workout-question-${overdueWorkout.id}`}>
-                {overdueWorkoutQuestion(overdueWorkout.scheduledDate, overdueWorkout.workoutDate)}
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {overdueWorkout.title} — a quick answer keeps your shared history up to date.
-              </p>
-              <div className="mt-4 flex flex-col gap-1 items-start">
-                <div className="flex flex-wrap items-center gap-2 mt-2">
-                  <button
-                    data-testid={`button-complete-overdue-workout-${overdueWorkout.id}`}
-                    onClick={() => { setOverdueError(null); completeSession.mutate({ id: overdueWorkout.id, data: {} }, { onSuccess: invalidateWorkoutViews, onError: () => setOverdueError("Failed to mark completed.") }) }}
-                    disabled={isUpdatingOverdueWorkout}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-foreground px-4 min-h-[44px] text-sm font-bold text-background hover:bg-foreground/90 disabled:opacity-50"
-                  >
-                    <Check className="w-4 h-4" /> Completed
-                  </button>
-                  <button
-                    data-testid={`button-skip-overdue-workout-${overdueWorkout.id}`}
-                    onClick={() => { setOverdueError(null); updateSessionStatus.mutate({ id: overdueWorkout.id, data: { status: "skipped" } }, { onSuccess: invalidateWorkoutViews, onError: () => setOverdueError("Failed to update status.") }) }}
-                    disabled={isUpdatingOverdueWorkout}
-                    className="inline-flex items-center justify-center rounded-xl border border-border bg-card px-4 min-h-[44px] text-sm font-bold hover:bg-muted disabled:opacity-50"
-                  >
-                    Not completed
-                  </button>
-                  <button
-                    data-testid={`button-dismiss-overdue-workout-${overdueWorkout.id}`}
-                    onClick={() => { setOverdueError(null); updateSessionStatus.mutate({ id: overdueWorkout.id, data: { status: "dismissed" } }, { onSuccess: invalidateWorkoutViews, onError: () => setOverdueError("Failed to dismiss.") }) }}
-                    disabled={isUpdatingOverdueWorkout}
-                    className="inline-flex items-center justify-center rounded-xl px-4 min-h-[44px] text-sm font-bold text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-                {overdueError && <p className="text-xs text-destructive font-bold mt-1" role="alert">{overdueError} <button onClick={() => setOverdueError(null)} className="underline ml-1 px-2 py-3 inline-block">Clear</button></p>}
-              </div>
-            </div>
-          </div>
-        </aside>
-      ) : null}
 
       {/* Summary cards */}
       {summaryCardCount > 0 && <div className={`grid ${summaryCardCount === 3 ? "grid-cols-3" : summaryCardCount === 2 ? "grid-cols-2" : "grid-cols-1"} gap-3 lg:gap-6 ${preferences.tabs.home.focus === "assistant" ? "order-2" : "order-1"}`}>

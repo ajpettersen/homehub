@@ -17,7 +17,7 @@ export interface SaveWorkoutWeekPlanInput {
   timezone: string;
   /**
      * @minItems 1
-     * @maxItems 7
+     * @maxItems 21
      */
   items: WorkoutWeekPlanItem[];
 }

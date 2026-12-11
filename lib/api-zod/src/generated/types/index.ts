@@ -220,6 +220,7 @@ export * from './workoutDraft';
 export * from './workoutDraftInput';
 export * from './workoutDraftIntent';
 export * from './workoutExerciseOrderInput';
+export * from './workoutImportInput';
 export * from './workoutParticipant';
 export * from './workoutPreferences';
 export * from './workoutPreferencesInput';
