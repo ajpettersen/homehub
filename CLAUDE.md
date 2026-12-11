@@ -244,6 +244,10 @@ as project manager; the helpers live in `.claude/agents/`:
 
 - `spotify-builder`: Spotify connection and controls.
 - `voice-builder`: voice commands, after Spotify lands.
+- `home-devices-builder`: thermostats and security (ecobee at Home,
+  Honeywell and SimpliSafe at the Cabin). Read-first; the wall screen gets a
+  read-only glance at most, and the security system is never controllable
+  from it or by voice.
 - `kiosk-security-reviewer`: reviews every pull request that touches
   `/api/kiosk/*`, sign-in or stored logins, before merging.
 - `kiosk-tester`: checks the wall screen at tablet size before merging.
