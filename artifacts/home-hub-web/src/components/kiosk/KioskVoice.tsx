@@ -603,6 +603,7 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
   if (phase.kind === "idle") return null;
   const listening = phase.kind === "listening" || phase.kind === "starting";
   // Waiting a few seconds for a follow-up: the answer stays up, with a quiet "anything else?".
+  // A centred panel no wider than the text needs, with the text kept clear of the X.
   if (listening && phase.followUp !== undefined) {
     const talking = phase.kind === "listening" && phase.heardSound;
     return (
@@ -612,13 +613,13 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
           aria-label="Voice"
           aria-live="polite"
           onClick={event => event.stopPropagation()}
-          className={`relative w-full rounded-t-[2.25rem] bg-card text-center text-foreground shadow-2xl ${compact ? "px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6" : "px-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-10"}`}
+          className={`relative mx-auto w-full max-w-4xl rounded-t-[2.25rem] bg-card text-center text-foreground shadow-2xl ${compact ? "px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6" : "px-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-10"}`}
         >
           <button type="button" onClick={onClose} aria-label="Close" className={`absolute flex items-center ${compact ? "right-4 top-4 h-12 w-12" : "right-6 top-6 h-16 w-16"} justify-center rounded-full active:bg-muted`}>
             <X className="h-8 w-8" />
           </button>
           <div className={`flex flex-col items-center ${compact ? "gap-3" : "gap-5"}`}>
-            <p className={`line-clamp-2 max-w-3xl font-serif font-semibold leading-tight text-muted-foreground ${compact ? "text-2xl" : "text-3xl"}`}>{phase.followUp}</p>
+            <p className={`line-clamp-2 max-w-3xl font-serif font-semibold leading-tight text-muted-foreground ${compact ? "px-10 text-2xl" : "px-14 text-3xl"}`}>{phase.followUp}</p>
             <button type="button" onClick={onStop} aria-label={talking ? "Done talking" : "Stop listening"} className="flex items-center gap-3">
               <span className={`relative flex items-center justify-center rounded-full ${talking ? "bg-rose-600 text-white" : "bg-primary/15 text-primary"} ${compact ? "h-14 w-14" : "h-20 w-20"}`}>
                 <span className={`absolute inset-0 rounded-full ${talking ? "bg-rose-500/40" : "bg-primary/20"} motion-safe:animate-ping`} />
