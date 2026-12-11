@@ -34,6 +34,7 @@ export * from "./hatchConnections";
 export * from "./spotifyConnections";
 export * from "./honeywellConnections";
 export * from "./ecobeeConnections";
+export * from "./simplisafeConnections";
 export * from "./userCredentials";
 export * from "./kioskReminders";
 export * from "./kioskSettings";

@@ -533,6 +533,48 @@ know:
   and is ignored in production. Test: `test:honeywell-client` (a real local
   HTTP fake server).
 
+## Cabin security (SimpliSafe, read-only)
+
+Settings → Cabin security connects the cabin's SimpliSafe system (household
+admin), and Home shows its status once connected: armed/disarmed/alarm plus
+sensor alerts (door open, water, temperature/freeze, smoke, CO, low battery,
+offline). Parents only: household admins and adults linked to a family
+record (`GET /api/security`, `lib/cabinSecurity.ts`).
+
+- **Never controllable from the wall screen or by voice.** Nothing under
+  `/api/kiosk`, no `VOICE_AI_TOOLS` entry, no `routes/ai.ts` tool. There is
+  also no arm, disarm, PIN, lock, camera or settings call anywhere:
+  `lib/simplisafeClient.ts` only POSTs to the sign-in token endpoint, and
+  `test:simplisafe-client` fails if that changes or if a kiosk/voice file
+  mentions it. SimpliSafe's token can't be limited to reading (it has full
+  account access), so this code is the limit. Arming from the signed-in app
+  needs the owner's explicit approval, a confirmation step and
+  `kiosk-security-reviewer` first.
+- **Unofficial**: SimpliSafe has no public API. Like `simplisafe-python`
+  (Home Assistant), HomeHub uses the iPhone app's Auth0 client id with PKCE.
+  The parent signs in on SimpliSafe's own page (HomeHub never sees the
+  password); SimpliSafe then tries to open `com.simplisafe.mobile://…?code=`,
+  which the parent copies (Chrome/Edge console "Failed to launch" line, or
+  Safari) and pastes back. The PKCE verifier stays on the server behind a
+  random id (10 minutes, 5 pastes, 8 exchanges per household per 15 min).
+- `/api/authCheck` has answered 403 for some accounts since 2025; the account
+  id then comes from the access token's `http://simplisafe.com/uid` claim
+  (digits only). The id is stored with the refresh token in
+  `simplisafe_connections` (migration 0057, purpose
+  `simplisafe-refresh-token-v1`). Refreshes run one at a time; a refused
+  refresh sets `needs_reconnect`; reconnects bump a generation. Because the
+  token has full account access, disconnecting, replacing it, or a connect
+  that fails after the exchange revokes it at SimpliSafe (`/oauth/revoke`,
+  best effort).
+- Reads: `users/{id}/subscriptions?activeOnly=true` and each v3 system's
+  `ss3/subscriptions/{sid}/sensors?forceUpdate=false` (never wakes the base
+  station), cached 2 minutes (failures 1 minute, last status kept with its
+  time). Only state, sensor names with something wrong, and temperature-sensor
+  readings leave the server: never addresses, the safe word, contacts, PINs,
+  serials, cameras or ids.
+- `SIMPLISAFE_AUTH_URL` / `SIMPLISAFE_API_URL` point at a fake SimpliSafe for
+  tests and are ignored in production. Test: `test:simplisafe-client`.
+
 ## Data model gotchas
 
 - **Meal plan weeks are Monday-based, everywhere, in UTC.** See

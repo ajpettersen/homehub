@@ -34,6 +34,7 @@ import spotifyPlayerRouter from "./spotifyPlayer";
 import sonosRouter from "./sonos";
 import honeywellRouter from "./honeywell";
 import ecobeeRouter from "./ecobee";
+import simplisafeRouter from "./simplisafe";
 import remindersRouter from "./reminders";
 import { requireApprovedHousehold } from "../middlewares/requireApprovedHousehold";
 
@@ -61,6 +62,7 @@ router.use(spotifyRouter);
 router.use(spotifyPlayerRouter);
 router.use(honeywellRouter);
 router.use(ecobeeRouter);
+router.use(simplisafeRouter);
 router.use(fantasyRouter);
 router.use(sonosRouter);
 router.use(remindersRouter);
