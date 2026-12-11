@@ -403,7 +403,8 @@ function musicExtras(householdId: number) {
   const cached = musicExtrasCache.get(householdId);
   if (cached && Date.now() - cached.at < MUSIC_EXTRAS_FRESH_MS) return cached.value;
   const value = Promise.all([getPlaylistPeople(householdId), getDefaultPlace(householdId)])
-    .then(([people, defaultPlace]) => ({ people, defaultPlace }));
+    .then(([people, defaultPlace]) => ({ people, defaultPlace }))
+    .catch(() => ({ people: new Map<string, string[]>(), defaultPlace: null }));
   musicExtrasCache.set(householdId, { at: Date.now(), value });
   return value;
 }

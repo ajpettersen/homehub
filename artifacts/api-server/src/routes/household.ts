@@ -435,9 +435,9 @@ router.put("/household/playlist-tags/:playlistId", async (req, res) => {
       return;
     }
     if (update.memberIds.length) {
-      const members = await db.select({ id: familyMembersTable.id }).from(familyMembersTable)
+      const members = await db.select({ id: familyMembersTable.id, role: familyMembersTable.role }).from(familyMembersTable)
         .where(eq(familyMembersTable.householdId, scope.householdId));
-      const ours = new Set(members.map(member => member.id));
+      const ours = new Set(members.filter(member => member.role !== "pet").map(member => member.id));
       if (!update.memberIds.every(id => ours.has(id))) {
         res.status(400).json({ error: "Pick people from your family." });
         return;
