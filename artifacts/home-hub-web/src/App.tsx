@@ -206,19 +206,22 @@ function AuthenticatedApp() {
   );
 }
 
-function RootPage() {
+/**
+ * "/" and every other signed-in path render this same component, so moving
+ * to or from Home keeps Shell (and the music player in it) mounted instead of
+ * swapping one route component for another. Signed-out visitors to "/" get
+ * the landing page; anywhere else AuthenticatedApp sends them to sign in.
+ */
+function AppEntry() {
+  const [location] = useLocation();
   const { isLoaded, isSignedIn } = useAuth();
   const previewMode = isDevelopmentPreviewMode();
 
-  if (!isLoaded && !previewMode) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <p className="text-sm text-muted-foreground">Loading HomeHub…</p>
-      </div>
-    );
+  if (location === "/" && isLoaded && !isSignedIn && !previewMode) {
+    return <Landing />;
   }
 
-  return isSignedIn || previewMode ? <AuthenticatedApp /> : <Landing />;
+  return <AuthenticatedApp />;
 }
 
 function Router() {
@@ -229,8 +232,8 @@ function Router() {
       <Route path="/set-password" component={SetPasswordPage} />
       <Route path="/invite" component={Invite} />
       <Route path="/kiosk" component={Kiosk} />
-      <Route path="/" component={RootPage} />
-      <Route component={AuthenticatedApp} />
+      <Route path="/" component={AppEntry} />
+      <Route component={AppEntry} />
     </Switch>
   );
 }
