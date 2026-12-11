@@ -109,7 +109,7 @@ router.post("/sonos/connection/start", (req, res) => {
 
 // Sonos sends the browser back here (the redirect URI) after the parent says yes or no.
 router.get("/sonos/callback", async (req, res) => {
-  const back = (result: string) => res.redirect(303, `/settings?section=wall-screen&sonos=${encodeURIComponent(result)}`);
+  const back = (result: string) => res.redirect(303, `/settings?section=music&sonos=${encodeURIComponent(result)}`);
   const state = typeof req.query.state === "string" ? req.query.state : "";
   const entry = state ? pending.get(state) : undefined;
   if (state) pending.delete(state);

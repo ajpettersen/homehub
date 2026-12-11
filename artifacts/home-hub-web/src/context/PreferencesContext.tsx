@@ -1,9 +1,11 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { ACCENTS, DEFAULT_ACCENT, applyAccent, type Surface } from "@/lib/appTheme";
 
 const STORAGE_KEY = "homehub-preferences";
 const PREFERENCE_VERSION = 1 as const;
 
-export type ColorMode = "light" | "dark";
+/** "system": follow the device's own light or dark setting. */
+export type ColorMode = "light" | "dark" | "system";
 export type Density = "comfortable" | "compact";
 export type ChoreFilter = "all" | "today" | "mine" | "done";
 export type MealView = "meals" | "shopping" | "recipes";
@@ -14,6 +16,9 @@ export interface HomeHubPreferences {
   appearance: {
     colorMode: ColorMode;
     density: Density;
+    /** An id from ACCENTS (lib/appTheme.ts). */
+    accent: string;
+    surface: Surface;
   };
   tabs: {
     home: { focus: "overview" | "assistant" };
@@ -29,7 +34,7 @@ export interface HomeHubPreferences {
 
 export const DEFAULT_PREFERENCES: HomeHubPreferences = {
   version: PREFERENCE_VERSION,
-  appearance: { colorMode: "light", density: "comfortable" },
+  appearance: { colorMode: "light", density: "comfortable", accent: DEFAULT_ACCENT, surface: "warm" },
   tabs: {
     home: { focus: "overview" },
     chores: { defaultFilter: "all" },
@@ -57,37 +62,31 @@ function parsePreferences(raw: string | null): HomeHubPreferences {
     if (value.version !== PREFERENCE_VERSION) return DEFAULT_PREFERENCES;
     const appearance = value.appearance ?? {};
     const tabs = value.tabs ?? {};
+    // Settings used to have "Customize each tab"; it's gone, so per-tab
+    // choices saved back then go back to the defaults instead of sticking
+    // with no way to change them. Only the default property and Settings'
+    // start section are still read.
     const savedSettingsStartSection = tabs.settings?.startSection as string | undefined;
     return {
       version: PREFERENCE_VERSION,
       appearance: {
-        colorMode: isOneOf(appearance.colorMode, ["light", "dark"], DEFAULT_PREFERENCES.appearance.colorMode),
+        colorMode: isOneOf(appearance.colorMode, ["light", "dark", "system"], DEFAULT_PREFERENCES.appearance.colorMode),
         density: isOneOf(appearance.density, ["comfortable", "compact"], DEFAULT_PREFERENCES.appearance.density),
+        accent: isOneOf(appearance.accent, ACCENTS.map(accent => accent.id), DEFAULT_PREFERENCES.appearance.accent),
+        surface: isOneOf(appearance.surface, ["warm", "neutral", "cool"], DEFAULT_PREFERENCES.appearance.surface),
       },
       tabs: {
-        home: {
-          focus: isOneOf(tabs.home?.focus, ["overview", "assistant"], DEFAULT_PREFERENCES.tabs.home.focus),
-        },
-        chores: {
-          defaultFilter: isOneOf(tabs.chores?.defaultFilter, ["all", "today", "mine", "done"], DEFAULT_PREFERENCES.tabs.chores.defaultFilter),
-        },
-        meals: {
-          defaultView: isOneOf(tabs.meals?.defaultView, ["meals", "shopping", "recipes"], DEFAULT_PREFERENCES.tabs.meals.defaultView),
-        },
-        tasks: {
-          layout: isOneOf(tabs.tasks?.layout, ["columns", "list"], DEFAULT_PREFERENCES.tabs.tasks.layout),
-        },
-        workouts: {
-          defaultScope: isOneOf(tabs.workouts?.defaultScope, ["everyone", "active"], DEFAULT_PREFERENCES.tabs.workouts.defaultScope),
-        },
+        home: DEFAULT_PREFERENCES.tabs.home,
+        chores: DEFAULT_PREFERENCES.tabs.chores,
+        meals: DEFAULT_PREFERENCES.tabs.meals,
+        tasks: DEFAULT_PREFERENCES.tabs.tasks,
+        workouts: DEFAULT_PREFERENCES.tabs.workouts,
         properties: {
           defaultProperty: typeof tabs.properties?.defaultProperty === "string"
             ? tabs.properties.defaultProperty
             : DEFAULT_PREFERENCES.tabs.properties.defaultProperty,
         },
-        people: {
-          layout: isOneOf(tabs.people?.layout, ["cards", "compact"], DEFAULT_PREFERENCES.tabs.people.layout),
-        },
+        people: DEFAULT_PREFERENCES.tabs.people,
         settings: {
           // "members" was the former Settings landing section. Preserve every
           // other saved preference while moving those users to Properties.
@@ -135,9 +134,18 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     } catch {
       // Private browsing and storage-disabled browsers still get working in-memory preferences.
     }
-    document.documentElement.classList.toggle("dark", preferences.appearance.colorMode === "dark");
-    document.documentElement.dataset.colorMode = preferences.appearance.colorMode;
-    document.documentElement.dataset.density = preferences.appearance.density;
+    const root = document.documentElement;
+    const { colorMode, density, accent, surface } = preferences.appearance;
+    const deviceDark = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const applyMode = () => root.classList.toggle("dark", colorMode === "dark" || (colorMode === "system" && !!deviceDark?.matches));
+    applyMode();
+    root.dataset.colorMode = colorMode;
+    root.dataset.density = density;
+    root.dataset.surface = surface;
+    applyAccent(root, accent);
+    if (colorMode !== "system" || !deviceDark) return;
+    deviceDark.addEventListener("change", applyMode);
+    return () => deviceDark.removeEventListener("change", applyMode);
   }, [preferences]);
 
   const value = useMemo<PreferencesContextValue>(() => ({

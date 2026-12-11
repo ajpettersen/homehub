@@ -43,6 +43,9 @@ import {
   Speaker,
   Thermometer,
   ShieldCheck,
+  SunMoon,
+  ListChecks,
+  AlarmClock,
 } from "lucide-react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -58,6 +61,7 @@ import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemi
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
 import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
+import { WallScreenDisplaySection } from "@/components/settings/WallScreenDisplaySection";
 import { AccountsAndAccessSection, FamilyLinkingSection, MergeDuplicateAdultsSection, PasswordSection } from "@/components/settings/AccountsSettings";
 import { AiMemorySection, Memory } from "@/components/settings/AiMemorySection";
 import { AppearanceAndTabsSection } from "@/components/settings/AppearanceSection";
@@ -67,7 +71,6 @@ import { NewPropertyForm, PropertyRow } from "@/components/settings/PropertiesSe
 import { AccordionSection, COLORS, Role, SectionPageContext } from "@/components/settings/SettingsShared";
 import { StoresSection } from "@/components/settings/StoresSettings";
 
-// ── colour palette ───────────────────────────────────────────────────────────
 // ── main page ─────────────────────────────────────────────────────────────────
 
 function OpenWallScreenCard() {
@@ -94,7 +97,11 @@ function OpenWallScreenCard() {
   );
 }
 
-const SETTINGS_GROUPS = ["You", "Wall screen", "Family & home", "App"] as const;
+/** In this order on the Settings page. Groups with nothing to show for this person are left out. */
+const SETTINGS_GROUPS = [
+  "Family & people", "Wall screen", "Voice & music", "Calendar & weather",
+  "Kitchen", "Kids & chores", "Home & connections", "Account",
+] as const;
 const TILE_TONES = {
   primary: "bg-primary/12 text-primary",
   sky: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
@@ -173,80 +180,7 @@ export default function Settings() {
 
 
   const sections: SettingsSectionDef[] = [
-    { id: "profile", group: "You", title: "Profile & password", description: "Your name, photo and how you sign in",
-      icon: <UserRound className="h-6 w-6" />, tone: TILE_TONES.primary, content: <>
-      <YourProfile />
-
-      <PasswordSection />
-
-      </> },
-    { id: "appearance", group: "You", title: "Appearance & tabs", description: "Theme, text size and which tabs you see",
-      icon: <Palette className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
-      <AppearanceAndTabsSection />
-
-      </> },
-    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, Spotify, Sonos, background and exit PIN",
-      show: me?.role === "family" && !!me?.isAdmin,
-      icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
-        <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen">
-          <OpenWallScreenCard />
-        </AccordionSection>
-        <AccordionSection icon={<Music className="w-4 h-4" />} title="Spotify">
-          <WallScreenSpotifySection />
-        </AccordionSection>
-        <AccordionSection icon={<Music className="w-4 h-4" />} title="Music search & explicit songs">
-          <WallScreenMusicSettings />
-        </AccordionSection>
-        <AccordionSection icon={<Speaker className="w-4 h-4" />} title="Sonos speakers">
-          <WallScreenSonosSection />
-        </AccordionSection>
-        <AccordionSection icon={<Image className="w-4 h-4" />} title="Background">
-          <WallScreenPhotoSection />
-        </AccordionSection>
-        <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN">
-          <WallScreenExitPinSection />
-        </AccordionSection>
-      </> },
-    { id: "voice", group: "Wall screen", title: "Voice", description: "How the wall screen sounds and what Talk can answer",
-      show: me?.role === "family" && !!me?.isAdmin,
-      icon: <Mic className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
-        <AccordionSection icon={<Mic className="w-4 h-4" />} title="Voice and AI">
-          <WallScreenVoiceSection />
-        </AccordionSection>
-      </> },
-    { id: "calendar-weather", group: "Wall screen", title: "Calendar & weather", description: "Family calendars and the forecast on the wall screen",
-      show: me?.role === "family" && !!me?.isAdmin,
-      icon: <CalendarDays className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
-        <AccordionSection icon={<CalendarDays className="w-4 h-4" />} title="Calendars">
-          <WallScreenFeedsSection part="calendars" />
-        </AccordionSection>
-        <AccordionSection icon={<CloudSun className="w-4 h-4" />} title="Weather">
-          <WallScreenFeedsSection part="weather" />
-        </AccordionSection>
-      </> },
-    { id: "fantasy", group: "Wall screen", title: "Fantasy teams", description: "The kids' ESPN fantasy teams on the wall screen",
-      show: me?.role === "family" && !!me?.isAdmin,
-      icon: <Trophy className="h-6 w-6" />, tone: TILE_TONES.amber, content: <>
-        <AccordionSection icon={<Trophy className="w-4 h-4" />} title="ESPN fantasy leagues">
-          <WallScreenFantasySection />
-        </AccordionSection>
-      </> },
-    { id: "reminders", group: "Wall screen", title: "Reminders", description: "Routines the wall screen says out loud",
-      show: me?.role === "family",
-      icon: <BellRing className="h-6 w-6" />, tone: TILE_TONES.amber, content: <>
-      {me?.role === "family" && (
-        <AccordionSection
-          icon={<BellRing className="w-4 h-4" />}
-          title="Wall Screen Reminders"
-          summary={<span className="text-xs text-muted-foreground">Routines and reminders the screen says out loud</span>}
-          defaultOpen={false}
-        >
-          <WallScreenRemindersSection members={familyMembers ?? []} canEdit={!!me.linkedFamilyMemberId} />
-        </AccordionSection>
-      )}
-
-      </> },
-    { id: "family", group: "Family & home", title: "Family & access", description: "Family members, accounts and who can sign in",
+    { id: "family", group: "Family & people", title: "Family & accounts", description: "Family members, their accounts and who can sign in",
       icon: <Users className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
       <FamilyLinkingSection familyMembers={familyMembers ?? []} />
 
@@ -352,7 +286,91 @@ export default function Settings() {
       </AccordionSection>
 
       </> },
-    { id: "properties", group: "Family & home", title: "Properties", description: "Your homes and cabins",
+    { id: "people", group: "Family & people", title: "People", description: "Friends, neighbors and contractors",
+      show: !me?.visibleTabs || me.visibleTabs.includes("people"), href: "/people",
+      icon: <Contact className="h-6 w-6" />, tone: TILE_TONES.green, content: null },
+    // Family member colours (built in the Calendar work) belong here, as their own
+    // section: { id: "family-colors", group: "Family & people", … }.
+    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, background, light & dark, and the exit PIN",
+      show: me?.role === "family" && !!me?.isAdmin,
+      icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
+        <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen">
+          <OpenWallScreenCard />
+        </AccordionSection>
+        <AccordionSection icon={<Image className="w-4 h-4" />} title="Background">
+          <WallScreenPhotoSection />
+        </AccordionSection>
+        <AccordionSection icon={<SunMoon className="w-4 h-4" />} title="Light & dark">
+          <WallScreenDisplaySection />
+        </AccordionSection>
+        <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN">
+          <WallScreenExitPinSection />
+        </AccordionSection>
+      </> },
+    { id: "reminders", group: "Wall screen", title: "Reminders", description: "Routines the wall screen says out loud",
+      show: me?.role === "family",
+      icon: <BellRing className="h-6 w-6" />, tone: TILE_TONES.amber, content: <>
+      {me?.role === "family" && (
+        <AccordionSection
+          icon={<BellRing className="w-4 h-4" />}
+          title="Wall Screen Reminders"
+          summary={<span className="text-xs text-muted-foreground">Routines and reminders the screen says out loud</span>}
+          defaultOpen={false}
+        >
+          <WallScreenRemindersSection members={familyMembers ?? []} canEdit={!!me.linkedFamilyMemberId} />
+        </AccordionSection>
+      )}
+
+      </> },
+    { id: "voice", group: "Voice & music", title: "Voice", description: "Wake name, how it sounds and what Talk can answer",
+      show: me?.role === "family" && !!me?.isAdmin,
+      icon: <Mic className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
+        <AccordionSection icon={<Mic className="w-4 h-4" />} title="Voice and AI">
+          <WallScreenVoiceSection />
+        </AccordionSection>
+      </> },
+    { id: "music", group: "Voice & music", title: "Music", description: "Spotify, Sonos speakers and explicit songs",
+      show: me?.role === "family" && !!me?.isAdmin,
+      icon: <Music className="h-6 w-6" />, tone: TILE_TONES.primary, content: <>
+        <AccordionSection icon={<Music className="w-4 h-4" />} title="Spotify">
+          <WallScreenSpotifySection />
+        </AccordionSection>
+        <AccordionSection icon={<Music className="w-4 h-4" />} title="Music search & explicit songs">
+          <WallScreenMusicSettings />
+        </AccordionSection>
+        <AccordionSection icon={<Speaker className="w-4 h-4" />} title="Sonos speakers">
+          <WallScreenSonosSection />
+        </AccordionSection>
+      </> },
+    { id: "calendar-weather", group: "Calendar & weather", title: "Calendar & weather", description: "Family calendars and the forecast on the wall screen",
+      show: me?.role === "family" && !!me?.isAdmin,
+      icon: <CalendarDays className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
+        <AccordionSection icon={<CalendarDays className="w-4 h-4" />} title="Calendars">
+          <WallScreenFeedsSection part="calendars" />
+        </AccordionSection>
+        <AccordionSection icon={<CloudSun className="w-4 h-4" />} title="Weather">
+          <WallScreenFeedsSection part="weather" />
+        </AccordionSection>
+      </> },
+    { id: "stores", group: "Kitchen", title: "Grocery stores", description: "Stores and their aisle order",
+      icon: <Store className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
+      <StoresSection canEdit={canManageProperties} />
+
+      </> },
+    { id: "kids-chores", group: "Kids & chores", title: "Chores, points & rewards", description: "Set up chores and rewards on the Kids page",
+      show: !me?.visibleTabs || me.visibleTabs.includes("chores"), href: "/chores",
+      icon: <ListChecks className="h-6 w-6" />, tone: TILE_TONES.amber, content: null },
+    { id: "kids-alarms", group: "Kids & chores", title: "Wake-up alarms", description: "Connect the kids' Hatch lights",
+      show: me?.role === "family" && (!me?.visibleTabs || me.visibleTabs.includes("chores")), href: "/kids?view=alarms",
+      icon: <AlarmClock className="h-6 w-6" />, tone: TILE_TONES.violet, content: null },
+    { id: "fantasy", group: "Kids & chores", title: "Fantasy teams", description: "The kids' ESPN fantasy teams on the wall screen",
+      show: me?.role === "family" && !!me?.isAdmin,
+      icon: <Trophy className="h-6 w-6" />, tone: TILE_TONES.amber, content: <>
+        <AccordionSection icon={<Trophy className="w-4 h-4" />} title="ESPN fantasy leagues">
+          <WallScreenFantasySection />
+        </AccordionSection>
+      </> },
+    { id: "properties", group: "Home & connections", title: "Properties", description: "Your homes and cabins",
       icon: <Home className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
       {/* ── Properties ──────────────────────────────────────────────────────── */}
       <AccordionSection
@@ -487,29 +505,33 @@ export default function Settings() {
       </AccordionSection>
 
       </> },
-    { id: "thermostats", group: "Family & home", title: "Thermostats", description: "Temperatures at home and the cabin",
+    { id: "thermostats", group: "Home & connections", title: "Thermostats", description: "Temperatures at home and the cabin",
       show: me?.role === "family",
       icon: <Thermometer className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
         <AccordionSection icon={<Thermometer className="w-4 h-4" />} title="Thermostats">
           <ThermostatsSection />
         </AccordionSection>
       </> },
-    { id: "security", group: "Family & home", title: "Cabin security", description: "SimpliSafe status, read-only",
+    { id: "security", group: "Home & connections", title: "Cabin security", description: "SimpliSafe status, read-only",
       show: me?.role === "family" && (!!me?.isAdmin || !!me?.linkedFamilyMemberId),
       icon: <ShieldCheck className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
         <AccordionSection icon={<ShieldCheck className="w-4 h-4" />} title="Cabin security">
           <CabinSecuritySection />
         </AccordionSection>
       </> },
-    { id: "stores", group: "Family & home", title: "Grocery stores", description: "Stores and their aisle order",
-      icon: <Store className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
-      <StoresSection canEdit={canManageProperties} />
+    { id: "profile", group: "Account", title: "Profile & password", description: "Your name, photo and how you sign in",
+      icon: <UserRound className="h-6 w-6" />, tone: TILE_TONES.primary, content: <>
+      <YourProfile />
+
+      <PasswordSection />
 
       </> },
-    { id: "people", group: "Family & home", title: "People", description: "Friends, neighbors and contractors",
-      show: !me?.visibleTabs || me.visibleTabs.includes("people"), href: "/people",
-      icon: <Contact className="h-6 w-6" />, tone: TILE_TONES.green, content: null },
-    { id: "notifications", group: "App", title: "Notifications", description: "Reminder schedule and this phone's alerts",
+    { id: "appearance", group: "Account", title: "Look & feel", description: "Light or dark, colours, spacing and which tabs show",
+      icon: <Palette className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
+      <AppearanceAndTabsSection />
+
+      </> },
+    { id: "notifications", group: "Account", title: "Notifications", description: "Reminder schedule and this phone's alerts",
       icon: <Bell className="h-6 w-6" />, tone: TILE_TONES.primary, content: <>
       <AccordionSection
         icon={<Bell className="w-4 h-4" />}
@@ -536,7 +558,7 @@ export default function Settings() {
       </AccordionSection>
 
       </> },
-    { id: "ai", group: "App", title: "AI memory", description: "What the assistant has learned about your family",
+    { id: "ai", group: "Account", title: "AI memory", description: "What the assistant has learned about your family",
       icon: <Brain className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
       {/* ── AI Memory ───────────────────────────────────────────────────────── */}
       <AccordionSection
@@ -548,13 +570,16 @@ export default function Settings() {
         <AiMemorySection />
       </AccordionSection>
       </> },
-    { id: "setup", group: "App", title: "Guided setup", description: "Add missing starter lists, chores and tasks",
+    { id: "setup", group: "Account", title: "Guided setup", description: "Add missing starter lists, chores and tasks",
       show: me?.role === "family" && !!me?.isAdmin, href: "/setup",
       icon: <Sparkle className="h-6 w-6" />, tone: TILE_TONES.amber, content: null },
   ];
   const visibleSections = sections.filter(section => section.show !== false);
-  // Spotify sends people back to ?spotify=…; older links may lack the section.
-  const sectionId = searchParams.get("section") ?? (searchParams.has("spotify") ? "wall-screen" : null);
+  // Spotify and Sonos send people back with ?spotify=… / ?sonos=…, which belong
+  // to Music now (older links say wall-screen, or have no section at all).
+  const backFromMusicSignIn = searchParams.has("spotify") || searchParams.has("sonos");
+  const requested = searchParams.get("section");
+  const sectionId = backFromMusicSignIn && (!requested || requested === "wall-screen") ? "music" : requested;
   const current = visibleSections.find(section => section.id === sectionId && !section.href) ?? null;
 
   return (
