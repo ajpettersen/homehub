@@ -11,6 +11,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { choresTable } from "./chores";
+import { walletTransactionsTable } from "./walletTransactions";
 import { familyMembersTable } from "./familyMembers";
 import { householdsTable } from "./households";
 
@@ -92,6 +93,8 @@ export const pointTransactionsTable = pgTable(
     rewardRequestId: integer("reward_request_id").references(() => rewardRequestsTable.id),
     // For chore_undo: the chore row it takes back (each can be taken back once).
     reversesId: integer("reverses_id"),
+    // For wallet: the wallet credit these points became.
+    walletTransactionId: integer("wallet_transaction_id").references(() => walletTransactionsTable.id),
     createdBy: text("created_by").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -101,11 +104,11 @@ export const pointTransactionsTable = pgTable(
       foreignColumns: [familyMembersTable.id, familyMembersTable.householdId],
       name: "point_transactions_member_household_fk",
     }).onDelete("cascade"),
-    check("point_transactions_type_check", sql`${table.type} IN ('chore', 'chore_undo', 'reward', 'adjustment')`),
+    check("point_transactions_type_check", sql`${table.type} IN ('chore', 'chore_undo', 'reward', 'adjustment', 'wallet')`),
     check(
       "point_transactions_sign_check",
       sql`(${table.type} = 'chore' AND ${table.points} > 0)
-        OR (${table.type} IN ('chore_undo', 'reward') AND ${table.points} < 0)
+        OR (${table.type} IN ('chore_undo', 'reward', 'wallet') AND ${table.points} < 0)
         OR (${table.type} = 'adjustment' AND ${table.points} <> 0)`,
     ),
     foreignKey({
@@ -117,6 +120,13 @@ export const pointTransactionsTable = pgTable(
       "point_transactions_undo_link_check",
       sql`(${table.type} = 'chore_undo') = (${table.reversesId} IS NOT NULL)`,
     ),
+    check(
+      "point_transactions_wallet_link_check",
+      sql`(${table.type} = 'wallet') = (${table.walletTransactionId} IS NOT NULL)`,
+    ),
+    uniqueIndex("point_transactions_wallet_unique")
+      .on(table.walletTransactionId)
+      .where(sql`${table.walletTransactionId} IS NOT NULL`),
     check(
       "point_transactions_reward_link_check",
       sql`(${table.type} = 'reward') = (${table.rewardRequestId} IS NOT NULL)`,
@@ -135,6 +145,20 @@ export const pointTransactionsTable = pgTable(
     uniqueIndex("point_transactions_reward_request_unique")
       .on(table.rewardRequestId)
       .where(sql`${table.rewardRequestId} IS NOT NULL`),
+  ],
+);
+
+/** What a point is worth in a household; null = no money value. */
+export const householdPointSettingsTable = pgTable(
+  "household_point_settings",
+  {
+    householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
+    centsPerPoint: integer("cents_per_point"),
+    updatedBy: text("updated_by"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [
+    check("household_point_settings_cents_range", sql`${table.centsPerPoint} IS NULL OR ${table.centsPerPoint} BETWEEN 1 AND 1000`),
   ],
 );
 

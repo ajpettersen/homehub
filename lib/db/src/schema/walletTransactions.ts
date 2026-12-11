@@ -37,9 +37,11 @@ export const walletTransactionsTable = pgTable(
       name: "wallet_transactions_member_household_fk",
     }).onDelete("cascade"),
     check("wallet_transactions_nonzero_amount", sql`${table.amountCents} <> 0`),
+    // Points a parent moved into the wallet (lib/chorePoints.ts).
+    check("wallet_transactions_points_positive", sql`${table.type} <> 'points' OR ${table.amountCents} > 0`),
     check(
       "wallet_transactions_type_check",
-      sql`${table.type} IN ('chore_reward', 'manual_credit', 'manual_debit', 'adjustment')`,
+      sql`${table.type} IN ('chore_reward', 'manual_credit', 'manual_debit', 'adjustment', 'points')`,
     ),
     check(
       "wallet_transactions_chore_reward_check",
