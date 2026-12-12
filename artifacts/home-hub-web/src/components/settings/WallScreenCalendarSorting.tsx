@@ -3,22 +3,26 @@ import { Briefcase, Home, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { personColor, personStyle } from "@/lib/personColors";
+import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 
 type EventKind = "family" | "work";
 type SortedBy = "parent" | "calendar" | "ai" | "unsorted";
-type PeopleBy = "parent" | "ai" | "name" | "none";
+type PeopleBy = "parent" | "ai" | "name" | "calendar" | "none";
+/** Stands for the whole family in `people` (the server's FAMILY_ID). */
+const FAMILY_ID = 0;
 interface SortedEvent {
   key: string; title: string; start: string; allDay: boolean; calendar: string; kind: EventKind; by: SortedBy;
   /** Who it's for (missing from older servers). */
   seriesKey?: string; people?: number[]; peopleBy?: PeopleBy;
 }
 interface Person { id: number; name: string; color: string; initials: string }
-interface Sorting { familyOnly: boolean; events: SortedEvent[]; pending: string[]; errors: string[]; people?: Person[] }
+interface Sorting { familyOnly: boolean; events: SortedEvent[]; pending: string[]; errors: string[]; people?: Person[]; familyColor?: string }
 
 const PEOPLE_BY_TEXT: Record<PeopleBy, string> = {
   parent: "you chose",
   ai: "picked by AI",
   name: "from the name in it",
+  calendar: "from the calendar's name",
   none: "nobody in particular",
 };
 
@@ -51,6 +55,7 @@ async function errorFrom(response: Response, fallback: string): Promise<string> 
  */
 export function WallScreenCalendarSorting({ version }: { version: string }) {
   const [sorting, setSorting] = useState<Sorting | null>(null);
+  const { theme } = useHouseholdTheme();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -83,8 +88,11 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
     save("switch", "/api/household/kiosk-calendar-sorting", { familyOnly }, "Couldn't change that setting.");
   const setPeople = (event: SortedEvent, memberIds: number[] | null) =>
     save(`people-${event.seriesKey}`, `/api/household/kiosk-calendar-people/${encodeURIComponent(event.seriesKey ?? "")}`, { memberIds }, "Couldn't save who that's for.");
+  // Family is a choice of its own: picking it replaces the people, picking a person replaces it.
+  // The first person picked is the main one (their colour on the calendar).
   const togglePerson = (event: SortedEvent, id: number) => {
-    const current = event.people ?? [];
+    const current = (event.people ?? []).filter(other => other !== FAMILY_ID);
+    if (id === FAMILY_ID) return setPeople(event, (event.people ?? []).includes(FAMILY_ID) ? [] : [FAMILY_ID]);
     return setPeople(event, current.includes(id) ? current.filter(other => other !== id) : [...current, id]);
   };
   const correct = (event: SortedEvent, kind: EventKind | null) =>
@@ -148,7 +156,7 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
                   {event.kind === "family" && event.seriesKey && (sorting.people?.length ?? 0) > 0 && (
                     <div className="flex basis-full flex-wrap items-center gap-1.5 pl-7" role="group" aria-label={`Who "${event.title}" is for`}>
                       <span className="mr-1 text-xs text-muted-foreground">For:</span>
-                      {sorting.people!.map(person => {
+                      {[{ id: FAMILY_ID, name: "Family", color: sorting.familyColor ?? theme.family.hex, initials: "F" }, ...sorting.people!].map(person => {
                         const on = (event.people ?? []).includes(person.id);
                         return (
                           <button

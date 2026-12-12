@@ -13,6 +13,18 @@ export type ThemeId = typeof THEME_IDS[number];
 
 export const DEFAULT_THEME_ID = "cotton-candy";
 
+/** Each theme's `family` colour (events for everyone) until a parent picks one. */
+export const THEME_FAMILY_COLORS: Record<ThemeId, string> = {
+  "cotton-candy": "#F0ABFC",
+  "sherbet": "#FED7AA",
+  "mint-lilac": "#BBF7D0",
+  "sunny-pastel": "#FEF08A",
+  "ocean-pastel": "#BAE6FD",
+  "sage": "#3F6212",
+  "slate-mist": "#546E7A",
+  "classic": "#795548",
+};
+
 export function isThemeId(value: unknown): value is ThemeId {
   return typeof value === "string" && (THEME_IDS as readonly string[]).includes(value);
 }

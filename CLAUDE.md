@@ -206,6 +206,15 @@ a browser signed in to the app. Railway env vars:
   on several calendars shows once (`mergeDuplicates`), with everyone's people.
   `getWallScreenCalendar` returns a whitelist of fields: never let
   `details` (description, attendees) or the hashes reach the kiosk.
+  Member id `0` (`FAMILY_ID`) means "the whole family": the AI's `everyone`
+  flag or a parent's pick, shown once as a "Family" person in the household's
+  Family colour (`lib/familyColor.ts`): the theme's `family` colour
+  (`THEME_FAMILY_COLORS` in `lib/householdTheme.ts`, kept equal to `themes.ts`
+  by `test:themes`) until a parent picks one in Family colours (stored by
+  migration 0072); so does a list naming
+  every parent and child. The first person is the main one: the event takes
+  their colour, others are small dots. A calendar named only with first names
+  ("Emily and Aj") gives its unclaimed events to those people.
 - **Person colours** (`home-hub-web/src/lib/personColors.ts`): `color` is the
   background; `personStyle()` adds dark or white text, whichever reads better,
   and `test:person-colors` checks the 24-colour palette at 4.5:1. Use
@@ -1034,6 +1043,19 @@ Things to know:
   everyone's.
 
 ## Data model gotchas
+
+- **Duplicate family members.** Before 2026-12-11 the first owner's sign-in
+  made a new parent from the account name ("AJ Pettersen") whenever it wasn't
+  linked, next to the "AJ" a parent had typed. It now links an unlinked
+  parent with the same name (`lib/memberLinking.ts`). Invite links and join
+  requests still create a new member on purpose (their name is self-chosen).
+  Settings → Family & accounts → Merge duplicates (`lib/memberMerge.ts`)
+  moves everything to the one kept, in one transaction. Many tables delete
+  their rows with the member (wallet, points, fantasy teams…), so the merge
+  checks Postgres's foreign-key list before deleting and refuses if anything
+  still points at the old copy. A new table with a family member id: add it
+  to `REFS` there. Wallet entries move only via the merge's
+  `homehub.member_merge` setting (migration 0072).
 
 - **Meal plan weeks are Monday-based, everywhere, in UTC.** See
   `mondayForDate` (`routes/ai.ts`), `mondayOfWeek` (frontend, `Kitchen.tsx`),

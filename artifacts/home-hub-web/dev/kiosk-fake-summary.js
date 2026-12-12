@@ -73,6 +73,13 @@
     Object.assign(events[events.length - 1], { people: [person("Emma"), person("Noah")], calendars: ["Emily", "AJ"] });
     add("Emily", "Hockey practice", at(2, 16), at(2, 17));
     Object.assign(events[events.length - 1], { people: [person("Liam")], calendars: ["Emily"] });
+    // For everyone: shown once, in the Family colour.
+    const family = { id: "family", name: "Family", color: "#1E3A5F", initials: "F" };
+    for (const n of [monday + 6, monday + 13]) {
+      add("Emily", "Church", at(n, 9, 30), at(n, 10, 45));
+      Object.assign(events[events.length - 1], { people: [family], calendars: ["Emily", "AJ"] });
+    }
+    for (const e of events) if (e.title === "Family movie night") e.people = [family];
     events.sort((a, b) => a.start.localeCompare(b.start));
     const choreTitles = ["Feed the dog", "Empty dishwasher", "Make bed", "Take out recycling", "Practice reading 20 min", "Clean up toys"];
     const chores = Array.from({ length: 13 }, (_, i) => { const p = people[i % 3]; return { id: `c${i}`, title: choreTitles[i % 6], assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: s.today, isOverdue: i === 2, points: 1, awaitingApproval: i === 4 }; });

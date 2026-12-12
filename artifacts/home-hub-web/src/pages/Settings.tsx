@@ -69,7 +69,8 @@ import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSec
 import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
 import { WallScreenBabysitterSection } from "@/components/settings/WallScreenBabysitterSection";
 import { WallScreenDisplaySection } from "@/components/settings/WallScreenDisplaySection";
-import { AccountsAndAccessSection, FamilyLinkingSection, MergeDuplicateAdultsSection, PasswordSection } from "@/components/settings/AccountsSettings";
+import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
+import { MergeDuplicatesSection } from "@/components/settings/MergeDuplicatesSection";
 import { AiMemorySection, Memory } from "@/components/settings/AiMemorySection";
 import { AppearanceAndTabsSection } from "@/components/settings/AppearanceSection";
 import { MemberCard, MemberForm } from "@/components/settings/FamilyMembersSettings";
@@ -195,7 +196,7 @@ export default function Settings() {
 
       <AccountsAndAccessSection familyMembers={familyMembers ?? []} />
 
-      <MergeDuplicateAdultsSection familyMembers={familyMembers ?? []} />
+      <MergeDuplicatesSection members={familyMembers ?? []} />
 
       {/* ── Family Members ──────────────────────────────────────────────────── */}
       <AccordionSection
@@ -274,7 +275,7 @@ export default function Settings() {
           error={
             deleteMember.isError
               ? deletingMember?.role === "parent"
-                ? "This legacy adult still has household history. Use Merge Duplicate Adult so their history is transferred safely."
+                ? "This person still has household history. Use Merge duplicates (above) so it moves to the person you keep."
                 : "This family member still has household history and cannot be removed until it is reassigned."
               : null
           }
@@ -301,7 +302,7 @@ export default function Settings() {
     { id: "family-colors", group: "Family & people", title: "Family colours", description: "Each person's colour for their events, chores and points",
       show: me?.role === "family",
       icon: <Palette className="h-6 w-6" />, tone: TILE_TONES.violet, content:
-        <FamilyColorsSection members={familyMembers ?? []} canEdit={canManageMembers} /> },
+        <FamilyColorsSection members={familyMembers ?? []} canEdit={canManageMembers} canEditFamily={!!me?.isAdmin} /> },
     { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, background, light & dark, exit PIN and the babysitter tab",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>

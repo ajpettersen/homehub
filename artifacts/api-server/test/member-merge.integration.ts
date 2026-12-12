@@ -1,0 +1,122 @@
+// Merging duplicate family members and linking sign-ins to the member already
+// there, against a real Postgres. Everything runs inside one transaction that
+// is rolled back, so the database the test points at is left untouched (the
+// wallet trigger from migration 0032 is created inside it too, if missing).
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { sql } from "drizzle-orm";
+import { db, pool } from "@workspace/db";
+import { mergeMembers, previewMemberMerge, likelyDuplicates } from "../src/lib/memberMerge";
+import { findParentToLink, matchParent } from "../src/lib/memberLinking";
+
+class Rollback extends Error {}
+
+// Which existing parent a sign-in is.
+const parents = [{ id: 19, name: "AJ" }, { id: 20, name: "Emily" }];
+assert.equal(matchParent(parents, "AJ Pettersen")?.id, 19);
+assert.equal(matchParent(parents, "emily pettersen")?.id, 20);
+assert.equal(matchParent(parents, "Émily")?.id, 20);
+assert.equal(matchParent(parents, "Grandma Jo"), null);
+assert.equal(matchParent([{ id: 1, name: "Sam Lee" }, { id: 2, name: "Sam Park" }], "Sam Smith"), null, "two Sams: nobody guessed");
+assert.equal(matchParent([{ id: 1, name: "Sam Lee" }, { id: 2, name: "Sam Park" }], "Sam Park")?.id, 2, "full name decides");
+assert.equal(matchParent(parents, ""), null);
+assert.deepEqual(likelyDuplicates([
+  { id: 19, name: "AJ", role: "parent" }, { id: 22, name: "AJ Pettersen", role: "parent" },
+  { id: 20, name: "Emily", role: "parent" }, { id: 23, name: "Emily Pettersen", role: "parent" },
+  { id: 17, name: "Brody", role: "child" },
+]), [[19, 22], [20, 23]]);
+
+const migrations = path.resolve(process.cwd(), "../../lib/db/migrations");
+const trigger0032 = (await readFile(path.join(migrations, "0032_paid_chores_wallets.sql"), "utf8"))
+  .match(/DROP TRIGGER IF EXISTS wallet_transactions_immutable[\s\S]*?prevent_wallet_transaction_mutation\(\);/)?.[0];
+const function0072 = (await readFile(path.join(migrations, "0072_member_merge_and_family_color.sql"), "utf8"))
+  .match(/CREATE OR REPLACE FUNCTION prevent_wallet_transaction_mutation\(\)[\s\S]*?\$\$;/)?.[0];
+assert.ok(trigger0032 && function0072, "migration text found");
+
+const tag = crypto.randomUUID().slice(0, 8);
+const one = async (tx: any, query: ReturnType<typeof sql>) => (await tx.execute(query)).rows[0] as Record<string, any>;
+const n = async (tx: any, query: ReturnType<typeof sql>) => Number((await one(tx, query)).n);
+
+try {
+  await db.transaction(async tx => {
+    await tx.execute(sql.raw(function0072!));
+    await tx.execute(sql.raw(trigger0032!));
+
+    const { id: household } = await one(tx, sql`INSERT INTO households (name) VALUES (${`merge test ${tag}`}) RETURNING id`);
+    const { id: property } = await one(tx, sql`INSERT INTO properties (household_id, name, type, icon) VALUES (${household}, 'Home', 'house', 'home') RETURNING id`);
+    const member = async (name: string, role: string) => Number((await one(tx, sql`
+      INSERT INTO family_members (household_id, name, role, color, avatar_initials) VALUES (${household}, ${name}, ${role}, '#4A90D9', ${name[0]}) RETURNING id`)).id);
+    const aj = await member("AJ", "parent");
+    const emily = await member("Emily", "parent");
+    const kid = await member("Brody", "child");
+
+    // A sign-in for "AJ Pettersen" links to the "AJ" who is already there.
+    assert.equal(await findParentToLink(tx, household, "AJ Pettersen"), aj);
+    const ajCopy = await member("AJ Pettersen", "parent");
+    await tx.execute(sql`INSERT INTO user_profiles (clerk_id, role, is_admin, household_id, linked_family_member_id) VALUES (${`hh_test_${tag}`}, 'family', true, ${household}, ${ajCopy})`);
+    assert.equal(await findParentToLink(tx, household, "AJ Pettersen"), aj, "the copy is taken by a sign-in, the original isn't");
+    assert.equal(await findParentToLink(tx, household, "Emily Pettersen"), emily);
+
+    // History on the copy, in every kind of table.
+    const { id: chore } = await one(tx, sql`INSERT INTO chores (title, property_id, assignee_id) VALUES ('Trash', ${property}, ${ajCopy}) RETURNING id`);
+    await tx.execute(sql`INSERT INTO point_transactions (household_id, member_id, points, type, description, created_by) VALUES (${household}, ${ajCopy}, 5, 'adjustment', 'test', 'test')`);
+    await tx.execute(sql`INSERT INTO wallet_transactions (household_id, member_id, amount_cents, type, description, created_by) VALUES (${household}, ${ajCopy}, 250, 'manual_credit', 'test', 'test')`);
+    await tx.execute(sql`INSERT INTO grocery_requests (household_id, member_id, text) VALUES (${household}, ${ajCopy}, 'Milk')`);
+    await tx.execute(sql`INSERT INTO kiosk_reminders (household_id, title, time, days, family_member_id) VALUES (${household}, 'Call', '09:00', 2, ${ajCopy})`);
+    await tx.execute(sql`INSERT INTO spotify_playlist_tags (household_id, playlist_id, family_member_id) VALUES (${household}, 'p1', ${ajCopy}), (${household}, 'p1', ${aj}), (${household}, 'p2', ${ajCopy})`);
+    const { id: workout } = await one(tx, sql`INSERT INTO workouts (member_id, title, workout_date) VALUES (${ajCopy}, 'Run', '2026-12-01') RETURNING id`);
+    await tx.execute(sql`INSERT INTO workout_participants (workout_id, member_id) VALUES (${workout}, ${ajCopy}), (${workout}, ${aj})`);
+    await tx.execute(sql`INSERT INTO calendar_event_people (household_id, event_key, member_ids, assigned_by) VALUES
+      (${household}, ${`k1${tag}`}, ARRAY[${ajCopy}, ${kid}]::int[], 'ai'),
+      (${household}, ${`k2${tag}`}, ARRAY[${aj}, ${ajCopy}]::int[], 'parent')`);
+
+    // Wallet entries still can't be edited outside a merge.
+    await assert.rejects(
+      tx.transaction(async inner => { await inner.execute(sql`UPDATE wallet_transactions SET member_id = ${aj} WHERE member_id = ${ajCopy}`); }),
+      (err: any) => /immutable/.test(`${err?.message} ${err?.cause?.message}`),
+    );
+
+    // Blockers: different kinds of member, and two sign-ins.
+    assert.match((await previewMemberMerge(household, aj, kid, tx))!.blockers.join(" "), /aren't the same kind/);
+    await tx.execute(sql`INSERT INTO user_profiles (clerk_id, role, household_id, linked_family_member_id) VALUES (${`hh_test2_${tag}`}, 'family', ${household}, ${emily})`);
+    const both = await mergeMembers(household, emily, ajCopy, tx);
+    assert.equal(both.status, "blocked");
+    assert.match((both as { plan: { blockers: string[] } }).plan.blockers.join(" "), /own sign-in/);
+    assert.equal(await previewMemberMerge(household, aj, aj, tx), null);
+    assert.equal(await previewMemberMerge(household + 1_000_000, aj, ajCopy, tx), null, "another household's ids");
+
+    // The preview counts what moves.
+    const preview = (await previewMemberMerge(household, aj, ajCopy, tx))!;
+    assert.deepEqual(preview.blockers, []);
+    const moved = Object.fromEntries(preview.moves.map(move => [move.key, move.count]));
+    assert.deepEqual(moved, {
+      signIn: 1, chores: 1, points: 1, wallet: 1, groceryRequests: 1, reminders: 1, workouts: 1,
+      workoutParticipants: 1, playlistTags: 2, calendar: 2,
+    });
+
+    // Merge: everything is the original's now, and the copy is gone.
+    const result = await mergeMembers(household, aj, ajCopy, tx);
+    assert.equal(result.status, "ok");
+    assert.equal(await n(tx, sql`SELECT count(*) AS n FROM family_members WHERE id = ${ajCopy}`), 0);
+    assert.equal((await one(tx, sql`SELECT linked_family_member_id AS id FROM user_profiles WHERE clerk_id = ${`hh_test_${tag}`}`)).id, aj, "the sign-in moved");
+    assert.equal((await one(tx, sql`SELECT assignee_id AS id FROM chores WHERE id = ${chore}`)).id, aj);
+    assert.equal(await n(tx, sql`SELECT count(*) AS n FROM point_transactions WHERE member_id = ${aj}`), 1, "points kept, not cascaded away");
+    assert.equal(await n(tx, sql`SELECT sum(amount_cents) AS n FROM wallet_transactions WHERE member_id = ${aj}`), 250, "wallet kept");
+    assert.equal(await n(tx, sql`SELECT count(*) AS n FROM grocery_requests WHERE member_id = ${aj}`), 1);
+    assert.equal(await n(tx, sql`SELECT count(*) AS n FROM kiosk_reminders WHERE family_member_id = ${aj}`), 1);
+    assert.deepEqual((await tx.execute(sql`SELECT playlist_id FROM spotify_playlist_tags WHERE household_id = ${household} ORDER BY 1`)).rows.map((r: any) => r.playlist_id), ["p1", "p2"]);
+    assert.equal(await n(tx, sql`SELECT count(*) AS n FROM workout_participants WHERE workout_id = ${workout}`), 1);
+    assert.equal((await one(tx, sql`SELECT member_id AS id FROM workouts WHERE id = ${workout}`)).id, aj);
+    const calendar = (await tx.execute(sql`SELECT event_key, member_ids FROM calendar_event_people WHERE household_id = ${household} ORDER BY event_key`)).rows as Array<{ member_ids: number[] }>;
+    assert.deepEqual(calendar.map(row => row.member_ids), [[aj, kid].sort((a, b) => a - b), [aj]]);
+
+    throw new Rollback();
+  });
+} catch (err) {
+  if (!(err instanceof Rollback)) throw err;
+} finally {
+  await pool.end();
+}
+console.log("member merge tests passed");
