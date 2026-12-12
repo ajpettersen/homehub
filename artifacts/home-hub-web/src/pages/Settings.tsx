@@ -50,6 +50,7 @@ import {
   Baby,
   Sandwich,
   Timer,
+  ShoppingBasket,
 } from "lucide-react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -381,6 +382,9 @@ export default function Settings() {
       <StoresSection canEdit={canManageProperties} />
 
       </> },
+    { id: "kitchen-setup", group: "Kitchen", title: "Meal & shopping setup", description: "Stores, what you buy where, and how you plan",
+      show: canManageNotificationSchedule, href: "/kitchen-setup",
+      icon: <ShoppingBasket className="h-6 w-6" />, tone: TILE_TONES.amber, content: null },
     { id: "kids-chores", group: "Kids & chores", title: "Chores, points & rewards", description: "Set up chores and rewards on the Kids page",
       show: !me?.visibleTabs || me.visibleTabs.includes("chores"), href: "/chores",
       icon: <ListChecks className="h-6 w-6" />, tone: TILE_TONES.amber, content: null },

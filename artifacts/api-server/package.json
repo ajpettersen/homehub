@@ -63,7 +63,8 @@
     "test:recipe-short-steps": "node ./test/run-test.mjs recipe-short-steps.test.ts",
     "test:kitchen-history": "node ./test/run-test.mjs kitchen-history.test.ts",
     "test:school-lunch": "node ./test/run-test.mjs school-lunch.test.ts",
-    "test:grocery-store-memory": "node ./test/run-test.mjs grocery-store-memory.integration.ts"
+    "test:grocery-store-memory": "node ./test/run-test.mjs grocery-store-memory.integration.ts",
+    "test:kitchen-setup": "node ./test/run-test.mjs kitchen-setup.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

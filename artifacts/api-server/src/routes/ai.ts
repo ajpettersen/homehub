@@ -56,6 +56,7 @@ import {
 import { upsertMealPlanSlot } from "../lib/mealPlanSlots";
 import { shortenRecipeSteps } from "../lib/recipeShortSteps";
 import { matchStoreByName } from "../lib/groceryItemKey";
+import { mealProfileContext } from "../lib/kitchenSetup";
 import { rememberStore, storeForNewItem } from "../lib/groceryStoreMemory";
 import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 
@@ -322,9 +323,11 @@ async function getMemoriesContext(householdId: number, actorMemberId: number | n
       .from(aiMemoriesTable)
       .where(visibleMemoryWhere(householdId, actorMemberId))
       .orderBy(aiMemoriesTable.createdAt);
-    if (rows.length === 0) return "";
+    // What the parents answered in Meal & shopping setup rides along with the memories.
+    const profile = await mealProfileContext(householdId);
+    if (rows.length === 0) return profile;
     const lines = rows.map(r => `- ${r.content}`).join("\n");
-    return `\nThings already known about this family (use these to personalize every response):\n${lines}\n`;
+    return `\nThings already known about this family (use these to personalize every response):\n${lines}\n${profile}`;
   } catch {
     return "";
   }
