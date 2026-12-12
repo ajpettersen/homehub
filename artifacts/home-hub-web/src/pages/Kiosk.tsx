@@ -789,9 +789,9 @@ function homeTileItems({ summary, compact, onOpen, music, readings, onGroceryAsk
   };
   // Nothing connected ({ thermostats: [] }) or no route yet: no tile.
   const main = readings && readings.thermostats.length ? readings : null;
-  const temperatureTile: HomeTileItem | null = readings && main ? {
+  const temperatureTile: HomeTileItem | null = main ? {
     key: "temperature",
-    node: size => <TemperatureTile size={size} glass={GLASS} tone={TONES.amber} data={main!} onOpen={onThermostats} />,
+    node: size => <TemperatureTile size={size} glass={GLASS} tone={TONES.amber} data={main} onOpen={onThermostats} />,
   } : null;
   const items = (portrait
     ? [calendar, dinnerTile, choresTile, groceryTile, musicTile, temperatureTile]
