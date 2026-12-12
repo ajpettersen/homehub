@@ -162,17 +162,37 @@ export function stillOnTheLine(text: string, transcriptSoFar: string): boolean {
   return extra.length <= 2;
 }
 
-/** Whole words in a transcript so far (the last one may still be growing, so it isn't counted). */
-function confirmedWords(transcriptSoFar: string): number {
+/**
+ * How many words of the transcript so far say the line's words in order from
+ * its start (the last word may still be growing, so it isn't counted). Number
+ * words stand for a number in the line ("four thirty" for "4:30"). The count
+ * stops at the first word that isn't the line's next word.
+ */
+export function matchingWords(text: string, transcriptSoFar: string): number {
+  const expected = words(text);
   const all = words(transcriptSoFar);
-  return /[^\p{L}\p{N}]$/u.test(transcriptSoFar) ? all.length : Math.max(0, all.length - 1);
+  const heard = /[^\p{L}\p{N}]$/u.test(transcriptSoFar) ? all : all.slice(0, -1);
+  let at = 0;
+  let count = 0;
+  for (const word of heard) {
+    if (at < expected.length && word === expected[at]) { at++; count++; continue; }
+    // Saying a number in the line ("4:30" → "four thirty pm"): stay on it until the next real word.
+    const numberish = SPOKEN_NUMBER_WORDS.has(word) || /\d/.test(word);
+    if (numberish && at < expected.length && /\d/.test(expected[at])) { count++; continue; }
+    if (numberish && at > 0 && /\d/.test(expected[at - 1])) { count++; continue; }
+    // Moving past a number to the word after it.
+    if (at + 1 < expected.length && /\d/.test(expected[at]) && word === expected[at + 1]) { at += 2; count++; continue; }
+    break;
+  }
+  return count;
 }
 
-// While streaming, audio is let out only as far as the transcript backs it:
-// a generous 0.55 s per confirmed word plus a short head start. Audio that
-// runs ahead of its words waits; once the words stop matching, nothing more goes out.
-const STREAM_LEAD_BYTES = Math.round(0.6 * SAMPLE_RATE) * 2;
-const STREAM_BYTES_PER_WORD = Math.round(0.55 * SAMPLE_RATE) * 2;
+// While streaming, audio is let out only as far as matching words back it:
+// nothing before the first one, then a short lead plus 0.4 s per word (the
+// voice says about 0.37 s a word at speed 1.1). Audio that runs ahead of its
+// words waits; once the words stop matching, nothing more goes out.
+const STREAM_LEAD_BYTES = Math.round(0.3 * SAMPLE_RATE) * 2;
+const STREAM_BYTES_PER_WORD = Math.round(0.4 * SAMPLE_RATE) * 2;
 
 // ---------------------------------------------------------------------------
 
@@ -237,7 +257,8 @@ export async function synthesizeSpeech(connect: ConnectRealtime, text: string, v
       let drifted = false;
       const release = (all: boolean) => {
         if (!onAudio || drifted) return;
-        const allowed = all ? bytes : Math.min(bytes, STREAM_LEAD_BYTES + confirmedWords(soFar) * STREAM_BYTES_PER_WORD);
+        const matched = matchingWords(line, soFar);
+        const allowed = all ? bytes : matched === 0 ? 0 : Math.min(bytes, STREAM_LEAD_BYTES + matched * STREAM_BYTES_PER_WORD);
         if (allowed <= released) return;
         const pcm = Buffer.concat(chunks).subarray(released, allowed);
         released = allowed;

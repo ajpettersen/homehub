@@ -364,7 +364,7 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   nothing more is said, that transcription is used (so the answer starts
   about half a second sooner), finished words end the turn as soon as it's
   back, and words that trail off ("remind me to", "…and") wait up to 1.6 s.
-  At most two early tries a turn (each is a short paid transcription).
+  One early try a turn (a short paid transcription, in the daily limit).
   `/voice/warm` also opens up to two Realtime connections ahead of the reply
   when the screen's sound works (free until used, closed after 20 s). The
   screen sends the last turn's end-of-speech → first-sound time as
@@ -420,7 +420,7 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   so the first plays while the rest is made. The screen asks
   `/voice/speak-stream`, which sends raw 24 kHz PCM as it's made, let out
   only as far as the model's transcript so far matches the line
-  (`stillOnTheLine`, at most 0.6 s ahead of the words); `/voice/speak` still
+  (only behind words that match the line in order, `matchingWords`, 0.4 s each plus a 0.3 s lead); `/voice/speak` still
   sends whole WAVs (Settings' samples). `/command` starts making the
   reply's audio as soon as it's written (only when the screen says its sound
   works, `speakAhead`), alongside moderation: a `gate` keeps any of it from

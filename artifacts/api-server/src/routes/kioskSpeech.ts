@@ -133,7 +133,7 @@ export function speakLineShared(
     const listener = options.onAudio;
     void (async () => {
       // Nothing is heard from a line moderation hasn't passed.
-      if (shared.gate && !(await shared.gate)) return;
+      if (shared.gate && !(await shared.gate.catch(() => false))) return;
       // Joining part-way: hear what's already gone out, then the rest as it comes.
       for (const pcm of shared.streamed) listener(pcm);
       shared.listeners.add(listener);
@@ -195,7 +195,8 @@ export async function speakLine(
   try {
     // Streamed audio only ever follows the line, which was checked above (or written by the server).
     const result = await synthesizeSpeech(connectRealtime, line, voice, options.signal, options.onAudio);
-    // What was actually said is moderated too, before anyone hears it or it's cached.
+    // What was actually said is moderated too, before it's cached or handed over whole.
+    // (Streamed audio went out only behind words matching this already-checked line.)
     const saidFlagged = await isFlagged(moderation as never, [result.transcript]).catch(() => null);
     if (saidFlagged !== false) return fail(502, "Couldn't make that voice just now.", saidFlagged === null ? "moderation_failed" : "flagged_output");
     // Made alongside moderation: never kept or handed out unless it passed.

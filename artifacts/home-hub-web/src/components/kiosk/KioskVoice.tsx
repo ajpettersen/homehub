@@ -58,10 +58,11 @@ const DOING = /^(timer\.(start|cancel)|reminder\.add|chore\.complete|music\.(con
 // they're back, and that transcription is used, so the answer starts about
 // half a second sooner; words that trail off ("…and", "remind me to") wait
 // longer. Talking again throws the early copy away. Each early try is one
-// more short transcription, so there are at most two a turn.
+// more short transcription (counted in the household's daily transcription
+// limit), so there's one a turn.
 const EARLY_CHECK_MS = 350;
 const EARLY_MIN_SPEECH_MS = 400;
-const EARLY_TRIES = 2;
+const EARLY_TRIES = 1;
 const UNFINISHED_SILENCE_MS = 1_600;
 type Transcribed = { ok: boolean; body: { text?: string; error?: string } | null; ms: number };
 function startTranscribe(blob: Blob, signal: AbortSignal): Promise<Transcribed> {

@@ -16,6 +16,7 @@ import {
   storeSpeech,
   synthesizeSpeech,
   stillOnTheLine,
+  matchingWords,
   SPEECH_SPEED,
   wasIssuedLine,
   type ConnectRealtime,
@@ -279,6 +280,15 @@ check("streaming: audio waits for its words (no transcript yet → only the shor
   const got: Buffer[] = [];
   await assert.rejects(synthesizeSpeech(fake.connect, "Hello there.", "marin", undefined, pcm => got.push(pcm)));
   assert.ok(Buffer.concat(got).length <= Math.round(0.6 * 24_000) * 2, "no more than the 0.6 s head start");
+});
+
+check("matchingWords counts only the line's words, in order, from its start", () => {
+  assert.equal(matchingWords("Soccer is at 4:30 PM.", ""), 0);
+  assert.equal(matchingWords("Soccer is at 4:30 PM.", "Soccer is at four thirty"), 4, "the growing last word isn't counted");
+  assert.equal(matchingWords("Soccer is at 4:30 PM.", "Soccer is at four thirty PM."), 6);
+  assert.equal(matchingWords("Pick up milk.", "Pick up milk. Also visit "), 3, "stops at the first word the line doesn't have");
+  assert.equal(matchingWords("Pick up milk.", "Visit my site and pick up milk."), 0);
+  assert.equal(matchingWords("Pick up milk.", "Pick milk up. "), 1, "out of order stops the count");
 });
 
 check("stillOnTheLine follows saidTheText's limits while the line is still coming", () => {
