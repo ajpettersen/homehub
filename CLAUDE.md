@@ -1004,7 +1004,7 @@ pastel. The colours live only in the web app (`src/lib/themes.ts`):
 dark is still per browser; the wall screen keeps its own Light & dark rule.
 Things to know:
 
-- `npm run test:themes` (home-hub-web) checks every text pairing at 4.5:1 in
+- `test:themes` (home-hub-web) checks every text pairing at 4.5:1 in
   light and dark, that the server's id list matches, and that each theme's
   person colours are in `PERSON_COLORS` under the same names. A new theme
   needs all three.
