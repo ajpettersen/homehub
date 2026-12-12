@@ -158,6 +158,8 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
   const pages = Math.max(1, Math.ceil(ingredients.length / perPage));
   const shownIngredients = ingredients.slice(page * perPage, page * perPage + perPage);
   const big = "flex min-h-16 items-center justify-center gap-2 rounded-[1.5rem] px-5 text-xl font-bold disabled:opacity-35";
+  // Controls under the step: a little lower on short windows, so the step keeps the room.
+  const control = "flex min-h-16 items-center gap-2 rounded-[1.5rem] text-xl font-bold [@media(max-height:720px)]:min-h-14";
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col gap-3 bg-background/95 p-4 backdrop-blur-xl" role="dialog" aria-label={`Cooking ${mealName}`}>
@@ -165,7 +167,13 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
         <ChefHat className="h-8 w-8 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-2xl font-bold">{recipe?.meal ?? mealName}</p>
-          {recipe && <p className="truncate text-base text-muted-foreground">{view === "steps" ? (steps.length ? `Step ${step + 1} of ${steps.length}` : "No steps yet") : `${ingredients.length} ingredients${recipe.servings ? ` · serves ${recipe.servings}` : ""}`}</p>}
+          {recipe && (
+            <p className="truncate text-base text-muted-foreground">
+              {view === "steps" ? (steps.length ? `Step ${step + 1} of ${steps.length}` : "No steps yet") : `${ingredients.length} ingredients${recipe.servings ? ` · serves ${recipe.servings}` : ""}`}
+              {/* Up here rather than beside the timer buttons, so it never re-wraps the controls (and resizes the step) for 3 seconds. */}
+              <span role="status" className="font-semibold text-primary">{started ? ` · ${started}` : ""}</span>
+            </p>
+          )}
         </div>
         {recipe && ingredients.length > 0 && (
           <button type="button" onClick={() => { setView(view === "steps" ? "ingredients" : "steps"); setPage(0); }} className={`${big} border border-border bg-card`}>
@@ -209,66 +217,75 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
         </>
       ) : (
         <>
-          <div className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-[1.75rem] p-6 ${glass}`}>
-            <div className="mb-5 h-2 shrink-0 overflow-hidden rounded-full bg-primary/15">
+          <div className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-[1.75rem] p-6 [@media(max-height:720px)]:p-5 ${glass}`}>
+            <div className="mb-5 h-2 shrink-0 [@media(max-height:720px)]:mb-3 overflow-hidden rounded-full bg-primary/15">
               <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${steps.length ? ((step + 1) / steps.length) * 100 : 0}%` }} />
             </div>
             <div ref={fitRef} className="flex min-h-0 flex-1 flex-col justify-center overflow-hidden">
               <p ref={textRef} className="shrink-0 font-serif font-normal leading-snug [overflow-wrap:anywhere]">{text || "This recipe has no steps yet."}</p>
             </div>
             {steps.length > 0 && (
-              <div className="mt-5 flex shrink-0 flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => (speaking ? stopReading() : read(step))}
-                  className="flex min-h-16 items-center gap-2 rounded-[1.5rem] border border-border bg-card px-6 text-xl font-bold"
-                >
-                  {speaking ? <><Square className="h-6 w-6" /> Stop</> : <><Volume2 className="h-6 w-6" /> Read</>}
-                </button>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={autoRead}
-                  onClick={() => setAutoRead(!autoRead)}
-                  className={`flex min-h-16 items-center gap-3 rounded-[1.5rem] border px-5 text-xl font-bold ${autoRead ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground"}`}
-                >
-                  <span className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${autoRead ? "bg-primary" : "bg-muted-foreground/30"}`}>
-                    <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${autoRead ? "left-6" : "left-1"}`} />
-                  </span>
-                  Read each step
-                </button>
-                {hasShorter && (
-                  <button type="button" onClick={() => setShowFull(!showFull)} className="flex min-h-16 items-center rounded-[1.5rem] px-4 text-xl font-semibold text-primary underline decoration-primary/40 decoration-2 underline-offset-4">
-                    {showFull ? "Short step" : "Full step"}
-                  </button>
-                )}
-              </div>
-            )}
-            {times.length > 0 && (
-              <div className="mt-3 flex shrink-0 flex-wrap items-center gap-3">
-                {times.map(minutes => (
+              // One row for reading and timers, so a step with a timer doesn't
+              // lose another row of text; the timers wrap under it only when
+              // the screen is too narrow for both.
+              <div className="mt-5 flex shrink-0 flex-wrap items-center gap-3 [@media(max-height:720px)]:mt-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <button
-                    key={minutes}
                     type="button"
-                    onClick={() => {
-                      onStartTimer(minutes, `${(recipe.meal || mealName).slice(0, 40)}: step ${step + 1}`);
-                      setStarted(`${minutes}-minute timer started`);
-                    }}
-                    className="flex min-h-16 items-center gap-2 rounded-[1.5rem] bg-primary px-6 text-xl font-bold text-primary-foreground shadow-md shadow-primary/30"
+                    onClick={() => (speaking ? stopReading() : read(step))}
+                    className={`${control} border border-border bg-card px-6`}
                   >
-                    <Timer className="h-6 w-6" /> Start {minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`} timer
+                    {speaking ? <><Square className="h-6 w-6" /> Stop</> : <><Volume2 className="h-6 w-6" /> Read</>}
                   </button>
-                ))}
-                {started && <span role="status" className="text-xl font-semibold text-primary">{started}</span>}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoRead}
+                    onClick={() => setAutoRead(!autoRead)}
+                    className={`${control} gap-3 border px-5 ${autoRead ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground"}`}
+                  >
+                    <span className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${autoRead ? "bg-primary" : "bg-muted-foreground/30"}`}>
+                      <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${autoRead ? "left-6" : "left-1"}`} />
+                    </span>
+                    Read each step
+                  </button>
+                  {hasShorter && (
+                    <button type="button" onClick={() => setShowFull(!showFull)} className={`${control} px-4 font-semibold text-primary underline decoration-primary/40 decoration-2 underline-offset-4`}>
+                      {showFull ? "Short step" : "Full step"}
+                    </button>
+                  )}
+                </div>
+                {times.length > 0 && (
+                  <div className="ml-auto flex flex-wrap items-center gap-3">
+                    {times.map(minutes => {
+                      const length = minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`;
+                      return (
+                        <button
+                          key={minutes}
+                          type="button"
+                          aria-label={`Start ${length} timer`}
+                          onClick={() => {
+                            onStartTimer(minutes, `${(recipe.meal || mealName).slice(0, 40)}: step ${step + 1}`);
+                            setStarted(`${minutes}-minute timer started`);
+                          }}
+                          className={`${control} bg-primary px-6 text-primary-foreground shadow-md shadow-primary/30`}
+                        >
+                          {/* "Start" only where there's room: on a 1024-wide tablet it would push two timers onto a row of their own. */}
+                          <Timer className="h-6 w-6" /> <span><span className="[@media(max-width:1100px)]:hidden">Start </span>{length} timer</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
           <div className="grid shrink-0 grid-cols-2 gap-3">
-            <button type="button" disabled={step === 0} onClick={() => go(step - 1)} className={`${big} min-h-20 bg-card text-2xl`}><ChevronLeft className="h-8 w-8" /> Back</button>
+            <button type="button" disabled={step === 0} onClick={() => go(step - 1)} className={`${big} min-h-20 [@media(max-height:720px)]:min-h-16 bg-card text-2xl`}><ChevronLeft className="h-8 w-8" /> Back</button>
             {step < steps.length - 1 ? (
-              <button type="button" onClick={() => go(step + 1)} className={`${big} min-h-20 bg-primary text-2xl text-primary-foreground`}>Next <ChevronRight className="h-8 w-8" /></button>
+              <button type="button" onClick={() => go(step + 1)} className={`${big} min-h-20 [@media(max-height:720px)]:min-h-16 bg-primary text-2xl text-primary-foreground`}>Next <ChevronRight className="h-8 w-8" /></button>
             ) : (
-              <button type="button" onClick={onClose} className={`${big} min-h-20 bg-primary text-2xl text-primary-foreground`}>All done</button>
+              <button type="button" onClick={onClose} className={`${big} min-h-20 [@media(max-height:720px)]:min-h-16 bg-primary text-2xl text-primary-foreground`}>All done</button>
             )}
           </div>
         </>

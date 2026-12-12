@@ -1000,6 +1000,17 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
 - Ingredients are often saved as one string ("1/2 cup shredded cheddar
   cheese"). Show them through `ingredientView` (`lib/ingredients.ts` in the
   web app), which splits the amount off the front and scales it.
+- Guided cooking (app and wall screen) shows each step's short, plain version
+  (`recipe_short_steps`, migration 0078, `lib/recipeShortSteps.ts`) with the
+  full text a tap away. One cheap AI call per batch of recipes makes them,
+  capped per household and server-wide; a short step that drops any number
+  of the original is thrown away for that step. They're keyed by a hash of
+  the steps, so an edited recipe gets new ones. The app makes them (this
+  week's planned recipes, new AI recipes, opening guided cooking); the wall
+  screen only shows ones already made, never pays for one.
+- Read aloud in guided cooking uses the device's own voice (speechSynthesis;
+  `speakOnDevice` in `lib/kioskAudio.ts` on the wall screen), never the paid
+  speech. `/api/ai/read-recipe-step` (paid, `tts-1`-era) is no longer used.
 
 ## Workouts
 

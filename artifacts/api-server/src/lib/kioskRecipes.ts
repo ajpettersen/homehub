@@ -76,9 +76,10 @@ export async function kioskRecipeForMeal(propertyIds: number[], mealPlanId: numb
   if (!recipe) return null;
   // Only short steps already made in the app: the screen never asks for new ones (that's a paid call).
   const short = (await readShortSteps([recipe]).catch(() => new Map<number, string[]>())).get(recipe.id) ?? null;
-  const all = recipe.instructions ?? [];
+  // Short steps line up with the string steps (readShortSteps checks that count).
+  const all = (recipe.instructions ?? []).filter((step): step is string => typeof step === "string");
   const kept = all.map((step, index) => ({ step, short: short?.[index] ?? null }))
-    .filter(item => typeof item.step === "string" && item.step.trim())
+    .filter(item => item.step.trim())
     .slice(0, MAX_STEPS);
   return {
     meal: plan.meal,
