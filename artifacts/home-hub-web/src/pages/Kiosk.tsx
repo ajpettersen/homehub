@@ -520,7 +520,8 @@ const HOME_DAY_HEADING = 40;
 const HOME_CARD_CHROME = { normal: 76, compact: 64 };
 const HOME_TILES = { normal: 96, compact: 76 };
 /** The clock and weather never get less than this; whatever Home doesn't need also goes to them. */
-const HERO_MIN = { tall: 220, wide: 150, compact: 96, compactWide: 120 };
+/** compactWide: a short landscape window (1280x650 under the Kiosk mode strip) still fits the clock, date and weather in a line at 108. */
+const HERO_MIN = { tall: 220, wide: 150, compact: 96, compactWide: 108 };
 /**
  * Portrait with something coming up: the clock takes this share of Home on a
  * busy day, up to the larger share on a quiet one, and the cards fill the rest.
