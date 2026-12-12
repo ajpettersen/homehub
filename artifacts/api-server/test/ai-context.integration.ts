@@ -19,16 +19,30 @@ function dateString(date: Date): string {
   return date.toISOString().split("T")[0];
 }
 
+// Meal plan weeks are Monday-based in UTC (CLAUDE.md, "Data model gotchas"),
+// and dayOfWeek counts from that Monday (0 = Monday … 6 = Sunday).
 function weekStartString(date: Date): string {
-  const start = new Date(date);
-  start.setDate(start.getDate() - start.getDay());
+  const start = new Date(`${dateString(date)}T00:00:00Z`);
+  const day = start.getUTCDay();
+  start.setUTCDate(start.getUTCDate() - (day === 0 ? 6 : day - 1));
   return dateString(start);
+}
+
+function mealDayOfWeek(date: Date): number {
+  return (date.getUTCDay() + 6) % 7;
+}
+
+function addDays(dateText: string, days: number): string {
+  const date = new Date(`${dateText}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return dateString(date);
 }
 
 const suffix = crypto.randomUUID().replaceAll("-", "");
 const now = new Date("2026-08-22T12:00:00.000Z");
 const today = dateString(now);
 const weekStart = weekStartString(now);
+const todayIndex = mealDayOfWeek(now);
 const householdIds: number[] = [];
 
 try {
@@ -72,7 +86,7 @@ try {
   await db.insert(mealPlansTable).values([
     {
       weekStart,
-      dayOfWeek: now.getDay(),
+      dayOfWeek: todayIndex,
       mealType: "dinner",
       meal: `Snapshot meal A ${suffix}`,
       notes: "serve a side salad",
@@ -80,16 +94,30 @@ try {
     },
     {
       weekStart,
-      dayOfWeek: now.getDay(),
+      dayOfWeek: todayIndex,
+      mealType: "breakfast",
+      meal: `Snapshot breakfast A ${suffix}`,
+      propertyId: propertyA.id,
+    },
+    {
+      weekStart,
+      dayOfWeek: todayIndex,
       mealType: "dinner",
       meal: `Snapshot meal B ${suffix}`,
       propertyId: propertyB.id,
     },
     {
       weekStart,
-      dayOfWeek: (now.getDay() + 1) % 7,
+      dayOfWeek: todayIndex + 1,
       mealType: "dinner",
       meal: `Snapshot tomorrow meal ${suffix}`,
+      propertyId: propertyA.id,
+    },
+    {
+      weekStart: addDays(weekStart, 7),
+      dayOfWeek: 0,
+      mealType: "dinner",
+      meal: `Snapshot next week meal ${suffix}`,
       propertyId: propertyA.id,
     },
   ]);
@@ -161,8 +189,12 @@ try {
 
   assert.deepEqual(
     snapshot.meals.map((meal) => meal.meal),
-    [`Snapshot meal A ${suffix}`],
-    "only today's meal from the authorized property belongs in the snapshot",
+    [
+      `Snapshot breakfast A ${suffix}`,
+      `Snapshot meal A ${suffix}`,
+      `Snapshot tomorrow meal ${suffix}`,
+    ],
+    "this week's meals from the authorized property belong in the snapshot, by day then breakfast before dinner",
   );
   assert.deepEqual(
     snapshot.maintenance.map((task) => task.title),
@@ -191,12 +223,14 @@ try {
   );
 
   const formatted = formatLiveSnapshot(snapshot, now);
-  assert(formatted.includes("Today's snapshot"));
+  assert(formatted.includes(`today is ${today}`));
+  assert(formatted.includes(`Meals planned this week (${weekStart} through ${addDays(weekStart, 6)})`));
   assert(formatted.includes(`Snapshot meal A ${suffix}`));
   assert(formatted.includes(`Snapshot overdue maintenance A ${suffix}`));
   assert(formatted.includes(`Snapshot upcoming maintenance A ${suffix}`));
   assert(formatted.includes(`Snapshot chore A ${suffix}`));
   assert(!formatted.includes(`Snapshot meal B ${suffix}`));
+  assert(!formatted.includes(`Snapshot next week meal ${suffix}`));
   assert(!formatted.includes(`Snapshot maintenance B ${suffix}`));
   assert(!formatted.includes(`Snapshot chore B ${suffix}`));
   assert(!formatted.includes(memberB.name));
