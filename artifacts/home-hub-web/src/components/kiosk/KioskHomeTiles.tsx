@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Loader2, Music, Pause, Play, ShoppingCart, Thermometer } from "lucide-react";
+import { Cctv, Loader2, Music, Pause, Play, ShoppingCart, Thermometer } from "lucide-react";
 import { KIOSK_TEXT } from "./kioskSizes";
 import type { KioskGroceryRequest } from "./KidRequests";
 import type { QuickMusic, QuickPlaylist } from "./KioskMusic";
@@ -74,6 +74,34 @@ export function GroceryTile({ size, glass, tone, waiting, pendingOnTheWay, onAsk
         {size === "row" && !narrow && (
           <span className="flex h-12 shrink-0 items-center gap-1.5 rounded-full bg-primary px-4 text-base font-medium text-primary-foreground" aria-hidden>
             <ShoppingCart className="h-5 w-5" /> Ask
+          </span>
+        )}
+      </span>
+    </TileShell>
+  );
+}
+
+// ── Cameras: "who's out there?" One tap opens the live view (the picker, or the only camera) ──
+// Names and a count only: the tile never shows a camera picture.
+
+export function CamerasTile({ size, glass, tone, cameras, onOpen, narrow = false }: {
+  size: TileSize; glass: string; tone: string; cameras: { key: string; name: string }[]; onOpen: () => void;
+  /** A narrow row tile: no Look pill (the whole tile is the button). */
+  narrow?: boolean;
+}) {
+  const one = cameras.length === 1 ? cameras[0] : null;
+  const names = cameras.map(camera => camera.name).join(" · ");
+  const label = one ? `Camera · ${one.name}` : `Cameras, ${cameras.length}`;
+  return (
+    <TileShell size={size} glass={glass} tone={tone} icon={<Cctv />} label="Cameras" onClick={onOpen} ariaLabel={one ? `Watch ${one.name} live` : `${label}. Pick one to watch live`}>
+      <span className="flex min-w-0 items-center gap-3">
+        <span className="min-w-0 flex-1">
+          <span className={`block truncate ${KIOSK_TEXT.value}`}>{one ? one.name : size === "row" ? "Who's out there?" : `${cameras.length} cameras`}</span>
+          {size === "row" && <span className="block truncate text-base text-muted-foreground">{one ? "Tap to watch live" : names}</span>}
+        </span>
+        {size === "row" && !narrow && (
+          <span className="flex h-12 shrink-0 items-center gap-1.5 rounded-full bg-primary px-4 text-base font-medium text-primary-foreground" aria-hidden>
+            <Play className="h-5 w-5" /> Look
           </span>
         )}
       </span>

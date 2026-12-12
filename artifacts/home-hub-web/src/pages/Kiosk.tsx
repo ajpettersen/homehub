@@ -24,7 +24,9 @@ import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerGrid, TimerStrip, fitTimers, u
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
 import { MusicTab, useQuickMusic, type QuickMusic } from "@/components/kiosk/KioskMusic";
-import { GroceryTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, TemperatureTile, TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
+import { CamerasTile, GroceryTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, TemperatureTile, TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
+import { openKioskCamera, useKioskCameras } from "@/components/kiosk/KioskCameraView";
+import type { RingViewCamera } from "@/components/ring/RingLiveView";
 import { KioskThermostatAlertBanner, KioskThermostatsView, useKioskThermostats, type KioskThermostatsData } from "@/components/kiosk/KioskThermostats";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { BabysitterTab, useKioskBabysitter } from "@/components/kiosk/KioskBabysitter";
@@ -551,6 +553,8 @@ const HERO_WIDE = 156;
 const HERO_WIDE_SHARE = 0.18;
 /** From this width, "Coming up" (long titles) gets the wider column: 5 to 6. */
 const HOME_WIDE_SPLIT_MIN_WIDTH = 1400;
+/** The tile row goes five across (with a Cameras tile) from this width of Home (a window about 32 px wider); narrower, the fifth tile waits. */
+const HOME_FIVE_TILES_MIN_WIDTH = 1200;
 /** Today's chores on Home (landscape): shown when at least this many fit. */
 const HOME_CHORES_MIN_ROWS = 2;
 /** That card's padding and title row. */
@@ -710,8 +714,10 @@ interface HomeTileItem { key: string; node: (size: TileSize, width: number) => R
  * dinner, a grocery ask, music, the main floor's temperature, and who still
  * has chores. `max` is how many fit; who has chores fills a gap first.
  */
-function homeTileItems({ summary, compact, onOpen, music, readings, onGroceryAsk, onThermostats, calendarNote, portrait }: {
+function homeTileItems({ summary, compact, onOpen, music, readings, cameras, onGroceryAsk, onThermostats, calendarNote, portrait }: {
   summary: KioskSummary; compact: boolean; onOpen: (tab: Tab) => void; music: QuickMusic; readings: KioskThermostatsData | null;
+  /** The cameras a parent allowed for this screen (none: no tile). */
+  cameras: RingViewCamera[];
   onGroceryAsk: (() => void) | null; onThermostats: () => void;
   /** Landscape with nothing coming up: "Coming up" as a tile, not a wide card holding one line. */
   calendarNote?: string;
@@ -795,10 +801,17 @@ function homeTileItems({ summary, compact, onOpen, music, readings, onGroceryAsk
     key: "temperature",
     node: size => <TemperatureTile size={size} glass={GLASS} tone={TONES.amber} data={main} onOpen={onThermostats} />,
   } : null;
+  // "Who's out there?": one tap opens the live view (the picker, or the only camera). Never a picture here.
+  const camerasTile: HomeTileItem | null = cameras.length ? {
+    key: "cameras",
+    node: (size, width) => <CamerasTile size={size} glass={GLASS} tone={TONES.sky} cameras={cameras} onOpen={() => openKioskCamera()} narrow={width < NARROW_ROW_TILE} />,
+  } : null;
+  // Cameras come before the temperature: when room runs out, the temperature goes first, since the
+  // alert line still says when a thermostat needs a look (and voice still opens a camera).
   const items = (portrait
-    ? [calendar, dinnerTile, choresTile, groceryTile, musicTile, temperatureTile]
+    ? [calendar, dinnerTile, choresTile, groceryTile, musicTile, camerasTile, temperatureTile]
     // Landscape: who has chores is last, since today's chores are usually listed above (see rowTilesFor).
-    : [calendar, dinnerTile, groceryTile, musicTile, temperatureTile, choresTile]
+    : [calendar, dinnerTile, groceryTile, musicTile, camerasTile, temperatureTile, choresTile]
   ).filter((item): item is HomeTileItem => !!item);
   return { items, filler: choresTile };
 }
@@ -811,12 +824,13 @@ function pickTiles(all: { items: HomeTileItem[] }, max: number): HomeTileItem[] 
 /**
  * Landscape's row: with today's chores listed above, who has chores only fills
  * a gap (no thermostat, no music); without the list (a short window), it comes
- * before the temperature, so the screen always says what's left to do.
+ * before the cameras and the temperature, so the screen always says what's
+ * left to do (voice still opens a camera; the alert line still flags a thermostat).
  */
 function rowTilesFor(all: { items: HomeTileItem[]; filler: HomeTileItem }, max: number, choresListed: boolean): HomeTileItem[] {
   const others = all.items.filter(item => item !== all.filler);
   if (choresListed) return others.slice(0, max);
-  const at = others.findIndex(item => item.key === "temperature");
+  const at = others.findIndex(item => item.key === "cameras" || item.key === "temperature");
   const ordered = at < 0 ? [...others, all.filler] : [...others.slice(0, at), all.filler, ...others.slice(at)];
   return ordered.slice(0, max);
 }
@@ -875,6 +889,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
 }) {
   const music = useQuickMusic();
   const { data: thermostats } = useKioskThermostats();
+  const { cameras } = useKioskCameras();
   const [sheet, setSheet] = useState<"grocery" | "thermostats" | null>(null);
   const kids = summary.kids ?? [];
   const alerts = thermostats.alerts;
@@ -953,14 +968,17 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   const alertHeight = showAlertLine ? KIOSK_TAP + HOME_GAP : 0;
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - alertHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileSet = homeTileItems({
-    summary, compact, onOpen, music, readings: thermostats,
+    summary, compact, onOpen, music, readings: thermostats, cameras,
     onGroceryAsk: kids.length ? () => setSheet("grocery") : null,
     onThermostats: () => setSheet("thermostats"),
     calendarNote: shape.wide && rows.length === 0 ? (calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today" : "No calendar yet (Settings)") : undefined,
     portrait: !shape.wide,
   });
   // Landscape: one row of tiles across the bottom, under both columns (four, or five on a wide screen when "Coming up" is one).
-  const rowCols = !shape.wide ? 0 : Math.min(tileSet.items.length, width >= HOME_WIDE_SPLIT_MIN_WIDTH && tileSet.items[0]?.key === "calendar" ? 5 : 4);
+  // Five across with cameras when Home is 1200 px wide or more (or "Coming up" as a tile on a wide one); else four.
+  // Without cameras the row is exactly as before.
+  const fiveAcross = (cameras.length > 0 && width >= HOME_FIVE_TILES_MIN_WIDTH) || (width >= HOME_WIDE_SPLIT_MIN_WIDTH && tileSet.items[0]?.key === "calendar");
+  const rowCols = !shape.wide ? 0 : Math.min(tileSet.items.length, fiveAcross ? 5 : 4);
   const showRow = shape.wide && rowCols > 0 && height - alertHeight >= heroMin + rowTileHeight + HOME_GAP * 2 + comingUpMin;
   const contentHeight = height - alertHeight - (timerLayout ? timerLayout.height + HOME_GAP : 0) - (showRow ? rowTileHeight + HOME_GAP : 0);
   // Portrait: slim tiles two across, two rows (three on a tall screen).
