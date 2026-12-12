@@ -1443,11 +1443,14 @@ export default function Kiosk() {
   const signedInToApp = useSignedInToApp();
   // The wall screen app is always the wall tablet: a HomeHub sign-in there (left over from pairing, or a
   // parent who signed in some other way) is signed out, so "Back to HomeHub" never shows to the kids.
+  // Only once the screen is paired: the pairing screen does its own pair-then-sign-out, and signing out
+  // underneath it would make that pairing fail.
+  const pairedScreen = state.kind === "ready";
   useEffect(() => {
-    if (!signedInToApp || !isWallScreenApp()) return;
+    if (!pairedScreen || !signedInToApp || !isWallScreenApp()) return;
     // Reload only once it's confirmed gone, so a failed sign-out can't loop.
     void signOut().then(checkSignedInToApp).then(signedIn => { if (signedIn === false) window.location.reload(); });
-  }, [signedInToApp]);
+  }, [pairedScreen, signedInToApp]);
   // Not on a parent's computer: full screen there would just get in the way.
   const goFullscreen = useKioskFullscreen(!signedInToApp);
   const shape = useScreenShape();
