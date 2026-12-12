@@ -1320,7 +1320,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const statusLine = status ?? (webProblem ? { kind: "problem" as const, text: webProblem } : null);
   // A play that failed offers the same music on places that work (not while the list of places is open: it's right there).
   const retry = statusLine?.kind === "problem" && status?.retry && view === "home" ? status.retry : null;
-  const instead = retry ? places.filter(place => place.ready && place.key !== retry.from.key && !failed.has(place.key)).slice(0, 2) : [];
+  // Beside the message on a very short landscape screen (the keyboard up) there's room for two buttons with readable names:
+  // with "Fix <room>" showing, the places that work are one tap further, under "Pick another place".
+  const instead = retry ? places.filter(place => place.ready && place.key !== retry.from.key && !failed.has(place.key)).slice(0, wideShort && status?.setup ? 0 : 2) : [];
   const message = statusLine ? splitMessage(statusLine.text) : null;
   const statusBanner = statusLine && message && (
     <div
@@ -1357,7 +1359,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       )}
       {/* Under the message, the banner's full width, so place names are cut short as little as possible; beside it on a very short landscape screen. */}
       {retry && (
-        <div className={`flex min-w-0 gap-2 ${wideShort ? "order-1 max-w-[50%] shrink-0 self-center" : "order-3 basis-full pl-[3.25rem]"}`}>
+        // With "Fix <room>" there are up to four buttons: they wrap to a second row rather than cutting every place name down to "Play on…".
+        <div className={`flex min-w-0 gap-2 ${wideShort ? "order-1 max-w-[50%] shrink-0 self-center" : "order-3 basis-full flex-wrap sm:pl-[3.25rem]"}`}>
           {instead.map(place => {
             const Icon = placeIcon(place);
             return (
