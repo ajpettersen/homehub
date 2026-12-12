@@ -40,12 +40,40 @@ function KidDot({ kid, size = "h-10 w-10 text-sm" }: { kid: KioskPointsKid; size
   );
 }
 
+/**
+ * How many of a wrapping row's children went onto a later (hidden) line.
+ * Re-counted whenever the row changes size.
+ */
+function useWrappedCount(deps: unknown[]): [React.RefObject<HTMLDivElement | null>, number] {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [hidden, setHidden] = useState(0);
+  useLayoutEffect(() => {
+    const row = ref.current;
+    if (!row) return;
+    const count = () => {
+      const items = [...row.children] as HTMLElement[];
+      const top = items[0]?.offsetTop ?? 0;
+      const next = items.filter(item => item.offsetTop > top).length;
+      setHidden(current => (current === next ? current : next));
+    };
+    count();
+    const observer = new ResizeObserver(count);
+    observer.observe(row);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return [ref, hidden];
+}
+
 /** One line above the Chores tab's list: each kid's stars and a Rewards button. */
 export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: () => void }) {
+  // Kids that don't fit wrap onto a hidden second line (never one cut in
+  // half), and a "+N" button says so and opens the sheet that lists everyone.
+  // Without it a kid just vanished from the screen.
+  const [rowRef, hidden] = useWrappedCount([points.kids.length]);
   return (
     <div className="@container flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: POINTS_BAR_HEIGHT }}>
-      {/* Kids that don't fit wrap onto a hidden second line: never one cut in half. */}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 overflow-hidden" style={{ height: POINTS_BAR_HEIGHT }}>
+      <div ref={rowRef} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 overflow-hidden" style={{ height: POINTS_BAR_HEIGHT }}>
         {points.kids.map(kid => (
           <span key={kid.memberId} className="flex shrink-0 items-center gap-1.5 text-xl font-bold tabular-nums" style={{ height: POINTS_BAR_HEIGHT }} aria-label={`${kid.name}: ${pts(kid.balance)}`}>
             <KidDot kid={kid} size="h-9 w-9 text-sm" />
@@ -54,6 +82,12 @@ export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: () 
           </span>
         ))}
       </div>
+      {hidden > 0 && (
+        <button type="button" onClick={onOpen} aria-label={`${hidden} more ${hidden === 1 ? "kid" : "kids"}' stars`}
+          className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-full bg-muted px-3 text-lg font-bold tabular-nums active:bg-muted/70">
+          +{hidden}
+        </button>
+      )}
       {points.rewards.length > 0 && (
         <button type="button" onClick={onOpen} aria-label="Rewards" className="flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full bg-amber-100 px-3 text-lg font-bold text-amber-900 active:bg-amber-200 @[36rem]:px-5 dark:bg-amber-500/20 dark:text-amber-200">
           {/* A narrow screen keeps the kids' stars and shows just the gift. */}

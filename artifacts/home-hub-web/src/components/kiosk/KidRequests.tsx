@@ -32,15 +32,18 @@ function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
  * bar's line on a wide screen; the waiting count then rides on the grocery button.
  */
 export function KidRequestsBar({ waiting, onOpen, inline = false }: { waiting: number; onOpen: (mode: Mode) => void; inline?: boolean }) {
-  const button = "flex min-h-12 min-w-0 shrink items-center justify-center gap-2 rounded-full px-4 text-lg font-bold";
+  const button = "flex min-h-12 min-w-12 shrink items-center justify-center gap-2 rounded-full px-4 text-lg font-bold";
+  // Sharing a line with the kids' stars, the words go first so every kid's
+  // stars still fit (the row in Kiosk.tsx is the @container).
+  const words = inline ? "hidden truncate @[60rem]:inline" : "truncate";
   return (
     <div className={`flex shrink-0 items-center gap-3 ${inline ? "" : "@container border-b border-border/60"}`} style={inline ? undefined : { height: KID_BAR_HEIGHT }}>
-      <button type="button" onClick={() => onOpen("reminder")} className={`${button} bg-sky-100 text-sky-900 active:bg-sky-200 dark:bg-sky-500/20 dark:text-sky-100`}>
-        <BellPlus className="h-6 w-6 shrink-0" /> <span className="truncate">My reminder</span>
+      <button type="button" onClick={() => onOpen("reminder")} aria-label="My reminder" className={`${button} bg-sky-100 text-sky-900 active:bg-sky-200 dark:bg-sky-500/20 dark:text-sky-100`}>
+        <BellPlus className="h-6 w-6 shrink-0" aria-hidden="true" /> <span className={words}>My reminder</span>
       </button>
-      <button type="button" onClick={() => onOpen("grocery")} className={`${button} bg-emerald-100 text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100`} aria-label={waiting > 0 ? `Grocery ask, ${waiting} waiting` : undefined}>
-        <ShoppingCart className="h-6 w-6 shrink-0" /> <span className="truncate">Grocery ask</span>
-        {inline && waiting > 0 && <span className="shrink-0 rounded-full bg-emerald-700/15 px-2.5 text-base tabular-nums dark:bg-emerald-300/20">{waiting} waiting</span>}
+      <button type="button" onClick={() => onOpen("grocery")} className={`${button} bg-emerald-100 text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100`} aria-label={waiting > 0 ? `Grocery ask, ${waiting} waiting` : "Grocery ask"}>
+        <ShoppingCart className="h-6 w-6 shrink-0" aria-hidden="true" /> <span className={words}>Grocery ask</span>
+        {inline && waiting > 0 && <span className="shrink-0 rounded-full bg-emerald-700/15 px-2.5 text-base tabular-nums dark:bg-emerald-300/20">{waiting}<span className="hidden @[60rem]:inline"> waiting</span></span>}
       </button>
       {!inline && waiting > 0 && (
         <span className="ml-auto hidden shrink-0 truncate text-lg text-muted-foreground @[34rem]:inline">{waiting} grocery {waiting === 1 ? "ask" : "asks"} waiting</span>

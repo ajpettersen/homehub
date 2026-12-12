@@ -939,9 +939,11 @@ export default function Chores() {
       chores: filteredChores.filter(chore => chore.assigneeId === member.id),
     }));
     const unassigned = filteredChores.filter(chore => !chore.assigneeId || !people.some(member => member.id === chore.assigneeId));
-    // Under All Open every kid gets a column, so it's clear they have nothing; otherwise only columns with chores.
+    // Every kid always gets a column (empty ones say so), whatever the filter:
+    // a kid with nothing due today used to drop off the page and looked deleted.
+    // "Mine" is the one exception: it's about the person using the app.
     return [
-      ...columns.filter(column => (filter === "all" && column.member?.role === "child") || column.chores.length > 0),
+      ...columns.filter(column => (filter !== "mine" && column.member?.role === "child") || column.chores.length > 0),
       ...(unassigned.length ? [{ key: "anyone", member: null, chores: unassigned }] : []),
     ];
   }, [members, filteredChores, filter]);
