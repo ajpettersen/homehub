@@ -3,8 +3,7 @@ import { Loader2, Music, Pause, Play, ShoppingCart, Thermometer } from "lucide-r
 import { KIOSK_TEXT } from "./kioskSizes";
 import type { KioskGroceryRequest } from "./KidRequests";
 import type { QuickMusic, QuickPlaylist } from "./KioskMusic";
-// Swap for "./KioskThermostats" when the thermostats PR lands, then delete the stub.
-import { formatMainTemp, type KioskThermostatsData } from "./KioskThermostatsStub";
+import { formatMainTemp, mainThermostat, type KioskThermostatsData } from "./KioskThermostats";
 
 // The tiles under Home's calendar (pages/Kiosk.tsx → HomeTab). Each one either
 // answers a question at a glance or does something in one tap; a tile that is
@@ -158,13 +157,12 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, nar
 }
 
 // ── Temperature: the main floor at a glance; tap for every thermostat (read-only) ──
-// The data, the all-thermostats view and the alert line come from the thermostats
-// work (KioskThermostatsStub.tsx stands in for its KioskThermostats.tsx).
+// The data, the all-thermostats view and the alert line come from KioskThermostats.tsx.
 
 export function TemperatureTile({ size, glass, tone, data, onOpen }: {
   size: TileSize; glass: string; tone: string; data: KioskThermostatsData; onOpen: () => void;
 }) {
-  const main = data.thermostats.find(t => t.main) ?? data.thermostats[0];
+  const main = mainThermostat(data);
   if (!main) return null;
   const { temp, status } = formatMainTemp(main);
   const others = data.thermostats.filter(t => t !== main);

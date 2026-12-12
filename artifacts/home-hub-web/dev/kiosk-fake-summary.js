@@ -47,10 +47,10 @@
       const cold = window.__kioskFakeCold;
       const at = new Date().toISOString();
       const t = (name, place, temperature, heatSetpoint, running, main, alert = null) => ({ name, place, temperature, unit: "F", mode: "heat", heatSetpoint, coolSetpoint: null, running, humidity: 38, online: true, main, alert, asOf: at });
-      const cabin = cold ? t("Cabin", "Cabin", 48, 55, "heating", false, "low") : t("Cabin", "Cabin", 55, 55, "idle", false);
+      const cabin = cold ? t("Living room", "Cabin", 48, 55, "heating", false, "low") : t("Living room", "Cabin", 55, 55, "idle", false);
       return fakeJson({
         thermostats: [t("Main floor", "Home", 69, 68, "heating", true), t("Upstairs", "Home", 67, 66, "idle", false), cabin],
-        alerts: cold ? [{ name: "Cabin", place: "Cabin", kind: "low", temperature: 48, unit: "F" }] : [],
+        alerts: cold ? [{ name: "Living room", place: "Cabin", kind: "low", temperature: 48, unit: "F" }] : [],
       });
     }
     const response = await real(input, init);
