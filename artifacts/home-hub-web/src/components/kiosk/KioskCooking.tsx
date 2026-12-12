@@ -46,7 +46,7 @@ const STEP_MIN = 18;
 
 const ROW = 56;
 
-export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStartTimer, onRemoveTimer, onTalk, onClose }: {
+export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStartTimer, onRemoveTimer, onOpenTimer, onTalk, onClose }: {
   mealId: string;
   mealName: string;
   timeZone: string;
@@ -54,6 +54,8 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
   timers: KioskTimer[];
   onStartTimer: (minutes: number, label: string) => void;
   onRemoveTimer: (id: string) => void;
+  /** Tapping a running timer opens it big. */
+  onOpenTimer: (id: string) => void;
   /** Talk, since the cooking view covers the tab bar ("set a timer for 5 minutes"). */
   onTalk: () => void;
   onClose: () => void;
@@ -188,7 +190,7 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
         </button>
       </header>
 
-      <TimerStrip timers={timers} onRemove={onRemoveTimer} glass={glass} />
+      <TimerStrip timers={timers} onRemove={onRemoveTimer} onOpen={onOpenTimer} glass={glass} />
 
       {!recipe ? (
         <div className="flex flex-1 items-center justify-center text-xl text-muted-foreground">
