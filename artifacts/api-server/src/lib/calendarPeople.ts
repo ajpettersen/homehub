@@ -402,6 +402,34 @@ export type PeopleAssigner = ReturnType<typeof createPeopleAssigner>;
  * every parent and child is on it (pets don't count). A household of one
  * person never shows "Family".
  */
+/**
+ * Until a parent merges them (Settings → Merge duplicates), two parents with
+ * the same first name ("AJ" and "AJ Pettersen") are one person on the
+ * calendar: the oldest copy (lowest id, usually the one a parent typed)
+ * stands for both, so nobody shows twice. Display only; nothing is changed.
+ */
+export function collapseDuplicateParents<P extends Person>(people: P[]): { people: P[]; idOf: (id: number) => number } {
+  const first = (name: string) => name.trim().toLowerCase().split(/\s+/)[0] ?? "";
+  const keeper = new Map<string, P>();
+  const replaced = new Map<number, number>();
+  for (const person of [...people].sort((a, b) => a.id - b.id)) {
+    const key = first(person.name);
+    if (person.role !== "parent" || !key) continue;
+    const kept = keeper.get(key);
+    if (kept) replaced.set(person.id, kept.id);
+    else keeper.set(key, person);
+  }
+  return {
+    people: people.filter(person => !replaced.has(person.id)),
+    idOf: id => replaced.get(id) ?? id,
+  };
+}
+
+/** Ids mapped through `idOf`, each once, in their first order. */
+export function collapseIds(ids: number[], idOf: (id: number) => number): number[] {
+  return [...new Set(ids.map(idOf))];
+}
+
 export function isWholeFamily(memberIds: number[], people: Person[]): boolean {
   if (memberIds.includes(FAMILY_ID)) return true;
   const everyone = people.filter(person => person.role === "parent" || person.role === "child");

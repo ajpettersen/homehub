@@ -77,7 +77,7 @@ function EventCard({ event, colors, now, dayPast }: { event: CalendarEvent; colo
       className={`rounded-lg border-l-4 py-1.5 pl-2 pr-1.5 ${color.edge} ${color.soft} ${status === "past" && !dayPast ? "opacity-50" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
     >
       <p className="flex items-center gap-1.5">
-        <span className={`min-w-0 flex-1 truncate text-xs font-semibold tabular-nums ${color.text}`}>
+        <span className={`min-w-0 flex-1 truncate text-xs font-normal tabular-nums ${color.text}`}>
           {status === "now" ? "Now" : status === "soon" ? `Soon · ${timeLabel(event.start)}` : timeLabel(event.start)}
         </span>
         <PeopleDots event={event} className="h-2 w-2" />
@@ -94,7 +94,7 @@ function EventRow({ event, colors, now, dayPast }: { event: CalendarEvent; color
   return (
     <li style={color.vars} className={`flex min-h-11 items-center gap-3 rounded-lg px-2 py-1.5 ${status === "past" && !dayPast ? "opacity-50" : ""} ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
       <span className={`h-6 w-1.5 shrink-0 rounded-full ${color.dot}`} aria-hidden="true" />
-      <span className={`w-[4.75rem] shrink-0 text-sm font-semibold tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
+      <span className={`w-[4.75rem] shrink-0 text-sm font-normal tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
       <span className="min-w-0 flex-1 text-sm leading-snug text-foreground">{event.title}</span>
       <PeopleDots event={event} className="h-2.5 w-2.5" />
     </li>
@@ -114,13 +114,13 @@ export function WeekLegend({ week, colors }: { week: Week; colors: Map<string, C
   return (
     <ul className="flex flex-wrap items-center gap-x-4 gap-y-1.5" aria-label="Colours">
       {[...people.values()].map(person => (
-        <li key={`p-${person.id}`} className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+        <li key={`p-${person.id}`} className="flex min-w-0 items-center gap-1.5 text-xs font-normal text-muted-foreground">
           <span className="h-2.5 w-2.5 shrink-0 rounded-full shadow-[0_0_0_1px_rgba(0,0,0,0.2)]" style={{ backgroundColor: personColor(person.color) }} />
           <span className="max-w-[12rem] truncate">{person.name}</span>
         </li>
       ))}
       {shownCalendars.map(([name, color]) => (
-        <li key={`c-${name}`} className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+        <li key={`c-${name}`} className="flex min-w-0 items-center gap-1.5 text-xs font-normal text-muted-foreground">
           <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${color.dot}`} />
           <span className="max-w-[12rem] truncate">{name}</span>
         </li>
@@ -140,9 +140,9 @@ export function WeekGrid({ week, colors, now, today, maxPerDay, minHeight = "16r
           const isToday = day === today;
           return (
             <div key={day} className={`flex min-w-0 items-baseline gap-1.5 border-r border-border px-2 py-2 last:border-r-0 lg:px-3 ${isToday ? "bg-primary/10" : ""}`}>
-              <span className={`truncate text-xs font-bold uppercase tracking-wide ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
-              <span className={`text-lg font-bold ${isToday ? "text-primary" : day < today ? "text-muted-foreground" : "text-foreground"}`}>{dayNumber(day)}</span>
-              {isToday && <span className="ml-auto hidden text-[11px] font-bold text-primary lg:inline">Today</span>}
+              <span className={`truncate text-xs font-medium uppercase tracking-wide ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
+              <span className={`text-lg font-medium ${isToday ? "text-primary" : day < today ? "text-muted-foreground" : "text-foreground"}`}>{dayNumber(day)}</span>
+              {isToday && <span className="ml-auto hidden text-[11px] font-medium text-primary lg:inline">Today</span>}
             </div>
           );
         })}
@@ -168,7 +168,7 @@ export function WeekGrid({ week, colors, now, today, maxPerDay, minHeight = "16r
               {all.length > 0 ? (
                 <ul className={`space-y-1.5 ${dayPast ? "opacity-60" : ""}`}>
                   {events.map(event => <EventCard key={event.id} event={event} colors={colors} now={now} dayPast={dayPast} />)}
-                  {hidden > 0 && <li className="px-1.5 text-xs font-semibold text-primary">+{hidden} more</li>}
+                  {hidden > 0 && <li className="px-1.5 text-xs font-medium text-primary">+{hidden} more</li>}
                 </ul>
               ) : (
                 <p className="px-1.5 pt-1 text-xs text-muted-foreground/70">{barsOn(week, index).length > 0 ? "" : "Nothing planned"}</p>
@@ -195,8 +195,8 @@ export function DayList({ week, colors, now, today, fromToday = false }: { week:
         return (
           <li key={day} className={`rounded-2xl border bg-card p-3 shadow-sm ${isToday ? "border-primary/40 ring-1 ring-primary/30" : "border-border"} ${dayPast ? "opacity-70" : ""}`}>
             <div className="mb-1.5 flex items-center gap-2 px-1">
-              <h3 className={`text-sm font-bold ${isToday ? "text-primary" : "text-foreground"}`}>{weekdayLong(day)}</h3>
-              {isToday && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">Today</span>}
+              <h3 className={`text-sm font-medium ${isToday ? "text-primary" : "text-foreground"}`}>{weekdayLong(day)}</h3>
+              {isToday && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">Today</span>}
             </div>
             {bars.length > 0 && (
               <div className="mb-1.5 space-y-1 px-1">

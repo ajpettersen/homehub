@@ -6,7 +6,7 @@ import { personColor, personStyle } from "@/lib/personColors";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 
 type EventKind = "family" | "work";
-type SortedBy = "parent" | "calendar" | "ai" | "unsorted";
+type SortedBy = "parent" | "calendar" | "ai" | "title" | "unsorted";
 type PeopleBy = "parent" | "ai" | "name" | "calendar" | "none";
 /** Stands for the whole family in `people` (the server's FAMILY_ID). */
 const FAMILY_ID = 0;
@@ -30,6 +30,7 @@ const BY_TEXT: Record<SortedBy, string> = {
   parent: "you said so",
   calendar: "from the calendar's label",
   ai: "sorted by AI",
+  title: "the title says work",
   unsorted: "not sorted yet (shown to be safe)",
 };
 
@@ -112,8 +113,8 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
           <span className="block text-sm font-semibold">Wall screen shows family events only</span>
           <span className="block text-xs text-muted-foreground">
             {sorting.familyOnly
-              ? "On: work events are hidden on the wall screen and from voice. Anything not sorted yet still shows."
-              : "Off: the wall screen shows every event from these calendars."}
+              ? "On (the default): work events are hidden on the wall screen, the app's calendar and from voice. Tap one below to show it after all."
+              : "Off: the wall screen and the app's calendar show every event from these calendars."}
           </span>
         </span>
         <Switch

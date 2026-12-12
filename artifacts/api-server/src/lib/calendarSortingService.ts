@@ -6,7 +6,7 @@ import { db, calendarEventSortsTable, kioskCalendarFilterTable } from "@workspac
 import { and, eq, sql } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { createCalendarSorter, type EventKind, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
-import { isWholeFamily, mergeDuplicates, type AssignedBy } from "./calendarPeople";
+import { collapseDuplicateParents, collapseIds, isWholeFamily, mergeDuplicates, type AssignedBy } from "./calendarPeople";
 import { getFamilyColor } from "./familyColor";
 import { DEFAULT_THEME_ID, THEME_FAMILY_COLORS } from "./householdTheme";
 import { householdPeople, peopleAssigner, type HouseholdPerson } from "./calendarPeopleService";
@@ -81,17 +81,20 @@ export const calendarSorter = createCalendarSorter({
   warn: (message, code) => console.warn(message, code),
 });
 
-/** Whether the wall screen shows family events only. Off unless a household admin turned it on. */
+/**
+ * Whether the wall screen (and the app's calendar) shows family events only.
+ * On unless a household admin turned it off: work stuff isn't for the kitchen.
+ */
 export async function getFamilyOnly(householdId: number): Promise<boolean> {
   const row = await db.select({ familyOnly: kioskCalendarFilterTable.familyOnly })
     .from(kioskCalendarFilterTable).where(eq(kioskCalendarFilterTable.householdId, householdId))
     .then(rows => rows[0] ?? null)
     .catch(err => {
-      // Before migration 0053 the table doesn't exist yet: the switch is off.
+      // Before migration 0053 the table doesn't exist yet: the default.
       if (!missingTable(err)) console.error("Failed to read the family events setting", (err as { code?: string })?.code ?? (err as Error)?.name);
       return null;
     });
-  return row?.familyOnly ?? false;
+  return row?.familyOnly ?? true;
 }
 
 export async function saveFamilyOnly(householdId: number, familyOnly: boolean): Promise<void> {
@@ -157,7 +160,9 @@ export async function getWallScreenCalendar(
   const assigned = await peopleAssigner.assign(householdId, people, shown.map(result => result.event), peopleWait, event => kindOf.get(event) === "family")
     .catch(() => shown.map(() => ({ memberIds: [] as number[], by: "none" as AssignedBy })));
 
-  const byId = new Map(people.map(person => [person.id, person]));
+  // "AJ" and "AJ Pettersen" show as one person until a parent merges them.
+  const shownPeople = collapseDuplicateParents(people);
+  const byId = new Map(shownPeople.people.map(person => [person.id, person]));
   const merged = mergeDuplicates(shown.map((result, index) => ({
     id: result.event.id,
     title: result.event.title,
@@ -166,7 +171,7 @@ export async function getWallScreenCalendar(
     allDay: result.event.allDay,
     calendar: result.event.calendar,
     kind: result.kind,
-    people: assigned[index]?.memberIds ?? [],
+    people: collapseIds(assigned[index]?.memberIds ?? [], shownPeople.idOf),
     peopleBy: assigned[index]?.by,
   })));
   const events: ScreenCalendarEvent[] = merged.map(event => ({
@@ -179,7 +184,7 @@ export async function getWallScreenCalendar(
     calendars: event.calendars,
     kind: event.kind,
     // The whole family shows once, in the Family colour; otherwise the main person comes first.
-    people: isWholeFamily(event.people, people)
+    people: isWholeFamily(event.people, shownPeople.people)
       ? [{ id: "family", name: "Family", color: familyColor, initials: "F" }]
       : event.people.flatMap(id => {
         const person = byId.get(id);

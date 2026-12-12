@@ -10,6 +10,7 @@
 //   window.__kioskFake = "loading" calendars still downloading (right after a server restart)
 //   window.__kioskFake = "partial" AJ loaded, Emily still downloading
 //   window.__kioskFakeTime = "08:15"  run the screen's clock at that time today (school-morning lunch, recess)
+//   window.__kioskFakeDay = "2026-12-12"  the screen's "today" (try a Saturday or Sunday); pair with a shifted Date for the clock
 // Busy and long include hourly weather (snow at recess), "Brody's recess" at 1 PM and Brody's school lunch.
 // Reload the page to go back to real data.
 (() => {
@@ -29,6 +30,7 @@
     const url = typeof input === "string" ? input : input.url;
     if (!url.includes("/api/kiosk/summary") || !response.ok) return response;
     const s = await response.json();
+    if (window.__kioskFakeDay) s.today = window.__kioskFakeDay;
     const day = (n) => { const d = new Date(`${s.today}T12:00:00`); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
     const at = (n, h, m = 0) => { const d = new Date(`${day(n)}T00:00:00`); d.setHours(h, m); return d.toISOString(); };
     const monday = (() => { const d = new Date(`${s.today}T12:00:00`); return -((d.getDay() + 6) % 7); })();
