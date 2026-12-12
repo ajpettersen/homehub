@@ -943,7 +943,7 @@ router.post("/kiosk/voice/duck", requireKioskPairing, async (req, res) => {
 function screenTimings(value: unknown): Record<string, number> | undefined {
   if (!value || typeof value !== "object") return undefined;
   const out: Record<string, number> = {};
-  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "earlyEnd", "earlyTranscribe", "load"] as const) {
+  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "earlyEnd", "earlyTranscribe", "load", "viaWake", "wakeCount", "tapCount", "wakeLoad", "micRate", "micNs", "micAgc", "micEc", "maxChunkGapMs"] as const) {
     const number = (value as Record<string, unknown>)[key];
     if (typeof number === "number" && Number.isFinite(number) && number >= 0 && number <= 600_000) out[key] = Math.round(number * 100) / 100;
   }

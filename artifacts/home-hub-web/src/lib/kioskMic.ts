@@ -145,6 +145,41 @@ export function recentWake(withinMs = 1_500): { at: number; spotLagMs: number | 
   return wakeHeardAt && performance.now() - wakeHeardAt < withinMs ? { at: wakeHeardAt, spotLagMs: wakeSpotLagMs } : null;
 }
 
+// ---- Anonymous listening stats, sent with each /command so the real tablet's
+// numbers show up in the server log (numbers only: no audio, no words). ----
+const wakeStatsNow = { wakes: 0, taps: 0, load: null as number | null, rate: 0, ns: -1, agc: -1, ec: -1, gapMax: 0, gapAt: 0 };
+/** What the microphone actually gave the wake listener (browsers may ignore what was asked for). */
+export function noteMicSettings(track: MediaStreamTrack | undefined, rate: number): void {
+  const settings = (track?.getSettings?.() ?? {}) as MediaTrackSettings;
+  const flag = (value: unknown) => (typeof value === "boolean" ? (value ? 1 : 0) : -1);
+  wakeStatsNow.rate = rate;
+  wakeStatsNow.ns = flag(settings.noiseSuppression);
+  wakeStatsNow.agc = flag(settings.autoGainControl);
+  wakeStatsNow.ec = flag(settings.echoCancellation);
+}
+/** The listener's share of one core over the last 30 s. */
+export function noteWakeLoad(load: number): void { wakeStatsNow.load = load; }
+/** Time between two 20 ms microphone pieces reaching the page; much more than 20 means the page was too busy. Kept for 5 minutes. */
+export function noteChunkGap(ms: number): void {
+  const now = Date.now();
+  if (now - wakeStatsNow.gapAt > 5 * 60_000) wakeStatsNow.gapMax = 0;
+  if (ms >= wakeStatsNow.gapMax) { wakeStatsNow.gapMax = ms; wakeStatsNow.gapAt = now; }
+}
+/** A conversation started by the name or by a tap (counted since the page loaded). */
+export function noteTurnStart(byWake: boolean): void {
+  if (byWake) wakeStatsNow.wakes += 1; else wakeStatsNow.taps += 1;
+}
+export function wakeStats(): Record<string, number> {
+  const out: Record<string, number> = { wakeCount: wakeStatsNow.wakes, tapCount: wakeStatsNow.taps };
+  if (wakeStatsNow.load !== null) out.wakeLoad = wakeStatsNow.load;
+  if (wakeStatsNow.rate) {
+    out.micRate = wakeStatsNow.rate;
+    out.maxChunkGapMs = Math.round(wakeStatsNow.gapMax);
+    for (const [key, value] of [["micNs", wakeStatsNow.ns], ["micAgc", wakeStatsNow.agc], ["micEc", wakeStatsNow.ec]] as const) if (value >= 0) out[key] = value;
+  }
+  return out;
+}
+
 /** Wake timings for tuning on the real tablet (numbers only), kept on window for the console and sent with the warm-up. */
 export interface WakeTiming { spotMs: number; chimeMs: number; recordingMs: number; load: number | null }
 export function noteWakeTiming(timing: WakeTiming): void {
@@ -183,5 +218,12 @@ export function openMicrophone(): Promise<MediaStream> {
     tone.start();
     return Promise.resolve(out.stream);
   }
-  return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+  // Noise suppression off: it learns the room's noise and squashes the first
+  // syllables after a quiet spell, which is exactly where a short wake name is
+  // (speech-to-text also tends to do better without it). Echo cancellation
+  // stays on so the screen's own voice doesn't wake or interrupt it, and gain
+  // control stays on because quiet, across-the-room speech is what the wake
+  // model misses most. What the tablet actually applied goes in the /command
+  // log line (micNs, micAgc, micEc).
+  return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 } });
 }

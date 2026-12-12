@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
-import { micStopped, noteWakeHeard, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
+import { micStopped, noteChunkGap, noteMicSettings, noteWakeHeard, noteWakeLoad, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 
 // The wake word: the wall screen listens for the name a parent set in
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
@@ -57,7 +57,21 @@ export function inQuietHours(start: string | null, end: string | null, now: Date
  * Listens for the wake name and calls `onWake` when it's heard.
  * `busy` pauses listening (Talk is open, or the screen is otherwise occupied).
  */
-export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => void }): WakeStatus {
+/** After a failed settings check (not paired yet, offline, a 5xx), try again sooner than the regular recheck. */
+const CONFIG_RETRY_MIN_MS = 10_000;
+const CONFIG_RETRY_MAX_MS = 2 * 60_000;
+
+export function useWakeWord({ busy, onWake, paired = true }: {
+  busy: boolean;
+  onWake: () => void;
+  /**
+   * Whether the screen is paired (the summary loaded). The settings are asked
+   * for again the moment it becomes true: a screen paired without a reload
+   * (the Android app's first run) got a 401 at start and would otherwise
+   * wait for the regular recheck.
+   */
+  paired?: boolean;
+}): WakeStatus {
   const [config, setConfig] = useState<WakeConfig | null>(null);
   const [visible, setVisible] = useState(() => document.visibilityState === "visible");
   const [quiet, setQuiet] = useState(false);
@@ -77,23 +91,34 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
   const recentWakes = useRef<number[]>([]);
   const [pausedUntil, setPausedUntil] = useState(0);
 
-  // What to listen for. Rechecked every few minutes, so Settings changes arrive without a reload.
+  // What to listen for. Rechecked every few minutes, so Settings changes
+  // arrive without a reload; a failed check (401 before pairing, offline, a
+  // server error) is retried sooner, backing off, keeping what we had.
   useEffect(() => {
+    if (!paired) return;
     let stopped = false;
+    let timer: number | null = null;
+    let misses = 0;
     const load = async () => {
+      let ok = false;
       try {
         const response = await fetch("/api/kiosk/voice/wake", { cache: "no-store" });
-        if (!response.ok) return;
-        const next = (await response.json()) as WakeConfig;
-        if (!stopped) setConfig(current => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+        if (response.ok) {
+          const next = (await response.json()) as WakeConfig;
+          if (!stopped) setConfig(current => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+          ok = true;
+        }
       } catch {
         // Offline: keep what we had.
       }
+      if (stopped) return;
+      misses = ok ? 0 : misses + 1;
+      const wait = ok ? CONFIG_EVERY_MS : Math.min(CONFIG_RETRY_MAX_MS, CONFIG_RETRY_MIN_MS * 2 ** (misses - 1));
+      timer = window.setTimeout(() => void load(), wait);
     };
     void load();
-    const timer = window.setInterval(load, CONFIG_EVERY_MS);
-    return () => { stopped = true; window.clearInterval(timer); };
-  }, []);
+    return () => { stopped = true; if (timer !== null) window.clearTimeout(timer); };
+  }, [paired]);
 
   useEffect(() => {
     const update = () => setVisible(document.visibilityState === "visible");
@@ -183,6 +208,7 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
         } else if (message.type === "stats" && typeof message.load === "number") {
           // How hard the tablet works to listen (share of one core), for tuning.
           (window as unknown as { __homehubWakeLoad?: number }).__homehubWakeLoad = message.load;
+          noteWakeLoad(message.load);
         } else if (message.type === "wake") {
           if (busyRef.current || kioskRingingOrChiming() || Date.now() < quietUntil) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
@@ -213,8 +239,13 @@ export function useWakeWord({ busy, onWake }: { busy: boolean; onWake: () => voi
       const source = context.createMediaStreamSource(media);
       const node = new AudioWorkletNode(context, "homehub-wake-capture");
       const rate = context.sampleRate;
+      noteMicSettings(media.getAudioTracks()[0], rate);
       let wasPaused = false;
+      let lastPiece = 0;
       node.port.onmessage = event => {
+        const arrived = performance.now();
+        if (lastPiece) noteChunkGap(arrived - lastPiece);
+        lastPiece = arrived;
         // Not even handed to the listener while Talk is recording or an alarm or
         // chime is going. It does listen while the screen talks, so its name
         // interrupts (unless the line being said has the name in it).

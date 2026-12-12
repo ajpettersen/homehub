@@ -27,7 +27,9 @@ const configs = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
 const NAME = process.argv[4] ?? "Hey Homie";
 const CLIPS = path.join(path.dirname(new URL(import.meta.url).pathname), ".wake-eval-clips");
 fs.mkdirSync(CLIPS, { recursive: true });
-const R = 16000;
+// The microphone's rate. 16000 skips the worker's resampling; the tablet's
+// AudioContext runs at 48000 (WAKE_EVAL_RATE=48000), so test that path too.
+const R = Number(process.env.WAKE_EVAL_RATE ?? 16000);
 
 // ---- the real worker, in Node ----
 globalThis.require = createRequire(import.meta.url); globalThis.module = { exports: {} };
@@ -58,8 +60,8 @@ function wakes(samples) {
 
 // ---- audio ----
 function say(voice, rate, text) {
-  const f = path.join(CLIPS, `${voice}-${rate}-${text.replace(/\W+/g, "_").slice(0, 60)}.wav`);
-  if (!fs.existsSync(f)) execFileSync("say", ["-v", voice, "-r", String(rate), "-o", f, "--data-format=LEI16@16000", text]);
+  const f = path.join(CLIPS, `${voice}-${rate}-${R === 16000 ? "" : `${R}-`}${text.replace(/\W+/g, "_").slice(0, 60)}.wav`);
+  if (!fs.existsSync(f)) execFileSync("say", ["-v", voice, "-r", String(rate), "-o", f, `--data-format=LEI16@${R}`, text]);
   const b = fs.readFileSync(f); let at = 12;
   while (at < b.length) { // chunks may come before "data" (say writes JUNK/FLLR)
     const id = b.toString("ascii", at, at + 4), l = b.readUInt32LE(at + 4);

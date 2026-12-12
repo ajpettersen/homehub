@@ -13,6 +13,7 @@
     "test:person-colors": "node ./test/person-colors.test.mjs",
     "test:themes": "node ./test/themes.test.mjs",
     "test:voice-turn": "node ./test/voice-turn.test.mjs",
+    "test:voice-tab": "node ./test/voice-tab.test.mjs",
     "test:contact-import": "node ./test/contact-import.test.mjs"
   },
   "devDependencies": {

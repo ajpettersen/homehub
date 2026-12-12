@@ -3,7 +3,8 @@ import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-
 import { kioskAudioLocked, kioskMakingSound, playChime, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { turnEnd } from "@/lib/kioskTurn";
-import { noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive } from "@/lib/kioskMic";
+import { voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
+import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
 // and closed as soon as the clip is done (at most 10 seconds), so audio never
@@ -201,11 +202,17 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-export function useKioskVoice({ timeZone, timerControls, onChanged }: {
+export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }: {
   timeZone: string;
   timerControls: VoiceTimerControls;
   /** Something changed on the server (a reminder or chore); refresh the screen. */
   onChanged: () => void;
+  /**
+   * The conversation is over and the sheet has closed: the tab that shows
+   * what was last done (music, chores…). Never during a follow-up, and only
+   * for something that worked.
+   */
+  onShowTab?: (tab: VoiceTab) => void;
 }) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   /** The recording in progress (its own microphone, or the wake listener's shared one). */
@@ -233,6 +240,29 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   const closeRef = useRef<() => void>(() => undefined);
   const timers = useRef(timerControls);
   timers.current = timerControls;
+  /** Where to go when this conversation's sheet closes. */
+  const pendingTab = useRef<VoiceTab | null>(null);
+  const showTabRef = useRef(onShowTab);
+  showTabRef.current = onShowTab;
+  const showPendingTab = useCallback(() => {
+    const tab = pendingTab.current;
+    pendingTab.current = null;
+    if (tab) showTabRef.current?.(tab);
+  }, []);
+
+  // Someone taps the screen (another tab, a chore…) while it waits for a
+  // follow-up: they've chosen where to be, so don't move them afterwards.
+  // Talk itself is left out: tapping it there ends the conversation as usual.
+  const waitingForFollowUp = (phase.kind === "starting" || phase.kind === "listening") && phase.followUp !== undefined;
+  useEffect(() => {
+    if (!waitingForFollowUp) return;
+    const touched = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-kiosk-talk]")) return;
+      pendingTab.current = null;
+    };
+    document.addEventListener("click", touched, true);
+    return () => document.removeEventListener("click", touched, true);
+  }, [waitingForFollowUp]);
 
   const releaseMic = useCallback(() => {
     if (stopTimer.current !== null) window.clearTimeout(stopTimer.current);
@@ -276,6 +306,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   const finish = useCallback((next: Phase, actions: VoiceAction[]) => {
     setPhase(next);
     conversationActions.current.push(...actions);
+    if (next.kind === "result" && next.ok) pendingTab.current = voiceTab(actions) ?? pendingTab.current;
     const myRun = run.current;
     // Queued after anything already being said (a reminder, say), not over it.
     const endedAt = turnEndedAt.current;
@@ -310,12 +341,14 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
           ? (soundOff ? Math.max(0, ACTION_CLOSE_MS - (Date.now() - shownAt)) : 0)
           : soundOff ? Math.max(0, readFor - (Date.now() - shownAt)) : next.ok ? ANSWER_LINGER_MS : 4_000;
         window.setTimeout(() => {
-          if (!cancelled.current && run.current === myRun) setPhase(current => current === next ? { kind: "idle" } : current);
+          if (cancelled.current || run.current !== myRun) return;
+          setPhase(current => current === next ? { kind: "idle" } : current);
+          showPendingTab();
         }, linger);
       }
       await resumeMusic();
     });
-  }, [resumeMusic]);
+  }, [resumeMusic, showPendingTab]);
 
   /** Timers live on this screen, so the screen carries them out and words the reply. */
   const runTimerAction = useCallback(async (response: CommandResponse): Promise<{ reply: string; action: VoiceAction }> => {
@@ -470,7 +503,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     const followUpWindow = options.windowMs ?? FOLLOW_UP_MS;
     if (!followUp && (phase.kind === "starting" || phase.kind === "listening" || phase.kind === "thinking")) return;
     // A new conversation (the name or a tap, not a follow-up) gets its own follow-ups.
-    if (!followUp) followUps.current = 0;
+    if (!followUp) { followUps.current = 0; pendingTab.current = null; }
     cancelled.current = false;
     gaveUp.current = false;
     run.current += 1;
@@ -479,6 +512,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     const listenAt = performance.now();
     const wake = followUp ? null : recentWake();
     timing.current = lastFirstAudio.current !== null ? { lastFirstAudioMs: lastFirstAudio.current } : {};
+    if (!followUp) noteTurnStart(wake !== null);
+    Object.assign(timing.current, wakeStats(), { viaWake: wake ? 1 : 0 });
     lastFirstAudio.current = null;
     turnEndedAt.current = null;
     // Have the server fetch what an answer might need while they're still talking (reads only, nothing paid).
@@ -563,6 +598,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         // Nobody followed up: go quiet, like a smart speaker does.
         if (followUp) {
           setPhase({ kind: "idle" });
+          showPendingTab();
           void resumeMusic();
           return;
         }
@@ -672,7 +708,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     rec.start();
     stopTimer.current = window.setTimeout(() => { if (rec.state === "recording") rec.stop(); }, MAX_RECORD_MS);
     setPhase({ kind: "listening", startedAt, heardSound: false, followUp });
-  }, [finish, handleClip, phase.kind, releaseMic, resumeMusic, timeZone]);
+  }, [finish, handleClip, phase.kind, releaseMic, resumeMusic, showPendingTab, timeZone]);
   listenRef.current = listen;
 
   const close = useCallback(() => {
@@ -685,8 +721,9 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     // Closed by hand: don't say the reply after all (a reminder still gets said).
     stopSpeaking("voice");
     setPhase({ kind: "idle" });
+    showPendingTab();
     void resumeMusic();
-  }, [releaseMic, resumeMusic]);
+  }, [releaseMic, resumeMusic, showPendingTab]);
   closeRef.current = close;
 
   // Done talking: send the clip. Still getting the mic ready: there's nothing to send, so cancel.
@@ -736,6 +773,7 @@ export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wa
     return (
       <button
         type="button"
+        data-kiosk-talk=""
         onClick={onStop}
         aria-label={talking ? "Listening. Tap when you're done." : "Listening for anything else. Tap to stop."}
         className={`relative flex items-center justify-center rounded-[1.5rem] font-semibold text-white ${compact
@@ -754,6 +792,7 @@ export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wa
   return (
     <button
       type="button"
+      data-kiosk-talk=""
       onClick={listening ? onStop : onListen}
       aria-label={listening ? "Stop listening" : wakeLabel ? `Talk to the screen. ${wakeLabel}` : "Talk to the screen"}
       aria-pressed={listening}

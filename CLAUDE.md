@@ -399,6 +399,13 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     work stays about 4 s. Errors close after 7 s (microphone fixes 30 s) or a
     tap anywhere. "Thanks", "that's all", "never mind" close everything with
     a soft chime and send nothing.
+  - **Then it shows what it did.** When the conversation is over and the
+    sheet has closed, the screen switches to the tab for the last thing that
+    worked (`lib/kioskVoiceTab.ts`): music and rooms → Music, timers and
+    reminders → Home, a chore or points → Chores, meals → Meals, the
+    calendar → Calendar, a fantasy team → Teams. Never during a follow-up,
+    and not for chit-chat, the time or the date. Tapping anything but Talk
+    during the follow-up listen cancels it (they picked where to be).
   - The wake name works while the screen is talking and stops it (barge-in),
     except during a line that has the name in it. Alarms and chimes still
     pause listening.
@@ -511,9 +518,31 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   lower needs a model with smaller blocks; the gigaspeech package has none. Each wake's numbers (spotting lag, wake → recording) go
   in `window.__homehubWakeTimings`, and `/command` logs the screen's numbers
   (`screen`: spotLagMs, wakeToRecordMs, speechEndMs, transcribeMs).
+- **First-try hearing on the tablet.** The tablet's microphone runs at
+  48 kHz; the worker filters before bringing it down to 16 kHz (a plain
+  step folded sound above 8 kHz into the speech band) and keeps the steps
+  continuous across the 20 ms pieces. `WAKE_EVAL_RATE=48000` makes
+  `dev/wake-eval.mjs` test that path: at sensitivity 7 it heard 60 of 225
+  against 51 before, the same as clips made at 16 kHz. The shared
+  microphone asks for no noise suppression (it squashes the first syllables
+  after quiet, where the name is), but keeps echo cancellation and gain
+  control. Every `/command` log line's `screen` also carries anonymous
+  listening numbers (never audio or words): `viaWake`, `wakeCount` and
+  `tapCount` since the page loaded (many taps and few wakes means the name
+  is being missed), `wakeLoad`, `micRate`, what the microphone actually
+  applied (`micNs`, `micAgc`, `micEc`; absent when the browser doesn't
+  say), and `maxChunkGapMs`, the longest wait for a 20 ms piece in the last
+  5 minutes. Pieces pass through the page on their way to the worker, so a
+  busy page only delays them, never loses them; tab switches on a Mac never
+  blocked it more than 50 ms.
 - Six wakes within 10 minutes pause it for 15 (a TV saying something like
   the name), so false wakes can't spend the day's Talk budget; a tap still
   works. Browsers signed in to HomeHub (a parent's computer) never listen.
+- Its settings (`GET /api/kiosk/voice/wake`) are asked for once the screen
+  is paired (`paired` on `useWakeWord`), again the moment it pairs without a
+  reload (the Android app's first run got a 401 before pairing and then
+  never listened), and a failed check is retried from 10 s, backing off to
+  2 minutes; otherwise rechecked every 5 minutes.
 - It stops when the page is hidden and during the optional quiet hours,
   retries a lost microphone with back-off, and shows its state as a small dot
   on the Talk button (green listening, amber a problem, grey otherwise).
