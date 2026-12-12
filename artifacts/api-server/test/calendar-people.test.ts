@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import {
+  FAMILY_ID,
   PEOPLE_KEY_PATTERN,
+  isWholeFamily,
+  peopleInCalendarName,
   attendeeName,
   cleanDescription,
   contentKey,
@@ -61,6 +64,7 @@ function fakeClient(options: { fail?: boolean } = {}) {
                   events: events.map(event => ({
                     n: event.n,
                     people: [...people.filter(p => event.title.includes(p.name) || (p.role === "child" && event.attendees.some(a => a.includes(p.name)))).map(p => p.id), 999],
+                    everyone: event.title.includes("Church"),
                   })),
                 }),
               },
@@ -230,6 +234,45 @@ const limitsOf = (perDay: number) => [{ limiter: new SlidingWindowLimiter(perDay
     { ...base, id: "c", title: "Show", calendar: "Three", kind: "family" as const, people: [5], peopleBy: "name" as const },
   ]);
   assert.deepEqual(chosen[0].people, []);
+}
+
+// The whole family, and calendars named after people.
+{
+  assert.deepEqual(peopleInCalendarName("Emily and Aj", FAMILY), [2, 1]);
+  assert.deepEqual(peopleInCalendarName("AJ & Emily", FAMILY), [1, 2]);
+  assert.deepEqual(peopleInCalendarName("Brody's games", FAMILY), [5]);
+  assert.deepEqual(peopleInCalendarName("Family", FAMILY), []);
+  assert.deepEqual(peopleInCalendarName("Emily work", FAMILY), [], "anything but names: nobody");
+  assert.deepEqual(peopleInCalendarName("", FAMILY), []);
+  assert.equal(isWholeFamily([FAMILY_ID], FAMILY), true);
+  assert.equal(isWholeFamily([1, 2, 3, 4, 5], FAMILY), true, "everyone picked one by one");
+  assert.equal(isWholeFamily([1, 2, 3, 4, 5], [...FAMILY, { id: 9, name: "Rex", role: "pet" }]), true, "pets don't count");
+  assert.equal(isWholeFamily([1, 2], FAMILY), false);
+  assert.equal(isWholeFamily([1], [{ id: 1, name: "AJ", role: "parent" }]), false, "one person is never Family");
+
+  const { store } = memoryStore();
+  const { client } = fakeClient();
+  const assigner = createPeopleAssigner({ client: () => client, store, warn: () => undefined });
+  const church = event(URL_A, "Church");
+  const date = event(URL_B, "Dinner reservation", { calendar: "Emily and Aj" });
+  const brody = event(URL_B, "Brody dentist", { calendar: "Emily and Aj" });
+  const result = await assigner.assign(1, FAMILY, [church, date, brody], 1_000);
+  assert.deepEqual(result[0], { memberIds: [FAMILY_ID], by: "ai" }, "the AI picks Family for church");
+  assert.deepEqual(result[1], { memberIds: [2, 1], by: "calendar" }, "nobody named: the calendar's people");
+  assert.deepEqual(result[2], { memberIds: [5], by: "ai" }, "someone named wins over the calendar's name");
+
+  // A parent can pick Family; it survives a reload.
+  await assigner.correct(1, date.seriesKey, [FAMILY_ID]);
+  const [picked] = await assigner.assign(1, FAMILY, [date], 1_000);
+  assert.deepEqual(picked, { memberIds: [FAMILY_ID], by: "parent" });
+
+  // The same event, once as Family and once for one person, is Family.
+  const base = { start: "2026-12-14T23:00:00.000Z", end: null, allDay: false };
+  const [merged] = mergeDuplicates([
+    { ...base, id: "a", title: "Church", calendar: "One", kind: "family" as const, people: [FAMILY_ID], peopleBy: "ai" as const },
+    { ...base, id: "b", title: "Church", calendar: "Emily and Aj", kind: "family" as const, people: [2, 1], peopleBy: "calendar" as const },
+  ]);
+  assert.equal(isWholeFamily(merged.people, FAMILY), true);
 }
 
 console.log("calendar people tests passed");

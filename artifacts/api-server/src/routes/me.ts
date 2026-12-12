@@ -31,6 +31,8 @@ import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { isConfiguredBootstrapIdentity } from "../lib/bootstrapIdentity";
 import { accountDisplayName, getAccount, getAccountByEmail } from "../lib/accounts";
 import { getEffectiveClerkId } from "../lib/effectiveClerkId";
+import { findParentToLink } from "../lib/memberLinking";
+import { mergeMembers, previewMemberMerge } from "../lib/memberMerge";
 
 const router = Router();
 
@@ -141,16 +143,19 @@ async function ensureBootstrapAdult(
       )).limit(1);
     if (validMember) return profile;
   }
-  const [member] = await tx.insert(familyMembersTable).values({
+  // Link to the parent already in the household ("AJ" for "AJ Pettersen")
+  // before making a new one: creating here is how duplicate parents appeared.
+  const existingId = await findParentToLink(tx, profile.householdId, displayName);
+  const memberId = existingId ?? (await tx.insert(familyMembersTable).values({
     householdId: profile.householdId,
     name: displayName,
     role: "parent",
     color: "#C1440E",
     avatarInitials: displayName.charAt(0).toUpperCase(),
     photoUrl: null,
-  }).returning();
+  }).returning())[0].id;
   const [updated] = await tx.update(userProfilesTable)
-    .set({ linkedFamilyMemberId: member.id })
+    .set({ linkedFamilyMemberId: memberId })
     .where(eq(userProfilesTable.clerkId, profile.clerkId))
     .returning();
   return updated ?? profile;
@@ -888,7 +893,7 @@ router.post("/me/household-invites/redeem", async (req, res): Promise<void> => {
           eq(familyMembersTable.role, "parent"),
         )).limit(1)
         : [null];
-      const memberId = member?.id ?? (await tx.insert(familyMembersTable).values({
+      const memberId = member?.id ?? await findParentToLink(tx, invite.householdId, displayName) ?? (await tx.insert(familyMembersTable).values({
         householdId: invite.householdId,
         name: displayName,
         role: "parent",
@@ -1061,7 +1066,8 @@ router.put("/admin/join-requests/:requestId", async (req, res) => {
         const name = request.requesterDisplayName.trim()
           || request.requesterEmail.split("@")[0]
           || "HomeHub member";
-        const [createdMember] = await tx.insert(familyMembersTable).values({
+        const existingId = await findParentToLink(tx, adult.householdId, name);
+        const [createdMember] = existingId !== null ? [{ id: existingId }] : await tx.insert(familyMembersTable).values({
            householdId: adult.householdId,
           name,
           role: "parent",
@@ -1278,131 +1284,31 @@ router.post("/admin/family-members/merge-adults", async (req, res) => {
   try {
     const adult = await requireApprovedAdult(req, res);
     if (!adult) return;
-    const result = await db.transaction(async tx => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`merge-adults:${adult.householdId}`}))`);
-      const members = await tx.select().from(familyMembersTable).where(and(
-        inArray(familyMembersTable.id, [keepMemberId, legacyMemberId]),
-        eq(familyMembersTable.householdId, adult.householdId),
-      )).for("update");
-      if (members.length !== 2) return { status: "missing" as const };
-      if (members.some(member => member.role !== "parent")) return { status: "ineligible" as const };
-
-      const links = await tx.select({
-        clerkId: userProfilesTable.clerkId,
-        memberId: userProfilesTable.linkedFamilyMemberId,
-        role: userProfilesTable.role,
-        householdId: userProfilesTable.householdId,
-      }).from(userProfilesTable).where(inArray(userProfilesTable.linkedFamilyMemberId, [keepMemberId, legacyMemberId])).for("update");
-      const keepLinks = links.filter(link =>
-        link.memberId === keepMemberId
-        && link.role === "family"
-        && link.householdId === adult.householdId,
-      );
-      const legacyLinks = links.filter(link => link.memberId === legacyMemberId);
-      if (keepLinks.length !== 1 || legacyLinks.length !== 0 || links.length !== 1) {
-        return { status: "ineligible" as const };
-      }
-
-      const counts: Record<string, number> = {};
-      counts.chores = (await tx.update(choresTable).set({ assigneeId: keepMemberId })
-        .where(eq(choresTable.assigneeId, legacyMemberId)).returning({ id: choresTable.id })).length;
-      counts.todoLists = (await tx.update(todoListsTable).set({ assigneeId: keepMemberId })
-        .where(eq(todoListsTable.assigneeId, legacyMemberId)).returning({ id: todoListsTable.id })).length;
-      counts.todoItems = (await tx.update(todoItemsTable).set({ assigneeId: keepMemberId })
-        .where(eq(todoItemsTable.assigneeId, legacyMemberId)).returning({ id: todoItemsTable.id })).length;
-      counts.maintenanceTasks = (await tx.update(maintenanceTasksTable).set({ assigneeId: keepMemberId })
-        .where(eq(maintenanceTasksTable.assigneeId, legacyMemberId)).returning({ id: maintenanceTasksTable.id })).length;
-
-      const legacyWorkoutRows = await tx.select({ workoutId: workoutParticipantsTable.workoutId })
-        .from(workoutParticipantsTable).where(eq(workoutParticipantsTable.memberId, legacyMemberId));
-      let participantTransfers = 0;
-      for (const row of legacyWorkoutRows) {
-        const [collision] = await tx.select({ memberId: workoutParticipantsTable.memberId })
-          .from(workoutParticipantsTable).where(and(
-            eq(workoutParticipantsTable.workoutId, row.workoutId),
-            eq(workoutParticipantsTable.memberId, keepMemberId),
-          )).limit(1);
-        if (collision) {
-          await tx.delete(workoutParticipantsTable).where(and(
-            eq(workoutParticipantsTable.workoutId, row.workoutId),
-            eq(workoutParticipantsTable.memberId, legacyMemberId),
-          ));
-        } else {
-          await tx.update(workoutParticipantsTable).set({ memberId: keepMemberId }).where(and(
-            eq(workoutParticipantsTable.workoutId, row.workoutId),
-            eq(workoutParticipantsTable.memberId, legacyMemberId),
-          ));
-          participantTransfers++;
-        }
-      }
-      counts.workoutParticipants = participantTransfers;
-      const legacyWorkoutUpdates = await tx.update(workoutsTable).set({ memberId: keepMemberId })
-        .where(eq(workoutsTable.memberId, legacyMemberId)).returning({ id: workoutsTable.id });
-      counts.legacyWorkoutOwners = legacyWorkoutUpdates.length;
-
-      const legacyRatings = await tx.select({ id: mealRatingsTable.id, mealPlanId: mealRatingsTable.mealPlanId })
-        .from(mealRatingsTable).where(eq(mealRatingsTable.memberId, legacyMemberId)).orderBy(asc(mealRatingsTable.id));
-      let collisions = 0;
-      let ratingTransfers = 0;
-      for (const rating of legacyRatings) {
-        const [keepRating] = await tx.select({ id: mealRatingsTable.id }).from(mealRatingsTable).where(and(
-          eq(mealRatingsTable.mealPlanId, rating.mealPlanId),
-          eq(mealRatingsTable.memberId, keepMemberId),
-        )).limit(1);
-        if (keepRating) {
-          await tx.delete(mealRatingsTable).where(eq(mealRatingsTable.id, rating.id));
-          collisions++;
-        } else {
-          await tx.update(mealRatingsTable).set({ memberId: keepMemberId }).where(eq(mealRatingsTable.id, rating.id));
-          ratingTransfers++;
-        }
-      }
-      counts.mealRatings = ratingTransfers;
-
-      counts.personalMemories = (await tx.update(aiMemoriesTable)
-        .set({ subjectFamilyMemberId: keepMemberId })
-        .where(and(
-          eq(aiMemoriesTable.householdId, adult.householdId),
-          eq(aiMemoriesTable.subjectFamilyMemberId, legacyMemberId),
-        ))
-        .returning({ id: aiMemoriesTable.id })).length;
-
-      const referenceCheck = await tx.execute(sql`
-        SELECT
-          (SELECT count(*) FROM chores WHERE assignee_id = ${legacyMemberId}) +
-          (SELECT count(*) FROM todo_lists WHERE assignee_id = ${legacyMemberId}) +
-          (SELECT count(*) FROM todo_items WHERE assignee_id = ${legacyMemberId}) +
-          (SELECT count(*) FROM maintenance_tasks WHERE assignee_id = ${legacyMemberId}) +
-          (SELECT count(*) FROM workouts WHERE member_id = ${legacyMemberId}) +
-          (SELECT count(*) FROM workout_participants WHERE member_id = ${legacyMemberId}) +
-          (SELECT count(*) FROM meal_ratings WHERE member_id = ${legacyMemberId}) +
-          (SELECT count(*) FROM ai_memories WHERE subject_family_member_id = ${legacyMemberId}) +
-          (SELECT count(*) FROM user_profiles WHERE linked_family_member_id = ${legacyMemberId})
-          AS remaining
-      `);
-      if (Number((referenceCheck.rows[0] as { remaining: unknown }).remaining) !== 0) {
-        throw new Error("LEGACY_REFERENCES_REMAIN");
-      }
-      const deleted = await tx.delete(familyMembersTable).where(and(
-        eq(familyMembersTable.id, legacyMemberId),
-        eq(familyMembersTable.householdId, adult.householdId),
-      )).returning({ id: familyMembersTable.id });
-      if (deleted.length !== 1) throw new Error("LEGACY_DELETE_FAILED");
-      return { status: "ok" as const, counts, collisions };
-    });
+    // Keep this endpoint's own rule (keep has the sign-in, legacy has none),
+    // then the shared merge, which moves every reference (lib/memberMerge.ts).
+    const preview = await previewMemberMerge(adult.householdId, keepMemberId, legacyMemberId);
+    if (!preview) {
+      res.status(404).json({ error: "Both adults must exist in this household" });
+      return;
+    }
+    if (preview.keep.role !== "parent" || preview.drop.role !== "parent" || !preview.keep.linked || preview.drop.linked) {
+      res.status(409).json({ error: "Keep must be linked to exactly one approved family account and legacy must be unlinked" });
+      return;
+    }
+    const result = await mergeMembers(adult.householdId, keepMemberId, legacyMemberId);
     if (result.status === "missing") {
       res.status(404).json({ error: "Both adults must exist in this household" });
       return;
     }
-    if (result.status === "ineligible") {
-      res.status(409).json({ error: "Keep must be linked to exactly one approved family account and legacy must be unlinked" });
+    if (result.status === "blocked") {
+      res.status(409).json({ error: result.plan.blockers[0] });
       return;
     }
     res.json({
       keepMemberId: String(keepMemberId),
       deletedLegacyMemberId: String(legacyMemberId),
-      transferredReferences: result.counts,
-      mealRatingCollisionsRemoved: result.collisions,
+      transferredReferences: Object.fromEntries(result.plan.moves.map(move => [move.key, move.count])),
+      mealRatingCollisionsRemoved: 0,
     });
   } catch (err) {
     req.log.error({ err }, "Failed to merge duplicate adults");

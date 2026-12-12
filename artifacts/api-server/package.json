@@ -52,6 +52,7 @@
     "test:chore-points": "node ./test/run-test.mjs chore-points.integration.ts",
     "test:kiosk-chores": "node ./test/run-test.mjs kiosk-chores.integration.ts",
     "test:kids-batch": "node ./test/run-test.mjs kids-batch.integration.ts",
+    "test:member-merge": "node ./test/run-test.mjs member-merge.integration.ts",
     "auth": "node ./scripts/run-auth-cli.mjs",
     "test:wake-word": "node ./test/run-test.mjs wake-word.test.ts",
     "test:recipe-meal-types": "node ./test/run-test.mjs recipe-meal-types.test.ts",

@@ -6,7 +6,8 @@ import { db, calendarEventSortsTable, kioskCalendarFilterTable } from "@workspac
 import { and, eq, sql } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { createCalendarSorter, type EventKind, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
-import { mergeDuplicates, type AssignedBy } from "./calendarPeople";
+import { isWholeFamily, mergeDuplicates, type AssignedBy } from "./calendarPeople";
+import { DEFAULT_FAMILY_COLOR, getFamilyColor } from "./familyColor";
 import { householdPeople, peopleAssigner, type HouseholdPerson } from "./calendarPeopleService";
 import { CALENDAR_WAIT_MS, getKioskCalendar, type KioskCalendarEvent } from "./kioskFeeds";
 import type { CalendarSource } from "./kioskFeedSettings";
@@ -136,10 +137,11 @@ export async function getWallScreenCalendar(
   waitMs = CALENDAR_WAIT_MS,
 ): Promise<{ events: ScreenCalendarEvent[]; errors: string[]; pending: string[] }> {
   const started = Date.now();
-  const [calendar, familyOnly, people] = await Promise.all([
+  const [calendar, familyOnly, people, familyColor] = await Promise.all([
     getKioskCalendar(sources, days, waitMs),
     getFamilyOnly(householdId),
     householdPeople(householdId).catch(() => [] as HouseholdPerson[]),
+    getFamilyColor(householdId).catch(() => DEFAULT_FAMILY_COLOR),
   ]);
   const remaining = () => waitMs - (Date.now() - started);
   // Stay inside the screen's overall wait where possible (PR #19: never sit on Loading).
@@ -175,10 +177,13 @@ export async function getWallScreenCalendar(
     calendar: event.calendar,
     calendars: event.calendars,
     kind: event.kind,
-    people: event.people.flatMap(id => {
-      const person = byId.get(id);
-      return person ? [{ id: String(person.id), name: person.name, color: person.color, initials: person.initials }] : [];
-    }),
+    // The whole family shows once, in the Family colour; otherwise the main person comes first.
+    people: isWholeFamily(event.people, people)
+      ? [{ id: "family", name: "Family", color: familyColor, initials: "F" }]
+      : event.people.flatMap(id => {
+        const person = byId.get(id);
+        return person ? [{ id: String(person.id), name: person.name, color: person.color, initials: person.initials }] : [];
+      }),
   }));
   return { events, errors: calendar.errors, pending: calendar.pending };
 }

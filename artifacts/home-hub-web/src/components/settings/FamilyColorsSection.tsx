@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Sparkles } from "lucide-react";
 import { getGetFamilyMembersQueryKey, useUpdateFamilyMember } from "@workspace/api-client-react";
@@ -13,7 +13,7 @@ interface Member { id: string | number; name: string; color: string; photoUrl?: 
  * place. Each person's calendar events, chores, reminders and points use it,
  * in the app and on the wall screen. Tap someone to change theirs.
  */
-export function FamilyColorsSection({ members, canEdit }: { members: Member[]; canEdit: boolean }) {
+export function FamilyColorsSection({ members, canEdit, canEditFamily = false }: { members: Member[]; canEdit: boolean; canEditFamily?: boolean }) {
   const queryClient = useQueryClient();
   const updateMember = useUpdateFamilyMember();
   const [open, setOpen] = useState<string | null>(null);
@@ -21,6 +21,30 @@ export function FamilyColorsSection({ members, canEdit }: { members: Member[]; c
   const { theme } = useHouseholdTheme();
   const [confirming, setConfirming] = useState(false);
   const [applying, setApplying] = useState(false);
+  // "Family": the colour of calendar events that are for everyone (church, a family dinner).
+  const [familyColor, setFamilyColor] = useState<string | null>(null);
+  const [savingFamily, setSavingFamily] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/household/family-color", { cache: "no-store" })
+      .then(response => (response.ok ? response.json() : null))
+      .then((body: { color?: string } | null) => { if (live && body?.color) setFamilyColor(body.color); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, []);
+  const chooseFamily = async (color: string) => {
+    const before = familyColor;
+    setFamilyColor(color); setSavingFamily(true); setError(null);
+    try {
+      const response = await fetch("/api/household/family-color", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ color }) });
+      if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { error?: string }).error ?? "");
+    } catch (err) {
+      setFamilyColor(before);
+      setError((err as Error).message || "Couldn't change the Family colour.");
+    } finally {
+      setSavingFamily(false);
+    }
+  };
 
   if (members.length === 0) return <p className="text-sm text-muted-foreground">Add family members first.</p>;
 
@@ -84,6 +108,27 @@ export function FamilyColorsSection({ members, canEdit }: { members: Member[]; c
         </div>
       )}
       <ul className="divide-y divide-border rounded-xl border border-border">
+        {familyColor && (
+          <li className="px-4 py-3">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 min-w-10 shrink-0 items-center justify-center rounded-full px-3 text-sm font-bold" style={personStyle(familyColor)}>F</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">Family</span>
+                <span className="block truncate text-xs text-muted-foreground">Calendar events for everyone, shown once in this colour</span>
+              </span>
+              {canEditFamily && (
+                <button type="button" onClick={() => setOpen(open === "family" ? null : "family")} className="h-10 rounded-lg px-3 text-sm font-semibold text-primary hover:bg-primary/10">
+                  {open === "family" ? "Done" : "Change"}
+                </button>
+              )}
+            </div>
+            {open === "family" && (
+              <div className="mt-3">
+                <PersonColorPicker value={familyColor} onChange={color => void chooseFamily(color)} name="Family" />
+              </div>
+            )}
+          </li>
+        )}
         {members.map(member => {
           const id = String(member.id);
           return (
@@ -109,7 +154,7 @@ export function FamilyColorsSection({ members, canEdit }: { members: Member[]; c
           );
         })}
       </ul>
-      {updateMember.isPending && <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving…</p>}
+      {(updateMember.isPending || savingFamily) && <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving…</p>}
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
     </div>
   );

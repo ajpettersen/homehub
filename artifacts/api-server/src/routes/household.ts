@@ -33,7 +33,9 @@ import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseho
 import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
 import { calendarSorter, getFamilyOnly, isCurrentEventKey, isCurrentSeriesKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
-import { PEOPLE_KEY_PATTERN } from "../lib/calendarPeople";
+import { FAMILY_ID, PEOPLE_KEY_PATTERN } from "../lib/calendarPeople";
+import { FamilyColorNeedsMigration, HEX_COLOR, getFamilyColor, saveFamilyColor } from "../lib/familyColor";
+import { likelyDuplicates, mergeMembers, previewMemberMerge, type MergePlan } from "../lib/memberMerge";
 import { householdPeople, peopleAssigner } from "../lib/calendarPeopleService";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
 import {
@@ -859,7 +861,11 @@ router.get("/household/kiosk-calendar-sorting", async (req, res) => {
       householdPeople(scope.householdId).catch(() => []),
     ]);
     res.setHeader("Cache-Control", "no-store");
-    res.json({ familyOnly, ...sorted, people: people.map(person => ({ id: person.id, name: person.name, color: person.color, initials: person.initials })) });
+    res.json({
+      familyOnly, ...sorted,
+      people: people.map(person => ({ id: person.id, name: person.name, color: person.color, initials: person.initials })),
+      familyColor: await getFamilyColor(scope.householdId),
+    });
   } catch (err) {
     req.log.error({ code: (err as { code?: string })?.code ?? (err as Error)?.name }, "Failed to load calendar sorting");
     res.status(500).json({ error: "Internal server error" });
@@ -925,13 +931,15 @@ router.put("/household/kiosk-calendar-people/:key", async (req, res) => {
     if (!scope) return;
     const key = String(req.params.key);
     const raw = req.body?.memberIds;
-    const valid = raw === null || (Array.isArray(raw) && raw.length <= 8 && raw.every((id: unknown) => typeof id === "number" && Number.isInteger(id) && id > 0));
+    // FAMILY_ID (0) means the whole family, and then it's the only choice.
+    const family = Array.isArray(raw) && raw.length === 1 && raw[0] === FAMILY_ID;
+    const valid = raw === null || family || (Array.isArray(raw) && raw.length <= 8 && raw.every((id: unknown) => typeof id === "number" && Number.isInteger(id) && id > 0));
     if (!PEOPLE_KEY_PATTERN.test(key) || !valid) {
-      res.status(400).json({ error: "Choose up to 8 people." });
+      res.status(400).json({ error: "Choose up to 8 people, or the whole family." });
       return;
     }
     const memberIds = raw as number[] | null;
-    if (memberIds) {
+    if (memberIds && !family) {
       const people = new Set((await householdPeople(scope.householdId)).map(person => person.id));
       if (!memberIds.every(id => people.has(id))) {
         res.status(400).json({ error: "Someone you picked isn't in this household." });
@@ -1111,6 +1119,125 @@ router.put("/household/kiosk-display", async (req, res) => {
     }
     req.log.error({ err }, "Failed to save wall screen display settings");
     res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/family-color — the colour of events for the whole family. */
+router.get("/household/family-color", async (_req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    res.json({ color: await getFamilyColor(scope.householdId) });
+  } catch (err) {
+    _req.log.error({ err }, "Failed to read the family colour");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/family-color {color} — household admins only. */
+router.put("/household/family-color", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const color = req.body?.color;
+    if (typeof color !== "string" || !HEX_COLOR.test(color)) {
+      res.status(400).json({ error: "Pick a colour." });
+      return;
+    }
+    await saveFamilyColor(scope.householdId, color);
+    res.json({ color: color.toUpperCase() });
+  } catch (err) {
+    if (err instanceof FamilyColorNeedsMigration) {
+      res.status(503).json({ error: "The Family colour needs HomeHub's database update 0072 first." });
+      return;
+    }
+    req.log.error({ err }, "Failed to save the family colour");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+function requireMemberAdmin(res: Response) {
+  const scope = getApprovedHouseholdScope(res);
+  if (scope.role !== "family" || !scope.isAdmin) {
+    res.status(403).json({ error: "Only a household admin can merge family members." });
+    return null;
+  }
+  return scope;
+}
+
+function mergeIds(source: Record<string, unknown> | undefined): { keep: number; drop: number } | null {
+  const keep = Number(source?.keep ?? source?.keepMemberId);
+  const drop = Number(source?.drop ?? source?.dropMemberId);
+  if (!Number.isInteger(keep) || !Number.isInteger(drop) || keep <= 0 || drop <= 0 || keep === drop) return null;
+  return { keep, drop };
+}
+
+function describePlan(plan: MergePlan) {
+  const person = (member: MergePlan["keep"]) => ({ id: member.id, name: member.name, role: member.role, color: member.color, hasSignIn: member.linked });
+  return { keep: person(plan.keep), drop: person(plan.drop), moves: plan.moves, blockers: plan.blockers };
+}
+
+/** GET /api/household/members/duplicates — pairs that look like one person twice, for Settings to suggest. */
+router.get("/household/members/duplicates", async (_req, res) => {
+  try {
+    const scope = requireMemberAdmin(res);
+    if (!scope) return;
+    const people = await householdPeople(scope.householdId);
+    res.json({ pairs: likelyDuplicates(people).map(([a, b]) => ({ a, b })) });
+  } catch (err) {
+    _req.log.error({ err }, "Failed to look for duplicate family members");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/members/merge-preview?keep=&drop= — what merging would move, and anything stopping it. */
+router.get("/household/members/merge-preview", async (req, res) => {
+  try {
+    const scope = requireMemberAdmin(res);
+    if (!scope) return;
+    const ids = mergeIds(req.query as Record<string, unknown>);
+    if (!ids) {
+      res.status(400).json({ error: "Pick two different family members." });
+      return;
+    }
+    const plan = await previewMemberMerge(scope.householdId, ids.keep, ids.drop);
+    if (!plan) {
+      res.status(404).json({ error: "Both people must be in this household." });
+      return;
+    }
+    res.json(describePlan(plan));
+  } catch (err) {
+    req.log.error({ err }, "Failed to preview a family member merge");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * POST /api/household/members/merge {keep, drop} — moves everything from
+ * `drop` to `keep` and deletes `drop`, in one transaction.
+ */
+router.post("/household/members/merge", async (req, res) => {
+  try {
+    const scope = requireMemberAdmin(res);
+    if (!scope) return;
+    const ids = mergeIds(req.body);
+    if (!ids) {
+      res.status(400).json({ error: "Pick two different family members." });
+      return;
+    }
+    const result = await mergeMembers(scope.householdId, ids.keep, ids.drop);
+    if (result.status === "missing") {
+      res.status(404).json({ error: "Both people must be in this household." });
+      return;
+    }
+    if (result.status === "blocked") {
+      res.status(409).json({ error: result.plan.blockers[0], ...describePlan(result.plan) });
+      return;
+    }
+    req.log.info({ householdId: scope.householdId, keep: ids.keep, drop: ids.drop }, "Merged duplicate family members");
+    res.json({ merged: true, ...describePlan(result.plan) });
+  } catch (err) {
+    req.log.error({ code: (err as { code?: string })?.code, message: (err as Error)?.message?.slice(0, 80) }, "Family member merge rolled back");
+    res.status(409).json({ error: "Nothing was changed: the merge couldn't move everything, so it was undone." });
   }
 });
 
