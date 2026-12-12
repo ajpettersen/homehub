@@ -218,6 +218,7 @@ export type ChangeProblem =
   | "not_found" // no thermostat with that key (or its readings are stale)
   | "not_allowed" // offline, off, or a mode HomeHub doesn't change
   | "out_of_range"
+  | "mode_changed" // someone changed the mode at the thermostat since the app last read it
   | "read_only" // ecobee connected without "Allow changing the temperature"
   | "refused"
   | "reconnect"
@@ -236,6 +237,7 @@ export function changeProblemMessage(problem: ChangeProblem): string {
     case "not_found": return "That thermostat isn't available right now. Reload and try again.";
     case "not_allowed": return "That thermostat can't be changed from HomeHub right now (it's off, offline, or in a mode HomeHub doesn't change).";
     case "out_of_range": return "That temperature is outside what HomeHub allows for this thermostat.";
+    case "mode_changed": return "The thermostat's mode was changed since this page loaded. Reload and try again.";
     case "read_only": return ecobeeProblemMessage("read_only");
     case "refused": return "The thermostat didn't accept that change.";
     case "reconnect": return "The thermostat needs to be connected again. A parent can do that in Settings → Thermostats.";
@@ -317,8 +319,40 @@ export async function changeThermostat(
     }
   }
   if (!entry) throw new ThermostatChangeError("not_found", "no such thermostat");
-  const device = entry.devices[index];
+  const cached = entry.devices[index];
+  const provider = cached.target!.provider;
+
+  // Read this thermostat fresh before writing: Honeywell's change sends the
+  // mode back with the setpoints, and ecobee's hold sends both setpoints, so a
+  // cached reading (up to 5 minutes old) could undo a change made at the
+  // thermostat. If the mode moved since the app last showed it, refuse and let
+  // the app reload rather than guess.
+  let fresh: Device[];
+  try {
+    if (provider === "honeywell") {
+      const config = honeywellConfig(deps.env);
+      if (!config) throw new ThermostatChangeError("not_found", "honeywell not configured");
+      fresh = (await fetchHoneywellDevices(householdId, config, deps.honeywellStore))
+        .map(({ reading, target }) => ({ reading, target: target ? { provider: "honeywell" as const, honeywell: target } : null }));
+    } else {
+      if (!deps.ecobeeStore) throw new ThermostatChangeError("not_found", "ecobee not configured");
+      fresh = (await fetchEcobeeDevices(householdId, deps.ecobeeStore))
+        .map(({ reading, target }) => ({ reading, target: target ? { provider: "ecobee" as const, ecobee: target } : null }));
+    }
+  } catch (error) {
+    throw asChangeError(error);
+  }
+  const freshIndex = fresh.findIndex(candidate => candidate.target && thermostatKey(householdId, candidate.target) === key);
+  if (freshIndex < 0) {
+    forgetThermostatCache(householdId, provider);
+    throw new ThermostatChangeError("not_found", "thermostat gone");
+  }
+  const device = fresh[freshIndex];
   const target = device.target!;
+  if (device.reading.mode !== cached.reading.mode) {
+    forgetThermostatCache(householdId, provider);
+    throw new ThermostatChangeError("mode_changed", "mode changed since the last reading");
+  }
   if (!providerAllowsChanges(householdId, device)) {
     const readOnly = target.provider === "ecobee" && device.reading.online && ecobeeSessionCanWrite(householdId) === false;
     throw new ThermostatChangeError(readOnly ? "read_only" : "not_allowed", "not changeable");
@@ -356,7 +390,9 @@ export async function changeThermostat(
     return { ...present(householdId, device, true), hold: "schedule" };
   }
   const updated = afterChange(device, checked.heat, checked.cool);
-  // Only if the cache still holds this read (no reconnect in between).
-  if (cache.get(keyOf(target.provider, householdId)) === entry) entry.devices = entry.devices.map((existing, at) => at === index ? updated : existing);
+  // The fresh read plus the change becomes the cache, unless a reconnect replaced it meanwhile.
+  if (cache.get(keyOf(provider, householdId)) === entry) {
+    entry.devices = fresh.map((existing, at) => at === freshIndex ? updated : existing);
+  }
   return present(householdId, updated, true);
 }

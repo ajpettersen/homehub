@@ -161,7 +161,7 @@ assert.equal(post.query.get("locationId"), "559589");
 assert.equal(post.query.get("apikey"), "consumer-key");
 assert.deepEqual(JSON.parse(post.body), { mode: "Heat", heatSetpoint: 58, coolSetpoint: 80, thermostatSetpointStatus: "TemporaryHold", autoChangeoverActive: false, nextPeriodTime: "18:00:00" },
   "only the writable values go back; emergency heat isn't touched");
-assert.ok(!calls.some(call => call.path === "/v2/locations"), "the cached reading was used, not another read");
+assert.equal(calls.filter(call => call.path === "/v2/locations").length, 1, "read fresh once right before the change, so a stale mode is never sent back");
 assert.equal((await getThermostats(1, { ...deps, viewerCanChange: true })).thermostats[1].heatSetpoint, 58, "the app shows the change straight away");
 
 // Outside the limits: refused before anything is sent.
@@ -173,6 +173,15 @@ await assert.rejects(changeThermostat(1, "A".repeat(22), { heat: 60 }, deps), is
 await assert.rejects(changeThermostat(2, cabin.key!, { heat: 60 }, deps), isProblem("not_found"), "a key only works for its own household");
 const changeCalls = () => calls.filter(call => call.method === "POST" && (call.path.startsWith("/v2/devices") || call.path === "/1/thermostat"));
 assert.equal(changeCalls().length, 0, "nothing reached a thermostat");
+
+// Someone switched the cabin to Cool at the thermostat since the app loaded: refuse, send nothing.
+const device0 = LOCATIONS[0].devices[0] as { changeableValues: Record<string, unknown> };
+device0.changeableValues.mode = "Cool";
+calls.length = 0;
+await assert.rejects(changeThermostat(1, cabin.key!, { heat: 60 }, deps), isProblem("mode_changed"));
+assert.equal(changeCalls().length, 0, "a stale mode is never written back");
+device0.changeableValues.mode = "Heat";
+await getThermostats(1, { ...deps, viewerCanChange: true });
 
 honeywellChange = "refuse";
 await assert.rejects(changeThermostat(1, cabin.key!, { heat: 60 }, deps), isProblem("refused"));

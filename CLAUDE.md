@@ -911,7 +911,7 @@ Things to know:
 
 ## Thermostats (ecobee at Home, Honeywell at the cabin)
 
-Read-only so far. Settings → Thermostats connects each provider (household
+Settings → Thermostats connects each provider (household
 admin) and lists every thermostat; Home shows the same tiles once one is
 connected (ecobee first, then the cabin). Family accounts only: a cleaner gets nothing, since a vacation
 hold or heat turned down says a house is empty. The wall screen shows
@@ -933,12 +933,15 @@ know:
   aren't supported. If ecobee changes its login page or adds a robot check,
   connecting fails with `login_changed`: compare with the current
   python-ecobee-api before changing anything, and never try to get around a
-  robot check. Sign-in attempts are capped at 5 per household and 20 for the
+  robot check. It asks for `smartWrite` too only when the admin ticks "Allow
+  changing the temperature" (stored as `allow_changes`, migration 0084); a
+  token is treated as writable only if that is set *and* ecobee granted
+  `smartWrite`. Sign-in attempts are capped at 5 per household and 20 for the
   server per 15 minutes, plus 6 wrong passwords or codes per household per
   day: ecobee's Auth0 blocks an account from an address after about 10
   failures, and all of HomeHub's sign-ins come from one address. Auth0 may
-  grant more than `smartRead` anyway; that's logged as `extraScopes` and
-  Settings says so, but HomeHub still only reads.
+  grant more than it asked for; that's logged as `extraScopes` and Settings
+  says so, but HomeHub only uses what it asked for.
 - ecobee temperatures are tenths of a °F; `-5002` means unknown. API errors
   come back as HTTP 500 with `status.code` (14 = expired token). Readings are
   filed under "Home"; the request never includes addresses (`includeLocation`).
@@ -969,6 +972,26 @@ know:
 - `HONEYWELL_API_URL` points the client at a fake Resideo for local testing
   and is ignored in production. Test: `test:honeywell-client` (a real local
   HTTP fake server).
+- **Changing the temperature** (`POST /api/thermostats/change`,
+  `changeThermostat` in `lib/thermostats.ts`, limits in
+  `lib/thermostatLimits.ts`): parents only (admins and linked adults), in the
+  signed-in app. Never the wall screen or voice: that needs the owner's yes
+  and a security review first, and `test:thermostat-control` fails if a
+  kiosk or voice file reaches it. Only setpoints, **never the mode** (nobody
+  can turn the cabin's heat off from HomeHub), within heat 50–80°F and cool
+  62–88°F (10–27 / 17–31°C) narrowed by the device's own range, heat only in
+  heat/auto, cool only in cool/auto, and auto keeps its gap. A change is a
+  hold until the next scheduled period (Honeywell `TemporaryHold`, sent with
+  the device's other writable `changeableValues`; ecobee `setHold`
+  `nextTransition`, both setpoints in tenths of °F); "Back to the schedule"
+  is Honeywell `NoHold` / ecobee `resumeProgram`. The browser names a
+  thermostat by an HMAC key (SESSION_SECRET), never a device id. Limited to
+  20 changes per household and 200 per server every 10 minutes. Each change
+  re-reads that provider first (Honeywell's write sends the mode back, and
+  ecobee's sends both setpoints), and is refused with `mode_changed` if the
+  mode moved since the app's reading, so a stale cache can never undo a change
+  made at the thermostat. **Apply migration 0084 before deploying**: the
+  ecobee store selects `allow_changes`, so without it every ecobee read fails.
 
 ## Cabin security (SimpliSafe, read-only)
 

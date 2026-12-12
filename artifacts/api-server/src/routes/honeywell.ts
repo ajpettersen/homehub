@@ -121,7 +121,7 @@ router.post("/thermostats/change", async (req, res) => {
     const problem = err instanceof ThermostatChangeError ? err.problem : "unavailable";
     req.log.warn({ reason: reason(err) }, "Thermostat change failed");
     const status = problem === "not_found" ? 404
-      : problem === "not_allowed" || problem === "out_of_range" || problem === "read_only" || problem === "refused" ? 422
+      : problem === "not_allowed" || problem === "out_of_range" || problem === "mode_changed" || problem === "read_only" || problem === "refused" ? 422
         : problem === "rate_limited" ? 429
           : 502;
     res.status(status).json({ problem, error: changeProblemMessage(problem) });
