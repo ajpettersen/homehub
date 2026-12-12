@@ -279,16 +279,21 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false }: {
         >
           <BellOff className={compact ? "h-8 w-8" : "h-10 w-10"} /> Stop
         </button>
-        {ringing.length === 1 && [1, 5].map(minutes => (
-          <button
-            key={minutes}
-            type="button"
-            onClick={() => snooze(minutes * 60_000)}
-            className={`flex items-center gap-2 rounded-full border-4 border-primary-foreground/70 font-semibold active:bg-primary-foreground/15 ${compact ? "min-h-16 px-6 text-2xl" : "min-h-20 px-8 text-3xl"}`}
-          >
-            <Plus className={compact ? "h-6 w-6" : "h-7 w-7"} /> {minutes} min
-          </button>
-        ))}
+        {/* The two snoozes wrap together, so a narrow screen shows Stop above both rather than one left over. */}
+        {ringing.length === 1 && (
+          <div className="flex gap-4">
+            {[1, 5].map(minutes => (
+              <button
+                key={minutes}
+                type="button"
+                onClick={() => snooze(minutes * 60_000)}
+                className={`flex items-center gap-2 rounded-full border-4 border-primary-foreground/70 font-semibold active:bg-primary-foreground/15 ${compact ? "min-h-16 px-6 text-2xl" : "min-h-20 px-8 text-3xl"}`}
+              >
+                <Plus className={compact ? "h-6 w-6" : "h-7 w-7"} /> {minutes} min
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -304,6 +309,16 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false }: {
  * Kiosk closes this. Nothing scrolls: the countdown takes whatever height the
  * header and buttons leave.
  */
+/**
+ * How wide `text` is, in ems of the countdown's serif: its widest digit is
+ * just over 0.6em, a colon 0.2em ("Done" 2.2em). Sizing by this, rather than
+ * by character count, lets "1:05:00" fill the width without overflowing.
+ */
+function countdownEms(text: string): number {
+  if (!/^[\d:]+$/.test(text)) return 2.2;
+  return [...text].reduce((sum, char) => sum + (char === ":" ? 0.2 : 0.62), 0);
+}
+
 export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, compact = false }: {
   timers: KioskTimer[];
   id: string;
@@ -337,15 +352,16 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
       {sorted.length > 1 && (
         <ul className="flex h-14 shrink-0 gap-2 overflow-hidden" aria-label="Other timers">
           {sorted.map(item => (
-            <li key={item.id} className="min-w-0 max-w-xs flex-1">
+            <li key={item.id} className="@container min-w-0 max-w-xs flex-1">
               <button
                 type="button"
                 onClick={() => onSelect(item.id)}
                 aria-current={item.id === id}
-                className={`flex h-14 w-full items-center gap-2 rounded-full px-4 text-lg ${item.id === id ? "bg-primary text-primary-foreground" : "bg-muted/70 active:bg-muted"}`}
+                className={`flex h-14 w-full items-center justify-center gap-2 rounded-full px-4 text-lg @max-[8rem]:px-2 ${item.id === id ? "bg-primary text-primary-foreground" : "bg-muted/70 active:bg-muted"}`}
               >
-                <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
-                <span className="shrink-0 font-serif text-xl font-medium tabular-nums">{item.endsAt <= now ? "Done" : countdown(item.endsAt - now)}</span>
+                {/* A chip too narrow for a readable name (six timers on a portrait screen) shows just the time. */}
+                <span className="min-w-0 flex-1 truncate text-left @max-[8rem]:hidden">{item.label}</span>
+                <span className="shrink-0 font-serif text-xl font-medium tabular-nums @max-[8rem]:text-lg">{item.endsAt <= now ? "Done" : countdown(item.endsAt - now)}</span>
               </button>
             </li>
           ))}
@@ -355,7 +371,7 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
         {/* As big as the space allows: the height left, or the width for "1:05:00". */}
         <p
           className={`whitespace-nowrap font-serif font-medium leading-none tabular-nums ${done ? "text-primary" : ""}`}
-          style={{ fontSize: `min(80cqh, calc(92cqw / ${(text.length * 0.62).toFixed(2)}))` }}
+          style={{ fontSize: `min(80cqh, calc(94cqw / ${countdownEms(text).toFixed(2)}))` }}
           role="timer"
           aria-live="off"
         >
@@ -365,7 +381,8 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
           <span className="block h-full bg-primary transition-[width] duration-300" style={{ width: `${progress * 100}%` }} />
         </span>
       </div>
-      <div className="grid shrink-0 grid-cols-4 gap-3">
+      {/* Two by two on a narrow (portrait) screen, where four across leaves "Cancel" no room. */}
+      <div className="grid shrink-0 grid-cols-2 gap-3 sm:grid-cols-4">
         <button type="button" onClick={() => onAdjust(timer.id, -60_000)} disabled={!canTakeOff(left, -60_000)} className={`${button} border-4 border-foreground/20 bg-muted/80 active:bg-muted`} aria-label="Take off 1 minute">
           <Minus className="h-8 w-8 shrink-0" /> 1 min
         </button>
