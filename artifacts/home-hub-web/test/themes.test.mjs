@@ -53,6 +53,20 @@ for (const theme of THEMES) {
   const css = themeCss(theme);
   assert.ok(css.includes(`--primary: ${hslTriple(theme.light.primary)}`) && css.includes(".dark"), `${theme.name}: css`);
 }
+// Plain page colours (Settings → Look & feel → Background) replace the theme's
+// background in light mode: the theme's text has to read on each of them too.
+const { APP_BACKGROUNDS } = await import("../src/lib/appBackgrounds.ts");
+for (const option of APP_BACKGROUNDS.filter(option => option.hex)) {
+  for (const theme of THEMES) {
+    const t = { ...theme.light, ...DESTRUCTIVE.light };
+    const at = name => `${theme.name} on ${option.label} ${name}`;
+    check(at("text"), t.foreground, option.hex);
+    check(at("muted text"), t.mutedForeground, option.hex);
+    check(at("primary as text"), t.primary, option.hex);
+    check(at("primary on its tint"), t.primary, mix(t.primary, option.hex, 0.15));
+    check(at("destructive as text"), t.destructive, option.hex);
+  }
+}
 assert.deepEqual(failures, [], `Too little contrast:\n${failures.join("\n")}`);
 
 assert.equal(hslTriple("#FF0000"), "0 100% 50%");

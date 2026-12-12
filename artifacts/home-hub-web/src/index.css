@@ -137,6 +137,12 @@ html[data-density="compact"] body {
     radial-gradient(60rem 24rem at 100% -6rem, hsl(var(--glow-b) / 0.3), transparent 70%);
 }
 
+/* Settings → Look & feel → Background (components/layout/Shell.tsx): a plain
+   page, no wash; a plain colour (--app-background) in light mode only. Only
+   inside the signed-in app, so the wall screen keeps its own look. */
+.app-plain.theme-wash { background-image: none; }
+:root:not(.dark) .app-solid { --background: var(--app-background); }
+
 /* Wall screen (/kiosk): a slow drift on the house photo so it feels alive. */
 @keyframes kiosk-drift {
   from { transform: scale(1.04) translate3d(0, 0, 0); }

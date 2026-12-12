@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { APP_BACKGROUND_IDS, type AppBackground } from "@/lib/appBackgrounds";
 
 const STORAGE_KEY = "homehub-preferences";
 const PREFERENCE_VERSION = 1 as const;
@@ -15,6 +16,8 @@ export interface HomeHubPreferences {
   appearance: {
     colorMode: ColorMode;
     density: Density;
+    /** The page background: the theme's (with its wash), plain, white or a plain light colour. */
+    background: AppBackground;
   };
   tabs: {
     home: { focus: "overview" | "assistant" };
@@ -30,7 +33,7 @@ export interface HomeHubPreferences {
 
 export const DEFAULT_PREFERENCES: HomeHubPreferences = {
   version: PREFERENCE_VERSION,
-  appearance: { colorMode: "light", density: "comfortable" },
+  appearance: { colorMode: "light", density: "comfortable", background: "theme" },
   tabs: {
     home: { focus: "overview" },
     chores: { defaultFilter: "all" },
@@ -68,6 +71,7 @@ function parsePreferences(raw: string | null): HomeHubPreferences {
       appearance: {
         colorMode: isOneOf(appearance.colorMode, ["light", "dark", "system"], DEFAULT_PREFERENCES.appearance.colorMode),
         density: isOneOf(appearance.density, ["comfortable", "compact"], DEFAULT_PREFERENCES.appearance.density),
+        background: isOneOf(appearance.background, APP_BACKGROUND_IDS, DEFAULT_PREFERENCES.appearance.background),
       },
       tabs: {
         home: DEFAULT_PREFERENCES.tabs.home,

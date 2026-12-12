@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useGetMe, getGetMeQueryKey, useUpdateHouseholdTabVisibility, type HomeHubWebTab } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Laptop, Loader2, Moon, Palette, Rows3, Rows4, Sun, SunMoon } from "lucide-react";
+import { APP_BACKGROUNDS } from "@/lib/appBackgrounds";
 import { usePreferences, type ColorMode, type Density } from "@/context/PreferencesContext";
 import { THEMES, type AppTheme } from "@/lib/themes";
 import { personStyle } from "@/lib/personColors";
@@ -187,6 +188,36 @@ export function AppearanceAndTabsSection() {
               ]}
               onChange={value => setAppearance("density", value)}
             />
+          </div>
+          <div role="radiogroup" aria-label="Page background">
+            <p className="mb-1.5 text-sm font-medium">Background</p>
+            <p className="mb-2 text-xs text-muted-foreground">Your theme with its soft wash, or a plain page. Plain colours apply in light mode; dark mode stays dark.</p>
+            <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+              {APP_BACKGROUNDS.map(option => {
+                const selected = appearance.background === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setAppearance("background", option.id)}
+                    data-testid={`background-${option.id}`}
+                    className={`flex min-h-[64px] flex-col items-center justify-center gap-1.5 rounded-xl border p-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${selected ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-foreground hover:bg-muted/60"}`}
+                  >
+                    <span
+                      className={`relative h-7 w-full max-w-[3.5rem] overflow-hidden rounded-md border border-border ${option.hex ? "" : "bg-background"}`}
+                      style={option.hex ? { backgroundColor: option.hex } : undefined}
+                      aria-hidden="true"
+                    >
+                      {option.id === "theme" && <span className="absolute inset-0 bg-[radial-gradient(circle_at_0%_0%,hsl(var(--glow-a)/0.9),transparent_70%),radial-gradient(circle_at_100%_0%,hsl(var(--glow-b)/0.9),transparent_70%)]" />}
+                      {selected && <Check className="absolute inset-0 m-auto h-4 w-4 text-primary" />}
+                    </span>
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </AccordionSection>
