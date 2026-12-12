@@ -12,6 +12,7 @@ import { Shell } from '@/components/layout/Shell';
 import { useHomeHubSignOut } from '@/hooks/useHomeHubSignOut';
 
 import Onboarding from '@/pages/Onboarding';
+import AssistantPage from "@/pages/Assistant";
 import Dashboard from '@/pages/Dashboard';
 import Chores from '@/pages/Chores';
 import Kitchen from '@/pages/Kitchen';
@@ -174,6 +175,7 @@ function AuthenticatedApp() {
           <Route path="/kids" component={Chores} />
           <Route path="/meals" component={Kitchen} />
           <Route path="/calendar" component={CalendarPage} />
+          <Route path="/assistant" component={AssistantPage} />
           <Route path="/music" component={MusicPage} />
           <Route path="/teams" component={TeamsPage} />
           <Route path="/tasks" component={Tasks} />
@@ -198,6 +200,7 @@ function AuthenticatedApp() {
           <Route path="/kids" component={Chores} />
           <Route path="/meals" component={Kitchen} />
           <Route path="/calendar" component={CalendarPage} />
+          <Route path="/assistant" component={AssistantPage} />
           <Route path="/music" component={MusicPage} />
           <Route path="/teams" component={TeamsPage} />
           <Route path="/tasks" component={Tasks} />

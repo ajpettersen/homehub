@@ -1,6 +1,6 @@
 import { Link, useLocation, useSearch } from "wouter";
 import { personStyle } from "@/lib/personColors";
-import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, ListChecks, Trophy, Music, MoreHorizontal, X, type LucideIcon } from "lucide-react";
+import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, ListChecks, Trophy, Music, MoreHorizontal, Sparkles, X, type LucideIcon } from "lucide-react";
 import { openWallScreen } from "@/lib/wallScreen";
 import { MusicPlayer } from "@/components/music/MusicPlayer";
 import { MusicProvider } from "@/components/music/MusicContext";
@@ -40,6 +40,8 @@ const CALENDAR: NavItem = { tabs: [], needs: "family", href: "/calendar", label:
 const CHORES: NavItem = { tabs: ["chores"], href: "/chores", label: "Chores", icon: ListChecks, isActive: (path, view) => (path === "/chores" || path === "/kids") && !isKidsExtra(view) };
 const MEALS: NavItem = { tabs: ["meals"], href: "/meals", label: "Meals", icon: UtensilsCrossed, isActive: path => path === "/meals" };
 const TEAMS: NavItem = { tabs: [], needs: "teams", href: "/teams", label: "Teams", icon: Trophy, isActive: path => path === "/teams" };
+// The HomeHub Assistant: a card on Home on a computer, its own tab on phones (where the card was in the way).
+const ASK: NavItem = { tabs: [], href: "/assistant", label: "Ask", icon: Sparkles, isActive: path => path === "/assistant" };
 const MUSIC: NavItem = { tabs: [], needs: "music", href: "/music", label: "Music", icon: Music, isActive: path => path === "/music" };
 const SHARED = [HOME, CALENDAR, CHORES, MEALS, TEAMS, MUSIC];
 
@@ -54,9 +56,10 @@ const WORKOUTS: NavItem = { tabs: ["workouts"], href: "/workouts", label: "Worko
 const SETTINGS: NavItem = { tabs: ["settings"], href: "/settings", label: "Settings", icon: Settings, isActive: path => path === "/settings" || path === "/people" };
 
 const desktopAppOnly = [TODOS, MAINTENANCE, KIDS, WORKOUTS];
-const mobileNavItems = [...SHARED, TASKS_COMBINED, KIDS, WORKOUTS, SETTINGS];
+// Ask sits right after the first four tabs (Home, Calendar, Chores, Meals), so it's always on the bar.
+const mobileNavItems = [...SHARED.slice(0, 4), ASK, ...SHARED.slice(4), TASKS_COMBINED, KIDS, WORKOUTS, SETTINGS];
 /** The phone tab bar holds this many entries; past that, the last slot is More. */
-const PHONE_SLOTS = 5;
+const PHONE_SLOTS = 6;
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
@@ -116,6 +119,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const phoneMore = visibleMobileNavItems.length > PHONE_SLOTS ? visibleMobileNavItems.slice(PHONE_SLOTS - 1) : [];
   const moreActive = phoneMore.some(item => item.isActive(location, view));
   const compactNav = preferences.appearance.density === "compact";
+  const fillPage = location === "/assistant";
   const navLink = (item: NavItem) => {
     const isActive = item.isActive(location, view);
     return (
@@ -271,9 +275,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Page content */}
-        <div className={`flex-1 min-h-0 overflow-y-auto p-4 ${preferences.appearance.density === "compact" ? "md:p-5" : "md:p-8"}`}>
-          <div className="max-w-6xl mx-auto">
-            {location !== "/" && (
+        {/* The Assistant page fills this area exactly (its conversation scrolls, not the page), so it's a column. */}
+        <div className={`flex-1 min-h-0 overflow-y-auto p-4 ${fillPage ? "flex flex-col" : ""} ${preferences.appearance.density === "compact" ? "md:p-5" : "md:p-8"}`}>
+          <div className={`max-w-6xl mx-auto ${fillPage ? "flex w-full min-h-0 flex-1 flex-col" : ""}`}>
+            {location !== "/" && !fillPage && (
               <Link
                 href={location === "/people" ? "/settings" : "/"}
                 aria-label={location === "/people" ? "Back to Settings" : "Back to Home"}
