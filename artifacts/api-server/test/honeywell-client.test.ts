@@ -59,6 +59,7 @@ const LOCATIONS = [
         userDefinedDeviceName: "Living room", name: "T9", units: "Fahrenheit", isAlive: true,
         indoorTemperature: 64.5, indoorHumidity: 31.4, outdoorTemperature: 12,
         changeableValues: { mode: "Heat", heatSetpoint: 62, coolSetpoint: 80, thermostatSetpointStatus: "PermanentHold" },
+        operationStatus: { mode: "Heat", fanRequest: false },
       },
       { deviceClass: "LeakDetector", deviceID: "LD-1", name: "Basement" },
       {
@@ -74,7 +75,7 @@ assert.equal(readings.length, 2, "thermostats only; leak detectors and broken lo
 assert.deepEqual(readings[0], {
   provider: "honeywell", place: "Cabin", name: "Living room", unit: "F",
   temperature: 64.5, humidity: 31, outdoorTemperature: 12, mode: "heat",
-  heatSetpoint: 62, coolSetpoint: 80, hold: "permanent", online: true,
+  heatSetpoint: 62, coolSetpoint: 80, hold: "permanent", online: true, running: "heating",
 });
 assert.equal(readings[1].unit, "C");
 assert.equal(readings[1].mode, "off");

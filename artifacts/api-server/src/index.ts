@@ -5,6 +5,7 @@ import { runOneTimeProdCleanup } from "./prodDataRepair";
 import { startNotificationScheduler } from "./notifications";
 import { ensureWebPushSchema } from "./lib/webPush";
 import { startChatAttachmentFinalizer } from "./lib/chatAttachmentFinalizer";
+import { startThermostatAlertChecks } from "./lib/thermostatAlerts";
 
 const rawPort = process.env["PORT"];
 
@@ -40,4 +41,6 @@ app.listen(port, async (err) => {
   await fixStaleChoreDates();
   startNotificationScheduler();
   startChatAttachmentFinalizer();
+  // Reasons only (an error's name), never the error: it could carry provider or database text.
+  startThermostatAlertChecks((what, name) => logger.warn({ reason: name ?? "unknown" }, what));
 });

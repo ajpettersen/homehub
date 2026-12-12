@@ -51,6 +51,7 @@ import {
   Baby,
   Sandwich,
   Timer,
+  ShoppingBasket,
 } from "lucide-react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -346,7 +347,7 @@ export default function Settings() {
           <WallScreenVoiceSection />
         </AccordionSection>
       </> },
-    { id: "music", group: "Voice & music", title: "Music", description: "Spotify, Sonos speakers, explicit songs and whose playlists",
+    { id: "music", group: "Voice & music", title: "Music", description: "Spotify, Sonos speakers, explicit songs and playlists",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Music className="h-6 w-6" />, tone: TILE_TONES.primary, content: <>
         <AccordionSection icon={<Music className="w-4 h-4" />} title="Spotify">
@@ -355,7 +356,7 @@ export default function Settings() {
         <AccordionSection icon={<Music className="w-4 h-4" />} title="Music search & explicit songs">
           <WallScreenMusicSettings />
         </AccordionSection>
-        <AccordionSection icon={<ListMusic className="w-4 h-4" />} title="Whose playlists">
+        <AccordionSection icon={<ListMusic className="w-4 h-4" />} title="Playlists">
           <WallScreenPlaylistTags />
         </AccordionSection>
         <AccordionSection icon={<Speaker className="w-4 h-4" />} title="Sonos speakers">
@@ -383,6 +384,9 @@ export default function Settings() {
       <StoresSection canEdit={canManageProperties} />
 
       </> },
+    { id: "kitchen-setup", group: "Kitchen", title: "Meal & shopping setup", description: "Stores, what you buy where, and how you plan",
+      show: canManageNotificationSchedule, href: "/kitchen-setup",
+      icon: <ShoppingBasket className="h-6 w-6" />, tone: TILE_TONES.amber, content: null },
     { id: "kids-chores", group: "Kids & chores", title: "Chores, points & rewards", description: "Set up chores and rewards on the Kids page",
       show: !me?.visibleTabs || me.visibleTabs.includes("chores"), href: "/chores",
       icon: <ListChecks className="h-6 w-6" />, tone: TILE_TONES.amber, content: null },

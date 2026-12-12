@@ -8,6 +8,7 @@ import {
   normalizeTranscript,
   parseDuration,
   parseVoiceCommand,
+  pickAsker,
   planMusic,
   pointsReply,
   POINTS_CHANGE_REPLY,
@@ -186,10 +187,41 @@ expectAction("What's happening today?", { type: "read", topic: "today" });
 expectAction("Good morning", { type: "read", topic: "today" });
 expectAction("Tell me about today", { type: "read", topic: "today" });
 
+// --- Grocery asks: only the exact "… to the grocery list" shapes, never a list change ---
+expectAction("add milk to the grocery list", { type: "grocery.ask", item: "milk", person: null });
+expectAction("Put eggs on the shopping list", { type: "grocery.ask", item: "eggs", person: null });
+expectAction("Add Takis to the grocery list for Holden", { type: "grocery.ask", item: "takis", person: "holden" });
+expectAction("Can you add some string cheese to our grocery list for Daphne, please?", { type: "grocery.ask", item: "string cheese", person: "daphne" });
+expectAction("Holden wants Takis on the grocery list", { type: "grocery.ask", item: "takis", person: "holden" });
+expectAction("add bread and milk to the shopping list for me", { type: "grocery.ask", item: "bread and milk", person: null });
+expectAction("add food for the dog to the grocery list", { type: "grocery.ask", item: "food for the dog", person: null });
+expectType("add it to the grocery list", "not_understood");
+expectType(`add ${"very ".repeat(15)}spicy chips to the grocery list`, "refused");
+// The list's name has to be said: these stay refused or go elsewhere.
+expectType("add milk", "refused");
+expectType("add milk to the list", "refused");
+expectType("remove milk from the grocery list", "refused");
+expectType("we need milk", "not_understood");
+
+check("a grocery ask is filed only under one of the household's own people", () => {
+  const family = [{ id: 7, name: "AJ Pettersen" }, { id: 3, name: "AJ" }, { id: 4, name: "Holden" }, { id: 5, name: "Mary Jo" }];
+  assert.equal(pickAsker(family, "holden")?.id, 4);
+  assert.equal(pickAsker(family, "Holden")?.id, 4);
+  assert.equal(pickAsker(family, "aj")?.id, 3);
+  assert.equal(pickAsker(family, "mary")?.id, 5);
+  assert.equal(pickAsker(family, "mary jo")?.id, 5);
+  assert.equal(pickAsker(family, "hold"), null);
+  assert.equal(pickAsker(family, "tomorrow"), null);
+  assert.equal(pickAsker(family, ""), null);
+  assert.equal(pickAsker(family, null), null);
+  assert.equal(pickAsker([], "holden"), null);
+});
+
 // --- Refused: what the signed-in app can do, but the wall screen can't ------------
 for (const text of [
-  "add milk to the grocery list",
-  "Put eggs on the shopping list",
+  "clear the grocery list",
+  "what's on the shopping list",
+  "buy milk",
   "delete the chores",
   "Delete all the chores",
   "remove the dishes chore",

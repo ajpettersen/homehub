@@ -103,7 +103,7 @@ export function problemMessage(problem: SpotifyProblem): string {
     case "restricted": return "That speaker didn't allow that right now.";
     case "unknown_playlist": return "That playlist isn't on this screen's list anymore. Pick another one.";
     case "explicit": return "That's marked explicit, and explicit music is off. A parent can change that in HomeHub's Settings → Music → Music search & explicit songs.";
-    case "cant_filter": return "Spotify doesn't let HomeHub look inside that playlist to skip explicit songs, so it can't play while explicit music is off. Try an album or artist instead.";
+    case "cant_filter": return "Spotify doesn't let HomeHub look inside that playlist to skip explicit songs, so it can't play while explicit music is off. A parent can fix that in Settings → Music → Playlists.";
     case "not_found": return "Spotify couldn't find that anymore. Try searching again.";
     case "rate_limited": return "Spotify asked us to slow down. Try again in a moment.";
     case "unavailable": return "Spotify isn't available right now.";
@@ -259,6 +259,10 @@ export interface MusicPlaylist {
   name: string;
   imageUrl: string | null;
   trackCount: number | null;
+  /** What the family calls it out loud (Settings → Music → Playlists, lib/householdPlaylists.ts). */
+  aliases?: string[];
+  /** Whose it is: first names, plus "Family" for the whole family. */
+  people?: string[];
 }
 
 function text(value: unknown): string {

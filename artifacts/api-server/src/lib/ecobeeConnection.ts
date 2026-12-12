@@ -11,6 +11,7 @@ function sessionSecret(): string {
 
 export interface EcobeeConnectionInfo {
   needsReconnect: boolean;
+  allowChanges: boolean;
   updatedAt: Date;
 }
 
@@ -18,15 +19,17 @@ export interface EcobeeConnectionInfo {
 export async function getEcobeeConnectionInfo(householdId: number): Promise<EcobeeConnectionInfo | null> {
   const [row] = await db.select({
     needsReconnect: ecobeeConnectionsTable.needsReconnect,
+    allowChanges: ecobeeConnectionsTable.allowChanges,
     updatedAt: ecobeeConnectionsTable.updatedAt,
   }).from(ecobeeConnectionsTable).where(eq(ecobeeConnectionsTable.householdId, householdId)).limit(1);
   return row ?? null;
 }
 
-export async function saveEcobeeConnection(householdId: number, details: { refreshToken: string; connectedBy: string }): Promise<void> {
+export async function saveEcobeeConnection(householdId: number, details: { refreshToken: string; connectedBy: string; allowChanges: boolean }): Promise<void> {
   const values = {
     encryptedRefreshToken: encryptSecret(details.refreshToken, sessionSecret(), ECOBEE_TOKEN_PURPOSE),
     needsReconnect: false,
+    allowChanges: details.allowChanges,
     connectedBy: details.connectedBy,
     updatedAt: new Date(),
   };
@@ -50,13 +53,14 @@ export const ecobeeTokenStore: EcobeeTokenStore = {
     const [row] = await db.select({
       encryptedRefreshToken: ecobeeConnectionsTable.encryptedRefreshToken,
       needsReconnect: ecobeeConnectionsTable.needsReconnect,
+      allowChanges: ecobeeConnectionsTable.allowChanges,
       updatedAt: ecobeeConnectionsTable.updatedAt,
     }).from(ecobeeConnectionsTable).where(eq(ecobeeConnectionsTable.householdId, householdId)).limit(1);
     if (!row) return null;
     const refreshToken = decryptSecret(row.encryptedRefreshToken, sessionSecret(), ECOBEE_TOKEN_PURPOSE);
     // A token that won't decrypt (SESSION_SECRET changed) is as good as revoked.
     if (!refreshToken) return { refreshToken: "", needsReconnect: true, version: row.updatedAt };
-    return { refreshToken, needsReconnect: row.needsReconnect, version: row.updatedAt };
+    return { refreshToken, needsReconnect: row.needsReconnect, allowChanges: row.allowChanges, version: row.updatedAt };
   },
   // Both writes only touch the login that was loaded: if a parent reconnected
   // (or disconnected) meanwhile, the row changed and the old refresh's result is dropped.

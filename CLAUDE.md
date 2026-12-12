@@ -96,7 +96,7 @@ browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 *before* `requireApprovedHousehold`, so it must stay limited to showing things
 plus actions that genuinely happen at the screen: today that's a kid adding
 their own reminder for a day in the coming week or asking for something on the
-grocery list (see "Kids at the wall screen" below), taking an "up for grabs"
+grocery list, typed or by voice (see "Kids at the wall screen" below), taking an "up for grabs"
 bonus chore (see "Chores" below), looking at a Ring camera a parent allowed
 for the screen (live video only, by voice; see "Ring" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
@@ -298,6 +298,18 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
   never touch a list from the screen. At most 15 a day and 30 waiting per
   household. A parent adds or declines each one in Kitchen above the shopping
   list (`/api/grocery-requests/*`, adults only).
+- **Grocery asks by voice** ("add Takis to the grocery list for Holden",
+  "Holden wants Takis on the grocery list"; `parseGroceryAsk` in
+  `lib/voiceCommands.ts`, `askForGrocery` in `routes/kioskVoice.ts`) file the
+  same `grocery_requests` row through `requestGroceryItem`: same plain-text
+  check, moderation (fails closed), 15-a-day and 30-waiting caps, plus voice's
+  own 10 a day (`VOICE_GROCERY_LIMITS`). It never touches a list. The words
+  "grocery list" or "shopping list" must be said (that's its cue), matched
+  by pattern only: there is no AI tool for it, so don't add one. A name is
+  required and must be one of the household's family members (exact first
+  name, `pickAsker`; never a pet); by voice that may be a parent (`anyMember`), since
+  adults talk to the screen too. With no name it asks "Who's asking?".
+  Anything else about groceries is still refused.
 - **Sending doesn't wait.** Moderation is a call to OpenAI and takes a second
   or two, so the screen says "Sent!" at once and finishes the request in the
   background (a grocery ask counts as waiting straight away). Only a
@@ -701,6 +713,22 @@ sees a token. Things to know:
   has "Holden's", "Daphne's"… chips on Home and Your Library. Stored only in HomeHub, never written
   to Spotify; the wall screen gets first names only. Before the migration
   runs there are simply no tags.
+- **Playlists from other accounts** (Settings → Music → Playlists,
+  `household_playlists`, migration 0086, `lib/householdPlaylists.ts`): an admin
+  adds a playlist by pasting its link (or searching) from any Spotify account
+  that shows it (public or collaborative; a private one answers "hidden" with
+  how to share it), marks it Family, gives it up to 5 spoken names ("Emily's
+  workout", "dinner music") and orders the list. Added ones join the kiosk's
+  allow-list in `loadPlaylists`; nothing is written to Spotify. Voice matches
+  spoken names and whose it is before searching ("play Emily's workout
+  playlist", "play my dinner music"; two matches ask which). **With explicit
+  music off, another account's playlist plays only if Spotify shows HomeHub
+  its songs** (`songs_visible`, e.g. HomeHub's account is a collaborator);
+  otherwise `cant_filter`, and Settings says so. The relay plays such
+  playlists as track links, so the Sonos-linked account needn't own them. The
+  owner's Spotify name is shown in Settings only, never on the screen. Until
+  0086 is applied, the list is just the account's own playlists. The 40 cap
+  counts added ones only; playlist names are cut to 60 characters when spoken.
 - Voice: "play X" plays a household playlist if the name matches one,
   otherwise the best search result ("the album…", "songs by…", "the song…"
   pick the kind). The AI's `play_music` tool becomes the same action. Test:
@@ -912,11 +940,11 @@ Things to know:
 
 ## Thermostats (ecobee at Home, Honeywell at the cabin)
 
-Read-only so far. Settings → Thermostats connects each provider (household
+Settings → Thermostats connects each provider (household
 admin) and lists every thermostat; Home shows the same tiles once one is
 connected (ecobee first, then the cabin). Family accounts only: a cleaner gets nothing, since a vacation
-hold or heat turned down says a house is empty. The wall screen shows
-nothing yet. `GET /api/thermostats`
+hold or heat turned down says a house is empty. The wall screen shows a
+read-only glance (below). `GET /api/thermostats`
 (`lib/thermostats.ts`) merges providers, each failing on its own. Things to
 know:
 
@@ -934,12 +962,15 @@ know:
   aren't supported. If ecobee changes its login page or adds a robot check,
   connecting fails with `login_changed`: compare with the current
   python-ecobee-api before changing anything, and never try to get around a
-  robot check. Sign-in attempts are capped at 5 per household and 20 for the
+  robot check. It asks for `smartWrite` too only when the admin ticks "Allow
+  changing the temperature" (stored as `allow_changes`, migration 0084); a
+  token is treated as writable only if that is set *and* ecobee granted
+  `smartWrite`. Sign-in attempts are capped at 5 per household and 20 for the
   server per 15 minutes, plus 6 wrong passwords or codes per household per
   day: ecobee's Auth0 blocks an account from an address after about 10
   failures, and all of HomeHub's sign-ins come from one address. Auth0 may
-  grant more than `smartRead` anyway; that's logged as `extraScopes` and
-  Settings says so, but HomeHub still only reads.
+  grant more than it asked for; that's logged as `extraScopes` and Settings
+  says so, but HomeHub only uses what it asked for.
 - ecobee temperatures are tenths of a °F; `-5002` means unknown. API errors
   come back as HTTP 500 with `status.code` (14 = expired token). Readings are
   filed under "Home"; the request never includes addresses (`includeLocation`).
@@ -970,6 +1001,50 @@ know:
 - `HONEYWELL_API_URL` points the client at a fake Resideo for local testing
   and is ignored in production. Test: `test:honeywell-client` (a real local
   HTTP fake server).
+- **Changing the temperature** (`POST /api/thermostats/change`,
+  `changeThermostat` in `lib/thermostats.ts`, limits in
+  `lib/thermostatLimits.ts`): parents only (admins and linked adults), in the
+  signed-in app. Never the wall screen or voice: that needs the owner's yes
+  and a security review first, and `test:thermostat-control` fails if a
+  kiosk or voice file reaches it. Only setpoints, **never the mode** (nobody
+  can turn the cabin's heat off from HomeHub), within heat 50–80°F and cool
+  62–88°F (10–27 / 17–31°C) narrowed by the device's own range, heat only in
+  heat/auto, cool only in cool/auto, and auto keeps its gap. A change is a
+  hold until the next scheduled period (Honeywell `TemporaryHold`, sent with
+  the device's other writable `changeableValues`; ecobee `setHold`
+  `nextTransition`, both setpoints in tenths of °F); "Back to the schedule"
+  is Honeywell `NoHold` / ecobee `resumeProgram`. The browser names a
+  thermostat by an HMAC key (SESSION_SECRET), never a device id. Limited to
+  20 changes per household and 200 per server every 10 minutes. Each change
+  re-reads that provider first (Honeywell's write sends the mode back, and
+  ecobee's sends both setpoints), and is refused with `mode_changed` if the
+  mode moved since the app's reading, so a stale cache can never undo a change
+  made at the thermostat. **Apply migration 0084 before deploying**: the
+  ecobee store selects `allow_changes`, so without it every ecobee read fails.
+- **Wall screen, read-only** (`GET /api/kiosk/thermostats`,
+  `routes/kioskThermostats.ts`, `kioskThermostats` in
+  `lib/thermostatAlerts.ts`, `components/kiosk/KioskThermostats.tsx`): served
+  from the server's cache only (`cachedThermostatEntries`), so a paired screen
+  polling never causes a call to ecobee or Resideo; the alert check keeps the
+  cache warm. Names, places, temperatures, setpoints, mode, what's running,
+  humidity and alerts only: no keys, ids, tokens or limits, at most 8, and no
+  write route. The "main" one (the Home tile) is picked in Settings →
+  Thermostats (`thermostat_settings.show_on_wall`), else the first at Home.
+- **Alerts** (`lib/thermostatAlerts.ts`, migration 0087: `thermostat_settings`,
+  `thermostat_alerts`): per thermostat, below a low or above a high limit
+  (defaults 55°F / 82°F, stored in °F) or not reporting for 4 hours. A timer
+  started in `index.ts` checks connected households every 10 minutes through
+  the normal cache (so providers are still asked at most every 5 minutes) and
+  backs off to hourly while a provider fails. An alert is raised once (one
+  active row per thermostat and kind) and clears only 2° back inside the
+  limit. "Not reporting" is tracked in memory, so a restart restarts that
+  4-hour clock. Alerts show as a banner on Home (`GET /api/thermostats/alerts`,
+  parents only), in Home → Activity (`thermostat.*` kinds, adults only), and on the
+  wall screen as temperature plus thermostat name. HomeHub sends no email or
+  push, so nothing reaches a phone. A provider that stops accepting
+  HomeHub's sign-in raises a "sign-in" offline alert at once and keeps its
+  thermostats' alerts up until a parent reconnects, so watching the cabin
+  never stops silently. Test: `test:thermostat-alerts`.
 
 ## Cabin security (SimpliSafe, read-only)
 
@@ -1296,6 +1371,102 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
 - Read aloud in guided cooking uses the device's own voice (speechSynthesis;
   `speakOnDevice` in `lib/kioskAudio.ts` on the wall screen), never the paid
   speech. `/api/ai/read-recipe-step` (paid, `tts-1`-era) is no longer used.
+
+## Grocery stores (Kitchen → Shopping)
+
+One shopping list covers every store: each item has a store
+(`grocery_items.store_id`), and each store has its own aisle order
+(`household_stores`, `store_departments`, Settings → Stores).
+
+- **Where an item is bought is remembered** per household
+  (`grocery_item_stores`, migration 0082, `lib/groceryStoreMemory.ts`):
+  picking or changing an item's store teaches it; an item added without a
+  store (the app, the assistant's `add_grocery_item`, a kid's approved
+  grocery ask) goes to the remembered store, else the list's own. Until 0082
+  is applied the memory is skipped and everything goes to the list's store.
+- **The list shows store tabs** (`components/grocery/StoreTabs.tsx`, used by
+  `components/meals/GroceryList.tsx`): All, one per store, and "Any store"
+  for items with no store. It is still one list; a tab only narrows it, and a
+  store's tab also shows the Any-store items, in that store's aisle order.
+  The tag on each item moves it (and teaches the memory). In the add form,
+  "Usual store" sends no store, so the server decides: the remembered store,
+  else the list's own, else the household's main (starred) store.
+  `storeId: null` on add or edit means "Any store" on purpose.
+- The estimate card under the list (`components/grocery/GroceryEstimateCard.tsx`)
+  is where prices are typed; see "Grocery cost estimate".
+- Items match on `groceryItemKey` (`lib/groceryItemKey.ts`): lowercase, no
+  punctuation, plural folded. Exact only, on purpose: "chips" never becomes
+  "Takis". Migration 0082 seeds the memory with the same steps in SQL, and
+  `test:grocery-store-memory` checks the two agree. Change one, change both.
+- The assistant sets a store only when the user names one (`storeName`,
+  matched with `matchStoreByName`; two stores that fit means it asks).
+- 0082 also wrote the list's store onto items that had none (they meant "the
+  list's store"), so an empty store can come to mean "Any store". It does the
+  seed and that backfill only when it creates the table; a rerun changes
+  nothing.
+
+## Meal & shopping setup (`/kitchen-setup`)
+
+A few questions each parent answers once (`pages/KitchenSetup.tsx`,
+`components/kitchen-setup/`, `routes/kitchenSetup.ts`, `lib/kitchenSetup.ts`,
+`lib/kitchenSetupRules.ts`; tables `kitchen_setup_progress` and
+`household_meal_profile`, migration 0082). Parents only: an approved adult
+account linked to a parent record.
+
+- **Household parts** (stores, each store's aisle order, what's bought where,
+  how the family plans, kids' tastes, favourite recipes by photo or link) are
+  done once by whoever gets there first. The other parent gets a short review
+  of them, then only their own questions (cooking nights, usual store, likes).
+- **The prompt** is a card over the page (`KitchenSetupPrompt`), never a wall.
+  Tracked per account, on the server: at most 3, then never again. After the
+  first it comes back on a new sign-in (a session started since the last
+  prompt) or 3 days later, whichever is first, because phones stay signed in
+  for months. Showing it is what counts, so "Not now" and closing the app are
+  the same; "Never ask again" stops it at once on every device. Existing
+  accounts are asked too (no row = never asked). The rule is `shouldPrompt`;
+  `test:kitchen-setup` covers it. Always reachable from Settings → Kitchen.
+- Answers reach the assistant and the meal planner through
+  `mealProfileContext` (appended to the family's memories in `routes/ai.ts`).
+  Kids' tastes live in the household's answers, not `ai_memories`: a memory
+  about a kid is only shown to that kid's own account.
+- "What do you buy where" writes the grocery store memory (above).
+- Until 0082 is applied nobody is prompted and the page says it isn't
+  switched on yet.
+
+## Grocery cost estimate
+
+What this week's list will cost (`lib/groceryEstimate.ts`,
+`lib/groceryEstimateMath.ts`, `routes/groceryEstimate.ts`; tables
+`grocery_prices` and `grocery_estimates`, migration 0083). No store has a
+price API, so it is always a low–high range and always called an estimate.
+Adults only.
+
+- A line the family has a price for (`grocery_prices`: typed, or from a
+  receipt a parent confirmed) counts at that price ±10%, times a plain count
+  ("2 bags"; a weight like "2 lbs" is one line). The newest price at the
+  item's own store wins, else the newest anywhere.
+- Everything else goes to the model in one call (`gpt-5.6-luna`): name,
+  amount, store name and the home's state (from the address; the address
+  itself never leaves). What it can't price is listed as "not included",
+  never guessed. Its answers are checked (`cleanAiRange`) and can only fill
+  lines it was asked about.
+- **Cost is bounded**: the last estimate is saved per list with a hash of the
+  lines and prices used, so opening the list is free and `GET
+  /api/grocery-estimate` never calls the model. `POST …/refresh` calls it only
+  when something changed and a line lacks a price: 6 a day per household, 100
+  server-wide (`ESTIMATE_LIMITS`). Keep both if you change either.
+- **Receipts are prices only** (`lib/groceryReceipt.ts`,
+  `lib/groceryReceiptRules.ts`, `components/grocery/ReceiptScanner.tsx`):
+  `POST /api/grocery-receipt/read` sends one photo to the model and saves
+  nothing; the photo is never stored. `cleanReceipt` decides what comes back:
+  product names (no links, no runs of 5+ digits), a price for one, a date in
+  the last year, and a store only if it matches one of the household's own.
+  A parent checks the lines, then `POST /api/grocery-prices/receipt` saves
+  them (`source = 'receipt'`). 10 photos a day per household, 50 server-wide
+  (`RECEIPT_LIMITS`). Never keep totals, card digits or anything else from a
+  receipt. Test: `test:grocery-receipt`.
+- Routes log error names only: an error's message can hold what's on the list.
+- Test: `test:grocery-estimate` (sums, then Postgres with a made-up model).
 
 ## Workouts
 

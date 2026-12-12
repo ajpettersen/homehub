@@ -33,6 +33,9 @@ import {
   timeReply,
   describeDuration,
   dateReply,
+  GROCERY_WHO_REPLY,
+  groceryAskReply,
+  pickAsker,
   stripWakeName,
   normalizeTranscript,
   parseVoiceCommand,
@@ -52,7 +55,8 @@ import {
   voiceNeedsAi,
   weatherWords,
 } from "../lib/voiceCommands";
-import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_GROCERY_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { requestGroceryItem } from "../lib/kidScreenRequests";
 import { markChoreComplete } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
 import { countLiveReminders } from "./reminders";
@@ -351,6 +355,39 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
   // Home → Activity: the reminder's title, never what was said.
   await recordActivity({ householdId: scope.householdId, kind: "reminder.voice", actor: WALL_SCREEN, target: parsed.value.title, detail: onDate });
   return { ok: true as const, id: String(created.id), onDate, reply: reminderReply(parsed.value.title, action.day, parsed.value.time, onDate) };
+}
+
+/**
+ * "Add Takis to the grocery list for Holden." Nothing joins a list here: it
+ * files the same ask a kid types on the Chores tab, which a parent approves
+ * or declines in the app. The person named must be one of the household's
+ * family members; the words go through the same plain-text check and
+ * moderation (failing closed) and the same caps, plus voice's own daily one.
+ */
+async function askForGrocery(action: Extract<VoiceAction, { type: "grocery.ask" }>, scope: KioskScope) {
+  if (!action.person) return { ok: false as const, reply: GROCERY_WHO_REPLY };
+  const members = await db.select({ id: familyMembersTable.id, name: familyMembersTable.name })
+    .from(familyMembersTable).where(and(
+      eq(familyMembersTable.householdId, scope.householdId),
+      inArray(familyMembersTable.role, ["parent", "child"]),
+    )).limit(40);
+  const asker = pickAsker(members, action.person);
+  if (!asker) return { ok: false as const, reply: GROCERY_WHO_REPLY };
+  if (!takeVoiceSlot(VOICE_GROCERY_LIMITS, scope.householdId)) {
+    return { ok: false as const, reply: "That's enough grocery asks by voice for today. A parent can add things in the HomeHub app." };
+  }
+  const item = action.item.charAt(0).toUpperCase() + action.item.slice(1);
+  const result = await requestGroceryItem({ householdId: scope.householdId, memberId: asker.id, text: item, anyMember: true });
+  if (!result.ok) {
+    const reply = result.status === 422 ? "That one can't go on the list. Try different words."
+      : result.status === 429 || result.status === 409 ? result.error
+      : "Sorry, I couldn't pass that on. Try it on the Chores tab with Grocery ask.";
+    return { ok: false as const, reply };
+  }
+  // Home → Activity, the same entry a typed ask makes.
+  await recordActivity({ householdId: scope.householdId, kind: "request.grocery", actor: { memberId: asker.id, label: null }, target: result.text, groupKey: "asks" });
+  const firstName = asker.name.trim().split(/\s+/)[0] || asker.name;
+  return { ok: true as const, id: String(result.id), reply: groceryAskReply(result.text, firstName) };
 }
 
 async function completeChore(action: Extract<VoiceAction, { type: "chore.complete" }>, scope: KioskScope, today: string) {
@@ -717,7 +754,13 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
         isPlaying: music.nowPlaying.isPlaying,
       } : null,
       speakers: music?.speakers.map(speaker => speaker.name) ?? [],
-      playlists: music?.playlists.map(playlist => playlist.name) ?? [],
+      // Whose each is and what the family calls it (Settings → Music → Playlists), so "Emily's workout" is understood.
+      playlists: music?.playlists.map(playlist => {
+        const whose = (playlist.people ?? []).map(person => (person === "Family" ? "the family's" : `${person}'s`));
+        const said = (playlist.aliases ?? []).map(alias => `"${alias}"`);
+        const notes = [...whose, ...(said.length ? [`also called ${said.join(", ")}`] : [])];
+        return notes.length ? `${playlist.name} (${notes.join("; ")})` : playlist.name;
+      }) ?? [],
     },
     rooms: sonos?.state.groups.map(group => ({
       rooms: group.roomIds.map(id => sonos.state.rooms.find(room => room.id === id)?.name ?? "Speaker"),
@@ -791,6 +834,15 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       const result = await addReminder(action, scope, today);
       return {
         action: result.ok ? { ...action, done: true, reminderId: result.id, onDate: result.onDate } : { ...action, done: false },
+        reply: result.reply,
+        ok: result.ok,
+      };
+    }
+    case "grocery.ask": {
+      const result = await askForGrocery(action, scope);
+      return {
+        // The words said aren't echoed back in the action; the reply has them.
+        action: result.ok ? { type: action.type, done: true, requestId: result.id } : { type: action.type, done: false },
         reply: result.reply,
         ok: result.ok,
       };

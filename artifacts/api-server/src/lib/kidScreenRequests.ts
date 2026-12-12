@@ -22,6 +22,7 @@ import { countLiveReminders } from "../routes/reminders";
 import { SCREEN_REQUEST_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot, type LimitRule } from "./voiceLimits";
 import { isFlagged, type VoiceAiClient } from "./voiceAi";
 import { REMINDER_DAYS_AHEAD } from "./voiceCommands";
+import { householdOfProperty, storeForNewItem } from "./groceryStoreMemory";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -70,13 +71,15 @@ export const moderateScreenText: Moderator = async texts => {
   }
 };
 
-async function findKid(ex: Executor, householdId: number, memberId: number) {
+async function findKid(ex: Executor, householdId: number, memberId: number, anyRole = false) {
+  // anyRole: a parent or a child (voice asks); otherwise children only.
   const [kid] = await ex.select({ id: familyMembersTable.id, name: familyMembersTable.name })
     .from(familyMembersTable)
     .where(and(
       eq(familyMembersTable.id, memberId),
       eq(familyMembersTable.householdId, householdId),
-      eq(familyMembersTable.role, "child"),
+      // People only: never a pet, even by voice.
+      anyRole ? inArray(familyMembersTable.role, ["parent", "child"]) : eq(familyMembersTable.role, "child"),
     )).limit(1);
   return kid ?? null;
 }
@@ -146,7 +149,8 @@ export type GroceryRequestResult =
 
 /** A kid asks for something on the grocery list. Nothing joins a list until a parent approves it. */
 export async function requestGroceryItem(
-  args: { householdId: number; memberId: number; text: unknown },
+  // anyMember: by voice a parent may ask too (typed asks stay kids only).
+  args: { householdId: number; memberId: number; text: unknown; anyMember?: boolean },
   moderate: Moderator = moderateScreenText,
   ex: Executor = db,
   limits: LimitRule[] = SCREEN_REQUEST_LIMITS,
@@ -157,7 +161,7 @@ export async function requestGroceryItem(
     return { ok: false, status: 429, error: "Slow down a little and try again in a minute." };
   }
   // The kid lookup runs alongside moderation (the slow, paid call).
-  const [flagged, kid] = await Promise.all([moderate([text]), findKid(ex, args.householdId, args.memberId)]);
+  const [flagged, kid] = await Promise.all([moderate([text]), findKid(ex, args.householdId, args.memberId, args.anyMember === true)]);
   if (!kid) return { ok: false, status: 404, error: "Pick your name again." };
   if (flagged) return { ok: false, status: 422, error: "That one can't go on the list. Try different words." };
   // Count and insert under a per-household lock, so requests sent at once
@@ -201,17 +205,20 @@ export async function approveGroceryRequest(args: {
     if (!request) return { kind: "missing" } as const;
     if (request.status !== "pending") return { kind: "notPending", status: request.status } as const;
     if (!args.propertyIds.length) return { kind: "noList" } as const;
-    const [list] = await tx.select({ id: groceryListsTable.id, storeId: groceryListsTable.storeId }).from(groceryListsTable).where(and(
+    const [list] = await tx.select({ id: groceryListsTable.id, storeId: groceryListsTable.storeId, propertyId: groceryListsTable.propertyId }).from(groceryListsTable).where(and(
       eq(groceryListsTable.id, args.listId),
       inArray(groceryListsTable.propertyId, args.propertyIds),
     )).limit(1);
     if (!list) return { kind: "noList" } as const;
+    // Filed under the store the household usually buys it at, else the list's.
+    const usual = await storeForNewItem(await householdOfProperty(list.propertyId, tx), request.text, list.storeId ?? null, tx);
     await tx.insert(groceryItemsTable).values({
       listId: list.id,
       name: request.text,
+      category: usual.categoryKey,
       checked: false,
       addedBy: args.addedBy,
-      storeId: list.storeId ?? null,
+      storeId: usual.storeId,
     });
     const [updated] = await tx.update(groceryRequestsTable).set({
       status: "approved", listId: list.id, decidedAt: new Date(), decidedBy: args.decidedBy,
