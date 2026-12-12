@@ -50,21 +50,22 @@ public class PairActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
         root.setBackgroundColor(Color.rgb(20, 28, 26));
-        int pad = dp(32);
+        int pad = dp(16);
         root.setPadding(pad, pad, pad, pad);
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(32), dp(28), dp(32), dp(28));
+        card.setPadding(dp(28), dp(22), dp(28), dp(22));
         GradientDrawable background = new GradientDrawable();
         background.setColor(Color.WHITE);
         background.setCornerRadius(dp(28));
         card.setBackground(background);
-        root.addView(card, new LinearLayout.LayoutParams(Math.min(dp(640), getResources().getDisplayMetrics().widthPixels - 2 * pad), ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(card, new LinearLayout.LayoutParams(Math.min(dp(680), getResources().getDisplayMetrics().widthPixels - 2 * pad), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView title = text("Play music on your Sonos rooms", 28, true);
         card.addView(title);
-        card.addView(text("In HomeHub on a phone or computer, open Settings → Wall Screen → Sonos relay and tap \"Pair the wall screen app\". Type the code it shows:", 18, false), spaced(12));
+        TextView help = text("In HomeHub on a phone or computer, open Settings → Wall Screen → Sonos relay and tap \"Pair the wall screen app\". Type the code it shows:", 18, false);
+        card.addView(help, spaced(12));
 
         code = new EditText(this);
         code.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34);
@@ -75,7 +76,11 @@ public class PairActivity extends Activity {
         code.setSingleLine(true);
         code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         code.setFilters(new InputFilter[] {new InputFilter.LengthFilter(9), new InputFilter.AllCaps()});
-        code.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        // Landscape keyboards otherwise cover the whole screen with their own text box.
+        code.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+        // With the keyboard up on a landscape tablet there's room for the code, the status and the buttons:
+        // the longer explanation steps aside while typing.
+        code.setOnFocusChangeListener((view, focused) -> help.setVisibility(focused && isLandscape() ? android.view.View.GONE : android.view.View.VISIBLE));
         code.setOnEditorActionListener((view, action, event) -> {
             pair();
             return true;
@@ -97,8 +102,13 @@ public class PairActivity extends Activity {
         pair.setOnClickListener(view -> pair());
         buttons.addView(skip);
         buttons.addView(pair);
-        card.addView(buttons, spaced(20));
-        setContentView(root);
+        card.addView(buttons, spaced(18));
+        // Never cut off: on an unusually short window the card can scroll instead of losing its buttons.
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(Color.rgb(20, 28, 26));
+        scroll.addView(root, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(scroll);
     }
 
     @Override
@@ -210,6 +220,10 @@ public class PairActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(topDp);
         return params;
+    }
+
+    private boolean isLandscape() {
+        return getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
     }
 
     private int dp(int value) {
