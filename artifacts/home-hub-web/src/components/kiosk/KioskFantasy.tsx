@@ -11,12 +11,14 @@ interface FantasyMatchup {
   week: number;
   /** "Week 15 · Playoffs", "Matchup 9", "Week 16 · Consolation" (made by the server). */
   label: string;
+  /** Categories leagues: categories won-lost-tied ("6-3-1"), shown instead of points. */
+  myCategories: string | null;
   playoff: boolean;
   consolation: boolean;
   bye: boolean;
   myPoints: number;
   myProjected: number | null;
-  opponent: { name: string; abbrev: string; points: number; projected: number | null; record: string } | null;
+  opponent: { name: string; abbrev: string; points: number; projected: number | null; record: string; categories: string | null } | null;
   result: "won" | "lost" | "tied" | null;
   starters: FantasyPlayer[];
   leftToPlay: number;
@@ -24,8 +26,12 @@ interface FantasyMatchup {
 }
 export interface KioskFantasyEntry {
   key: string;
-  /** ffl football (scored weekly); fba basketball, fhl hockey (scored day by day). */
+  /** ffl football (scored weekly); flb baseball (scored day by day). */
   sport: string;
+  /** "points", "categories" (score is categories won) or "roto" (no matchups, just standings). */
+  scoring: "points" | "categories" | "roto";
+  /** The season the standings are from: last season's during baseball's off-season. */
+  season: number | null;
   memberName: string;
   color: string;
   initials: string;
@@ -71,7 +77,7 @@ export function useKioskFantasy(active: boolean): KioskFantasy {
   return data;
 }
 
-const SPORT_NAMES: Record<string, string> = { ffl: "Football", fba: "Basketball", fhl: "Hockey" };
+const SPORT_NAMES: Record<string, string> = { ffl: "Football", flb: "Baseball", fba: "Basketball" };
 
 const pts = (value: number): string => value.toFixed(1);
 const record = (team: { wins: number; losses: number; ties: number }) =>
@@ -124,7 +130,8 @@ function useMedia(query: string): boolean {
   return matches;
 }
 
-function PlayerRow({ player, daily }: { player: FantasyPlayer; daily: boolean }) {
+/** `showPoints` is false in categories leagues, where a player's fantasy points mean nothing. */
+function PlayerRow({ player, daily, showPoints }: { player: FantasyPlayer; daily: boolean; showPoints: boolean }) {
   return (
     <div className="flex w-full items-center gap-3 border-b border-border/40 px-1">
       <span className="w-14 shrink-0 rounded-lg bg-muted/70 py-1 text-center text-sm font-medium text-muted-foreground">{player.slot}</span>
@@ -134,7 +141,7 @@ function PlayerRow({ player, daily }: { player: FantasyPlayer; daily: boolean })
       </span>
       <GameBadge player={player} daily={daily} />
       <span className={`w-16 shrink-0 text-right text-xl font-medium tabular-nums ${player.game === "to_play" || player.game === "bye" ? "text-muted-foreground/60" : ""}`}>
-        {pts(player.points)}
+        {showPoints ? pts(player.points) : ""}
       </span>
     </div>
   );
@@ -144,7 +151,7 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
   const team = entry.team!;
   const matchup = entry.matchup;
   const leading = matchup?.opponent ? matchup.myPoints - matchup.opponent.points : 0;
-  // Basketball and hockey score day by day: "still to play" means today's games.
+  // Baseball scores day by day: "still to play" means today's games.
   const today = entry.sport !== "ffl" ? " today" : "";
   const status = !matchup ? null
     : matchup.result === "won" ? "You won this week! 🎉"
@@ -160,6 +167,7 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
         <span className="min-w-0 truncate">{entry.leagueName}</span>
         {/* The matchup label is what changes week to week, so a long league name gives way first. */}
         {matchup && <span className="max-w-[60%] shrink-0 truncate">· {matchup.label}</span>}
+        {!matchup && entry.seasonOver && entry.season && <span className="max-w-[60%] shrink-0 truncate">· {entry.season} season</span>}
       </p>
       <div className="mt-2 flex items-center gap-4">
         <div className="min-w-0 flex-1">
@@ -167,7 +175,7 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
           <p className="text-base text-muted-foreground">{record(team)} · {ordinal(team.standing)} of {team.teamCount}</p>
           {matchup && (
             <p className={`text-5xl font-medium tabular-nums leading-tight ${matchup.opponent && leading > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
-              {pts(matchup.myPoints)}
+              {matchup.myCategories ?? pts(matchup.myPoints)}
             </p>
           )}
           {matchup?.myProjected != null && <p className="text-base text-muted-foreground">Projected {pts(matchup.myProjected)}</p>}
@@ -178,15 +186,19 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
             <div className="min-w-0 flex-1 text-right">
               <p className="truncate text-xl font-semibold">{matchup.opponent.name}</p>
               <p className="text-base text-muted-foreground">{matchup.opponent.record}</p>
-              <p className={`text-5xl font-medium tabular-nums leading-tight ${leading < 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>{pts(matchup.opponent.points)}</p>
+              <p className={`text-5xl font-medium tabular-nums leading-tight ${leading < 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>{matchup.opponent.categories ?? pts(matchup.opponent.points)}</p>
               {matchup.opponent.projected != null && <p className="text-base text-muted-foreground">Projected {pts(matchup.opponent.projected)}</p>}
             </div>
           </>
         )}
       </div>
       <p className="mt-2 truncate text-lg font-medium">
-        {status ?? (entry.seasonOver ? `Season over: finished ${ordinal(team.standing)} of ${team.teamCount}`
-          : entry.out ? `Out of the playoffs: finished the season ${ordinal(team.standing)} of ${team.teamCount}` : "No game this week")}
+        {status ?? (entry.seasonOver
+          ? (entry.sport === "flb" ? `Baseball starts in spring · finished ${ordinal(team.standing)} of ${team.teamCount} last season`
+            : `Season over: finished ${ordinal(team.standing)} of ${team.teamCount}`)
+          : entry.out ? `Out of the playoffs: finished the season ${ordinal(team.standing)} of ${team.teamCount}`
+            : entry.scoring === "roto" ? `Rotisserie league: ${ordinal(team.standing)} of ${team.teamCount}`
+              : "No game this week")}
       </p>
     </section>
   );
@@ -225,7 +237,7 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
   const rows = useMemo<PagedRow[]>(() => (entry?.matchup?.starters ?? []).map((player, index) => ({
     key: `${index}-${player.name}`,
     height: rowHeight,
-    node: <PlayerRow player={player} daily={entry.sport !== "ffl"} />,
+    node: <PlayerRow player={player} daily={entry.sport !== "ffl"} showPoints={entry.scoring !== "categories"} />,
   })), [entry, rowHeight]);
 
   if (!entry) {
