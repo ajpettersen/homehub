@@ -63,3 +63,11 @@ export async function upsertMealPlanSlot(
     .returning();
   return created;
 }
+/** Breakfast, lunch, dinner, then snack: use in every ORDER BY on meal_type (alphabetical put dinner before lunch). */
+export const MEAL_TYPE_ORDER = sql`case ${mealPlansTable.mealType} when 'breakfast' then 0 when 'lunch' then 1 when 'dinner' then 2 when 'snack' then 3 else 4 end`;
+
+const MEAL_TYPE_RANK: Record<string, number> = { breakfast: 0, lunch: 1, dinner: 2, snack: 3 };
+/** The same order for rows already loaded. */
+export function mealTypeRank(mealType: string): number {
+  return MEAL_TYPE_RANK[mealType] ?? 4;
+}

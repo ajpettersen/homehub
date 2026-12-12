@@ -1,7 +1,7 @@
 import React, { useState, useRef } from "react";
 import {
   useGetGroceryLists, getGetGroceryListsQueryKey,
-  useCreateGroceryList, useDeleteGroceryList,
+  useCreateGroceryList,
   useGetGroceryItems, getGetGroceryItemsQueryKey,
   useSearchGroceryCatalog, getSearchGroceryCatalogQueryKey,
   useUpdateGroceryItem, useAddGroceryItem, useDeleteGroceryItem,
@@ -12,20 +12,13 @@ import {
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link as RouterLink } from "wouter";
-import { Check, CheckCircle2, ChevronDown, Loader2, Plus, Sparkles, Store, Trash2 } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, Eraser, History, Loader2, Plus, ShoppingBag, Sparkles, Store, Trash2 } from "lucide-react";
+import { useUndo } from "./useUndo";
+import { KitchenHistoryDialog } from "./history/KitchenHistoryDialog";
+import { clearGroceryList } from "./history/kitchenHistoryApi";
 import type { KitchenInventoryItem } from "@/hooks/useKitchenInventory";
 import { getMatchedInventoryNames } from "@/lib/inventory-utils";
 import { GroceryRequests } from "@/components/kitchen/GroceryRequests";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 
 // The Meals page's Shopping List tab (moved out of pages/Kitchen.tsx unchanged).
 
@@ -160,11 +153,15 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
   const activeStoreId = list.storeId ?? stores?.find(s => s.isDefault)?.id ?? stores?.[0]?.id;
   const store = stores?.find(s => s.id === activeStoreId);
 
-  const { data: items } = useGetGroceryItems(list.id, { query: { queryKey: getGetGroceryItemsQueryKey(list.id) } });
+  const { data: allItems } = useGetGroceryItems(list.id, { query: { queryKey: getGetGroceryItemsQueryKey(list.id) } });
+  // Items cleared a moment ago stay hidden while the Undo bar shows.
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
+  const items = allItems?.filter(item => !hiddenIds.has(String(item.id)));
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const undo = useUndo(setItemActionErrorLater);
   const addItem = useAddGroceryItem();
   const updateItem = useUpdateGroceryItem();
   const deleteItem = useDeleteGroceryItem();
-  const deleteList = useDeleteGroceryList();
 
   const [newItem, setNewItem] = useState("");
   const [newCategory, setNewCategory] = useState("produce");
@@ -172,6 +169,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
   const [addingOpen, setAddingOpen] = useState(false);
   const [catalogCategory, setCatalogCategory] = useState<GroceryCategoryKey | "">("");
   const [itemActionError, setItemActionError] = useState("");
+  function setItemActionErrorLater(message: string) { setItemActionError(message); }
   const [addItemMessage, setAddItemMessage] = useState("");
   const [addItemError, setAddItemError] = useState("");
   const [storePicker, setStorePicker] = useState(false);
@@ -179,8 +177,6 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
   const [aiShoppingLoading, setAiShoppingLoading] = useState(false);
   const [aiShoppingError, setAiShoppingError] = useState<string | null>(null);
   const [generatedInventoryMatches, setGeneratedInventoryMatches] = useState<Array<{ name: string; quantity?: string | null }>>([]);
-  const [deleteListOpen, setDeleteListOpen] = useState(false);
-  const [deleteListError, setDeleteListError] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const deferredCatalogQuery = React.useDeferredValue(newItem.trim());
   const catalogParams = {
@@ -352,17 +348,27 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
     setStorePicker(false);
   };
 
-  const handleDeleteList = async () => {
-    setDeleteListError("");
-    try {
-      await deleteList.mutateAsync({ id: list.id });
-      setDeleteListOpen(false);
-      await queryClient.invalidateQueries({ queryKey: getGetGroceryListsQueryKey() });
-      queryClient.removeQueries({ queryKey: getGetGroceryItemsQueryKey(list.id) });
-    } catch (error) {
-      setDeleteListError(getMutationError(error));
-    }
+  // One tap clears the list (or just the cart after shopping). The server
+  // keeps a copy in history; the clear itself waits behind Undo.
+  const clearItems = (which: "all" | "checked") => {
+    const targets = (items ?? []).filter(item => which === "all" || item.checked);
+    if (targets.length === 0) return;
+    setItemActionError("");
+    const ids = targets.map(item => String(item.id));
+    const setHidden = (on: boolean) => setHiddenIds(prev => {
+      const next = new Set(prev);
+      for (const id of ids) on ? next.add(id) : next.delete(id);
+      return next;
+    });
+    setHidden(true);
+    const label = which === "all" ? `Cleared ${targets.length} item${targets.length === 1 ? "" : "s"}` : `Cleared ${targets.length} from the cart`;
+    undo.offer(label, async () => {
+      await clearGroceryList(String(list.id), { itemIds: ids, only: which === "checked" ? "checked" : undefined });
+      await queryClient.invalidateQueries({ queryKey: getGetGroceryItemsQueryKey(list.id) });
+      setHidden(false);
+    }, () => setHidden(false));
   };
+
 
   if (storesLoading) {
     return (
@@ -516,45 +522,33 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
             </>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => { setDeleteListError(""); setDeleteListOpen(true); }}
-          className="flex min-h-10 items-center gap-1.5 rounded-xl border border-destructive/25 px-3 text-xs font-bold text-destructive hover:bg-destructive/5"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          Delete list
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setHistoryOpen(true)}
+            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-border/60 px-3 text-xs font-bold text-muted-foreground hover:bg-muted"
+            data-testid="button-grocery-history"
+          >
+            <History className="h-3.5 w-3.5" />
+            History
+          </button>
+          <button
+            type="button"
+            disabled={(items ?? []).length === 0}
+            onClick={() => clearItems("all")}
+            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-destructive/25 px-3 text-xs font-bold text-destructive hover:bg-destructive/5 disabled:opacity-40"
+            data-testid="button-clear-list"
+          >
+            <Eraser className="h-3.5 w-3.5" />
+            Clear list
+          </button>
+        </div>
       </div>
 
       {itemActionError && (
         <p role="alert" className="text-sm font-medium text-destructive">{itemActionError}</p>
       )}
 
-      <AlertDialog open={deleteListOpen} onOpenChange={setDeleteListOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete this shopping list?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This removes every active and checked item. HomeHub will create a fresh empty Weekly Shopping list afterward.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {deleteListError && <p role="alert" className="text-sm font-medium text-destructive">{deleteListError}</p>}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteList.isPending}>Keep list</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={deleteList.isPending}
-              onClick={event => {
-                event.preventDefault();
-                void handleDeleteList();
-              }}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {deleteList.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
-              Delete Shopping List
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       {/* Add form */}
       {addingOpen ? (
@@ -733,7 +727,12 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
       {/* In-cart / checked items */}
       {checked.length > 0 && (
         <div>
-          <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 px-1">✓ In Cart ({checked.length})</p>
+          <div className="mb-2 flex items-center justify-between gap-2 px-1">
+            <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">✓ In Cart ({checked.length})</p>
+            <button type="button" onClick={() => clearItems("checked")} className="flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-primary hover:bg-primary/5" data-testid="button-done-shopping">
+              <ShoppingBag className="h-3.5 w-3.5" /> Done shopping: clear cart
+            </button>
+          </div>
           <div className="space-y-1.5">
             {checked.map(item => (
               <div
@@ -781,6 +780,17 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
           </div>
         </section>
       )}
+
+      <KitchenHistoryDialog
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        kind="groceries"
+        propertyId={String(list.propertyId)}
+        currentWeekStart=""
+        listId={String(list.id)}
+        onUsed={() => void queryClient.invalidateQueries({ queryKey: getGetGroceryItemsQueryKey(list.id) })}
+      />
+      {undo.bar}
     </div>
   );
 }

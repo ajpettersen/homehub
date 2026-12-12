@@ -5,7 +5,7 @@ import {
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  BookOpen, CalendarPlus, Camera, ChefHat, ExternalLink, Loader2, Plus, Search, Star, ThumbsDown, ThumbsUp, Check, Trash2, X,
+  BookOpen, CalendarPlus, Copy, MoreHorizontal, Camera, ChefHat, ExternalLink, Loader2, Plus, Search, Star, ThumbsDown, ThumbsUp, Check, Trash2, X,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { KitchenInventoryItem } from "@/hooks/useKitchenInventory";
@@ -14,6 +14,9 @@ import { RecipeImport } from "./RecipeImport";
 import { RecipeIngredients } from "./RecipeIngredients";
 import { fetchAndSaveAiRecipeDetails } from "./aiRecipe";
 import { useKeyboardSafeStyle } from "./keyboardSafe";
+import { SwipeToDelete } from "./SwipeToDelete";
+import { useUndo } from "./useUndo";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { MEAL_SLOTS, RATING_LABEL, SLOT_LABEL, isMealSlot, normalizeName, type MealSlot } from "./plan/mealPlan";
 
 type Filter = "all" | "favorites" | MealSlot;
@@ -48,6 +51,11 @@ export function Cookbook({
   const key = getGetRecipesQueryKey(params);
   const { data: recipes, isLoading } = useGetRecipes(params, { query: { queryKey: key, enabled: !!propertyId } });
   const createRecipe = useCreateRecipe();
+  const deleteRecipe = useDeleteRecipe();
+  const updateRecipe = useUpdateRecipe();
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const [listError, setListError] = useState("");
+  const undo = useUndo(setListError);
   const autoTag = useAutoTagRecipes();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -78,7 +86,43 @@ export function Cookbook({
     return <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[1, 2, 3].map(i => <div key={i} className="h-28 animate-pulse rounded-2xl bg-muted" />)}</div>;
   }
 
-  const all = recipes ?? [];
+  const all = (recipes ?? []).filter(recipe => !hidden.has(recipe.id));
+  const hide = (ids: string[], on: boolean) => setHidden(prev => {
+    const next = new Set(prev);
+    for (const id of ids) on ? next.add(id) : next.delete(id);
+    return next;
+  });
+
+  // Deleting waits a few seconds behind an Undo bar (useUndo).
+  const deleteLater = (recipe: Recipe) => {
+    setListError("");
+    if (openId === recipe.id) setOpenId(null);
+    hide([recipe.id], true);
+    undo.offer(`Deleted “${recipe.name}”`, async () => {
+      await deleteRecipe.mutateAsync({ id: recipe.id });
+      await invalidate();
+      hide([recipe.id], false);
+    }, () => hide([recipe.id], false));
+  };
+
+  // Same name twice ("Home pizza night"): keep the fullest copy, fold in the
+  // others' favorite, meal types and notes, then delete the rest.
+  const duplicates = findDuplicates(all);
+  const mergeDuplicates = (group: Recipe[]) => {
+    setListError("");
+    const [keep, ...rest] = [...group].sort(fullestFirst);
+    const types = [...new Set(group.flatMap(r => (r.mealTypes ?? []).filter(isMealSlot)))];
+    const notes = keep.notes?.trim() ? keep.notes : rest.find(r => r.notes?.trim())?.notes ?? null;
+    const favorite = group.some(r => r.favorite);
+    const ids = rest.map(r => r.id);
+    hide(ids, true);
+    undo.offer(`Merged ${group.length} “${keep.name}” recipes`, async () => {
+      await updateRecipe.mutateAsync({ id: keep.id, data: { favorite, mealTypes: types, notes } });
+      for (const id of ids) await deleteRecipe.mutateAsync({ id });
+      await invalidate();
+      hide(ids, false);
+    }, () => hide(ids, false));
+  };
   const q = query.trim().toLowerCase();
   const thisWeek = new Set(thisWeeksMealNames.map(normalizeName));
   const counts: Record<Filter, number> = {
@@ -130,6 +174,15 @@ export function Cookbook({
       )}
       {adding === "photo" && <RecipeImport propertyId={propertyId} onSaved={async recipe => { setAdding(null); setOpenId(recipe.id); }} />}
 
+      {duplicates.map(group => (
+        <div key={group[0].id} className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-300/60 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-100" data-testid="duplicate-recipes">
+          <Copy className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">{group.length} recipes are called “{group[0].name}”.</span>
+          <button type="button" onClick={() => mergeDuplicates(group)} className="min-h-10 rounded-xl bg-amber-600 px-3 text-sm font-bold text-white">Merge into one</button>
+        </div>
+      ))}
+      {listError && <p role="alert" className="text-sm font-medium text-destructive">{listError}</p>}
+
       <div className="flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Filter recipes">
         {(["all", "favorites", ...MEAL_SLOTS] as Filter[]).map(key => (
           <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)} className={`flex min-h-9 shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-bold ${filter === key ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground hover:text-foreground"}`}>
@@ -152,12 +205,12 @@ export function Cookbook({
           {shownThisWeek.length > 0 && (
             <section>
               <h3 className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-primary">On this week's plan</h3>
-              <RecipeGrid recipes={shownThisWeek} onOpen={setOpenId} />
+              <RecipeGrid recipes={shownThisWeek} onOpen={setOpenId} onDelete={deleteLater} />
             </section>
           )}
           <section>
             {shownThisWeek.length > 0 && <h3 className="mb-2 px-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">All recipes A–Z</h3>}
-            <RecipeGrid recipes={shown} onOpen={setOpenId} />
+            <RecipeGrid recipes={shown} onOpen={setOpenId} onDelete={deleteLater} />
           </section>
         </>
       )}
@@ -169,42 +222,77 @@ export function Cookbook({
         onClose={() => setOpenId(null)}
         onChanged={invalidate}
         onAddToPlan={onAddToPlan}
+        onDelete={deleteLater}
       />
+      {undo.bar}
     </div>
   );
 }
 
-function RecipeGrid({ recipes, onOpen }: { recipes: Recipe[]; onOpen: (id: string) => void }) {
+function RecipeGrid({ recipes, onOpen, onDelete }: { recipes: Recipe[]; onOpen: (id: string) => void; onDelete: (recipe: Recipe) => void }) {
   return (
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
       {recipes.map(recipe => (
-        <button key={recipe.id} type="button" onClick={() => onOpen(recipe.id)} className="flex min-h-[5.5rem] flex-col justify-between gap-2 rounded-2xl border border-border/60 bg-card p-3 text-left transition-shadow hover:border-border hover:shadow-md">
-          <span className="flex items-start gap-2">
-            <span className="line-clamp-2 min-w-0 flex-1 font-semibold leading-snug">{recipe.name}</span>
-            {recipe.favorite && <Star className="mt-0.5 h-4 w-4 shrink-0 fill-amber-400 text-amber-500" aria-label="Favorite" />}
-          </span>
-          <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-            {(recipe.mealTypes ?? []).filter(isMealSlot).map(slot => <span key={slot} className="rounded-full bg-muted px-2 py-0.5 font-bold">{SLOT_LABEL[slot]}</span>)}
-            {recipe.timesCooked > 0 && <span>{recipe.timesCooked}× made</span>}
-            {recipe.aggregateRating && <span>{RATING_LABEL[recipe.aggregateRating]}</span>}
-            {recipe.instructions.length === 0 && <span className="italic">No steps yet</span>}
-          </span>
-        </button>
+        <SwipeToDelete key={recipe.id} label={recipe.name} onDelete={() => onDelete(recipe)}>
+          <div className="relative h-full">
+            <button type="button" onClick={() => onOpen(recipe.id)} className="flex h-full min-h-[5.5rem] w-full flex-col justify-between gap-2 rounded-2xl border border-border/60 bg-card p-3 pr-12 text-left transition-shadow hover:border-border hover:shadow-md" data-testid="recipe-card">
+              <span className="flex items-start gap-2">
+                <span className="line-clamp-2 min-w-0 flex-1 font-semibold leading-snug">{recipe.name}</span>
+                {recipe.favorite && <Star className="mt-0.5 h-4 w-4 shrink-0 fill-amber-400 text-amber-500" aria-label="Favorite" />}
+              </span>
+              <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                {(recipe.mealTypes ?? []).filter(isMealSlot).map(slot => <span key={slot} className="rounded-full bg-muted px-2 py-0.5 font-bold">{SLOT_LABEL[slot]}</span>)}
+                {recipe.timesCooked > 0 && <span>{recipe.timesCooked}× made</span>}
+                {recipe.aggregateRating && <span>{RATING_LABEL[recipe.aggregateRating]}</span>}
+                {recipe.instructions.length === 0 && <span className="italic">No steps yet</span>}
+              </span>
+            </button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" aria-label={`More for ${recipe.name}`} className="absolute right-1.5 top-1.5 flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => onOpen(recipe.id)}><BookOpen className="mr-2 h-4 w-4" /> Open</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => onDelete(recipe)} className="text-destructive focus:text-destructive"><Trash2 className="mr-2 h-4 w-4" /> Delete</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </SwipeToDelete>
       ))}
     </div>
   );
 }
 
-function RecipeDialog({ recipe, propertyId, inventory, onClose, onChanged, onAddToPlan }: {
+function recipeContent(recipe: Recipe) {
+  return recipe.instructions.length * 2 + recipe.ingredients.length + recipe.timesCooked + (recipe.notes?.trim() ? 1 : 0);
+}
+
+function fullestFirst(a: Recipe, b: Recipe) {
+  return recipeContent(b) - recipeContent(a) || Number(a.id) - Number(b.id);
+}
+
+function findDuplicates(recipes: Recipe[]): Recipe[][] {
+  const byName = new Map<string, Recipe[]>();
+  for (const recipe of recipes) {
+    const key = normalizeName(recipe.name);
+    if (!key) continue;
+    byName.set(key, [...(byName.get(key) ?? []), recipe]);
+  }
+  return [...byName.values()].filter(group => group.length > 1);
+}
+
+function RecipeDialog({ recipe, propertyId, inventory, onClose, onChanged, onAddToPlan, onDelete }: {
   recipe: Recipe | null;
   propertyId: string;
   inventory: KitchenInventoryItem[];
   onClose: () => void;
   onChanged: () => Promise<unknown> | void;
   onAddToPlan: (name: string, slot?: MealSlot) => void;
+  onDelete: (recipe: Recipe) => void;
 }) {
   const updateRecipe = useUpdateRecipe();
-  const deleteRecipe = useDeleteRecipe();
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
   const [notes, setNotes] = useState("");
@@ -338,7 +426,7 @@ function RecipeDialog({ recipe, propertyId, inventory, onClose, onChanged, onAdd
               <span className="flex items-center gap-2">
                 <span className="text-sm">Delete this recipe?</span>
                 <button type="button" onClick={() => setConfirmDelete(false)} className="min-h-10 rounded-lg border border-border px-3 text-sm font-semibold">Keep</button>
-                <button type="button" disabled={deleteRecipe.isPending} onClick={() => deleteRecipe.mutate({ id: recipe.id }, { onSuccess: async () => { await onChanged(); onClose(); }, onError: err => setError(apiError(err)) })} className="min-h-10 rounded-lg bg-destructive px-3 text-sm font-bold text-destructive-foreground">Delete</button>
+                <button type="button" onClick={() => onDelete(recipe)} className="min-h-10 rounded-lg bg-destructive px-3 text-sm font-bold text-destructive-foreground">Delete</button>
               </span>
             ) : (
               <button type="button" onClick={() => setConfirmDelete(true)} className="flex min-h-10 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-destructive hover:bg-destructive/5"><Trash2 className="h-4 w-4" /> Delete recipe</button>

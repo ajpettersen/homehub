@@ -5,7 +5,7 @@ import { CreateMealPlanEntryBody, UpsertMealPlanEntriesBody } from "@workspace/a
 import { eq, and, inArray } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { extractAndSaveMealMemories } from "../lib/mealMemory";
-import { upsertMealPlanSlot } from "../lib/mealPlanSlots";
+import { MEAL_TYPE_ORDER, upsertMealPlanSlot } from "../lib/mealPlanSlots";
 
 const router = Router();
 
@@ -49,7 +49,7 @@ router.get("/meal-plans", async (req, res) => {
       .select()
       .from(mealPlansTable)
       .where(and(...conditions))
-      .orderBy(mealPlansTable.dayOfWeek, mealPlansTable.mealType);
+      .orderBy(mealPlansTable.dayOfWeek, MEAL_TYPE_ORDER);
     res.json(entries.map(entryToJson));
   } catch (err) {
     req.log.error({ err }, "Failed to get meal plans");

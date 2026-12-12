@@ -15,7 +15,9 @@
 // Timings (ms) are environment variables too: FAKE_SPEECH_FIRST_MS (first
 // audio, default 450), FAKE_TRANSCRIBE_MS (default 700), FAKE_RESPONSES_MS
 // (default 1200), FAKE_MODERATION_MS (default 150), FAKE_CONNECT_MS (the
-// Realtime WebSocket handshake, default 200).
+// Realtime WebSocket handshake, default 200). Chat completions return a
+// made-up recipe (for the recipe photo reader), streamed or not:
+// FAKE_CHAT_FIRST_MS (default 1500) then FAKE_CHAT_TOKENS_PER_SECOND (120).
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -36,6 +38,22 @@ const TRANSCRIBE_MS = ms("FAKE_TRANSCRIBE_MS", 700);
 const RESPONSES_MS = ms("FAKE_RESPONSES_MS", 1200);
 const MODERATION_MS = ms("FAKE_MODERATION_MS", 150);
 const CONNECT_MS = ms("FAKE_CONNECT_MS", 200);
+// Chat completions (the recipe photo reader): wait before the first token, then tokens per second.
+const CHAT_FIRST_MS = ms("FAKE_CHAT_FIRST_MS", 1500);
+const CHAT_TOKENS_PER_SECOND = ms("FAKE_CHAT_TOKENS_PER_SECOND", 120);
+const FAKE_RECIPE = JSON.stringify({
+  isRecipe: true, name: "Grandma's banana bread",
+  ingredients: [
+    { name: "ripe bananas", quantity: "3", category: "Produce" },
+    { name: "flour", quantity: "1 1/2 cups", category: "Pantry" },
+    { name: "sugar", quantity: "3/4 cup", category: "Pantry" },
+    { name: "butter, melted", quantity: "1/3 cup", category: "Dairy" },
+    { name: "egg", quantity: "1", category: "Dairy" },
+    { name: "baking soda", quantity: "1 tsp", category: "Pantry" },
+  ],
+  instructions: ["Heat the oven to 350°F and butter a loaf pan.", "Mash the bananas, then stir in the butter, sugar and egg.", "Mix in the baking soda and flour until just combined.", "Bake 55 to 60 minutes, until a toothpick comes out clean."],
+  servings: 8, prepMinutes: 15, cookMinutes: 60, confidence: 0.86, warnings: ["The oven temperature was partly hidden."],
+});
 const RATE = 24_000;
 // The real model makes audio about 3x faster than it plays.
 const MAKE_SPEED = 3;
@@ -90,6 +108,24 @@ const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: rea
       output_text: text,
       usage: { input_tokens: 1000, output_tokens: 30, total_tokens: 1030 },
     });
+  }
+  if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
+    const request = JSON.parse(body.toString() || "{}");
+    console.log(`chat: ${request.model}, reasoning ${request.reasoning_effort ?? "default"}, stream ${!!request.stream}, ${Math.round(body.length / 1024)} KB`);
+    await sleep(CHAT_FIRST_MS);
+    const pieces = FAKE_RECIPE.match(/.{1,4}/gs) ?? [];
+    if (!request.stream) {
+      await sleep((pieces.length / CHAT_TOKENS_PER_SECOND) * 1000);
+      return json(res, 200, { id: "chatcmpl-fake", object: "chat.completion", model: request.model, choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: FAKE_RECIPE } }] });
+    }
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    for (const piece of pieces) {
+      res.write(`data: ${JSON.stringify({ id: "chatcmpl-fake", object: "chat.completion.chunk", model: request.model, choices: [{ index: 0, delta: { content: piece }, finish_reason: null }] })}\n\n`);
+      await sleep(1000 / CHAT_TOKENS_PER_SECOND);
+    }
+    res.write(`data: ${JSON.stringify({ id: "chatcmpl-fake", object: "chat.completion.chunk", model: request.model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
+    res.end("data: [DONE]\n\n");
+    return;
   }
   if (req.method === "POST" && url.pathname === "/v1/messages") {
     // Anthropic's Messages API, for VOICE_BRAIN=claude (ANTHROPIC_BASE_URL=https://127.0.0.1:5074).

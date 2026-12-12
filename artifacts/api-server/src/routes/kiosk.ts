@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { MEAL_TYPE_ORDER } from "../lib/mealPlanSlots";
 import { forgetDuck } from "../lib/voiceDuck";
 import { logger } from "../lib/logger";
 import {
@@ -205,7 +206,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       }).from(mealPlansTable).where(and(
         inArray(mealPlansTable.propertyId, scope.propertyIds),
         eq(mealPlansTable.weekStart, weekStart),
-      )),
+      )).orderBy(mealPlansTable.dayOfWeek, MEAL_TYPE_ORDER),
       calendarSources.length > 0
         // Work events left out when Settings says "family events only".
         ? getWallScreenCalendar(scope.householdId, calendarSources).catch(() => ({ events: [], errors: calendarSources.map(source => source.label), pending: [] as string[] }))

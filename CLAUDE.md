@@ -1131,6 +1131,27 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   the steps, so an edited recipe gets new ones. The app makes them (this
   week's planned recipes, new AI recipes, opening guided cooking); the wall
   screen only shows ones already made, never pays for one.
+- **Meal order is breakfast, lunch, dinner, snack** everywhere. `meal_type`
+  is text, so a plain `ORDER BY meal_type` puts dinner before lunch: use
+  `MEAL_TYPE_ORDER` (SQL) or `mealTypeRank` from `lib/mealPlanSlots.ts`.
+- **Kitchen history** (`kitchen_archives`, migration 0080,
+  `lib/kitchenHistory.ts`, `routes/kitchenHistory.ts`,
+  `components/meals/history/`): "Clear list", "Done shopping: clear cart",
+  deleting a list and "Clear week" each save a copy first (in a savepoint, so
+  before the migration they still work, without a copy). Past weeks still in
+  `meal_plans` are read from there. "Use this list again" adds a copy's items
+  unchecked (skipping ones on the list); "Repeat these meals" fills only empty
+  slots of the week on screen. 100 copies kept per home and kind.
+- **Undo** on the phone (`components/meals/useUndo.tsx`) delays the real call
+  6 s instead of asking the server to undo; leaving Meals sends it at once.
+  Recipe delete (swipe left on a card to show Delete, or the card's ⋯ menu),
+  merge duplicates and clearing a list use it.
+- **Recipe photos** are shrunk on the phone to 1600 px JPEG before upload
+  (`readImage` in `ImagePicker.tsx`; the model sees at most about 768×1024
+  anyway), read with `reasoning_effort: "none"`, and streamed back as NDJSON
+  progress lines when the request says `Accept: application/x-ndjson`. The
+  server logs "Recipe photo timings" (sizes and ms only).
+  `test/fake-openai.mjs` answers chat completions with a made-up recipe.
 - Read aloud in guided cooking uses the device's own voice (speechSynthesis;
   `speakOnDevice` in `lib/kioskAudio.ts` on the wall screen), never the paid
   speech. `/api/ai/read-recipe-step` (paid, `tts-1`-era) is no longer used.
