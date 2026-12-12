@@ -55,12 +55,27 @@ const COVER_MAX_PX = 168;
 const COVER_EXTRA_PX = 16 + 8 + 24 + 20;
 /** A shelf's title row (px), and the gap between shelves. */
 const SHELF_HEAD_PX = 48;
+/** The smallest cover a shelf shrinks to on a short screen. */
+const COVER_TINY_PX = 56;
+/** Covers spread out to fill a shelf's width, at most this far apart. */
+const SHELF_GAP_MAX_PX = 40;
+/** The Previous / "2 / 5" / Next arrows' width. */
+const PAGER_PX = 48 + 48 + 48;
+/** The now-playing bar's height (px), and its problem line's. */
+const BAR_PX = 72;
+const NOTICE_PX = 56;
+/** The left column's three 48 px rows need this much height; less, they sit side by side as icons. */
+const SIDE_NAV_MIN_H = 3 * 48 + 2 * 4 + 16;
+/** A landscape tab shorter than this gets the compact now-playing view (controls, volume and place on one row). */
+const NOW_COMPACT_MAX_H = 440;
 /** At least this wide: the Home / Search / Library column sits on the left; narrower, a row across the top. */
 const SIDE_NAV_MIN_W = 900;
 /** Shorter than this (the tablet's keyboard up): the now-playing bar steps aside while the search box has focus. */
 const BAR_HIDES_FOCUSED_MAX_H = 380;
 /** A tab shorter than this (the keyboard up) keeps search results to plain rows. */
 const SHORT_TAB_MAX_H = 320;
+/** Narrower than this, the bar's problem line says just "Fix" (the room is in the message). */
+const NARROW_BAR_MAX_W = 1000;
 /** The bar shows a volume slider when it's at least this wide. */
 const BAR_VOLUME_MIN_W = 820;
 /** How long a "Playing on…" or a problem stays up. */
@@ -363,11 +378,47 @@ function Cover({ px, label, onClick, disabled, busy, image, round, Icon, title, 
   );
 }
 
+/** Nothing to show (no playlists yet): a calm line in the middle, and Search. */
+function EmptyMusic({ text, onSearch }: { text: string; onSearch?: () => void }) {
+  return (
+    <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-3 text-center">
+      <ListMusic className="h-10 w-10 text-foreground/60" />
+      <p className="text-base text-foreground/75">{text}</p>
+      {onSearch && (
+        <button type="button" onClick={onSearch} className={`${PILL} bg-primary text-primary-foreground`}>
+          <Search className="h-5 w-5" /> Search Spotify
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** One shelf: a title with "Show all" and arrows, and one row of covers that fits the width. */
 interface ShelfSpec<T> { key: string; title: string; items: T[]; keyOf: (item: T) => string; cover: (item: T, px: number) => React.ReactNode; onShowAll?: () => void }
-function Shelf<T>({ shelf, width, px }: { shelf: ShelfSpec<T>; width: number; px: number }) {
-  const cols = Math.max(1, Math.floor((width + GAP_PX) / (px + 16 + GAP_PX)));
+function Shelf<T>({ shelf, width, px: fitPx, compact }: { shelf: ShelfSpec<T>; width: number; px: number; compact?: boolean }) {
+  // Compact (a short screen): no title row, the arrows sit beside the covers.
+  const across = compact ? width - PAGER_PX - GAP_PX : width;
+  let px = fitPx;
+  let cols = Math.max(1, Math.floor((across + GAP_PX) / (px + 16 + GAP_PX)));
+  // More than half a cover spare: one more cover, each a little smaller (never under the usual minimum).
+  const smaller = Math.floor((across - GAP_PX * cols) / (cols + 1)) - 16;
+  if (across - cols * (px + 16 + GAP_PX) > (px + 16) / 2 && smaller >= Math.min(COVER_MIN_PX, fitPx)) { cols += 1; px = smaller; }
+  // The spare width goes between the covers (up to a point), so a row doesn't end in a ragged gap.
+  const gap = cols > 1 ? Math.min(SHELF_GAP_MAX_PX, Math.max(GAP_PX, Math.floor((across - cols * (px + 16)) / (cols - 1)))) : GAP_PX;
   const { page, pages, setPage, shown } = usePaging(shelf.items, cols, `${shelf.key}|${cols}`);
+  const covers = (
+    <ul className="flex min-w-0 overflow-hidden" style={{ gap }}>
+      {shown.map(item => <li key={shelf.keyOf(item)} className="shrink-0">{shelf.cover(item, px)}</li>)}
+    </ul>
+  );
+  if (compact) {
+    return (
+      <section aria-label={shelf.title} className="flex shrink-0 items-center justify-between" style={{ gap: GAP_PX }}>
+        {covers}
+        <Pager page={page} pages={pages} onPage={setPage} />
+      </section>
+    );
+  }
   return (
     <section aria-label={shelf.title} className="flex shrink-0 flex-col">
       <Heading right={(
@@ -382,9 +433,7 @@ function Shelf<T>({ shelf, width, px }: { shelf: ShelfSpec<T>; width: number; px
       )}>
         {shelf.title}
       </Heading>
-      <ul className="flex overflow-hidden" style={{ gap: GAP_PX }}>
-        {shown.map(item => <li key={shelf.keyOf(item)} className="shrink-0">{shelf.cover(item, px)}</li>)}
-      </ul>
+      {covers}
     </section>
   );
 }
@@ -402,14 +451,17 @@ function Shelves({ shelves, empty }: { shelves: ShelfSpec<any>[]; empty: React.R
     const each = Math.floor((box.height - GAP_PX * (n - 1)) / n) - SHELF_HEAD_PX - COVER_EXTRA_PX;
     if (each >= COVER_MIN_PX) { count = n; px = Math.min(COVER_MAX_PX, each); break; }
   }
-  // Too short even for one shelf of 104 px covers: one shelf, as big as fits.
+  // Too short even for one shelf of 104 px covers: one shelf, as big as fits,
+  // and on a very short screen (the keyboard up) without its title row.
+  let compact = false;
   if (count === 0 && shelves.length > 0) {
     const each = box.height - SHELF_HEAD_PX - COVER_EXTRA_PX;
-    if (each >= 56) { count = 1; px = each; }
+    if (each >= COVER_TINY_PX) { count = 1; px = each; }
+    else if (box.height - COVER_EXTRA_PX >= COVER_TINY_PX) { count = 1; px = Math.min(COVER_MIN_PX, box.height - COVER_EXTRA_PX); compact = true; }
   }
   return (
     <div ref={box.ref} className="flex min-h-0 flex-1 flex-col overflow-hidden" style={{ gap: GAP_PX }}>
-      {shelves.length === 0 ? empty : shelves.slice(0, count).map(shelf => <Shelf key={shelf.key} shelf={shelf} width={box.width} px={px} />)}
+      {shelves.length === 0 ? empty : shelves.slice(0, count).map(shelf => <Shelf key={shelf.key} shelf={shelf} width={box.width} px={px} compact={compact} />)}
     </div>
   );
 }
@@ -1010,6 +1062,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     closeList();
     setNowOpen(false);
     if (next === "search") focusSearch.current = true;
+    else setSearchFocused(false);
     setSection(next);
     if (next === "search" && section === "search" && !picker) searchInput.current?.focus();
   };
@@ -1090,6 +1143,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       To sort playlists by person, a parent tags them in the HomeHub app: Settings → Music → Whose playlists.
     </p>
   );
+
+  const emptyMusic = outage
+    ? <EmptyMusic text="Playlists will be back when Spotify is." />
+    : <EmptyMusic text="No playlists yet. Find something to play with Search." onSearch={() => goTo("search")} />;
 
   // ── the main area: the list of places or rooms over whichever section is open ──
   let main: React.ReactNode;
@@ -1306,7 +1363,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             {tagHint}
           </div>
         )}
-        empty={<p className="px-2 py-3 text-base text-foreground/75">{outage ? "Playlists will be back when Spotify is." : "No playlists yet. Try Search."}</p>}
+        empty={emptyMusic}
         render={item => "sonos" in item ? (
           <Row
             label={`Play ${item.sonos.name}, a Sonos Favorite`}
@@ -1355,7 +1412,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       {tagHint}
       <Shelves
         shelves={shelves}
-        empty={<p className="px-2 py-3 text-base text-foreground/75">{outage ? "Playlists will be back when Spotify is." : "No playlists yet. Try Search."}</p>}
+        empty={emptyMusic}
       />
       </>
     );
@@ -1407,6 +1464,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     ?? (webProblem ? { kind: "problem", text: webProblem } : null);
   const retry = statusLine?.kind === "problem" && status?.retry && !picker ? status.retry : null;
   const instead = retry ? places.find(place => place.ready && place.key !== retry.from.key && !failed.has(place.key)) ?? null : null;
+  const narrowBar = tab.width > 0 && tab.width < NARROW_BAR_MAX_W;
   const notice = statusLine && (
     <div
       role={statusLine.kind === "problem" && !status?.setup ? "alert" : "status"}
@@ -1417,14 +1475,14 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     >
       {statusLine.kind === "busy" ? <Loader2 className="h-5 w-5 shrink-0 animate-spin text-primary" />
         : statusLine.kind === "ok" ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : <AlertCircle className="h-5 w-5 shrink-0" />}
-      <span className="min-w-0 flex-1 truncate" title={statusLine.text}>
+      <span className="min-w-[33%] flex-1 truncate" title={statusLine.text}>
         {statusLine.kind === "problem" ? (() => { const parts = splitMessage(statusLine.text); return <>{parts.head}{parts.rest && !status?.setup && <span className="font-normal"> {parts.rest}</span>}</>; })() : statusLine.text}
         {statusLine.kind === "busy" && slow && <span className="font-normal opacity-75"> Waking a speaker can take up to 20 seconds.</span>}
       </span>
       {retry && instead && (
         <button type="button" onClick={() => void retryOn(instead)} disabled={disabledNow}
           aria-label={`Play ${retry.what.label === MOVED ? "the music" : retry.what.label} on ${instead.name} instead`}
-          className={`${PILL} max-w-[14rem] bg-primary text-primary-foreground`}>
+          className="flex h-12 min-w-0 max-w-[14rem] items-center gap-2 rounded-full bg-primary px-4 text-base font-bold text-primary-foreground active:scale-95 disabled:opacity-50">
           {playingKey === instead.key ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : null}
           <span className="truncate">Play on {instead.name}</span>
         </button>
@@ -1437,8 +1495,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         </button>
       )}
       {status?.setup && (
-        <button type="button" onClick={() => setFixRoom(status.setup ?? null)} className={`${PILL} max-w-[12rem] border border-current/30 active:bg-black/10`}>
-          <span className="truncate">Fix {status.setup}</span>
+        <button type="button" onClick={() => setFixRoom(status.setup ?? null)} aria-label={`Fix ${status.setup}`} className={`${PILL} max-w-[12rem] border border-current/30 active:bg-black/10`}>
+          <span className="truncate">{narrowBar ? "Fix" : `Fix ${status.setup}`}</span>
         </button>
       )}
       {statusLine.kind !== "busy" && status && (
@@ -1451,8 +1509,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   const { width: tabWidth, height: tabHeight } = tab;
   const sideNav = tabWidth >= SIDE_NAV_MIN_W || tabWidth === 0;
-  const hideBar = searchFocused && tabHeight > 0 && tabHeight < BAR_HIDES_FOCUSED_MAX_H;
+  const hideBar = searchFocused && section === "search" && !picker && tabHeight > 0 && tabHeight < BAR_HIDES_FOCUSED_MAX_H;
   const barVolume = volumeNow !== null && tabWidth >= BAR_VOLUME_MIN_W;
+  // The height left over the bar; too little for the column's three 48 px rows, they sit side by side as icons.
+  const areaHeight = tabHeight - (hideBar ? 0 : BAR_PX + GAP_PX + 4 + (notice ? NOTICE_PX : 0));
+  const tinyNav = sideNav && tabHeight > 0 && areaHeight < SIDE_NAV_MIN_H;
 
   const bar = (
     <div className={`shrink-0 overflow-hidden rounded-2xl ${GLASS}`}>
@@ -1493,21 +1554,39 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   // The full now-playing view: one tap from the bar, one tap back.
   const landscapeNow = tabWidth > tabHeight;
-  const nowArt = Math.max(96, Math.min(landscapeNow ? 340 : 420, landscapeNow ? tabHeight - 140 : tabWidth - 96, landscapeNow ? tabWidth * 0.38 : tabHeight - 420));
+  // A short landscape screen: one line of title, and back / play / next, the volume and the place on one row.
+  const compactNow = landscapeNow && tabHeight > 0 && tabHeight < NOW_COMPACT_MAX_H;
+  const nowArt = compactNow
+    ? Math.max(72, Math.min(280, tabHeight - 48 - 24, tabWidth * 0.3))
+    : Math.max(96, Math.min(landscapeNow ? 340 : 420, landscapeNow ? tabHeight - 140 : tabWidth - 96, landscapeNow ? tabWidth * 0.38 : tabHeight - 420));
+  const nowControls = (
+    <div className={`flex items-center ${compactNow ? "gap-1" : "justify-center gap-6"}`}>
+      <button type="button" aria-label="Previous song" onClick={() => void quick("previous")} disabled={prevDisabled} className={compactNow ? ICON_BUTTON : `${ICON_BUTTON} h-14 w-14`}>
+        <SkipBack className={compactNow ? "h-6 w-6" : "h-7 w-7"} fill="currentColor" />
+      </button>
+      <button type="button" aria-label={shown?.isPlaying ? "Pause" : "Play"} onClick={togglePlay} disabled={playDisabled}
+        className={`flex shrink-0 items-center justify-center rounded-full bg-foreground text-background shadow-lg active:scale-95 disabled:opacity-40 ${compactNow ? "h-14 w-14" : "h-[4.5rem] w-[4.5rem]"}`}>
+        {playIcon(compactNow ? "h-6 w-6" : "h-8 w-8")}
+      </button>
+      <button type="button" aria-label="Next song" onClick={skip} disabled={nextDisabled} className={compactNow ? ICON_BUTTON : `${ICON_BUTTON} h-14 w-14`}>
+        <SkipForward className={compactNow ? "h-6 w-6" : "h-7 w-7"} fill="currentColor" />
+      </button>
+    </div>
+  );
   const nowView = nowOpen && (
     <div className="absolute inset-0 z-20 flex flex-col overflow-hidden rounded-2xl border border-white/40 bg-white/92 shadow-2xl backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/92" role="dialog" aria-label="Now playing">
-      <div className="flex h-14 shrink-0 items-center gap-2 px-2">
+      <div className={`flex shrink-0 items-center gap-2 px-2 ${compactNow ? "h-12" : "h-14"}`}>
         <button type="button" aria-label="Close what's playing" onClick={() => setNowOpen(false)} className={ICON_BUTTON}><ChevronDown className="h-7 w-7" /></button>
         <span className="min-w-0 flex-1 truncate text-center text-sm font-bold uppercase tracking-wider text-foreground/70">Now playing</span>
         <span className="w-12" />
       </div>
       {notice}
-      <div className={`flex min-h-0 flex-1 items-center justify-center gap-8 px-8 pb-6 ${landscapeNow ? "flex-row" : "flex-col"}`}>
+      <div className={`flex min-h-0 flex-1 items-center justify-center ${compactNow ? "gap-6 px-6 pb-4" : "gap-8 px-8 pb-6"} ${landscapeNow ? "flex-row" : "flex-col"}`}>
         <Art src={shown?.imageUrl} px={nowArt} className="rounded-lg shadow-xl" />
-        <div className={`flex min-w-0 flex-col gap-4 ${landscapeNow ? "max-w-xl flex-1" : "w-full max-w-xl"}`}>
+        <div className={`flex min-w-0 flex-col ${compactNow ? "max-w-3xl flex-1 gap-2" : landscapeNow ? "max-w-xl flex-1 gap-4" : "w-full max-w-xl gap-4"}`}>
           <div className="min-w-0">
-            <p className="line-clamp-2 text-2xl font-bold leading-tight text-foreground">{title}</p>
-            <p className="truncate text-lg text-foreground/70">{subtitle}</p>
+            <p className={compactNow ? "truncate text-xl font-bold leading-tight text-foreground" : "line-clamp-2 text-2xl font-bold leading-tight text-foreground"}>{title}</p>
+            <p className={`truncate text-foreground/70 ${compactNow ? "text-base" : "text-lg"}`}>{subtitle}</p>
           </div>
           {percent !== null && progress !== null && spotifyNow?.durationMs ? (
             <div>
@@ -1515,34 +1594,35 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               <div className="mt-1 flex justify-between text-sm tabular-nums text-foreground/70"><span>{clockOf(progress)}</span><span>{clockOf(spotifyNow.durationMs)}</span></div>
             </div>
           ) : null}
-          <div className="flex items-center justify-center gap-6">
-            <button type="button" aria-label="Previous song" onClick={() => void quick("previous")} disabled={prevDisabled} className={`${ICON_BUTTON} h-14 w-14`}>
-              <SkipBack className="h-7 w-7" fill="currentColor" />
-            </button>
-            <button type="button" aria-label={shown?.isPlaying ? "Pause" : "Play"} onClick={togglePlay} disabled={playDisabled}
-              className="flex h-[4.5rem] w-[4.5rem] shrink-0 items-center justify-center rounded-full bg-foreground text-background shadow-lg active:scale-95 disabled:opacity-40">
-              {playIcon("h-8 w-8")}
-            </button>
-            <button type="button" aria-label="Next song" onClick={skip} disabled={nextDisabled} className={`${ICON_BUTTON} h-14 w-14`}>
-              <SkipForward className="h-7 w-7" fill="currentColor" />
-            </button>
-          </div>
-          {volumeNow !== null && <VolumeSlider buttons value={volumeNow} label={volumeLabel} onDrag={dragVolume} onSet={setVolumeTo} draggingRef={draggingVolume} />}
-          <div className="flex justify-center">{whereButton(true)}</div>
+          {compactNow ? (
+            <div className="flex min-w-0 items-center gap-3">
+              {nowControls}
+              {volumeNow !== null
+                ? <VolumeSlider value={volumeNow} label={volumeLabel} onDrag={dragVolume} onSet={setVolumeTo} draggingRef={draggingVolume} className="min-w-[8rem] flex-1" />
+                : <span className="flex-1" />}
+              {whereButton(false)}
+            </div>
+          ) : (
+            <>
+              {nowControls}
+              {volumeNow !== null && <VolumeSlider buttons value={volumeNow} label={volumeLabel} onDrag={dragVolume} onSet={setVolumeTo} draggingRef={draggingVolume} />}
+              <div className="flex justify-center">{whereButton(true)}</div>
+            </>
+          )}
         </div>
       </div>
     </div>
   );
 
   const nav = (
-    <nav aria-label="Music" className={`shrink-0 rounded-2xl p-2 ${GLASS} ${sideNav ? "flex w-52 flex-col gap-1" : "grid grid-cols-3 gap-1"}`}>
+    <nav aria-label="Music" className={`shrink-0 rounded-2xl p-2 ${GLASS} ${tinyNav ? "flex w-52 items-start justify-around gap-1" : sideNav ? "flex w-52 flex-col gap-1" : "grid grid-cols-3 gap-1"}`}>
       {SECTIONS.map(({ id, label, Icon }) => {
         const on = section === id && !picker;
         return (
-          <button key={id} type="button" onClick={() => goTo(id)} aria-current={on ? "page" : undefined}
-            className={`flex h-12 min-w-0 items-center gap-3 rounded-xl px-3 text-base font-bold ${sideNav ? "" : "justify-center"} ${on ? "bg-foreground/10 text-foreground" : "text-foreground/65 active:bg-foreground/10"}`}>
+          <button key={id} type="button" onClick={() => goTo(id)} aria-current={on ? "page" : undefined} aria-label={tinyNav ? label : undefined}
+            className={`flex h-12 shrink-0 items-center gap-3 rounded-xl text-base font-bold ${tinyNav ? "w-12 justify-center" : `min-w-0 px-3 ${sideNav ? "" : "justify-center"}`} ${on ? "bg-foreground/10 text-foreground" : "text-foreground/65 active:bg-foreground/10"}`}>
             <Icon className="h-6 w-6 shrink-0" strokeWidth={on ? 2.5 : 2} />
-            <span className="truncate">{label}</span>
+            {!tinyNav && <span className="truncate">{label}</span>}
           </button>
         );
       })}
