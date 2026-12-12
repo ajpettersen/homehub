@@ -31,7 +31,7 @@ import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { isConfiguredBootstrapIdentity } from "../lib/bootstrapIdentity";
 import { accountDisplayName, getAccount, getAccountByEmail } from "../lib/accounts";
 import { getEffectiveClerkId } from "../lib/effectiveClerkId";
-import { findParentToLink } from "../lib/memberLinking";
+import { findParentToLink, hasParentNamedLike, parentHeldByDeadSignIn } from "../lib/memberLinking";
 import { mergeMembers, previewMemberMerge } from "../lib/memberMerge";
 
 const router = Router();
@@ -147,7 +147,22 @@ async function ensureBootstrapAdult(
   // before making a new one: creating here is how duplicate parents appeared.
   // Only here, for the configured owner; invite and join paths never match by
   // a self-chosen name.
-  const existingId = await findParentToLink(tx, profile.householdId, displayName);
+  let existingId = await findParentToLink(tx, profile.householdId, displayName);
+  // The owner's parent held by a dead (e.g. Clerk-era) sign-in: take it over.
+  if (existingId === null) {
+    const held = await parentHeldByDeadSignIn(tx, profile.householdId, displayName);
+    if (held && held.clerkId !== profile.clerkId) {
+      await tx.update(userProfilesTable).set({ linkedFamilyMemberId: null }).where(and(
+        eq(userProfilesTable.clerkId, held.clerkId),
+        eq(userProfilesTable.householdId, profile.householdId),
+      ));
+      existingId = held.memberId;
+    }
+  }
+  // Never a second copy of someone already there (even one linked to another
+  // sign-in, e.g. after Merge duplicates unlinked this one): stay unlinked,
+  // and a household admin links this sign-in in Household Roles & Access.
+  if (existingId === null && await hasParentNamedLike(tx, profile.householdId, displayName)) return profile;
   const memberId = existingId ?? (await tx.insert(familyMembersTable).values({
     householdId: profile.householdId,
     name: displayName,
@@ -1305,8 +1320,8 @@ router.post("/admin/family-members/merge-adults", async (req, res) => {
       res.status(404).json({ error: "Both adults must exist in this household" });
       return;
     }
-    if (result.status === "blocked") {
-      res.status(409).json({ error: result.plan.blockers[0] });
+    if (result.status !== "ok") {
+      res.status(409).json({ error: result.status === "blocked" ? result.plan.blockers[0] : "Both adults now have a sign-in; use Settings → Merge duplicates" });
       return;
     }
     res.json({

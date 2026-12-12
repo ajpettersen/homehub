@@ -1190,6 +1190,13 @@ Things to know:
   still points at the old copy. A new table with a family member id: add it
   to `REFS` there. Wallet entries move only via the merge's
   `homehub.member_merge` setting (migration 0072).
+  When both copies have a sign-in (a member can have one: unique index), the
+  admin picks whose stays; the other is unlinked, not deleted. Only for a
+  likely-duplicate pair, never your own sign-in, never one with a password
+  used in the last 30 days (`isActiveSignIn`): otherwise one adult could take
+  another's member and private assistant memories. `ensureBootstrapAdult`
+  never creates a parent whose first name is already a parent's; it takes
+  over its own parent from a dead sign-in (no password, or none for 90 days).
 
 - **Meal plan weeks are Monday-based, everywhere, in UTC.** See
   `mondayForDate` (`routes/ai.ts`), `mondayOfWeek` (frontend, `Kitchen.tsx`),

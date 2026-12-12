@@ -281,7 +281,8 @@ router.post("/admin/users/:targetClerkId/password-link", async (req, res): Promi
         return;
       }
       if (await getAccountByEmail(email)) {
-        res.status(409).json({ error: "Another account already uses that email." });
+        // Usually an old (Clerk-era) copy of someone who already signs in with that email.
+        res.status(409).json({ error: "That email already signs in to another HomeHub account. If this is an old copy of the same person, don't give it a password: use Settings → Family & accounts → Merge duplicates and keep the sign-in that works." });
         return;
       }
       await db.insert(userCredentialsTable).values({ clerkId: targetClerkId, email });
