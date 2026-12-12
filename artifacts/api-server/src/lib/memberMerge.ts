@@ -41,6 +41,12 @@ export interface MergePlan {
   unlinks: MergeSignIn | null;
 }
 
+/** A sign-in with a password used in the last `ACTIVE_DAYS` days: never unlinked by a merge. */
+export const ACTIVE_DAYS = 30;
+export function isActiveSignIn(signIn: Pick<MergeSignIn, "hasPassword" | "lastSignIn">, now = Date.now()): boolean {
+  return signIn.hasPassword && !!signIn.lastSignIn && now - new Date(signIn.lastSignIn).getTime() < ACTIVE_DAYS * 24 * 60 * 60_000;
+}
+
 /** Whose sign-in stays on the kept member when both copies have one. */
 export type SignInChoice = "keep" | "drop";
 export interface MergeOptions { signIn?: SignInChoice; actorClerkId?: string }
@@ -124,7 +130,7 @@ async function loadMembers(tx: any, householdId: number, keepId: number, dropId:
     SELECT p.clerk_id, p.is_admin, p.linked_family_member_id AS member_id, c.email, c.password_hash IS NOT NULL AS has_password,
       (SELECT max(s.created_at) FROM user_sessions s WHERE s.clerk_id = p.clerk_id) AS last_sign_in
     FROM user_profiles p LEFT JOIN user_credentials c ON c.clerk_id = p.clerk_id
-    WHERE p.linked_family_member_id IN (${keepId}, ${dropId})
+    WHERE p.linked_family_member_id IN (${keepId}, ${dropId}) AND p.household_id = ${householdId}
     ${lock ? sql`FOR UPDATE OF p` : sql``}
   `);
   const byMember = new Map<number, MergeSignIn>();
@@ -165,7 +171,18 @@ async function plan(tx: any, householdId: number, keepId: number, dropId: number
   const unlinks = needsSignInChoice && options.signIn
     ? (options.signIn === "keep" ? drop.signIn : keep.signIn)
     : null;
-  if (unlinks?.isYou) blockers.push(`That would unlink your own sign-in. Keep yours, or ask the other adult to do the merge.`);
+  if (needsSignInChoice) {
+    // Two sign-ins only merge when it's one person twice ("AJ" / "AJ Pettersen"),
+    // never two adults: that would hand one adult the other's private things.
+    if (likelyDuplicates([keep, drop]).length === 0) {
+      blockers.push(`${keep.name} and ${drop.name} each have their own sign-in and don't look like the same person, so they can't be merged.`);
+    }
+    if (unlinks?.isYou) blockers.push(`That would unlink your own sign-in. Keep yours, or ask the other adult to do the merge.`);
+    // A sign-in someone really uses is never unlinked by a merge.
+    if (unlinks && !unlinks.isYou && isActiveSignIn(unlinks)) {
+      blockers.push(`The sign-in ${unlinks.email ?? "on that copy"} was used on ${new Date(unlinks.lastSignIn!).toLocaleDateString("en-US", { month: "short", day: "numeric" })}, so it isn't an old one. Keep that sign-in instead, or sign out of it everywhere and wait ${ACTIVE_DAYS} days.`);
+    }
+  }
   const fantasy = await count(tx, sql`
     SELECT count(*) AS n FROM espn_fantasy_teams a JOIN espn_fantasy_teams b ON a.league_row_id = b.league_row_id
     WHERE a.family_member_id = ${dropId} AND b.family_member_id = ${keepId}`);
