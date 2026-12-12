@@ -47,9 +47,11 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
   let command = asked;
   const started = Date.now();
   type Result = { ok: true; roomNames: string[]; how: "relay" | "ready" | "group" | "helper" | "transfer" | "wake"; playing?: string } | { ok: false; problem: string; reply: string; from: "spotify" | "sonos" };
+  /** Where the time went on the relay route: HomeHub's own lookups, then the speaker's answer. */
+  const timing: { lookupMs?: number; relayMs?: number } = {};
   const done = (result: Result): PlayInResult => {
     const ms = Date.now() - started;
-    reportSpeakerEvent({ event: "play_in_rooms", householdId, rooms: roomIds.length, ms, outcome: result.ok ? `played_${result.how}` : result.problem });
+    reportSpeakerEvent({ event: "play_in_rooms", householdId, rooms: roomIds.length, ms, outcome: result.ok ? `played_${result.how}` : result.problem, ...timing });
     return { ...result, ms };
   };
 
@@ -64,10 +66,16 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
   const relay = relayRooms(householdId);
   const named = roomIds.map(id => relay.find(room => room.uuid === id));
   if (named.length > 0 && named.every(room => room !== undefined)) {
+    // Looked up together, not one after another: the play's checks, the rooms' names and groups, and (for a
+    // play that names its music) the Spotify links. Nothing is sent to the speaker until the checks pass.
+    const statePromise = getSonosState(householdId, sonos.config, sonos.store).catch(() => null);
+    const plain = command.kind === "play" && !command.playlistId;
+    const early = plain ? null : spotifyLinksFor(householdId, command, spotify.config, spotify.store, allowExplicit)
+      .then(found => ({ found }), (error: unknown) => ({ error }));
     const refused = await checked;
     if (refused) return done(spotifyProblem(refused));
     // Said on the screen and out loud: the Sonos account's own room names, never what the relay reported.
-    const state = await getSonosState(householdId, sonos.config, sonos.store).catch(() => null);
+    const state = await statePromise;
     const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name ?? "the speaker");
     const place = spokenPlace(names);
     const Place = place.charAt(0).toUpperCase() + place.slice(1);
@@ -94,13 +102,14 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
       command = { kind: "play", playlistId: pick.id, deviceId: null };
       playing = pick.name;
     }
-    let links: string[];
-    try {
-      links = await spotifyLinksFor(householdId, command, spotify.config, spotify.store, allowExplicit);
-    } catch (error) {
-      return done(spotifyProblem(error));
-    }
+    const got = early ? await early : await spotifyLinksFor(householdId, command, spotify.config, spotify.store, allowExplicit)
+      .then(found => ({ found }), (error: unknown) => ({ error }));
+    if ("error" in got) return done(spotifyProblem(got.error));
+    const links = got.found;
+    timing.lookupMs = Date.now() - started;
+    const sentAt = Date.now();
     const result = await sendToRelay(householdId, { kind: "play", rooms: roomIds, links });
+    timing.relayMs = Date.now() - sentAt;
     if (result.ok) {
       notePlayedIn(householdId, roomIds);
       if (command.kind === "play" && command.playlistId) lastPlaylist.set(householdId, command.playlistId);

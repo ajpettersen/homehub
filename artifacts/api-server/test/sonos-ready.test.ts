@@ -116,8 +116,8 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
     if (group && spot.playMovesSonos) { group.playback = "PLAYBACK_STATE_PLAYING"; group.track = { name: "Clean", artist: { name: "A" }, album: { name: "" }, imageUrl: null, service: { name: "Spotify Connect" } }; }
     return new Response(null, { status: 204 });
   }
-  if (path === "/me/playlists") return Response.json({ items: spot.noPlaylists ? [] : [{ id: "dinner1", name: "Dinner", tracks: { total: 10 } }] });
-  if (/^\/playlists\/\w+\/items$/.test(path)) return Response.json({ total: 1, items: [{ track: { type: "track", id: "clean1", name: "Clean", explicit: false, uri: "spotify:track:clean1", is_playable: true } }] });
+  if (path === "/me/playlists") return Response.json({ items: spot.noPlaylists ? [] : [{ id: "dinnerList0001", name: "Dinner", tracks: { total: 10 } }] });
+  if (/^\/playlists\/\w+\/items$/.test(path)) return Response.json({ total: 1, items: [{ track: { type: "track", id: "dinnerSong01", name: "Clean", explicit: false, uri: "spotify:track:dinnerSong01", is_playable: true } }] });
   if (path === "/tracks/relayClean01") return Response.json({ type: "track", id: "relayClean01", name: "Clean", explicit: false, uri: "spotify:track:relayClean01" });
   if (path === "/tracks/relayRude001") return Response.json({ type: "track", id: "relayRude001", name: "Rude", explicit: true, uri: "spotify:track:relayRude001" });
   if (path === "/tracks/clean1") return Response.json({ type: "track", id: "clean1", name: "Clean", explicit: false, uri: "spotify:track:clean1" });
