@@ -200,6 +200,8 @@ try {
 
     // By voice a parent may ask too, but never someone from another household.
     assert.equal((await requestGroceryItem({ householdId: 1, memberId: 3, text: "Chips", anyMember: true }, pass, tx, [])).ok, false);
+    await tx.execute(sql`INSERT INTO family_members (id, household_id, name, role) VALUES (9, 1, 'Rex', 'pet')`);
+    assert.equal((await requestGroceryItem({ householdId: 1, memberId: 9, text: "Treats", anyMember: true }, pass, tx, [])).ok, false);
     const byParent = await requestGroceryItem({ householdId: 1, memberId: 2, text: "Coffee", anyMember: true }, pass, tx, []);
     assert.equal(byParent.ok, true);
     assert.equal((await tx.select().from(groceryItemsTable)).length, 1);

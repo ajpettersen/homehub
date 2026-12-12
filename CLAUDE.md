@@ -306,7 +306,7 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
   "grocery list" or "shopping list" must be said (that's its cue), matched
   by pattern only: there is no AI tool for it, so don't add one. A name is
   required and must be one of the household's family members (exact first
-  name, `pickAsker`); by voice that may be a parent (`anyMember`), since
+  name, `pickAsker`; never a pet); by voice that may be a parent (`anyMember`), since
   adults talk to the screen too. With no name it asks "Who's asking?".
   Anything else about groceries is still refused.
 - **Sending doesn't wait.** Moderation is a call to OpenAI and takes a second

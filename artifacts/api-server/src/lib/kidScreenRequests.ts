@@ -72,12 +72,14 @@ export const moderateScreenText: Moderator = async texts => {
 };
 
 async function findKid(ex: Executor, householdId: number, memberId: number, anyRole = false) {
+  // anyRole: a parent or a child (voice asks); otherwise children only.
   const [kid] = await ex.select({ id: familyMembersTable.id, name: familyMembersTable.name })
     .from(familyMembersTable)
     .where(and(
       eq(familyMembersTable.id, memberId),
       eq(familyMembersTable.householdId, householdId),
-      ...(anyRole ? [] : [eq(familyMembersTable.role, "child")]),
+      // People only: never a pet, even by voice.
+      anyRole ? inArray(familyMembersTable.role, ["parent", "child"]) : eq(familyMembersTable.role, "child"),
     )).limit(1);
   return kid ?? null;
 }

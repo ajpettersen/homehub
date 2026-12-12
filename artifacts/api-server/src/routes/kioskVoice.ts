@@ -364,7 +364,10 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
 async function askForGrocery(action: Extract<VoiceAction, { type: "grocery.ask" }>, scope: KioskScope) {
   if (!action.person) return { ok: false as const, reply: GROCERY_WHO_REPLY };
   const members = await db.select({ id: familyMembersTable.id, name: familyMembersTable.name })
-    .from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId)).limit(40);
+    .from(familyMembersTable).where(and(
+      eq(familyMembersTable.householdId, scope.householdId),
+      inArray(familyMembersTable.role, ["parent", "child"]),
+    )).limit(40);
   const asker = pickAsker(members, action.person);
   if (!asker) return { ok: false as const, reply: GROCERY_WHO_REPLY };
   if (!takeVoiceSlot(VOICE_GROCERY_LIMITS, scope.householdId)) {
