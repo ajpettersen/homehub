@@ -47,6 +47,14 @@ public class UpdateCheck extends Instrumentation {
             if (!Updates.allowedHost("github.com") || Updates.allowedHost("evil.com") || Updates.allowedHost("github.com.evil.com")) failures++;
             log("RESULT failures=" + failures);
             results.putInt("failures", failures);
+            if ("true".equals(args.getString("show"))) {
+                // The status screen as a parent sees it with an update waiting (for a screenshot; nothing is tapped).
+                Updates.prefs(app).edit().putLong(Updates.KEY_AVAILABLE_CODE, 999).putString(Updates.KEY_AVAILABLE_NAME, "1.0.999").commit();
+                Updates.notifyIfAvailable(app);
+                app.startActivity(new android.content.Intent(app, PairActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                Thread.sleep(15_000);
+                Updates.prefs(app).edit().remove(Updates.KEY_AVAILABLE_CODE).remove(Updates.KEY_AVAILABLE_NAME).commit();
+            }
             if (failures == 0 && "true".equals(args.getString("install"))) {
                 // A marker in the relay's own settings file, to see the app's data survive the update.
                 // (Not a fake token: the relay would send it to HomeHub, which would refuse it and clear it.)
