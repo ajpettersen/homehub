@@ -12,6 +12,9 @@
 //   window.__kioskFakeTime = "08:15"  run the screen's clock at that time today (school-morning lunch, recess)
 //   window.__kioskFakeDay = "2026-12-12"  the screen's "today" (try a Saturday or Sunday); pair with a shifted Date for the clock
 // Busy and long include hourly weather (snow at recess), "Brody's recess" at 1 PM and Brody's school lunch.
+// It also fakes Home's Music tile (/api/kiosk/music: three kids' tagged playlists, something playing on the
+// Sport Court) and Temperature tile (/api/kiosk/thermostats), except in "empty". window.__kioskFakeCold = true
+// makes the cabin 48°, for Home's alert line.
 // Reload the page to go back to real data.
 (() => {
   if (window.__kioskFakeTime && !window.__RealDate) {
@@ -26,8 +29,29 @@
   }
   const real = window.__realFetch || window.fetch; window.__realFetch = real;
   window.fetch = async (input, init) => {
-    const response = await real(input, init);
     const url = typeof input === "string" ? input : input.url;
+    const fakeMode = window.__kioskFake || "busy";
+    const fakeJson = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    const path = new URL(url, location.origin).pathname;
+    // Home's Music and Temperature tiles (components/kiosk/KioskHomeTiles.tsx): not in "empty".
+    if (fakeMode !== "empty" && path === "/api/kiosk/music" && (!init || !init.method || init.method === "GET")) {
+      const tag = (name, people) => ({ id: name.toLowerCase().replace(/\W+/g, "-"), name, imageUrl: null, trackCount: 40, people });
+      return fakeJson({
+        problem: null, message: null, defaultPlace: "Sport Court",
+        nowPlaying: { isPlaying: true, title: fakeMode === "long" ? "A very long song title that goes on and on (Live at the Arena, Remastered)" : "Here Comes the Sun", subtitle: "The Beatles", imageUrl: null, durationMs: 185000, progressMs: 60000, speaker: { id: "d1", name: "Sport Court", type: "Speaker", isActive: true, volumePercent: 40, supportsVolume: true }, canSkip: true },
+        speakers: [{ id: "d1", name: "Sport Court", type: "Speaker", isActive: true, volumePercent: 40, supportsVolume: true }],
+        playlists: [tag("Brody's Hoops Mix", ["Brody"]), tag("Emma Dance Party", ["Emma"]), tag("Liam Skate Songs", ["Liam"]), tag("Family Road Trip", [])],
+      });
+    }
+    if (fakeMode !== "empty" && path === "/api/kiosk/thermostats") {
+      const cold = window.__kioskFakeCold;
+      return fakeJson({ thermostats: [
+        { name: "Main floor", place: "Home", tempF: 69, setpointF: 68, mode: "heat", state: "heating", asOf: new Date().toISOString(), main: true },
+        { name: "Upstairs", place: "Home", tempF: 67, setpointF: 66, mode: "heat", state: "idle", asOf: new Date().toISOString() },
+        { name: "Cabin", place: "Cabin", tempF: cold ? 48 : 55, setpointF: 55, mode: "heat", state: cold ? "heating" : "idle", asOf: new Date().toISOString() },
+      ] });
+    }
+    const response = await real(input, init);
     if (!url.includes("/api/kiosk/summary") || !response.ok) return response;
     const s = await response.json();
     if (window.__kioskFakeDay) s.today = window.__kioskFakeDay;
