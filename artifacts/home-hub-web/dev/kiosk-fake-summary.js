@@ -32,7 +32,12 @@
   window.fetch = async (input, init) => {
     const url = typeof input === "string" ? input : input.url;
     const fakeMode = window.__kioskFake || "busy";
-    const fakeJson = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    // window.__kioskFakeSlow = ms: the music and thermostat answers come back that late (Home's steadiness).
+    const slow = Number(window.__kioskFakeSlow) || 0;
+    const fakeJson = async (body) => {
+      if (slow) await new Promise(resolve => setTimeout(resolve, slow));
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
     const path = new URL(url, location.origin).pathname;
     // Home's Music and Temperature tiles (components/kiosk/KioskHomeTiles.tsx): not in "empty".
     if (fakeMode !== "empty" && path === "/api/kiosk/music" && (!init || !init.method || init.method === "GET")) {

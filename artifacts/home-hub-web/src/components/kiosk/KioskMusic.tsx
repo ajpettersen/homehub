@@ -1803,6 +1803,8 @@ export interface QuickPlaylist { id: string; name: string; imageUrl: string | nu
 export interface QuickMusic {
   /** Spotify isn't set up or connected: the tile hides. */
   unavailable: boolean;
+  /** The first answer came back (or failed): until then Home keeps the tile's slot as it was last time. */
+  loaded: boolean;
   nowPlaying: { title: string; subtitle: string; imageUrl: string | null; isPlaying: boolean } | null;
   /** Where the next thing plays ("Sport Court"), when that's clear. */
   placeName: string | null;
@@ -1816,11 +1818,17 @@ export interface QuickMusic {
   play: (playlist: QuickPlaylist) => Promise<boolean>;
 }
 
-export function useQuickMusic(): QuickMusic {
+/**
+ * Lives in Kiosk, not in Home, so going back to Home doesn't start over (the
+ * tile used to vanish and reappear on every visit). `enabled`: poll only while
+ * Home is showing; what's known is kept in between.
+ */
+export function useQuickMusic(enabled = true): QuickMusic {
   const [state, setState] = useState<MusicState | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const sonos = useSonosRooms();
+  const sonos = useSonosRooms(enabled);
 
   const load = useCallback(async () => {
     try {
@@ -1828,12 +1836,14 @@ export function useQuickMusic(): QuickMusic {
       if (!response.ok) throw new Error(String(response.status));
       setState(await response.json() as MusicState);
     } catch { /* keep what we had; the tile just doesn't change */ }
+    setLoaded(true);
   }, []);
   useEffect(() => {
+    if (!enabled) return;
     void load();
     const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, POLL_MS);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, enabled]);
   useEffect(() => {
     if (!status) return;
     const timer = window.setTimeout(() => setStatus(null), status.ok ? OK_MS : PROBLEM_MS);
@@ -1913,5 +1923,5 @@ export function useQuickMusic(): QuickMusic {
     return true;
   }, [send, target]);
 
-  return { unavailable, nowPlaying, placeName: target?.name ?? null, playlists, busy, status, toggle, play };
+  return { unavailable, loaded, nowPlaying, placeName: target?.name ?? null, playlists, busy, status, toggle, play };
 }

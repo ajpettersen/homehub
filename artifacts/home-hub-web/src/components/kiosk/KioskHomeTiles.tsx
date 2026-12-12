@@ -49,6 +49,22 @@ export function TileShell({ size, glass, label, icon, tone, onClick, children, a
     : <div className={shell} aria-label={ariaLabel} role="group">{body}</div>;
 }
 
+/**
+ * A tile that was on Home last time, while its data is still on the way: the
+ * same slot, so the row doesn't redraw when the data arrives.
+ */
+export function TilePlaceholder({ size, glass }: { size: TileSize; glass: string }) {
+  return (
+    <div aria-hidden className={`flex h-full w-full min-w-0 overflow-hidden rounded-[1.75rem] ${size === "row" ? "flex-col gap-3 px-5 py-4" : "items-center gap-3 px-4"} ${glass}`}>
+      <span className={`hh-bone shrink-0 rounded-lg ${size === "row" ? "h-7 w-28" : "h-10 w-10 rounded-xl"}`} />
+      <span className="flex min-w-0 flex-1 flex-col justify-center gap-2">
+        <span className="hh-bone block h-5 w-3/4 rounded-full" />
+        {size === "row" && <span className="hh-bone block h-4 w-1/2 rounded-full" />}
+      </span>
+    </div>
+  );
+}
+
 // ── Grocery ask: one tap opens the kids' grocery-ask sheet; asks wait for a parent ──
 
 export function GroceryTile({ size, glass, tone, waiting, pendingOnTheWay, onAsk, narrow = false }: {
