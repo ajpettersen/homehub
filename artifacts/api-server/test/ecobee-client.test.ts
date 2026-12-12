@@ -46,6 +46,7 @@ const THERMOSTATS = {
       runtime: { connected: true, actualTemperature: 684, actualHumidity: 41, desiredHeat: 680, desiredCool: 760 },
       settings: { hvacMode: "heat", useCelsius: false },
       events: [{ type: "hold", running: true, endDate: "2035-01-01" }],
+      equipmentStatus: "heatPump,fan",
     },
     {
       identifier: "511863952497", name: "Basement",
@@ -60,7 +61,7 @@ const readings = parseEcobeeThermostats(THERMOSTATS);
 assert.deepEqual(readings[0], {
   provider: "ecobee", place: "Home", name: "Main Floor", unit: "F",
   temperature: 68.4, humidity: 41, outdoorTemperature: null, mode: "heat",
-  heatSetpoint: 68, coolSetpoint: 76, hold: "permanent", online: true,
+  heatSetpoint: 68, coolSetpoint: 76, hold: "permanent", online: true, running: "heating",
 });
 assert.equal(readings[1].unit, "C");
 assert.equal(readings[1].temperature, null, "-5002 means unknown");
