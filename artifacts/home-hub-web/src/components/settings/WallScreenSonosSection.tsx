@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Speaker, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SonosSpotifyCheck } from "./SonosSpotifyCheck";
+import { SonosRelaySection } from "./SonosRelaySection";
 
 interface SonosConnection {
   appConfigured: boolean;
@@ -137,6 +138,7 @@ export function WallScreenSonosSection() {
           )}
           {/* Checked as soon as the card opens: which rooms can play Spotify, and the fix if one can't. */}
           {connection.connected && !connection.needsReconnect && connection.canManage && <SonosSpotifyCheck />}
+          {connection.canManage && <SonosRelaySection />}
           <details className="text-xs text-muted-foreground">
             <summary className="cursor-pointer">Redirect URI for the Sonos integration</summary>
             <code className="mt-2 block break-all rounded-lg bg-muted px-3 py-2">{connection.redirectUri}</code>
