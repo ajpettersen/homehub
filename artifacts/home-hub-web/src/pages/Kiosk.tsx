@@ -25,7 +25,7 @@ import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/Kiosk
 import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
 import { MusicTab, useQuickMusic, type QuickMusic } from "@/components/kiosk/KioskMusic";
 import { CamerasTile, GroceryTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, TemperatureTile, TilePlaceholder, TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
-import { openKioskCamera, useKioskCameras } from "@/components/kiosk/KioskCameraView";
+import { loadKioskCameras, openKioskCamera, useKioskCameras } from "@/components/kiosk/KioskCameraView";
 import type { RingViewCamera } from "@/components/ring/RingLiveView";
 import { KioskThermostatAlertBanner, KioskThermostatsView, useKioskThermostats, type KioskThermostatsData } from "@/components/kiosk/KioskThermostats";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
@@ -1496,7 +1496,13 @@ function ExitPinPad({ onClose, compact = false }: { onClose: () => void; compact
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pin }),
       });
-      if (response.ok) { window.location.href = "/"; return; }
+      if (response.ok) {
+        // The PIN only lets someone leave the wall screen: on the wall app the app must still ask for its
+        // own sign-in, even if a sign-out from earlier didn't go through.
+        if (isWallScreenApp()) await signOut();
+        window.location.href = "/";
+        return;
+      }
       const body = await response.json().catch(() => null) as { error?: string } | null;
       setMessage(body?.error ?? "That didn't work. Try again.");
       setPin("");
@@ -1669,19 +1675,25 @@ function PairingScreen({ initialMessage, onPaired }: { initialMessage?: string; 
  * the screen offer a way back to the app: on the tablet, "Exit" would just
  * strand the kids on a sign-in page.
  */
-function useSignedInToApp(): boolean {
+function useSignedInToApp(): { signedIn: boolean; checks: number } {
   const [signedIn, setSignedIn] = useState(false);
+  // Counts answers that said "signed in", so the wall app's sign-out runs again after one that failed.
+  const [checks, setChecks] = useState(0);
   useEffect(() => {
     let cancelled = false;
     const check = () => fetch("/api/auth/session", { credentials: "include", cache: "no-store" })
       .then(response => response.ok ? response.json() as Promise<{ signedIn?: boolean }> : { signedIn: false })
-      .then(body => { if (!cancelled) setSignedIn(body.signedIn === true); })
+      .then(body => {
+        if (cancelled) return;
+        setSignedIn(body.signedIn === true);
+        if (body.signedIn === true) setChecks(count => count + 1);
+      })
       .catch(() => undefined);
     void check();
     const timer = window.setInterval(() => void check(), 5 * 60_000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, []);
-  return signedIn;
+  return { signedIn, checks };
 }
 
 export default function Kiosk() {
@@ -1689,7 +1701,7 @@ export default function Kiosk() {
     const saved = readSavedSummary();
     return saved ? { kind: "ready", summary: saved } : { kind: "loading" };
   });
-  const sessionInThisBrowser = useSignedInToApp();
+  const { signedIn: sessionInThisBrowser, checks: sessionChecks } = useSignedInToApp();
   // The wall screen app is always the wall tablet: a HomeHub sign-in there (left over from pairing, or a
   // parent who signed in some other way) is signed out, and "Back to HomeHub" never shows to the kids,
   // not even for the moment before that sign-out lands. Nothing on the screen changes, so no reload
@@ -1700,8 +1712,9 @@ export default function Kiosk() {
   const pairedScreen = state.kind === "ready";
   useEffect(() => {
     if (!pairedScreen || !sessionInThisBrowser || !isWallScreenApp()) return;
+    // Again on every check that still finds the session (every 5 minutes), so a failed sign-out doesn't stick.
     void signOut();
-  }, [pairedScreen, sessionInThisBrowser]);
+  }, [pairedScreen, sessionInThisBrowser, sessionChecks]);
   // Not on a parent's computer: full screen there would just get in the way.
   const goFullscreen = useKioskFullscreen(!signedInToApp);
   const shape = useScreenShape();
@@ -1718,7 +1731,7 @@ export default function Kiosk() {
   // Paired just now (it mounted before pairing, when it couldn't load): ask again at once.
   const wasReady = useRef(state.kind === "ready");
   useEffect(() => {
-    if (state.kind === "ready" && !wasReady.current) reloadThermostats();
+    if (state.kind === "ready" && !wasReady.current) { reloadThermostats(); void loadKioskCameras(true); }
     wasReady.current = state.kind === "ready";
   }, [state.kind, reloadThermostats]);
   // A feed that doesn't answer (offline, not set up) stops holding its slot after a while.
