@@ -52,10 +52,15 @@ jobs:
             sleep 12
             adb exec-out screencap -p > shots/1-pairing-screen.png
             adb shell dumpsys window windows | grep -iE "mCurrentFocus|InsetsSource.*(statusBar|navigationBar)|visible=" | head -20 > shots/1-insets.txt || true
-            adb shell input keyevent KEYCODE_BACK
-            sleep 20
+            # Android's one-time "Viewing full screen" notice, then "Back to the wall screen".
+            adb shell input tap 1494 403
+            sleep 2
+            adb shell input tap 1484 1030
+            sleep 25
             adb exec-out screencap -p > shots/2-wall-screen.png
             adb shell dumpsys window windows | grep -iE "mCurrentFocus|InsetsSource.*(statusBar|navigationBar)|visible=" | head -20 > shots/2-insets.txt || true
+            adb shell input tap 1280 800
+            sleep 2
             adb shell input swipe 1280 2 1280 300 300
             sleep 1
             adb exec-out screencap -p > shots/3-just-after-swipe.png
