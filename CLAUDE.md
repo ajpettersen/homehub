@@ -545,10 +545,30 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   `tapCount` since the page loaded (many taps and few wakes means the name
   is being missed), `wakeLoad`, `micRate`, what the microphone actually
   applied (`micNs`, `micAgc`, `micEc`; absent when the browser doesn't
-  say), and `maxChunkGapMs`, the longest wait for a 20 ms piece in the last
-  5 minutes. Pieces pass through the page on their way to the worker, so a
-  busy page only delays them, never loses them; tab switches on a Mac never
-  blocked it more than 50 ms.
+  say), `maxChunkGapMs` (the longest wait for a 20 ms piece to reach the
+  page in the last 5 minutes), `workerGapMs` (the same at the listener, last
+  30 s), `tab` (0 Home, 1 Calendar, 2 Chores, 3 Meals, 4 Music, 5 Teams,
+  6 Sitter) and `musicOn` (`lib/kioskMusicState.ts`: the Music tab's polling,
+  voice's own plays and pauses, and what lowering the music for Talk found).
+- **The page can't hold the listener up.** `capture.js` hands every 20 ms
+  piece straight to the worker through its own `MessageChannel` (the page
+  still gets a copy for Talk) and the page only sends `pause` when Talk, the
+  PIN pad or a chime starts or stops, so a busy tab can't delay the
+  listener. A tab switch never restarts it (that would rebuild the model,
+  about 1.5 s on a Mac). Measured locally: listening resumes the moment the
+  follow-up listen ends.
+- **Music in the room is the model's limit, not a setting.** Echo
+  cancellation only removes the tablet's own sound. With
+  `WAKE_EVAL_LOUD_MUSIC=1` (speech over music as loud as the voice), every
+  threshold from 0.16 to 0.03 heard about the same (close 19–22 of 45, across
+  the room 1–2 of 45) with no false wakes, so lowering it while music plays
+  buys nothing; three people talking 6 dB under the name already makes it
+  miss every time. What did help was the spotter's search width,
+  `maxActivePaths` 4 → 8 (`worker.js`): 99 of 315 heard against 80, far over
+  music 6 of 45 against 1, no false wakes, the same load (about 4% of a Mac
+  core). 10 and more woke on TV lines ("a homie of mine") 2–7 times in
+  30 minutes whatever the threshold. A model trained with music and talk
+  behind it is the real fix beyond that.
 - Six wakes within 10 minutes pause it for 15 (a TV saying something like
   the name), so false wakes can't spend the day's Talk budget; a tap still
   works. Browsers signed in to HomeHub (a parent's computer) never listen.

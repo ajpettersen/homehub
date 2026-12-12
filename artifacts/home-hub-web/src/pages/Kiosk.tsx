@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { noteScreenTab } from "@/lib/kioskMic";
 import { personStyle } from "@/lib/personColors";
 import {
   CalendarDays, Check,
@@ -1613,6 +1614,8 @@ export default function Kiosk() {
   const webPlayback = useWebPlayback(() => undefined);
   const canPlayHere = signedInToApp && canPlayInThisBrowser();
   const [tab, setTab] = useState<Tab>("home");
+  // For the anonymous wake numbers in the voice log (which tab the name was said on).
+  useEffect(() => noteScreenTab(tab), [tab]);
   // Guided cooking for one of this week's meals (read-only; its timers are the screen's own).
   const [cooking, setCooking] = useState<{ id: string; meal: string } | null>(null);
   const fantasy = useKioskFantasy(tab === "teams");

@@ -198,7 +198,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
       worker = new Worker(`${ASSET_BASE}worker.js`);
       worker.onerror = () => fail("The wake-word listener stopped.");
       worker.onmessage = event => {
-        const message = event.data as { type: string; message?: string; load?: number; at?: number };
+        const message = event.data as { type: string; message?: string; load?: number; at?: number; lagMs?: number; gapMs?: number };
         if (message.type === "ready") {
           setRunning("listening");
           setError(null);
@@ -208,7 +208,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
         } else if (message.type === "stats" && typeof message.load === "number") {
           // How hard the tablet works to listen (share of one core), for tuning.
           (window as unknown as { __homehubWakeLoad?: number }).__homehubWakeLoad = message.load;
-          noteWakeLoad(message.load);
+          noteWakeLoad(message.load, typeof message.gapMs === "number" ? message.gapMs : null);
         } else if (message.type === "wake") {
           if (busyRef.current || kioskRingingOrChiming() || Date.now() < quietUntil) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
@@ -221,7 +221,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
           // Chime first, before anything else happens.
           const heardAt = performance.now();
           void playChime("wake");
-          noteWakeHeard(heardAt, typeof message.at === "number" ? heardAt - message.at : null);
+          noteWakeHeard(heardAt, typeof message.lagMs === "number" ? message.lagMs : typeof message.at === "number" ? heardAt - message.at : null);
           wakeRef.current();
         }
       };
@@ -240,6 +240,18 @@ export function useWakeWord({ busy, onWake, paired = true }: {
       const node = new AudioWorkletNode(context, "homehub-wake-capture");
       const rate = context.sampleRate;
       noteMicSettings(media.getAudioTracks()[0], rate);
+      // The audio thread hands chunks straight to the worker (capture.js), so
+      // nothing the page does can hold the listener up; the page only says
+      // when to skip them. If that can't be set up, chunks go through here.
+      let viaPage = false;
+      try {
+        if (!worker) throw new Error("no listener");
+        const line = new MessageChannel();
+        worker.postMessage({ type: "listener", port: line.port1, rate }, [line.port1]);
+        node.port.postMessage({ type: "listener", port: line.port2 }, [line.port2]);
+      } catch {
+        viaPage = true;
+      }
       let wasPaused = false;
       let lastPiece = 0;
       node.port.onmessage = event => {
@@ -254,6 +266,11 @@ export function useWakeWord({ busy, onWake, paired = true }: {
         const samples = event.data as Float32Array;
         // Talk records from this same sound (lib/kioskMic.ts), even while the listener itself is paused.
         pushMicChunk(samples, rate);
+        if (!viaPage) {
+          if (paused !== wasPaused) worker?.postMessage({ type: "pause", paused });
+          wasPaused = paused;
+          return;
+        }
         if (paused) { wasPaused = true; return; }
         if (wasPaused) { worker?.postMessage({ type: "reset" }); wasPaused = false; }
         worker?.postMessage({ type: "audio", samples, rate, at: performance.now() }, [samples.buffer]);
