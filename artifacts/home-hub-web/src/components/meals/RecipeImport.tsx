@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useExtractRecipeImage, useCreateRecipe, useUpdateRecipe, getGetRecipesQueryKey } from "@workspace/api-client-react";
+import { useEffect, useRef, useState } from "react";
+import { useCreateRecipe, useUpdateRecipe, getGetRecipesQueryKey } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileImage, Loader2, Plus, Save, Trash2, AlertTriangle } from "lucide-react";
 import { ImagePicker, type PickedImage } from "./ImagePicker";
@@ -17,20 +17,94 @@ function normalizeCategory(category?: string) {
   return aliases[value] ?? (CATEGORY_OPTIONS.some(([key]) => key === value) ? value : "other");
 }
 
+type Progress = { stage: "shrinking" | "sending" | "reading" | "writing"; name?: string; ingredients?: number; steps?: number; kb?: number };
+
+/**
+ * Sends the (already shrunk) photo and reads the server's progress lines
+ * (NDJSON) as the model writes, so the phone shows the title and counts
+ * arriving instead of a silent spinner. Timings land in
+ * window.__homehubRecipePhotoTimings for measuring.
+ */
+async function extractWithProgress(image: PickedImage, onProgress: (p: Progress) => void): Promise<Omit<Draft, "ingredients"> & { ingredients: Ingredient[] }> {
+  const started = performance.now();
+  onProgress({ stage: "sending", kb: Math.round(image.size / 1024) });
+  const response = await fetch("/api/ai/extract-recipe-image", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
+    body: JSON.stringify({ image: image.dataUrl }),
+  });
+  const headersMs = Math.round(performance.now() - started);
+  if (!response.ok || !response.body) {
+    const data = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(data?.error || "We couldn't read that recipe. A flatter, brighter photo usually helps.");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let firstProgressMs = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buffer += decoder.decode(value, { stream: true });
+    let newline = buffer.indexOf("\n");
+    while (newline >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf("\n");
+      if (!line) continue;
+      const message = JSON.parse(line) as { stage?: Progress["stage"]; name?: string; ingredients?: number; steps?: number; recipe?: Draft; error?: string };
+      if (message.error) throw new Error(message.error === "The image does not appear to contain a recipe" ? "That photo doesn't look like a recipe." : "We couldn't read that recipe. A flatter, brighter photo usually helps.");
+      if (message.recipe) {
+        (window as unknown as { __homehubRecipePhotoTimings?: unknown[] }).__homehubRecipePhotoTimings ??= [];
+        (window as unknown as { __homehubRecipePhotoTimings: unknown[] }).__homehubRecipePhotoTimings.push({
+          originalKB: Math.round((image.originalSize ?? image.size) / 1024), sentKB: Math.round(image.size / 1024), shrinkMs: image.shrinkMs ?? 0,
+          uploadAndQueueMs: headersMs, firstProgressMs, totalMs: Math.round(performance.now() - started),
+        });
+        return message.recipe;
+      }
+      if (message.stage === "writing" && !firstProgressMs) firstProgressMs = Math.round(performance.now() - started);
+      if (message.stage) onProgress({ stage: message.stage, name: message.name, ingredients: message.ingredients, steps: message.steps });
+    }
+    if (done) break;
+  }
+  throw new Error("We couldn't read that recipe. Please try again.");
+}
+
+function progressText(progress: Progress): string {
+  if (progress.stage === "shrinking") return "Getting the photo ready…";
+  if (progress.stage === "sending") return `Sending the photo${progress.kb ? ` (${progress.kb} KB)` : ""}…`;
+  if (progress.stage === "reading" || !progress.name) return "Reading the recipe…";
+  const bits = [`“${progress.name}”`];
+  if (progress.ingredients) bits.push(`${progress.ingredients} ingredient${progress.ingredients === 1 ? "" : "s"}`);
+  if (progress.steps) bits.push(`${progress.steps} step${progress.steps === 1 ? "" : "s"}`);
+  return `Found ${bits.join(" · ")}…`;
+}
+
 export function RecipeImport({ propertyId, onSaved }: { propertyId: string; onSaved?: (recipe: { id: string; name: string }) => Promise<void> }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState("");
   const [isPending, setIsPending] = useState(false);
   const [createdRecipe, setCreatedRecipe] = useState<{ id: string; name: string } | null>(null);
-  const extract = useExtractRecipeImage();
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const startedAt = useRef(0);
+  useEffect(() => {
+    if (!progress) return;
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - startedAt.current) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [!!progress]);
+  const begin = () => { startedAt.current = Date.now(); setElapsed(0); setError(""); setProgress({ stage: "shrinking" }); };
   const create = useCreateRecipe();
   const update = useUpdateRecipe();
   const queryClient = useQueryClient();
   const choose = (picked: PickedImage[]) => {
-    if (!picked[0] || picked[0].size < 0) { setError(picked[0]?.name ?? "Please choose a photo."); return; }
+    if (!picked[0] || picked[0].size < 0) { setProgress(null); setError(picked[0]?.name ?? "Please choose a photo."); return; }
     setError("");
     setCreatedRecipe(null);
-    extract.mutate({ data: { image: picked[0].dataUrl } }, { onSuccess: value => setDraft({ ...value, ingredients: value.ingredients.map(item => ({ ...item, category: normalizeCategory(item.category) })) }), onError: () => setError("We couldn't read that recipe. A flatter, brighter photo usually helps.") });
+    if (!startedAt.current) startedAt.current = Date.now();
+    void extractWithProgress(picked[0], setProgress)
+      .then(value => setDraft({ ...value, ingredients: value.ingredients.map(item => ({ ...item, category: normalizeCategory(item.category) })) }))
+      .catch(err => setError(err instanceof Error ? err.message : "We couldn't read that recipe. A flatter, brighter photo usually helps."))
+      .finally(() => { setProgress(null); startedAt.current = 0; });
   };
   const save = async () => {
     if (!draft || !draft.name.trim() || isPending) return;
@@ -77,9 +151,9 @@ export function RecipeImport({ propertyId, onSaved }: { propertyId: string; onSa
   return (
     <section data-testid="recipe-import" className="mb-5 rounded-3xl border border-primary/15 bg-card p-4 shadow-sm">
       <div className="mb-3 flex items-start gap-3"><div className="rounded-2xl bg-primary/10 p-2.5"><FileImage className="h-5 w-5 text-primary" /></div><div><h3 className="font-serif text-lg font-bold">Save a recipe from a photo</h3><p className="text-sm text-muted-foreground">Take a picture of a cookbook page or screen. Review everything before it enters your cookbook.</p></div></div>
-      {!draft && <ImagePicker onPick={choose} />}
+      {!draft && !progress && <ImagePicker onPick={choose} onStart={begin} />}
       {error && <p data-testid="status-recipe-import-error" role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
-      {extract.isPending && <p data-testid="status-recipe-import-loading" className="mt-4 rounded-2xl bg-muted/60 p-3 text-sm"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Reading the recipe carefully…</p>}
+      {progress && <p data-testid="status-recipe-import-loading" role="status" className="mt-4 flex items-center gap-2 rounded-2xl bg-muted/60 p-3 text-sm"><Loader2 className="h-4 w-4 shrink-0 animate-spin" /><span className="min-w-0 flex-1 truncate">{progressText(progress)}</span>{elapsed > 0 && <span className="shrink-0 tabular-nums text-xs text-muted-foreground">{elapsed}s</span>}</p>}
       {draft && <fieldset disabled={isPending || create.isPending || update.isPending} data-testid="recipe-review" className="mt-4 space-y-4 border-t border-border pt-4 disabled:opacity-75">
         <div><label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Title</label><input data-testid="input-recipe-title" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} className="mt-1 min-h-11 w-full rounded-xl border border-border bg-background px-3 text-base font-semibold" /></div>
         {(draft.warnings.length > 0 || draft.confidence < .7) && <div data-testid="recipe-review-warning" className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="mr-2 inline h-4 w-4" />Confidence {Math.round(draft.confidence * 100)}%. {draft.warnings.join(" ")}</div>}

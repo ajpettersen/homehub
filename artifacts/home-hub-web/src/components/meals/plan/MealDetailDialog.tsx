@@ -74,6 +74,10 @@ export function MealDetailDialog({
     setMoveSlot(isMealSlot(meal.mealType) ? meal.mealType : "dinner");
   }, [meal?.id, open]);
 
+  // Notes are typed here: keep the dialog above the on-screen keyboard.
+  // (A hook: it must run before the early return below, on every render.)
+  const keyboardSafe = useKeyboardSafeStyle(open);
+
   if (!meal) return null;
   const slot = isMealSlot(meal.mealType) ? meal.mealType : "dinner";
   const have = recipe ? getMatchedInventoryNames(recipe.ingredients, inventory).map(cleanItemName) : [];
@@ -107,8 +111,6 @@ export function MealDetailDialog({
     }
   };
 
-  // Notes are typed here: keep the dialog above the on-screen keyboard.
-  const keyboardSafe = useKeyboardSafeStyle(open);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

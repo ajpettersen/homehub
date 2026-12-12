@@ -11,6 +11,7 @@ import {
 import { and, eq, sql, inArray } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { ensureGroceryCatalogSeeded } from "../lib/groceryCatalog";
+import { saveArchive, shortDate, toArchivedGroceryItems } from "../lib/kitchenHistory";
 
 const router = Router();
 
@@ -253,7 +254,17 @@ router.delete("/grocery-lists/:id", async (req, res) => {
       return;
     }
 
-    await db.delete(groceryListsTable).where(eq(groceryListsTable.id, listId));
+    // Keep a copy in Kitchen history first (skipped until migration 0081 runs).
+    await db.transaction(async tx => {
+      const items = await tx.select().from(groceryItemsTable).where(eq(groceryItemsTable.listId, listId)).orderBy(groceryItemsTable.createdAt);
+      await saveArchive(tx, {
+        propertyId: list.propertyId,
+        kind: "groceries",
+        label: `${list.name} · ${shortDate(new Date().toISOString().slice(0, 10))}`,
+        entries: toArchivedGroceryItems(items),
+      });
+      await tx.delete(groceryListsTable).where(eq(groceryListsTable.id, listId));
+    });
     res.status(204).send();
   } catch (err) {
     req.log.error({ err }, "Failed to delete grocery list");

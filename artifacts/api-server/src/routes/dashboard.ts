@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { MEAL_TYPE_ORDER } from "../lib/mealPlanSlots";
 import { db } from "@workspace/db";
 import {
   choresTable,
@@ -129,7 +130,7 @@ router.get("/dashboard", async (req, res) => {
           eq(mealPlansTable.dayOfWeek, todayDow),
         ),
       )
-      .orderBy(mealPlansTable.mealType);
+      .orderBy(MEAL_TYPE_ORDER);
 
     // Upcoming maintenance (next 30 days, sorted by date)
     const thirtyDaysStr = addMaintenanceDays(todayStr, 30);

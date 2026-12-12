@@ -17,6 +17,7 @@ const allowedTests = new Set([
     "recipe-validation.test.ts",
     "recipe-meal-types.test.ts",
     "recipe-short-steps.test.ts",
+    "kitchen-history.test.ts",
   "maintenance-canonicalization.test.ts",
    "maintenance-dates-catalog.test.ts",
     "todo-bulk-validation.test.ts",

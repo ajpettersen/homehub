@@ -1,4 +1,5 @@
 import express, { Router, type NextFunction, type Request, type Response } from "express";
+import { MEAL_TYPE_ORDER, mealTypeRank } from "../lib/mealPlanSlots";
 import { cleanPlaceName } from "../lib/musicPlaces";
 import { db, choresTable, familyMembersTable, kioskRemindersTable, mealPlansTable } from "@workspace/db";
 import { and, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
@@ -209,7 +210,7 @@ async function loadMeals(scope: KioskScope, today: string) {
     inArray(mealPlansTable.propertyId, scope.propertyIds),
     eq(mealPlansTable.weekStart, mondayOf(today)),
     eq(mealPlansTable.dayOfWeek, dayOfWeek),
-  ));
+  )).orderBy(MEAL_TYPE_ORDER);
 }
 
 async function loadReminders(scope: KioskScope, today: string) {
@@ -575,7 +576,7 @@ async function loadWeekMeals(scope: KioskScope, today: string) {
   // dayOfWeek is 0 = Sunday, like getUTCDay(); the week runs Monday to Sunday.
   return rows
     .map(row => ({ ...row, date: addMaintenanceDays(weekStart, (row.dayOfWeek + 6) % 7) }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => a.date.localeCompare(b.date) || mealTypeRank(a.mealType) - mealTypeRank(b.mealType));
 }
 
 async function loadFamily(scope: KioskScope) {

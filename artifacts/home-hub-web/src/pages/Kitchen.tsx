@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { KitchenErrorBoundary } from "@/components/meals/KitchenErrorBoundary";
+import { KitchenHistoryDialog } from "@/components/meals/history/KitchenHistoryDialog";
+import { clearMealWeek } from "@/components/meals/history/kitchenHistoryApi";
 import {
   useGetMealPlans, getGetMealPlansQueryKey,
   useCreateMealPlanEntry, useDeleteMealPlanEntry, useUpdateMealPlanEntry,
@@ -15,7 +18,7 @@ import { InventorySection } from "@/components/meals/InventorySection";
 import { usePreferences } from "@/context/PreferencesContext";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation, useSearch } from "wouter";
-import { BookOpen, Camera, ChevronLeft, ChevronRight, Loader2, ShoppingCart, Sparkles, Trash2 } from "lucide-react";
+import { BookOpen, Camera, ChevronLeft, ChevronRight, History, Loader2, ShoppingCart, Sparkles, Trash2 } from "lucide-react";
 import { addWeeks, format, addDays } from "date-fns";
 import { PlanWeekDialog } from "@/components/meals/PlanWeekDialog";
 import { GuidedCooking } from "@/components/meals/RecipeTools";
@@ -45,7 +48,15 @@ import {
 
 type Tab = "meals" | "shopping" | "recipes" | "inventory";
 
-export default function Meals() {
+export default function Kitchen() {
+  return (
+    <KitchenErrorBoundary>
+      <Meals />
+    </KitchenErrorBoundary>
+  );
+}
+
+function Meals() {
   const queryClient = useQueryClient();
   const { preferences } = usePreferences();
 
@@ -78,6 +89,7 @@ export default function Meals() {
   const [deleteWeekOpen, setDeleteWeekOpen] = useState(false);
   const [isDeletingWeek, setIsDeletingWeek] = useState(false);
   const [deleteWeekError, setDeleteWeekError] = useState("");
+  const [pastWeeksOpen, setPastWeeksOpen] = useState(false);
   const [picker, setPicker] = useState<{ dayIndex: number; slot: MealSlot; replaceId?: string } | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [dayView, setDayView] = useState<number | null>(null);
@@ -221,11 +233,12 @@ export default function Meals() {
     setIsDeletingWeek(true);
     setDeleteWeekError("");
     try {
-      await Promise.all(meals.map(meal => deleteMeal.mutateAsync({ id: meal.id })));
+      // One call: the server keeps a copy in Past weeks, then clears.
+      await clearMealWeek(requireHome().id.toString(), weekStart);
       await invalidateMeals();
       setDeleteWeekOpen(false);
-    } catch {
-      setDeleteWeekError("Some meals could not be deleted. Please try again.");
+    } catch (err) {
+      setDeleteWeekError(err instanceof Error && err.message ? err.message : "The week could not be cleared. Please try again.");
     } finally {
       setIsDeletingWeek(false);
     }
@@ -374,6 +387,15 @@ export default function Meals() {
             >
               <Trash2 className="w-4 h-4" /> Clear week
             </button>
+            <button
+              type="button"
+              onClick={() => setPastWeeksOpen(true)}
+              disabled={!houseProperty}
+              className="flex shrink-0 items-center gap-2 px-3 py-2.5 rounded-xl border border-border bg-card text-muted-foreground font-bold text-sm hover:bg-muted transition-colors disabled:opacity-40"
+              data-testid="button-past-weeks"
+            >
+              <History className="w-4 h-4" /> Past weeks
+            </button>
           </div>
         )}
       </div>
@@ -383,7 +405,7 @@ export default function Meals() {
           <AlertDialogHeader>
             <AlertDialogTitle>Clear this week's meal plan?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes all {meals?.length ?? 0} planned meals for {format(monday, "MMM d")}–{format(addDays(monday, 6), "MMM d")}. This cannot be undone. To remove just one meal, open it and choose Remove.
+              This removes all {meals?.length ?? 0} planned meals for {format(monday, "MMM d")}–{format(addDays(monday, 6), "MMM d")}. A copy is kept in Past weeks, so you can repeat it later. To remove just one meal, open it and choose Remove.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {deleteWeekError && <p role="alert" className="text-sm text-destructive">{deleteWeekError}</p>}
@@ -399,6 +421,17 @@ export default function Meals() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <KitchenHistoryDialog
+        open={pastWeeksOpen}
+        onOpenChange={setPastWeeksOpen}
+        kind="meals"
+        propertyId={propertyIdStr}
+        currentWeekStart={format(baseMonday, "yyyy-MM-dd")}
+        targetWeekStart={weekStart}
+        targetWeekLabel={`the week of ${format(monday, "MMM d")}`}
+        onUsed={() => void invalidateMeals()}
+      />
 
       {/* Tabs */}
       <div className="grid w-full max-w-2xl grid-cols-4 gap-1 rounded-xl bg-muted/50 p-1 mb-6" role="tablist" aria-label="Meal and shopping views">

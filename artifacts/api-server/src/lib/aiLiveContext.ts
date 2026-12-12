@@ -1,4 +1,5 @@
 import { db } from "@workspace/db";
+import { MEAL_TYPE_ORDER } from "./mealPlanSlots";
 import {
   choresTable,
   familyMembersTable,
@@ -90,7 +91,7 @@ export async function getLiveHouseholdSnapshot(
         inArray(mealPlansTable.propertyId, propertyIds),
         eq(mealPlansTable.weekStart, weekStart),
       ))
-      .orderBy(mealPlansTable.dayOfWeek, mealPlansTable.mealType),
+      .orderBy(mealPlansTable.dayOfWeek, MEAL_TYPE_ORDER),
     db
       .select({
         title: maintenanceTasksTable.title,
