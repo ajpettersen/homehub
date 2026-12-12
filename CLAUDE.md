@@ -1197,6 +1197,16 @@ One shopping list covers every store: each item has a store
   store (the app, the assistant's `add_grocery_item`, a kid's approved
   grocery ask) goes to the remembered store, else the list's own. Until 0082
   is applied the memory is skipped and everything goes to the list's store.
+- **The list shows store tabs** (`components/grocery/StoreTabs.tsx`, used by
+  `components/meals/GroceryList.tsx`): All, one per store, and "Any store"
+  for items with no store. It is still one list; a tab only narrows it, and a
+  store's tab also shows the Any-store items, in that store's aisle order.
+  The tag on each item moves it (and teaches the memory). In the add form,
+  "Usual store" sends no store, so the server decides: the remembered store,
+  else the list's own, else the household's main (starred) store.
+  `storeId: null` on add or edit means "Any store" on purpose.
+- The estimate card under the list (`components/grocery/GroceryEstimateCard.tsx`)
+  is where prices are typed; see "Grocery cost estimate".
 - Items match on `groceryItemKey` (`lib/groceryItemKey.ts`): lowercase, no
   punctuation, plural folded. Exact only, on purpose: "chips" never becomes
   "Takis". Migration 0082 seeds the memory with the same steps in SQL, and

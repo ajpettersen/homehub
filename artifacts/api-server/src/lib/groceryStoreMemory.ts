@@ -117,10 +117,19 @@ export async function householdOfProperty(propertyId: number, ex: Executor = db)
   return property?.householdId ?? null;
 }
 
+/** The household's main (starred) store, if it has one. */
+async function mainStoreId(householdId: number, ex: Executor): Promise<number | null> {
+  const [store] = await ex.select({ id: householdStoresTable.id }).from(householdStoresTable)
+    .where(and(eq(householdStoresTable.householdId, householdId), eq(householdStoresTable.isDefault, true)))
+    .limit(1);
+  return store?.id ?? null;
+}
+
 /**
  * The store a new item goes under when nobody picked one: the remembered
- * store, else the list's own store. Also the remembered section, for items
- * added without a category.
+ * store, else the list's own store, else the household's main store (what
+ * the list has always shown such items under). Also the remembered section,
+ * for items added without a category.
  */
 export async function storeForNewItem(
   householdId: number | null,
@@ -129,7 +138,7 @@ export async function storeForNewItem(
   ex: Executor = db,
 ): Promise<{ storeId: number | null; categoryKey: GroceryCategoryKey | null; remembered: boolean }> {
   const memory = householdId === null ? null : await rememberedStore(householdId, name, ex);
-  return memory
-    ? { storeId: memory.storeId, categoryKey: memory.categoryKey, remembered: true }
-    : { storeId: listStoreId, categoryKey: null, remembered: false };
+  if (memory) return { storeId: memory.storeId, categoryKey: memory.categoryKey, remembered: true };
+  const storeId = listStoreId ?? (householdId === null ? null : await mainStoreId(householdId, ex));
+  return { storeId, categoryKey: null, remembered: false };
 }

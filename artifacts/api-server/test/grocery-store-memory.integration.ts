@@ -108,6 +108,11 @@ try {
     assert.deepEqual(await storeForNewItem(1, "Bananas", 1, tx), { storeId: 1, categoryKey: null, remembered: false });
     assert.deepEqual(await storeForNewItem(1, "TAKIS", 1, tx), { storeId: 2, categoryKey: "snacks", remembered: true });
     assert.deepEqual(await storeForNewItem(null, "Takis", 1, tx), { storeId: 1, categoryKey: null, remembered: false });
+    // A list with no store of its own: the household's main store, once one is starred.
+    assert.deepEqual(await storeForNewItem(1, "Ice", null, tx), { storeId: null, categoryKey: null, remembered: false });
+    await tx.execute(sql`UPDATE household_stores SET is_default = true WHERE id IN (2, 3)`);
+    assert.deepEqual(await storeForNewItem(1, "Ice", null, tx), { storeId: 2, categoryKey: null, remembered: false });
+    assert.deepEqual(await storeForNewItem(1, "Ice", 1, tx), { storeId: 1, categoryKey: null, remembered: false });
 
     // Moving an item teaches; a move without a section keeps the old one.
     await rememberStore(1, "Bananas", 2, "produce", tx);
