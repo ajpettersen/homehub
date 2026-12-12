@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AlertCircle, BellPlus, Check, ChevronLeft, Gift, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AlertCircle, BellPlus, Check, ChevronLeft, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { usePointsLineRoom } from "./KioskPoints";
 
 // Things a kid adds at the wall screen: their own reminder for a day in the
 // coming week, and a grocery request a parent approves in the app before it joins
@@ -70,7 +71,7 @@ function sendKidRequest(mode: Mode, kid: KioskKid, text: string, body: Record<st
 }
 
 /** A request the server turned down, as one quiet line a kid can tap away. */
-function FailedNote({ item, compact }: { item: OutboxItem; compact: boolean }) {
+function FailedNote({ item, iconOnly }: { item: OutboxItem; iconOnly: boolean }) {
   return (
     <button
       type="button"
@@ -80,7 +81,8 @@ function FailedNote({ item, compact }: { item: OutboxItem; compact: boolean }) {
       className="flex min-h-12 min-w-12 max-w-[22rem] shrink items-center gap-2 rounded-full bg-red-100 px-3 text-base font-semibold text-red-900 active:bg-red-200 dark:bg-red-500/20 dark:text-red-100"
     >
       <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
-      <span className={compact ? "hidden truncate @[60rem]:inline" : "truncate"}>“{item.text}” wasn't sent</span>
+      {/* A long ask gives way, never "wasn't sent". */}
+      {!iconOnly && <span className="flex min-w-0"><span className="truncate">“{item.text}</span><span className="shrink-0 whitespace-pre">” wasn't sent</span></span>}
     </button>
   );
 }
@@ -94,9 +96,55 @@ function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
 }
 
 /**
- * One line on the Chores tab: kids add their own reminder or ask for groceries.
- * `inline` drops the line's own border and height so it can share the points
- * bar's line on a wide screen; the waiting count then rides on the grocery button.
+ * How much a line of buttons says, as room allows: 3 = everything
+ * ("2 waiting"), 2 = the buttons' words with bare counts, 1 = icons and
+ * counts, 0 = also just the icon on a "wasn't sent" note (inline only: the
+ * note says what failed, so it keeps its words longer than the buttons do).
+ * The width each level needs is measured while it shows; it steps down when
+ * that's more than the room, and back up only to a level known to fit.
+ * - On its own line: the room is the line.
+ * - Inline (sharing the points line): the room is what's left of the shared
+ *   line after every kid's stars, since every kid showing matters more than
+ *   the words.
+ */
+const TOP_LEVEL = 3;
+
+function useWordsLevel(inline: boolean, content: string): [React.RefObject<HTMLDivElement | null>, number] {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [level, setLevel] = useState(TOP_LEVEL);
+  const needed = useRef([0, 0, 0, 0]);
+  const { need: pointsNeed } = usePointsLineRoom();
+
+  // New content (a count, a note): start from everything and measure again.
+  useLayoutEffect(() => { needed.current = [0, 0, 0, 0]; setLevel(TOP_LEVEL); }, [content]);
+
+  useLayoutEffect(() => {
+    const line = ref.current;
+    const shared = inline ? line?.parentElement : null;
+    if (!line) return;
+    const check = () => {
+      needed.current[level] = inline ? line.offsetWidth : line.scrollWidth;
+      const room = shared
+        ? shared.clientWidth - pointsNeed - (parseFloat(getComputedStyle(shared).columnGap) || 0)
+        : line.clientWidth;
+      if (needed.current[level] > room + 1) {
+        if (level > 0) setLevel(level - 1);
+      } else if (level < TOP_LEVEL && needed.current[level + 1] > 0 && needed.current[level + 1] <= room + 1) {
+        setLevel(level + 1);
+      }
+    };
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(shared ?? line);
+    return () => observer.disconnect();
+  }, [inline, level, pointsNeed, content]);
+  return [ref, level];
+}
+
+/**
+ * One line on the Chores tab: kids add their own reminder, ask for groceries,
+ * or take a chore that's up for grabs. `inline` drops the line's own border
+ * and height so it can share the points bar's line on a wide screen.
  */
 export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs = 0, onGrab }: {
   waiting: number; onOpen: (mode: Mode) => void; inline?: boolean;
@@ -107,29 +155,33 @@ export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs =
   // Asks still on their way count as waiting already.
   const waiting = saved + items.filter(item => item.mode === "grocery" && !item.failed).length;
   const failed = items.filter(item => item.failed).slice(-1)[0];
-  const button = "flex min-h-12 min-w-12 shrink items-center justify-center gap-2 rounded-full px-4 text-lg font-bold";
-  // Sharing a line with the kids' stars, the words go first so every kid's
-  // stars still fit (the row in Kiosk.tsx is the @container).
-  const words = inline ? "hidden truncate @[60rem]:inline" : "truncate";
+  const showGrabs = grabs > 0 && !!onGrab;
+  const [lineRef, level] = useWordsLevel(inline, `${waiting}|${showGrabs ? grabs : 0}|${failed?.id ?? ""}`);
+  // Buttons keep their size: when room runs out the words go, never half a word.
+  const words = level >= 2;
+  const button = "flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 text-lg font-bold";
+  const badge = "shrink-0 rounded-full px-2.5 text-base tabular-nums";
   return (
-    <div className={`flex shrink-0 items-center gap-3 ${inline ? "" : "@container border-b border-border/60"}`} style={inline ? undefined : { height: KID_BAR_HEIGHT }}>
+    <div
+      ref={lineRef}
+      className={`flex min-w-0 items-center gap-3 overflow-hidden ${inline ? "shrink-0" : "shrink-0 border-b border-border/60"}`}
+      style={inline ? undefined : { height: KID_BAR_HEIGHT }}
+    >
       <button type="button" onClick={() => onOpen("reminder")} aria-label="My reminder" className={`${button} bg-sky-100 text-sky-900 active:bg-sky-200 dark:bg-sky-500/20 dark:text-sky-100`}>
-        <BellPlus className="h-6 w-6 shrink-0" aria-hidden="true" /> <span className={words}>My reminder</span>
+        <BellPlus className="h-6 w-6 shrink-0" aria-hidden="true" />{words && <span>My reminder</span>}
       </button>
       <button type="button" onClick={() => onOpen("grocery")} className={`${button} bg-emerald-100 text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100`} aria-label={waiting > 0 ? `Grocery ask, ${waiting} waiting` : "Grocery ask"}>
-        <ShoppingCart className="h-6 w-6 shrink-0" aria-hidden="true" /> <span className={words}>Grocery ask</span>
-        {inline && waiting > 0 && <span className="shrink-0 rounded-full bg-emerald-700/15 px-2.5 text-base tabular-nums dark:bg-emerald-300/20">{waiting}<span className="hidden @[60rem]:inline"> waiting</span></span>}
+        <ShoppingCart className="h-6 w-6 shrink-0" aria-hidden="true" />{words && <span>Grocery ask</span>}
+        {waiting > 0 && <span className={`${badge} bg-emerald-700/15 dark:bg-emerald-300/20`}>{waiting}{level === 3 && " waiting"}</span>}
       </button>
-      {grabs > 0 && onGrab && (
+      {showGrabs && (
         <button type="button" onClick={onGrab} aria-label={`Up for grabs, ${grabs}`} className={`${button} bg-amber-100 text-amber-900 active:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-100`}>
-          <Gift className="h-6 w-6 shrink-0" aria-hidden="true" /> <span className={words}>Up for grabs</span>
-          <span className="shrink-0 rounded-full bg-amber-700/15 px-2.5 text-base tabular-nums dark:bg-amber-300/20">{grabs}</span>
+          <Hand className="h-6 w-6 shrink-0" aria-hidden="true" />{words && <span>Up for grabs</span>}
+          <span className={`${badge} bg-amber-700/15 dark:bg-amber-300/20`}>{grabs}</span>
         </button>
       )}
-      {failed && <FailedNote item={failed} compact={inline} />}
-      {!inline && waiting > 0 && (
-        <span className="ml-auto hidden shrink-0 truncate text-lg text-muted-foreground @[34rem]:inline">{waiting} grocery {waiting === 1 ? "ask" : "asks"} waiting</span>
-      )}
+      {/* The ask in the note gives way first, then the buttons' words; sharing the points line, its words go last of all. */}
+      {failed && <FailedNote item={failed} iconOnly={inline && level === 0} />}
     </div>
   );
 }
@@ -360,7 +412,7 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
     onSaved(trimmed, mode === "reminder" ? whenLabel(day, time) : null);
   };
 
-  const segment = (active: boolean) => `min-h-14 min-w-0 rounded-2xl px-1 text-lg font-bold ${active ? "bg-foreground text-background" : "bg-muted text-foreground active:bg-muted-foreground/20"}`;
+  const segment = (active: boolean) => `min-h-14 min-w-0 rounded-2xl px-2 text-lg font-bold ${active ? "bg-foreground text-background" : "bg-muted text-foreground active:bg-muted-foreground/20"}`;
 
   return (
     <form className="flex min-h-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); save(); }}>
@@ -388,26 +440,15 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
       {speak.state === "recording" && <p className="text-xl text-muted-foreground">Listening… tap the square when you're done.</p>}
 
       {mode === "reminder" && (
-        <div className="flex flex-col gap-3">
-          {/* Today, tomorrow and the five days after: one row of seven. */}
-          <div className="grid grid-cols-7 gap-2" role="radiogroup" aria-label="Which day">
-            {Array.from({ length: DAYS_AHEAD + 1 }, (_, offset) => (
-              <button key={offset} type="button" role="radio" aria-checked={day === offset} aria-label={dayLabel(offset, true)}
-                onClick={() => setDay(offset)} className={segment(day === offset)}>
-                <span className="block truncate">{dayLabel(offset)}</span>
-              </button>
-            ))}
-          </div>
-          <label className="flex items-center gap-3 text-xl font-bold">
-            at
-            <input
-              type="time"
-              value={time}
-              required
-              onChange={event => setTime(event.target.value)}
-              className="min-h-14 rounded-2xl border-2 border-border bg-background px-4 text-xl font-bold focus:border-primary focus:outline-none"
-            />
-          </label>
+        // Today, tomorrow and the five days after: one row of seven. Each
+        // column is at least as wide as its word, so "Tomorrow" is never cut.
+        <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${DAYS_AHEAD + 1},minmax(max-content,1fr))` }} role="radiogroup" aria-label="Which day">
+          {Array.from({ length: DAYS_AHEAD + 1 }, (_, offset) => (
+            <button key={offset} type="button" role="radio" aria-checked={day === offset} aria-label={dayLabel(offset, true)}
+              onClick={() => setDay(offset)} className={segment(day === offset)}>
+              <span className="block whitespace-nowrap">{dayLabel(offset)}</span>
+            </button>
+          ))}
         </div>
       )}
 
@@ -417,10 +458,25 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
 
       {speak.error && <p role="alert" className="truncate text-lg font-semibold text-destructive">{speak.error}</p>}
 
-      <button type="submit" disabled={!trimmed || speak.state !== "idle"} className="flex min-h-16 items-center justify-center gap-3 rounded-full bg-primary px-10 text-2xl font-bold text-primary-foreground disabled:opacity-50">
-        <Check className="h-7 w-7" />
-        {mode === "reminder" ? "Add reminder" : "Ask a parent"}
-      </button>
+      {/* The time shares the last row with the button: a shorter sheet stays clear of the on-screen keyboard. */}
+      <div className="flex items-center gap-3">
+        {mode === "reminder" && (
+          <label className="flex shrink-0 items-center gap-3 text-xl font-bold">
+            at
+            <input
+              type="time"
+              value={time}
+              required
+              onChange={event => setTime(event.target.value)}
+              className="min-h-16 rounded-2xl border-2 border-border bg-background px-4 text-xl font-bold focus:border-primary focus:outline-none"
+            />
+          </label>
+        )}
+        <button type="submit" disabled={!trimmed || speak.state !== "idle"} className="flex min-h-16 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-2xl font-bold text-primary-foreground disabled:opacity-50">
+          <Check className="h-7 w-7 shrink-0" />
+          <span className="truncate">{mode === "reminder" ? "Add reminder" : "Ask a parent"}</span>
+        </button>
+      </div>
     </form>
   );
 }

@@ -973,7 +973,7 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
       <section className={`flex flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${rows.length === 0 ? "" : "h-full"} ${GLASS}`}>
         {/* Wide screens have room across: points and the kids' buttons share one line, leaving the height to chores. */}
         {points && kids.length > 0 && shape.wide ? (
-          <div className="@container flex shrink-0 items-center gap-4 border-b border-border/60">
+          <div className="flex shrink-0 items-center gap-4 border-b border-border/60">
             <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={() => setRewardsOpen(true)} /></div>
             <KidRequestsBar inline waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />
           </div>

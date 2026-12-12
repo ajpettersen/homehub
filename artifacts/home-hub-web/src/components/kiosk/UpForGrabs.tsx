@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Hand, Loader2, Star, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import type { KioskKid } from "./KidRequests";
 
@@ -11,6 +11,28 @@ import type { KioskKid } from "./KidRequests";
 export interface KioskPosting { id: string; title: string; points: number; paid: boolean; spotsLeft: number; takenBy: string[] }
 
 const PAGE = 6;
+/** A chore's row (h-20) plus the gap under it. */
+const ROW = 80 + 12;
+/** Everything around the rows: the sheet's padding, title row and Back/Next. */
+const CHROME = { compact: 40 + 68 + 72, normal: 56 + 76 + 72 };
+/** Two columns from Tailwind's `sm` width, as the grid below. */
+const TWO_COLUMNS = 640;
+
+/** Chores per page: up to six, fewer when a short window can't fit three rows (nothing is cut off). */
+function usePageSize(compact: boolean): { perPage: number; cols: number } {
+  const read = () => ({ width: window.innerWidth, height: window.innerHeight });
+  const [size, setSize] = useState(read);
+  useEffect(() => {
+    const update = () => setSize(read());
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  const cols = size.width >= TWO_COLUMNS ? 2 : 1;
+  // The backdrop's padding: max(1rem, 4vh) above the sheet, 1rem below.
+  const outside = Math.max(16, size.height * 0.04) + 16;
+  const rows = Math.max(1, Math.floor((size.height - outside - CHROME[compact ? "compact" : "normal"] + 12) / ROW));
+  return { perPage: Math.min(PAGE, rows * cols), cols };
+}
 const DONE_CLOSE_MS = 4_000;
 
 type Step =
@@ -71,8 +93,10 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
     }
   };
 
-  const pages = Math.max(1, Math.ceil(postings.length / PAGE));
-  const shown = postings.slice(page * PAGE, page * PAGE + PAGE);
+  const { perPage, cols } = usePageSize(compact);
+  const pages = Math.max(1, Math.ceil(postings.length / perPage));
+  const current = Math.min(page, pages - 1);
+  const shown = postings.slice(current * perPage, current * perPage + perPage);
   const free = step.kind === "who" ? kids.filter(kid => !step.posting.takenBy.includes(kid.id)) : [];
   const title = step.kind === "pick" ? "Up for grabs" : step.kind === "who" ? "Who's taking it?" : "It's yours!";
 
@@ -91,7 +115,7 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
             </button>
           )}
           <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}>
-            <Gift className="h-9 w-9 shrink-0 text-amber-600" aria-hidden="true" />
+            <Hand className="h-9 w-9 shrink-0 text-amber-600" aria-hidden="true" />
             <span className="truncate">{title}</span>
           </h2>
           <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
@@ -101,7 +125,7 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
 
         {step.kind === "pick" && (
           <>
-            <div className="grid min-h-0 grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid min-h-0 gap-3" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))` }}>
               {shown.map(posting => (
                 <button key={posting.id} type="button" onClick={() => { setError(null); setStep({ kind: "who", posting }); }}
                   className="flex h-20 min-w-0 items-center gap-3 rounded-3xl border-2 border-border bg-background px-5 text-left active:border-primary active:bg-primary/10">
@@ -115,11 +139,11 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
             </div>
             {pages > 1 && (
               <div className="mt-4 flex shrink-0 items-center justify-between">
-                <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className="flex min-h-14 items-center gap-2 rounded-full bg-muted px-6 text-xl font-bold disabled:opacity-40">
+                <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)} className="flex min-h-14 items-center gap-2 rounded-full bg-muted px-6 text-xl font-bold disabled:opacity-40">
                   <ChevronLeft className="h-6 w-6" /> Back
                 </button>
-                <span className="text-lg tabular-nums text-muted-foreground">{page + 1} of {pages}</span>
-                <button type="button" disabled={page >= pages - 1} onClick={() => setPage(page + 1)} className="flex min-h-14 items-center gap-2 rounded-full bg-muted px-6 text-xl font-bold disabled:opacity-40">
+                <span className="text-lg tabular-nums text-muted-foreground">{current + 1} of {pages}</span>
+                <button type="button" disabled={current >= pages - 1} onClick={() => setPage(current + 1)} className="flex min-h-14 items-center gap-2 rounded-full bg-muted px-6 text-xl font-bold disabled:opacity-40">
                   Next <ChevronRight className="h-6 w-6" />
                 </button>
               </div>
