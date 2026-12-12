@@ -4,11 +4,14 @@
 // The order of rules, first match wins:
 //   1. A parent's correction for that event (Settings) always wins.
 //   2. The calendar's label in Settings: a Family calendar shows everything, a
-//      Work calendar hides everything.
+//      Work calendar hides everything. A mixed calendar whose name says work
+//      ("AJ Work", "Office") counts as a Work calendar.
 //   3. Mixed calendars: an AI sorts each event from its title, time, all-day
 //      flag and the calendar's name. It never sees the calendar link.
-//   4. Anything not sorted yet (AI slow, failed or over its daily cap) counts
-//      as family, so nothing important silently vanishes from the screen.
+//   4. Not sorted by the AI (yet): a title that plainly says work ("Team
+//      standup", "1:1 with Sam", "Client call") is work, free and at once.
+//   5. Anything else not sorted yet (AI slow, failed or over its daily cap)
+//      counts as family, so nothing important silently vanishes.
 //
 // No DB and no OpenAI import here (lib/calendarSortingService.ts wires those),
 // so tests can pass a stubbed client and an in-memory store. Never log event
@@ -18,14 +21,34 @@ import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "./voiceLimi
 
 export type CalendarKind = "family" | "work" | "mixed";
 export type EventKind = "family" | "work";
-/** How an event got its kind. "unsorted" means not sorted yet, shown as family. */
-export type SortedBy = "parent" | "calendar" | "ai" | "unsorted";
+/** How an event got its kind. "unsorted" means not sorted yet, shown as family; "title" is the free work check. */
+export type SortedBy = "parent" | "calendar" | "ai" | "title" | "unsorted";
 
 export const CALENDAR_KINDS: readonly CalendarKind[] = ["family", "work", "mixed"];
 
 /** A stored calendar's kind. Calendars saved before labels existed are mixed: the AI sorts them. */
 export function calendarKind(value: unknown): CalendarKind {
   return value === "family" || value === "work" || value === "mixed" ? value : "mixed";
+}
+
+/** A calendar named for work ("Work", "AJ - Office", "Job"). */
+export function calendarNameSaysWork(name: string): boolean {
+  return /\b(work|office|job)\b/i.test(name);
+}
+
+// Words that only a job uses. Kept narrow: hiding a family event is worse
+// than showing a work one, and anything unclear is left to the AI.
+const WORK_TITLE = new RegExp([
+  "\\bstand-?ups?\\b", "\\b1\\s*[:-]\\s*1\\b", "\\b1-on-1\\b", "\\bone[- ]on[- ]one\\b", "\\bsync\\b",
+  "\\ball[- ]hands\\b", "\\bretrospective\\b", "\\bqbr\\b", "\\binvestors?\\b", "\\bclient\\b",
+  "\\bfocus time\\b", "\\boffice hours\\b", "\\bwebinar\\b", "\\booo\\b", "\\bout of office\\b",
+  "\\bpipeline\\b", "\\bquarterly (review|planning|business)\\b", "\\bstaff meeting\\b",
+  "\\b(zoom|teams|conference) call\\b", "\\bperformance review\\b",
+].join("|"), "i");
+
+/** A title that plainly says work. */
+export function titleLooksLikeWork(title: string): boolean {
+  return WORK_TITLE.test(title);
 }
 
 function sha256(text: string): string {
@@ -212,7 +235,9 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
     if (stored?.by === "parent") return { event, kind: stored.kind, by: "parent" };
     const calendar = kinds.get(event.sortKey.split(".")[0]) ?? "mixed";
     if (calendar !== "mixed") return { event, kind: calendar, by: "calendar" };
+    if (calendarNameSaysWork(event.calendar)) return { event, kind: "work", by: "calendar" };
     if (stored) return { event, kind: stored.kind, by: "ai" };
+    if (titleLooksLikeWork(event.title)) return { event, kind: "work", by: "title" };
     return { event, kind: "family", by: "unsorted" };
   }
 

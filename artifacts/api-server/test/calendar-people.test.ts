@@ -4,6 +4,8 @@ import {
   PEOPLE_KEY_PATTERN,
   isWholeFamily,
   peopleInCalendarName,
+  collapseDuplicateParents,
+  collapseIds,
   attendeeName,
   cleanDescription,
   contentKey,
@@ -273,6 +275,21 @@ const limitsOf = (perDay: number) => [{ limiter: new SlidingWindowLimiter(perDay
     { ...base, id: "b", title: "Church", calendar: "Emily and Aj", kind: "family" as const, people: [2, 1], peopleBy: "calendar" as const },
   ]);
   assert.equal(isWholeFamily(merged.people, FAMILY), true);
+}
+
+// "AJ" / "AJ Pettersen" and "Emily" / "Emily Pettersen" show as one person each until merged.
+{
+  const people: Person[] = [
+    { id: 17, name: "Brody", role: "child" }, { id: 19, name: "AJ", role: "parent" }, { id: 20, name: "Emily", role: "parent" },
+    { id: 22, name: "AJ Pettersen", role: "parent" }, { id: 23, name: "Emily Pettersen", role: "parent" },
+    { id: 30, name: "Emily", role: "child" },
+  ];
+  const shown = collapseDuplicateParents(people);
+  assert.deepEqual(shown.people.map(person => person.id), [17, 19, 20, 30], "oldest copy of each parent, kids untouched");
+  assert.deepEqual(collapseIds([22, 19, 23, 17], shown.idOf), [19, 20, 17], "the copies become one, in order");
+  assert.ok(isWholeFamily(collapseIds([17, 22, 23, 30], shown.idOf), shown.people), "both parents (either copy) and the kids are the whole family");
+  const twoSams = collapseDuplicateParents([{ id: 1, name: "Sam Smith", role: "parent" }, { id: 2, name: "Sam Jones", role: "parent" }]);
+  assert.equal(twoSams.people.length, 2, "two different parents who share a first name stay two");
 }
 
 console.log("calendar people tests passed");

@@ -36,7 +36,7 @@ export function isWorkEvent(event: KioskEvent): boolean {
 export function WorkMark({ className = "h-4 w-4" }: { className?: string }) {
   return <Briefcase className={`shrink-0 text-muted-foreground ${className}`} aria-label="Work" />;
 }
-export const WORK_TITLE = "font-medium text-muted-foreground";
+export const WORK_TITLE = "font-normal text-muted-foreground";
 export interface KioskCalendar {
   configured: boolean;
   events: KioskEvent[];
@@ -200,15 +200,6 @@ function dayNumber(dateOnly: string): string {
   return String(Number(dateOnly.slice(8, 10)));
 }
 
-function rangeLabel(days: string[]): string {
-  const first = new Date(`${days[0]}T12:00:00`);
-  const last = new Date(`${days[6]}T12:00:00`);
-  const sameMonth = first.getMonth() === last.getMonth();
-  const from = first.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const to = sameMonth ? String(last.getDate()) : last.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  return `${from} – ${to}`;
-}
-
 type Status = "past" | "now" | "soon" | "later";
 function statusOf(event: KioskEvent, now: Date): Status {
   const start = new Date(event.start).getTime();
@@ -228,17 +219,21 @@ interface Bar { event: KioskEvent; from: number; to: number; lane: number; openS
 interface Week { days: string[]; bars: Bar[]; timed: KioskEvent[][]; lanes: number }
 
 function layoutWeek(events: KioskEvent[], monday: string): Week {
-  const days = Array.from({ length: 7 }, (_, index) => addDays(monday, index));
+  return layoutDays(events, Array.from({ length: 7 }, (_, index) => addDays(monday, index)));
+}
+
+function layoutDays(events: KioskEvent[], days: string[]): Week {
+  const lastIndex = days.length - 1;
   const timed: KioskEvent[][] = days.map(() => []);
   const bars: Bar[] = [];
   for (const event of events) {
     const { first, last } = eventSpan(event);
-    if (last < days[0] || first > days[6]) continue;
+    if (last < days[0] || first > days[lastIndex]) continue;
     if (isBar(event)) {
       const from = first < days[0] ? 0 : days.indexOf(first);
-      const to = last > days[6] ? 6 : days.indexOf(last);
+      const to = last > days[lastIndex] ? lastIndex : days.indexOf(last);
       if (from < 0 || to < 0) continue;
-      bars.push({ event, from, to, lane: 0, openStart: first < days[0], openEnd: last > days[6] });
+      bars.push({ event, from, to, lane: 0, openStart: first < days[0], openEnd: last > days[lastIndex] });
     } else {
       const index = days.indexOf(first);
       if (index >= 0) timed[index].push(event);
@@ -318,14 +313,17 @@ function fitDay({ bars, events, room, barHeight, rowHeight, moreHeight, now, isT
 // Pieces
 // ---------------------------------------------------------------------------
 
-const MORE_HEIGHT = 34;
-/** A big week block: time and title, two lines at text-lg. */
-const WEEK_BIG_ROW = 66;
+/** One text-lg line (28px). Kept tight so a landscape tablet's day fits six rows and the "+N more". */
+const MORE_HEIGHT = 30;
+/** A week block: one line of title at text-lg (a 40px block plus a 6px gap). */
+const WEEK_BIG_ROW = 46;
+/** The weekend's two wide columns: the start time back in front of a text-xl title. */
+const WEEKEND_ROW = 52;
 const SMALL_MORE_HEIGHT = 28;
 
 function MoreLine({ hidden, small = false }: { hidden: number; small?: boolean }) {
   return (
-    <span style={{ height: small ? SMALL_MORE_HEIGHT : MORE_HEIGHT }} className={`flex shrink-0 items-center gap-0.5 whitespace-nowrap px-1 font-bold text-primary ${small ? "text-base" : "text-lg"}`}>
+    <span style={{ height: small ? SMALL_MORE_HEIGHT : MORE_HEIGHT }} className={`flex shrink-0 items-center gap-0.5 whitespace-nowrap px-1 font-medium text-primary ${small ? "text-base" : "text-lg"}`}>
       +{hidden} more <ChevronRight className={small ? "h-4 w-4" : "h-5 w-5"} />
     </span>
   );
@@ -335,7 +333,7 @@ function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "op
   const color = colorOf(colors, bar.event);
   const rounding = `${bar.openStart ? "rounded-l-sm" : "rounded-l-xl"} ${bar.openEnd ? "rounded-r-sm" : "rounded-r-xl"}`;
   return (
-    <span style={color.vars} className={`flex min-w-0 items-center gap-1.5 px-3 font-medium shadow-sm ${color.bar} ${rounding} ${isWorkEvent(bar.event) ? "opacity-70" : ""} ${className}`}>
+    <span style={color.vars} className={`flex min-w-0 items-center gap-1.5 px-3 font-normal shadow-sm ${color.bar} ${rounding} ${isWorkEvent(bar.event) ? "opacity-70" : ""} ${className}`}>
       {bar.openStart && <ChevronLeft className="-ml-1.5 h-4 w-4 shrink-0 opacity-80" />}
       <PeopleDots event={bar.event} className="h-2.5 w-2.5" />
       {isWorkEvent(bar.event) && <Briefcase className="h-3.5 w-3.5 shrink-0 opacity-80" aria-label="Work" />}
@@ -346,27 +344,28 @@ function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "op
 }
 
 /**
- * One timed event as a block (the 7-column week): a soft wash and a solid
- * edge in its main person's colour, then the time (in that colour, readable
- * on the wash) and the title in one calm run of text, two lines where
- * there's room. No time chip on top: the title gets the space.
+ * One timed event as a block (the week grid): a soft wash and a solid edge in
+ * its main person's colour, and the title alone in regular weight, one line.
+ * Rows are in time order; the time is in the day sheet (tap the day), so
+ * five or more fit in a day. Now and soon get a ring. `roomy` (the weekend's
+two wide columns) has room for the start time again, and a larger title.
  */
-function EventBlock({ event, colors, now, height, dayPast = false, small = false, big = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; height: number; dayPast?: boolean; small?: boolean; big?: boolean }) {
+function EventBlock({ event, colors, now, height, dayPast = false, small = false, big = false, roomy = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; height: number; dayPast?: boolean; small?: boolean; big?: boolean; roomy?: boolean }) {
   const color = colorOf(colors, event);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
   const work = isWorkEvent(event);
-  const time = status === "now" ? "Now" : timeLabel(event.start).replace(/:00(?=\s?[AP]M)/i, "");
   return (
     <div
       style={{ ...color.vars, height: height - 6 }}
-      className={`relative flex min-w-0 items-center overflow-hidden rounded-xl pr-2 ${big ? "pl-3.5" : "pl-3"} ${work ? "bg-muted/35" : color.soft} ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
+      className={`relative flex min-w-0 items-center gap-1 overflow-hidden rounded-xl pr-2 ${big ? "pl-3.5" : "pl-3"} ${work ? "bg-muted/35" : color.soft} ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
+      title={`${timeLabel(event.start)} ${event.title}`}
     >
       <span className={`absolute inset-y-0 left-0 ${big ? "w-1.5" : "w-1"} ${color.dot} ${work ? "opacity-60" : ""}`} aria-hidden="true" />
-      <p className={`min-w-0 flex-1 leading-snug ${small ? "truncate text-base" : big ? "line-clamp-2 text-lg" : "line-clamp-2 text-base"}`}>
-        <span className={`mr-1.5 font-semibold tabular-nums ${color.text}`}>{time}</span>
-        {work && <WorkMark className="mr-1 inline h-4 w-4 align-[-2px]" />}
-        <span className={work ? "text-muted-foreground" : "text-foreground"}>{event.title}</span>
+      {roomy && <span className={`w-[5.75rem] shrink-0 text-lg tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>}
+      {work && <WorkMark className="h-4 w-4" />}
+      <p className={`min-w-0 flex-1 truncate font-normal leading-snug ${roomy ? "text-xl" : small ? "text-base" : "text-lg"} ${work ? "text-muted-foreground" : "text-foreground"}`}>
+        <span className="sr-only">{status === "now" ? "Now" : timeLabel(event.start)}, </span>{event.title}
       </p>
       <PeopleDots event={event} className="h-2.5 w-2.5" />
     </div>
@@ -398,13 +397,13 @@ function Legend({ entries, wrap = false }: { entries: LegendEntries; wrap?: bool
   return (
     <ul className={wrap ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1" : "flex min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden"} aria-label="Colours">
       {people.map(person => (
-        <li key={`p-${person.id}`} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
+        <li key={`p-${person.id}`} className="flex min-w-0 items-center gap-2 text-lg font-normal">
           <span className={`h-4 w-4 shrink-0 rounded-full ${PERSON_DOT} ${PALE_EDGE}`} style={personVars([person.color]) as React.CSSProperties} />
           <span className="max-w-[9rem] truncate">{person.name}</span>
         </li>
       ))}
       {shownCalendars.map(([name, color]) => (
-        <li key={`c-${name}`} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
+        <li key={`c-${name}`} className="flex min-w-0 items-center gap-2 text-lg font-normal">
           <span className={`h-4 w-4 shrink-0 rounded-full ${color.dot}`} />
           <span className="max-w-[9rem] truncate">{name}</span>
         </li>
@@ -425,22 +424,23 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
   const maxLanes = tight ? 0 : shape.compact ? 1 : shape.short ? 2 : 3;
   const lanes = Math.min(maxLanes, week.lanes);
   const laneHeight = shape.compact ? 30 : 42;
-  // Big two-line blocks wherever there's the height (a landscape tablet and up),
-  // so titles read across a kitchen: fewer per day, "+N more" for the rest.
+  // Roomier blocks wherever there's the height (a landscape tablet and up).
   const big = !tight && !shape.compact;
-  const rowHeight = tight ? 44 : shape.compact ? 58 : WEEK_BIG_ROW;
+  // The weekend's two columns are wide enough for times (not on a very short window).
+  const roomy = week.days.length <= 2 && !tight;
+  const rowHeight = tight ? 38 : roomy ? WEEKEND_ROW : shape.compact ? 44 : WEEK_BIG_ROW;
   const todayIndex = week.days.indexOf(today);
   return (
     <div
       className="grid min-h-0 min-w-0 flex-1 gap-x-1.5"
       style={{
-        gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
+        gridTemplateColumns: `repeat(${week.days.length}, minmax(0, 1fr))`,
         gridTemplateRows: `auto ${lanes > 0 ? `repeat(${lanes}, ${laneHeight}px) ` : ""}minmax(0, 1fr)`,
       }}
     >
       {week.days.map((day, index) => {
         const isToday = day === today;
-        const weekend = index >= 5;
+        const weekend = week.days.length === 7 && index >= 5;
         return (
           <div
             key={`bg-${day}`}
@@ -458,10 +458,10 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
             type="button"
             onClick={() => onOpen(day)}
             style={{ gridColumn: index + 1, gridRow: 1 }}
-            className={`flex min-w-0 items-baseline justify-center gap-2 px-1 ${tight ? "h-9 pt-1" : shape.compact ? "min-h-12 pt-1" : "min-h-12 pb-1 pt-2"} ${day < today ? "opacity-55" : ""}`}
+            className={`flex min-w-0 items-baseline justify-center gap-2 px-1 ${tight ? "h-8 pt-1" : "h-10 pt-1.5"} ${day < today ? "opacity-55" : ""}`}
           >
-            <span className={`truncate font-bold uppercase tracking-wide ${tight ? "text-base" : shape.compact ? "text-lg" : "text-xl"} ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
-            <span className={`font-serif font-semibold tabular-nums ${tight ? "text-xl" : shape.compact ? "text-2xl" : "text-3xl"} ${isToday ? "text-primary" : ""}`}>{dayNumber(day)}</span>
+            <span className={`truncate font-medium uppercase tracking-wide ${tight ? "text-base" : "text-lg"} ${isToday ? "text-primary" : "text-muted-foreground"}`}>{weekdayShort(day)}</span>
+            <span className={`font-normal tabular-nums ${tight ? "text-lg" : "text-xl"} ${isToday ? "text-primary" : "text-muted-foreground"}`}>{dayNumber(day)}</span>
           </button>
         );
       })}
@@ -491,6 +491,7 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
           barHeight={shape.compact || tight ? 32 : 44}
           small={tight}
           big={big}
+          roomy={roomy}
           loading={loading}
           onOpen={onOpen}
         />
@@ -499,9 +500,9 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
   );
 }
 
-function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, barHeight, small, big, loading, onOpen }: {
+function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, barHeight, small, big, roomy, loading, onOpen }: {
   day: string; index: number; week: Week; lanes: number; colors: Map<string, CalendarColor>; now: Date; today: string;
-  rowHeight: number; barHeight: number; small: boolean; big: boolean; loading: boolean; onOpen: (day: string) => void;
+  rowHeight: number; barHeight: number; small: boolean; big: boolean; roomy: boolean; loading: boolean; onOpen: (day: string) => void;
 }) {
   const [ref, size] = useSize<HTMLDivElement>();
   const events = week.timed[index];
@@ -528,7 +529,7 @@ function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, bar
         ))}
         {fit.events.map(event => (
           <div key={event.id} style={{ height: rowHeight }} className="flex shrink-0 flex-col justify-start">
-            <EventBlock event={event} colors={colors} now={now} height={rowHeight} dayPast={day < today} small={small} big={big} />
+            <EventBlock event={event} colors={colors} now={now} height={rowHeight} dayPast={day < today} small={small} big={big} roomy={roomy} />
           </div>
         ))}
         {fit.hidden > 0 && <MoreLine hidden={fit.hidden} small={small} />}
@@ -573,8 +574,8 @@ function Agenda({ weeks, colors, now, today, shape, loading, kit, onOpen }: {
           heading: true,
           node: (
             <button type="button" onClick={() => onOpen(day)} className="flex h-full w-full min-w-0 items-end gap-3 pb-2 text-left">
-              <span className={`text-2xl font-bold uppercase tracking-wide ${isToday ? "text-primary" : "text-foreground"}`}>{heading}</span>
-              <span className="text-xl font-semibold text-foreground/70">{date}</span>
+              <span className={`text-2xl font-medium uppercase tracking-wide ${isToday ? "text-primary" : "text-foreground"}`}>{heading}</span>
+              <span className="text-xl font-medium text-foreground/70">{date}</span>
               <span className="mb-3 h-px min-w-0 flex-1 bg-foreground/15" aria-hidden="true" />
             </button>
           ),
@@ -589,10 +590,10 @@ function Agenda({ weeks, colors, now, today, shape, loading, kit, onOpen }: {
             node: (
               <button type="button" onClick={() => onOpen(day)} style={color.vars} className={`flex h-[calc(100%-6px)] w-full min-w-0 items-center gap-4 rounded-2xl px-3 text-left ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
                 <span className={`h-9 w-2 shrink-0 rounded-full ${color.dot}`} />
-                <span className={`shrink-0 font-bold tabular-nums ${shape.compact ? "w-28 text-xl" : "w-32 text-2xl"} ${color.text}`}>{when}</span>
+                <span className={`shrink-0 font-normal tabular-nums ${shape.compact ? "w-28 text-xl" : "w-32 text-2xl"} ${color.text}`}>{when}</span>
                 {work && <Briefcase className="h-6 w-6 shrink-0 text-foreground/60" aria-label="Work" />}
                 {/* Titles keep one column; the other people's dots follow the title. */}
-                <span className={`min-w-0 truncate ${shape.compact ? "text-2xl" : "text-[1.75rem] leading-tight"} ${work ? "text-foreground/75" : "font-medium text-foreground"}`}>{event.title}</span>
+                <span className={`min-w-0 truncate ${shape.compact ? "text-2xl" : "text-[1.75rem] leading-tight"} font-normal ${work ? "text-foreground/75" : "text-foreground"}`}>{event.title}</span>
                 <PeopleDots event={event} className="h-4 w-4" />
               </button>
             ),
@@ -629,7 +630,8 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
   day: string; week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; shape: Shape; tight: boolean; kit: CalendarKit; onClose: () => void;
 }) {
   const index = week.days.indexOf(day);
-  const rowHeight = shape.compact ? 52 : 64;
+  // 60, not 64: a landscape tablet's sheet then holds six rows above its pager instead of five and a gap.
+  const rowHeight = shape.compact ? 52 : 60;
   const rows = useMemo<PagedRow[]>(() => {
     if (index < 0) return [];
     const result: PagedRow[] = [];
@@ -645,10 +647,10 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
         node: (
           <div style={color.vars} className="flex w-full min-w-0 items-center gap-4">
             <span className={`h-10 w-2 shrink-0 rounded-full ${color.dot}`} />
-            <span className={`w-32 shrink-0 text-lg font-bold ${color.text}`}>{when}</span>
+            <span className={`w-32 shrink-0 text-lg font-normal ${color.text}`}>{when}</span>
             {isWorkEvent(bar.event) && <WorkMark className="h-5 w-5" />}
-            <span className={`min-w-0 flex-1 truncate text-2xl ${isWorkEvent(bar.event) ? WORK_TITLE : "font-medium"}`}>{bar.event.title}</span>
-            <span className="max-w-[10rem] shrink-0 truncate text-base font-semibold text-muted-foreground">{whoOrWhere(bar.event)}</span>
+            <span className={`min-w-0 flex-1 truncate text-2xl ${isWorkEvent(bar.event) ? WORK_TITLE : "font-normal"}`}>{bar.event.title}</span>
+            <span className="max-w-[10rem] shrink-0 truncate text-base font-medium text-muted-foreground">{whoOrWhere(bar.event)}</span>
           </div>
         ),
       });
@@ -662,10 +664,10 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
         node: (
           <div style={color.vars} className={`flex w-full min-w-0 items-center gap-4 ${status === "past" ? "opacity-45" : ""}`}>
             <span className={`h-10 w-2 shrink-0 rounded-full ${color.dot}`} />
-            <span className={`w-32 shrink-0 text-lg font-bold tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
+            <span className={`w-32 shrink-0 text-lg font-normal tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
             {isWorkEvent(event) && <WorkMark className="h-5 w-5" />}
-            <span className={`min-w-0 flex-1 truncate text-2xl ${isWorkEvent(event) ? WORK_TITLE : "font-medium"}`}>{event.title}</span>
-            <span className="max-w-[10rem] shrink-0 truncate text-base font-semibold text-muted-foreground">{whoOrWhere(event)}</span>
+            <span className={`min-w-0 flex-1 truncate text-2xl ${isWorkEvent(event) ? WORK_TITLE : "font-normal"}`}>{event.title}</span>
+            <span className="max-w-[10rem] shrink-0 truncate text-base font-medium text-muted-foreground">{whoOrWhere(event)}</span>
           </div>
         ),
       });
@@ -683,8 +685,8 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
     return (
       <div className="absolute inset-0 z-10 flex flex-row gap-4 rounded-[1.75rem] bg-white px-4 py-2 shadow-2xl dark:bg-neutral-950" role="dialog" aria-label={heading}>
         <div className="flex w-[8.5rem] shrink-0 flex-col justify-center gap-2">
-          <h2 className="truncate text-xl font-bold">{heading}</h2>
-          <button type="button" onClick={onClose} className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-muted/80 px-4 text-lg font-bold active:bg-muted" aria-label="Close">
+          <h2 className="truncate text-xl font-medium">{heading}</h2>
+          <button type="button" onClick={onClose} className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-muted/80 px-4 text-lg font-medium active:bg-muted" aria-label="Close">
             <X className="h-6 w-6" /> Close
           </button>
         </div>
@@ -696,8 +698,8 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
     <div className="absolute inset-0 z-10 flex flex-col rounded-[1.75rem] bg-white px-6 pb-4 pt-3 shadow-2xl dark:bg-neutral-950" role="dialog" aria-label={heading}>
       <div className="flex h-14 shrink-0 items-center gap-3">
         <CalendarDays className="h-7 w-7 text-primary" />
-        <h2 className="min-w-0 flex-1 truncate text-2xl font-bold">{heading}</h2>
-        <button type="button" onClick={onClose} className="flex h-12 min-w-12 items-center justify-center gap-2 rounded-2xl bg-muted/80 px-4 text-lg font-bold active:bg-muted" aria-label="Close">
+        <h2 className="min-w-0 flex-1 truncate text-2xl font-medium">{heading}</h2>
+        <button type="button" onClick={onClose} className="flex h-12 min-w-12 items-center justify-center gap-2 rounded-2xl bg-muted/80 px-4 text-lg font-medium active:bg-muted" aria-label="Close">
           <X className="h-6 w-6" /> Close
         </button>
       </div>
@@ -713,16 +715,25 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
 export function CalendarTab({ calendar, today, now, shape, kit }: {
   calendar: KioskCalendar; today: string; now: Date; shape: Shape; kit: CalendarKit;
 }) {
-  const [offset, setOffset] = useState(0);
   const [ref, size] = useSize<HTMLElement>();
   const [openDay, setOpenDay] = useState<string | null>(null);
-  useEffect(() => { setOffset(0); setOpenDay(null); }, [today]);
+  const thisMonday = mondayOf(today);
+  // At the weekend, let it be the weekend: Saturday and Sunday open on just
+  // those two days (Next shows next week). From 5 PM on Sunday the screen
+  // opens on the coming week instead, with the weekend one tap Back.
+  const weekend = today >= addDays(thisMonday, 5);
+  const sundayEvening = today === addDays(thisMonday, 6) && now.getHours() >= 17;
+  const firstPage = sundayEvening ? 1 : 0;
+  const [offset, setOffset] = useState(firstPage);
+  useEffect(() => { setOffset(firstPage); setOpenDay(null); }, [today, firstPage]);
 
   const colors = useMemo(() => calendarColors(calendar), [calendar]);
-  const thisMonday = mondayOf(today);
   const weeks = useMemo(
-    () => [layoutWeek(calendar.events, thisMonday), layoutWeek(calendar.events, addDays(thisMonday, 7))],
-    [calendar.events, thisMonday],
+    () => [
+      weekend ? layoutDays(calendar.events, [addDays(thisMonday, 5), addDays(thisMonday, 6)]) : layoutWeek(calendar.events, thisMonday),
+      layoutWeek(calendar.events, addDays(thisMonday, 7)),
+    ],
+    [calendar.events, thisMonday, weekend],
   );
   const week = weeks[offset];
   const pending = calendar.pending ?? [];
@@ -737,18 +748,18 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
   }
 
   const go = (next: number) => { setOffset(next); setOpenDay(null); };
-  const navButton = "flex h-12 shrink-0 items-center justify-center gap-1 rounded-2xl px-4 text-lg font-bold disabled:opacity-35";
+  const navButton = "flex h-12 shrink-0 items-center justify-center gap-1 rounded-2xl px-4 text-lg font-medium disabled:opacity-35";
   // A window too short for a heading row plus a day's first event (a laptop
   // browser with its toolbars): the heading and buttons move to a rail on the left.
   const tight = shape.wide && size !== null && size.height < 320;
   // A narrow portrait screen: arrows only, so the calendar names keep their room.
   const narrow = !shape.wide && size !== null && size.width < 700;
   const iconOnly = shape.compact || tight || narrow;
-  const label = offset === 0 ? "This week" : "Next week";
+  const label = offset === 0 ? (weekend ? "This weekend" : "This week") : "Next week";
   const legend = legendEntries(colors, [...week.bars.map(bar => bar.event), ...week.timed.flat()]);
   const buttons = (
     <div className="flex shrink-0 gap-2">
-      <button type="button" disabled={offset === 0} onClick={() => go(0)} className={`${navButton} bg-muted/70 active:bg-muted`} aria-label="This week">
+      <button type="button" disabled={offset === 0} onClick={() => go(0)} className={`${navButton} bg-muted/70 active:bg-muted`} aria-label={weekend ? "This weekend" : "This week"}>
         <ChevronLeft className="h-6 w-6" />{!iconOnly && <span>Back</span>}
       </button>
       <button type="button" disabled={offset === 1} onClick={() => go(1)} className={`${navButton} bg-primary text-primary-foreground active:bg-primary/90`} aria-label="Next week">
@@ -762,7 +773,7 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
   const body = nothingYet ? (
     <div className={`flex min-h-0 min-w-0 flex-1 items-center justify-center text-center ${tight ? "flex-row gap-3" : "flex-col gap-3"}`} role="status">
       <Loader2 className={`${tight ? "h-8 w-8" : "h-12 w-12"} shrink-0 animate-spin text-primary`} />
-      <p className={`${tight ? "text-2xl" : "text-3xl"} font-bold`}>Loading calendar…</p>
+      <p className={`${tight ? "text-2xl" : "text-3xl"} font-medium`}>Loading calendar…</p>
       {!tight && <p className="max-w-xl text-xl text-muted-foreground">Getting {pending.join(" and ")}. This takes a few seconds after HomeHub updates.</p>}
     </div>
   ) : shape.wide ? (
@@ -775,10 +786,9 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
     <section ref={ref} className={`relative flex h-full rounded-[1.75rem] ${tight ? "flex-row gap-3 px-3 py-2" : `flex-col ${shape.compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"}`} ${kit.GLASS}`}>
       {tight ? (
         <div className="flex w-[6.5rem] shrink-0 flex-col justify-center gap-0.5">
-          <h2 className="truncate text-lg font-bold leading-tight">{label}</h2>
-          <p className="truncate text-base font-semibold text-muted-foreground">{rangeLabel(week.days)}</p>
+          <h2 className="truncate text-lg font-medium leading-tight">{label}</h2>
           {(failed || stillLoading) && (
-            <p className={`flex items-center gap-1 truncate text-sm font-semibold ${failed ? "text-amber-700 dark:text-amber-300" : "text-sky-700 dark:text-sky-300"}`}>
+            <p className={`flex items-center gap-1 truncate text-sm font-medium ${failed ? "text-amber-700 dark:text-amber-300" : "text-sky-700 dark:text-sky-300"}`}>
               {!failed && <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
               <span className="truncate">{failed ?? stillLoading}</span>
             </p>
@@ -795,8 +805,7 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
           ) : (
             <div className={`flex shrink-0 items-center gap-3 ${shape.compact ? "h-12" : "h-14"}`}>
               <h2 className="flex min-w-0 shrink-0 items-baseline gap-3">
-                <span className="text-2xl font-bold">{shape.wide ? label : "Coming up"}</span>
-                {shape.wide && <span className="text-xl font-semibold text-muted-foreground">{rangeLabel(week.days)}</span>}
+                <span className="text-2xl font-medium">{shape.wide ? label : "Coming up"}</span>
               </h2>
               {legend && <Legend entries={legend} />}
               {/* Portrait lists both weeks and pages with its own Back/Next. */}
@@ -804,10 +813,10 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
             </div>
           )}
           {failed && (
-            <p className="mb-2 shrink-0 truncate rounded-2xl bg-amber-100 px-4 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">{failed}</p>
+            <p className="mb-2 shrink-0 truncate rounded-2xl bg-amber-100 px-4 py-2 text-lg font-medium text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">{failed}</p>
           )}
           {stillLoading && (
-            <p className="mb-2 flex shrink-0 items-center gap-2 truncate rounded-2xl bg-sky-100 px-4 py-2 text-lg font-semibold text-sky-900 dark:bg-sky-500/20 dark:text-sky-100">
+            <p className="mb-2 flex shrink-0 items-center gap-2 truncate rounded-2xl bg-sky-100 px-4 py-2 text-lg font-medium text-sky-900 dark:bg-sky-500/20 dark:text-sky-100">
               <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> {stillLoading}
             </p>
           )}

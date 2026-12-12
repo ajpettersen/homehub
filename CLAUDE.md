@@ -179,8 +179,10 @@ a browser signed in to the app. Railway env vars:
   Sorts are keyed by a hash of calendar link + title (`calendar_event_sorts`;
   no titles stored; AI rows unused for 90 days are pruned), so a series is
   sorted once and a renamed event again.
-  The screen waits at most 1.5 s for the AI; anything unsorted, failed or
-  over the daily cap counts as family. Never log event titles.
+  The switch is on by default (no row = on). The screen waits at most 1.5 s
+  for the AI; until it answers, a work-named calendar or a plainly-work title
+  is work, and anything else unsorted, failed or over the daily cap counts as
+  family. Never log event titles.
   The sort runs **even with the switch off** (so Mixed calendars' titles go
   to the sorting model for every household with calendars, and share its
   daily caps): every event the screen gets
@@ -216,6 +218,16 @@ a browser signed in to the app. Railway env vars:
   every parent and child. The first person is the main one: the event takes
   their colour, others are small dots. A calendar named only with first names
   ("Emily and Aj") gives its unclaimed events to those people.
+  Two parents where one name starts the other ("AJ" / "AJ Pettersen") show
+  as one (the lowest id) until merged (`collapseDuplicateParents`, display only).
+- **Work events are hidden by default** ("family events only" is on unless an
+  admin turns it off). Before the AI answers, a calendar named for work and a
+  title that plainly says work (`titleLooksLikeWork` in `lib/calendarSorting.ts`)
+  are hidden; keep that list narrow (no "sprint", "kickoff", "team meeting":
+  kids have those). A parent's "this is family" always wins.
+- **The wall-screen calendar at the weekend** shows only Saturday and Sunday
+  until 5 PM Sunday, then the coming week. Rows are one regular-weight title
+  line with no time (the day sheet has times); nothing in the calendar is bold.
 - **Person colours** (`home-hub-web/src/lib/personColors.ts`): `color` is the
   background; `personStyle()` adds dark or white text, whichever reads better,
   and `test:person-colors` checks the 24-colour palette at 4.5:1. Use
