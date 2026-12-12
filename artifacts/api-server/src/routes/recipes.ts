@@ -1,3 +1,4 @@
+import { recordForAccount } from "../lib/householdActivity";
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { recipesTable } from "@workspace/db";
@@ -199,6 +200,7 @@ router.post("/recipes", async (req, res): Promise<void> => {
         ...structured.value,
       })
       .returning();
+    await recordForAccount(scope, { kind: "recipe.saved", target: row.name, groupKey: "cookbook" });
     res.status(201).json(recipeToJson(row));
   } catch (err) {
     req.log.error({ err }, "Failed to create recipe");

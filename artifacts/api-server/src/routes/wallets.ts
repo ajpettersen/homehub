@@ -1,3 +1,4 @@
+import { recordForAccount } from "../lib/householdActivity";
 import { Router } from "express";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import {
@@ -135,6 +136,12 @@ router.post("/wallets/:memberId/transactions", async (req, res) => {
       occurrenceKey: null,
       createdBy: scope.clerkId,
     }).returning();
+    await recordForAccount(scope, {
+      kind: amountCents > 0 ? "wallet.added" : "wallet.taken",
+      subjectMemberId: memberId,
+      count: Math.abs(amountCents),
+      target: description,
+    });
     res.status(201).json(formatTransaction(created));
   } catch (err) {
     req.log.error({ err }, "Failed to create wallet transaction");

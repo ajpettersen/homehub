@@ -1,3 +1,4 @@
+import { recordForAccount } from "../lib/householdActivity";
 import { Router } from "express";
 import { and, asc, eq } from "drizzle-orm";
 import { db, familyMembersTable, groceryRequestsTable } from "@workspace/db";
@@ -74,6 +75,7 @@ router.post("/grocery-requests/:id/approve", async (req, res) => {
       res.status(400).json({ error: "That grocery list isn't available" });
       return;
     }
+    await recordForAccount(scope, { kind: "grocery.added", target: result.request.text, groupKey: `list:${result.request.listId}` });
     res.json({ id: String(result.request.id), status: result.request.status });
   } catch (err) {
     req.log.error({ err }, "Failed to approve grocery request");

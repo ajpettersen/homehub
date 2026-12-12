@@ -1,3 +1,4 @@
+import { WALL_SCREEN, actorForAccount, recordActivity, recordForAccount, type ActivityActor } from "../lib/householdActivity";
 import { PARENT_ONLY_MESSAGE, parentOnlyChange } from "../lib/choreEditRules";
 import { grabsFor, parseGrabFields } from "../lib/choreGrabs";
 import { Router } from "express";
@@ -748,8 +749,33 @@ router.delete("/chores/:id", async (req, res) => {
  * the app (their points come with the approval); everything else is approved
  * straight away and its points go to its child assignee now. Shared by the
  * app, the wall screen and voice so they can't drift apart.
+ *
+ * `actor` is who goes in Home → Activity: the signed-in account in the app,
+ * or "assignee" (the kid whose chore it is) at the wall screen and by voice.
+ * It's recorded after the transaction, so a feed problem can't undo it.
  */
 export async function markChoreComplete(
+  id: number,
+  scope: { householdId: number; propertyIds: number[] },
+  completedBy: string,
+  note: string | null,
+  actor: ActivityActor | "assignee" = "assignee",
+) {
+  const result = await completeChoreTx(id, scope, completedBy, note);
+  if (result.kind === "ok") {
+    await recordActivity({
+      householdId: scope.householdId,
+      kind: "chore.done",
+      actor: actor === "assignee"
+        ? (result.chore.assigneeId ? { memberId: result.chore.assigneeId, label: null } : WALL_SCREEN)
+        : actor,
+      target: result.chore.title,
+    });
+  }
+  return result;
+}
+
+async function completeChoreTx(
   id: number,
   scope: { householdId: number; propertyIds: number[] },
   completedBy: string,
@@ -791,7 +817,7 @@ export async function markChoreComplete(
     const pointsEarned = updated.status === "approved"
       ? await awardChorePoints(tx, { householdId: scope.householdId, chore: updated, createdBy: completedBy })
       : 0;
-    return { kind: "ok", status: updated.status, pointsEarned } as const;
+    return { kind: "ok", status: updated.status, pointsEarned, chore: updated } as const;
   });
 }
 
@@ -810,7 +836,7 @@ router.post("/chores/:id/complete", async (req, res) => {
     }
     const { completedBy, note } = req.body;
 
-    const result = await markChoreComplete(id, scope, completedBy ?? "Family", note ?? null);
+    const result = await markChoreComplete(id, scope, completedBy ?? "Family", note ?? null, await actorForAccount(scope.householdId, scope.clerkId));
     if (result.kind === "missing") {
       res.status(404).json({ error: "Not found" });
       return;
@@ -907,6 +933,12 @@ router.post("/chores/:id/approve", async (req, res) => {
       res.status(409).json({ error: "Chore has not been submitted for approval" });
       return;
     }
+    await recordForAccount(scope, {
+      kind: "chore.approved",
+      subjectMemberId: result.chore.assigneeId,
+      target: result.chore.title,
+      detail: result.chore.rewardCents > 0 ? `$${(result.chore.rewardCents / 100).toFixed(2)}` : null,
+    });
     res.json({ id: String(result.chore.id), status: result.chore.status });
   } catch (err) {
     req.log.error({ err }, "Failed to approve chore");

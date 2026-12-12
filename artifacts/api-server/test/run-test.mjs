@@ -57,6 +57,7 @@ const allowedTests = new Set([
     "chore-points.integration.ts",
     "kiosk-chores.integration.ts",
     "kids-batch.integration.ts",
+    "household-activity.integration.ts",
     "chore-edit-rules.test.ts",
     "member-merge.integration.ts",
 ]);

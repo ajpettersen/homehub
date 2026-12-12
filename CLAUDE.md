@@ -1176,6 +1176,30 @@ Things to know:
   Each theme also has a `family` colour reserved for things that are
   everyone's.
 
+## Home → Activity (who did what)
+
+The Home page's Activity card (`components/activity/HomeActivity.tsx`,
+`routes/activity.ts`, `lib/householdActivity.ts`, migration 0080) lists
+what the family did lately: chores checked off or approved, groceries added,
+meal plan changes, recipes saved, reminders added at the wall screen, points,
+wallet money, reward approvals and kids' requests. Things to know:
+
+- Record with `recordActivity` / `recordForAccount` *after* the action has
+  succeeded, outside its transaction. They never throw, and log only the
+  error's name. Repeats with the same `groupKey` by the same person within
+  30 minutes become one item ("Holden added 3 items to Groceries").
+- Who did it: the signed-in account's linked family member (else their
+  display name); at the wall screen, the kid whose chore or request it is; by
+  voice, "Wall screen". Store titles the household already saved, never what
+  someone said (no transcripts) or free text the action didn't keep.
+- Money, points and kids' requests are `audience = 'adults'`: only approved
+  adults linked to a parent record see them. Other family accounts see the
+  rest; cleaners see nothing. The feed is household-scoped and is never read
+  from `/api/kiosk`; the wall screen doesn't show it.
+- Kept 30 days (pruned when the feed is read). "Mark all read" is per
+  account (`household_activity_reads`); your own actions never show as new.
+  Test: `test:household-activity`.
+
 ## Data model gotchas
 
 - **Duplicate family members.** Before 2026-12-11 the first owner's sign-in

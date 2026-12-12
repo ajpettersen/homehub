@@ -54,6 +54,7 @@
     "test:chore-points": "node ./test/run-test.mjs chore-points.integration.ts",
     "test:kiosk-chores": "node ./test/run-test.mjs kiosk-chores.integration.ts",
     "test:kids-batch": "node ./test/run-test.mjs kids-batch.integration.ts",
+    "test:household-activity": "node ./test/run-test.mjs household-activity.integration.ts",
     "test:chore-edit-rules": "node ./test/run-test.mjs chore-edit-rules.test.ts",
     "test:member-merge": "node ./test/run-test.mjs member-merge.integration.ts",
     "auth": "node ./scripts/run-auth-cli.mjs",
