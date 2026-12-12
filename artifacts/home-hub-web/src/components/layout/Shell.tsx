@@ -16,6 +16,8 @@ import {
 import { useEffect, useState } from "react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
+import { appBackgroundById } from "@/lib/appBackgrounds";
+import { hslTriple } from "@/lib/themes";
 
 interface NavItem {
   /** Shown when the household has any of these tabs turned on (empty: always). */
@@ -120,6 +122,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const moreActive = phoneMore.some(item => item.isActive(location, view));
   const compactNav = preferences.appearance.density === "compact";
   const fillPage = location === "/assistant";
+  // Settings → Look & feel → Background, this device only (lib/appBackgrounds.ts).
+  const pageBackground = appBackgroundById(preferences.appearance.background);
   const navLink = (item: NavItem) => {
     const isActive = item.isActive(location, view);
     return (
@@ -141,7 +145,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <MusicProvider enabled={musicEnabled} canManageSpotify={!!me?.isAdmin}>
-    <div className={`theme-wash h-[100dvh] min-h-0 flex flex-col md:flex-row bg-background overflow-hidden ${preferences.appearance.density === "compact" ? "density-compact" : ""}`}>
+    <div
+      className={`theme-wash h-[100dvh] min-h-0 flex flex-col md:flex-row bg-background overflow-hidden ${preferences.appearance.density === "compact" ? "density-compact" : ""} ${pageBackground.id === "theme" ? "" : "app-plain"} ${pageBackground.hex ? "app-solid" : ""}`}
+      style={pageBackground.hex ? { "--app-background": hslTriple(pageBackground.hex) } as React.CSSProperties : undefined}
+    >
 
       {/* ── Desktop sidebar ── */}
       <aside className={`hidden md:flex w-64 h-[100dvh] sticky top-0 bg-card/80 backdrop-blur-xl border-r border-border flex-col shadow-sm shrink-0 overflow-y-auto [scrollbar-width:thin] ${preferences.appearance.density === "compact" ? "p-3" : "p-4"}`}>
