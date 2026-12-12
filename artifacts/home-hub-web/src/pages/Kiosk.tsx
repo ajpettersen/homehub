@@ -553,7 +553,7 @@ const HERO_WIDE = 156;
 const HERO_WIDE_SHARE = 0.18;
 /** From this width, "Coming up" (long titles) gets the wider column: 5 to 6. */
 const HOME_WIDE_SPLIT_MIN_WIDTH = 1400;
-/** The tile row goes five across (with a Cameras tile) from this width; narrower, the fifth tile waits. */
+/** The tile row goes five across (with a Cameras tile) from this width of Home (a window about 32 px wider); narrower, the fifth tile waits. */
 const HOME_FIVE_TILES_MIN_WIDTH = 1200;
 /** Today's chores on Home (landscape): shown when at least this many fit. */
 const HOME_CHORES_MIN_ROWS = 2;
@@ -824,12 +824,13 @@ function pickTiles(all: { items: HomeTileItem[] }, max: number): HomeTileItem[] 
 /**
  * Landscape's row: with today's chores listed above, who has chores only fills
  * a gap (no thermostat, no music); without the list (a short window), it comes
- * before the temperature, so the screen always says what's left to do.
+ * before the cameras and the temperature, so the screen always says what's
+ * left to do (voice still opens a camera; the alert line still flags a thermostat).
  */
 function rowTilesFor(all: { items: HomeTileItem[]; filler: HomeTileItem }, max: number, choresListed: boolean): HomeTileItem[] {
   const others = all.items.filter(item => item !== all.filler);
   if (choresListed) return others.slice(0, max);
-  const at = others.findIndex(item => item.key === "temperature");
+  const at = others.findIndex(item => item.key === "cameras" || item.key === "temperature");
   const ordered = at < 0 ? [...others, all.filler] : [...others.slice(0, at), all.filler, ...others.slice(at)];
   return ordered.slice(0, max);
 }
@@ -974,7 +975,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
     portrait: !shape.wide,
   });
   // Landscape: one row of tiles across the bottom, under both columns (four, or five on a wide screen when "Coming up" is one).
-  // Five across with cameras on a screen 1200 px wide or more (or "Coming up" as a tile on a wide one); else four.
+  // Five across with cameras when Home is 1200 px wide or more (or "Coming up" as a tile on a wide one); else four.
   // Without cameras the row is exactly as before.
   const fiveAcross = (cameras.length > 0 && width >= HOME_FIVE_TILES_MIN_WIDTH) || (width >= HOME_WIDE_SPLIT_MIN_WIDTH && tileSet.items[0]?.key === "calendar");
   const rowCols = !shape.wide ? 0 : Math.min(tileSet.items.length, fiveAcross ? 5 : 4);
