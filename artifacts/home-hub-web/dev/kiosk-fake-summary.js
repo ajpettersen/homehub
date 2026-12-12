@@ -44,6 +44,11 @@
         playlists: [tag("Brody's Hoops Mix", ["Brody"]), tag("Emma Dance Party", ["Emma"]), tag("Liam Skate Songs", ["Liam"]), tag("Family Road Trip", [])],
       });
     }
+    // Home's Cameras tile: window.__kioskFakeCameras = 0, 1 or 4 (unset: the real route, which may not exist yet).
+    if (path === "/api/kiosk/ring/cameras" && typeof window.__kioskFakeCameras === "number") {
+      const names = ["Front door", "Sport Court", "Driveway", "Cabin dock"];
+      return fakeJson({ cameras: names.slice(0, window.__kioskFakeCameras).map((name, i) => ({ key: `cam${i}`, name })) });
+    }
     if (fakeMode !== "empty" && path === "/api/kiosk/thermostats") {
       const cold = window.__kioskFakeCold;
       const at = new Date().toISOString();
