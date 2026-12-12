@@ -207,4 +207,18 @@ assert.equal(pickBestResult("how far i'll go", results)?.id, "t2");
 assert.equal(pickBestResult("taylor swift", results, "playlist")?.id, "p1", "asked for a playlist, gets one");
 assert.equal(pickBestResult("anything", { ...results, tracks: [], artists: [], albums: [], playlists: [] }), null);
 
+// Settings' playlist tags (whose each playlist is): only a Spotify id and a short list of whole, positive ids.
+{
+  const { MAX_TAGS_PER_PLAYLIST, parsePlaylistTagUpdate } = await import("../src/lib/playlistTags");
+  assert.deepEqual(parsePlaylistTagUpdate("37i9dQZF1DXcBWIGoYBM5M", [3, 7, 3]), { playlistId: "37i9dQZF1DXcBWIGoYBM5M", memberIds: [3, 7] }, "repeats are dropped");
+  assert.deepEqual(parsePlaylistTagUpdate("abc", []), { playlistId: "abc", memberIds: [] }, "no one: clears the tags");
+  assert.equal(parsePlaylistTagUpdate("../x", [1]), null, "not a Spotify id");
+  assert.equal(parsePlaylistTagUpdate("a".repeat(65), [1]), null);
+  assert.equal(parsePlaylistTagUpdate("abc", "1"), null);
+  assert.equal(parsePlaylistTagUpdate("abc", [1.5]), null);
+  assert.equal(parsePlaylistTagUpdate("abc", [0]), null);
+  assert.equal(parsePlaylistTagUpdate("abc", ["1"]), null);
+  assert.equal(parsePlaylistTagUpdate("abc", Array.from({ length: MAX_TAGS_PER_PLAYLIST + 1 }, (_, i) => i + 1)), null, "too many people");
+}
+
 console.log("music-search tests passed");

@@ -22,13 +22,16 @@ interface MusicNowPlaying {
   isPlaying: boolean; title: string; subtitle: string; imageUrl: string | null;
   durationMs: number | null; progressMs: number | null; speaker: MusicSpeaker | null; canSkip: boolean;
 }
-interface MusicPlaylist { id: string; name: string; imageUrl: string | null; trackCount: number | null }
+/** `people`: first names a parent tagged the playlist with in Settings ("Holden's"). */
+interface MusicPlaylist { id: string; name: string; imageUrl: string | null; trackCount: number | null; people?: string[] }
 interface MusicState {
   problem: string | null;
   message: string | null;
   nowPlaying: MusicNowPlaying | null;
   speakers: MusicSpeaker[];
   playlists: MusicPlaylist[];
+  /** Where music goes when nothing plays and this screen hasn't picked a place (Settings → Voice). */
+  defaultPlace?: string | null;
 }
 
 const POLL_MS = 4_000;
@@ -52,15 +55,31 @@ const CoverShapeContext = createContext<CoverShape>("tall");
 /** The gap between tiles, and the Previous / Next row with the gap above it (px). */
 const GAP_PX = 12;
 const PAGER_PX = 64 + 12;
+/** A title row at least this tall (chips, or a button beside the title) can hold the Previous / Next buttons itself (px). */
+const HEAD_PAGER_MIN_TITLE_PX = 56;
+/** ...and is wide enough to give the buttons room beside the title (px across). */
+const HEAD_PAGER_MIN_W = 560;
+/** Without its title row a panel also slims its padding from 20 to 12 px; the height that frees (px). */
+const NO_TITLE_PAD_SAVED_PX = 2 * (20 - 12);
 /** Too short for a row and the Previous / Next row: the two buttons sit beside the one row instead (px across). */
 const SIDE_PAGER_W_PX = 2 * (64 + 12);
 /** The wall screen's frosted panels over the background photo (same as pages/Kiosk.tsx). */
 const GLASS = "border border-white/40 bg-white/72 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/55";
 /** A tile's resting look on the glass. */
 const TILE_LOOK = "border-white/50 bg-white/55 active:bg-white/80 dark:border-white/10 dark:bg-white/5 dark:active:bg-white/10";
-/** Landscape screens with this much height put the full player beside the list instead of above it. */
+/**
+ * Landscape screens (the wall tablet sideways, laptops, monitors) put the
+ * player beside the list instead of above it, down to this height: below the
+ * second height (a landscape tablet with a reminder up) it's a shorter player,
+ * small art beside the title, so the list keeps the whole right side.
+ */
 const SIDE_BY_SIDE_MIN_W = 960;
-const SIDE_BY_SIDE_MIN_H = 440;
+const SIDE_BY_SIDE_MIN_H = 330;
+const SIDE_FULL_PLAYER_MIN_H = 540;
+/** A short side player shows the song's progress bar only with this much height. */
+const SIDE_PROGRESS_MIN_H = 400;
+/** Below this tab height (the keyboard up on a landscape tablet) the player steps aside while the search box has focus. */
+const PLAYER_HIDES_FOCUSED_MAX_H = 400;
 /** Below this tab height the player shrinks to a strip; below the second, a list open on its own hides it. */
 const FULL_PLAYER_MIN_H = 900;
 const PLAYER_HIDES_MAX_H = 760;
@@ -69,6 +88,8 @@ const TIGHT_RESULTS_MAX_H = 700;
 /** How long a "Playing on…" or a problem stays up. */
 const OK_MS = 4_000;
 const PROBLEM_MS = 12_000;
+/** A problem that offers other places stays up long enough to pick one. */
+const RETRY_MS = 60_000;
 const VOLUME_STEP = 5;
 /** "Connecting…" this long means a room is being woken: say it can take a moment. */
 const SLOW_MS = 5_000;
@@ -83,6 +104,12 @@ const MOVED = "the music";
 interface Place {
   key: string; name: string; detail: string; type: string;
   roomIds: string[] | null; deviceId: string | null; here?: boolean;
+  /**
+   * Spotify can play there right now: a Spotify speaker, this computer, or a
+   * Sonos room Spotify lists (itself or the room leading its group). Other
+   * rooms may still work once the server wakes them, but may not.
+   */
+  ready?: boolean;
 }
 const LAST_PLACE_KEY = "homehub.kiosk.music.lastPlace";
 
@@ -108,6 +135,18 @@ function groupPlace(group: SonosGroup, rooms: SonosRoom[]): Place {
   return { key: `group:${ids.join(",")}`, name: roomsLabel(group.roomIds, rooms), detail: `${group.roomIds.length} rooms together`, type: "speaker", roomIds: group.roomIds, deviceId: null };
 }
 
+/** The Sonos rooms Spotify can reach now: Spotify lists the room, or the room leading its group ("Kitchen + 1"). */
+function roomsSpotifySees(rooms: SonosRoom[], groups: SonosGroup[], speakers: MusicSpeaker[]): Set<string> {
+  const listed = new Set(speakers.map(speaker => placeName(speaker.name)));
+  const seen = new Set<string>();
+  for (const room of rooms) {
+    const group = groups.find(item => item.roomIds.includes(room.id));
+    const leader = group ? rooms.find(item => item.id === group.coordinatorId) : null;
+    if (listed.has(placeName(room.name)) || (leader && listed.has(placeName(leader.name)))) seen.add(room.id);
+  }
+  return seen;
+}
+
 function everywherePlace(rooms: SonosRoom[]): Place {
   return { key: "everywhere", name: "Everywhere", detail: `All ${rooms.length} Sonos rooms`, type: "everywhere", roomIds: rooms.map(room => room.id), deviceId: null };
 }
@@ -128,7 +167,37 @@ function placesFrom(rooms: SonosRoom[], groups: SonosGroup[], speakers: MusicSpe
     places.push({ key: `speaker:${speaker.id}`, name: speaker.name, detail: "Spotify speaker", type: speaker.type, roomIds: null, deviceId: speaker.id });
   }
   if (canPlayHere) places.push({ key: "here", name: "This computer", detail: `Shows in Spotify as "${DEVICE_NAME}"`, type: "computer", roomIds: null, deviceId: null, here: true });
-  return places;
+  const seen = roomsSpotifySees(rooms, groups, speakers);
+  return places.map(place => withReadiness(place, seen));
+}
+
+/** Marks whether Spotify can play there now (a group or Everywhere needs one room Spotify sees, to lead it). */
+function withReadiness(place: Place, seen: Set<string>): Place {
+  return { ...place, ready: place.roomIds ? place.roomIds.some(id => seen.has(id)) : true };
+}
+
+/**
+ * The order places are offered in: rooms playing together first (where you
+ * usually want it), then places Spotify can play on now, then rooms it can't
+ * see yet, and last the ones that didn't connect this time.
+ */
+function placeRank(place: Place, failed: ReadonlySet<string>): number {
+  if (failed.has(place.key)) return 3;
+  if (place.key.startsWith("group:")) return 0;
+  return place.ready ? 1 : 2;
+}
+
+/** A place's second line: what it is, and whether it's ready or didn't connect. */
+function placeDetail(place: Place, failed: ReadonlySet<string>): string {
+  if (failed.has(place.key)) return "Didn't connect last time";
+  if (place.roomIds && place.ready && place.key !== "everywhere" && !place.key.startsWith("group:")) return "Sonos · Ready";
+  return place.detail;
+}
+
+/** "Spotify can't reach the Sport Court. In the Spotify app…" → the first sentence, and the rest. */
+function splitMessage(text: string): { head: string; rest: string } {
+  const match = /^(.+?[.!?])\s+(.+)$/s.exec(text.trim());
+  return match ? { head: match[1], rest: match[2] } : { head: text.trim(), rest: "" };
 }
 
 function readLastPlace(): string | null {
@@ -180,8 +249,9 @@ function Art({ src, round, Icon = Music, className = "", px }: { src: string | n
   );
 }
 
-function RoundButton({ label, onClick, disabled, big, children }: {
-  label: string; onClick: () => void; disabled?: boolean; big?: boolean; children: React.ReactNode;
+/** `small`: the short side player (a landscape tablet with a reminder up): 72 px play, 64 px back and next. */
+function RoundButton({ label, onClick, disabled, big, small, children }: {
+  label: string; onClick: () => void; disabled?: boolean; big?: boolean; small?: boolean; children: React.ReactNode;
 }) {
   return (
     <button
@@ -190,8 +260,8 @@ function RoundButton({ label, onClick, disabled, big, children }: {
       onClick={onClick}
       disabled={disabled}
       className={`flex shrink-0 items-center justify-center rounded-full transition-transform active:scale-95 disabled:opacity-35 ${big
-        ? "h-24 w-24 bg-primary text-primary-foreground shadow-lg shadow-primary/30"
-        : "h-[4.5rem] w-[4.5rem] border-2 border-border bg-background text-foreground active:bg-muted"}`}
+        ? `${small ? "h-[4.5rem] w-[4.5rem]" : "h-24 w-24"} bg-primary text-primary-foreground shadow-lg shadow-primary/30`
+        : `${small ? "h-16 w-16" : "h-[4.5rem] w-[4.5rem]"} border-2 border-border bg-background text-foreground active:bg-muted`}`}
     >
       {children}
     </button>
@@ -224,16 +294,36 @@ function useTileRoom(size: TileSize, maxColumns: number) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
-  const [room, setRoom] = useState({ height: 3 * size.min + 2 * GAP_PX, columns: 2, across: 600 });
+  const titleRef = useRef<HTMLDivElement | null>(null);
+  const headRef = useRef<HTMLDivElement | null>(null);
+  const noteRef = useRef<HTMLParagraphElement | null>(null);
+  const [room, setRoom] = useState({ height: 3 * size.min + 2 * GAP_PX, columns: 2, across: 600, tallTitle: false, titlePx: 0, notePx: 0 });
+  // The title row's (and its note's) height with the gaps under them, remembered while they're left out.
+  const titlePxRef = useRef(0);
+  const tallTitleRef = useRef(false);
+  const notePxRef = useRef(0);
   const measure = useCallback(() => {
     const box = boxRef.current, panel = panelRef.current, grid = gridRef.current;
     if (!box || !panel || !grid) return;
+    const titleGone = panel.dataset.noTitle === "1";
+    const noteGone = !titleGone && panel.dataset.noNote === "1";
+    if (!titleGone && !noteGone) notePxRef.current = noteRef.current ? noteRef.current.offsetHeight + GAP_PX : 0;
+    const notePx = notePxRef.current;
+    if (!titleGone && headRef.current) titlePxRef.current = headRef.current.offsetHeight + (noteGone ? notePx : 0);
+    if (!titleGone && titleRef.current) tallTitleRef.current = titleRef.current.offsetHeight >= HEAD_PAGER_MIN_TITLE_PX;
+    const titlePx = titlePxRef.current;
+    const tallTitle = tallTitleRef.current;
     // Everything in the panel that isn't tiles (padding, title, message, top result, pager).
-    const chrome = panel.offsetHeight - grid.offsetHeight - (panel.dataset.pager === "1" ? PAGER_PX : 0);
-    const height = Math.max(0, box.clientHeight - chrome);
+    // Measured as if the title row were there, so leaving it out can't flip the decision back.
+    // scrollHeight, not offsetHeight: when the title alone is taller than the room, the panel clips it and the grid is squeezed to 0.
+    const panelPx = panel.scrollHeight + (panel.offsetHeight - panel.clientHeight);
+    const chrome = panelPx - grid.offsetHeight - (panel.dataset.pager === "1" ? PAGER_PX : 0) + (titleGone ? titlePx + NO_TITLE_PAD_SAVED_PX : noteGone ? notePx : 0);
+    // Not clamped at 0: leaving the title out adds its height back, which must start from the real shortfall.
+    const height = box.clientHeight - chrome;
     const across = grid.clientWidth - (panel.dataset.sidePager === "1" ? SIDE_PAGER_W_PX : 0);
-    const columns = Math.min(maxColumns, Math.max(2, Math.floor((across + GAP_PX) / (size.minWidth + GAP_PX))));
-    setRoom(current => (current.height === height && current.columns === columns && current.across === across ? current : { height, columns, across }));
+    const columns = columnsAcross(across, size.minWidth, maxColumns);
+    setRoom(current => (current.height === height && current.columns === columns && current.across === across && current.tallTitle === tallTitle && current.titlePx === titlePx && current.notePx === notePx
+      ? current : { height, columns, across, tallTitle, titlePx, notePx }));
   }, [size.minWidth, maxColumns]);
   // After every render too (a message line appearing changes the room), before it's painted.
   useLayoutEffect(measure);
@@ -246,7 +336,17 @@ function useTileRoom(size: TileSize, maxColumns: number) {
     observer.observe(grid);
     return () => observer.disconnect();
   }, [measure]);
-  return { boxRef, panelRef, gridRef, ...room };
+  return { boxRef, panelRef, gridRef, titleRef, headRef, noteRef, ...room };
+}
+
+/**
+ * Tile columns across a width: at least two, unless the width is under one
+ * and a half tiles (Previous / Next beside a row on a narrow panel), where
+ * two would squeeze each name down to a few letters.
+ */
+function columnsAcross(across: number, minWidth: number, maxColumns: number): number {
+  const fit = Math.floor((across + GAP_PX) / (minWidth + GAP_PX));
+  return Math.min(maxColumns, Math.max(across < minWidth * 1.5 ? 1 : 2, fit));
 }
 
 /** Whole rows of tiles that fit in a height. */
@@ -329,15 +429,25 @@ function CoverTile({ label, onClick, disabled, busy, image, round, Icon, title, 
  * The area under the player: a title row, a page of tiles that always fits,
  * and big Previous / Next buttons. Never a scrolling list.
  */
-function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extra, top, resetKey, size = ROW_TILE, maxColumns = 3 }: {
+function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extra, top, resetKey, size = ROW_TILE, maxColumns = 3, titleOptional }: {
   title: React.ReactNode; message?: string | null; alert?: boolean; items: T[]; render: (item: T) => React.ReactNode;
   keyOf: (item: T) => string; empty: React.ReactNode; extra?: React.ReactNode;
   /** Something shown above the tiles, like the top search result. */
   top?: React.ReactNode;
   resetKey: string; size?: TileSize; maxColumns?: number;
+  /** The title row may be left out when that's the difference between one row of tiles and none (the keyboard up). */
+  titleOptional?: boolean;
 }) {
-  const { boxRef, panelRef, gridRef, height, columns: fitColumns, across } = useTileRoom(size, maxColumns);
-  const columnsFor = (minWidth: number) => Math.min(maxColumns, Math.max(2, Math.floor((across + GAP_PX) / (minWidth + GAP_PX))));
+  const { boxRef, panelRef, gridRef, titleRef, headRef, noteRef, height: titledHeight, columns: fitColumns, across, tallTitle, titlePx, notePx } = useTileRoom(size, maxColumns);
+  const smallest = size === COVER_TILE ? SHELF_TILE.min : size.min;
+  const untitledHeight = titledHeight + titlePx + NO_TITLE_PAD_SAVED_PX;
+  // Short of room for one row of tiles: first the note under the title goes
+  // (the explicit-songs line), then if that's not enough the title row too.
+  const tight = !!titleOptional && !alert && !top && titlePx > 0 && rowsIn(titledHeight, smallest) === 0;
+  const noNote = tight && notePx > 0 && rowsIn(titledHeight + notePx, smallest) > 0;
+  const noTitle = tight && !noNote && rowsIn(untitledHeight, smallest) > 0;
+  const height = noTitle ? untitledHeight : noNote ? titledHeight + notePx : titledHeight;
+  const columnsFor = (minWidth: number) => columnsAcross(across, minWidth, maxColumns);
   // Cover tiles: big square pictures with the name under them when there's
   // the height for at least two rows of them (or for everything), otherwise
   // the shelf shape (picture beside the name, like Spotify's home grid), so a
@@ -370,10 +480,14 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
   // Room for one row but not for the Previous / Next row under it (a short
   // window, or the keyboard up): the buttons go beside that row instead.
   const sidePager = !onePage && rowsIn(height - PAGER_PX, tile.min) === 0 && rowsIn(height, tile.min) > 0;
-  const rows = onePage ? Math.ceil(items.length / columns) : sidePager ? 1 : rowsIn(height - PAGER_PX, tile.min);
+  // A short, wide panel whose title row is already a row of buttons (the
+  // playlists' people, the kinds of result): Previous / Next go up there
+  // when the row of them below would cost a row of tiles.
+  const headPager = !onePage && !sidePager && !noTitle && tallTitle && across >= HEAD_PAGER_MIN_W && rowsIn(height - PAGER_PX, tile.min) < rowsIn(height, tile.min);
+  const rows = onePage ? Math.ceil(items.length / columns) : sidePager ? 1 : headPager ? rowsIn(height, tile.min) : rowsIn(height - PAGER_PX, tile.min);
   const perPage = rows * columns;
   const pages = onePage || perPage === 0 ? 1 : Math.ceil(items.length / perPage);
-  const tileRoom = onePage ? height : sidePager ? height : height - PAGER_PX;
+  const tileRoom = onePage || sidePager || headPager ? height : height - PAGER_PX;
   // Cover tiles grow to use the height even on one page (bigger pictures); row tiles only on a full page.
   const grow = !onePage || size === COVER_TILE;
   const rowPx = rows === 0 ? tile.min
@@ -382,31 +496,51 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
   useEffect(() => { setPage(0); }, [resetKey]);
   const current = Math.min(page, pages - 1);
   const shown = items.slice(current * perPage, current * perPage + perPage);
+  // No room for even one row (a problem with buttons above it, the keyboard
+  // up): the panel steps aside so the photo shows instead of a title with
+  // nothing under it. It stays laid out (invisible, clipped to its space so
+  // it can't push past the screen) so it's measured again.
+  const noRoom = items.length > 0 && rows === 0;
   return (
-    <div ref={boxRef} className="flex min-h-0 flex-1 flex-col">
+    <div ref={boxRef} className={`flex min-h-0 flex-1 flex-col ${noRoom ? "overflow-hidden" : ""}`}>
     <section
       ref={panelRef}
-      data-pager={pages > 1 && !sidePager ? "1" : "0"}
+      data-pager={pages > 1 && !sidePager && !headPager ? "1" : "0"}
       data-side-pager={sidePager ? "1" : "0"}
-      className={`flex flex-col overflow-hidden rounded-[1.75rem] p-5 ${GLASS} ${onePage ? "max-h-full" : "min-h-0 flex-1"}`}
+      data-no-title={noTitle ? "1" : "0"}
+      data-no-note={noNote ? "1" : "0"}
+      aria-hidden={noRoom || undefined}
+      className={`flex flex-col overflow-hidden rounded-[1.75rem] ${noTitle ? "p-3" : "p-5"} ${GLASS} ${onePage ? "max-h-full" : "min-h-0 flex-1"} ${noRoom ? "invisible" : ""}`}
     >
-      <div className={`mb-3 flex shrink-0 items-center gap-3 ${extra ? "min-h-14" : ""}`}>
-        <div className="min-w-0 flex-1 text-base font-bold uppercase tracking-[0.12em] text-foreground/75">{title}</div>
-        {sidePager && pages > 1 && (
+      <div ref={headRef} className={`flex shrink-0 flex-col ${noTitle ? "hidden" : ""}`}>
+      <div ref={titleRef} className={`mb-3 flex shrink-0 items-center gap-3 ${extra ? "min-h-14" : ""}`}>
+        <div className="min-w-0 flex-1 truncate text-base font-bold uppercase tracking-[0.12em] text-foreground/75">{title}</div>
+        {(sidePager || headPager) && pages > 1 && (
           <span className="shrink-0 text-base font-semibold tabular-nums text-foreground/75">{current + 1} of {pages}</span>
+        )}
+        {headPager && pages > 1 && (
+          <>
+            <button type="button" onClick={() => setPage(current - 1)} disabled={current === 0} aria-label="Previous page"
+              className="flex h-14 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40">
+              <ChevronLeft className="h-8 w-8" />
+            </button>
+            <button type="button" onClick={() => setPage(current + 1)} disabled={current >= pages - 1} aria-label="Next page"
+              className="flex h-14 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-border active:bg-muted disabled:opacity-40">
+              <ChevronRight className="h-8 w-8" />
+            </button>
+          </>
         )}
         {extra}
       </div>
-      {message && (
-        <p role={alert ? "alert" : undefined} className={`mb-3 line-clamp-2 shrink-0 rounded-2xl px-4 py-2 text-lg font-semibold ${alert ? "bg-destructive/10 text-destructive dark:bg-red-500/20 dark:text-red-200" : "bg-muted/60 text-foreground/80"}`}>
+      {message && !noNote && (
+        <p ref={noteRef} role={alert ? "alert" : undefined} className={`mb-3 line-clamp-2 shrink-0 rounded-2xl px-4 py-2 text-lg font-semibold ${alert ? "bg-destructive/10 text-destructive dark:bg-red-500/20 dark:text-red-200" : "bg-muted/60 text-foreground/80"}`}>
           {message}
         </p>
       )}
+      </div>
       {top}
       <div ref={gridRef} className={`min-h-0 overflow-hidden ${onePage ? "" : "flex-1"}`}>
-        {items.length === 0 ? empty : rows === 0 ? (
-          <p className="truncate text-base leading-7 text-foreground/75">Not enough room here. Close the keyboard or make the window taller.</p>
-        ) : (
+        {items.length === 0 ? empty : noRoom ? null : (
           <div className="flex" style={{ gap: GAP_PX }}>
             <ul
               className="grid min-w-0 flex-1"
@@ -431,7 +565,7 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
           </div>
         )}
       </div>
-      {pages > 1 && !sidePager && (
+      {pages > 1 && !sidePager && !headPager && (
       <div className="mt-3 flex shrink-0 items-center gap-3">
         <button type="button" onClick={() => setPage(current - 1)} disabled={current === 0} aria-label="Previous page"
           className="flex h-16 flex-1 items-center justify-center gap-2 rounded-2xl border-2 border-border text-xl font-bold active:bg-muted disabled:opacity-40">
@@ -449,6 +583,75 @@ function PagedArea<T>({ title, message, alert, items, render, keyOf, empty, extr
   );
 }
 
+/**
+ * Whose playlists: "Everyone", then a chip per person, on one row, 56 px
+ * tall. Names longer than a chip allows are cut short; people who don't fit
+ * go behind a "More" chip that shows the next few (and then the first ones
+ * again), so a chip is never squeezed down to "H…".
+ */
+const CHIP = "h-14 max-w-[11rem] shrink-0 truncate rounded-2xl px-4 text-lg font-bold";
+function PersonChips({ names, who, onPick }: { names: string[]; who: string | null; onPick: (name: string | null) => void }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const measureRef = useRef<HTMLDivElement | null>(null);
+  const [room, setRoom] = useState<{ across: number; widths: number[] }>({ across: 0, widths: [] });
+  const [start, setStart] = useState(0);
+  const key = names.join("|");
+  const measure = useCallback(() => {
+    const box = boxRef.current, ruler = measureRef.current;
+    if (!box || !ruler) return;
+    const widths = [...ruler.children].map(child => (child as HTMLElement).offsetWidth);
+    const across = box.clientWidth;
+    setRoom(current => (current.across === across && current.widths.join() === widths.join() ? current : { across, widths }));
+  }, []);
+  useLayoutEffect(measure, [measure, key]);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [measure]);
+  // The ruler holds Everyone, More, then each person.
+  const [everyoneW = 0, moreW = 0, ...nameW] = room.widths;
+  const gap = 8;
+  const from = start < names.length ? start : 0;
+  let used = everyoneW;
+  let end = from;
+  while (end < names.length) {
+    const next = used + gap + (nameW[end] ?? 0);
+    const needsMore = end + 1 < names.length || from > 0;
+    if (next + (needsMore ? gap + moreW : 0) > room.across) break;
+    used = next;
+    end += 1;
+  }
+  // Always show at least one person, even on a very narrow panel.
+  if (end === from && from < names.length) end = from + 1;
+  const paged = end < names.length || from > 0;
+  const chip = (label: string, value: string | null) => (
+    <button key={label} type="button" onClick={() => onPick(value)} aria-pressed={who === value}
+      className={`${CHIP} ${who === value ? "bg-primary text-primary-foreground" : "bg-muted/60 text-foreground active:bg-muted"}`}>
+      {label}
+    </button>
+  );
+  return (
+    <div ref={boxRef} className="relative flex min-w-0 flex-1 gap-2 overflow-hidden" role="group" aria-label="Whose playlists">
+      <div ref={measureRef} aria-hidden className="invisible absolute left-0 top-0 flex gap-2">
+        <span className={CHIP}>Everyone</span>
+        <span className={`${CHIP} border-2`}>More</span>
+        {names.map(name => <span key={name} className={CHIP}>{name}'s</span>)}
+      </div>
+      {chip("Everyone", null)}
+      {names.slice(from, end).map(name => chip(`${name}'s`, name))}
+      {paged && (
+        <button type="button" onClick={() => setStart(end < names.length ? end : 0)} aria-label="More people"
+          className={`${CHIP} border-2 border-border text-foreground active:bg-muted`}>
+          More
+        </button>
+      )}
+    </div>
+  );
+}
+
 type ResultKind = "all" | "tracks" | "artists" | "albums" | "playlists";
 const RESULT_KINDS: Array<{ id: ResultKind; label: string }> = [
   { id: "all", label: "All" }, { id: "tracks", label: "Songs" }, { id: "artists", label: "Artists" },
@@ -462,7 +665,24 @@ type PlayWhat =
   | { action: "play"; playlistId?: string; label: string }
   | { action: "play-item"; type: MusicSearchResult["type"]; id: string; name: string; label: string };
 /** The line above the list: connecting to a room, what happened, or what went wrong and how to fix it. */
-type Status = { kind: "busy" | "ok" | "problem"; text: string };
+type Status = {
+  kind: "busy" | "ok" | "problem"; text: string;
+  /** A play that failed: offer the same music on places that work. */
+  retry?: { what: PlayWhat; from: Place; after?: () => void };
+};
+
+/**
+ * Places that didn't connect, kept while the page is open (switching tabs
+ * doesn't forget them) and for half an hour: they're offered last and not
+ * picked by themselves, until Spotify lists them again.
+ */
+const failedPlaces = new Map<string, number>();
+const FAILED_FOR_MS = 30 * 60_000;
+function failedNow(): Set<string> {
+  const now = Date.now();
+  for (const [key, at] of failedPlaces) if (now - at > FAILED_FOR_MS) failedPlaces.delete(key);
+  return new Set(failedPlaces.keys());
+}
 
 export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } = {}) {
   const [state, setState] = useState<MusicState | null>(null);
@@ -478,6 +698,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const sonos = useSonosRooms();
   const [resultKind, setResultKind] = useState<ResultKind>("all");
   const [playingKey, setPlayingKey] = useState<string | null>(null);
+  // Whose playlists to show ("Holden's"), when a parent tagged them in Settings.
+  const [person, setPerson] = useState<string | null>(null);
+  const [, setFailedTick] = useState(0);
+  const lastProblem = useRef<string | null>(null);
   const draggingVolume = useRef(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const search = useMusicSearch("/api/kiosk/music/search");
@@ -526,7 +750,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       return () => window.clearTimeout(timer);
     }
     if (!status) return;
-    const timer = window.setTimeout(() => setStatus(null), status.kind === "ok" ? OK_MS : PROBLEM_MS);
+    const timer = window.setTimeout(() => setStatus(null), status.kind === "ok" ? OK_MS : status.retry ? RETRY_MS : PROBLEM_MS);
     return () => window.clearTimeout(timer);
   }, [status]);
 
@@ -542,9 +766,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string; problem?: string } | null;
+      lastProblem.current = answer?.problem ?? null;
       return response.ok && answer?.ok === true ? null : answer?.error ?? "Spotify isn't available right now. Try again in a moment.";
     } catch {
+      lastProblem.current = "offline";
       return "No connection. Check the tablet's Wi-Fi, then try again.";
     } finally {
       setBusy(null);
@@ -587,7 +813,13 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   const rooms = sonos.available ? sonos.state?.rooms ?? [] : [];
   const groups = sonos.available ? sonos.state?.groups ?? [] : [];
-  const places = outage ? [] : placesFrom(rooms, groups, speakers, !!webPlayback);
+  const allPlaces = outage ? [] : placesFrom(rooms, groups, speakers, !!webPlayback);
+  // A place that didn't connect counts again once Spotify lists it.
+  const failed = new Set([...failedNow()].filter(key => !allPlaces.find(place => place.key === key)?.ready));
+  const places = allPlaces
+    .map((place, index) => ({ place, index }))
+    .sort((a, b) => placeRank(a.place, failed) - placeRank(b.place, failed) || a.index - b.index)
+    .map(({ place }) => place);
   const noPlaces = !outage && places.length === 0 && !activeSpeaker;
 
   // ── where the music is now ──
@@ -607,8 +839,18 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     : activeSpeaker ? places.find(place => place.deviceId === activeSpeaker.id)
       ?? { key: `speaker:${activeSpeaker.id}`, name: activeSpeaker.name, detail: "Spotify speaker", type: activeSpeaker.type, roomIds: null, deviceId: activeSpeaker.id }
     : null;
-  /** Where the next thing plays: where music is now, else the place picked last, else the only place. */
-  const target: Place | null = currentPlace ?? places.find(place => place.key === chosenKey) ?? (places.length === 1 ? places[0] : null);
+  /**
+   * Where the next thing plays: where music is now, else the place picked
+   * last on this screen, else the household's default place (Settings →
+   * Voice), else the only place. A place that didn't connect isn't picked by
+   * itself; the list of places asks instead, with the ones that work first.
+   */
+  const usable = (place: Place | undefined) => (place && !failed.has(place.key) ? place : undefined);
+  const defaultName = state.defaultPlace ? placeName(state.defaultPlace) : null;
+  const target: Place | null = usable(currentPlace ?? undefined)
+    ?? usable(places.find(place => place.key === chosenKey))
+    ?? (defaultName ? usable(places.find(place => (place.key === "everywhere" ? defaultName === "everywhere" : placeName(place.name) === defaultName))) : undefined)
+    ?? (places.length === 1 ? usable(places[0]) ?? null : null);
 
   // What the player shows: Spotify's view, else what the Sonos group plays by itself.
   const sonosOwn = !spotifyNow && sonosOnlyGroup?.nowPlaying ? sonosOnlyGroup : null;
@@ -638,7 +880,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
    * a room wakes up, then what really happened. Everything goes through the
    * one play endpoint with the place's rooms or speaker.
    */
-  const playIn = async (place: Place, what: PlayWhat): Promise<boolean> => {
+  const playIn = async (place: Place, what: PlayWhat, after?: () => void): Promise<boolean> => {
     // Already playing there through Spotify: no regrouping or waking needed.
     const alreadyThere = !!activeSpeaker && currentPlace?.key === place.key && !sonosOwn;
     let at: object = {};
@@ -655,20 +897,45 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     const { label: _label, action, ...rest } = what;
     const problem = await send(action, { ...rest, ...at });
     if (problem) {
-      setStatus({ kind: "problem", text: problem });
+      // Spotify can't reach that room: say so in one short line, offer it last
+      // from now on, and offer the places that do work right under the message.
+      const unreachable = lastProblem.current === "spotify_not_found" && !!place.roomIds;
+      if (unreachable) { failedPlaces.set(place.key, Date.now()); setFailedTick(tick => tick + 1); }
+      const text = unreachable ? `Spotify can't reach ${place.name}. ${splitMessage(problem).rest}`.trim() : problem;
+      setStatus({ kind: "problem", text, retry: alreadyThere ? undefined : { what, from: place, after } });
       return false;
     }
+    if (failedPlaces.delete(place.key)) setFailedTick(tick => tick + 1);
     remember(place);
     setStatus({ kind: "ok", text: what.label === MOVED ? `Playing on ${place.name}` : `Playing ${what.label} on ${place.name}` });
+    after?.();
     return true;
   };
 
+  /** Done choosing: put the keyboard and any list away so the player shows what's on. */
+  const finishPlay = () => {
+    search.clear();
+    searchInput.current?.blur();
+    setView("home");
+    setWaiting(null);
+  };
+
+  /** The same music on another place, from the problem line's buttons. */
+  const retryOn = async (place: Place) => {
+    const retry = status?.retry;
+    if (!retry) return;
+    setPlayingKey(place.key);
+    try { await playIn(place, retry.what, retry.after); } finally { setPlayingKey(null); }
+  };
+
   /** Plays now if it's clear where, else asks with the list of places. */
-  const playSomewhere = async (what: PlayWhat): Promise<boolean> => {
+  const playSomewhere = async (what: PlayWhat, after: () => void = finishPlay): Promise<boolean> => {
     if (noPlaces) { setStatus({ kind: "problem", text: NO_SPEAKERS }); return false; }
-    if (target) return playIn(target, what);
-    setWaiting({ label: what.label, play: async place => { if (await playIn(place, what)) closeList(); } });
+    if (target) return playIn(target, what, after);
+    setStatus(null);
+    setWaiting({ label: what.label, play: async place => { await playIn(place, what, after); } });
     setView("places");
+    searchInput.current?.blur();
     return false;
   };
 
@@ -679,11 +946,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     setPlayingKey(key);
     try {
       // The name lets the server play a Sonos Favorite of the same name when Spotify can't reach a room.
-      const ok = await playSomewhere({ action: "play-item", type: result.type, id: result.id, name: result.name, label: result.name });
-      if (ok) {
-        search.clear();
-        searchInput.current?.blur(); // put the tablet's keyboard away
-      }
+      // Once it plays (here, or on the place picked next), the search and keyboard go away.
+      await playSomewhere({ action: "play-item", type: result.type, id: result.id, name: result.name, label: result.name });
     } finally {
       setPlayingKey(null);
     }
@@ -849,7 +1113,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               label={waiting ? `Play ${waiting.label} on ${place.name}` : isNow ? `${place.name}, playing now` : `Play on ${place.name}`}
               Icon={placeIcon(place)}
               title={place.name}
-              detail={isNow ? "Playing now" : isTarget ? "Plays here next" : place.detail}
+              detail={isNow ? "Playing now" : isTarget ? "Plays here next" : placeDetail(place, failed)}
               selected={isNow || isTarget}
               busy={playingKey === place.key || (place.here && webPlayback?.status === "starting")}
               disabled={busy !== null || playingKey !== null}
@@ -904,6 +1168,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         message={search.message ?? (search.empty && !search.loading ? `Nothing found for "${search.query.trim()}".${hidden ? " Explicit songs are hidden." : ""}` : hidden)}
         alert={!!search.message}
         resetKey={`${search.query}|${resultKind}`}
+        titleOptional
         items={items}
         keyOf={item => `${item.type}:${item.id}`}
         size={covers ? COVER_TILE : ROW_TILE}
@@ -968,14 +1233,23 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   } else {
     // With Sonos connected, the household's Sonos Favorites sit beside the Spotify playlists.
     const favorites = sonos.available ? sonos.state?.favorites ?? [] : [];
-    const listItems: Array<{ spotify: MusicPlaylist } | { sonos: SonosFavorite }> = [
-      ...state.playlists.map(item => ({ spotify: item })),
-      ...favorites.map(item => ({ sonos: item })),
-    ];
+    // Whose playlists: a parent tags them in Settings; "Holden's" shows only his.
+    const tagged = [...new Set(state.playlists.flatMap(item => item.people ?? []))].sort((a, b) => a.localeCompare(b));
+    const who = person && tagged.includes(person) ? person : null;
+    const listItems: Array<{ spotify: MusicPlaylist } | { sonos: SonosFavorite }> = who
+      ? state.playlists.filter(item => item.people?.includes(who)).map(item => ({ spotify: item }))
+      : [...state.playlists.map(item => ({ spotify: item })), ...favorites.map(item => ({ sonos: item }))];
     area = (
       <PagedArea
-        title={<span className="flex items-center gap-2"><ListMusic className="h-5 w-5" /> Your playlists</span>}
-        resetKey="playlists"
+        // Tagged playlists: the people are the title row (one row, names cut short rather than wrapped), so the tiles keep their room.
+        title={tagged.length > 0 ? (
+          <span className="flex items-center gap-2 normal-case tracking-normal">
+            <ListMusic className="h-6 w-6 shrink-0" aria-hidden />
+            <PersonChips names={tagged} who={who} onPick={setPerson} />
+          </span>
+        ) : <span className="flex items-center gap-2"><ListMusic className="h-5 w-5" /> Your playlists</span>}
+        resetKey={`playlists|${who ?? ""}`}
+        titleOptional
         items={listItems}
         size={COVER_TILE}
         maxColumns={4}
@@ -998,7 +1272,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             Icon={ListMusic}
             image={playlist.imageUrl}
             title={playlist.name}
-            detail={playlist.trackCount !== null ? `${playlist.trackCount} songs` : "Playlist"}
+            detail={!who && playlist.people?.length ? `${playlist.people.join(" & ")}'s` : playlist.trackCount !== null ? `${playlist.trackCount} songs` : "Playlist"}
             busy={playingKey === `playlist:${playlist.id}`}
             disabled={outage || busy !== null || playingKey !== null}
             onClick={() => void playPlaylist(playlist)}
@@ -1016,11 +1290,17 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   // elements are kept in both layouts, so the search box never loses focus
   // when the keyboard opens.
   const { width: tabWidth, height: tabHeight } = tabSize;
-  const sideBySide = tabWidth >= SIDE_BY_SIDE_MIN_W && tabWidth > tabHeight * 1.2 && tabHeight >= SIDE_BY_SIDE_MIN_H;
+  const landscape = tabWidth >= SIDE_BY_SIDE_MIN_W && tabWidth > tabHeight * 1.2;
+  const sideBySide = landscape && tabHeight >= SIDE_BY_SIDE_MIN_H;
+  // Landscape but very short (the tablet's keyboard up): the search box and
+  // the player strip share the top row, so the controls stay one tap away
+  // while typing and the list keeps everything under them.
+  const wideShort = landscape && !sideBySide;
   const compact = !sideBySide && (searching || searchFocused || listOpen || tabHeight < FULL_PLAYER_MIN_H);
-  const hidePlayer = !sideBySide && (searching || listOpen) && tabHeight < PLAYER_HIDES_MAX_H;
-  const searchSpot = sideBySide ? "col-start-2 row-start-1" : "";
-  const playerSpot = sideBySide ? "col-start-1 row-span-2 row-start-1 self-start" : "";
+  const shortSide = sideBySide && tabHeight < SIDE_FULL_PLAYER_MIN_H;
+  const hidePlayer = !sideBySide && !wideShort && (((searching || listOpen) && tabHeight < PLAYER_HIDES_MAX_H) || (searchFocused && tabHeight < PLAYER_HIDES_FOCUSED_MAX_H));
+  const searchSpot = sideBySide ? "col-start-2 row-start-1" : wideShort ? "col-start-1 row-start-1 self-stretch" : "";
+  const playerSpot = sideBySide ? "col-start-1 row-span-2 row-start-1 self-start" : wideShort ? "col-start-2 row-start-1" : "";
   const PlaceIcon = placeIcon(currentPlace ?? target);
   const placesOpen = view === "places" || view === "rooms";
   const playBusy = busy === "play" || busy === "pause";
@@ -1034,24 +1314,63 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const whereLead = currentPlace ? (shown?.isPlaying ? "Playing on" : "Paused on") : target ? "Plays on" : "";
 
   const statusLine = status ?? (webProblem ? { kind: "problem" as const, text: webProblem } : null);
-  const statusBanner = statusLine && (
+  // A play that failed offers the same music on places that work (not while the list of places is open: it's right there).
+  const retry = statusLine?.kind === "problem" && status?.retry && view === "home" ? status.retry : null;
+  const instead = retry ? places.filter(place => place.ready && place.key !== retry.from.key && !failed.has(place.key)).slice(0, 2) : [];
+  const message = statusLine ? splitMessage(statusLine.text) : null;
+  const statusBanner = statusLine && message && (
     <div
       role={statusLine.kind === "problem" ? "alert" : "status"}
-      className={`flex min-h-16 shrink-0 items-center gap-3 rounded-2xl px-5 py-2 text-xl font-semibold ${statusLine.kind === "problem"
-        ? "bg-red-100 text-red-900 dark:bg-red-500/25 dark:text-red-100"
-        : statusLine.kind === "ok" ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/25 dark:text-emerald-100"
+      // Solid enough at night that the photo doesn't show through the words.
+      className={`flex min-h-16 shrink-0 items-start gap-x-3 gap-y-2 rounded-2xl px-5 py-3 backdrop-blur-2xl ${wideShort ? "" : "flex-wrap"} ${statusLine.kind === "problem"
+        ? "bg-red-100 text-red-900 dark:bg-red-950/85 dark:text-red-100"
+        : statusLine.kind === "ok" ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/85 dark:text-emerald-100"
         : "bg-white/80 text-foreground dark:bg-neutral-900/80"}`}
     >
-      {statusLine.kind === "busy" ? <Loader2 className="h-7 w-7 shrink-0 animate-spin text-primary" />
-        : statusLine.kind === "ok" ? <CheckCircle2 className="h-7 w-7 shrink-0" /> : <AlertCircle className="h-7 w-7 shrink-0" />}
-      <span className={`min-w-0 flex-1 leading-snug ${statusLine.text.length > 110 ? "line-clamp-3 text-lg" : "line-clamp-2"}`}>
-        {statusLine.text}
-        {statusLine.kind === "busy" && slow && <span className="font-normal text-foreground/75"> Waking a speaker can take up to 20 seconds.</span>}
+      <span className="flex h-10 shrink-0 items-center">
+        {statusLine.kind === "busy" ? <Loader2 className="h-7 w-7 animate-spin text-primary" />
+          : statusLine.kind === "ok" ? <CheckCircle2 className="h-7 w-7" /> : <AlertCircle className="h-7 w-7" />}
       </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1 py-1.5">
+        {statusLine.kind === "problem" ? (
+          <>
+            {/* One short line saying what went wrong, then what fixes it, never cut off. */}
+            <p className={`text-xl font-bold leading-snug ${wideShort ? "truncate" : ""}`}>{message.head}</p>
+            {/* With the keyboard up on a landscape tablet there's room for one line of each; all of it comes back when the keyboard goes. */}
+            {message.rest && <p className={`text-base font-medium leading-snug ${wideShort ? "line-clamp-1" : ""}`}>{message.rest}</p>}
+          </>
+        ) : (
+          <p className="line-clamp-2 text-xl font-semibold leading-snug">
+            {statusLine.text}
+            {statusLine.kind === "busy" && slow && <span className="font-normal text-foreground/75"> Waking a speaker can take up to 20 seconds.</span>}
+          </p>
+        )}
+      </div>
       {statusLine.kind !== "busy" && status && (
-        <button type="button" aria-label="Dismiss" onClick={() => setStatus(null)} className="-my-1 flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-black/10">
+        <button type="button" aria-label="Dismiss" onClick={() => setStatus(null)} className="order-2 -my-1 flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-black/10">
           <X className="h-6 w-6" />
         </button>
+      )}
+      {/* Under the message, the banner's full width, so place names are cut short as little as possible; beside it on a very short landscape screen. */}
+      {retry && (
+        <div className={`flex min-w-0 gap-2 ${wideShort ? "order-1 max-w-[50%] shrink-0 self-center" : "order-3 basis-full pl-[3.25rem]"}`}>
+          {instead.map(place => {
+            const Icon = placeIcon(place);
+            return (
+              <button key={place.key} type="button" onClick={() => void retryOn(place)} disabled={busy !== null || playingKey !== null}
+                aria-label={`Play ${retry.what.label === MOVED ? "the music" : retry.what.label} on ${place.name} instead`}
+                className="flex h-14 min-w-0 max-w-full items-center gap-2 rounded-2xl bg-primary px-4 text-lg font-bold text-primary-foreground active:scale-95 disabled:opacity-60">
+                {playingKey === place.key ? <Loader2 className="h-6 w-6 shrink-0 animate-spin" /> : <Icon className="h-6 w-6 shrink-0" />}
+                <span className="truncate">Play on {place.name}</span>
+              </button>
+            );
+          })}
+          <button type="button"
+            onClick={() => { setWaiting({ label: retry.what.label, play: async place => { await playIn(place, retry.what, retry.after); } }); setView("places"); setStatus(null); }}
+            className="flex h-14 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl border-2 border-current/30 px-4 text-lg font-bold active:bg-black/10">
+            {instead.length ? "Other places" : "Pick another place"}
+          </button>
+        </div>
       )}
     </div>
   );
@@ -1118,13 +1437,14 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   // The art is as big as the panel allows: a third of a portrait tablet's width, less beside the list.
   // Beside the list the column is narrow and the height is what runs out: the
   // rest of the player takes about 440 px, the art gets what's left.
-  const artPx = sideBySide ? Math.max(88, Math.min(160, tabHeight - 440)) : Math.max(150, Math.min(220, Math.round(tabWidth * 0.27)));
+  const artPx = shortSide ? 72 : sideBySide ? Math.max(88, Math.min(160, tabHeight - 440)) : Math.max(150, Math.min(220, Math.round(tabWidth * 0.27)));
 
   return (
     <div
       ref={tabRef}
       className={sideBySide
         ? "grid h-full min-h-0 grid-cols-[clamp(22rem,38%,32rem)_minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-3"
+        : wideShort ? "grid h-full min-h-0 grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] grid-rows-[auto_minmax(0,1fr)] gap-3"
         : "flex h-full min-h-0 flex-col gap-3"}
     >
       {outage ? (
@@ -1165,7 +1485,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       )}
 
       {hidePlayer ? null : compact ? (
-        <Panel className={`shrink-0 !p-3 ${playerSpot}`}>
+        <Panel className={`shrink-0 ${wideShort ? "!p-2" : "!p-3"} ${playerSpot}`}>
           <div className="flex items-center gap-3">
             <Art src={shown?.imageUrl} className="h-16 w-16 rounded-2xl" />
             <div className="min-w-0 flex-1">
@@ -1183,14 +1503,28 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               {playIcon(false)}
             </button>
           </div>
+          {/* Short screens (a portrait tablet with a reminder up): back, next and volume stay one tap away. */}
+          {!searching && !listOpen && !searchFocused && !wideShort && (
+            <div className="mt-3 flex items-center gap-3">
+              <button type="button" aria-label="Previous song" onClick={() => void quick("previous")} disabled={outage || !spotifyNow || !!sonosOwn}
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-border bg-background active:bg-muted disabled:opacity-35">
+                <SkipBack className="h-7 w-7" />
+              </button>
+              <button type="button" aria-label="Next song" onClick={skip} disabled={(outage && !sonosOwn) || !shown || !canSkip}
+                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-border bg-background active:bg-muted disabled:opacity-35">
+                <SkipForward className="h-7 w-7" />
+              </button>
+              <div className="min-w-0 flex-1">{volumeRow}</div>
+            </div>
+          )}
         </Panel>
       ) : (
-        <Panel className={`flex shrink-0 flex-col gap-4 ${playerSpot}`}>
-          <div className="flex items-center gap-5">
-            <Art src={shown?.imageUrl} Icon={Music} px={artPx} className="rounded-3xl shadow-lg" />
+        <Panel className={`flex shrink-0 flex-col ${shortSide ? "gap-3 !p-4" : "gap-4"} ${playerSpot}`}>
+          <div className={`flex items-center ${shortSide ? "gap-4" : "gap-5"}`}>
+            <Art src={shown?.imageUrl} Icon={Music} px={artPx} className={shortSide ? "rounded-2xl shadow-md" : "rounded-3xl shadow-lg"} />
             <div className="min-w-0 flex-1 self-stretch">
               <div className="flex h-full flex-col justify-center gap-1">
-                <p className="line-clamp-2 font-serif text-3xl font-bold leading-tight text-foreground">
+                <p className={`font-serif font-bold leading-tight text-foreground ${shortSide ? "line-clamp-1 text-2xl" : "line-clamp-2 text-3xl"}`}>
                   {shown ? shown.title : outage ? "Can't see what's playing" : "Nothing playing"}
                 </p>
                 <p className="truncate text-xl font-semibold text-foreground/75">
@@ -1202,7 +1536,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           </div>
           {sideBySide && whereButton(true)}
 
-          {spotifyNow?.durationMs && progress !== null ? (
+          {spotifyNow?.durationMs && progress !== null && (!shortSide || tabHeight >= SIDE_PROGRESS_MIN_H) ? (
             <div>
               <div className="h-2.5 overflow-hidden rounded-full bg-muted">
                 <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, (progress / spotifyNow.durationMs) * 100)}%` }} />
@@ -1213,14 +1547,14 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             </div>
           ) : null}
 
-          <div className="flex items-center justify-center gap-8">
-            <RoundButton label="Previous song" onClick={() => void quick("previous")} disabled={outage || !spotifyNow || !!sonosOwn || busy !== null}>
+          <div className={`flex items-center justify-center ${shortSide ? "gap-6" : "gap-8"}`}>
+            <RoundButton small={shortSide} label="Previous song" onClick={() => void quick("previous")} disabled={outage || !spotifyNow || !!sonosOwn}>
               <SkipBack className="h-8 w-8" />
             </RoundButton>
-            <RoundButton big label={shown?.isPlaying ? "Pause" : "Play"} onClick={togglePlay} disabled={playDisabled}>
-              {playIcon(true)}
+            <RoundButton big small={shortSide} label={shown?.isPlaying ? "Pause" : "Play"} onClick={togglePlay} disabled={playDisabled}>
+              {playIcon(!shortSide)}
             </RoundButton>
-            <RoundButton label="Next song" onClick={skip} disabled={(outage && !sonosOwn) || !shown || !canSkip || busy !== null}>
+            <RoundButton small={shortSide} label="Next song" onClick={skip} disabled={(outage && !sonosOwn) || !shown || !canSkip}>
               <SkipForward className="h-8 w-8" />
             </RoundButton>
           </div>
@@ -1229,7 +1563,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         </Panel>
       )}
 
-      <div className={`flex min-h-0 flex-col gap-3 ${sideBySide ? "col-start-2 row-start-2" : "flex-1"}`}>
+      <div className={`flex min-h-0 flex-col gap-3 ${sideBySide ? "col-start-2 row-start-2" : wideShort ? "col-span-2 row-start-2" : "flex-1"}`}>
         {statusBanner}
         {area}
       </div>

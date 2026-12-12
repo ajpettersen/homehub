@@ -5,6 +5,7 @@ import {
   householdsTable,
   kioskPhotosTable,
   kioskSettingsTable,
+  familyMembersTable,
   userProfilesTable,
   type HomeHubWebTab,
 } from "@workspace/db";
@@ -13,6 +14,7 @@ import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHouseho
 import { getAllowExplicit, saveAllowExplicit } from "../lib/kioskMusicSettings";
 import { DefaultPlaceNeedsMigration, cleanPlaceName, getDefaultPlace, saveDefaultPlace } from "../lib/voiceDefaultPlace";
 import { getMusicState } from "../lib/kioskMusic";
+import { PlaylistTagsNeedMigration, getPlaylistTags, parsePlaylistTagUpdate, savePlaylistTags } from "../lib/playlistTags";
 import { getSonosState } from "../lib/kioskSonos";
 import { spotifyConfig } from "../lib/spotifyClient";
 import { sonosConfig } from "../lib/sonosClient";
@@ -386,6 +388,69 @@ router.put("/household/kiosk-music", async (req, res) => {
     res.json({ allowExplicit, explicitLimits: EXPLICIT_LIMITS });
   } catch (err) {
     req.log.error({ err }, "Failed to save music settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * GET /api/household/playlist-tags — the household's Spotify playlists, the
+ * family, and whose each playlist is (admin only). Tags stay in HomeHub.
+ */
+router.get("/household/playlist-tags", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const spotify = spotifyConfig();
+    const [music, people, tags] = await Promise.all([
+      spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore).catch(() => null) : null,
+      db.select({ id: familyMembersTable.id, name: familyMembersTable.name, role: familyMembersTable.role, color: familyMembersTable.color })
+        .from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId)),
+      getPlaylistTags(scope.householdId),
+    ]);
+    res.json({
+      connected: !!music && !music.error,
+      playlists: (music?.playlists ?? []).map(playlist => ({ ...playlist, memberIds: tags.get(playlist.id) ?? [] })),
+      people: people.filter(person => person.role !== "pet").sort((a, b) => a.name.localeCompare(b.name)),
+    });
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name }, "Failed to load playlist tags");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/playlist-tags/:playlistId {memberIds} — whose one playlist is (admin only). */
+router.put("/household/playlist-tags/:playlistId", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const update = parsePlaylistTagUpdate(req.params.playlistId, req.body?.memberIds);
+    if (!update) {
+      res.status(400).json({ error: "Send { memberIds: [...] } for one of your playlists." });
+      return;
+    }
+    const spotify = spotifyConfig();
+    const music = spotify ? await getMusicState(scope.householdId, spotify, spotifyTokenStore).catch(() => null) : null;
+    if (!music?.playlists.some(playlist => playlist.id === update.playlistId)) {
+      res.status(404).json({ error: "That playlist isn't one of the household's." });
+      return;
+    }
+    if (update.memberIds.length) {
+      const members = await db.select({ id: familyMembersTable.id, role: familyMembersTable.role }).from(familyMembersTable)
+        .where(eq(familyMembersTable.householdId, scope.householdId));
+      const ours = new Set(members.filter(member => member.role !== "pet").map(member => member.id));
+      if (!update.memberIds.every(id => ours.has(id))) {
+        res.status(400).json({ error: "Pick people from your family." });
+        return;
+      }
+    }
+    await savePlaylistTags(scope.householdId, update.playlistId, update.memberIds);
+    res.json({ playlistId: update.playlistId, memberIds: update.memberIds });
+  } catch (err) {
+    if (err instanceof PlaylistTagsNeedMigration) {
+      res.status(503).json({ error: "Playlist tags need a database update first (migration 0063)." });
+      return;
+    }
+    req.log.error({ errName: (err as Error)?.name }, "Failed to save playlist tags");
     res.status(500).json({ error: "Internal server error" });
   }
 });

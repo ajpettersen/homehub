@@ -523,6 +523,22 @@ sees a token. Things to know:
   screen says "Connecting to …" while a room wakes, then the real outcome.
   Recently played needs `user-read-recently-played` (read-only, not granted
   today, so not shown).
+- **From a cold start** (nothing playing, no place picked yet) a tap plays on
+  the place picked last, else the household's default place (Settings →
+  Voice, `defaultPlace` on `/api/kiosk/music`), else asks "Where should it
+  play?". Places Spotify can play on now (its speakers, and Sonos rooms it
+  lists, itself or as a group's leader) come first, marked "Ready". A room
+  that answers `spotify_not_found` is shown last, never picked by itself,
+  for half an hour or until Spotify lists it again; the problem line is one
+  short sentence plus the fix, with "Play on …" buttons for places that work.
+  Sport Court failing in production is a Spotify account question (see
+  `/api/sonos/check`), not something the screen can fix.
+- **Whose playlists** (Settings → Music → Whose playlists,
+  `spotify_playlist_tags`, migration 0063, `lib/playlistTags.ts`): a household
+  admin tags each household playlist with family members; the Music tab then
+  has "Holden's", "Daphne's"… buttons. Stored only in HomeHub, never written
+  to Spotify; the wall screen gets first names only. Before the migration
+  runs there are simply no tags.
 - Voice: "play X" plays a household playlist if the name matches one,
   otherwise the best search result ("the album…", "songs by…", "the song…"
   pick the kind). The AI's `play_music` tool becomes the same action. Test:
