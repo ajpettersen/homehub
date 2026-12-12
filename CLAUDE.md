@@ -529,7 +529,7 @@ sees a token. Things to know:
   short sentence plus the fix, with "Play on …" buttons for places that work.
   Sport Court failing in production is a Spotify account question (see
   `/api/sonos/check`), not something the screen can fix.
-- **Whose playlists** (Settings → Wall Screen → Whose playlists,
+- **Whose playlists** (Settings → Music → Whose playlists,
   `spotify_playlist_tags`, migration 0063, `lib/playlistTags.ts`): a household
   admin tags each household playlist with family members; the Music tab then
   has "Holden's", "Daphne's"… buttons. Stored only in HomeHub, never written

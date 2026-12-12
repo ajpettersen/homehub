@@ -5,7 +5,7 @@ interface TaggedPlaylist { id: string; name: string; imageUrl: string | null; tr
 interface Person { id: number; name: string; color: string }
 
 /**
- * Settings → Wall Screen → Whose playlists: tag each household Spotify
+ * Settings → Music → Whose playlists: tag each household Spotify
  * playlist with the people it belongs to, so the wall screen's Music tab can
  * show "Holden's", "Daphne's"… Saved in HomeHub only; Spotify never changes.
  */
