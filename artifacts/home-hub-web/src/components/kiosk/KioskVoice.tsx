@@ -4,7 +4,7 @@ import { kioskAudioLocked, kioskMakingSound, playChime, speak, stopSpeaking } fr
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { turnEnd } from "@/lib/kioskTurn";
 import { voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
-import { noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive } from "@/lib/kioskMic";
+import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
 // and closed as soon as the clip is done (at most 10 seconds), so audio never
@@ -498,6 +498,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     const listenAt = performance.now();
     const wake = followUp ? null : recentWake();
     timing.current = lastFirstAudio.current !== null ? { lastFirstAudioMs: lastFirstAudio.current } : {};
+    if (!followUp) noteTurnStart(wake !== null);
+    Object.assign(timing.current, wakeStats(), { viaWake: wake ? 1 : 0 });
     lastFirstAudio.current = null;
     turnEndedAt.current = null;
     // Have the server fetch what an answer might need while they're still talking (reads only, nothing paid).

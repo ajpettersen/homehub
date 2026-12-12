@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
-import { micStopped, noteWakeHeard, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
+import { micStopped, noteChunkGap, noteMicSettings, noteWakeHeard, noteWakeLoad, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 
 // The wake word: the wall screen listens for the name a parent set in
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
@@ -208,6 +208,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
         } else if (message.type === "stats" && typeof message.load === "number") {
           // How hard the tablet works to listen (share of one core), for tuning.
           (window as unknown as { __homehubWakeLoad?: number }).__homehubWakeLoad = message.load;
+          noteWakeLoad(message.load);
         } else if (message.type === "wake") {
           if (busyRef.current || kioskRingingOrChiming() || Date.now() < quietUntil) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
@@ -238,8 +239,13 @@ export function useWakeWord({ busy, onWake, paired = true }: {
       const source = context.createMediaStreamSource(media);
       const node = new AudioWorkletNode(context, "homehub-wake-capture");
       const rate = context.sampleRate;
+      noteMicSettings(media.getAudioTracks()[0], rate);
       let wasPaused = false;
+      let lastPiece = 0;
       node.port.onmessage = event => {
+        const arrived = performance.now();
+        if (lastPiece) noteChunkGap(arrived - lastPiece);
+        lastPiece = arrived;
         // Not even handed to the listener while Talk is recording or an alarm or
         // chime is going. It does listen while the screen talks, so its name
         // interrupts (unless the line being said has the name in it).
