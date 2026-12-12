@@ -10,7 +10,7 @@ import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
 import { noteIssuedLine } from "../lib/voiceSpeech";
-import { prepareSpeech } from "./kioskSpeech";
+import { prepareSpeech, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
@@ -896,7 +896,7 @@ router.post("/kiosk/voice/duck", requireKioskPairing, async (req, res) => {
 function screenTimings(value: unknown): Record<string, number> | undefined {
   if (!value || typeof value !== "object") return undefined;
   const out: Record<string, number> = {};
-  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "load"] as const) {
+  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "earlyEnd", "earlyTranscribe", "load"] as const) {
     const number = (value as Record<string, unknown>)[key];
     if (typeof number === "number" && Number.isFinite(number) && number >= 0 && number <= 600_000) out[key] = Math.round(number * 100) / 100;
   }
@@ -923,6 +923,8 @@ router.post("/kiosk/voice/warm", requireKioskPairing, (req, res) => {
   if (now - (lastWarm.get(scope.householdId) ?? 0) >= WARM_EVERY_MS) {
     lastWarm.set(scope.householdId, now);
     aiDataFor(scope, dateInMaintenanceTimeZone(timeZone, new Date()), timeZone).catch(() => undefined);
+    // Only when the screen's sound works: otherwise the tablet's own voice speaks and these would go unused.
+    if (req.body?.speech === true) warmSpeechLinks();
   }
   res.status(204).end();
 });
@@ -980,6 +982,9 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           if (action.type === "timer.cancel") screenTimers = action.all ? 0 : Math.max(0, screenTimers - 1);
           done.push(outcome);
           return { ok: outcome.ok, result: outcome.reply };
+        }, (draft, passes) => {
+          // Start the answer's audio while moderation checks it; none of it is heard or kept unless it passes.
+          if (speakAhead) void prepareSpeech(scope.householdId, draft, true, passes);
         });
         // Timing only: no transcript or reply in the log.
         req.log.info({
@@ -990,7 +995,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         remember(scope.householdId, { heard, reply: result.reply });
         // Already moderated by the AI step, so speaking it needn't check again.
         noteIssuedLine(scope.householdId, result.reply);
-        // Start making the audio now; the screen asks for it right after this answer arrives.
+        // Start making the audio now (if it wasn't started alongside moderation); the screen asks for it right after this answer arrives.
         if (speakAhead) void prepareSpeech(scope.householdId, result.reply, true);
         res.json({
           heard,

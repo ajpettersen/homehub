@@ -165,10 +165,18 @@ const SERVER_SPEECH_TIMEOUT_MS = 15_000;
 let speechQueue: Promise<void> = Promise.resolve();
 
 /** One queued line. `owner` lets the voice sheet drop its own reply without touching a reminder. */
-type Line = { text: string; parts: string[]; owner: string | null; cancelled: boolean; deviceOnly?: boolean };
+type Line = { text: string; parts: string[]; owner: string | null; cancelled: boolean; deviceOnly?: boolean; onFirstSound?: (at: number) => void };
+
+/** Tells whoever asked when the line's first sound plays (performance.now() time), once. */
+function firstSound(line: Line, at: number) {
+  const tell = line.onFirstSound;
+  line.onFirstSound = undefined;
+  tell?.(at);
+}
 const pending = new Set<Line>();
 let current: Line | null = null;
-let currentSource: AudioBufferSourceNode | null = null;
+/** Everything scheduled to play for the current line (a streamed part is many small pieces). */
+const currentSources = new Set<AudioBufferSourceNode>();
 const currentFetches = new Set<AbortController>();
 
 /**
@@ -208,6 +216,7 @@ function speakWithDevice(line: Line, text = line.text): Promise<void> {
   if (!("speechSynthesis" in window) || line.cancelled) return Promise.resolve();
   return new Promise(resolve => {
     const utterance = new SpeechSynthesisUtterance(text);
+    utterance.onstart = () => firstSound(line, performance.now());
     utterance.rate = 0.95;
     utterance.lang = navigator.language || "en-US";
     // Some browsers never fire onend; don't hold the queue forever.
@@ -220,26 +229,110 @@ function speakWithDevice(line: Line, text = line.text): Promise<void> {
   });
 }
 
-async function serverAudio(text: string, ctx: AudioContext): Promise<AudioBuffer | null> {
+// The server streams each part as raw 24 kHz 16-bit mono PCM while it's
+// made (/api/kiosk/voice/speak-stream), so the first words play about a
+// second sooner than waiting for the whole clip.
+const STREAM_RATE = 24_000;
+// A little cushion before the first piece, and after a gap, so small delays between pieces don't click.
+const STREAM_LEAD_S = 0.12;
+
+/** One part being fetched: its PCM pieces so far, and whether more may come. */
+interface StreamedPart {
+  pieces: Float32Array<ArrayBuffer>[];
+  finished: boolean;
+  /** False when the server said no before any audio (the tablet's voice says that part). */
+  ok: boolean;
+  wake: () => void;
+}
+
+function streamPart(text: string): StreamedPart {
+  const part: StreamedPart = { pieces: [], finished: false, ok: true, wake: () => undefined };
   const controller = new AbortController();
   currentFetches.add(controller);
   const timer = window.setTimeout(() => controller.abort(), SERVER_SPEECH_TIMEOUT_MS);
-  try {
-    const response = await fetch("/api/kiosk/voice/speak", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-      cache: "no-store",
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
-    return await ctx.decodeAudioData(await response.arrayBuffer());
-  } catch {
-    return null;
-  } finally {
+  const done = (ok: boolean) => {
+    part.ok = part.ok && (ok || part.pieces.length > 0);
+    part.finished = true;
     window.clearTimeout(timer);
     currentFetches.delete(controller);
+    part.wake();
+  };
+  void (async () => {
+    try {
+      const response = await fetch("/api/kiosk/voice/speak-stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) return done(false);
+      const reader = response.body.getReader();
+      let carry: number | null = null; // an odd byte left over from the last piece
+      for (;;) {
+        const { value, done: ended } = await reader.read();
+        if (ended) break;
+        if (!value || value.length === 0) continue;
+        let bytes = value;
+        if (carry !== null) {
+          const joined = new Uint8Array(value.length + 1);
+          joined[0] = carry;
+          joined.set(value, 1);
+          bytes = joined;
+          carry = null;
+        }
+        if (bytes.length % 2 === 1) {
+          carry = bytes[bytes.length - 1];
+          bytes = bytes.subarray(0, bytes.length - 1);
+        }
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const samples = new Float32Array(bytes.length / 2);
+        for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+        part.pieces.push(samples);
+        part.wake();
+      }
+      done(true);
+    } catch {
+      done(false);
+    }
+  })();
+  return part;
+}
+
+/** Plays a streamed part piece by piece as it arrives; resolves when the last piece has played. */
+async function playStreamed(line: Line, part: StreamedPart, ctx: AudioContext): Promise<"played" | "failed"> {
+  let next = 0;
+  let at = 0;
+  let last: AudioBufferSourceNode | null = null;
+  for (;;) {
+    if (line.cancelled) return "played";
+    if (next < part.pieces.length) {
+      const samples = part.pieces[next++];
+      const buffer = ctx.createBuffer(1, samples.length, STREAM_RATE);
+      buffer.copyToChannel(samples, 0);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      // Late (or first): start a moment from now; otherwise right after the piece before.
+      if (at < ctx.currentTime + 0.02) at = ctx.currentTime + STREAM_LEAD_S;
+      source.start(at);
+      firstSound(line, performance.now() + Math.max(0, at - ctx.currentTime) * 1000);
+      at += buffer.duration;
+      currentSources.add(source);
+      source.onended = () => currentSources.delete(source);
+      last = source;
+      continue;
+    }
+    if (part.finished) break;
+    await new Promise<void>(resolve => { part.wake = resolve; });
   }
+  if (!last) return part.ok ? "played" : "failed";
+  const final = last;
+  await new Promise<void>(resolve => {
+    if (!currentSources.has(final)) return resolve();
+    final.addEventListener("ended", () => resolve(), { once: true });
+  });
+  return "played";
 }
 
 async function speakNow(line: Line): Promise<void> {
@@ -251,27 +344,14 @@ async function speakNow(line: Line): Promise<void> {
     const ctx = audioContext();
     // Sound still locked until a tap: only the (already primed) device voice can get through.
     if (!ctx || ctx.state !== "running") return await speakWithDevice(line);
-    // Ask for every part at once; play each as soon as it and the ones before it are ready.
-    const audios = line.parts.map(part => serverAudio(part, ctx));
+    // Ask for every part at once (the server makes them side by side); play
+    // each as it streams in, once the ones before it have been said.
+    const streams = line.parts.map(part => streamPart(part));
     for (let i = 0; i < line.parts.length; i++) {
-      const audio = await audios[i];
       if (line.cancelled) return;
-      if (!audio) {
-        // That part failed: the tablet's own voice says it.
-        await speakWithDevice(line, line.parts[i]);
-        continue;
-      }
-      await new Promise<void>(resolve => {
-        const source = ctx.createBufferSource();
-        source.buffer = audio;
-        source.connect(ctx.destination);
-        source.onended = () => {
-          if (currentSource === source) currentSource = null;
-          resolve();
-        };
-        currentSource = source;
-        source.start();
-      });
+      const outcome = await playStreamed(line, streams[i], ctx);
+      // That part failed before any audio: the tablet's own voice says it.
+      if (outcome === "failed" && !line.cancelled) await speakWithDevice(line, line.parts[i]);
     }
   } finally {
     if (current === line) current = null;
@@ -284,10 +364,10 @@ async function speakNow(line: Line): Promise<void> {
  * Says it after anything already being said. Resolves when it has been said
  * (or skipped). `owner` names who asked, so stopSpeaking(owner) can drop it.
  */
-export function speak(text: string, owner: string | null = null): Promise<void> {
+export function speak(text: string, owner: string | null = null, onFirstSound?: (at: number) => void): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
-  const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false };
+  const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false, onFirstSound };
   pending.add(line);
   const next = speechQueue.then(() => speakNow(line)).catch(() => undefined);
   speechQueue = next;
@@ -319,12 +399,14 @@ export function stopSpeaking(owner?: string): void {
   if (!current || !matches(current)) return;
   current.cancelled = true;
   for (const controller of currentFetches) controller.abort();
-  try {
-    currentSource?.stop();
-  } catch {
-    // Already stopped.
+  for (const source of currentSources) {
+    try {
+      source.stop();
+    } catch {
+      // Already stopped.
+    }
   }
-  currentSource = null;
+  currentSources.clear();
   if ("speechSynthesis" in window) window.speechSynthesis.cancel();
 }
 

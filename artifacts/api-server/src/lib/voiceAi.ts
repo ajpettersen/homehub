@@ -514,6 +514,13 @@ export async function runVoiceAi(
   context: VoiceAiContext,
   history: VoiceTurn[],
   runAction: VoiceActionRunner,
+  /**
+   * Told the answer the moment it's written, with whether it passes
+   * moderation (resolves when that's known), so its audio can start being
+   * made alongside the check. Nothing made from it may be heard or kept
+   * unless the promise resolves true.
+   */
+  onDraft?: (spoken: string, passes: Promise<boolean>) => void,
 ): Promise<VoiceAiResult> {
   const input: unknown[] = [
     {
@@ -657,7 +664,9 @@ export async function runVoiceAi(
   let flagged: boolean;
   const checkStarted = Date.now();
   try {
-    flagged = await isFlagged(client, [heard, spoken]);
+    const check = isFlagged(client, [heard, spoken]);
+    onDraft?.(spoken, check.then(result => !result, () => false));
+    flagged = await check;
     timings.moderation += Date.now() - checkStarted;
   } catch {
     // Can't check it, so don't say it.

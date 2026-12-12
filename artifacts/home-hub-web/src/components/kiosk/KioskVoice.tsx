@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
 import { kioskAudioLocked, kioskMakingSound, playChime, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
+import { turnEnd } from "@/lib/kioskTurn";
 import { noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive } from "@/lib/kioskMic";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
@@ -45,6 +46,30 @@ const FIX_CLOSE_MS = 30_000;
 /** Action types that do something (as opposed to answering), so the sheet just goes away after them. */
 const DOING = /^(timer\.(start|cancel)|reminder\.add|chore\.complete|music\.(control|volume|playlist|shuffle|more|sleep)|rooms\.|done$)/;
 /** "Thanks", "that's all", "never mind": the conversation is over, nothing to send. */
+// End of turn. After a short pause the clip so far goes to transcription
+// early (lib/kioskTurn.ts reads it): finished words end the turn as soon as
+// they're back, and that transcription is used, so the answer starts about
+// half a second sooner; words that trail off ("…and", "remind me to") wait
+// longer. Talking again throws the early copy away. Each early try is one
+// more short transcription, so there are at most two a turn.
+const EARLY_CHECK_MS = 350;
+const EARLY_MIN_SPEECH_MS = 400;
+const EARLY_TRIES = 2;
+const UNFINISHED_SILENCE_MS = 1_600;
+type Transcribed = { ok: boolean; body: { text?: string; error?: string } | null; ms: number };
+function startTranscribe(blob: Blob, signal: AbortSignal): Promise<Transcribed> {
+  const sentAt = performance.now();
+  return fetch("/api/kiosk/voice/transcribe", {
+    method: "POST",
+    headers: { "Content-Type": blob.type || "application/octet-stream" },
+    body: blob,
+    signal,
+  }).then(
+    async response => ({ ok: response.ok, body: await response.json().catch(() => null) as Transcribed["body"], ms: performance.now() - sentAt }),
+    error => { throw error; },
+  );
+}
+
 const ALL_DONE = /^(?:(?:ok(?:ay)?|no|nope|cool|great|perfect|awesome|all right|alright)[,.! ]+)*(?:thanks?(?: you)?(?: (?:so much|very much))?|that'?s (?:all|it)|that is all|never ?mind|nothing(?: else)?|no(?:pe)?(?: thanks?(?: you)?)?|all done|i'?m (?:done|good|all set)|we'?re (?:done|good)|bye|goodbye)(?:[,.! ]+(?:thanks?(?: you)?|bye))?[.!]*$/i;
 
 type VoiceAction = { type: string; [key: string]: unknown };
@@ -179,6 +204,9 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   const recorder = useRef<{ stop(): void } | null>(null);
   /** Numbers only, for tuning on the tablet; sent with /command. */
   const timing = useRef<Record<string, number>>({});
+  // When the person stopped talking, and how long until the reply's first sound (sent with the next turn).
+  const turnEndedAt = useRef<number | null>(null);
+  const lastFirstAudio = useRef<number | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const meter = useRef<{ context: AudioContext; frame: number } | null>(null);
   const stopTimer = useRef<number | null>(null);
@@ -242,7 +270,11 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     conversationActions.current.push(...actions);
     const myRun = run.current;
     // Queued after anything already being said (a reminder, say), not over it.
-    const said = next.kind === "result" && next.reply ? speak(next.reply, "voice") : Promise.resolve();
+    const endedAt = turnEndedAt.current;
+    turnEndedAt.current = null;
+    const said = next.kind === "result" && next.reply
+      ? speak(next.reply, "voice", at => { if (endedAt !== null) lastFirstAudio.current = at - endedAt; })
+      : Promise.resolve();
     const shownAt = Date.now();
     void said.then(async () => {
       // Started over (the name again, a tap) or closed meanwhile: that takes over.
@@ -324,25 +356,25 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     return { reply: matches.length === 1 ? `${timerName(matches[0])} is cancelled.` : "Timers cancelled.", action };
   }, []);
 
-  const handleClip = useCallback(async (blob: Blob) => {
-    if (cancelled.current) return;
+  const handleClip = useCallback(async (blob: Blob, early?: { result: Promise<Transcribed>; controller: AbortController }) => {
+    if (cancelled.current) { early?.controller.abort(); return; }
     const myRun = run.current;
     const controller = new AbortController();
     inFlight.current = controller;
+    // Closing the sheet stops an early transcription too.
+    if (early) controller.signal.addEventListener("abort", () => early.controller.abort(), { once: true });
     // Closed (or started over) while waiting: do nothing more for this clip.
     const stale = () => cancelled.current || run.current !== myRun;
     setPhase({ kind: "thinking", heard: null, since: Date.now() });
     let actions: VoiceAction[] = [];
     try {
-      const sentAt = performance.now();
-      const transcribed = await fetch("/api/kiosk/voice/transcribe", {
-        method: "POST",
-        headers: { "Content-Type": blob.type || "application/octet-stream" },
-        body: blob,
-        signal: controller.signal,
-      });
-      const transcript = await transcribed.json().catch(() => null) as { text?: string; error?: string } | null;
-      timing.current.transcribeMs = performance.now() - sentAt;
+      // An early transcription of this same clip (nothing was said after it) is used as is.
+      const transcribedAt = performance.now();
+      const transcribed = await (early ? early.result : startTranscribe(blob, controller.signal));
+      const transcript = transcribed.body;
+      // Early: only the time still waited after the turn ended.
+      timing.current.transcribeMs = early ? performance.now() - transcribedAt : transcribed.ms;
+      if (early) timing.current.earlyTranscribe = 1;
       if (stale()) return;
       if (!transcribed.ok) {
         finish({ kind: "error", title: "Sorry", message: transcript?.error ?? "I couldn't understand that. Try again." }, []);
@@ -435,12 +467,15 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     setPhase({ kind: "starting", followUp });
     const listenAt = performance.now();
     const wake = followUp ? null : recentWake();
-    timing.current = {};
+    timing.current = lastFirstAudio.current !== null ? { lastFirstAudioMs: lastFirstAudio.current } : {};
+    lastFirstAudio.current = null;
+    turnEndedAt.current = null;
     // Have the server fetch what an answer might need while they're still talking (reads only, nothing paid).
     void fetch("/api/kiosk/voice/warm", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ timezone: timeZone }),
+      // speech: the screen will play the server's voice, so its connection can be opened now too.
+      body: JSON.stringify({ timezone: timeZone, speech: !kioskAudioLocked() }),
     }).catch(() => undefined);
     // Quiet the music for the whole conversation, alongside listening (never waited on);
     // each follow-up keeps it down a little longer.
@@ -453,10 +488,40 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     let lastLoud = startedAt;
     let firstLoud = 0;
     let loudRun = 0;
+    // End of turn (shared microphone only): an early transcription of the clip so far.
+    let early: { lastLoud: number; result: Promise<Transcribed>; controller: AbortController } | null = null;
+    let earlyTries = 0;
+    let quietOverride = 0;
+    let peek: (() => Blob | null) | null = null;
+    let endNow: (() => void) | null = null;
+    const dropEarly = () => {
+      early?.controller.abort();
+      early = null;
+      quietOverride = 0;
+    };
+    const tryEarly = (now: number) => {
+      if (!peek || early || earlyTries >= EARLY_TRIES || now - lastLoud < EARLY_CHECK_MS || lastLoud - firstLoud < EARLY_MIN_SPEECH_MS) return;
+      const clip = peek();
+      if (!clip) return;
+      earlyTries += 1;
+      const controller = new AbortController();
+      const mine = { lastLoud, result: startTranscribe(clip, controller.signal), controller };
+      // A failed early try just means waiting for the usual silence.
+      mine.result.catch(() => undefined);
+      early = mine;
+      void mine.result.then(result => {
+        if (early !== mine || !result.ok) return;
+        const end = turnEnd(result.body?.text ?? "");
+        if (end === "finished") { timing.current.earlyEnd = 1; endNow?.(); }
+        else if (end === "unfinished") quietOverride = UNFINISHED_SILENCE_MS;
+      }, () => { if (early === mine) early = null; });
+    };
     /** One reading of the sound level (ms: how much sound it covers). True: stop now. */
     const hear = (level: number, ms: number): boolean => {
       const now = Date.now();
       if (level > SPEECH_LEVEL) {
+        // Talking again: what was sent early isn't the whole thing.
+        if (early && speechSeen) dropEarly();
         lastLoud = now;
         if (!firstLoud) firstLoud = now;
         loudRun += ms;
@@ -466,7 +531,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       } else {
         loudRun = 0;
       }
-      const quietFor = lastLoud - firstLoud < EARLY_SPEECH_MS ? EARLY_SILENCE_STOP_MS : SILENCE_STOP_MS;
+      if (speechSeen) tryEarly(now);
+      const quietFor = quietOverride || (lastLoud - firstLoud < EARLY_SPEECH_MS ? EARLY_SILENCE_STOP_MS : SILENCE_STOP_MS);
       if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > (followUp ? FOLLOW_UP_MS : NO_SPEECH_MS))) {
         gaveUp.current = !speechSeen;
         if (speechSeen) timing.current.speechEndMs = now - lastLoud;
@@ -476,8 +542,13 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     };
     const done = (clip: Blob | null) => {
       recorder.current = null;
-      if (cancelled.current) return;
+      if (speechSeen) turnEndedAt.current = performance.now() - (timing.current.speechEndMs ?? 0);
+      // Kept only if nothing was said after it.
+      const kept = early && early.lastLoud === lastLoud ? early : null;
+      if (!kept) dropEarly();
+      if (cancelled.current) { kept?.controller.abort(); return; }
       if (gaveUp.current || !clip) {
+        kept?.controller.abort();
         // Nobody followed up: go quiet, like a smart speaker does.
         if (followUp) {
           setPhase({ kind: "idle" });
@@ -487,7 +558,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         finish({ kind: "error", title: "I didn't hear anything", message: "Tap Talk and start speaking right away, close to the screen." }, []);
         return;
       }
-      void handleClip(clip);
+      void handleClip(clip, kept ?? undefined);
     };
 
     // The wake listener already has the microphone open: record from it. No second
@@ -502,6 +573,12 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
         maxMs: MAX_RECORD_MS,
         onLevel: (level, ms) => { lastChunk = performance.now(); if (!stopped && hear(level, ms)) recorder.current?.stop(); },
       });
+      peek = () => shared.peek();
+      endNow = () => {
+        if (stopped) return;
+        timing.current.speechEndMs = Date.now() - lastLoud;
+        recorder.current?.stop();
+      };
       // The wake listener's microphone stopped (a burst pause, quiet hours, the page hidden): stop too.
       // Nobody was heard talking by then: send nothing (only the pre-roll would go).
       const giveUp = () => { if (!speechSeen) gaveUp.current = true; recorder.current?.stop(); };

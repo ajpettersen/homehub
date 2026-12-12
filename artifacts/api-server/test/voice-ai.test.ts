@@ -518,6 +518,24 @@ check("everything the model says is moderated; flagged or unchecked text isn't s
   assert.equal((await runVoiceAi(acted.client, "one minute timer", context, [], runner().run)).reply, "Done.");
 });
 
+check("the draft answer is handed over with moderation's verdict, so its audio can start alongside the check", async () => {
+  const drafts: Array<{ text: string; passes: Promise<boolean> }> = [];
+  const onDraft = (text: string, passes: Promise<boolean>) => drafts.push({ text, passes });
+  const ok = fakeClient({ rounds: [[say("Eight ounces.", "general")]] });
+  await runVoiceAi(ok.client, "how many ounces in a cup", context, [], runner().run, onDraft);
+  const rude = fakeClient({ rounds: [[say("here's something rude", "unclear")]], flagged: text => text.includes("rude") });
+  await runVoiceAi(rude.client, "say something", context, [], runner().run, onDraft);
+  const down = fakeClient({ rounds: [[say("Eight ounces.", "general")]], moderationError: true });
+  await runVoiceAi(down.client, "how many ounces in a cup", context, [], runner().run, onDraft);
+  assert.deepEqual(drafts.map(d => d.text), ["Eight ounces.", "here's something rude", "Eight ounces."]);
+  assert.deepEqual(await Promise.all(drafts.map(d => d.passes)), [true, false, false]);
+  // Fixed replies (general questions off) aren't drafts: nothing to check.
+  const off = fakeClient({ rounds: [[say("The moon is far.", "general")]] });
+  const before = drafts.length;
+  await runVoiceAi(off.client, "how far is the moon", { ...context, generalQuestions: false }, [], runner().run, onDraft);
+  assert.equal(drafts.length, before);
+});
+
 check("a failed first call is thrown for the route to fall back on; a later one keeps what was done", async () => {
   const first = fakeClient({ rounds: [], chatErrorOnRound: 1 });
   await assert.rejects(runVoiceAi(first.client, "do we need to leave soon", context, [], runner().run));

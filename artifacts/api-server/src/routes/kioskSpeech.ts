@@ -11,6 +11,11 @@ import {
   speechParts,
   storeSpeech,
   synthesizeSpeech,
+  wavToPcm,
+  SPEECH_CONNECT_TIMEOUT_MS,
+  SPEECH_MODEL,
+  SPEECH_SAMPLE_RATE,
+  type RealtimeLink,
   wasIssuedLine,
   type ConnectRealtime,
   type SpeechVoice,
@@ -24,7 +29,49 @@ import {
 
 const router = Router();
 
-const connectRealtime: ConnectRealtime = (model, timeoutMs) => openRealtimeLink(model, timeoutMs);
+// Opening the Realtime WebSocket (TCP, TLS, upgrade) is a noticeable part of
+// the wait before the first word, so when someone starts talking (/voice/warm)
+// up to two connections are opened ahead (a reply goes in at most two parts)
+// and handed to the next lines spoken. An open connection costs nothing until
+// it's asked to speak; unused ones close after 20 s.
+const POOL_MAX = 2;
+const POOL_IDLE_MS = 20_000;
+interface Pooled { model: string; link: RealtimeLink; dead: boolean; timer: ReturnType<typeof setTimeout> }
+const pool: Pooled[] = [];
+let opening = 0;
+
+function takePooled(model: string): RealtimeLink | null {
+  while (pool.length) {
+    const entry = pool.shift()!;
+    clearTimeout(entry.timer);
+    if (!entry.dead && entry.model === model) return entry.link;
+    entry.link.close();
+  }
+  return null;
+}
+
+/** Opens Realtime connections ahead of the next reply (never more than POOL_MAX, open or opening). */
+export function warmSpeechLinks(model: string = SPEECH_MODEL): void {
+  for (const entry of [...pool]) if (entry.dead) pool.splice(pool.indexOf(entry), 1);
+  while (pool.length + opening < POOL_MAX) {
+    opening += 1;
+    openRealtimeLink(model, SPEECH_CONNECT_TIMEOUT_MS).then(link => {
+      const entry: Pooled = { model, link, dead: false, timer: setTimeout(() => {
+        const at = pool.indexOf(entry);
+        if (at >= 0) pool.splice(at, 1);
+        link.close();
+      }, POOL_IDLE_MS) };
+      entry.timer.unref?.();
+      link.onError(() => { entry.dead = true; });
+      pool.push(entry);
+    }, () => undefined).finally(() => { opening -= 1; });
+  }
+}
+
+const connectRealtime: ConnectRealtime = (model, timeoutMs) => {
+  const ready = takePooled(model);
+  return ready ? Promise.resolve(ready) : openRealtimeLink(model, timeoutMs);
+};
 const moderation = { moderations: { create: (body: { model: string; input: string[] }, options: { timeout: number; maxRetries: number }) => openai.moderations.create(body, options) } };
 
 export type SpeakOutcome =
@@ -36,7 +83,17 @@ export type SpeakOutcome =
  * Realtime call. `checked` lines skip moderation (the server just wrote them,
  * or they're a fixed sample); anything else is moderated first.
  */
-interface Shared { made: Promise<SpeakOutcome>; cancel: AbortController; waiting: number; prepared: boolean }
+interface Shared {
+  made: Promise<SpeakOutcome>;
+  cancel: AbortController;
+  waiting: number;
+  prepared: boolean;
+  /** Audio let out so far while it's made (see synthesizeSpeech), and who's listening. */
+  streamed: Buffer[];
+  listeners: Set<(pcm: Buffer) => void>;
+  /** Made before moderation finished: nobody hears any of it until this resolves true. */
+  gate?: Promise<boolean>;
+}
 const inFlight = new Map<string, Shared>();
 /** How long a reply made ahead keeps going with no screen asking for it. */
 const PREPARED_WAIT_MS = 6_000;
@@ -50,20 +107,39 @@ export function speakLineShared(
   householdId: number,
   text: string,
   voice: SpeechVoice,
-  options: { checked: boolean; limits: Parameters<typeof takeVoiceSlot>[0]; signal?: AbortSignal },
+  options: { checked: boolean; limits: Parameters<typeof takeVoiceSlot>[0]; signal?: AbortSignal; onAudio?: (pcm: Buffer) => void; gate?: Promise<boolean> },
 ): Promise<SpeakOutcome> {
   const key = `${householdId}\u0000${voice}\u0000${clipForSpeech(text)}`;
   let entry = inFlight.get(key);
   const joined = Boolean(entry);
   if (!entry) {
     const cancel = new AbortController();
-    const made = speakLine(householdId, text, voice, { ...options, signal: cancel.signal });
-    const created: Shared = { made, cancel, waiting: 0, prepared: false };
+    const streamed: Buffer[] = [];
+    const listeners = new Set<(pcm: Buffer) => void>();
+    const onAudio = (pcm: Buffer) => {
+      streamed.push(pcm);
+      for (const listener of listeners) listener(pcm);
+    };
+    const made = speakLine(householdId, text, voice, { ...options, signal: cancel.signal, onAudio });
+    const created: Shared = { made, cancel, waiting: 0, prepared: false, streamed, listeners, gate: options.gate };
+    // Moderation said no: stop making it at once.
+    void options.gate?.then(ok => { if (!ok) cancel.abort(); });
     inFlight.set(key, created);
     void made.finally(() => { if (inFlight.get(key) === created) inFlight.delete(key); });
     entry = created;
   }
   const shared = entry;
+  if (options.onAudio) {
+    const listener = options.onAudio;
+    void (async () => {
+      // Nothing is heard from a line moderation hasn't passed.
+      if (shared.gate && !(await shared.gate)) return;
+      // Joining part-way: hear what's already gone out, then the rest as it comes.
+      for (const pcm of shared.streamed) listener(pcm);
+      shared.listeners.add(listener);
+      void shared.made.finally(() => shared.listeners.delete(listener));
+    })();
+  }
   if (options.signal) {
     // A screen waiting for it. When every screen that asked has given up
     // (and it isn't a reply made ahead), stop the paid call too.
@@ -87,10 +163,13 @@ export function speakLineShared(
  * checks, caps and cache as asking for it; failures are left for the screen
  * to hit again and fall back from.
  */
-export async function prepareSpeech(householdId: number, text: string, checked: boolean): Promise<void> {
+export async function prepareSpeech(householdId: number, text: string, checked: boolean, gate?: Promise<boolean>): Promise<void> {
   try {
+    // An unchecked line is moderated alongside making its audio, not before:
+    // none of the audio is heard or kept unless the line passes.
+    const passes = checked ? gate : isFlagged(moderation as never, [clipForSpeech(text)]).then(flagged => flagged === false, () => false);
     const { speechVoice } = await getVoiceSettings(householdId);
-    await Promise.all(speechParts(text).map(part => speakLineShared(householdId, part, speechVoice, { checked, limits: SPEECH_LIMITS })));
+    await Promise.all(speechParts(text).map(part => speakLineShared(householdId, part, speechVoice, { checked: true, limits: SPEECH_LIMITS, gate: passes })));
   } catch {
     // The screen asks again and falls back to its own voice if it must.
   }
@@ -100,7 +179,7 @@ export async function speakLine(
   householdId: number,
   text: string,
   voice: SpeechVoice,
-  options: { checked: boolean; limits: Parameters<typeof takeVoiceSlot>[0]; signal?: AbortSignal },
+  options: { checked: boolean; limits: Parameters<typeof takeVoiceSlot>[0]; signal?: AbortSignal; onAudio?: (pcm: Buffer) => void; gate?: Promise<boolean> },
 ): Promise<SpeakOutcome> {
   const started = Date.now();
   const line = clipForSpeech(text);
@@ -114,10 +193,13 @@ export async function speakLine(
     if (flagged !== false) return fail(422, "That line can't be spoken in this voice.", flagged === null ? "moderation_failed" : "flagged");
   }
   try {
-    const result = await synthesizeSpeech(connectRealtime, line, voice, options.signal);
+    // Streamed audio only ever follows the line, which was checked above (or written by the server).
+    const result = await synthesizeSpeech(connectRealtime, line, voice, options.signal, options.onAudio);
     // What was actually said is moderated too, before anyone hears it or it's cached.
     const saidFlagged = await isFlagged(moderation as never, [result.transcript]).catch(() => null);
     if (saidFlagged !== false) return fail(502, "Couldn't make that voice just now.", saidFlagged === null ? "moderation_failed" : "flagged_output");
+    // Made alongside moderation: never kept or handed out unless it passed.
+    if (options.gate && !(await options.gate.catch(() => false))) return fail(422, "That line can't be spoken in this voice.", "flagged");
     storeSpeech(line, voice, result.audio);
     return { ok: true, audio: result.audio, cached: false, ms: Date.now() - started, outputTokens: result.outputTokens };
   } catch (err) {
@@ -164,6 +246,70 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
   } catch (err) {
     req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to speak on the wall screen");
     res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * POST /api/kiosk/voice/speak-stream {text} — the same line as raw 24 kHz
+ * 16-bit mono PCM, streamed as it's made, so the screen starts talking about
+ * a second sooner. Same checks, caps, cache and sharing as /speak; audio goes
+ * out only as far as the model's transcript matches the line. Fails before
+ * any audio with the same errors as /speak (the screen then uses its own
+ * voice); a stream that stops early just ends.
+ */
+router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) => {
+  const started = Date.now();
+  let firstAudioMs: number | null = null;
+  const begin = () => {
+    if (res.headersSent) return;
+    res.status(200);
+    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader("X-Audio-Format", `pcm16le;rate=${SPEECH_SAMPLE_RATE};channels=1`);
+    res.setHeader("Cache-Control", "no-store");
+    res.flushHeaders();
+  };
+  const send = (pcm: Buffer) => {
+    if (res.writableEnded || pcm.length === 0) return;
+    begin();
+    if (firstAudioMs === null) firstAudioMs = Date.now() - started;
+    res.write(pcm);
+  };
+  try {
+    const scope = getKioskScope(res);
+    const text = req.body?.text;
+    if (typeof text !== "string" || !text.trim() || text.length > 2_000) {
+      res.status(400).json({ error: "Send { text } (a short line)." });
+      return;
+    }
+    const { speechVoice } = await getVoiceSettings(scope.householdId);
+    const cancel = new AbortController();
+    res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
+    const outcome = await speakLineShared(scope.householdId, text, speechVoice, {
+      checked: wasIssuedLine(scope.householdId, text),
+      limits: SPEECH_LIMITS,
+      signal: cancel.signal,
+      onAudio: send,
+    });
+    // Timing and cost only: never the line itself.
+    req.log.info(
+      outcome.ok
+        ? { ms: outcome.ms, firstAudioMs, cached: outcome.cached, outputTokens: outcome.outputTokens, streamed: true }
+        : { ms: outcome.ms, firstAudioMs, reason: outcome.reason, streamed: true },
+      "Wall screen speech",
+    );
+    if (!res.headersSent) {
+      // Nothing streamed: a cached line goes out whole, a failure as an error.
+      if (!outcome.ok) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+      send(wavToPcm(outcome.audio));
+    }
+    res.end();
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to speak on the wall screen");
+    if (!res.headersSent) res.status(500).json({ error: "Internal server error" });
+    else res.end();
   }
 });
 

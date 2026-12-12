@@ -46,6 +46,8 @@ function rms(samples: Float32Array): number {
 export interface SharedRecording {
   /** Stops listening and returns the clip (WAV), or null if there was nothing. */
   stop(): Blob | null;
+  /** The clip so far (WAV), while it keeps recording; null if there's nothing yet. */
+  peek(): Blob | null;
   /** Throws it away. */
   cancel(): void;
 }
@@ -77,6 +79,9 @@ export function recordSharedMic(options: { preRollMs: number; maxMs: number; onL
       finish();
       if (!chunks.length) return null;
       return encodeWav(chunks);
+    },
+    peek() {
+      return chunks.length ? encodeWav(chunks.slice()) : null;
     },
     cancel: finish,
   };
