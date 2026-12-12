@@ -1,8 +1,8 @@
 import { SpotifyError, problemMessage, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
-import { precheckMusicCommand, runMusicCommand, spotifyLinksFor, type MusicCommand } from "./kioskMusic";
+import { getMusicState, precheckMusicCommand, runMusicCommand, spotifyLinksFor, type MusicCommand } from "./kioskMusic";
 import { relayProblemReply, relayRooms, sendToRelay } from "./sonosRelay";
 import { SonosError, sonosProblemMessage, type SonosAppConfig, type SonosTokenStore } from "./sonosClient";
-import { getSonosState, notePlayedIn, readyRoomsForSpotify, reportSpeakerEvent, spotifyWakeFailed } from "./kioskSonos";
+import { getSonosState, notePlayedIn, readyRoomsForSpotify, reportSpeakerEvent, spotifyWakeFailed, takeCommandSlot } from "./kioskSonos";
 import { roomUnreachableReply } from "./favoriteMatch";
 import { cleanPlaceName, spokenPlace } from "./musicPlaces";
 
@@ -29,17 +29,29 @@ export interface PlayLinks {
 }
 
 export type PlayInResult =
-  | { ok: true; roomNames: string[]; how: "relay" | "ready" | "group" | "helper" | "transfer" | "wake"; ms: number }
+  /** `playing`: a playlist chosen here for a plain "play music" (none was asked for), to say what started. */
+  | { ok: true; roomNames: string[]; how: "relay" | "ready" | "group" | "helper" | "transfer" | "wake"; ms: number; playing?: string }
   /** `reply` is one plain sentence for the screen or to speak. */
   | { ok: false; problem: string; reply: string; from: "spotify" | "sonos"; ms: number };
 
-export async function playIn(links: PlayLinks, roomIds: string[], command: RoomPlay): Promise<PlayInResult> {
+/** The playlist HomeHub last started for each household, for a later plain "play music" (memory only). */
+const lastPlaylist = new Map<number, string>();
+
+export function forgetLastPlaylist(householdId?: number): void {
+  if (householdId === undefined) lastPlaylist.clear();
+  else lastPlaylist.delete(householdId);
+}
+
+export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPlay): Promise<PlayInResult> {
   const { householdId, spotify, sonos, allowExplicit } = links;
+  let command = asked;
   const started = Date.now();
-  type Result = { ok: true; roomNames: string[]; how: "relay" | "ready" | "group" | "helper" | "transfer" | "wake" } | { ok: false; problem: string; reply: string; from: "spotify" | "sonos" };
+  type Result = { ok: true; roomNames: string[]; how: "relay" | "ready" | "group" | "helper" | "transfer" | "wake"; playing?: string } | { ok: false; problem: string; reply: string; from: "spotify" | "sonos" };
+  /** Where the time went on the relay route: HomeHub's own lookups, then the speaker's answer. */
+  const timing: { lookupMs?: number; relayMs?: number } = {};
   const done = (result: Result): PlayInResult => {
     const ms = Date.now() - started;
-    reportSpeakerEvent({ event: "play_in_rooms", householdId, rooms: roomIds.length, ms, outcome: result.ok ? `played_${result.how}` : result.problem });
+    reportSpeakerEvent({ event: "play_in_rooms", householdId, rooms: roomIds.length, ms, outcome: result.ok ? `played_${result.how}` : result.problem, ...timing });
     return { ...result, ms };
   };
 
@@ -53,30 +65,75 @@ export async function playIn(links: PlayLinks, roomIds: string[], command: RoomP
   //    Spotify links themselves over the home network, so an idle room needs no Spotify Connect step.
   const relay = relayRooms(householdId);
   const named = roomIds.map(id => relay.find(room => room.uuid === id));
-  const resume = command.kind === "play" && !command.playlistId;
-  if (!resume && named.length > 0 && named.every(room => room !== undefined)) {
+  if (named.length > 0 && named.every(room => room !== undefined)) {
+    // Looked up together, not one after another: the play's checks, the rooms' names and groups, and (for a
+    // play that names its music) the Spotify links. Nothing is sent to the speaker until the checks pass.
+    const statePromise = getSonosState(householdId, sonos.config, sonos.store).catch(() => null);
+    const plain = command.kind === "play" && !command.playlistId;
+    const early = plain ? null : spotifyLinksFor(householdId, command, spotify.config, spotify.store, allowExplicit)
+      .then(found => ({ found }), (error: unknown) => ({ error }));
     const refused = await checked;
     if (refused) return done(spotifyProblem(refused));
-    let links: string[];
-    try {
-      links = await spotifyLinksFor(householdId, command, spotify.config, spotify.store, allowExplicit);
-    } catch (error) {
-      return done(spotifyProblem(error));
-    }
     // Said on the screen and out loud: the Sonos account's own room names, never what the relay reported.
-    const state = await getSonosState(householdId, sonos.config, sonos.store).catch(() => null);
+    const state = await statePromise;
     const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name ?? "the speaker");
+    const place = spokenPlace(names);
+    const Place = place.charAt(0).toUpperCase() + place.slice(1);
+    let playing: string | undefined;
+    if (command.kind === "play" && !command.playlistId) {
+      // A plain "play music here". Never takes over the household's Spotify playing somewhere else (a phone,
+      // the car): that isn't the wall screen's to cut off.
+      const music = await getMusicState(householdId, spotify.config, spotify.store).catch(() => null);
+      const elsewhere = music?.nowPlaying?.isPlaying ? music.nowPlaying.speaker?.name ?? "another device" : null;
+      if (elsewhere && !names.includes(elsewhere)) {
+        return done({ ok: false, problem: "playing_elsewhere", from: "sonos", reply: `Spotify is playing on ${cleanPlaceName(elsewhere)}. Move it from there, or tell me what to play here.` });
+      }
+      // A room paused on something (and grouped with nothing else) picks it back up, on the speaker itself.
+      const group = state?.groups.find(item => item.roomIds.includes(roomIds[0]));
+      if (group?.playback === "paused" && group.roomIds.length === roomIds.length && roomIds.every(id => group.roomIds.includes(id))) {
+        try {
+          takeCommandSlot(householdId);
+        } catch (error) {
+          return done({ ok: false, problem: "rate_limited", from: "sonos", reply: sonosProblemMessage(error instanceof SonosError ? error.problem : "rate_limited") });
+        }
+        const resumed = await sendToRelay(householdId, { kind: "resume", room: roomIds[0] });
+        if (resumed.ok) {
+          notePlayedIn(householdId, roomIds);
+          return done({ ok: true, roomNames: names, how: "relay" });
+        }
+        // It may still have started: don't start something else on top of it.
+        if (resumed.problem === "relay_timeout") return done({ ok: false, problem: "relay_timeout", from: "sonos", reply: relayProblemReply("relay_timeout", Place) });
+        // Otherwise (nothing queued there after all, or the relay just went away) start the household's music.
+      }
+      // Never a silent nothing: the playlist HomeHub last played, else the first of the household's playlists.
+      if (!music || music.error) return done(spotifyProblem(music?.error ?? new SpotifyError("unavailable", "Spotify unavailable")));
+      const pick = music?.playlists.find(item => item.id === lastPlaylist.get(householdId)) ?? music?.playlists[0];
+      if (!pick) {
+        return done({ ok: false, problem: "nothing_to_play", from: "sonos", reply: `Nothing is queued in ${place}. Say what to play, like "play the Beatles".` });
+      }
+      command = { kind: "play", playlistId: pick.id, deviceId: null };
+      playing = pick.name;
+    }
+    const got = early ? await early : await spotifyLinksFor(householdId, command, spotify.config, spotify.store, allowExplicit)
+      .then(found => ({ found }), (error: unknown) => ({ error }));
+    if ("error" in got) return done(spotifyProblem(got.error));
+    const links = got.found;
+    timing.lookupMs = Date.now() - started;
+    const sentAt = Date.now();
     const result = await sendToRelay(householdId, { kind: "play", rooms: roomIds, links });
+    timing.relayMs = Date.now() - sentAt;
     if (result.ok) {
       notePlayedIn(householdId, roomIds);
-      return done({ ok: true, roomNames: names, how: "relay" });
+      if (command.kind === "play" && command.playlistId) lastPlaylist.set(householdId, command.playlistId);
+      return done({ ok: true, roomNames: names, how: "relay", playing });
     }
     // Only a play the relay never got falls back to the cloud; one that was slow may still have started, so
     // the music isn't started a second time.
     if (result.problem !== "relay_offline" && result.problem !== "relay_not_sent") {
-      const place = spokenPlace(names);
-      return done({ ok: false, problem: result.problem ?? "failed", from: "sonos", reply: relayProblemReply(result.problem, place.charAt(0).toUpperCase() + place.slice(1)) });
+      return done({ ok: false, problem: result.problem ?? "failed", from: "sonos", reply: relayProblemReply(result.problem, Place) });
     }
+    // The cloud route below: what was asked for, not the playlist chosen for the relay.
+    command = asked;
   }
 
   let ready;
@@ -112,6 +169,7 @@ export async function playIn(links: PlayLinks, roomIds: string[], command: RoomP
   // A room that only led the group for Spotify leaves now; the music stays with the rooms asked for.
   await ready.afterPlay?.().catch(() => undefined);
   notePlayedIn(householdId, roomIds);
+  if (command.kind === "play" && command.playlistId) lastPlaylist.set(householdId, command.playlistId);
   return done({ ok: true, roomNames: ready.roomNames, how: ready.how });
 }
 

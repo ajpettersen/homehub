@@ -518,16 +518,20 @@ async function loadSonos(scope: KioskScope) {
 
 /**
  * What "move it", "add the kitchen" or "everywhere" should do when no Sonos room
- * is playing: "start" Spotify in the rooms (every room idle, Spotify not playing
- * anywhere), or leave someone's Spotify alone when it's playing on another device
- * (a phone, the car): that isn't the wall screen's to take. "sonos" regroups as usual.
+ * is playing: "start" music in the rooms (Spotify not playing anywhere either),
+ * or leave someone's Spotify alone when it's playing on another device (a phone,
+ * the car): that isn't the wall screen's to take. "sonos" regroups what plays.
+ * A paused room counts as not playing: regrouping silence used to answer
+ * "Playing in the Sport Court." with nothing playing.
  */
 async function roomsMusicSource(scope: KioskScope, groups: Array<{ playback: string }>): Promise<{ kind: "sonos" | "start" } | { kind: "elsewhere"; speaker: string }> {
   if (groups.some(group => group.playback === "playing")) return { kind: "sonos" };
   const config = spotifyConfig();
   const state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null) : null;
   if (state?.nowPlaying?.isPlaying) return { kind: "elsewhere", speaker: state.nowPlaying.speaker?.name ?? "another device" };
-  return groups.every(group => group.playback === "idle") ? { kind: "start" } : { kind: "sonos" };
+  // Spotify not answering: it can't be told whether music plays elsewhere, so regroup as before rather than start.
+  if (!state || state.error) return { kind: "sonos" };
+  return { kind: "start" };
 }
 
 /**
@@ -1067,7 +1071,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const matchedStarted = Date.now();
     const outcome = await runOne(matched, scope, today, timeZone, nowTime, plain, lastPlace);
     if (outcome.ok && matched.type !== "read") forgetAiData(scope.householdId);
-    req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type }, "Wall screen voice command");
+    req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
     // Not marked as checked: matched replies can repeat what was typed or

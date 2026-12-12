@@ -6,6 +6,9 @@ import { parsePlaceRooms } from "../lib/kioskMusic";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosFavorites, getSonosState, keepRoomsReady, parseSonosCommand, playSonosFavorite, runSonosCommand } from "../lib/kioskSonos";
 import { spotifyConfig } from "../lib/spotifyClient";
+import { relayRooms } from "../lib/sonosRelay";
+import { playIn } from "../lib/playInRooms";
+import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 
 // Rooms: the wall screen as a remote for the household's Sonos speakers. It
@@ -75,6 +78,19 @@ router.post("/kiosk/sonos/:action", requireKioskPairing, async (req, res) => {
     return;
   }
   const spotify = spotifyConfig();
+  // "Start Spotify here" on a room the wall screen app's relay found: the speaker plays it itself, so an idle
+  // room needs no Spotify Connect step (lib/playInRooms.ts, the same play as voice and the Music tab).
+  if (command.kind === "spotify" && spotify && relayRooms(scope.householdId).some(room => room.uuid === command.roomId)) {
+    const played = await playIn({
+      householdId: scope.householdId,
+      spotify: { config: spotify, store: spotifyTokenStore },
+      sonos: { config, store: sonosTokenStore },
+      allowExplicit: await getAllowExplicit(scope.householdId),
+    }, [command.roomId], { kind: "play", playlistId: null, deviceId: null });
+    if (played.ok) res.json({ ok: true });
+    else res.json({ ok: false, problem: played.problem, error: played.reply });
+    return;
+  }
   try {
     await runSonosCommand(scope.householdId, command, config, sonosTokenStore, spotify ? { config: spotify, store: spotifyTokenStore } : null);
     // A volume or regroup by hand: voice mustn't later put its old volume back (only once it worked).

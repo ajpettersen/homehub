@@ -304,7 +304,7 @@ async function runOnce(householdId: number, command: SonosCommand, session: Sono
   }
 }
 
-function takeCommandSlot(householdId: number): void {
+export function takeCommandSlot(householdId: number): void {
   const now = Date.now();
   const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
   if (recent.length >= MAX_COMMANDS_PER_WINDOW) {

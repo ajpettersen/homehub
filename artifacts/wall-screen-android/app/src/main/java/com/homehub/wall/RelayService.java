@@ -54,7 +54,8 @@ public class RelayService extends Service {
     private final AtomicInteger playGeneration = new AtomicInteger();
     private final ExecutorService background = Executors.newSingleThreadExecutor();
     private volatile List<SonosLan.Room> rooms = new ArrayList<>();
-    private long roomsAt = 0;
+    private volatile long roomsAt = 0;
+    private final Object roomsLock = new Object();
 
     static void start(Context context) {
         if (token(context) == null) return;
@@ -147,7 +148,9 @@ public class RelayService extends Service {
                         results.put(result);
                     }
                 }
-                if (commands.length() > 0) refreshRooms(true);
+                // The results go back on the very next poll (that's when HomeHub says "Playing…"); the rooms are
+                // looked at again meanwhile, from one speaker, not with a slow network-wide search.
+                if (commands.length() > 0) refreshRoomsSoon();
             } catch (Unpaired unpaired) {
                 // The token was revoked in Settings: forget it and stop.
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(KEY_TOKEN).putString(KEY_STATUS, "unpaired").apply();
@@ -166,8 +169,32 @@ public class RelayService extends Service {
         stopSelf();
     }
 
+    private void refreshRoomsSoon() {
+        Thread thread = new Thread(() -> {
+            synchronized (roomsLock) {
+                try {
+                    List<SonosLan.Room> found = rooms.isEmpty() ? SonosLan.discover() : SonosLan.zoneGroupState(rooms.get(0).ip);
+                    if (!found.isEmpty()) {
+                        rooms = found;
+                        roomsAt = System.currentTimeMillis();
+                    }
+                } catch (IOException ignored) {
+                    roomsAt = 0; // Look again (with a search, if need be) before the next poll.
+                }
+            }
+        }, "rooms-refresh");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     private void refreshRooms(boolean now) {
         if (!now && System.currentTimeMillis() - roomsAt < 60_000 && !rooms.isEmpty()) return;
+        synchronized (roomsLock) {
+            refreshRoomsLocked(now);
+        }
+    }
+
+    private void refreshRoomsLocked(boolean now) {
         try {
             List<SonosLan.Room> found = rooms.isEmpty() || now ? SonosLan.discover() : SonosLan.zoneGroupState(rooms.get(0).ip);
             if (found.isEmpty() && !rooms.isEmpty()) found = SonosLan.discover();
