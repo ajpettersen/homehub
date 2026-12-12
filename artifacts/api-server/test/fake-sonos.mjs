@@ -42,6 +42,7 @@ export function createFakeSonosState(rooms = DEFAULT_ROOMS) {
     lastBodies: [],
     refusePause: false,
     delayMs: 0,
+    musicStopsWithCoordinator: false,
     /** Sonos Favorites (saved in the Sonos app) and Sonos playlists. */
     favorites: [
       { id: "fav-1", name: "Hailey's Mix", description: "Spotify playlist", service: { name: "Spotify", id: "9" } },
@@ -99,6 +100,8 @@ function regroup(state, groupId, add, remove) {
   if (keep.length === 0) return null;
   // The coordinator stays if it's still in; otherwise the music moves to a player that stays.
   const ordered = keep.includes(group.coordinatorId) ? [group.coordinatorId, ...keep.filter(p => p !== group.coordinatorId)] : keep;
+  // A test can make the music stop when its coordinator leaves (unconfirmed how real Sonos treats Spotify Connect).
+  if (state.musicStopsWithCoordinator && !keep.includes(group.coordinatorId)) return newGroup(state, ordered, { ...music, playback: "PLAYBACK_STATE_PAUSED" });
   return newGroup(state, ordered, music);
 }
 

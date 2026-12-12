@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { SonosTokenStore } from "../src/lib/sonosClient";
 import type { SpotifyTokenStore } from "../src/lib/spotifyClient";
 import {
-  KEEP_READY, SPOTIFY_WAKE, forgetKeepReady, forgetRoomSpeakers, forgetSonosCache, forgetSonosFavorites, forgetSpotifyWake,
+  HELPER_HANDOFF, KEEP_READY, SPOTIFY_WAKE, forgetKeepReady, forgetRoomSpeakers, forgetSonosCache, forgetSonosFavorites, forgetSpotifyWake,
   keepRoomsReady, readyRoomsForSpotify, reportSpeakerEventsTo, runSonosCommand, type SpeakerEvent,
 } from "../src/lib/kioskSonos";
 import { forgetMusicCache, getMusicState } from "../src/lib/kioskMusic";
@@ -62,6 +62,8 @@ const spot = {
   listed: new Set<string>(["Sport Court"]),
   active: null as null | { id: string; name: string; playing: boolean },
   takesTransfer: true,
+  /** When true, a Spotify play on a room makes its Sonos group play (as Sonos would report it). */
+  playMovesSonos: false,
   /** Extra devices, e.g. a Sonos group listed under its leader ("Kitchen + 1"). */
   extra: [] as Array<{ id: string; name: string }>,
   delayMs: 0,
@@ -103,7 +105,15 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
     spot.active = { id: body.device_ids[0], name, playing: body.play };
     return new Response(null, { status: 204 });
   }
-  if (path.startsWith("/me/player/play")) { spot.plays.push(url); return new Response(null, { status: 204 }); }
+  if (path.startsWith("/me/player/play")) {
+    spot.plays.push(url);
+    // Spotify Connect playing on a Sonos room: its Sonos group plays (Spotify, as Sonos reports it).
+    const device = new URL(url).searchParams.get("device_id");
+    const roomId = device === "sp-sport" ? SPORT : device === "sp-kitchen" ? KITCHEN : null;
+    const group = roomId ? [...fakeState.groups.values()].find((g: { playerIds: string[] }) => g.playerIds.includes(roomId)) as { playback: string; track: unknown } | undefined : undefined;
+    if (group && spot.playMovesSonos) { group.playback = "PLAYBACK_STATE_PLAYING"; group.track = { name: "Clean", artist: { name: "A" }, album: { name: "" }, imageUrl: null, service: { name: "Spotify Connect" } }; }
+    return new Response(null, { status: 204 });
+  }
   if (path === "/me/playlists") return Response.json({ items: [{ id: "dinner1", name: "Dinner", tracks: { total: 10 } }] });
   if (/^\/playlists\/\w+\/items$/.test(path)) return Response.json({ total: 1, items: [{ track: { type: "track", id: "clean1", name: "Clean", explicit: false, uri: "spotify:track:clean1", is_playable: true } }] });
   if (path === "/tracks/clean1") return Response.json({ type: "track", id: "clean1", name: "Clean", explicit: false, uri: "spotify:track:clean1" });
@@ -154,6 +164,9 @@ try {
   spot.listed = new Set(["Sport Court"]);
   await getMusicState(H, spotify.config, spotifyStore); // the Music tab's poll remembers each speaker's id
   assert.ok((await playIn(links(), [SPORT], track("clean1"))).ok);
+  // Later the music ends and the room goes idle.
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  forgetSonosCache(H);
   spot.listed.delete("Sport Court");
   spot.active = null;
   spot.transfers.length = 0;
@@ -221,7 +234,7 @@ try {
   fakeState.sonosPlaylists = [];
   played = await playIn(links(), [SPORT], track("clean1"));
   assert.equal(played.ok, false);
-  assert.ok(!played.ok && played.reply === "Spotify can't reach the Sport Court right now. In the Spotify app, tap the speaker icon and pick the Sport Court once; after that I can play there.", JSON.stringify(played));
+  assert.ok(!played.ok && played.reply === "The Sport Court isn't set up for Spotify yet. A parent can fix it once in Settings → Wall Screen → Sonos.", JSON.stringify(played));
   assert.deepEqual(events.map(e => [e.event, e.outcome]), [["sonos_favorites", undefined], ["wake_failed", "no_waker"], ["play_in_rooms", "spotify_not_found"]]);
   // What Sonos sent against what HomeHub kept, counts only: tells "no favorites" from "favorites HomeHub can't read".
   assert.deepEqual(events[0], { event: "sonos_favorites", householdId: H, favoritesSent: 0, favoritesKept: 0, playlistsSent: 0, playlistsKept: 0, spotifyFavorites: 0 });
@@ -243,6 +256,8 @@ try {
   reset();
   spot.listed = new Set();
   spot.extra = [{ id: "sp-kitchen", name: "kitchen + 1" }];
+  spot.playMovesSonos = true;
+  HELPER_HANDOFF.checkMs = 5;
   fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
   await runSonosCommand(H, { kind: "add", roomId: SPORT, toRoomId: KITCHEN }, sonosConfig, sonosStore);
   const groupWith = (id: string) => ([...fakeState.groups.values()].find((g: { playerIds: string[] }) => g.playerIds.includes(id)) as { playerIds: string[] }).playerIds;
@@ -251,8 +266,53 @@ try {
   assert.ok(played.ok && played.how === "group" && played.roomNames.join() === "Sport Court", JSON.stringify(played));
   assert.ok(spot.plays.at(-1)!.includes("device_id=sp-kitchen"), "played through the group's leader");
   assert.deepEqual(groupWith(SPORT), [SPORT], "then the Kitchen left: just the Sport Court");
-  assert.equal(events.at(-1)?.outcome, "played_group");
+  assert.ok(events.some(e => e.outcome === "played_group"));
   spot.extra = [];
+
+  // 5c. Spotify can't see the Sport Court at all, but it lists the (idle) Kitchen: Spotify plays there, the Sport
+  //     Court joins, the Kitchen leaves, and the Sport Court keeps playing.
+  HELPER_HANDOFF.checkMs = 5;
+  reset();
+  spot.playMovesSonos = true;
+  spot.listed = new Set(["Kitchen"]);
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  const groupOfRoom = (id: string) => [...fakeState.groups.values()].find((g: { playerIds: string[] }) => g.playerIds.includes(id)) as { playerIds: string[]; playback: string };
+  played = await playIn(links(), [SPORT], track("clean1"));
+  assert.ok(played.ok && played.how === "helper" && played.roomNames.join() === "Sport Court", JSON.stringify(played));
+  assert.ok(spot.plays.at(-1)!.includes("device_id=sp-kitchen"), "played through the Kitchen");
+  assert.deepEqual(groupOfRoom(SPORT).playerIds, [SPORT], "the Kitchen left");
+  assert.equal(groupOfRoom(SPORT).playback, "PLAYBACK_STATE_PLAYING", "the Sport Court kept playing");
+  assert.equal(groupOfRoom(KITCHEN).playback, "PLAYBACK_STATE_IDLE", "and the Kitchen is quiet");
+  assert.deepEqual(events.filter(e => e.event === "helper_handoff").map(e => e.outcome), ["kept_playing"]);
+  // If the music stopped when the Kitchen left (real Sonos not confirmed), the Kitchen joins again and it resumes.
+  fakeState.musicStopsWithCoordinator = true;
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  forgetSonosCache(H);
+  spot.listed = new Set(["Kitchen"]);
+  events.length = 0;
+  played = await playIn(links(), [SPORT], track("clean1"));
+  assert.ok(played.ok && played.how === "helper", JSON.stringify(played));
+  assert.deepEqual([...groupOfRoom(SPORT).playerIds].sort(), [KITCHEN, SPORT].sort(), "the Kitchen rejoined");
+  assert.equal(groupOfRoom(SPORT).playback, "PLAYBACK_STATE_PLAYING");
+  assert.deepEqual(events.filter(e => e.event === "helper_handoff").map(e => e.outcome), ["helper_rejoined"]);
+  fakeState.musicStopsWithCoordinator = false;
+  // A helper room that's playing something of its own is never borrowed.
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  await runSonosCommand(H, { kind: "remove", roomId: KITCHEN }, sonosConfig, sonosStore).catch(() => undefined);
+  groupOfRoom(KITCHEN).playback = "PLAYBACK_STATE_PLAYING";
+  forgetSonosCache(H);
+  spot.listed = new Set(["Kitchen"]);
+  fakeState.favorites = [];
+  fakeState.sonosPlaylists = [];
+  forgetSonosFavorites(H);
+  forgetSpotifyWake(H);
+  spot.plays.length = 0;
+  played = await playIn(links(), [SPORT], track("clean1"));
+  assert.equal(played.ok, false, JSON.stringify(played));
+  assert.equal(spot.plays.length, 0, "nothing played in the busy Kitchen");
+  fakeState.favorites = savedFavs;
+  fakeState.sonosPlaylists = savedLists;
+  spot.playMovesSonos = false;
 
   // 6. Latency: the checks, Sonos's groups and Spotify's devices are looked up together, not one after another.
   reset();

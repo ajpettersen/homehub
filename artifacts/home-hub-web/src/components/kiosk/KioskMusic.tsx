@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
+import { KioskSonosFix } from "@/components/kiosk/KioskSonosFix";
 import { SonosRooms, useSonosRooms, type SonosFavorite, type SonosGroup, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
 import {
@@ -669,6 +670,8 @@ type Status = {
   kind: "busy" | "ok" | "problem"; text: string;
   /** A play that failed: offer the same music on places that work. */
   retry?: { what: PlayWhat; from: Place; after?: () => void };
+  /** A Sonos room Spotify can't reach yet: calm, not an error, with a "Fix" button for the one-time steps. */
+  setup?: string;
 };
 
 /**
@@ -689,6 +692,8 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
+  /** The Sonos room whose one-time Spotify set-up steps are open ("Fix Sport Court"). */
+  const [fixRoom, setFixRoom] = useState<string | null>(null);
   const [volume, setVolume] = useState<number | null>(null);
   const [view, setView] = useState<View>("home");
   // Something chosen with nowhere to play it yet: the place list plays it once a place is picked.
@@ -901,8 +906,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       // from now on, and offer the places that do work right under the message.
       const unreachable = lastProblem.current === "spotify_not_found" && !!place.roomIds;
       if (unreachable) { failedPlaces.set(place.key, Date.now()); setFailedTick(tick => tick + 1); }
-      const text = unreachable ? `Spotify can't reach ${place.name}. ${splitMessage(problem).rest}`.trim() : problem;
-      setStatus({ kind: "problem", text, retry: alreadyThere ? undefined : { what, from: place, after } });
+      setStatus({ kind: "problem", text: problem, retry: alreadyThere ? undefined : { what, from: place, after }, setup: unreachable ? place.name : undefined });
       return false;
     }
     if (failedPlaces.delete(place.key)) setFailedTick(tick => tick + 1);
@@ -1323,7 +1327,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       role={statusLine.kind === "problem" ? "alert" : "status"}
       // Solid enough at night that the photo doesn't show through the words.
       className={`flex min-h-16 shrink-0 items-start gap-x-3 gap-y-2 rounded-2xl px-5 py-3 backdrop-blur-2xl ${wideShort ? "" : "flex-wrap"} ${statusLine.kind === "problem"
-        ? "bg-red-100 text-red-900 dark:bg-red-950/85 dark:text-red-100"
+        ? (status?.setup ? "bg-amber-100 text-amber-950 dark:bg-amber-950/85 dark:text-amber-50" : "bg-red-100 text-red-900 dark:bg-red-950/85 dark:text-red-100")
         : statusLine.kind === "ok" ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/85 dark:text-emerald-100"
         : "bg-white/80 text-foreground dark:bg-neutral-900/80"}`}
     >
@@ -1365,6 +1369,12 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               </button>
             );
           })}
+          {status?.setup && (
+            <button type="button" onClick={() => setFixRoom(status.setup ?? null)}
+              className="flex h-14 min-w-0 shrink items-center gap-2 rounded-2xl border-2 border-current/30 px-4 text-lg font-bold active:bg-black/10">
+              <span className="truncate">Fix {status.setup}</span>
+            </button>
+          )}
           <button type="button"
             onClick={() => { setWaiting({ label: retry.what.label, play: async place => { await playIn(place, retry.what, retry.after); } }); setView("places"); setStatus(null); }}
             className="flex h-14 shrink-0 items-center gap-2 whitespace-nowrap rounded-2xl border-2 border-current/30 px-4 text-lg font-bold active:bg-black/10">
@@ -1565,6 +1575,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
       <div className={`flex min-h-0 flex-col gap-3 ${sideBySide ? "col-start-2 row-start-2" : wideShort ? "col-span-2 row-start-2" : "flex-1"}`}>
         {statusBanner}
+        {fixRoom && <KioskSonosFix room={fixRoom} onClose={() => setFixRoom(null)} />}
         {area}
       </div>
     </div>

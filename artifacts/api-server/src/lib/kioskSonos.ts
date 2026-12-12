@@ -347,7 +347,7 @@ export interface ReadyRooms {
    * How Spotify came to see the room: it already did, through the room leading its group, a transfer to its
    * old id, or a wake with a favorite.
    */
-  how: "ready" | "group" | "transfer" | "wake";
+  how: "ready" | "group" | "helper" | "transfer" | "wake";
   /** Run once the music plays: takes out a room that only led the group so Spotify could reach it. */
   afterPlay?: () => Promise<void>;
 }
@@ -376,6 +376,40 @@ async function groupExactly(session: SonosSession, lead: SonosRoom, want: Set<st
   if (add.length || remove.length) await session.request("POST", at(group), { playerIdsToAdd: add, playerIdsToRemove: remove });
 }
 
+/** How long after the helper room leaves to look whether the music stayed. Tests shorten it. */
+export const HELPER_HANDOFF = { checkMs: 2_000 };
+
+/**
+ * The helper room leaves the group once the music plays; Sonos hands the group to a room that stays. If the
+ * music stopped with it (not confirmed on real speakers yet), the helper joins again and the music resumes,
+ * so the rooms asked for keep playing. Either way the outcome is reported (no names).
+ */
+async function releaseHelper(householdId: number, session: SonosSession, helperId: string, roomId: string, how: "group" | "helper"): Promise<void> {
+  const at = (group: SonosGroup, action: string) => `/groups/${encodeURIComponent(group.id)}/${action}`;
+  try {
+    const before = await loadGroups(session);
+    const current = before.groups.find(item => item.roomIds.includes(helperId));
+    if (!current || current.roomIds.length < 2) return;
+    await session.request("POST", at(current, "groups/modifyGroupMembers"), { playerIdsToAdd: [], playerIdsToRemove: [helperId] });
+    await new Promise(resolve => setTimeout(resolve, HELPER_HANDOFF.checkMs));
+    const after = await loadGroups(session);
+    const target = after.groups.find(item => item.roomIds.includes(roomId));
+    if (!target || target.playback === "playing") {
+      reportSpeakerEvent({ event: "helper_handoff", householdId, how, outcome: "kept_playing" });
+      return;
+    }
+    await session.request("POST", at(target, "groups/modifyGroupMembers"), { playerIdsToAdd: [helperId], playerIdsToRemove: [] });
+    // Regrouping can give the group a new id: look it up again before resuming.
+    const rejoined = (await loadGroups(session)).groups.find(item => item.roomIds.includes(roomId));
+    if (rejoined) await session.request("POST", at(rejoined, "playback/play")).catch(() => undefined);
+    reportSpeakerEvent({ event: "helper_handoff", householdId, how, outcome: "helper_rejoined" });
+  } catch {
+    reportSpeakerEvent({ event: "helper_handoff", householdId, how, outcome: "failed" });
+  } finally {
+    stateCache.delete(householdId);
+  }
+}
+
 async function readyOnce(roomIds: string[], session: SonosSession, spotify: SpotifyLink, householdId: number, beforeChange: BeforeChange): Promise<ReadyRooms> {
   // Sonos's groups and Spotify's device list at the same time: neither changes anything.
   const devices = spotifySession(householdId, spotify.config, spotify.store).request("GET", "/me/player/devices")
@@ -401,28 +435,31 @@ async function readyOnce(roomIds: string[], session: SonosSession, spotify: Spot
     }
   }
   if (!lead) {
-    // Spotify lists a Sonos group only under the room leading it ("Sport Court 2 + 1"). A room asked for that's
-    // grouped under another room is reached through that leader, which then leaves once the music plays.
+    // Spotify lists a Sonos group only under the room leading it ("Sport Court 2 + 1"), and an idle room
+    // often not at all. A room Spotify can't see is reached through one it can: the leader of the room's
+    // group, else any other Sonos room Spotify lists that isn't playing something. Spotify plays there, the
+    // rooms asked for join its group, and the helper room leaves once the music plays.
+    const candidates: Array<{ room: SonosRoom; how: "group" | "helper" }> = [];
     for (const room of named) {
-      const group = groupOf(groups, room.id);
-      const leader = rooms.find(item => item.id === group.coordinatorId);
-      const device = leader && leader.id !== room.id ? spotifySpeakerForRoom(leader.name, speakers) : null;
-      if (!leader || !device) continue;
+      const leader = rooms.find(item => item.id === groupOf(groups, room.id).coordinatorId);
+      if (leader && leader.id !== room.id) candidates.push({ room: leader, how: "group" });
+    }
+    for (const room of rooms) {
+      if (named.some(item => item.id === room.id) || groupOf(groups, room.id).playback === "playing") continue;
+      candidates.push({ room, how: "helper" });
+    }
+    for (const candidate of candidates) {
+      const helper = candidate.room;
+      const device = spotifySpeakerForRoom(helper.name, speakers);
+      if (!device) continue;
       await beforeChange;
-      await groupExactly(session, leader, new Set([leader.id, ...named.map(item => item.id)]), groups);
-      const extra = !named.some(item => item.id === leader.id);
+      await groupExactly(session, helper, new Set([helper.id, ...named.map(item => item.id)]), groups);
+      const extra = !named.some(item => item.id === helper.id);
       return {
         deviceId: device.id,
         roomNames: named.map(item => item.name),
-        how: "group",
-        afterPlay: extra ? async () => {
-          const now = await loadGroups(session);
-          const current = now.groups.find(item => item.roomIds.includes(leader.id));
-          if (current && current.roomIds.length > 1) {
-            await session.request("POST", `/groups/${encodeURIComponent(current.id)}/groups/modifyGroupMembers`, { playerIdsToAdd: [], playerIdsToRemove: [leader.id] });
-          }
-          stateCache.delete(householdId);
-        } : undefined,
+        how: candidate.how,
+        afterPlay: extra ? () => releaseHelper(householdId, session, helper.id, named[0].id, candidate.how) : undefined,
       };
     }
     throw new SonosError("spotify_not_found", `Spotify can't see a speaker named ${named[0].name}`);

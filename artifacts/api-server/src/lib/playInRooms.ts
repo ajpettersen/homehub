@@ -28,14 +28,14 @@ export interface PlayLinks {
 }
 
 export type PlayInResult =
-  | { ok: true; roomNames: string[]; how: "ready" | "group" | "transfer" | "wake"; ms: number }
+  | { ok: true; roomNames: string[]; how: "ready" | "group" | "helper" | "transfer" | "wake"; ms: number }
   /** `reply` is one plain sentence for the screen or to speak. */
   | { ok: false; problem: string; reply: string; from: "spotify" | "sonos"; ms: number };
 
 export async function playIn(links: PlayLinks, roomIds: string[], command: RoomPlay): Promise<PlayInResult> {
   const { householdId, spotify, sonos, allowExplicit } = links;
   const started = Date.now();
-  type Result = { ok: true; roomNames: string[]; how: "ready" | "group" | "transfer" | "wake" } | { ok: false; problem: string; reply: string; from: "spotify" | "sonos" };
+  type Result = { ok: true; roomNames: string[]; how: "ready" | "group" | "helper" | "transfer" | "wake" } | { ok: false; problem: string; reply: string; from: "spotify" | "sonos" };
   const done = (result: Result): PlayInResult => {
     const ms = Date.now() - started;
     reportSpeakerEvent({ event: "play_in_rooms", householdId, rooms: roomIds.length, ms, outcome: result.ok ? `played_${result.how}` : result.problem });

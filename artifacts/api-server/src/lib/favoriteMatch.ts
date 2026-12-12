@@ -66,7 +66,9 @@ export function roomUnreachableReply(roomNames: string[], woke: { outcome: strin
   // Sonos wouldn't pause what was started to wake the room: say so, so nobody wonders why it's playing.
   const still = woke?.outcome === "not_listed" && woke.stillPlaying ? ` ${cleanPlaceName(woke.favoriteName)} is still playing there; stop it in the Sonos app.` : "";
   if (woke?.outcome === "not_listed" && woke.spotifyWaker) return spotifyAccountReply(roomNames, woke.favoriteName, []) + still;
-  return `Spotify can't reach ${place} right now. In the Spotify app, tap the speaker icon and pick ${place} once; after that I can play there.${still}`;
+  // Calm, and the fix is one tap away: the wall screen's "Fix" button, or Settings → Wall Screen → Sonos.
+  const Place = place.charAt(0).toUpperCase() + place.slice(1);
+  return `${Place} isn't set up for Spotify yet. A parent can fix it once in Settings → Wall Screen → Sonos.${still}`;
 }
 
 export function didYouMeanFavorite(options: SonosFavorite[]): string {
