@@ -19,7 +19,7 @@ export type RelayCommand =
 
 export type RelayProblem =
   | "spotify_not_added" | "unknown_room" | "speaker_unreachable" | "refused" | "failed"
-  | "relay_offline" | "relay_timeout";
+  | "relay_offline" | "relay_not_sent" | "relay_timeout";
 
 export interface RelayResult { ok: boolean; problem?: RelayProblem }
 
@@ -44,14 +44,22 @@ interface RelayState {
 }
 
 const relays = new Map<number, Map<number, RelayState>>();
+/** Relays revoked lately: a poll that was already past its token check when it was revoked isn't let back in. */
+const revoked = new Map<number, number>();
+const REVOKED_KEEP_MS = 5 * 60_000;
 
-/** The rooms a relay reported, cleaned: Sonos ids and short plain names only. */
+/**
+ * The rooms a relay reported, cleaned: Sonos ids and short plain names only. An odd entry (say, some other
+ * device answering on the Wi-Fi) is dropped rather than refusing the whole list. Names are only ever shown
+ * to a household admin in Settings; the wall screen and voice use the Sonos account's own names.
+ */
 export function cleanRelayRooms(value: unknown): RelayRoom[] | null {
-  if (!Array.isArray(value) || value.length > MAX_ROOMS) return null;
+  if (!Array.isArray(value)) return null;
   const rooms: RelayRoom[] = [];
-  for (const raw of value) {
+  for (const raw of value.slice(0, MAX_ROOMS * 2)) {
+    if (rooms.length >= MAX_ROOMS) break;
     const room = raw as { uuid?: unknown; name?: unknown } | null;
-    if (typeof room?.uuid !== "string" || !ROOM_UUID.test(room.uuid) || typeof room.name !== "string") return null;
+    if (typeof room?.uuid !== "string" || !ROOM_UUID.test(room.uuid) || typeof room.name !== "string") continue;
     const name = room.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 64);
     if (!name || rooms.some(item => item.uuid === room.uuid)) continue;
     rooms.push({ uuid: room.uuid, name });
@@ -115,6 +123,9 @@ export function relayPoll(
   results: unknown,
   { waitMs = RELAY_TIMING.pollWaitMs, abort }: { waitMs?: number; abort?: AbortSignal } = {},
 ): Promise<Array<{ id: string; command: RelayCommand }>> {
+  const now = Date.now();
+  for (const [id, at] of revoked) if (now - at > REVOKED_KEEP_MS) revoked.delete(id);
+  if (revoked.has(relayId)) return Promise.resolve([]);
   const state = stateFor(householdId, relayId);
   state.rooms = rooms;
   state.lastPollAt = Date.now();
@@ -152,8 +163,9 @@ export function relayPoll(
 export function sendToRelay(householdId: number, command: RelayCommand, timeoutMs = RELAY_TIMING.commandTimeoutMs): Promise<RelayResult> {
   const state = activeRelay(householdId);
   if (!state) return Promise.resolve({ ok: false, problem: "relay_offline" });
-  if (!validRelayCommand(command, state.rooms)) return Promise.resolve({ ok: false, problem: "unknown_room" });
-  if (state.queue.length >= MAX_QUEUED) return Promise.resolve({ ok: false, problem: "relay_timeout" });
+  // Refused before anything reached the relay: the caller may use another way without playing twice.
+  if (!validRelayCommand(command, state.rooms)) return Promise.resolve({ ok: false, problem: "relay_not_sent" });
+  if (state.queue.length >= MAX_QUEUED) return Promise.resolve({ ok: false, problem: "relay_not_sent" });
   const id = randomBytes(9).toString("base64url");
   return new Promise(resolve => {
     const timer = setTimeout(() => {
@@ -169,8 +181,19 @@ export function sendToRelay(householdId: number, command: RelayCommand, timeoutM
   });
 }
 
-/** A revoked relay: drop it, answer whatever was waiting on it. */
+/** A revoked relay: drop it, answer whatever was waiting on it, and keep it out. */
 export function forgetRelay(householdId: number, relayId: number): void {
+  revoked.set(relayId, Date.now());
+  dropRelay(householdId, relayId);
+}
+
+/** A relay paired again: its old token's waiting poll is answered; the new token's polls are welcome. */
+export function relayRepaired(householdId: number, relayId: number): void {
+  revoked.delete(relayId);
+  dropRelay(householdId, relayId);
+}
+
+function dropRelay(householdId: number, relayId: number): void {
   const state = relays.get(householdId)?.get(relayId);
   if (!state) return;
   state.waiter?.([]);
@@ -180,8 +203,9 @@ export function forgetRelay(householdId: number, relayId: number): void {
 
 /** For tests. */
 export function resetRelays(): void {
-  for (const [householdId, household] of relays) for (const relayId of [...household.keys()]) forgetRelay(householdId, relayId);
+  for (const [householdId, household] of relays) for (const relayId of [...household.keys()]) dropRelay(householdId, relayId);
   relays.clear();
+  revoked.clear();
 }
 
 export function relayProblemReply(problem: RelayProblem | undefined, place: string): string {

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { cleanRelayRooms, relayPoll } from "../lib/sonosRelay";
+import { cleanRelayRooms, relayPoll, relayRepaired } from "../lib/sonosRelay";
 import { normalizePairCode } from "../lib/sonosRelayCodes";
 import { pairRelay, relayForToken } from "../lib/sonosRelayStore";
 
@@ -21,13 +21,16 @@ router.post("/relay/pair", async (req, res) => {
   misses = misses.filter(at => now - at < LOCK_MS);
   if (misses.length >= MISS_LIMIT) { res.status(429).json({ error: "Too many wrong codes. Try again in 10 minutes." }); return; }
   const code = normalizePairCode(req.body?.code);
+  // Counted before the lookup, so a burst of guesses can't all slip in before the lock; a right code takes it back.
+  misses.push(now);
   try {
     const paired = code ? await pairRelay(code) : null;
     if (!paired) {
-      misses.push(now);
       res.status(401).json({ error: "That code didn't work. Make a new one in HomeHub Settings → Wall Screen → Sonos relay." });
       return;
     }
+    misses.splice(misses.indexOf(now), 1);
+    relayRepaired(paired.householdId, paired.relayId);
     res.json({ token: paired.token });
   } catch {
     res.status(500).json({ error: "Couldn't pair right now." });

@@ -63,15 +63,17 @@ export async function playIn(links: PlayLinks, roomIds: string[], command: RoomP
     } catch (error) {
       return done(spotifyProblem(error));
     }
-    const names = named.map(room => room!.name);
+    // Said on the screen and out loud: the Sonos account's own room names, never what the relay reported.
+    const state = await getSonosState(householdId, sonos.config, sonos.store).catch(() => null);
+    const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name ?? "the speaker");
     const result = await sendToRelay(householdId, { kind: "play", rooms: roomIds, links });
     if (result.ok) {
       notePlayedIn(householdId, roomIds);
       return done({ ok: true, roomNames: names, how: "relay" });
     }
-    // Only a relay that's gone falls back to the cloud; one that was slow may still have started, so the
-    // music isn't started a second time.
-    if (result.problem !== "relay_offline") {
+    // Only a play the relay never got falls back to the cloud; one that was slow may still have started, so
+    // the music isn't started a second time.
+    if (result.problem !== "relay_offline" && result.problem !== "relay_not_sent") {
       const place = spokenPlace(names);
       return done({ ok: false, problem: result.problem ?? "failed", from: "sonos", reply: relayProblemReply(result.problem, place.charAt(0).toUpperCase() + place.slice(1)) });
     }

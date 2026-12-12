@@ -61,7 +61,8 @@ Then:
 
 **To reopen the relay screen later**, hold the tablet's **volume-down** button
 for two seconds. That screen shows whether the relay is connected and which
-rooms it found, and has Unpair.
+rooms it found. To unpair, remove the tablet in HomeHub Settings → Wall Screen
+→ Sonos relay (kids at the wall can't).
 
 ## If Fully Kiosk Browser (or Chrome) ran the wall screen before
 

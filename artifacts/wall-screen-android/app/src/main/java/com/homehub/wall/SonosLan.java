@@ -52,6 +52,7 @@ final class SonosLan {
         }
     }
 
+    static final Pattern ROOM_UUID = Pattern.compile("^RINCON_[A-Za-z0-9]{10,40}$");
     static final Pattern SPOTIFY_LINK = Pattern.compile("^spotify:(track|album|playlist|episode|show):([A-Za-z0-9]{10,40})$");
     private static final Pattern PRIVATE_IP = Pattern.compile("^(10\\.\\d{1,3}|192\\.168|172\\.(1[6-9]|2\\d|3[01]))\\.\\d{1,3}\\.\\d{1,3}$");
     /** Spotify's Sonos service type: (service id 12 << 8) + 7, or 2311 in the older region. */
@@ -112,7 +113,8 @@ final class SonosLan {
                 String name = attr(attributes, "ZoneName");
                 String location = attr(attributes, "Location");
                 Matcher host = Pattern.compile("//([\\d.]+):1400/").matcher(location == null ? "" : location);
-                if (uuid == null || name == null || !host.find() || !PRIVATE_IP.matcher(host.group(1)).matches()) continue;
+                if (uuid == null || name == null || !ROOM_UUID.matcher(uuid).matches() || !host.find() || !PRIVATE_IP.matcher(host.group(1)).matches()) continue;
+                if (rooms.size() >= 32) break;
                 rooms.add(new Room(uuid, name, host.group(1), groups.group(1)));
             }
         }

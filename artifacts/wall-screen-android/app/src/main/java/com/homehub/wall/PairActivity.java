@@ -28,13 +28,12 @@ import java.util.Date;
  * Screen → Sonos relay) and types it here once. The code is traded for this
  * tablet's relay token, kept in the app's private storage. Built in code, big
  * enough to use standing at the wall, and it fits a landscape tablet without
- * scrolling.
+ * scrolling. Pairing again with a new code replaces the old token.
  */
 public class PairActivity extends Activity {
     private TextView status;
     private EditText code;
     private Button pair;
-    private Button unpair;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresh = new Runnable() {
         @Override
@@ -94,15 +93,8 @@ public class PairActivity extends Activity {
             getSharedPreferences(RelayService.PREFS, MODE_PRIVATE).edit().putBoolean("skipped", true).apply();
             finish();
         });
-        unpair = button("Unpair", false);
-        unpair.setOnClickListener(view -> {
-            getSharedPreferences(RelayService.PREFS, MODE_PRIVATE).edit().remove(RelayService.KEY_TOKEN).putString(RelayService.KEY_STATUS, "unpaired").apply();
-            stopService(new android.content.Intent(this, RelayService.class));
-            showStatus();
-        });
         pair = button("Pair", true);
         pair.setOnClickListener(view -> pair());
-        buttons.addView(unpair);
         buttons.addView(skip);
         buttons.addView(pair);
         card.addView(buttons, spaced(20));
@@ -122,8 +114,8 @@ public class PairActivity extends Activity {
     }
 
     private void showStatus() {
+        // No Unpair here: anyone can reach this screen at the wall. A parent removes the relay in HomeHub Settings.
         boolean paired = RelayService.token(this) != null;
-        unpair.setVisibility(paired ? android.view.View.VISIBLE : android.view.View.GONE);
         String state = RelayService.prefs(this).getString(RelayService.KEY_STATUS, "");
         String rooms = RelayService.prefs(this).getString(RelayService.KEY_ROOMS, "");
         if (!paired) {

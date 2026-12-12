@@ -1,6 +1,6 @@
 // The wall screen app's Sonos relay hub (lib/sonosRelay.ts): what it accepts and how commands flow.
 import assert from "node:assert/strict";
-import { RELAY_TIMING, cleanRelayRooms, forgetRelay, relayPoll, relayRooms, resetRelays, sendToRelay, validRelayCommand } from "../src/lib/sonosRelay";
+import { RELAY_TIMING, cleanRelayRooms, forgetRelay, relayPoll, relayRepaired, relayRooms, resetRelays, sendToRelay, validRelayCommand } from "../src/lib/sonosRelay";
 import { normalizePairCode, newPairCode, newRelayToken } from "../src/lib/sonosRelayCodes";
 
 const SPORT = "RINCON_SPORT01400";
@@ -8,9 +8,10 @@ const rooms = [{ uuid: SPORT, name: "Sport Court" }];
 
 // Rooms the relay reports are cleaned; anything odd is refused outright.
 assert.deepEqual(cleanRelayRooms([{ uuid: SPORT, name: " Sport\u0007 Court " }, { uuid: SPORT, name: "dup" }]), [{ uuid: SPORT, name: "Sport Court" }]);
-assert.equal(cleanRelayRooms([{ uuid: "http://evil/", name: "x" }]), null);
+// An odd entry is dropped (one stray device mustn't take the relay offline); too many are capped.
+assert.deepEqual(cleanRelayRooms([{ uuid: "http://evil/", name: "x" }, { uuid: SPORT, name: "Sport Court" }]), [{ uuid: SPORT, name: "Sport Court" }]);
 assert.equal(cleanRelayRooms("nope"), null);
-assert.equal(cleanRelayRooms(Array.from({ length: 40 }, (_, i) => ({ uuid: `RINCON_ROOM${String(i).padStart(6, "0")}`, name: "r" }))), null);
+assert.equal(cleanRelayRooms(Array.from({ length: 40 }, (_, i) => ({ uuid: `RINCON_ROOM${String(i).padStart(6, "0")}`, name: "r" })))?.length, 32);
 
 // Only allow-listed commands, for rooms the relay found, with plain Spotify links.
 assert.ok(validRelayCommand({ kind: "play", rooms: [SPORT], links: ["spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"] }, rooms));
@@ -65,11 +66,26 @@ await new Promise(resolve => setTimeout(resolve, 5));
 assert.deepEqual(relayRooms(1), []);
 RELAY_TIMING.connectedMs = 45_000;
 
-// Revoked: whatever waited is answered, and it's gone.
+// A command that can't be sent (a room the relay didn't find) says so before anything reaches it.
+const notSentPoll = relayPoll(1, 7, rooms, [], { waitMs: 20 });
+assert.deepEqual(await sendToRelay(1, { kind: "pause", room: "RINCON_OTHER01400" }), { ok: false, problem: "relay_not_sent" });
+assert.deepEqual(await notSentPoll, []);
+
+// Revoked: whatever waited is answered, it's gone, and a poll that was already past its token check isn't let back in.
 const waiting = relayPoll(1, 7, rooms, [], { waitMs: 5_000 });
 forgetRelay(1, 7);
 assert.deepEqual(await waiting, []);
 assert.deepEqual(relayRooms(1), []);
+assert.deepEqual(await relayPoll(1, 7, rooms, [], { waitMs: 5_000 }), []);
+assert.deepEqual(relayRooms(1), [], "still gone");
+// Paired again with a new code: welcome back, and the old token's waiting poll was answered.
+relayRepaired(1, 7);
+const back = relayPoll(1, 7, rooms, [], { waitMs: 20 });
+assert.deepEqual(relayRooms(1), rooms);
+const old = relayPoll(1, 7, rooms, [], { waitMs: 5_000 });
+relayRepaired(1, 7);
+assert.deepEqual(await old, []);
+await back;
 
 // An aborted poll (the app went away) ends at once.
 const abort = new AbortController();
