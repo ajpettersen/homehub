@@ -37,6 +37,22 @@ export const PERSON_COLORS: PaletteColor[] = [
   { hex: "#BEF264", name: "Lime" },
   { hex: "#C4B5FD", name: "Lavender" },
   { hex: "#FDBA74", name: "Peach" },
+  // Pastels from the household themes (lib/themes.ts), dark text on each.
+  { hex: "#86EFAC", name: "Spearmint" },
+  { hex: "#FDE047", name: "Lemon" },
+  { hex: "#67E8F9", name: "Aqua" },
+  { hex: "#FCA5A5", name: "Strawberry" },
+  { hex: "#F0ABFC", name: "Orchid" },
+  { hex: "#FDA4AF", name: "Raspberry" },
+  { hex: "#FCD34D", name: "Mango" },
+  { hex: "#A5B4FC", name: "Periwinkle" },
+  { hex: "#5EEAD4", name: "Seafoam" },
+  { hex: "#99F6E4", name: "Pistachio" },
+  { hex: "#7DD3FC", name: "Pastel sky" },
+  { hex: "#FED7AA", name: "Apricot" },
+  { hex: "#BBF7D0", name: "Honeydew" },
+  { hex: "#FEF08A", name: "Butter" },
+  { hex: "#BAE6FD", name: "Mist" },
 ];
 
 const DARK_TEXT = "#111827";

@@ -39,6 +39,7 @@ import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
 import { reminderIsOn } from "../lib/reminders";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
+import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
@@ -126,6 +127,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const noProperties = scope.propertyIds.length === 0;
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
     const display = getDisplaySettings(scope.householdId);
+    const theme = getHouseholdTheme(scope.householdId);
     // Kids' points and the rewards they can ask for. Before migration 0058 is
     // applied (or on any failure) the screen just shows no points.
     const points = kioskPoints(scope.householdId)
@@ -252,6 +254,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.
       display: await display,
+      theme: await theme,
       // Changes whenever the photo does, so the screen can cache it by URL.
       background: resolveKioskBackground(photo?.background, !!photo?.found),
       photoVersion: photo?.found ? String(photo.found.updatedAt.getTime()) : null,

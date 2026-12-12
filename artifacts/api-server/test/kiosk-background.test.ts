@@ -7,6 +7,8 @@ assert.equal(isKioskBackground("lava"), false);
 assert.equal(isKioskBackground("seasonal"), true);
 assert.equal(isKioskBackground("holidays"), true);
 assert.equal(resolveKioskBackground("seasonal", true), "seasonal");
+assert.equal(isKioskBackground("theme"), true);
+assert.equal(resolveKioskBackground("theme", true), "theme");
 assert.equal(isKioskBackground(undefined), false);
 
 // No saved choice: keep an older uploaded photo, otherwise the sky.

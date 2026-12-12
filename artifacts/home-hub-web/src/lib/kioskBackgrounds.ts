@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import type { AppTheme } from "./themes";
 
 // Built-in wall screen backgrounds, drawn with CSS so the public repo carries
 // no pictures. Each has a day and a night look. Keep the ids in step with
@@ -8,8 +9,11 @@ export type KioskPreset =
   | "sky" | "sunset" | "ocean" | "forest" | "aurora" | "lake" | "dusk"
   | "winter" | "spring" | "summer" | "fall" | "holidays";
 export type KioskSeason = "winter" | "spring" | "summer" | "fall" | "holidays";
-/** "seasonal": winter, spring, summer, fall or holidays, picked by the screen's own date. */
-export type KioskBackground = KioskPreset | "seasonal" | "photo";
+/**
+ * "seasonal": winter, spring, summer, fall or holidays, picked by the screen's own date.
+ * "theme": the household theme's own colours (themeBackdropStyle).
+ */
+export type KioskBackground = KioskPreset | "seasonal" | "theme" | "photo";
 
 /** `size`: background-size for each layer, when a layer repeats (snow, lights). */
 interface PresetLook { label: string; day: string; night: string; daySize?: string; nightSize?: string }
@@ -120,6 +124,20 @@ export function presetStyle(preset: KioskPreset, isDay: boolean): CSSProperties 
   const look = KIOSK_PRESETS[preset] ?? KIOSK_PRESETS.sky;
   const size = isDay ? look.daySize : look.nightSize;
   return { backgroundImage: isDay ? look.day : look.night, ...(size ? { backgroundSize: size } : {}) };
+}
+
+/**
+ * The "theme" background: the theme's button colour across the top (deep
+ * enough for the white clock) fading into its two pastels; at night, its dark
+ * page with the same colours glowing softly.
+ */
+export function themeBackdropStyle(theme: AppTheme, isDay: boolean): CSSProperties {
+  if (isDay) {
+    const t = theme.light;
+    return { backgroundImage: `radial-gradient(60% 45% at 85% 85%, ${t.glowB}, transparent 70%), radial-gradient(70% 50% at 10% 70%, ${t.glowA}, transparent 70%), linear-gradient(170deg, ${t.primary} 0%, ${t.primary} 18%, ${t.glowA} 62%, ${t.glowB} 100%)` };
+  }
+  const t = theme.dark;
+  return { backgroundImage: `radial-gradient(60% 45% at 85% 85%, ${t.glowB}, transparent 70%), radial-gradient(70% 50% at 10% 60%, ${t.glowA}, transparent 70%), linear-gradient(170deg, ${t.background}, ${t.card})` };
 }
 
 export function isKioskPreset(value: unknown): value is KioskPreset {

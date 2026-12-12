@@ -15,6 +15,7 @@ import {
 } from "@workspace/api-client-react";
 import { useEffect, useState } from "react";
 import { usePreferences } from "@/context/PreferencesContext";
+import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 
 interface NavItem {
   /** Shown when the household has any of these tabs turned on (empty: always). */
@@ -62,6 +63,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const view = new URLSearchParams(useSearch()).get("view");
   const { activeMember, setActiveMember } = useActiveMember();
   const { preferences } = usePreferences();
+  // The household's colour theme, on every signed-in page (Settings → Look & feel).
+  useHouseholdTheme();
   const { data: familyMembers } = useGetFamilyMembers({ query: { queryKey: getGetFamilyMembersQueryKey() } });
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
@@ -134,10 +137,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <MusicProvider enabled={musicEnabled} canManageSpotify={!!me?.isAdmin}>
-    <div className={`h-[100dvh] min-h-0 flex flex-col md:flex-row bg-background overflow-hidden ${preferences.appearance.density === "compact" ? "density-compact" : ""}`}>
+    <div className={`theme-wash h-[100dvh] min-h-0 flex flex-col md:flex-row bg-background overflow-hidden ${preferences.appearance.density === "compact" ? "density-compact" : ""}`}>
 
       {/* ── Desktop sidebar ── */}
-      <aside className={`hidden md:flex w-64 h-[100dvh] sticky top-0 bg-card border-r border-border flex-col shadow-sm shrink-0 overflow-y-auto [scrollbar-width:thin] ${preferences.appearance.density === "compact" ? "p-3" : "p-4"}`}>
+      <aside className={`hidden md:flex w-64 h-[100dvh] sticky top-0 bg-card/80 backdrop-blur-xl border-r border-border flex-col shadow-sm shrink-0 overflow-y-auto [scrollbar-width:thin] ${preferences.appearance.density === "compact" ? "p-3" : "p-4"}`}>
         <div className="flex items-center gap-3 px-2 mb-6 mt-2">
           <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center text-primary-foreground font-serif font-bold text-xl shadow-md rotate-[-3deg]">
             H
@@ -192,7 +195,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <main className="flex-1 flex flex-col h-[100dvh] min-h-0 overflow-hidden">
 
         {/* Mobile top bar */}
-        <header className={`md:hidden flex items-center justify-between px-4 ${preferences.appearance.density === "compact" ? "py-2" : "py-3"} bg-card border-b border-border shrink-0`}>
+        <header className={`md:hidden flex items-center justify-between px-4 ${preferences.appearance.density === "compact" ? "py-2" : "py-3"} bg-card/80 backdrop-blur-xl border-b border-border shrink-0`}>
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground font-serif font-bold text-base shadow-sm rotate-[-3deg]">
               H

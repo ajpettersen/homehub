@@ -8,7 +8,8 @@ import {
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { openWallScreen } from "@/lib/wallScreen";
 import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
-import { presetFor, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
+import { presetFor, themeBackdropStyle, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
+import { applyTheme, themeById } from "@/lib/themes";
 import { kioskIsDark, type KioskDisplay } from "@/lib/kioskTheme";
 import { KioskModeBar } from "@/components/kiosk/KioskModeBar";
 import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
@@ -51,6 +52,8 @@ interface KioskSummary {
   background?: KioskBackground;
   /** When the screen is light or dark. Missing from servers older than migration 0067's setting. */
   display?: KioskDisplay;
+  /** The household's colour theme id (lib/themes.ts); the screen wears it like the app. */
+  theme?: string;
   meals: KioskMeal[];
   chores: KioskChore[];
   maintenance: KioskMaintenance[];
@@ -152,7 +155,8 @@ function useNow(intervalMs: number): Date {
 }
 
 /** Frosted glass over the full-screen background: white by day, dark at night. */
-const GLASS = "border border-white/40 bg-white/72 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/55";
+// Tinted with the household theme's card and page colours.
+const GLASS = "border border-white/40 bg-card/72 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-background/60";
 const ON_PHOTO = "text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.45)]";
 
 const TONES = {
@@ -429,7 +433,7 @@ function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary; isDay:
           className="h-full w-full scale-105 object-cover motion-safe:animate-[kiosk-drift_60s_ease-in-out_infinite_alternate]"
         />
       ) : (
-        <div className="h-full w-full" style={presetStyle(presetFor(summary.background, now), isDay)} />
+        <div className="h-full w-full" style={summary.background === "theme" ? themeBackdropStyle(themeById(summary.theme), isDay) : presetStyle(presetFor(summary.background, now), isDay)} />
       )}
       {/* Shade the top for the clock and, on the busier tabs, everything a little more. */}
       <div className={`absolute inset-0 bg-gradient-to-b transition-colors duration-700 ${isDay ? "from-black/50 via-black/10 to-black/35" : "from-black/65 via-black/30 to-black/60"}`} />
@@ -1483,6 +1487,9 @@ export default function Kiosk() {
   );
   const dueReminders = useMemo(() => activeReminders(reminders, now), [reminders, now]);
   useReminderAnnouncements(dueReminders, now, state.kind === "ready" ? state.summary.today : "");
+  // The household's colour theme (Settings → Look & feel), same as the app.
+  const themeId = state.kind === "ready" ? state.summary.theme : undefined;
+  useEffect(() => { applyTheme(themeId); }, [themeId]);
 
   if (state.kind === "loading") return <Notice title="Loading…"><p>Getting the house ready.</p></Notice>;
   if (state.kind === "needsPairing") return <PairingScreen initialMessage={state.message} onPaired={() => void load()} />;

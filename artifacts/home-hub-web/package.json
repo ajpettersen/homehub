@@ -11,6 +11,7 @@
     "test:notification-navigation": "node ./test/sw-notification-navigation.test.mjs",
     "test:ingredients": "node ./test/ingredients.test.mjs",
     "test:person-colors": "node ./test/person-colors.test.mjs",
+    "test:themes": "node ./test/themes.test.mjs",
     "test:contact-import": "node ./test/contact-import.test.mjs"
   },
   "devDependencies": {

@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Loader2, Sparkles } from "lucide-react";
 import { getGetFamilyMembersQueryKey, useUpdateFamilyMember } from "@workspace/api-client-react";
 import { PersonColorPicker } from "@/components/PersonColorPicker";
 import { personStyle, sameColor } from "@/lib/personColors";
+import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 
 interface Member { id: string | number; name: string; color: string; photoUrl?: string | null }
 
@@ -17,6 +18,9 @@ export function FamilyColorsSection({ members, canEdit }: { members: Member[]; c
   const updateMember = useUpdateFamilyMember();
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const { theme } = useHouseholdTheme();
+  const [confirming, setConfirming] = useState(false);
+  const [applying, setApplying] = useState(false);
 
   if (members.length === 0) return <p className="text-sm text-muted-foreground">Add family members first.</p>;
 
@@ -28,6 +32,25 @@ export function FamilyColorsSection({ members, canEdit }: { members: Member[]; c
     });
   };
 
+  // Hands out the theme's person colours in list order (parents can still change anyone after).
+  const applyThemeColors = async () => {
+    setError(null);
+    setApplying(true);
+    try {
+      for (const [index, member] of members.entries()) {
+        const color = theme.people[index % theme.people.length].hex;
+        if (sameColor(member.color, color)) continue;
+        await updateMember.mutateAsync({ id: member.id as never, data: { color } });
+      }
+    } catch {
+      setError("Couldn't change everyone's colour. Some may have changed; try again.");
+    } finally {
+      setApplying(false);
+      setConfirming(false);
+      void queryClient.invalidateQueries({ queryKey: getGetFamilyMembersQueryKey() });
+    }
+  };
+
   // Two people sharing a colour can't be told apart on the wall screen.
   const shared = new Set(members.filter(member => members.some(other => other.id !== member.id && sameColor(other.color, member.color))).map(member => String(member.id)));
 
@@ -36,6 +59,30 @@ export function FamilyColorsSection({ members, canEdit }: { members: Member[]; c
       <p className="text-sm text-muted-foreground">
         Each person's calendar events, chores, reminders and points show in their colour, here and on the wall screen.
       </p>
+      {canEdit && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/40 px-4 py-3">
+          <span className="flex gap-1" aria-hidden>
+            {members.map((member, index) => (
+              <span key={String(member.id)} className="h-5 w-5 rounded-full ring-2 ring-card" style={{ backgroundColor: personStyle(theme.people[index % theme.people.length].hex).backgroundColor }} />
+            ))}
+          </span>
+          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
+            {confirming ? `Give everyone a ${theme.name} colour? You can still change anyone after.` : `Match everyone to the ${theme.name} theme.`}
+          </span>
+          {confirming ? (
+            <span className="flex gap-2">
+              <button type="button" onClick={() => setConfirming(false)} disabled={applying} className="h-10 rounded-lg px-3 text-sm font-semibold text-muted-foreground hover:bg-muted">Cancel</button>
+              <button type="button" onClick={() => void applyThemeColors()} disabled={applying} className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-bold text-primary-foreground disabled:opacity-70">
+                {applying && <Loader2 className="h-4 w-4 animate-spin" />} Yes, change them
+              </button>
+            </span>
+          ) : (
+            <button type="button" onClick={() => setConfirming(true)} className="inline-flex h-10 items-center gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 text-sm font-bold text-primary hover:bg-primary/15">
+              <Sparkles className="h-4 w-4" /> Use theme's person colours
+            </button>
+          )}
+        </div>
+      )}
       <ul className="divide-y divide-border rounded-xl border border-border">
         {members.map(member => {
           const id = String(member.id);

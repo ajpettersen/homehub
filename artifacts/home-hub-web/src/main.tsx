@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 
 import './index.css';
+import { applyTheme, cachedThemeId } from './lib/themes';
+
+// Start in the theme this browser showed last; the household's choice loads after sign-in.
+applyTheme(cachedThemeId());
 
 const CACHE_BUSTER_PARAM = "homehub_logout";
 

@@ -549,7 +549,7 @@ export default function Settings() {
       <PasswordSection />
 
       </> },
-    { id: "appearance", group: "Account", title: "Look & feel", description: "Light or dark, colours, spacing and which tabs show",
+    { id: "appearance", group: "Account", title: "Look & feel", description: "The household's colour theme, light or dark, spacing and which tabs show",
       icon: <Palette className="h-6 w-6" />, tone: TILE_TONES.violet, content: <>
       <AppearanceAndTabsSection />
 

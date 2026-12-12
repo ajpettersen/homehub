@@ -6,11 +6,14 @@ export const KIOSK_PRESET_BACKGROUNDS = [
   "sky", "sunset", "ocean", "forest", "aurora", "lake", "dusk",
   "winter", "spring", "summer", "fall", "holidays",
 ] as const;
-/** "seasonal": the screen picks winter, spring, summer, fall or holidays by its own date. */
-export type KioskBackground = typeof KIOSK_PRESET_BACKGROUNDS[number] | "seasonal" | "photo";
+/**
+ * "seasonal": the screen picks winter, spring, summer, fall or holidays by its own date.
+ * "theme": drawn from the household's colour theme (Settings → Look & feel).
+ */
+export type KioskBackground = typeof KIOSK_PRESET_BACKGROUNDS[number] | "seasonal" | "theme" | "photo";
 
 export function isKioskBackground(value: unknown): value is KioskBackground {
-  return value === "photo" || value === "seasonal" || (KIOSK_PRESET_BACKGROUNDS as readonly unknown[]).includes(value);
+  return value === "photo" || value === "seasonal" || value === "theme" || (KIOSK_PRESET_BACKGROUNDS as readonly unknown[]).includes(value);
 }
 
 /**
