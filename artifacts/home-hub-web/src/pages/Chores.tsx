@@ -415,6 +415,9 @@ function ChoreForm({
   const isPaid = Number(rewardAmount) > 0;
   const everyKid = assigneeId === EVERY_KID;
   const upForGrabs = assigneeId === UP_FOR_GRABS;
+  // Editing, only a parent changes who it's for, how often it repeats, its
+  // points, reward or up-for-grabs settings (the server enforces the same).
+  const parentOnly = editing && !isParent;
   // Only a parent posts one, and a kid's copy of a posting can't become one.
   const canPost = isParent && !initial?.grabbedFromId;
   const kids = members.filter(member => member.role === "child");
@@ -559,12 +562,15 @@ function ChoreForm({
             {/* Assignee */}
             <div>
               <label htmlFor="chore-assignee" className={fieldLabel}>Assign to</label>
-              <select id="chore-assignee" value={assigneeId} onChange={e => setAssigneeId(e.target.value)} className={fieldInput} required={isPaid}>
+              <select id="chore-assignee" value={assigneeId} onChange={e => setAssigneeId(e.target.value)} className={`${fieldInput} disabled:opacity-60`} required={isPaid} disabled={parentOnly}>
                 <option value="">{isPaid ? "Choose a child" : "Anyone"}</option>
                 {kids.length > 1 && <option value={EVERY_KID}>Everyone (each kid does it)</option>}
                 {(canPost || upForGrabs) && kids.length > 0 && <option value={UP_FOR_GRABS}>Up for grabs (a kid takes it)</option>}
                 {eligibleAssignees.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
+              {parentOnly && (
+                <p className="mt-1.5 text-xs text-muted-foreground">Only a parent changes who it's for, how often it repeats, or its reward.</p>
+              )}
               {everyKid && (
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   {editing ? "Each kid who doesn't have it yet gets their own copy." : `Makes ${kids.length} chores, one for each kid.`}
@@ -574,7 +580,7 @@ function ChoreForm({
                 <div className="mt-2 space-y-1.5">
                   <label htmlFor="chore-grab-limit" className="flex items-center justify-between gap-2 text-sm font-semibold text-foreground">
                     How many kids can take it
-                    <select id="chore-grab-limit" value={grabLimit} onChange={e => setGrabLimit(Number(e.target.value))}
+                    <select id="chore-grab-limit" value={grabLimit} disabled={parentOnly} onChange={e => setGrabLimit(Number(e.target.value))}
                       className="min-h-11 rounded-xl border-2 border-border bg-background px-3 text-sm font-bold focus:outline-none focus:border-primary">
                       {Array.from({ length: Math.min(10, Math.max(kids.length, grabLimit)) }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
                     </select>
@@ -596,6 +602,7 @@ function ChoreForm({
                   role="radio"
                   aria-checked={frequency === f.value}
                   onClick={() => setFrequency(f.value)}
+                  disabled={parentOnly && frequency !== f.value}
                   className={`px-4 py-2 min-h-[44px] rounded-xl text-sm font-bold transition-all border-2 ${
                     frequency === f.value
                       ? "bg-foreground text-background border-foreground shadow-md"
@@ -666,8 +673,9 @@ function ChoreForm({
                 min="0"
                 step="0.01"
                 value={rewardAmount}
+                disabled={parentOnly}
                 onChange={e => setRewardAmount(e.target.value)}
-                className="w-full bg-background border-2 border-border rounded-xl pl-8 pr-4 py-3 min-h-11 font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all"
+                className="w-full bg-background border-2 border-border rounded-xl pl-8 pr-4 py-3 min-h-11 font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all disabled:opacity-60"
                 placeholder="0.00"
               />
             </div>
@@ -682,7 +690,7 @@ function ChoreForm({
                 <div key={i} className="flex items-center gap-2 bg-muted/50 px-3 py-2 min-h-11 rounded-xl border border-border/50">
                   <div className="w-1.5 h-1.5 rounded-full bg-primary/60 shrink-0" />
                   <span className="flex-1 text-sm font-medium text-foreground break-words min-w-0">{item}</span>
-                  <button type="button" onClick={() => removeBundleItem(i)} aria-label={`Remove ${item}`} className="p-2 min-h-11 min-w-[44px] flex items-center justify-center text-muted-foreground hover:text-destructive transition-colors rounded-lg shrink-0">
+                  <button type="button" onClick={() => removeBundleItem(i)} disabled={parentOnly && isPaid} aria-label={`Remove ${item}`} className="p-2 min-h-11 min-w-[44px] flex items-center justify-center text-muted-foreground hover:text-destructive transition-colors rounded-lg shrink-0">
                     <X className="w-4 h-4" />
                   </button>
                 </div>
@@ -692,6 +700,7 @@ function ChoreForm({
                   type="text"
                   value={newItem}
                   aria-label="New checklist item"
+                  disabled={parentOnly && isPaid}
                   onChange={e => setNewItem(e.target.value)}
                   onKeyDown={e => { if(e.key === 'Enter') { e.preventDefault(); addBundleItem(); } }}
                   placeholder="Add an item to the bundle..."
@@ -700,7 +709,7 @@ function ChoreForm({
                 <button
                   type="button"
                   onClick={addBundleItem}
-                  disabled={!newItem.trim()}
+                  disabled={!newItem.trim() || (parentOnly && isPaid)}
                   className="px-4 py-2 min-h-11 rounded-xl bg-muted text-foreground font-bold text-sm hover:bg-foreground hover:text-background transition-colors disabled:opacity-50 shrink-0"
                 >
                   Add

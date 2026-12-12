@@ -54,6 +54,7 @@ const allowedTests = new Set([
     "chore-points.integration.ts",
     "kiosk-chores.integration.ts",
     "kids-batch.integration.ts",
+    "chore-edit-rules.test.ts",
     "member-merge.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {

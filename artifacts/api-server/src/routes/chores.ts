@@ -1,3 +1,4 @@
+import { PARENT_ONLY_MESSAGE, parentOnlyChange } from "../lib/choreEditRules";
 import { grabsFor, parseGrabFields } from "../lib/choreGrabs";
 import { Router } from "express";
 import { db } from "@workspace/db";
@@ -464,27 +465,20 @@ router.put("/chores/:id", async (req, res) => {
       return;
     }
     const posting = grab?.ok ? grab.value.upForGrabs : existing.upForGrabs;
-    const grabChange = grab?.ok && (grab.value.upForGrabs !== existing.upForGrabs
-      || (grab.value.upForGrabs && grab.value.grabLimit !== (existing.grabLimit ?? 1)));
-    if (grabChange && !isApprovedLinkedAdultScope(scope)) {
-      res.status(403).json({ error: "Only a parent can put a chore up for grabs" });
-      return;
+    // Only a parent changes what a chore is worth, how often it comes back,
+    // who earns it, or whether it's up for grabs (lib/choreEditRules.ts).
+    if (!isApprovedLinkedAdultScope(scope)) {
+      const forbidden = parentOnlyChange(existing, req.body ?? {});
+      if (forbidden) {
+        res.status(403).json({ error: PARENT_ONLY_MESSAGE[forbidden] });
+        return;
+      }
     }
     if (posting && (existing.grabbedFromId !== null || assignToAllKids === true)) {
       res.status(400).json({ error: existing.grabbedFromId !== null
         ? "This one was already taken from the up-for-grabs list"
         : "A chore is either up for grabs or for everyone, not both" });
       return;
-    }
-    // Only a parent changes what a chore is worth, or who earns its points.
-    if (!isApprovedLinkedAdultScope(scope)) {
-      const pointsChange = points !== undefined && Number(points) !== existing.points;
-      const assigneeChange = existing.points > 0 && (assignToAllKids === true
-        || (assigneeId !== undefined && String(assigneeId ?? "") !== String(existing.assigneeId ?? "")));
-      if (pointsChange || assigneeChange) {
-        res.status(403).json({ error: "Only a parent can change a chore's points or who earns them" });
-        return;
-      }
     }
     const paidFields = parsePaidChoreFields(rewardCents, bundleItems);
     if ("error" in paidFields) {

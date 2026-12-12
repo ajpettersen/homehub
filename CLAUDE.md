@@ -1005,6 +1005,13 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   never checked off (`markChoreComplete` refuses it) and never shows as an
   ordinary chore on the screen or to voice. The database keeps postings
   unassigned and one copy per kid. Only a parent posts or changes one.
+- **Only a parent edits what a chore is worth** (`lib/choreEditRules.ts`,
+  used by `PUT /chores/:id`): frequency, points, reward (and a paid chore's
+  checklist), who it's for, and up-for-grabs settings. Everyone else can still
+  rename it, move its due date and check it off. The edit form sends every
+  field, so only values that differ from what's stored count. (Before this, a
+  kid could turn a finished one-off points chore into a daily one and earn it
+  every day.) Test: `test:chore-edit-rules`.
 
 ## Meals (Kitchen → Meal Plan, Cookbook)
 
