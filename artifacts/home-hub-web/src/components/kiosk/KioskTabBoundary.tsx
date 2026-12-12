@@ -1,0 +1,38 @@
+import { Component, type ErrorInfo, type ReactNode } from "react";
+import { RotateCw } from "lucide-react";
+import { KIOSK_TAP, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
+
+/**
+ * Keeps one wall-screen tab's crash inside that tab. Without it, any render
+ * error whites out the whole screen until someone reloads the tablet (the
+ * Music tab did that on 2026-12-12). The card has a fixed height and never
+ * scrolls; tapping it draws the tab again. Kiosk.tsx keys it by tab, so
+ * switching tabs starts fresh too.
+ */
+export class KioskTabBoundary extends Component<{ children: ReactNode; glass: string }, { failed: boolean; attempt: number }> {
+  state = { failed: false, attempt: 0 };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error, _info: ErrorInfo) {
+    // The error's name only: a message can quote household data.
+    console.error("Wall screen tab failed to draw", error?.name ?? "Error");
+  }
+
+  render() {
+    if (!this.state.failed) return <div key={this.state.attempt} className="contents">{this.props.children}</div>;
+    return (
+      <button
+        type="button"
+        onClick={() => this.setState(({ attempt }) => ({ failed: false, attempt: attempt + 1 }))}
+        className={`flex h-28 w-full items-center justify-center gap-3 overflow-hidden rounded-[1.75rem] px-6 text-foreground active:opacity-80 ${this.props.glass}`}
+        style={{ minHeight: KIOSK_TAP }}
+      >
+        <RotateCw className="h-6 w-6 shrink-0 text-foreground/75" aria-hidden />
+        <span className={`truncate ${KIOSK_TEXT.body}`}>This didn't load. Tap to try again</span>
+      </button>
+    );
+  }
+}
