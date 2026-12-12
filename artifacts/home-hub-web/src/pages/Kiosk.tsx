@@ -488,8 +488,8 @@ function TodayRow({ item, now, today, colors, compact = false }: { item: TodayIt
         <span className={`h-9 w-1.5 shrink-0 rounded-full ${color.dot} ${work ? "opacity-60" : ""}`} />
         <span className={`shrink-0 font-bold tabular-nums ${compact ? "w-[5.5rem] text-base" : "w-28 text-lg"} ${color.text}`}>{eventTime(item.event)}</span>
         {work && <WorkMark className="h-5 w-5" />}
+        <span className={`min-w-0 flex-1 truncate ${compact ? "text-xl" : "text-2xl"} ${work ? WORK_TITLE : "font-medium"}`}>{item.event.title}</span>
         <PeopleDots event={item.event} className="h-3.5 w-3.5" />
-        <span className={`min-w-0 flex-1 truncate ${compact ? "text-xl" : "text-2xl"} ${work ? WORK_TITLE : "font-semibold"}`}>{item.event.title}</span>
       </div>
     );
   }

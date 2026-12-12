@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Briefcase, CalendarDays, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
-import { personColor, personVars } from "@/lib/personColors";
+import { personVars } from "@/lib/personColors";
 
 /**
  * The wall screen's Calendar tab, readable from across the room. Wide
@@ -76,15 +76,23 @@ export interface CalendarColor {
 /** A thin dark outline, so a pale colour (lime, baby blue) still shows as a dot or mark on light glass. */
 const PALE_EDGE = "shadow-[0_0_0_1px_rgba(0,0,0,0.28)] dark:shadow-[0_0_0_1px_rgba(255,255,255,0.3)]";
 
-/** Classes that read a person's colours from personVars (lib/personColors.ts). Text uses readable "ink" shades. */
+/**
+ * Classes that read a person's colours from personVars (lib/personColors.ts).
+ * Text uses readable "ink" shades. By night, marks, washes and rings use the
+ * night ink too: a deep colour (the Family navy) is otherwise invisible on
+ * dark glass.
+ */
 const PERSON_CLASSES: Omit<CalendarColor, "vars"> = {
-  dot: `bg-[var(--pc)] ${PALE_EDGE}`,
+  dot: `bg-[var(--pc)] dark:bg-[var(--pc-ink-dark)] ${PALE_EDGE}`,
   text: "text-[var(--pc-ink)] dark:text-[var(--pc-ink-dark)]",
-  soft: "bg-[color-mix(in_srgb,var(--pc)_24%,transparent)]",
-  edge: "border-[var(--pc)]",
+  soft: "bg-[color-mix(in_srgb,var(--pc)_24%,transparent)] dark:bg-[color-mix(in_srgb,var(--pc-ink-dark)_22%,transparent)]",
+  edge: "border-[var(--pc)] dark:border-[var(--pc-ink-dark)]",
   bar: "bg-[var(--pc)] text-[var(--pc-fg)]",
-  ring: "ring-[var(--pc)]",
+  ring: "ring-[var(--pc)] dark:ring-[var(--pc-ink-dark)]",
 };
+
+/** A person's dot (legend, PeopleDots): their colour by day, their night ink by night, like the events. */
+const PERSON_DOT = "bg-[var(--pc)] dark:bg-[var(--pc-ink-dark)]";
 
 // Bars carry white text, so each bar shade reads at 4.5:1 or better by day and by night.
 const PALETTE: CalendarColor[] = [
@@ -131,7 +139,7 @@ export function PeopleDots({ event, className = "h-3 w-3" }: { event: KioskEvent
   return (
     <span className="flex shrink-0 items-center -space-x-1" aria-label={`Also ${others.map(person => person.name).join(", ")}`}>
       {others.slice(0, 4).map(person => (
-        <span key={person.id} className={`${className} rounded-full ring-2 ring-white/80 dark:ring-black/40 ${PALE_EDGE}`} style={{ backgroundColor: personColor(person.color) }} />
+        <span key={person.id} className={`${className} rounded-full ring-2 ring-white/80 dark:ring-black/40 ${PERSON_DOT} ${PALE_EDGE}`} style={personVars([person.color]) as React.CSSProperties} />
       ))}
     </span>
   );
@@ -365,27 +373,14 @@ function EventBlock({ event, colors, now, height, dayPast = false, small = false
   );
 }
 
-/** One timed event on a single line (the portrait day cards). */
-function EventLine({ event, colors, now, dayPast = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; dayPast?: boolean }) {
-  const color = colorOf(colors, event);
-  const status = statusOf(event, now);
-  const highlight = status === "now" || status === "soon";
-  return (
-    <div style={color.vars} className={`flex h-full w-full min-w-0 items-center gap-2.5 rounded-xl px-1.5 ${status === "past" && !dayPast ? "opacity-45" : ""} ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
-      <span className={`h-7 w-1.5 shrink-0 rounded-full ${color.dot}`} />
-      <span className={`w-[5.75rem] shrink-0 text-lg font-bold tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
-      {isWorkEvent(event) && <WorkMark />}
-      <PeopleDots event={event} />
-      <span className={`min-w-0 flex-1 truncate text-xl ${isWorkEvent(event) ? WORK_TITLE : "font-semibold"}`}>{event.title}</span>
-    </div>
-  );
-}
-
 /**
  * Who and what the colours mean: each person with events this week in their
  * colour, then the calendars whose events have nobody in particular.
  */
-function Legend({ colors, events }: { colors: Map<string, CalendarColor>; events: KioskEvent[] }) {
+interface LegendEntries { people: EventPerson[]; calendars: [string, CalendarColor][] }
+
+/** What the legend lists, or null when there's only one colour to explain. */
+function legendEntries(colors: Map<string, CalendarColor>, events: KioskEvent[]): LegendEntries | null {
   const people = new Map<string, EventPerson>();
   const calendars = new Set<string>();
   for (const event of events) {
@@ -394,11 +389,17 @@ function Legend({ colors, events }: { colors: Map<string, CalendarColor>; events
   }
   const shownCalendars = [...colors].filter(([name]) => calendars.has(name));
   if (people.size + shownCalendars.length < 2) return null;
+  return { people: [...people.values()], calendars: shownCalendars };
+}
+
+/** `wrap`: a narrow portrait screen, where the legend is the heading and wraps rather than cutting names to a letter. */
+function Legend({ entries, wrap = false }: { entries: LegendEntries; wrap?: boolean }) {
+  const { people, calendars: shownCalendars } = entries;
   return (
-    <ul className="flex min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden" aria-label="Colours">
-      {[...people.values()].map(person => (
+    <ul className={wrap ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1" : "flex min-w-0 flex-1 items-center justify-center gap-4 overflow-hidden"} aria-label="Colours">
+      {people.map(person => (
         <li key={`p-${person.id}`} className="flex min-w-0 items-center gap-2 text-lg font-semibold">
-          <span className={`h-4 w-4 shrink-0 rounded-full ${PALE_EDGE}`} style={{ backgroundColor: personColor(person.color) }} />
+          <span className={`h-4 w-4 shrink-0 rounded-full ${PERSON_DOT} ${PALE_EDGE}`} style={personVars([person.color]) as React.CSSProperties} />
           <span className="max-w-[9rem] truncate">{person.name}</span>
         </li>
       ))}
@@ -590,8 +591,9 @@ function Agenda({ weeks, colors, now, today, shape, loading, kit, onOpen }: {
                 <span className={`h-9 w-2 shrink-0 rounded-full ${color.dot}`} />
                 <span className={`shrink-0 font-bold tabular-nums ${shape.compact ? "w-28 text-xl" : "w-32 text-2xl"} ${color.text}`}>{when}</span>
                 {work && <Briefcase className="h-6 w-6 shrink-0 text-foreground/60" aria-label="Work" />}
+                {/* Titles keep one column; the other people's dots follow the title. */}
+                <span className={`min-w-0 truncate ${shape.compact ? "text-2xl" : "text-[1.75rem] leading-tight"} ${work ? "text-foreground/75" : "font-medium text-foreground"}`}>{event.title}</span>
                 <PeopleDots event={event} className="h-4 w-4" />
-                <span className={`min-w-0 flex-1 truncate ${shape.compact ? "text-2xl" : "text-[1.75rem] leading-tight"} ${work ? "text-foreground/75" : "font-medium text-foreground"}`}>{event.title}</span>
               </button>
             ),
           });
@@ -743,6 +745,7 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
   const narrow = !shape.wide && size !== null && size.width < 700;
   const iconOnly = shape.compact || tight || narrow;
   const label = offset === 0 ? "This week" : "Next week";
+  const legend = legendEntries(colors, [...week.bars.map(bar => bar.event), ...week.timed.flat()]);
   const buttons = (
     <div className="flex shrink-0 gap-2">
       <button type="button" disabled={offset === 0} onClick={() => go(0)} className={`${navButton} bg-muted/70 active:bg-muted`} aria-label="This week">
@@ -784,15 +787,22 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
         </div>
       ) : (
         <>
-          <div className={`flex shrink-0 items-center gap-3 ${shape.compact ? "h-12" : "h-14"}`}>
-            <h2 className="flex min-w-0 shrink-0 items-baseline gap-3">
-              <span className="text-2xl font-bold">{shape.wide ? label : "Coming up"}</span>
-              {shape.wide && !(narrow && size.width < 520) && <span className="text-xl font-semibold text-muted-foreground">{rangeLabel(week.days)}</span>}
-            </h2>
-            <Legend colors={colors} events={[...week.bars.map(bar => bar.event), ...week.timed.flat()]} />
-            {/* Portrait lists both weeks and pages with its own Back/Next. */}
-            {shape.wide && <div className="ml-auto">{buttons}</div>}
-          </div>
+          {narrow && legend ? (
+            // Too narrow for a heading and every name: the names are the heading (the list says "Today").
+            <div className="flex min-h-12 shrink-0 items-center py-1.5">
+              <Legend entries={legend} wrap />
+            </div>
+          ) : (
+            <div className={`flex shrink-0 items-center gap-3 ${shape.compact ? "h-12" : "h-14"}`}>
+              <h2 className="flex min-w-0 shrink-0 items-baseline gap-3">
+                <span className="text-2xl font-bold">{shape.wide ? label : "Coming up"}</span>
+                {shape.wide && <span className="text-xl font-semibold text-muted-foreground">{rangeLabel(week.days)}</span>}
+              </h2>
+              {legend && <Legend entries={legend} />}
+              {/* Portrait lists both weeks and pages with its own Back/Next. */}
+              {shape.wide && <div className="ml-auto">{buttons}</div>}
+            </div>
+          )}
           {failed && (
             <p className="mb-2 shrink-0 truncate rounded-2xl bg-amber-100 px-4 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">{failed}</p>
           )}
