@@ -23,7 +23,7 @@ import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerGrid, TimerStrip, fitTimers, u
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
 import { MusicTab, useQuickMusic, type QuickMusic } from "@/components/kiosk/KioskMusic";
-import { GroceryTile, HOME_ALERT_HEIGHT, HOME_ROW_TILE, HomeAlert, MusicTile, TemperatureTile, ThermostatSheet, TileShell, homeAlerts, mainThermostat, useKioskThermostats, type KioskThermostat, type TileSize } from "@/components/kiosk/KioskHomeTiles";
+import { GroceryTile, HOME_ALERT_HEIGHT, HOME_ROW_TILE, HomeAlert, NARROW_ROW_TILE, MusicTile, TemperatureTile, ThermostatSheet, TileShell, homeAlerts, mainThermostat, useKioskThermostats, type KioskThermostat, type TileSize } from "@/components/kiosk/KioskHomeTiles";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { BabysitterTab, useKioskBabysitter } from "@/components/kiosk/KioskBabysitter";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
@@ -779,12 +779,12 @@ function homeTileItems({ summary, compact, onOpen, music, readings, onGroceryAsk
   };
   const groceryTile: HomeTileItem | null = onGroceryAsk ? {
     key: "grocery",
-    node: size => <GroceryTile size={size} glass={GLASS} tone={TONES.green} waiting={summary.groceryRequests ?? []} onAsk={onGroceryAsk} />,
+    node: (size, width) => <GroceryTile size={size} glass={GLASS} tone={TONES.green} waiting={summary.groceryRequests ?? []} onAsk={onGroceryAsk} narrow={width < NARROW_ROW_TILE} />,
   } : null;
   const musicTile: HomeTileItem | null = music.unavailable ? null : {
     key: "music",
     // Playlist buttons: about 100 px each across the tile, none on a short window (one line of content there).
-    node: (size, width) => <MusicTile size={size} glass={GLASS} tone={TONES.violet} music={music} onOpenMusic={() => onOpen("music")} chipRoom={compact ? 0 : Math.floor((width - 32) / 100)} />,
+    node: (size, width) => <MusicTile size={size} glass={GLASS} tone={TONES.violet} music={music} onOpenMusic={() => onOpen("music")} chipRoom={compact ? 0 : Math.floor((width - 32) / 100)} narrow={width < NARROW_ROW_TILE} />,
   };
   const main = readings ? mainThermostat(readings) : null;
   const temperatureTile: HomeTileItem | null = readings && main ? {

@@ -14,7 +14,11 @@ import type { QuickMusic, QuickPlaylist } from "./KioskMusic";
 
 export type TileSize = "row" | "slim";
 /** The landscape row's height, and the slim tile's. */
-export const HOME_ROW_TILE = { normal: 152, compact: 112 };
+// Normal fits Music's busiest content exactly: a 28 px label, a 48 px now-playing
+// line and a row of 48 px playlist buttons, with 6 px gaps and 12 px padding.
+export const HOME_ROW_TILE = { normal: 160, compact: 112 };
+/** Below this a row tile drops its extras (the Ask pill, the album art) so the words keep room. */
+export const NARROW_ROW_TILE = 300;
 
 export function TileShell({ size, glass, label, icon, tone, onClick, children, ariaLabel }: {
   size: TileSize; glass: string; label: ReactNode; icon: ReactNode; tone: string;
@@ -46,8 +50,10 @@ export function TileShell({ size, glass, label, icon, tone, onClick, children, a
 
 // ── Grocery ask: one tap opens the kids' grocery-ask sheet; asks wait for a parent ──
 
-export function GroceryTile({ size, glass, tone, waiting, pendingOnTheWay, onAsk }: {
+export function GroceryTile({ size, glass, tone, waiting, pendingOnTheWay, onAsk, narrow = false }: {
   size: TileSize; glass: string; tone: string; waiting: KioskGroceryRequest[];
+  /** A narrow row tile: no Ask pill (the whole tile is the button). */
+  narrow?: boolean;
   /** Asks sent from this screen that the server hasn't answered yet (they count as waiting). */
   pendingOnTheWay?: number; onAsk: () => void;
 }) {
@@ -64,7 +70,7 @@ export function GroceryTile({ size, glass, tone, waiting, pendingOnTheWay, onAsk
             </span>
           )}
         </span>
-        {size === "row" && (
+        {size === "row" && !narrow && (
           <span className="flex h-12 shrink-0 items-center gap-1.5 rounded-full bg-primary px-4 text-base font-medium text-primary-foreground" aria-hidden>
             <ShoppingCart className="h-5 w-5" /> Ask
           </span>
@@ -76,8 +82,10 @@ export function GroceryTile({ size, glass, tone, waiting, pendingOnTheWay, onAsk
 
 // ── Music: what's playing with play/pause, and each person's playlists one tap away ──
 
-export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom }: {
+export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, narrow = false }: {
   size: TileSize; glass: string; tone: string; music: QuickMusic; onOpenMusic: () => void;
+  /** A narrow row tile: no album art, so the song's title keeps room. */
+  narrow?: boolean;
   /** How many playlist buttons fit across (the tile's width decides). */
   chipRoom: number;
 }) {
@@ -96,14 +104,15 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom }: {
   );
   const nowLine = (
     <button type="button" onClick={onOpenMusic} className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70">
-      {playing?.imageUrl
+      {narrow ? null : playing?.imageUrl
         ? <img src={playing.imageUrl} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" />
         : <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Music className="h-5 w-5" /></span>}
-      <span className="min-w-0 flex-1">
-        <span className={`block truncate ${music.status ? "text-base" : KIOSK_TEXT.value} ${music.status && !music.status.ok ? "text-destructive" : ""}`}>
+      {/* Two 24 px lines, as tall as the art, so the playlist buttons fit under it. */}
+      <span className="min-w-0 flex-1 leading-6">
+        <span className={`block truncate ${music.status ? "text-base" : KIOSK_TEXT.value} leading-6 ${music.status && !music.status.ok ? "text-destructive" : ""}`}>
           {music.status?.text ?? (playing ? playing.title : "Nothing playing")}
         </span>
-        {!music.status && <span className="block truncate text-base text-muted-foreground">{playing ? playing.subtitle : music.placeName ? `Plays on ${music.placeName}` : "Pick a place on the Music tab"}</span>}
+        {!music.status && <span className="block truncate text-base leading-6 text-muted-foreground">{playing ? playing.subtitle : music.placeName ? `Plays on ${music.placeName}` : "Pick a place on the Music tab"}</span>}
       </span>
     </button>
   );
