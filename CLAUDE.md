@@ -549,8 +549,12 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   threshold from 0.16 to 0.03 heard about the same (close 19–22 of 45, across
   the room 1–2 of 45) with no false wakes, so lowering it while music plays
   buys nothing; three people talking 6 dB under the name already makes it
-  miss every time. A model trained with music and talk behind it is the real
-  fix.
+  miss every time. What did help was the spotter's search width,
+  `maxActivePaths` 4 → 8 (`worker.js`): 99 of 315 heard against 80, far over
+  music 6 of 45 against 1, no false wakes, the same load (about 4% of a Mac
+  core). 10 and more woke on TV lines ("a homie of mine") 2–7 times in
+  30 minutes whatever the threshold. A model trained with music and talk
+  behind it is the real fix beyond that.
 - Six wakes within 10 minutes pause it for 15 (a TV saying something like
   the name), so false wakes can't spend the day's Talk budget; a tap still
   works. Browsers signed in to HomeHub (a parent's computer) never listen.

@@ -59,7 +59,11 @@ function build(keywords) {
         modelingUnit: "",
         bpeVocab: "",
       },
-      maxActivePaths: 4,
+      // 8, not 4: on 48 kHz clips with loud music (dev/wake-eval.mjs,
+      // WAKE_EVAL_LOUD_MUSIC=1) it heard 99 of 315 against 80, across the room
+      // over music 6 of 45 against 1, with no false wakes and the same load.
+      // 10 or more started waking on TV lines.
+      maxActivePaths: 8,
       numTrailingBlanks: 1,
       keywordsScore: 1.0,
       keywordsThreshold: 0.25,
