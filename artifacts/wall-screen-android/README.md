@@ -101,6 +101,6 @@ with a different key, and then the old app has to be uninstalled first.
   lives outside git, on the owner's Mac in `~/.homehub-keys/`. In GitHub it
   lives as the secrets `WALL_APP_KEYSTORE_B64` and
   `WALL_APP_KEYSTORE_PASSWORD`.
-- **CI.** `ci/wall-screen-android.yml` belongs in `.github/workflows/`. It
+- **CI.** `.github/workflows/wall-screen-android.yml`. It
   builds a debug APK on every change, plus a signed one when the secrets are
   set. A tag `wall-app-v<N>` publishes the signed APK as a release asset.
