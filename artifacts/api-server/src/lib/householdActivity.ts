@@ -88,8 +88,25 @@ function clip(text: string | null | undefined, max: number): string | null {
   return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
 }
 
-/** Records one thing someone did. Never throws; a failure is logged by name only. */
+/**
+ * Records one thing someone did. Never throws; a failure is logged by name
+ * only. Call it after the action has committed, with the default `db`. Given
+ * a transaction, it writes inside a savepoint so a feed error can't abort
+ * the caller's transaction.
+ */
 export async function recordActivity(input: ActivityInput, ex: Executor = db): Promise<void> {
+  if (ex !== db) {
+    try {
+      await (ex as Tx).transaction(savepoint => writeActivity(input, savepoint));
+    } catch (err) {
+      reportError("Couldn't record household activity", (err as Error)?.name);
+    }
+    return;
+  }
+  await writeActivity(input, ex);
+}
+
+async function writeActivity(input: ActivityInput, ex: Executor): Promise<void> {
   try {
     const count = Math.max(1, Math.floor(input.count ?? 1));
     if (input.groupKey) {
@@ -181,7 +198,7 @@ export function activityText(item: {
   const t = item.target ? `“${item.target}”` : null;
   const who = item.subjectName ?? "a kid";
   switch (item.kind) {
-    case "chore.done": return n > 1 ? `did ${n} chores` : `did ${t ?? "a chore"}`;
+    case "chore.done": return (n > 1 ? `did ${n} chores` : `did ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
     case "chore.approved": return n > 1 ? `approved ${n} chores` : `approved ${t ?? "a chore"} for ${who}${item.detail ? ` · ${item.detail}` : ""}`;
     case "chore.grabbed": return `took the bonus chore ${t ?? ""}`.trim();
     case "points.given": return `gave ${who} ${n} ${n === 1 ? "point" : "points"}${t ? ` for ${t}` : ""}`;

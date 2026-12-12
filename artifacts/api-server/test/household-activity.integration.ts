@@ -15,6 +15,7 @@ assert.equal(text("grocery.added", 3, "Milk", "Groceries"), "added 3 items to Gr
 assert.equal(text("grocery.added", 1, "Milk", "Groceries"), "added “Milk” to Groceries");
 assert.equal(text("grocery.added", 1, "Milk"), "added “Milk” to the grocery list");
 assert.equal(text("chore.done", 1, "Feed the dog"), "did “Feed the dog”");
+assert.equal(text("chore.done", 1, "Feed the dog", "at the wall screen"), "did “Feed the dog” · at the wall screen");
 assert.equal(text("points.given", 10, "Helped a neighbor", null, "Brody"), "gave Brody 10 points for “Helped a neighbor”");
 assert.equal(text("wallet.added", 500, "Birthday", null, "Brody"), "added $5 to Brody's wallet · Birthday");
 assert.equal(text("wallet.taken", 250, null, null, "Ava"), "took $2.50 from Ava's wallet");
@@ -84,9 +85,12 @@ try {
     await assert.rejects(tx.execute(sql.raw("INSERT INTO household_activity (household_id, kind, link) VALUES (1, 'chore.done', 'https://evil.example')")));
     await tx.execute(sql.raw("ROLLBACK TO SAVEPOINT bad_link"));
 
-    // A feed problem never throws into the action that recorded it.
+    // A feed problem never throws into the action that recorded it, and
+    // doesn't abort the caller's transaction either.
     await tx.execute(sql.raw("SAVEPOINT broken_feed; DROP TABLE household_activity CASCADE;"));
     await recordActivity({ householdId: 1, kind: "chore.done", actor: holden, target: "Dishes" }, tx);
+    const [{ alive }] = (await tx.execute(sql.raw("SELECT 1 AS alive"))).rows as { alive: number }[];
+    assert.equal(alive, 1);
     await tx.execute(sql.raw("ROLLBACK TO SAVEPOINT broken_feed"));
     throw new Rollback();
   });

@@ -17,6 +17,9 @@ onActivityError((what, name) => logger.warn({ err: { name } }, what));
 const router = Router();
 const FEED_LIMIT = 40;
 
+/** "Holden Pettersen" → "Holden": short enough for a phone row. */
+const firstName = (name: string | null) => name?.trim().split(/\s+/)[0] || null;
+
 const actor = alias(familyMembersTable, "activity_actor");
 const subject = alias(familyMembersTable, "activity_subject");
 
@@ -58,11 +61,11 @@ router.get("/activity", async (req, res) => {
     const items = rows.map(({ item, actorName, actorColor, subjectName }) => ({
       id: String(item.id),
       kind: item.kind,
-      actorName: actorName ?? item.actorLabel ?? "Someone",
+      actorName: firstName(actorName) ?? item.actorLabel ?? "Someone",
       actorColor: actorColor ?? null,
       // Something you did yourself is never "new" to you.
       mine: myMemberId !== null && item.actorMemberId === myMemberId,
-      text: activityText({ kind: item.kind, count: item.count, target: item.target, detail: item.detail, subjectName: subjectName ?? null }),
+      text: activityText({ kind: item.kind, count: item.count, target: item.target, detail: item.detail, subjectName: firstName(subjectName) }),
       link: item.link,
       at: item.updatedAt.toISOString(),
       unread: (readAt === null || item.updatedAt > readAt) && !(myMemberId !== null && item.actorMemberId === myMemberId),

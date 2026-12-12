@@ -770,6 +770,8 @@ export async function markChoreComplete(
         ? (result.chore.assigneeId ? { memberId: result.chore.assigneeId, label: null } : WALL_SCREEN)
         : actor,
       target: result.chore.title,
+      // Anyone at the screen can tap a kid's chore, so say where it happened.
+      detail: actor === "assignee" ? "at the wall screen" : null,
     });
   }
   return result;
