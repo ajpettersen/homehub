@@ -13,6 +13,7 @@ import { ThermostatAlertBanner } from "@/components/thermostats/ThermostatAlerts
 import { HomeWeek } from "@/components/calendar/HomeWeek";
 import { HomeActivity } from "@/components/activity/HomeActivity";
 import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
+import { HomeRing } from "@/components/ring/Ring";
 import { CheckCircle2, Clock, Utensils, AlertTriangle, CheckSquare } from "lucide-react";
 import { formatDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { usePreferences } from "@/context/PreferencesContext";
@@ -170,6 +171,7 @@ export default function Dashboard() {
       {me?.role === "family" && <HomeWeek className="order-3" />}
 
       {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <HomeCabinSecurity className="order-3" />}
+      {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <HomeRing className="order-3" />}
       {me?.role === "family" && <HomeThermostats className="order-3" />}
 
       {/* Main content */}

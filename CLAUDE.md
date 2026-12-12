@@ -1087,6 +1087,66 @@ record (`GET /api/security`, `lib/cabinSecurity.ts`).
 - `SIMPLISAFE_AUTH_URL` / `SIMPLISAFE_API_URL` point at a fake SimpliSafe for
   tests and are ignored in production. Test: `test:simplisafe-client`.
 
+## Ring (doorbells and cameras, read-only)
+
+Settings → Ring connects the household's Ring account, and Home shows "At the
+door": recent rings and motion, plus any camera that's offline or low on
+battery. Parents only (household admins and adults linked to a family
+record) on every route; connecting and disconnecting need a household admin
+(`routes/ring.ts`, `lib/ringClient.ts`,
+`lib/ringConnection.ts`, `lib/ringStatus.ts`, `components/ring/Ring.tsx`,
+`components/settings/RingSection.tsx`).
+
+- **Unofficial**: Ring has no public API for home users. Like Home
+  Assistant's `python-ring-doorbell` and `dgreif/ring-client-api` (check both
+  first when something breaks), HomeHub signs in as Ring's Android app:
+  `POST oauth.ring.com/oauth/token` with client id `ring_official_android`,
+  the email and password, and a `hardware_id` header. Ring answers 412 and
+  texts or emails a code; the same request again with the code in a
+  `2fa-code` header returns the tokens. Ring's second step needs the password
+  again, so the browser keeps it in the form and sends it twice; the server
+  keeps nothing between the steps and never stores or logs the password or
+  code.
+- **Ring replaces the refresh token on every refresh** and the old one stops
+  working. So refreshes run one at a time per household, the new token is
+  saved before anything else (one retry if the database hiccups, then held
+  in memory for the next refresh), and a
+  token answer without a refresh token is thrown away rather than saved.
+  Only `invalid_grant` (400/401) sets `needs_reconnect`, after which nothing
+  is sent until a parent reconnects; an outage or a 429 keeps the login and
+  backs off (30 s doubling to 15 min). Both libraries shipped fixes for
+  exactly these mistakes in late 2026.
+- The hardware id is derived from `SESSION_SECRET` + household id
+  (`ringHardwareId`), saved in `ring_connections` (migration 0088, key
+  purpose `ring-refresh-token-v1`) and reused on reconnect, so Ring lists one
+  "HomeHub" under Control Center → Authorized Client Devices. Neither library
+  knows a revoke call: Disconnect deletes HomeHub's copy, and the card tells
+  the parent to remove "HomeHub" in the Ring app to cut it off there.
+- **Ring's token can't be limited to reading** (it is a full app login), so
+  the code is the limit: it POSTs only to the token endpoint and
+  `clients_api/session`, and GETs only `clients_api/ring_devices` and
+  `clients_api/doorbots/{id}/history`. No snapshots, recordings, live view,
+  sirens, lights, settings or intercom unlock, nothing under `/api/kiosk`, no
+  voice or assistant tool; `test:ring-client` fails if any of that changes.
+  Pictures, live view, a wall-screen notice or the Activity feed each need
+  the owner's explicit yes and `kiosk-security-reviewer` first.
+- Only names, kinds, battery, online and event time/kind leave the server:
+  never Ring ids, MAC addresses, the street address, coordinates, the owner's
+  name or email, or recording ids. Read at most every 2 minutes, and only
+  while a parent has Home or Settings open (no background polling).
+- Sign-in limits (in memory): 4 code requests and 8 code tries per household
+  per 15 minutes, server-wide caps, and 8 wrong passwords or codes a day
+  (a successful connect doesn't clear the day's count, on purpose).
+  Ring itself stops after 10 codes in 10 minutes.
+- `RING_OAUTH_URL` / `RING_API_URL` point at a fake Ring for local work and
+  are ignored in production: `node artifacts/api-server/scripts/fake-ring.mjs`
+  (port 5075; the login and code are in `test/fakeRing.mjs`;
+  `FAKE_RING_MODE_FILE` switches it to "down", "revoked"…).
+- Not verified on a real account yet: the 412 body's fields (`tsv_state`,
+  `phone`), the wrong-code wording ("Verification Code…"), `battery_life` and
+  `alerts.connection` on the owner's models, and whether history comes back
+  without a Ring subscription.
+
 ## People and the Babysitter tab
 
 People (`pages/People.tsx`, `routes/people.ts`) groups everyone as Family,

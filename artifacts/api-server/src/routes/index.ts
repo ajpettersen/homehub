@@ -49,6 +49,7 @@ import sonosRelayDeviceRouter from "./sonosRelayDevice";
 import honeywellRouter from "./honeywell";
 import ecobeeRouter from "./ecobee";
 import simplisafeRouter from "./simplisafe";
+import ringRouter from "./ring";
 import remindersRouter from "./reminders";
 import { requireApprovedHousehold } from "../middlewares/requireApprovedHousehold";
 
@@ -86,6 +87,7 @@ router.use(spotifyPlayerRouter);
 router.use(honeywellRouter);
 router.use(ecobeeRouter);
 router.use(simplisafeRouter);
+router.use(ringRouter);
 router.use(fantasyRouter);
 router.use(appScreensRouter);
 router.use(sonosRouter);
