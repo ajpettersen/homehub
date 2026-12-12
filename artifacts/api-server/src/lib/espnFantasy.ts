@@ -26,9 +26,9 @@ const SPORT_BY_PATH: Record<string, FantasySport> = { football: "ffl", basketbal
 export const SPORT_NAMES: Record<FantasySport, string> = { ffl: "football", fba: "basketball", flb: "baseball" };
 
 const DEFAULT_API_URL = "https://lm-api-reads.fantasy.espn.com";
-const REQUEST_TIMEOUT_MS = 8_000;
-/** A 14-team league's whole season is well under this; anything bigger is refused, not parsed. */
-export const MAX_RESPONSE_BYTES = 3 * 1024 * 1024;
+const REQUEST_TIMEOUT_MS = 12_000;
+/** A real league's matchup with box scores can run a few MB (baseball's stat lines are long); anything bigger is refused, not parsed. */
+export const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 const LIVE_TTL_MS = 60_000;
 const IDLE_TTL_MS = 10 * 60_000;
 const MIN_TTL_MS = 60_000;
@@ -141,12 +141,28 @@ export type EspnProblem =
   | "login_rejected" // we sent the cookies and ESPN still said no (signed out, expired)
   | "not_found" // no such league, or it has no season this year yet
   | "unsupported" // a sport the wall screen can't show yet
+  | "refused" // ESPN answered, but turned this request down (a 4xx other than 401/403/404, or a redirect)
   | "unavailable"; // ESPN is down, slow, or sent something we can't read
 
+/** Why a request to ESPN failed, for the server log: never a cookie, a body or league data. */
+export type EspnFailReason =
+  | "timeout" | "network" | "redirect" | "http_error" | "refused_login" | "blocked_page" | "not_found"
+  | "too_large" | "not_json" | "empty_league";
+
+export interface EspnFailure {
+  reason: EspnFailReason;
+  /** ESPN's HTTP status, when it answered. */
+  status: number | null;
+  /** Which request: the league itself, its matchups, the account's leagues… */
+  step: string;
+}
+
 export class EspnError extends Error {
-  constructor(public readonly problem: EspnProblem, message?: string) {
+  public failure: EspnFailure;
+  constructor(public readonly problem: EspnProblem, message?: string, failure?: Partial<EspnFailure>) {
     super(message ?? problem);
     this.name = "EspnError";
+    this.failure = { reason: failure?.reason ?? "http_error", status: failure?.status ?? null, step: failure?.step ?? "" };
   }
 }
 
@@ -157,18 +173,25 @@ export function problemMessage(problem: EspnProblem): string {
     case "login_rejected": return "Fantasy scores need a parent to reconnect them in HomeHub.";
     case "not_found": return "ESPN can't find this league for this season.";
     case "unsupported": return "Only football and baseball leagues can be shown so far.";
+    case "refused": return "ESPN won't send this league right now.";
     default: return "ESPN isn't answering right now. Showing the last scores we had.";
   }
 }
 
-/** Settings' longer wording, for the parent who can fix it. */
-export function settingsProblemMessage(problem: EspnProblem): string {
+/** Settings' longer wording, for the parent who can fix it. With `failure`, says what ESPN actually answered. */
+export function settingsProblemMessage(problem: EspnProblem, failure?: EspnFailure | null): string {
+  const said = failure?.status ? ` (it answered ${failure.status})` : "";
   switch (problem) {
     case "private": return "ESPN says this league is private, and the connected ESPN account isn't in it (or none is connected). Connect the account that has the team, or have the league manager make the league viewable to the public.";
     case "login_rejected": return "ESPN stopped accepting the saved account (it expires after about a year, or when the ESPN password changes). Sign in again above.";
     case "not_found": return "ESPN can't find this league for this season.";
     case "unsupported": return "Only football and baseball leagues can be shown so far.";
-    default: return "ESPN isn't answering right now. Try again in a few minutes.";
+    case "refused": return `ESPN turned down the request for this league${said}. That isn't an outage: trying again won't help until something changes. The HomeHub log has the details.`;
+    default:
+      if (failure?.reason === "blocked_page") return "ESPN's website blocked HomeHub's request (it sent a web page instead of data). Try again later.";
+      if (failure?.reason === "timeout") return "ESPN took too long to answer. Try again in a few minutes.";
+      if (failure?.reason === "too_large") return "ESPN sent more data than HomeHub reads for one league. The HomeHub log has the details.";
+      return `ESPN isn't answering right now${said}. Try again in a few minutes.`;
   }
 }
 
@@ -181,30 +204,41 @@ interface FetchOptions {
   /** ESPN's X-Fantasy-Filter header (narrows big lists like the schedule). */
   filter?: unknown;
   env?: NodeJS.ProcessEnv;
+  /** Names the request in failures ("league", "matchups", "fan profile"…). */
+  step?: string;
 }
 
-async function readCapped(response: Response, limit: number): Promise<string> {
+async function readCapped(response: Response, limit: number, step: string): Promise<string> {
+  const tooLarge = () => new EspnError("unavailable", "ESPN response too large", { reason: "too_large", status: response.status, step });
   const declared = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > limit) throw new EspnError("unavailable", "ESPN response too large");
+  if (Number.isFinite(declared) && declared > limit) throw tooLarge();
   if (!response.body) return "";
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
+    let part: Awaited<ReturnType<typeof reader.read>>;
+    try {
+      part = await reader.read();
+    } catch (err) {
+      // The timeout covers reading the body too.
+      const timedOut = (err as Error)?.name === "TimeoutError" || (err as Error)?.name === "AbortError";
+      throw new EspnError("unavailable", "ESPN response cut off", { reason: timedOut ? "timeout" : "network", status: response.status, step });
+    }
+    if (part.done) break;
+    total += part.value.byteLength;
     if (total > limit) {
       await reader.cancel().catch(() => {});
-      throw new EspnError("unavailable", "ESPN response too large");
+      throw tooLarge();
     }
-    chunks.push(value);
+    chunks.push(part.value);
   }
   return Buffer.concat(chunks).toString("utf8");
 }
 
 /** One GET to ESPN. Redirects aren't followed, so cookies can never be sent anywhere but ESPN's read host. */
 export async function espnGet(path: string, params: Array<[string, string]>, options: FetchOptions = {}): Promise<unknown> {
+  const step = options.step ?? "";
   const url = new URL(`${options.base ?? espnApiBase(options.env)}${path}`);
   for (const [key, value] of params) url.searchParams.append(key, value);
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -213,30 +247,39 @@ export async function espnGet(path: string, params: Array<[string, string]>, opt
   let response: Response;
   try {
     response = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  } catch {
-    throw new EspnError("unavailable", "ESPN request failed");
+  } catch (err) {
+    const timedOut = (err as Error)?.name === "TimeoutError" || (err as Error)?.name === "AbortError";
+    throw new EspnError("unavailable", "ESPN request failed", { reason: timedOut ? "timeout" : "network", step });
   }
-  if (response.status === 401 || response.status === 403) {
+  const status = response.status;
+  if (status === 401 || status === 403) {
     await response.body?.cancel().catch(() => {});
     // ESPN's edge answers bot and rate filtering with an HTML 403: that's an outage, not a refusal.
-    if (response.status === 403 && !(response.headers.get("content-type") ?? "").includes("json")) {
-      throw new EspnError("unavailable", "ESPN answered 403 without JSON");
+    if (status === 403 && !(response.headers.get("content-type") ?? "").includes("json")) {
+      throw new EspnError("unavailable", "ESPN answered 403 without JSON", { reason: "blocked_page", status, step });
     }
-    throw new EspnError(options.login ? "login_rejected" : "private");
+    throw new EspnError(options.login ? "login_rejected" : "private", undefined, { reason: "refused_login", status, step });
   }
-  if (response.status === 404) {
+  if (status === 404) {
     await response.body?.cancel().catch(() => {});
-    throw new EspnError("not_found");
+    throw new EspnError("not_found", undefined, { reason: "not_found", status, step });
+  }
+  if (status >= 300 && status < 400) {
+    await response.body?.cancel().catch(() => {});
+    throw new EspnError("refused", `ESPN redirected (${status})`, { reason: "redirect", status, step });
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
-    throw new EspnError("unavailable", `ESPN answered ${response.status}`);
+    // 429 and 5xx are ESPN being busy or down; any other 4xx is ESPN saying no to this request.
+    const busy = status === 429 || status >= 500;
+    throw new EspnError(busy ? "unavailable" : "refused", `ESPN answered ${status}`, { reason: "http_error", status, step });
   }
-  const text = await readCapped(response, MAX_RESPONSE_BYTES);
+  const text = await readCapped(response, MAX_RESPONSE_BYTES, step);
   try {
     return JSON.parse(text);
   } catch {
-    throw new EspnError("unavailable", "ESPN sent something that isn't JSON");
+    const page = (response.headers.get("content-type") ?? "").includes("html");
+    throw new EspnError("unavailable", "ESPN sent something that isn't JSON", { reason: page ? "blocked_page" : "not_json", status, step });
   }
 }
 
@@ -314,6 +357,12 @@ export interface LeagueSnapshot {
   /** When the next starter's game starts (epoch ms), if any. */
   nextKickoff: number | null;
   fetchedAt: number;
+  /**
+   * The league itself came back but its matchups didn't (ESPN refused or
+   * timed out on that second request): teams and standings are right, this
+   * week's games are unknown. Cached only briefly.
+   */
+  matchupsMissing?: EspnFailure;
 }
 
 // Lineup slots per sport (ESPN's ids, as the community espn-api library maps
@@ -570,6 +619,7 @@ interface CacheEntry {
   failures: number;
   retryAt: number;
   lastProblem: EspnProblem | null;
+  lastFailure: EspnFailure | null;
 }
 
 const cache = new Map<string, CacheEntry>();
@@ -582,6 +632,8 @@ export interface LeagueResult {
   problem: EspnProblem | null;
   /** True when `snapshot` is older data kept through a failure. */
   stale: boolean;
+  /** What ESPN answered when the latest try failed, for the server log (never a cookie or body). */
+  failure?: EspnFailure | null;
 }
 
 /** Tests and Settings (after a new login or league is saved) start fresh. */
@@ -602,7 +654,7 @@ async function getProSchedule(sport: FantasySport, season: number, env: NodeJS.P
   const cached = proCache.get(key);
   if (cached && now - cached.at < PRO_SCHEDULE_TTL_MS) return cached.schedule;
   try {
-    const raw = await espnGet(`/apps/fantasy/${sport}/seasons/${season}`, [["view", "proTeamSchedules_wl"]], { env });
+    const raw = await espnGet(`/apps/fantasy/${sport}/seasons/${season}`, [["view", "proTeamSchedules_wl"]], { env, step: "pro schedule" });
     const schedule = parseProSchedule(raw);
     proCache.set(key, { at: now, schedule });
     return schedule;
@@ -614,21 +666,34 @@ async function getProSchedule(sport: FantasySport, season: number, env: NodeJS.P
 
 async function fetchSnapshot(sport: FantasySport, season: number, leagueId: string, login: EspnLogin | null, env: NodeJS.ProcessEnv | undefined, now: number): Promise<LeagueSnapshot> {
   const path = `/apps/fantasy/${sport}/seasons/${season}/segments/0/leagues/${leagueId}`;
-  const leagueRaw = await espnGet(path, [["view", "mSettings"], ["view", "mTeam"], ["view", "mStatus"]], { login, env });
+  const leagueRaw = await espnGet(path, [["view", "mSettings"], ["view", "mTeam"], ["view", "mStatus"]], { login, env, step: "league" });
   const league = obj(leagueRaw);
   // ESPN sometimes answers an expired login with an empty league instead of a 401.
-  if (login && arr(league.teams).length === 0) throw new EspnError("login_rejected", "ESPN sent a league with no teams");
+  if (login && arr(league.teams).length === 0) {
+    throw new EspnError("login_rejected", "ESPN sent a league with no teams", { reason: "empty_league", status: 200, step: "league" });
+  }
   const scoringPeriod = num(league.scoringPeriodId, 1);
   const matchupPeriod = num(obj(league.status).currentMatchupPeriod, scoringPeriod);
-  const [matchupRaw, pro] = await Promise.all([
-    espnGet(path, [["view", "mMatchupScore"], ["view", "mBoxscore"], ["scoringPeriodId", String(scoringPeriod)]], {
+  const details = { sport, season, leagueId };
+  // A finished season (baseball all winter) shows the final standing, so its matchups aren't needed.
+  if (obj(league.status).isActive === false) return parseLeague(leagueRaw, { schedule: [] }, null, details, now);
+  const [matchups, pro] = await Promise.all([
+    // The same views the community espn-api library uses for box scores.
+    espnGet(path, [["view", "mMatchupScore"], ["view", "mScoreboard"], ["scoringPeriodId", String(scoringPeriod)]], {
       login,
       env,
+      step: "matchups",
       filter: { schedule: { filterMatchupPeriodIds: { value: [matchupPeriod] } } },
+    }).then(raw => ({ raw, failure: null as EspnFailure | null }), (err: unknown) => {
+      // A refused login is about the account, not the matchups: let it count.
+      if (err instanceof EspnError && (err.problem === "login_rejected" || err.problem === "private")) throw err;
+      return { raw: { schedule: [] } as unknown, failure: err instanceof EspnError ? err.failure : { reason: "network" as const, status: null, step: "matchups" } };
     }),
     getProSchedule(sport, season, env, now),
   ]);
-  return parseLeague(leagueRaw, matchupRaw, pro, { sport, season, leagueId }, now);
+  const snapshot = parseLeague(leagueRaw, matchups.raw, pro, details, now);
+  if (matchups.failure) snapshot.matchupsMissing = matchups.failure;
+  return snapshot;
 }
 
 export interface LeagueRequest {
@@ -657,7 +722,7 @@ export async function getLeagueSnapshot(request: LeagueRequest): Promise<LeagueR
 
   const keep = (): LeagueResult => {
     const usable = entry?.snapshot && now - entry.goodAt < STALE_LIMIT_MS ? entry.snapshot : null;
-    return { snapshot: usable, problem: entry?.lastProblem ?? null, stale: usable !== null && entry?.lastProblem !== null };
+    return { snapshot: usable, problem: entry?.lastProblem ?? null, stale: usable !== null && entry?.lastProblem !== null, failure: entry?.lastFailure ?? null };
   };
   if (entry && !request.fresh && now < entry.freshUntil && entry.lastProblem === null) return { snapshot: entry.snapshot, problem: null, stale: false };
   if (entry && now < entry.retryAt) return keep();
@@ -677,10 +742,13 @@ export async function getLeagueSnapshot(request: LeagueRequest): Promise<LeagueR
         snapshot = await fetchSnapshot(request.sport, season - 1, request.leagueId, login, request.env, now);
       }
       if (cache.size >= MAX_CACHE_ENTRIES && !cache.has(key)) cache.delete(cache.keys().next().value!);
-      cache.set(key, { snapshot, goodAt: now, freshUntil: now + snapshotTtl(snapshot, now), failures: 0, retryAt: 0, lastProblem: null });
-      return { snapshot, problem: null, stale: false };
+      // Without its matchups, try again in a minute rather than keeping the gap for ten.
+      const ttl = snapshot.matchupsMissing ? MIN_TTL_MS : snapshotTtl(snapshot, now);
+      cache.set(key, { snapshot, goodAt: now, freshUntil: now + ttl, failures: 0, retryAt: 0, lastProblem: null, lastFailure: null });
+      return { snapshot, problem: null, stale: false, failure: snapshot.matchupsMissing ?? null };
     } catch (err) {
       const problem: EspnProblem = err instanceof EspnError ? err.problem : "unavailable";
+      const failure: EspnFailure = err instanceof EspnError ? err.failure : { reason: "network", status: null, step: "" };
       const failures = (entry?.failures ?? 0) + 1;
       // A private league or a missing one won't fix itself in 30 seconds; wait the full backoff.
       const backoff = problem === "unavailable" ? Math.min(MAX_BACKOFF_MS, FIRST_BACKOFF_MS * 2 ** (failures - 1)) : MAX_BACKOFF_MS;
@@ -691,11 +759,12 @@ export async function getLeagueSnapshot(request: LeagueRequest): Promise<LeagueR
         failures,
         retryAt: now + backoff,
         lastProblem: problem,
+        lastFailure: failure,
       };
       if (cache.size >= MAX_CACHE_ENTRIES && !cache.has(key)) cache.delete(cache.keys().next().value!);
       cache.set(key, next);
       const usable = next.snapshot && now - next.goodAt < STALE_LIMIT_MS ? next.snapshot : null;
-      return { snapshot: usable, problem, stale: usable !== null };
+      return { snapshot: usable, problem, stale: usable !== null, failure };
     } finally {
       inFlight.delete(key);
     }
@@ -759,7 +828,7 @@ export function parseFanLeagues(raw: unknown): AccountLeague[] {
 export async function findAccountLeagues(login: EspnLogin, options: { env?: NodeJS.ProcessEnv; now?: number } = {}): Promise<AccountLeague[]> {
   const raw = await espnGet(`/apis/v2/fans/${encodeURIComponent(login.swid)}`, [
     ["displayHiddenPrefs", "true"], ["context", "fantasy"], ["useCookieAuth", "true"], ["source", "fantasyapp-ios"],
-  ], { login, env: options.env, base: espnFanBase(options.env) });
+  ], { login, env: options.env, base: espnFanBase(options.env), step: "fan profile" });
   const now = new Date(options.now ?? Date.now());
   return parseFanLeagues(raw).filter(league => league.season >= currentSeason(league.sport, now));
 }
@@ -806,7 +875,7 @@ export function teamView(snapshot: LeagueSnapshot, teamId: number): TeamView | n
   const base = { team, teamCount: snapshot.teams.length, scoring: snapshot.scoring, season: snapshot.season };
   // After the season, ESPN still lists the final matchup; the screen shows the final standing instead.
   if (!matchup || snapshot.seasonOver) {
-    return { ...base, out: !snapshot.seasonOver && snapshot.inPlayoffs, matchup: null };
+    return { ...base, out: !snapshot.seasonOver && snapshot.inPlayoffs && !snapshot.matchupsMissing, matchup: null };
   }
   const isHome = matchup.home.teamId === teamId;
   const mine = isHome ? matchup.home : matchup.away!;

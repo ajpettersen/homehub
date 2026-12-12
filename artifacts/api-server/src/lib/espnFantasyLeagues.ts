@@ -236,7 +236,8 @@ export async function loadKioskFantasy(householdId: number): Promise<KioskFantas
         sport: league.sport,
         leagueName: result.snapshot?.leagueName ?? league.name,
         problem: result.problem ? accountProblem(result.problem)
-          : result.snapshot && !view ? "That team isn't in the league anymore. A parent can pick it again in Settings." : null,
+          : result.snapshot && !view ? "That team isn't in the league anymore. A parent can pick it again in Settings."
+            : result.snapshot?.matchupsMissing && !result.snapshot.seasonOver ? "ESPN isn't sending this week's games right now. Showing the standings." : null,
         stale: result.stale,
         seasonOver: result.snapshot?.seasonOver ?? false,
         updatedAt: result.snapshot?.fetchedAt ?? null,

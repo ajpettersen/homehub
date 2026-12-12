@@ -817,6 +817,17 @@ is picked, and Talk answers "how's Liam's team doing?". Things to know:
   bye. Football's label uses the NFL week (`scoringPeriodId`), which stays
   right through two-week playoff rounds. Once ESPN marks a season inactive,
   the screen shows the final standing, not the last matchup's result.
+- **When ESPN says no, the log says why.** Every failed ESPN request carries
+  a reason (`timeout`, `network`, `redirect`, `http_error`, `blocked_page`,
+  `too_large`, `not_json`…), ESPN's status code and which request it was
+  (`league`, `matchups`, `fan profile`). The Settings routes log those as
+  `espnStatus` / `espnStep` / `espnReason`, never cookies, bodies or league
+  ids. A redirect or a 4xx other than 401/403/404 is `refused` ("ESPN turned
+  down the request"), 429/5xx/timeouts are `unavailable` ("ESPN isn't
+  answering"). If only the matchups request fails, the league still loads
+  with its teams and standings (`matchupsMissing`) and is retried a minute
+  later. A finished season (`status.isActive === false`) doesn't ask for
+  matchups at all.
 - ESPN has no official API. Leagues come from
   `lm-api-reads.fantasy.espn.com/apps/fantasy/{sport}/seasons/{year}/segments/0/leagues/{id}`
   (views `mSettings`+`mTeam`+`mStatus`, then `mMatchupScore`+`mBoxscore` for

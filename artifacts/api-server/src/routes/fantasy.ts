@@ -11,6 +11,7 @@ import {
   normalizeEspnLogin,
   parseLeagueLink,
   settingsProblemMessage,
+  type EspnFailure,
   type FantasySport,
 } from "../lib/espnFantasy";
 import {
@@ -70,6 +71,22 @@ function requireWallScreenAdmin(res: Response) {
 function failed(req: Request, res: Response, err: unknown, what: string) {
   req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, what);
   res.status(500).json({ error: "Internal server error" });
+}
+
+/**
+ * Logs what ESPN answered for a league: the sport, our problem name, ESPN's
+ * status code, which request it was and why it failed. Never the cookies,
+ * the league id (it can identify a family's league), or any of ESPN's body.
+ */
+function logEspnFailure(req: Request, what: string, sport: FantasySport, result: { problem: string | null; failure?: EspnFailure | null }) {
+  if (!result.problem && !result.failure) return;
+  req.log.warn({
+    sport,
+    problem: result.problem,
+    espnStatus: result.failure?.status ?? null,
+    espnStep: result.failure?.step || null,
+    espnReason: result.failure?.reason ?? null,
+  }, what);
 }
 
 function tooMany(res: Response) {
@@ -242,6 +259,7 @@ router.get("/fantasy/account/leagues", async (req, res) => {
       });
     } catch (err) {
       const problem = err instanceof EspnError ? err.problem : "unavailable";
+      req.log.warn({ problem, espnStatus: err instanceof EspnError ? err.failure.status : null, espnReason: err instanceof EspnError ? err.failure.reason : null }, "ESPN wouldn't list the account's leagues");
       if (problem === "login_rejected") {
         await markAccountNeedsReconnect(scope.householdId);
         res.status(422).json({ error: settingsProblemMessage("login_rejected"), needsReconnect: true });
@@ -267,6 +285,7 @@ router.get("/fantasy/leagues", async (req, res) => {
       loadAccount(scope.householdId),
     ]);
     const results = await Promise.all(leagues.map(league => fetchLeagueWithAccount(scope.householdId, account, league)));
+    results.forEach((result, index) => logEspnFailure(req, "ESPN league didn't load for Settings", leagues[index].sport, result));
     res.json({
       // Only whether an account is connected. The login itself never leaves the server.
       account: describeAccount(account),
@@ -283,7 +302,7 @@ router.get("/fantasy/leagues", async (req, res) => {
           problem: result.problem,
           // A private league while the account is refused: the fix is reconnecting it.
           problemMessage: result.problem
-            ? settingsProblemMessage(result.problem === "private" && account.needsReconnect ? "login_rejected" : result.problem)
+            ? settingsProblemMessage(result.problem === "private" && account.needsReconnect ? "login_rejected" : result.problem, result.failure)
             : null,
           teams: (result.snapshot?.teams ?? []).map(team => ({ id: team.id, name: team.name, abbrev: team.abbrev, owners: team.owners })),
           picks: league.picks,
@@ -329,10 +348,11 @@ router.post("/fantasy/leagues", async (req, res) => {
     const account = await loadAccount(scope.householdId);
     // Never marks the account: a wrong link to a league it isn't in is the usual reason ESPN says no here.
     const result = await getLeagueSnapshot({ sport, leagueId, login: account.login, fresh: true });
+    logEspnFailure(req, "ESPN league didn't load when adding it", sport, result);
     if (!result.snapshot || result.stale) {
       const problem = result.problem === "login_rejected" ? "private" : result.problem ?? "unavailable";
       res.status(problem === "unavailable" ? 502 : 422).json({
-        error: settingsProblemMessage(problem),
+        error: settingsProblemMessage(problem, result.failure),
         problem,
         needsAccount: problem === "private" && !account.login,
       });
@@ -388,8 +408,9 @@ router.put("/fantasy/leagues/:id/picks", async (req, res) => {
     const account = await loadAccount(scope.householdId);
     const result = await fetchLeagueWithAccount(scope.householdId, account, league);
     if (!result.snapshot) {
+      logEspnFailure(req, "ESPN league didn't load when saving picks", league.sport, result);
       const problem = result.problem ?? "unavailable";
-      res.status(problem === "unavailable" ? 502 : 422).json({ error: settingsProblemMessage(problem), problem });
+      res.status(problem === "unavailable" ? 502 : 422).json({ error: settingsProblemMessage(problem, result.failure), problem });
       return;
     }
     const teams = new Map(result.snapshot.teams.map(team => [team.id, team]));
