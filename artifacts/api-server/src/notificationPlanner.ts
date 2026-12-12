@@ -2,7 +2,6 @@ import { Expo, type ExpoPushMessage } from "expo-server-sdk";
 import { db } from "@workspace/db";
 import {
   choresTable,
-  familyMembersTable,
   householdNotificationPreferencesTable,
   maintenanceTasksTable,
   propertiesTable,
@@ -12,8 +11,6 @@ import {
   userProfilesTable,
   webPushSubscriptionsTable,
   workoutPreferencesTable,
-  workoutParticipantsTable,
-  workoutsTable,
 } from "@workspace/db/schema";
 import { and, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
 
@@ -24,7 +21,7 @@ export type DeliveryDescriptor = {
   householdId: number;
   recipient: string;
   channel: "expo" | "web";
-  kind: "chore" | "maintenance" | "todo" | "workout-follow-up";
+  kind: "chore" | "maintenance" | "todo";
   entityId: number;
   localDate: string;
 };
@@ -81,12 +78,6 @@ function localClock(now: Date, timezone: string): LocalClock {
     date: `${part("year")}-${part("month")}-${part("day")}`,
     time: `${part("hour")}:${part("minute")}`,
   };
-}
-
-function addLocalDays(date: string, days: number): string {
-  const value = new Date(`${date}T12:00:00Z`);
-  value.setUTCDate(value.getUTCDate() + days);
-  return value.toISOString().slice(0, 10);
 }
 
 function safeLocalClock(now: Date, timezone: string): LocalClock {
@@ -171,11 +162,6 @@ async function loadEvents(
   const dueHouseholds = householdIds.filter((householdId) => {
     const clock = clocks.get(householdId)!;
     const time = preferences.get(householdId)?.dueReminderTime ?? "08:00";
-    return clock.time >= time && clock.time < EVENING_CUTOFF;
-  });
-  const workoutHouseholds = householdIds.filter((householdId) => {
-    const clock = clocks.get(householdId)!;
-    const time = preferences.get(householdId)?.workoutFollowUpTime ?? "08:00";
     return clock.time >= time && clock.time < EVENING_CUTOFF;
   });
   const events: Event[] = [];
@@ -293,48 +279,6 @@ async function loadEvents(
     }
   }
 
-  if (workoutHouseholds.length > 0) {
-    const workouts = await db.select({
-      id: workoutsTable.id,
-      title: workoutsTable.title,
-      scheduledDate: workoutsTable.scheduledDate,
-      householdId: familyMembersTable.householdId,
-      memberId: workoutParticipantsTable.memberId,
-    }).from(workoutsTable).innerJoin(
-      workoutParticipantsTable,
-      eq(workoutsTable.id, workoutParticipantsTable.workoutId),
-    ).innerJoin(
-      familyMembersTable,
-      and(
-        eq(workoutParticipantsTable.memberId, familyMembersTable.id),
-        inArray(familyMembersTable.householdId, workoutHouseholds),
-      ),
-    ).where(and(
-      eq(workoutsTable.sessionStatus, "scheduled"),
-      isNull(workoutsTable.followUpDismissedAt),
-    ));
-    const grouped = new Map<string, typeof workouts>();
-    for (const workout of workouts) {
-      const rows = grouped.get(`${workout.householdId}:${workout.id}`) ?? [];
-      rows.push(workout);
-      grouped.set(`${workout.householdId}:${workout.id}`, rows);
-    }
-    for (const rows of grouped.values()) {
-      const workout = rows[0];
-      const today = clocks.get(workout.householdId)!.date;
-      if (!workout.scheduledDate || addLocalDays(workout.scheduledDate, 1) !== today) continue;
-      events.push({
-        householdId: workout.householdId,
-        kind: "workout-follow-up",
-        entityId: workout.id,
-        localDate: today,
-        title: "Workout follow-up",
-        body: "Did you complete yesterday's scheduled workout?",
-        url: "/workouts",
-        targetMemberIds: new Set(rows.map((row) => row.memberId)),
-      });
-    }
-  }
   return events;
 }
 

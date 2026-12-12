@@ -66,7 +66,7 @@ export function WebNotificationsSection() {
           </p>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
             {standalone
-              ? "HomeHub can alert this phone about dated Tasks, chores, recurring maintenance, and workout check-ins even when the app is closed."
+              ? "HomeHub can alert this phone about dated Tasks, chores, and recurring maintenance even when the app is closed."
               : "For the best phone experience—especially on iPhone—use Share → Add to Home Screen, open that HomeHub icon, then turn notifications on here."}
           </p>
         </div>
@@ -195,10 +195,9 @@ export function NotificationScheduleSection({ canManageSchedule }: { canManageSc
         <div className="rounded-xl border border-border bg-muted/30 p-3 text-sm text-muted-foreground" data-testid="text-notification-schedule-read-only">
           You can view this household schedule, but only an approved linked family adult can change it. These times apply to every family device.
         </div>
-        <dl className="grid gap-2 rounded-xl border border-border bg-background/60 p-3 text-sm sm:grid-cols-3">
+        <dl className="grid gap-2 rounded-xl border border-border bg-background/60 p-3 text-sm sm:grid-cols-2">
           <div><dt className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Household time zone</dt><dd className="mt-1 font-semibold text-foreground" data-testid="text-notification-timezone">{getTimeZoneLabel(current.timezone)}</dd></div>
           <div><dt className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Due-date reminders</dt><dd className="mt-1 font-semibold text-foreground" data-testid="text-due-reminder-time">{getFriendlyTime(current.dueReminderTime)}</dd></div>
-          <div><dt className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Workout follow-up</dt><dd className="mt-1 font-semibold text-foreground" data-testid="text-workout-follow-up-time">{getFriendlyTime(current.workoutFollowUpTime)}</dd></div>
         </dl>
       </div>
     );
@@ -223,11 +222,6 @@ export function NotificationScheduleSection({ canManageSchedule }: { canManageSc
           <label htmlFor="due-reminder-time" className="text-sm font-bold text-foreground">Due-date reminder time</label>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">Dated Tasks, chores, and recurring maintenance reminders use this time. Default: 8:00 AM.</p>
           <input id="due-reminder-time" type="time" value={dueReminderTime} onChange={event => setDueReminderTime(event.target.value)} required data-testid="input-due-reminder-time" className="mt-2 min-h-11 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
-        </div>
-        <div className="rounded-xl border border-border bg-background/60 p-3">
-          <label htmlFor="workout-follow-up-time" className="text-sm font-bold text-foreground">Workout follow-up time</label>
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">Workout check-ins arrive the following morning because workouts currently have scheduled dates, not start times.</p>
-          <input id="workout-follow-up-time" type="time" value={workoutFollowUpTime} onChange={event => setWorkoutFollowUpTime(event.target.value)} required data-testid="input-workout-follow-up-time" className="mt-2 min-h-11 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary" />
         </div>
       </div>
       <button type="submit" disabled={updatePreferences.isPending} data-testid="button-save-notification-schedule" className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 py-3 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 sm:w-auto">

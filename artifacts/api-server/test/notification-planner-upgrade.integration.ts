@@ -203,23 +203,9 @@ try {
     "maintenance Web Push must open the current Properties route",
   );
   assert(
-    chicagoAfter.some((message) => message.delivery.kind === "workout-follow-up"),
-    "Expo should include next-morning workout follow-ups",
-  );
-  assert.deepEqual(
-    chicagoAfter
-      .filter((message) => message.delivery.kind === "workout-follow-up")
-      .map((message) => message.to),
-    [chicagoToken],
-    "a participant target must not broaden to another linked adult",
-  );
-  assert(
-    webAfter.some(
-      (message) =>
-        message.delivery.householdId === chicago.id &&
-        message.delivery.kind === "workout-follow-up",
-    ),
-    "Web Push should include the same workout follow-up",
+    !after.some((message) => (message.delivery.kind as string) === "workout-follow-up") &&
+      !webAfter.some((message) => (message.delivery.kind as string) === "workout-follow-up"),
+    "workout follow-ups were removed: a missed planned workout sends nothing",
   );
 
   const nextDay = await buildDueNotificationMessages(

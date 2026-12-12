@@ -158,6 +158,7 @@ import type {
   WorkoutDraft,
   WorkoutDraftInput,
   WorkoutExerciseOrderInput,
+  WorkoutImportInput,
   WorkoutPreferences,
   WorkoutPreferencesInput,
   WorkoutRecommendation,
@@ -8214,7 +8215,7 @@ export const getUpdateWorkoutSessionStatusUrl = (id: string,) => {
 }
 
 /**
- * @summary Skip, cancel, or dismiss a workout session follow-up
+ * @summary Skip, cancel, or dismiss a planned workout
  */
 export const updateWorkoutSessionStatus = async (id: string,
     workoutSessionStatusInput: WorkoutSessionStatusInput, options?: RequestInit): Promise<WorkoutDetail> => {
@@ -8264,7 +8265,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type UpdateWorkoutSessionStatusMutationError = ErrorType<unknown>
 
     /**
- * @summary Skip, cancel, or dismiss a workout session follow-up
+ * @summary Skip, cancel, or dismiss a planned workout
  */
 export const useUpdateWorkoutSessionStatus = <TError = ErrorType<unknown>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWorkoutSessionStatus>>, TError,{id: string;data: BodyType<WorkoutSessionStatusInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
@@ -8275,6 +8276,77 @@ export const useUpdateWorkoutSessionStatus = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getUpdateWorkoutSessionStatusMutationOptions(options));
+    }
+
+export const getReopenWorkoutSessionUrl = (id: string,) => {
+
+
+
+
+  return `/api/workout-sessions/${id}/reopen`
+}
+
+/**
+ * @summary Uncheck a planned workout that was checked off by mistake
+ */
+export const reopenWorkoutSession = async (id: string, options?: RequestInit): Promise<WorkoutDetail> => {
+
+  return customFetch<WorkoutDetail>(getReopenWorkoutSessionUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getReopenWorkoutSessionMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reopenWorkoutSession>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof reopenWorkoutSession>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['reopenWorkoutSession'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof reopenWorkoutSession>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  reopenWorkoutSession(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReopenWorkoutSessionMutationResult = NonNullable<Awaited<ReturnType<typeof reopenWorkoutSession>>>
+
+    export type ReopenWorkoutSessionMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Uncheck a planned workout that was checked off by mistake
+ */
+export const useReopenWorkoutSession = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reopenWorkoutSession>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof reopenWorkoutSession>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getReopenWorkoutSessionMutationOptions(options));
     }
 
 export const getRescheduleWorkoutSessionUrl = (id: string,) => {
@@ -9076,6 +9148,77 @@ export const useGenerateWorkoutWeekPlan = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getGenerateWorkoutWeekPlanMutationOptions(options));
+    }
+
+export const getImportWorkoutPlanUrl = () => {
+
+
+
+
+  return `/api/ai/workout-import`
+}
+
+/**
+ * @summary Turn a pasted workout plan (text or screenshot) into an editable week plan
+ */
+export const importWorkoutPlan = async (workoutImportInput: WorkoutImportInput, options?: RequestInit): Promise<WorkoutWeekPlan> => {
+
+  return customFetch<WorkoutWeekPlan>(getImportWorkoutPlanUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(workoutImportInput)
+  }
+);}
+
+
+
+
+
+export const getImportWorkoutPlanMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof importWorkoutPlan>>, TError,{data: BodyType<WorkoutImportInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof importWorkoutPlan>>, TError,{data: BodyType<WorkoutImportInput>}, TContext> => {
+
+const mutationKey = ['importWorkoutPlan'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof importWorkoutPlan>>, {data: BodyType<WorkoutImportInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  importWorkoutPlan(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ImportWorkoutPlanMutationResult = NonNullable<Awaited<ReturnType<typeof importWorkoutPlan>>>
+    export type ImportWorkoutPlanMutationBody = BodyType<WorkoutImportInput>
+    export type ImportWorkoutPlanMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Turn a pasted workout plan (text or screenshot) into an editable week plan
+ */
+export const useImportWorkoutPlan = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof importWorkoutPlan>>, TError,{data: BodyType<WorkoutImportInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof importWorkoutPlan>>,
+        TError,
+        {data: BodyType<WorkoutImportInput>},
+        TContext
+      > => {
+      return useMutation(getImportWorkoutPlanMutationOptions(options));
     }
 
 export const getSaveWorkoutWeekPlanUrl = () => {

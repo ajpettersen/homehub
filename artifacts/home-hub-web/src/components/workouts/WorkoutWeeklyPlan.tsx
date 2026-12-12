@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Calendar, Settings, Sparkles, Check, RefreshCw, ChevronLeft, ChevronRight, Clock3 } from "lucide-react";
+import { Calendar, Settings, Sparkles, Check, RefreshCw, ChevronLeft, ChevronRight, Clock3, Trash2 } from "lucide-react";
 import { format, addDays, addWeeks, startOfWeek } from "date-fns";
 import {
   useGetWorkoutPreferences,
@@ -14,15 +14,20 @@ import {
   useDraftWorkout,
   useScheduleWorkoutSession,
   useGetWorkouts,
+  useReopenWorkoutSession,
   getGetWorkoutPreferencesQueryKey,
   getGetWorkoutsQueryKey,
   getGetWorkoutSessionsQueryKey,
   getGetOverdueWorkoutSessionsQueryKey,
   WorkoutPreferencesInput,
   WorkoutWeekPlanItem,
-  WorkoutDraft
+  WorkoutDraft,
+  type Workout
 } from "@workspace/api-client-react";
 import { EditableDraftWorkout } from "./EditableDraftWorkout";
+import { WorkoutWeekGrid } from "./WorkoutWeekGrid";
+import { WorkoutImportPanel } from "./WorkoutImportPanel";
+import { personStyle } from "@/lib/personColors";
 import { useGetWorkout, getGetWorkoutQueryKey } from "@workspace/api-client-react";
 import { formatDateOnly, isValidDateOnly } from "../../lib/dateOnly";
 
@@ -87,7 +92,9 @@ function isMondayWeekStart(value: string) {
   return !Number.isNaN(date.getTime()) && format(date, "yyyy-MM-dd") === value && date.getDay() === 1;
 }
 
-export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, onLogWorkout }: { participantIds: string[], onPlanSaved: () => void, onOpenCoach?: () => void, onLogWorkout?: () => void }) {
+type PlanPerson = { id: string; name: string; color?: string | null };
+
+export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest = 0, onPlanSaved, onOpenCoach, onLogWorkout }: { participantIds: string[], parents?: PlanPerson[], importRequest?: number, onPlanSaved: () => void, onOpenCoach?: () => void, onLogWorkout?: () => void }) {
   const queryClient = useQueryClient();
   const { data: prefData, isLoading: prefLoading } = useGetWorkoutPreferences({
     query: { queryKey: getGetWorkoutPreferencesQueryKey() }
@@ -99,11 +106,20 @@ export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, on
   const completeSession = useCompleteWorkoutSession();
   const updateSessionStatus = useUpdateWorkoutSessionStatus();
   const rescheduleSession = useRescheduleWorkoutSession();
+  const reopenSession = useReopenWorkoutSession();
+  const [importOpen, setImportOpen] = useState(false);
   const draftWorkout = useDraftWorkout();
   const scheduleSession = useScheduleWorkoutSession();
   const { data: allWorkouts } = useGetWorkouts({}, { query: { queryKey: getGetWorkoutsQueryKey() } });
 
   const [planMode, setPlanMode] = useState<"daily" | "weekly">("weekly");
+  const [plannerOpen, setPlannerOpen] = useState(false);
+  useEffect(() => {
+    if (importRequest > 0) {
+      setImportOpen(true);
+      setPlanMode("weekly");
+    }
+  }, [importRequest]);
   const [dailyDraft, setDailyDraft] = useState<WorkoutDraft | null>(null);
   const [schedulingDaily, setSchedulingDaily] = useState(false);
   const [swapTargetIdx, setSwapTargetIdx] = useState<number | null>(null);
@@ -140,6 +156,8 @@ export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, on
     }
   }, [prefData]);
   const validWeekStart = isMondayWeekStart(weekStart) ? weekStart : currentMonday();
+  const thisWeekStart = prefData && isMondayWeekStart(prefData.currentWeekStart) ? prefData.currentWeekStart : currentMonday();
+  const weekLabel = `${format(new Date(`${validWeekStart}T12:00:00`), "MMM d")} – ${format(addDays(new Date(`${validWeekStart}T12:00:00`), 6), "MMM d")}`;
   const sessionsQuery = useGetWorkoutSessions(
     { weekStart: validWeekStart },
     { query: { queryKey: getGetWorkoutSessionsQueryKey({ weekStart: validWeekStart }) } }
@@ -153,7 +171,16 @@ export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, on
       queryClient.invalidateQueries({ queryKey: getGetWorkoutQueryKey(selectedSessionId) });
     }
   };
-  const selectedSession = sessionsQuery.data?.find(session => session.id === selectedSessionId);
+  // Only the people picked above: one person's view shows their own workouts
+  // plus the ones done together.
+  const visibleSessions = (sessionsQuery.data ?? []).filter(session =>
+    participantIds.length === 0 || session.participantIds.some(id => participantIds.includes(id)));
+  const selectedSession = visibleSessions.find(session => session.id === selectedSessionId);
+  const toggleDone = (session: Workout) => {
+    setSelectedSessionId(session.id);
+    resolve(session.id, session.sessionStatus === "scheduled" ? "complete" : "reopen");
+  };
+  const legendPeople = parents.filter(person => participantIds.includes(person.id));
   const selectedSessionDetailQuery = useGetWorkout(selectedSessionId ?? "", {
     query: {
       enabled: Boolean(selectedSessionId),
@@ -172,19 +199,21 @@ export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, on
     });
   };
 
-  const resolve = async (id: string, action: "complete" | "skipped" | "cancelled" | "dismissed") => {
+  const resolve = async (id: string, action: "complete" | "reopen" | "skipped" | "cancelled" | "dismissed") => {
     if (resolvingId) return;
     setResolvingId(id);
     setSessionError(id, null);
     try {
       if (action === "complete") {
         await completeSession.mutateAsync({ id, data: {} });
+      } else if (action === "reopen") {
+        await reopenSession.mutateAsync({ id });
       } else {
         await updateSessionStatus.mutateAsync({ id, data: { status: action } });
       }
       invalidateSessions();
     } catch (e) {
-      setSessionError(id, `Failed to mark session as ${action}.`);
+      setSessionError(id, action === "complete" ? "Couldn't check that off. Try again." : action === "reopen" ? "Couldn't uncheck that. Try again." : `Failed to mark session as ${action}.`);
     } finally {
       setResolvingId(null);
     }
@@ -358,32 +387,31 @@ export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, on
 
   return (
     <div className="space-y-6">
-      <section className="bg-card border border-border rounded-3xl p-4 sm:p-6 shadow-sm" data-testid="weekly-plan-calendar">
-        <div className="flex flex-col sm:flex-row justify-between gap-4 sm:items-start">
-          <div>
-            <p className="text-[10px] uppercase tracking-[.13em] font-bold text-primary">Shared schedule</p>
-            <h2 className="font-serif font-bold text-2xl">Make room for moving.</h2>
-            <p className="text-sm text-muted-foreground">Planned sessions and completed history, side by side.</p>
+      <section className="bg-card border border-border rounded-3xl p-3 sm:p-5 shadow-sm" data-testid="weekly-plan-calendar">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <button type="button" aria-label="Previous week" data-testid="button-previous-workout-week" onClick={() => setWeekStart(format(addWeeks(new Date(`${validWeekStart}T12:00:00`), -1), "yyyy-MM-dd"))} className="flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted"><ChevronLeft className="w-4 h-4" /></button>
+            <h2 className="min-w-40 text-center font-serif text-xl font-bold" data-testid="text-workout-week">{weekLabel}</h2>
+            <button type="button" aria-label="Next week" data-testid="button-next-workout-week" onClick={() => setWeekStart(format(addWeeks(new Date(`${validWeekStart}T12:00:00`), 1), "yyyy-MM-dd"))} className="flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:bg-muted"><ChevronRight className="w-4 h-4" /></button>
+            {validWeekStart !== thisWeekStart && (
+              <button type="button" onClick={() => setWeekStart(thisWeekStart)} className="rounded-lg px-2 py-1.5 text-xs font-bold text-primary hover:bg-primary/10">This week</button>
+            )}
           </div>
-          <div className="flex flex-col gap-2">
-            <div className="flex bg-muted/50 p-1 rounded-xl self-end">
-              <button type="button" onClick={() => setPlanMode("weekly")} className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-colors ${planMode === "weekly" ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>Weekly</button>
-              <button type="button" onClick={() => setPlanMode("daily")} className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-colors ${planMode === "daily" ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>Daily</button>
-            </div>
-            <div className="flex items-center gap-2 self-end">
-              <button data-testid="button-previous-workout-week" onClick={() => setWeekStart(format(addWeeks(new Date(`${validWeekStart}T12:00:00`), -1), "yyyy-MM-dd"))} className="p-2 border border-border rounded-lg"><ChevronLeft className="w-4 h-4" /></button>
-              <strong className="text-xs min-w-36 text-center">{`${format(new Date(`${validWeekStart}T12:00:00`), "MMM d")} – ${format(addDays(new Date(`${validWeekStart}T12:00:00`), 6), "MMM d")}`}</strong>
-              <button data-testid="button-next-workout-week" onClick={() => setWeekStart(format(addWeeks(new Date(`${validWeekStart}T12:00:00`), 1), "yyyy-MM-dd"))} className="p-2 border border-border rounded-lg"><ChevronRight className="w-4 h-4" /></button>
-            </div>
-          </div>
+          <button type="button" data-testid="button-open-ai-planner" onClick={() => setPlannerOpen(open => !open)} aria-expanded={plannerOpen} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-bold hover:bg-muted">
+            <Sparkles className="h-4 w-4 text-primary" />
+            {plannerOpen ? "Hide AI planner" : "Plan with AI"}
+          </button>
         </div>
-        <div className="mt-5 flex gap-2 overflow-x-auto pb-2 snap-x [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-          {Array.from({ length: 7 }, (_, day) => {
-            const date = format(addDays(new Date(`${validWeekStart}T12:00:00`), day), "yyyy-MM-dd");
-            const daySessions = sessionsQuery.data?.filter(item => (item.scheduledDate || item.workoutDate) === date) ?? [];
-            return <div data-testid={`plan-day-${date}`} key={date} className="snap-start shrink-0 w-32 min-h-28 p-3 text-left rounded-xl border border-border bg-background"><span className="block text-[10px] uppercase text-muted-foreground">{format(new Date(`${date}T12:00:00`), "EEE")}</span><strong className="font-serif text-xl">{format(new Date(`${date}T12:00:00`), "d")}</strong>{daySessions.length ? <div className="mt-2 space-y-1">{daySessions.map(session => <button data-testid={`button-plan-session-${session.id}`} key={session.id} onClick={() => { setSelectedSessionId(session.id); setSessionError(session.id, null); }} className={`block w-full rounded p-1 text-left text-[10px] font-bold ${selectedSessionId === session.id ? "bg-primary text-primary-foreground" : session.sessionStatus === "completed" ? "bg-green-100 text-green-800" : session.sessionStatus === "scheduled" ? "bg-primary/10 text-primary" : "bg-destructive/10 text-destructive"}`}><span className="block uppercase">{session.sessionStatus === "missed" ? "Needs confirmation" : session.sessionStatus}</span><span className="line-clamp-2">{session.title}</span></button>)}</div> : <span className="mt-4 block text-[10px] text-muted-foreground">Rest / open</span>}</div>;
-          })}
-        </div>
+        <WorkoutWeekGrid
+          weekStart={validWeekStart}
+          today={prefData?.currentLocalDate ?? null}
+          sessions={visibleSessions}
+          people={legendPeople}
+          selectedSessionId={selectedSessionId}
+          busyId={resolvingId}
+          onSelect={session => { setSelectedSessionId(current => current === session.id ? null : session.id); setSessionError(session.id, null); }}
+          onToggleDone={toggleDone}
+        />
         {sessionsQuery.isLoading ? (
           <p className="mt-3 text-sm text-muted-foreground">Loading this week…</p>
         ) : sessionsQuery.isError ? (
@@ -468,20 +496,19 @@ export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, on
                 <>
                   <button type="button" disabled={resolvingId === selectedSession.id} onClick={() => resolve(selectedSession.id, "complete")} className="rounded-lg bg-foreground px-3 py-2 text-xs font-bold text-background disabled:opacity-50">Yes, completed it</button>
                   <button type="button" disabled={resolvingId === selectedSession.id} onClick={() => reschedule(selectedSession.id)} className="rounded-lg border border-border px-3 py-2 text-xs font-bold disabled:opacity-50">Reschedule</button>
-                  <button type="button" disabled={resolvingId === selectedSession.id} onClick={() => resolve(selectedSession.id, "dismissed")} className="rounded-lg border border-border px-3 py-2 text-xs font-bold disabled:opacity-50">Dismiss</button>
                 </>
               )}
             </div>
           </div>
         ) : (
-          <p className="mt-3 text-sm text-muted-foreground">Select a workout to see its exercises and details.</p>
+          <p className="mt-3 text-xs text-muted-foreground">Tap a workout to see its exercises. Tap the circle when it's done.</p>
         )}
-        {!sessionsQuery.isLoading && sessionsQuery.data?.length === 0 && !planItems && !dailyDraft && (
+        {!sessionsQuery.isLoading && visibleSessions.length === 0 && !planItems && !dailyDraft && !importOpen && (
           <div className="mt-4 flex flex-col items-center justify-center p-5 text-center border border-dashed border-border rounded-2xl bg-muted/20">
             <Sparkles className="w-6 h-6 text-muted-foreground mb-2" />
             <h3 className="font-bold text-foreground text-sm">Your week is completely open</h3>
             <p className="text-xs text-muted-foreground max-w-md mt-1 mb-4">
-              Generate a weekly plan below based on your preferences, ask the Coach for a workout, or log one manually.
+              Paste a plan from Grok, have the AI plan the week, ask the coach, or log a workout.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {planMode === "weekly" ? (
@@ -511,7 +538,23 @@ export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, on
         )}
       </section>
 
-      {planMode === "daily" && !dailyDraft && (
+      {importOpen && !planItems && (
+        <WorkoutImportPanel
+          weekStart={validWeekStart}
+          weekLabel={weekLabel}
+          onClose={() => setImportOpen(false)}
+          onImported={items => { setPlanItems(items); setImportOpen(false); setActionMessage(null); setActionError(null); }}
+        />
+      )}
+
+      {plannerOpen && !planItems && !dailyDraft && (
+        <div className="flex w-fit rounded-xl bg-muted/50 p-1" role="group" aria-label="Planner">
+          <button type="button" aria-pressed={planMode === "weekly"} onClick={() => setPlanMode("weekly")} className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-colors ${planMode === "weekly" ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>Whole week</button>
+          <button type="button" aria-pressed={planMode === "daily"} onClick={() => setPlanMode("daily")} className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-colors ${planMode === "daily" ? "bg-background shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>Just today</button>
+        </div>
+      )}
+
+      {plannerOpen && planMode === "daily" && !dailyDraft && !planItems && (
         <div className="bg-card border border-border rounded-3xl p-6 shadow-sm">
           <div className="flex justify-between items-start mb-6">
             <div>
@@ -562,7 +605,7 @@ export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, on
         </div>
       )}
 
-      {planMode === "weekly" && !planItems ? (
+      {plannerOpen && planMode === "weekly" && !planItems ? (
         <div className="bg-card border border-border rounded-3xl p-6 shadow-sm">
           <div className="flex justify-between items-start mb-6">
             <div>
@@ -658,12 +701,12 @@ export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, on
           {actionMessage && <p className="mt-3 text-center text-sm font-medium text-green-700" role="status">{actionMessage}</p>}
           {actionError && <p className="mt-3 text-center text-sm font-medium text-destructive" role="alert">{actionError}</p>}
         </div>
-      ) : planMode === "weekly" && planItems ? (
+      ) : planItems ? (
         <div className="space-y-6 animate-in slide-in-from-bottom-4 duration-500">
           <div className="flex flex-col justify-between gap-3 bg-card p-4 rounded-2xl border border-border sticky top-0 z-10 shadow-sm sm:flex-row sm:items-center">
             <div>
               <h2 className="font-bold text-lg">Review Schedule</h2>
-              <p className="text-xs text-muted-foreground">Adjust drafts as needed before saving.</p>
+              <p className="text-xs text-muted-foreground">Check who each one is for and adjust anything before saving.</p>
             </div>
             <div className="flex gap-2 sm:justify-end">
               <button onClick={() => setPlanItems(null)} disabled={saving} className="px-4 py-2 border border-border rounded-lg text-sm font-bold hover:bg-muted">Cancel</button>
@@ -676,13 +719,40 @@ export function WorkoutWeeklyPlan({ participantIds, onPlanSaved, onOpenCoach, on
           <div className="space-y-6">
             {planItems.map((item, idx) => (
               <div key={idx} className="bg-card border border-border p-4 rounded-3xl shadow-sm relative">
-                <div className="flex justify-between items-start mb-4">
+                <div className="flex flex-wrap justify-between items-start gap-2 mb-2">
                   <h3 className="font-serif font-bold text-xl flex items-center gap-2">
                     <Calendar className="w-5 h-5 text-primary" />
                     {formatDateOnly(item.workoutDate, "EEEE, MMM d")}
                   </h3>
-                  <button type="button" onClick={() => setSwapTargetIdx(idx)} className="px-3 py-1.5 border border-border text-xs font-bold rounded-lg hover:bg-muted text-muted-foreground transition-colors">Swap workout</button>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => setSwapTargetIdx(idx)} className="px-3 py-1.5 border border-border text-xs font-bold rounded-lg hover:bg-muted text-muted-foreground transition-colors">Swap workout</button>
+                    <button type="button" aria-label="Leave this one out" title="Leave this one out" data-testid={`button-remove-plan-item-${idx}`} onClick={() => setPlanItems(items => items ? items.filter((_, index) => index !== idx) : items)} className="p-2 border border-border rounded-lg hover:bg-muted text-muted-foreground"><Trash2 className="h-3.5 w-3.5" /></button>
+                  </div>
                 </div>
+                {parents.length > 0 && (
+                  <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Who is this for">
+                    <span className="text-xs font-bold text-muted-foreground">{item.participantIds.length > 1 ? "Together:" : "For:"}</span>
+                    {parents.map(person => {
+                      const on = item.participantIds.includes(person.id);
+                      return (
+                        <button
+                          key={person.id}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() => setPlanItems(items => items ? items.map((current, index) => {
+                            if (index !== idx) return current;
+                            const next = on ? current.participantIds.filter(id => id !== person.id) : [...current.participantIds, person.id];
+                            return next.length ? { ...current, participantIds: next } : current;
+                          }) : items)}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition-colors ${on ? "border-transparent" : "border-border bg-background text-muted-foreground"}`}
+                          style={on ? personStyle(person.color) : undefined}
+                        >
+                          {person.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
                 <EditableDraftWorkout 
                   draft={item.workout} 
                   onUpdate={(newDraft) => updateDraft(idx, newDraft)} 

@@ -5,31 +5,32 @@ import { useActiveMember } from "@/context/ActiveMemberContext";
 import { usePreferences } from "@/context/PreferencesContext";
 import {
   useGetWorkouts,
-  useGetFamilyMembers, useGetOverdueWorkoutSessions, useCompleteWorkoutSession, useUpdateWorkoutSessionStatus, useGetWorkoutPreferences, useUpdateWorkoutPreferences,
+  useGetFamilyMembers, useGetWorkoutPreferences, useUpdateWorkoutPreferences,
   getGetWorkoutsQueryKey,
-  getGetFamilyMembersQueryKey, getGetOverdueWorkoutSessionsQueryKey, getGetWorkoutSessionsQueryKey, getGetWorkoutPreferencesQueryKey, WorkoutPreferencesInput, DraftExercise,
+  getGetFamilyMembersQueryKey, getGetWorkoutPreferencesQueryKey, WorkoutPreferencesInput, DraftExercise,
   WorkoutDraft
 } from "@workspace/api-client-react";
-import { Plus, History, Calendar, Sparkles, BookOpen, WandSparkles, Bell, Check } from "lucide-react";
+import { Plus, History, Calendar, Sparkles, BookOpen, WandSparkles, Check, ClipboardPaste } from "lucide-react";
 import { WorkoutHistory } from "@/components/workouts/WorkoutHistory";
 import { WorkoutWeeklyPlan } from "@/components/workouts/WorkoutWeeklyPlan";
 import { WorkoutCoach } from "@/components/workouts/WorkoutCoach";
 import { ExerciseLibrary } from "@/components/workouts/ExerciseLibrary";
 import { CreateWorkoutModal } from "@/components/workouts/CreateWorkoutModal";
 
+// The week's plan is the page; the coach is a side panel you open when you
+// want it, and logged workouts have their own section.
 const WORKOUT_TABS = [
-  { id: "coach", label: "Coach", Icon: Sparkles },
-  { id: "plan", label: "Weekly Plan", Icon: Calendar },
-  { id: "history", label: "History", Icon: History },
-  { id: "library", label: "Library", Icon: BookOpen }
+  { id: "plan", label: "This week", short: "This week", Icon: Calendar },
+  { id: "history", label: "Logged workouts", short: "Logged", Icon: History },
+  { id: "library", label: "Exercise library", short: "Library", Icon: BookOpen }
 ] as const;
 
 type WorkoutTab = typeof WORKOUT_TABS[number]["id"];
 
 function getSavedWorkoutTab(): WorkoutTab {
-  if (typeof window === "undefined") return "coach";
+  if (typeof window === "undefined") return "plan";
   const savedTab = window.localStorage.getItem("homehub.workouts.activeTab");
-  return WORKOUT_TABS.some(tab => tab.id === savedTab) ? savedTab as WorkoutTab : "coach";
+  return WORKOUT_TABS.some(tab => tab.id === savedTab) ? savedTab as WorkoutTab : "plan";
 }
 
 export default function Workouts() {
@@ -43,17 +44,6 @@ export default function Workouts() {
     isSuccess: preferencesLoaded,
   } = useGetWorkoutPreferences({ query: { queryKey: getGetWorkoutPreferencesQueryKey() } });
   const updateWorkoutPreferences = useUpdateWorkoutPreferences();
-  const { data: overdueSessions } = useGetOverdueWorkoutSessions({ query: { queryKey: getGetOverdueWorkoutSessionsQueryKey() } });
-  const completeSession = useCompleteWorkoutSession();
-  const updateSessionStatus = useUpdateWorkoutSessionStatus();
-  const [overdueError, setOverdueError] = useState<string | null>(null);
-  const isUpdatingOverdue = completeSession.isPending || updateSessionStatus.isPending;
-
-  const invalidateWorkoutViews = () => {
-    queryClient.invalidateQueries({ queryKey: getGetOverdueWorkoutSessionsQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getGetWorkoutsQueryKey() });
-    queryClient.invalidateQueries({ queryKey: getGetWorkoutSessionsQueryKey() });
-  };
   // Only parents can use workouts
   const parents = allMembers?.filter(m => m.role === "parent") ?? [];
 
@@ -62,6 +52,14 @@ export default function Workouts() {
   const searchString = useSearch();
   const searchParams = new URLSearchParams(searchString);
   const viewParam = searchParams.get("view");
+  const [coachOpen, setCoachOpen] = useState(viewParam === "coach");
+  const [importRequest, setImportRequest] = useState(0);
+  useEffect(() => {
+    if (!coachOpen) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setCoachOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [coachOpen]);
 
   const activeTab: WorkoutTab = WORKOUT_TABS.some(t => t.id === viewParam)
     ? (viewParam as WorkoutTab)
@@ -132,6 +130,9 @@ export default function Workouts() {
 
   // Filter workouts by participantIds containing AT LEAST one of our selectedIds
   const workouts = allWorkouts?.filter(w => w.participantIds?.some(id => selectedIds.includes(id))) ?? [];
+  // Logged workouts are the ones that happened; planned ones live on the week.
+  const loggedWorkouts = workouts.filter(w => w.sessionStatus === "completed");
+  const openLibraryInCoach = () => setCoachOpen(true);
 
   const toggleMember = (id: string) => {
     setSelectedIds(prev => {
@@ -147,18 +148,17 @@ export default function Workouts() {
 
   return (
     <main className="w-full min-w-0 space-y-4 overflow-x-hidden animate-in fade-in duration-500 sm:space-y-5" data-testid="workouts-page">
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-serif text-3xl font-bold tracking-tight text-foreground sm:text-4xl md:text-5xl">
-            Move together, <em className="text-primary font-medium">without the admin.</em>
-          </h1>
-          <p className="text-muted-foreground mt-1 font-medium">
-            A shared place for the workouts that fit your actual week.
-          </p>
+      <header className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+        <div className="min-w-0">
+          <h1 className="font-serif text-3xl font-bold tracking-tight text-foreground sm:text-4xl">Workouts</h1>
+          <p className="mt-1 text-sm font-medium text-muted-foreground">The week's plan, together and on your own.</p>
         </div>
 
-        <div className="flex w-full items-center gap-3 md:w-auto">
-          <div className="grid w-full grid-cols-2 gap-2 md:flex md:w-auto md:flex-wrap"><button data-testid="button-review-workout-preferences" onClick={() => { setSetupStep(1); setSetupOpen(true); }} className="flex items-center justify-center gap-2 rounded-xl px-2 py-2.5 text-sm font-bold text-primary transition-colors hover:bg-primary/10 md:px-3"><WandSparkles className="w-4 h-4" />Preferences</button><button data-testid="button-log-workout" onClick={() => setShowCreateModal(true)} className="flex items-center justify-center gap-2 rounded-xl bg-foreground px-3 py-2.5 font-bold text-background shadow-md transition-colors hover:bg-foreground/90 md:px-5"><Plus className="w-5 h-5" />Log Workout</button></div>
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-end">
+          <button type="button" data-testid="button-open-workout-coach" onClick={() => setCoachOpen(true)} aria-expanded={coachOpen} className="flex min-h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><Sparkles className="h-4 w-4 text-primary" />Coach</button>
+          <button type="button" data-testid="button-import-workout-plan" onClick={() => { setActiveTab("plan"); setImportRequest(count => count + 1); }} className="flex min-h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><ClipboardPaste className="h-4 w-4 text-primary" />Paste a plan</button>
+          <button type="button" data-testid="button-review-workout-preferences" onClick={() => { setSetupStep(1); setSetupOpen(true); }} className="flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold text-primary transition-colors hover:bg-primary/10"><WandSparkles className="h-4 w-4" />Preferences</button>
+          <button type="button" data-testid="button-log-workout" onClick={() => setShowCreateModal(true)} className="flex min-h-10 items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background shadow-sm transition-colors hover:bg-foreground/90"><Plus className="h-4 w-4" />Log workout</button>
         </div>
       </header>
 
@@ -197,34 +197,8 @@ export default function Workouts() {
           })}
         </div>
       )}
-      {overdueSessions && overdueSessions.length > 0 && (
-        <aside className="rounded-xl border border-amber-200/50 bg-amber-50/50 p-3" data-testid={`overdue-workout-${overdueSessions[0].id}`}>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
-                <Bell className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-foreground truncate">
-                  {overdueSessions.length} past workout{overdueSessions.length === 1 ? "" : "s"} needing review
-                </p>
-                <p className="text-xs text-muted-foreground truncate">Did you complete {overdueSessions[0].title}?</p>
-              </div>
-            </div>
-            <div className="flex flex-col items-end gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <button data-testid="button-complete-overdue-workout" onClick={() => { setOverdueError(null); completeSession.mutate({ id: overdueSessions[0].id, data: {} }, { onSuccess: invalidateWorkoutViews, onError: () => setOverdueError("Failed to mark completed.") }) }} disabled={isUpdatingOverdue} className="rounded-lg bg-foreground px-3 py-1.5 text-xs font-bold text-background disabled:opacity-50">Completed</button>
-                <button data-testid="button-skip-overdue-workout" onClick={() => { setOverdueError(null); updateSessionStatus.mutate({ id: overdueSessions[0].id, data: { status: "skipped" } }, { onSuccess: invalidateWorkoutViews, onError: () => setOverdueError("Failed to update status.") }) }} disabled={isUpdatingOverdue} className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-bold disabled:opacity-50">Not completed</button>
-                <button data-testid="button-dismiss-overdue-workout" onClick={() => { setOverdueError(null); updateSessionStatus.mutate({ id: overdueSessions[0].id, data: { status: "dismissed" } }, { onSuccess: invalidateWorkoutViews, onError: () => setOverdueError("Failed to dismiss.") }) }} disabled={isUpdatingOverdue} className="rounded-lg px-3 py-1.5 text-xs font-bold text-muted-foreground disabled:opacity-50">Dismiss</button>
-              </div>
-              {overdueError && <p className="text-xs text-destructive font-bold" role="alert">{overdueError} <button onClick={() => setOverdueError(null)} className="underline ml-1">Clear</button></p>}
-            </div>
-          </div>
-        </aside>
-      )}
-
       {/* Tabs */}
-      <div className="grid w-full grid-cols-2 gap-2 border-b border-border pb-3 sm:flex" role="tablist" aria-label="Workout views">
+      <div className="grid w-full grid-cols-3 gap-2 border-b border-border pb-3 sm:flex" role="tablist" aria-label="Workout views">
         {WORKOUT_TABS.map(tab => {
           const active = activeTab === tab.id;
           return (
@@ -240,7 +214,8 @@ export default function Workouts() {
               }`}
             >
               <tab.Icon className="h-4 w-4 shrink-0" />
-              <span>{tab.label}</span>
+              <span className="sm:hidden">{tab.short}</span>
+              <span className="hidden sm:inline">{tab.label}</span>
             </button>
           )
         })}
@@ -258,27 +233,37 @@ export default function Workouts() {
               <button type="button" onClick={() => refetch()} className="px-4 py-2 bg-background border border-border rounded-xl text-sm font-bold shadow-sm">Try again</button>
             </div>
           ) : (
-            <WorkoutHistory 
-              workouts={workouts} 
-              bothSelected={bothSelected} 
-              parents={parents} 
-              onLogWorkout={() => setShowCreateModal(true)} 
-            />
+            <section aria-labelledby="logged-workouts-heading" className="space-y-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 id="logged-workouts-heading" className="font-serif text-2xl font-bold">Logged workouts</h2>
+                <span className="text-xs font-bold text-muted-foreground">{loggedWorkouts.length} logged</span>
+              </div>
+              <WorkoutHistory
+                workouts={loggedWorkouts}
+                bothSelected={bothSelected}
+                parents={parents}
+                onLogWorkout={() => setShowCreateModal(true)}
+              />
+            </section>
           )
         )}
         
         {activeTab === "plan" && (
-          <WorkoutWeeklyPlan participantIds={selectedIds} onPlanSaved={() => undefined} onOpenCoach={() => setActiveTab("coach")} onLogWorkout={() => setShowCreateModal(true)} />
-        )}
-        
-        {activeTab === "coach" && (
-          <WorkoutCoach participantIds={selectedIds} onWorkoutLogged={() => setActiveTab("history")} onClose={() => setActiveTab("history")} libraryExercise={pendingLibraryExercise} onLibraryExerciseAdded={() => setPendingLibraryExercise(null)} libraryRoutine={pendingLibraryRoutine} onLibraryRoutineAdded={() => setPendingLibraryRoutine(null)} />
+          <WorkoutWeeklyPlan participantIds={selectedIds} parents={parents} importRequest={importRequest} onPlanSaved={() => undefined} onOpenCoach={() => setCoachOpen(true)} onLogWorkout={() => setShowCreateModal(true)} />
         )}
         
         {activeTab === "library" && (
-          <ExerciseLibrary onUseExercise={exercise => { setPendingLibraryExercise(exercise); setActiveTab("coach"); }} onUseRoutine={routine => { setPendingLibraryRoutine(routine); setActiveTab("coach"); }} />
+          <ExerciseLibrary onUseExercise={exercise => { setPendingLibraryExercise(exercise); openLibraryInCoach(); }} onUseRoutine={routine => { setPendingLibraryRoutine(routine); openLibraryInCoach(); }} />
         )}
       </div>
+
+      {coachOpen && (
+        <div className="fixed inset-0 z-[55] flex justify-end bg-black/30" role="dialog" aria-modal="true" aria-label="Workout coach" onClick={() => setCoachOpen(false)}>
+          <div className="flex h-full w-full max-w-md flex-col bg-background p-2 shadow-2xl animate-in slide-in-from-right duration-200 sm:p-3" onClick={event => event.stopPropagation()}>
+            <WorkoutCoach participantIds={selectedIds} onWorkoutLogged={() => { setCoachOpen(false); setActiveTab("plan"); }} onClose={() => setCoachOpen(false)} libraryExercise={pendingLibraryExercise} onLibraryExerciseAdded={() => setPendingLibraryExercise(null)} libraryRoutine={pendingLibraryRoutine} onLibraryRoutineAdded={() => setPendingLibraryRoutine(null)} panel />
+          </div>
+        </div>
+      )}
 
       {showCreateModal && (
         <CreateWorkoutModal

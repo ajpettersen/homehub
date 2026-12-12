@@ -969,6 +969,21 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   cheese"). Show them through `ingredientView` (`lib/ingredients.ts` in the
   web app), which splits the amount off the front and scales it.
 
+## Workouts
+
+The page opens on the week's plan (`components/workouts/WorkoutWeekGrid.tsx`):
+each workout shows whose it is by family colour, "Together" with both
+colours, and a circle to check it off (`/workout-sessions/:id/complete`) or
+uncheck it (`/reopen`, planned workouts only). The coach is a side panel,
+logged (completed) workouts have their own section. **There are no workout
+follow-ups**: no next-morning push, no Home or Workouts check-in (removed at
+the family's request; the `workout_follow_up_time` column and
+`/workout-sessions/overdue` remain but nothing uses them). "Paste a plan"
+(`POST /api/ai/workout-import`, `WorkoutImportPanel.tsx`) turns text or a
+screenshot from anywhere (the owner's Grok chat) into the same editable plan
+the AI planner makes; nothing is saved until it's reviewed. There's no live
+sync with Grok yet.
+
 ## Data model gotchas
 
 - **Meal plan weeks are Monday-based, everywhere, in UTC.** See

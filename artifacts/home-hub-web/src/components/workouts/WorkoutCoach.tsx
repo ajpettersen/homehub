@@ -27,7 +27,8 @@ export function WorkoutCoach({
   libraryExercise,
   onLibraryExerciseAdded,
   libraryRoutine,
-  onLibraryRoutineAdded
+  onLibraryRoutineAdded,
+  panel = false,
 }: {
   participantIds: string[];
   onWorkoutLogged: () => void;
@@ -36,6 +37,8 @@ export function WorkoutCoach({
   onLibraryExerciseAdded?: () => void;
   libraryRoutine?: WorkoutDraft | null;
   onLibraryRoutineAdded?: () => void;
+  /** Shown in the side panel: fill its height instead of a fixed box. */
+  panel?: boolean;
 }) {
   const queryClient = useQueryClient();
   const { data: conversation, isLoading } = useGetWorkoutCoachConversation({
@@ -176,7 +179,7 @@ export function WorkoutCoach({
   };
 
   return (
-    <div className="flex min-h-0 flex-col overflow-hidden rounded-3xl border-2 border-border bg-card h-[calc(100dvh-14rem)] sm:h-[600px] sm:max-h-[80vh]">
+    <div className={`flex min-h-0 flex-col overflow-hidden rounded-3xl border-2 border-border bg-card ${panel ? "h-full" : "h-[calc(100dvh-14rem)] sm:h-[600px] sm:max-h-[80vh]"}`}>
       <div className="flex shrink-0 items-center gap-3 border-b border-border bg-muted/30 p-3 sm:p-4">
         <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary">
           <Sparkles className="w-5 h-5" />
@@ -196,7 +199,7 @@ export function WorkoutCoach({
         </button>
       </div>
 
-      <div ref={messagesRef} className="min-h-[14rem] max-h-[42dvh] flex-1 space-y-4 overflow-y-auto overscroll-contain p-3 sm:max-h-none sm:p-4">
+      <div ref={messagesRef} className={`min-h-[14rem] flex-1 space-y-4 ${panel ? "" : "max-h-[42dvh] sm:max-h-none"} overflow-y-auto overscroll-contain p-3 sm:p-4`}>
         {isLoading ? (
           <div className="flex justify-center items-center h-full text-muted-foreground">
             Loading history...
