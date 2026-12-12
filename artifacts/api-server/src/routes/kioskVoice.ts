@@ -714,7 +714,13 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
         isPlaying: music.nowPlaying.isPlaying,
       } : null,
       speakers: music?.speakers.map(speaker => speaker.name) ?? [],
-      playlists: music?.playlists.map(playlist => playlist.name) ?? [],
+      // Whose each is and what the family calls it (Settings → Music → Playlists), so "Emily's workout" is understood.
+      playlists: music?.playlists.map(playlist => {
+        const whose = (playlist.people ?? []).map(person => (person === "Family" ? "the family's" : `${person}'s`));
+        const said = (playlist.aliases ?? []).map(alias => `"${alias}"`);
+        const notes = [...whose, ...(said.length ? [`also called ${said.join(", ")}`] : [])];
+        return notes.length ? `${playlist.name} (${notes.join("; ")})` : playlist.name;
+      }) ?? [],
     },
     rooms: sonos?.state.groups.map(group => ({
       rooms: group.roomIds.map(id => sonos.state.rooms.find(room => room.id === id)?.name ?? "Speaker"),

@@ -1064,7 +1064,8 @@ export function searchPlayReply(result: { type: MusicKind; name: string; subtitl
 }
 
 export interface VoiceSpeaker { id: string; name: string; isActive: boolean; volumePercent: number | null; supportsVolume: boolean }
-export interface VoicePlaylist { id: string; name: string }
+/** `aliases`: what the family calls it (Settings → Music → Playlists); `people`: whose it is (first names, "Family"). */
+export interface VoicePlaylist { id: string; name: string; aliases?: string[]; people?: string[] }
 export interface VoiceMusicState {
   nowPlaying: { isPlaying: boolean; title: string; subtitle: string; speaker: VoiceSpeaker | null } | null;
   speakers: VoiceSpeaker[];
@@ -1096,21 +1097,74 @@ export type MusicPick =
  * What "play <name>" means: one of the household's own playlists when the
  * name matches one, otherwise a Spotify search for it.
  */
+/** Every way a household playlist can be said: its name, its spoken names, and each with whose it is in front. */
+function playlistLabels(playlist: VoicePlaylist, spokenOnly = false): string[] {
+  const base = spokenOnly ? playlist.aliases ?? [] : [playlist.name, ...(playlist.aliases ?? [])];
+  return [...base, ...(playlist.people ?? []).flatMap(person => base.map(label => `${person} ${label}`))];
+}
+
+/** A playlist name to say aloud: names can come from other people's Spotify accounts, so long ones are cut. */
+function sayName(name: string): string {
+  return name.length > 60 ? `${name.slice(0, 57).trimEnd()}…` : name;
+}
+
+/** How a playlist is said back: "Emily's Workout" when the name doesn't already say whose. */
+function playlistSpoken(playlist: VoicePlaylist): string {
+  const person = playlist.people?.[0];
+  if (!person || person === "Family" || playlist.name.toLowerCase().includes(person.toLowerCase())) return sayName(playlist.name);
+  return `${person}'s ${sayName(playlist.name)}`;
+}
+
+/** The household playlist best fitting what was said, by name, spoken name and whose it is. */
+export function matchPlaylist(spoken: string, playlists: VoicePlaylist[], minScore = 0.5, spokenOnly = false): NameMatch<VoicePlaylist> {
+  const said = choreWords(spoken);
+  if (said.length === 0) return { kind: "none" };
+  const scored = playlists
+    .map(item => ({ item, score: Math.max(0, ...playlistLabels(item, spokenOnly).map(label => nameScore(said, label))) }))
+    .filter(entry => entry.score >= minScore).sort((a, b) => b.score - a.score);
+  if (scored.length === 0) return { kind: "none" };
+  const top = scored.filter(entry => scored[0].score - entry.score < 0.04);
+  if (top.length === 1) return { kind: "match", item: top[0].item };
+  return { kind: "ambiguous", options: top.map(entry => entry.item) };
+}
+
+function didYouMean(options: VoicePlaylist[]): MusicPick {
+  return { kind: "reply", reply: `Did you mean ${joinForSpeech(options.slice(0, 3).map(playlistSpoken)).replace(/ and /, " or ")}?` };
+}
+
 export function pickMusic(action: Extract<VoiceAction, { type: "music.playlist" }>, playlists: VoicePlaylist[]): MusicPick {
   const search: MusicPick = { kind: "search", query: action.name, prefer: action.prefer };
-  // "The album…", "songs by…", "the song…" ask for something else than a playlist.
-  if (action.prefer && action.prefer !== "playlist") return search;
-  const found = matchByName(action.name, playlists, item => item.name);
-  if (found.kind === "ambiguous") {
-    return { kind: "reply", reply: `Did you mean ${joinForSpeech(found.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };
+  // Just a person ("play Holden's music", "play Emily's playlists"): their one playlist, or which of them.
+  const words = choreWords(action.name).filter(word => !["playlist", "music", "song", "mix", "list"].includes(word));
+  if (words.length === 1) {
+    const theirs = playlists.filter(item => (item.people ?? []).some(person => stem(person.toLowerCase()) === words[0]));
+    const named = theirs.length > 0 && !playlists.some(item => choreWords(item.name).join(" ") === words[0]);
+    if (named && theirs.length === 1) return { kind: "playlist", id: theirs[0].id, name: playlistSpoken(theirs[0]) };
+    if (named) return { kind: "reply", reply: `Which one: ${joinForSpeech(theirs.slice(0, 3).map(item => sayName(item.name))).replace(/ and /, " or ")}?` };
   }
-  if (found.kind === "match") return { kind: "playlist", id: found.item.id, name: found.item.name };
+  // "The album…", "songs by…", "the song…" ask for something else than a playlist, unless "… music"
+  // is exactly a spoken name the family gave one of theirs ("my dinner music" is heard as an artist).
+  if (action.prefer && action.prefer !== "playlist") {
+    if (action.prefer === "artist") {
+      for (const form of [`${action.name} music`, action.name]) {
+        const exact = matchPlaylist(form, playlists, 0.99, true);
+        if (exact.kind === "match") return { kind: "playlist", id: exact.item.id, name: playlistSpoken(exact.item) };
+      }
+    }
+    return search;
+  }
+  const found = matchPlaylist(action.name, playlists);
+  if (found.kind === "ambiguous") return didYouMean(found.options);
+  if (found.kind === "match") return { kind: "playlist", id: found.item.id, name: playlistSpoken(found.item) };
   // Nothing by spelling: one of the household's playlists that sounds like it ("holey's" for "Hailey's Mix").
   // Only a close guess unless they said "playlist", so a real search isn't taken over.
-  const heard = pickSoundAlike(action.name, playlists, item => item.name, { partOfName: true, minScore: action.prefer === "playlist" ? 0.64 : 0.85 });
-  if (heard.kind === "match") return { kind: "playlist", id: heard.item.id, name: heard.item.name };
+  const spokenForms = playlists.flatMap(item => [item.name, ...(item.aliases ?? [])].map(label => ({ item, label })));
+  const heard = pickSoundAlike(action.name, spokenForms, form => form.label, { partOfName: true, minScore: action.prefer === "playlist" ? 0.64 : 0.85 });
+  if (heard.kind === "match") return { kind: "playlist", id: heard.item.item.id, name: playlistSpoken(heard.item.item) };
   if (heard.kind === "ambiguous") {
-    return { kind: "reply", reply: `Did you mean ${joinForSpeech(heard.options.slice(0, 3).map(item => item.name)).replace(/ and /, " or ")}?` };
+    const options = [...new Map(heard.options.map(form => [form.item.id, form.item])).values()];
+    if (options.length === 1) return { kind: "playlist", id: options[0].id, name: playlistSpoken(options[0]) };
+    return didYouMean(options);
   }
   return search;
 }
