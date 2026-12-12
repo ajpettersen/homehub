@@ -13,10 +13,15 @@ import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { getAllowExplicit, saveAllowExplicit } from "../lib/kioskMusicSettings";
 import { DefaultPlaceNeedsMigration, cleanPlaceName, getDefaultPlace, saveDefaultPlace } from "../lib/voiceDefaultPlace";
-import { getMusicState } from "../lib/kioskMusic";
+import { forgetPlaylistList, getMusicState } from "../lib/kioskMusic";
+import {
+  HouseholdPlaylistsNeedMigration, MAX_HOUSEHOLD_PLAYLISTS, TooManyPlaylists, cleanSpokenNames, getHouseholdPlaylists, isPlaylistId,
+  lookupPlaylist, parsePlaylistLink, removeHouseholdPlaylist, saveAddedPlaylist, saveHouseholdPlaylistOrder, saveSpokenDetails,
+  searchPlaylistsForSettings,
+} from "../lib/householdPlaylists";
 import { PlaylistTagsNeedMigration, getPlaylistTags, parsePlaylistTagUpdate, savePlaylistTags } from "../lib/playlistTags";
 import { getSonosState } from "../lib/kioskSonos";
-import { spotifyConfig } from "../lib/spotifyClient";
+import { SpotifyError, problemMessage, spotifyConfig, spotifySession } from "../lib/spotifyClient";
 import { sonosConfig } from "../lib/sonosClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { sonosTokenStore } from "../lib/sonosConnection";
@@ -410,15 +415,31 @@ router.get("/household/playlist-tags", async (req, res) => {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
     const spotify = spotifyConfig();
-    const [music, people, tags] = await Promise.all([
+    const [music, people, tags, rows, allowExplicit] = await Promise.all([
       spotify ? getMusicState(scope.householdId, spotify, spotifyTokenStore).catch(() => null) : null,
       db.select({ id: familyMembersTable.id, name: familyMembersTable.name, role: familyMembersTable.role, color: familyMembersTable.color })
         .from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId)),
       getPlaylistTags(scope.householdId),
+      getHouseholdPlaylists(scope.householdId),
+      getAllowExplicit(scope.householdId),
     ]);
+    const rowOf = new Map(rows.map(row => [row.playlistId, row]));
     res.json({
       connected: !!music && !music.error,
-      playlists: (music?.playlists ?? []).map(playlist => ({ ...playlist, memberIds: tags.get(playlist.id) ?? [] })),
+      allowExplicit,
+      maxPlaylists: MAX_HOUSEHOLD_PLAYLISTS,
+      playlists: (music?.playlists ?? []).map(({ people: _people, aliases: _aliases, ...playlist }) => {
+        const row = rowOf.get(playlist.id);
+        return {
+          ...playlist,
+          memberIds: tags.get(playlist.id) ?? [],
+          added: row?.added ?? false,
+          ownerName: row?.added ? row.ownerName : null,
+          songsVisible: row?.added ? row.songsVisible : true,
+          forFamily: row?.forFamily ?? false,
+          spokenNames: row?.spokenNames ?? [],
+        };
+      }),
       people: people.filter(person => person.role !== "pet").sort((a, b) => a.name.localeCompare(b.name)),
     });
   } catch (err) {
@@ -453,6 +474,7 @@ router.put("/household/playlist-tags/:playlistId", async (req, res) => {
       }
     }
     await savePlaylistTags(scope.householdId, update.playlistId, update.memberIds);
+    forgetPlaylistList(scope.householdId);
     res.json({ playlistId: update.playlistId, memberIds: update.memberIds });
   } catch (err) {
     if (err instanceof PlaylistTagsNeedMigration) {
@@ -460,6 +482,172 @@ router.put("/household/playlist-tags/:playlistId", async (req, res) => {
       return;
     }
     req.log.error({ errName: (err as Error)?.name }, "Failed to save playlist tags");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// ── Settings → Music → Playlists: add by link or search, spoken names, order ──
+// Admin only. Each add or search reads Spotify, so they're limited per household.
+const PLAYLIST_LOOKUPS = { max: 30, windowMs: 10 * 60_000 };
+const playlistLookups = new Map<number, number[]>();
+function takePlaylistLookup(householdId: number): boolean {
+  const now = Date.now();
+  const recent = (playlistLookups.get(householdId) ?? []).filter(at => now - at < PLAYLIST_LOOKUPS.windowMs);
+  if (recent.length >= PLAYLIST_LOOKUPS.max) return false;
+  playlistLookups.set(householdId, [...recent, now]);
+  return true;
+}
+
+const PLAYLIST_ERRORS = {
+  bad_link: "That doesn't look like a Spotify playlist link. In Spotify, open the playlist, tap ⋯ → Share → Copy link, and paste it here.",
+  short_link: "That's a short spotify.link address. Open it in a browser first, then paste the full open.spotify.com address it goes to.",
+  hidden: "Spotify won't show that playlist to HomeHub's Spotify account, so it's probably private. Whoever made it can open it in Spotify, tap ⋯ → Make public (or add HomeHub's account as a collaborator), then paste the link again.",
+  limit: `That's the most playlists HomeHub keeps (${MAX_HOUSEHOLD_PLAYLISTS}). Remove one first.`,
+  busy: "That's a lot of looking up at once. Try again in a few minutes.",
+  migration: "Adding playlists needs a database update first (migration 0086).",
+} as const;
+
+function playlistProblem(res: Response, status: number, problem: keyof typeof PLAYLIST_ERRORS) {
+  res.status(status).json({ problem, error: PLAYLIST_ERRORS[problem] });
+}
+
+function spotifyFailure(res: Response, err: unknown) {
+  const problem = err instanceof SpotifyError ? err.problem : "unavailable";
+  res.status(502).json({ problem, error: problemMessage(problem) });
+}
+
+/** POST /api/household/playlists {link} — add a playlist by its Spotify link (any account's, if Spotify shows it). */
+router.post("/household/playlists", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const parsed = parsePlaylistLink(req.body?.link);
+    if ("problem" in parsed) return playlistProblem(res, 400, parsed.problem);
+    const spotify = spotifyConfig();
+    if (!spotify) {
+      res.status(409).json({ problem: "not_connected", error: problemMessage("not_connected") });
+      return;
+    }
+    if (!takePlaylistLookup(scope.householdId)) return playlistProblem(res, 429, "busy");
+    const music = await getMusicState(scope.householdId, spotify, spotifyTokenStore);
+    if (music.error && (music.error.problem === "not_connected" || music.error.problem === "reconnect")) return spotifyFailure(res, music.error);
+    let details;
+    try {
+      details = await lookupPlaylist(spotifySession(scope.householdId, spotify, spotifyTokenStore), parsed.id);
+    } catch (err) {
+      return spotifyFailure(res, err);
+    }
+    if ("problem" in details) return playlistProblem(res, details.problem === "hidden" ? 404 : 502, "hidden");
+    // One of the account's own already listed stays "own" (removing it later shouldn't drop its tags);
+    // past the first page HomeHub lists, a link adds it like anyone else's.
+    const own = music.playlists.some(playlist => playlist.id === details.playlistId);
+    await saveAddedPlaylist(scope.householdId, details, !own);
+    forgetPlaylistList(scope.householdId);
+    res.json({ playlist: { id: details.playlistId, name: details.name, imageUrl: details.imageUrl, trackCount: details.trackCount, ownerName: details.ownerName, songsVisible: details.songsVisible } });
+  } catch (err) {
+    if (err instanceof HouseholdPlaylistsNeedMigration) return playlistProblem(res, 503, "migration");
+    if (err instanceof TooManyPlaylists) return playlistProblem(res, 409, "limit");
+    req.log.error({ errName: (err as Error)?.name }, "Failed to add a playlist");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/playlists/search?q= — playlists Spotify finds, to add one without its link. */
+router.get("/household/playlists/search", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const query = typeof req.query.q === "string" ? req.query.q.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) : "";
+    if (query.length < 2) {
+      res.status(400).json({ error: "Type a playlist's name to search for it." });
+      return;
+    }
+    const spotify = spotifyConfig();
+    if (!spotify) {
+      res.status(409).json({ problem: "not_connected", error: problemMessage("not_connected") });
+      return;
+    }
+    if (!takePlaylistLookup(scope.householdId)) return playlistProblem(res, 429, "busy");
+    try {
+      res.json({ results: await searchPlaylistsForSettings(spotifySession(scope.householdId, spotify, spotifyTokenStore), query) });
+    } catch (err) {
+      spotifyFailure(res, err);
+    }
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name }, "Failed to search playlists");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PATCH /api/household/playlists/:id {spokenNames?, forFamily?} — what it's called out loud, and whether it's the family's. */
+router.patch("/household/playlists/:id", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const playlistId = req.params.id;
+    const spokenNames = req.body?.spokenNames === undefined ? undefined : cleanSpokenNames(req.body.spokenNames);
+    const forFamily = req.body?.forFamily;
+    if (!isPlaylistId(playlistId) || spokenNames === null || (forFamily !== undefined && typeof forFamily !== "boolean")) {
+      res.status(400).json({ error: "Spoken names are plain words, up to 5 per playlist and 40 letters each." });
+      return;
+    }
+    const spotify = spotifyConfig();
+    const music = spotify ? await getMusicState(scope.householdId, spotify, spotifyTokenStore).catch(() => null) : null;
+    const playlist = music?.playlists.find(item => item.id === playlistId);
+    if (!playlist) {
+      res.status(404).json({ error: "That playlist isn't one of the household's." });
+      return;
+    }
+    await saveSpokenDetails(scope.householdId, playlistId, { spokenNames, forFamily }, playlist);
+    forgetPlaylistList(scope.householdId);
+    res.json({ id: playlistId, spokenNames: spokenNames ?? playlist.aliases ?? [], forFamily: forFamily ?? playlist.people?.includes("Family") ?? false });
+  } catch (err) {
+    if (err instanceof HouseholdPlaylistsNeedMigration) return playlistProblem(res, 503, "migration");
+    if (err instanceof TooManyPlaylists) return playlistProblem(res, 409, "limit");
+    req.log.error({ errName: (err as Error)?.name }, "Failed to save a playlist's names");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** DELETE /api/household/playlists/:id — take an added playlist off (or clear an own playlist's names). */
+router.delete("/household/playlists/:id", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    if (!isPlaylistId(req.params.id)) {
+      res.status(400).json({ error: "Invalid playlist" });
+      return;
+    }
+    await removeHouseholdPlaylist(scope.householdId, req.params.id);
+    forgetPlaylistList(scope.householdId);
+    res.json({ removed: req.params.id });
+  } catch (err) {
+    if (err instanceof HouseholdPlaylistsNeedMigration) return playlistProblem(res, 503, "migration");
+    req.log.error({ errName: (err as Error)?.name }, "Failed to remove a playlist");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/playlists/order {ids} — the order the wall screen shows them in. */
+router.put("/household/playlists/order", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || ids.length > MAX_HOUSEHOLD_PLAYLISTS * 2 || !ids.every(isPlaylistId) || new Set(ids).size !== ids.length) {
+      res.status(400).json({ error: "Send { ids: [...] } in the order to show them." });
+      return;
+    }
+    const spotify = spotifyConfig();
+    const music = spotify ? await getMusicState(scope.householdId, spotify, spotifyTokenStore).catch(() => null) : null;
+    const bases = new Map((music?.playlists ?? []).map(item => [item.id, { name: item.name, imageUrl: item.imageUrl, trackCount: item.trackCount }]));
+    await saveHouseholdPlaylistOrder(scope.householdId, ids as string[], bases);
+    forgetPlaylistList(scope.householdId);
+    res.json({ ids });
+  } catch (err) {
+    if (err instanceof HouseholdPlaylistsNeedMigration) return playlistProblem(res, 503, "migration");
+    if (err instanceof TooManyPlaylists) return playlistProblem(res, 409, "limit");
+    req.log.error({ errName: (err as Error)?.name }, "Failed to save the playlist order");
     res.status(500).json({ error: "Internal server error" });
   }
 });

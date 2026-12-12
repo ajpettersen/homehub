@@ -89,7 +89,14 @@ const SLOW_MS = 5_000;
 /** The label for picking the music up where it was (moving it, or Play with nothing on). */
 const MOVED = "the music";
 /** The library's filter for Sonos Favorites (people are filtered by first name). */
+/** The server's name for a playlist a parent marked as the whole family's. */
+const FAMILY_PERSON = "Family";
 const SONOS_FILTER = "\u0000sonos";
+/** "Emily's", "Holden & Daphne's", "Family", "Emily's · Family". */
+function whose(people: string[]): string {
+  const named = people.filter(name => name !== FAMILY_PERSON);
+  return [named.length ? `${named.join(" & ")}'s` : "", people.includes(FAMILY_PERSON) ? FAMILY_PERSON : ""].filter(Boolean).join(" · ");
+}
 
 /**
  * Somewhere music can play: the Sonos rooms playing together now, every
@@ -1101,7 +1108,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const showLibrary = (value: string | null) => { setFilter(value); goTo("library"); };
 
   const disabledNow = busy !== null || playingKey !== null;
-  const people = [...new Set(state.playlists.flatMap(item => item.people ?? []))].sort((a, b) => a.localeCompare(b));
+  // "Family" (a parent's "for the whole family", Settings → Music → Playlists) goes after the people.
+  const people = [...new Set(state.playlists.flatMap(item => item.people ?? []))]
+    .sort((a, b) => (a === FAMILY_PERSON ? 1 : b === FAMILY_PERSON ? -1 : a.localeCompare(b)));
   const favorites = sonos.available ? sonos.state?.favorites ?? [] : [];
 
   const playlistCover = (playlist: MusicPlaylist, px: number, showPeople = true) => (
@@ -1111,7 +1120,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       Icon={ListMusic}
       image={playlist.imageUrl}
       title={playlist.name}
-      detail={showPeople && playlist.people?.length ? `${playlist.people.join(" & ")}'s` : playlist.trackCount !== null ? `${playlist.trackCount} songs` : "Playlist"}
+      detail={showPeople && playlist.people?.length ? whose(playlist.people) : playlist.trackCount !== null ? `${playlist.trackCount} songs` : "Playlist"}
       busy={playingKey === `playlist:${playlist.id}`}
       disabled={outage || disabledNow}
       onClick={() => void playPlaylist(playlist)}
@@ -1165,13 +1174,13 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const who = filter === SONOS_FILTER ? (favorites.length ? SONOS_FILTER : null) : filter && people.includes(filter) ? filter : null;
   const filterOptions = [
     { value: null, label: "Everyone" },
-    ...people.map(name => ({ value: name, label: `${name}'s` })),
+    ...people.map(name => ({ value: name, label: name === FAMILY_PERSON ? FAMILY_PERSON : `${name}'s` })),
     ...(favorites.length ? [{ value: SONOS_FILTER, label: "Sonos Favorites" }] : []),
   ];
   const filterChips = filterOptions.length > 1 && <FilterChips options={filterOptions} value={who} onPick={setFilter} label="Whose playlists" />;
   const tagHint = people.length === 0 && state.playlists.length > 0 && (
     <p className="truncate text-sm text-foreground/70">
-      To sort playlists by person, a parent tags them in the HomeHub app: Settings → Music → Whose playlists.
+      To sort playlists by person, a parent tags them in the HomeHub app: Settings → Music → Playlists.
     </p>
   );
 
@@ -1412,7 +1421,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             Icon={ListMusic}
             image={item.spotify.imageUrl}
             title={item.spotify.name}
-            detail={["Playlist", item.spotify.trackCount !== null ? `${item.spotify.trackCount} songs` : "", !who && item.spotify.people?.length ? `${item.spotify.people.join(" & ")}'s` : ""].filter(Boolean).join(" · ")}
+            detail={["Playlist", !who && item.spotify.people?.length ? whose(item.spotify.people) : "", item.spotify.trackCount !== null ? `${item.spotify.trackCount} songs` : ""].filter(Boolean).join(" · ")}
             busy={playingKey === `playlist:${item.spotify.id}`}
             disabled={outage || disabledNow}
             onClick={() => void playPlaylist(item.spotify)}
@@ -1429,7 +1438,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     }
     for (const name of who && who !== SONOS_FILTER ? [who] : who ? [] : people) {
       shelves.push({
-        key: `person:${name}`, title: `${name}'s playlists`,
+        key: `person:${name}`, title: name === FAMILY_PERSON ? "Family playlists" : `${name}'s playlists`,
         items: state.playlists.filter(item => item.people?.includes(name)), keyOf: item => item.id,
         cover: (item, px) => playlistCover(item as MusicPlaylist, px, false), onShowAll: who ? undefined : () => showLibrary(name),
       });
@@ -1673,4 +1682,128 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       {fixRoom && <KioskSonosFix room={fixRoom} onClose={() => setFixRoom(null)} />}
     </div>
   );
+}
+
+// ── Home's Music tile (pages/Kiosk.tsx → components/kiosk/KioskHomeTiles.tsx) ──
+// What's playing with play/pause, and each person's tagged playlists as one-tap
+// play. The same endpoints and the same "where does it play" rule as this tab:
+// where music is now, else the place picked last on this screen, else the
+// household's default place, else the only place. With no clear place, the
+// tile hands over to the Music tab, which asks.
+
+export interface QuickPlaylist { id: string; name: string; imageUrl: string | null; person: string }
+export interface QuickMusic {
+  /** Spotify isn't set up or connected: the tile hides. */
+  unavailable: boolean;
+  nowPlaying: { title: string; subtitle: string; imageUrl: string | null; isPlaying: boolean } | null;
+  /** Where the next thing plays ("Sport Court"), when that's clear. */
+  placeName: string | null;
+  /** One per tagged person (their first playlist), in name order, then the rest of each person's. */
+  playlists: QuickPlaylist[];
+  busy: string | null;
+  /** A short line after a tap: "Playing Holden's mix on Sport Court", or what went wrong. */
+  status: { ok: boolean; text: string } | null;
+  toggle: () => Promise<void>;
+  /** Plays it where it should go; resolves false when there's no clear place (open the Music tab to pick one). */
+  play: (playlist: QuickPlaylist) => Promise<boolean>;
+}
+
+export function useQuickMusic(): QuickMusic {
+  const [state, setState] = useState<MusicState | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const sonos = useSonosRooms();
+
+  const load = useCallback(async () => {
+    try {
+      const response = await fetch("/api/kiosk/music", { cache: "no-store" });
+      if (!response.ok) throw new Error(String(response.status));
+      setState(await response.json() as MusicState);
+    } catch { /* keep what we had; the tile just doesn't change */ }
+  }, []);
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+  useEffect(() => {
+    if (!status) return;
+    const timer = window.setTimeout(() => setStatus(null), status.ok ? OK_MS : PROBLEM_MS);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  const send = useCallback(async (action: string, body: object = {}): Promise<string | null> => {
+    setBusy(action);
+    try {
+      const response = await fetch(`/api/kiosk/music/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string } | null;
+      return response.ok && answer?.ok === true ? null : answer?.error ?? "Spotify isn't available right now. Try again in a moment.";
+    } catch {
+      return "No connection. Check the tablet's Wi-Fi, then try again.";
+    } finally {
+      setBusy(null);
+      window.setTimeout(() => void load(), 700);
+    }
+  }, [load]);
+
+  const unavailable = !state || (!!state.problem && BLOCKING.has(state.problem));
+  const rooms = sonos.available ? sonos.state?.rooms ?? [] : [];
+  const groups = sonos.available ? sonos.state?.groups ?? [] : [];
+  const speakers = state?.speakers ?? [];
+  const spotifyNow = state?.nowPlaying ?? null;
+  const activeSpeaker = spotifyNow?.speaker ?? speakers.find(speaker => speaker.isActive) ?? null;
+  const places = state && !state.problem ? placesFrom(rooms, groups, speakers, false) : [];
+  const failed = failedNow();
+  const usable = (place: Place | undefined) => (place && !failed.has(place.key) ? place : undefined);
+  // Where music is now: a Sonos group that's playing, else Spotify's active speaker.
+  const playingGroup = groups.find(group => group.playback === "playing") ?? null;
+  const roomOfSpeaker = activeSpeaker ? rooms.find(room => placeName(room.name) === placeName(activeSpeaker.name)) : undefined;
+  const speakerGroup = roomOfSpeaker ? groups.find(group => group.roomIds.includes(roomOfSpeaker.id)) ?? null : null;
+  const current: Place | undefined = playingGroup ? groupPlace(playingGroup, rooms)
+    : speakerGroup ? groupPlace(speakerGroup, rooms)
+    : activeSpeaker ? places.find(place => place.deviceId === activeSpeaker.id) : undefined;
+  const defaultName = state?.defaultPlace ? placeName(state.defaultPlace) : null;
+  const target = usable(current)
+    ?? usable(places.find(place => place.key === readLastPlace()))
+    ?? (defaultName ? usable(places.find(place => (place.key === "everywhere" ? defaultName === "everywhere" : placeName(place.name) === defaultName))) : undefined)
+    ?? (places.length === 1 ? usable(places[0]) : undefined)
+    ?? null;
+
+  const sonosOwn = playingGroup && !(activeSpeaker && speakerGroup?.id === playingGroup.id) ? playingGroup : null;
+  const nowPlaying = sonosOwn?.nowPlaying
+    ? { title: sonosOwn.nowPlaying.title, subtitle: sonosOwn.nowPlaying.subtitle, imageUrl: sonosOwn.nowPlaying.imageUrl, isPlaying: true }
+    : spotifyNow ? { title: spotifyNow.title, subtitle: spotifyNow.subtitle, imageUrl: spotifyNow.imageUrl, isPlaying: spotifyNow.isPlaying } : null;
+
+  // Tagged playlists, a person at a time: everyone's first one before anyone's second.
+  const byPerson = new Map<string, QuickPlaylist[]>();
+  for (const playlist of state?.playlists ?? []) {
+    for (const person of playlist.people ?? []) {
+      const list = byPerson.get(person) ?? [];
+      list.push({ id: playlist.id, name: playlist.name, imageUrl: playlist.imageUrl, person });
+      byPerson.set(person, list);
+    }
+  }
+  const people = [...byPerson.keys()].sort((a, b) => a.localeCompare(b));
+  const playlists: QuickPlaylist[] = [];
+  for (let round = 0; people.some(person => byPerson.get(person)!.length > round); round++) {
+    for (const person of people) { const item = byPerson.get(person)![round]; if (item) playlists.push(item); }
+  }
+
+  const toggle = useCallback(async () => {
+    const problem = await send(nowPlaying?.isPlaying ? "pause" : "play");
+    if (problem) setStatus({ ok: false, text: problem });
+  }, [send, nowPlaying?.isPlaying]);
+
+  const play = useCallback(async (playlist: QuickPlaylist) => {
+    if (!target) return false;
+    const at = target.roomIds ? { roomIds: target.roomIds } : { deviceId: target.deviceId };
+    setStatus({ ok: true, text: `Starting ${playlist.name}…` });
+    const problem = await send("play", { playlistId: playlist.id, ...at });
+    if (problem) { setStatus({ ok: false, text: problem }); return true; }
+    rememberPlace(target.key);
+    setStatus({ ok: true, text: `Playing ${playlist.name} on ${target.name}` });
+    return true;
+  }, [send, target]);
+
+  return { unavailable, nowPlaying, placeName: target?.name ?? null, playlists, busy, status, toggle, play };
 }

@@ -13,6 +13,7 @@ import { and, eq, sql, inArray } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { ensureGroceryCatalogSeeded } from "../lib/groceryCatalog";
 import { saveArchive, shortDate, toArchivedGroceryItems } from "../lib/kitchenHistory";
+import { forgetStore, householdOfProperty, rememberStore, storeForNewItem } from "../lib/groceryStoreMemory";
 
 const router = Router();
 
@@ -355,6 +356,21 @@ router.post("/grocery-lists/:id/items", async (req, res) => {
       }
     }
 
+    // Nobody picked a store: use the one this household usually buys it at
+    // (else the list's own store). A picked store is remembered for next time.
+    const householdId = await householdOfProperty(list.propertyId);
+    let categoryToSave: string | null = category ?? null;
+    // Whether an item already on the list (checked off earlier) should move.
+    let storeChosen = storeId !== undefined;
+    if (storeIdNum !== null) {
+      if (householdId !== null) await rememberStore(householdId, trimmedName, storeIdNum, category);
+    } else if (storeId === undefined) {
+      const usual = await storeForNewItem(householdId, trimmedName, list.storeId);
+      storeIdNum = usual.storeId;
+      categoryToSave ??= usual.categoryKey;
+      storeChosen = usual.remembered;
+    }
+
     // A transaction-scoped PostgreSQL advisory lock serializes only additions
     // to this list. It avoids cross-list contention while ensuring repeated or
     // concurrent recipe imports cannot both pass the duplicate lookup.
@@ -376,7 +392,7 @@ router.post("/grocery-lists/:id/items", async (req, res) => {
             checked: false,
             quantity: quantity ?? existing.quantity,
             category: category ?? existing.category,
-            storeId: storeId !== undefined ? storeIdNum : existing.storeId,
+            storeId: storeChosen ? storeIdNum : existing.storeId,
           })
           .where(eq(groceryItemsTable.id, existing.id))
           .returning();
@@ -385,7 +401,7 @@ router.post("/grocery-lists/:id/items", async (req, res) => {
 
       const [item] = await tx
         .insert(groceryItemsTable)
-        .values({ listId, name: trimmedName, quantity: quantity ?? null, category: category ?? null, addedBy: addedBy ?? null, storeId: storeIdNum })
+        .values({ listId, name: trimmedName, quantity: quantity ?? null, category: categoryToSave, addedBy: addedBy ?? null, storeId: storeIdNum })
         .returning();
       return { item, created: true, added: true };
     });
@@ -462,6 +478,16 @@ router.put("/grocery-items/:id", async (req, res) => {
         ...(storeIdUpdate !== undefined && { storeId: storeIdUpdate }),
       })
       .where(eq(groceryItemsTable.id, id));
+
+    // Moving an item to a store is how the household teaches where it's bought.
+    if (storeIdUpdate !== undefined) {
+      const householdId = await householdOfProperty(existing.propertyId);
+      const itemName = typeof name === "string" && name.trim() ? name : existing.item.name;
+      if (householdId !== null) {
+        if (storeIdUpdate === null) await forgetStore(householdId, itemName);
+        else await rememberStore(householdId, itemName, storeIdUpdate, category ?? existing.item.category);
+      }
+    }
 
     const [item] = await db.select().from(groceryItemsTable).where(eq(groceryItemsTable.id, id));
     if (!item) {

@@ -49,11 +49,14 @@ const allowedTests = new Set([
     "voice-sonos.test.ts",
     "music-places.test.ts",
     "music-control.test.ts",
+    "household-playlists.test.ts",
     "sonos-favorites.test.ts",
     "sonos-ready.test.ts",
     "sonos-relay.test.ts",
     "honeywell-client.test.ts",
     "ecobee-client.test.ts",
+    "thermostat-control.test.ts",
+    "thermostat-alerts.test.ts",
     "simplisafe-client.test.ts",
     "ring-client.test.ts",
     "chore-points.integration.ts",
@@ -61,7 +64,11 @@ const allowedTests = new Set([
     "kids-batch.integration.ts",
     "household-activity.integration.ts",
     "chore-edit-rules.test.ts",
+    "grocery-receipt.test.ts",
+  "grocery-estimate.integration.ts",
     "member-merge.integration.ts",
+    "grocery-store-memory.integration.ts",
+    "kitchen-setup.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);
