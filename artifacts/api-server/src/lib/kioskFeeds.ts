@@ -78,7 +78,8 @@ const FETCH_TIMEOUT_MS = 8_000;
 const CALENDAR_TIMEOUT_MS = 20_000;
 const calendarCache = new Map<string, { at: number; events: KioskCalendarEvent[] }>();
 const calendarFetches = new Map<string, Promise<KioskCalendarEvent[]>>();
-const calendarFailures = new Map<string, { at: number; error: unknown }>();
+/** `since`: when this run of failures began (a success ends it). */
+const calendarFailures = new Map<string, { at: number; since: number; error: unknown }>();
 const FAILURE_COOLDOWN_MS = 5 * 60_000;
 /** An older copy is still worth showing while a fresh one downloads: events two days old are mostly still right. */
 const STALE_OK_MS = 3 * 24 * 60 * 60_000;
@@ -86,6 +87,14 @@ const STALE_OK_MS = 3 * 24 * 60 * 60_000;
 const PAST_DAYS = 8;
 /** The wall screen never waits longer than this for calendars; slower ones fill in on its next refresh. */
 export const CALENDAR_WAIT_MS = 3_000;
+
+/**
+ * Since when a calendar link has failed every time it was read (null if its
+ * last read worked or it hasn't been read). Read-only, from memory.
+ */
+export function calendarFailingSince(url: string): number | null {
+  return calendarFailures.get(url)?.since ?? null;
+}
 
 /** A parent pressing "Add calendar" again should really try again. */
 export function forgetCalendarFailure(url: string): void {
@@ -295,8 +304,11 @@ export async function fetchCalendarEvents(label: string, url: string, from: Date
   if (!running) {
     running = readCalendarEvents(label, url, from, to)
       .then(events => { calendarFailures.delete(url); return events; }, err => {
+        const now = Date.now();
+        const since = calendarFailures.get(url)?.since ?? now;
+        calendarFailures.delete(url);
         if (calendarFailures.size >= 50) calendarFailures.delete(calendarFailures.keys().next().value!);
-        calendarFailures.set(url, { at: Date.now(), error: err });
+        calendarFailures.set(url, { at: now, since, error: err });
         throw err;
       })
       .finally(() => calendarFetches.delete(url));

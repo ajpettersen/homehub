@@ -13,6 +13,7 @@ import {
   getGetMeQueryKey,
   type HomeHubWebTab,
 } from "@workspace/api-client-react";
+import { ConnectionsBanner, ProblemCount, useConnectionProblems } from "@/components/connections/ConnectionsBanner";
 import { useEffect, useState } from "react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
@@ -78,6 +79,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [hasTeams, setHasTeams] = useState(false);
   const signOut = useHomeHubSignOut();
+  // Linked services that need a parent (Spotify signed out, …): banner + count on Settings.
+  const connectionProblems = useConnectionProblems();
+  const problemCount = connectionProblems.length;
   const isFamily = me?.role === "family";
   const musicEnabled = isFamily && !!me?.linkedFamilyMemberId;
 
@@ -139,6 +143,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       >
         <item.icon className={`w-5 h-5 ${isActive ? "text-primary" : ""}`} />
         {item.label}
+        {item === SETTINGS && <ProblemCount count={problemCount} className="ml-auto" />}
       </Link>
     );
   };
@@ -295,6 +300,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 {location === "/people" ? "Back to Settings" : "Back to Home"}
               </Link>
             )}
+            {!location.startsWith("/settings") && <ConnectionsBanner problems={connectionProblems} />}
             {children}
           </div>
           <div
@@ -343,7 +349,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       isActive ? "border-primary/30 bg-primary/10 text-primary" : "border-border bg-background text-foreground active:bg-muted"
                     }`}
                   >
-                    <item.icon className="h-6 w-6" />
+                    <span className="relative">
+                      <item.icon className="h-6 w-6" />
+                      {item === SETTINGS && <ProblemCount count={problemCount} className="absolute -right-3 -top-2" />}
+                    </span>
                     {item.label}
                   </Link>
                 );
@@ -369,7 +378,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
               aria-current={isActive ? "page" : undefined}
               className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 ${compactNav ? "py-2 min-h-[56px]" : "py-3 min-h-[64px]"} transition-colors ${isActive ? "text-primary" : "text-muted-foreground"}`}
             >
-              <item.icon className="w-6 h-6" />
+              <span className="relative">
+                <item.icon className="w-6 h-6" />
+                {item === SETTINGS && <ProblemCount count={problemCount} className="absolute -right-3 -top-2" />}
+              </span>
               <span className="text-[10px] sm:text-[11px] font-semibold leading-tight">{item.label}</span>
             </Link>
           );
@@ -383,7 +395,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
             data-testid="nav-more"
             className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-1 ${compactNav ? "py-2 min-h-[56px]" : "py-3 min-h-[64px]"} transition-colors ${moreOpen || moreActive ? "text-primary" : "text-muted-foreground"}`}
           >
-            <MoreHorizontal className="w-6 h-6" />
+            <span className="relative">
+              <MoreHorizontal className="w-6 h-6" />
+              {phoneMore.includes(SETTINGS) && <ProblemCount count={problemCount} className="absolute -right-3 -top-2" />}
+            </span>
             <span className="text-[10px] sm:text-[11px] font-semibold leading-tight">More</span>
           </button>
         )}

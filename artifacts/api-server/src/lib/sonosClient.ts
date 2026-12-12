@@ -78,7 +78,8 @@ export class SonosError extends Error {
 export function sonosProblemMessage(problem: SonosProblem): string {
   switch (problem) {
     case "not_connected": return "Sonos isn't connected yet. A parent can connect it in Settings → Music → Sonos speakers.";
-    case "reconnect": return "Sonos needs to be connected again. A parent can do that in Settings → Music → Sonos speakers.";
+    // No service name or menu path: anyone can read the wall screen (lib/connectionHealth.ts tells parents the detail).
+    case "reconnect": return "Music needs a parent to reconnect it in HomeHub.";
     case "no_household": return "The connected Sonos account doesn't have any speakers set up.";
     case "unknown_room": return "That room isn't in the Sonos system anymore.";
     case "group_changed": return "The speakers were just regrouped. Try again.";

@@ -43,6 +43,8 @@ export interface KioskCalendar {
   failedCalendars: string[];
   /** Calendars still downloading for the first time (right after a server restart). Missing from older servers. */
   pending?: string[];
+  /** A calendar link has failed for hours: a parent should check it. Missing from older servers. */
+  needsParent?: boolean;
 }
 
 interface PagedRow { key: string; height: number; node: React.ReactNode; heading?: boolean }
@@ -767,7 +769,9 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
       </button>
     </div>
   );
-  const failed = calendar.failedCalendars.length > 0 ? `Couldn't load: ${calendar.failedCalendars.join(", ")}` : null;
+  const failed = calendar.failedCalendars.length > 0
+    ? `Couldn't load: ${calendar.failedCalendars.join(", ")}${calendar.needsParent ? ". A parent can check it in HomeHub." : ""}`
+    : null;
   const stillLoading = pending.length > 0 && !nothingYet ? `Still loading ${pending.join(", ")}…` : null;
 
   const body = nothingYet ? (

@@ -72,7 +72,7 @@ assert.equal(gameState(null, "ffl", 0), "unknown");
 assert.equal(gameState(1000, "ffl", 0), "to_play");
 assert.equal(gameState(0, "ffl", 60_000), "playing");
 assert.equal(gameState(0, "ffl", 5 * 60 * 60_000), "done");
-assert.equal(problemMessage("login_rejected"), "Ask a parent to reconnect ESPN.", "the wall screen just asks for a grown-up");
+assert.equal(problemMessage("login_rejected"), "Fantasy scores need a parent to reconnect them in HomeHub.", "the wall screen just asks for a grown-up");
 assert.ok(settingsProblemMessage("login_rejected").includes("Sign in again"));
 for (const problem of ["private", "login_rejected", "not_found", "unsupported", "unavailable"] as const) {
   assert.ok(!problemMessage(problem).includes(FAKE_LOGIN.swid));

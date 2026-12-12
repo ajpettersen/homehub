@@ -97,7 +97,8 @@ export class SpotifyError extends Error {
 export function problemMessage(problem: SpotifyProblem): string {
   switch (problem) {
     case "not_connected": return "Spotify isn't connected yet. A parent can connect it in Settings → Music → Spotify.";
-    case "reconnect": return "Spotify needs to be connected again. A parent can do that in Settings → Music → Spotify.";
+    // No service name or menu path: anyone can read the wall screen (lib/connectionHealth.ts tells parents the detail).
+    case "reconnect": return "Music needs a parent to reconnect it in HomeHub.";
     case "premium": return "Playing music from here needs Spotify Premium, and the connected Spotify account doesn't have it.";
     case "no_device": return "Nothing is playing right now. Pick a speaker to play on.";
     case "restricted": return "That speaker didn't allow that right now.";

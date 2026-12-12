@@ -1,3 +1,4 @@
+import { failingCalendarCount } from "../lib/connectionHealth";
 import { recordActivity } from "../lib/householdActivity";
 import { Router } from "express";
 import { MEAL_TYPE_ORDER } from "../lib/mealPlanSlots";
@@ -323,7 +324,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       calendar: calendar === null
         ? { configured: false, events: [], failedCalendars: [] }
         // `pending`: still downloading for the first time; the next refresh has them.
-        : { configured: true, events: calendar.events, failedCalendars: calendar.errors, pending: calendar.pending },
+        // `needsParent`: a link has failed for hours (lib/connectionHealth.ts); just a yes/no.
+        : { configured: true, events: calendar.events, failedCalendars: calendar.errors, pending: calendar.pending, needsParent: failingCalendarCount(calendarSources.map(source => source.url)) > 0 },
     });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to build kiosk summary");

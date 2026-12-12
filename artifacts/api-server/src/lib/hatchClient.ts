@@ -98,6 +98,8 @@ interface AccountState {
   fingerprint: string;
   token: { value: string; at: number } | null;
   loginFailedAt: number;
+  /** When Hatch last said no to the email and password (0 once it says yes). Settings → connections health reads it. */
+  authRejectedAt: number;
   loginInFlight: Promise<string> | null;
   snapshot: { value: HatchSnapshot; at: number } | null;
   refreshInFlight: Promise<HatchSnapshot> | null;
@@ -113,10 +115,19 @@ function stateFor(account: HatchAccount): AccountState {
   let state = accounts.get(account.key);
   // New credentials for the same household: start clean rather than reuse the old session.
   if (!state || state.fingerprint !== fingerprint) {
-    state = { fingerprint, token: null, loginFailedAt: 0, loginInFlight: null, snapshot: null, refreshInFlight: null };
+    state = { fingerprint, token: null, loginFailedAt: 0, authRejectedAt: 0, loginInFlight: null, snapshot: null, refreshInFlight: null };
     accounts.set(account.key, state);
   }
   return state;
+}
+
+/**
+ * Whether Hatch refused this account's saved email and password on its last
+ * sign-in. Read-only, from memory: never contacts Hatch. Saving a new login
+ * starts a fresh state, which clears it.
+ */
+export function hatchSignInRejected(key: string): boolean {
+  return (accounts.get(key)?.authRejectedAt ?? 0) > 0;
 }
 
 export function forgetHatchAccount(key: string): void {
@@ -186,9 +197,11 @@ async function login(account: HatchAccount, state: AccountState): Promise<string
     try {
       const value = await requestToken(account.email, account.password);
       state.token = { value, at: Date.now() };
+      state.authRejectedAt = 0;
       return value;
     } catch (error) {
       state.loginFailedAt = Date.now();
+      if (error instanceof HatchAuthError) state.authRejectedAt = Date.now();
       throw error;
     } finally {
       state.loginInFlight = null;
