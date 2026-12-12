@@ -8,7 +8,7 @@ import type { ThermostatReading } from "../src/lib/honeywellClient";
 // The alert module loads the database client, which wants a URL; nothing here connects.
 process.env.DATABASE_URL ??= "postgres://test:test@127.0.0.1:1/none";
 const {
-  DEFAULT_HIGH_F, DEFAULT_LOW_F, OFFLINE_AFTER_MS, evaluateThermostat, settingsOrDefaults, shapeKioskThermostats,
+  DEFAULT_HIGH_F, DEFAULT_LOW_F, OFFLINE_AFTER_MS, alertView, evaluateThermostat, settingsOrDefaults, shapeKioskThermostats,
 } = await import("../src/lib/thermostatAlerts");
 const { cachedThermostatEntries } = await import("../src/lib/thermostats");
 
@@ -71,9 +71,17 @@ const entries: ThermostatEntry[] = [
   { key: KEY_HOME, readAt: new Date(NOW).toISOString(), stale: false, reading: reading(68, { provider: "ecobee", place: "Home", name: "Main Floor", mode: "heat", heatSetpoint: 68, running: "heating" }) },
   { key: KEY_CABIN, readAt: new Date(NOW).toISOString(), stale: false, reading: reading(48) },
 ];
-const shaped = shapeKioskThermostats(entries, new Map(), [{ thermostatKey: KEY_CABIN, kind: "low" }]);
+const cabinAlert = { thermostatKey: KEY_CABIN, kind: "low" as const, name: "Living room", place: "Cabin", temperatureF: 48.4, limitF: 55, startedAt: new Date(NOW) };
+const shaped = shapeKioskThermostats(entries, new Map(), [cabinAlert]);
 assert.deepEqual(shaped.thermostats.map(t => [t.place, t.main, t.alert]), [["Home", true, null], ["Cabin", false, "low"]], "the first Home thermostat is main until one is picked");
 assert.deepEqual(shaped.alerts, [{ name: "Living room", place: "Cabin", kind: "low", temperature: 48, unit: "F" }]);
+const app = alertView(cabinAlert);
+assert.deepEqual([app.name, app.place, app.kind, app.temperatureF], [shaped.alerts[0].name, shaped.alerts[0].place, shaped.alerts[0].kind, shaped.alerts[0].temperature], "the wall screen and the app show the same alert");
+// An alert is shown even when the thermostat isn't in the cache (just after a restart).
+assert.equal(shapeKioskThermostats([], new Map(), [cabinAlert]).alerts.length, 1);
+const long = shapeKioskThermostats([{ ...entries[0], reading: { ...entries[0].reading, name: "A very long thermostat name that would never fit a row", place: "The family cabin up north by the lake" } }], new Map(), []);
+assert.ok(long.thermostats[0].name.length <= 40 && long.thermostats[0].name.endsWith("…"), "names are capped for fixed-height rows");
+assert.ok(long.thermostats[0].place.length <= 40);
 assert.equal(shaped.thermostats[0].running, "heating");
 const text = JSON.stringify(shaped);
 for (const secret of [KEY_HOME, KEY_CABIN, "limit", "key"]) assert.ok(!text.includes(secret), `nothing the wall screen could use elsewhere: ${secret}`);

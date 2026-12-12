@@ -21,6 +21,7 @@ import {
   LOW_RANGE_F,
   MIN_SPREAD_F,
   activeThermostatAlerts,
+  alertView,
   loadThermostatSettings,
   settingsOrDefaults,
 } from "../lib/thermostatAlerts";
@@ -153,14 +154,7 @@ router.get("/thermostats/alerts", async (req, res) => {
     }
     const alerts = await activeThermostatAlerts(scope.householdId);
     res.json({
-      alerts: alerts.map(alert => ({
-        name: alert.name,
-        place: alert.place,
-        kind: alert.kind,
-        temperatureF: alert.temperatureF,
-        limitF: alert.limitF,
-        startedAt: alert.startedAt.toISOString(),
-      })),
+      alerts: alerts.map(alertView),
     });
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to load thermostat alerts");

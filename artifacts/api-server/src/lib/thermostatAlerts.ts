@@ -238,30 +238,57 @@ const ALERT_ORDER: AlertKind[] = ["low", "high", "offline"];
  */
 export async function kioskThermostats(householdId: number): Promise<{ thermostats: KioskThermostat[]; alerts: KioskAlert[] }> {
   const entries = cachedThermostatEntries(householdId);
-  if (entries.length === 0) return { thermostats: [], alerts: [] };
-  const [settings, active] = await Promise.all([loadThermostatSettings(householdId), activeThermostatAlerts(householdId)]);
+  const [settings, active] = await Promise.all([
+    entries.length > 0 ? loadThermostatSettings(householdId) : Promise.resolve(new Map<string, AlertSettings>()),
+    activeThermostatAlerts(householdId),
+  ]);
   return shapeKioskThermostats(entries, settings, active);
+}
+
+/** Text that renders in a fixed-height row: one line, at most this long. */
+export const KIOSK_TEXT_MAX = 40;
+export function capText(text: string, max = KIOSK_TEXT_MAX): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
+}
+
+/** An active alert row → what the app's banner shows. The wall screen's alerts come from the same rows (see below). */
+export function alertView(row: { name: string; place: string; kind: AlertKind; temperatureF: number | null; limitF: number | null; startedAt: Date }) {
+  return {
+    name: capText(row.name),
+    place: capText(row.place),
+    kind: row.kind,
+    temperatureF: row.temperatureF === null ? null : Math.round(row.temperatureF),
+    limitF: row.limitF === null ? null : Math.round(row.limitF),
+    startedAt: row.startedAt.toISOString(),
+  };
 }
 
 /** The wall screen's answer from cached entries, settings and active alerts. Pure, for tests. */
 export function shapeKioskThermostats(
   allEntries: ThermostatEntry[],
   settings: Map<string, AlertSettings>,
-  active: { thermostatKey: string; kind: AlertKind }[],
+  active: { thermostatKey: string; kind: AlertKind; name: string; place: string; temperatureF: number | null; limitF: number | null; startedAt: Date }[],
 ): { thermostats: KioskThermostat[]; alerts: KioskAlert[] } {
   const entries = allEntries.slice(0, KIOSK_MAX);
   const picked = entries.findIndex(entry => settings.get(entry.key)?.showOnWall);
   const fallback = Math.max(0, entries.findIndex(entry => entry.reading.provider === "ecobee"));
   const main = picked >= 0 ? picked : fallback;
-  const alerts: KioskAlert[] = [];
+  // The same active alert rows the signed-in banner (GET /api/thermostats/alerts)
+  // shows and Home → Activity recorded when they were raised, so the three agree.
+  const alerts: KioskAlert[] = [...active]
+    .sort((a, b) => ALERT_ORDER.indexOf(a.kind) - ALERT_ORDER.indexOf(b.kind))
+    .map(row => {
+      const view = alertView(row);
+      return { name: view.name, place: view.place, kind: view.kind, temperature: view.temperatureF, unit: "F" as const };
+    });
   const thermostats = entries.map((entry, index): KioskThermostat => {
     const kinds = active.filter(alert => alert.thermostatKey === entry.key).map(alert => alert.kind);
     const alert = ALERT_ORDER.find(kind => kinds.includes(kind)) ?? null;
     const { reading } = entry;
-    if (alert) alerts.push({ name: reading.name, place: reading.place, kind: alert, temperature: reading.temperature, unit: reading.unit });
     return {
-      name: reading.name,
-      place: reading.place,
+      name: capText(reading.name),
+      place: capText(reading.place),
       temperature: reading.temperature,
       unit: reading.unit,
       mode: reading.mode,
