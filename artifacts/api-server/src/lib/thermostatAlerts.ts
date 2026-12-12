@@ -115,6 +115,20 @@ function degreesF(value: number | null): string | null {
 
 /** Runs the check for one household and saves what changed. Returns whether a provider failed (for backing off). */
 
+/**
+ * Which active alerts belong to thermostats that are gone, so they can be
+ * dropped quietly. None while a provider is failing or signed out: then its
+ * thermostats are only out of sight, and a cold cabin's alert stays up.
+ */
+export function goneAlertKeys(
+  active: { thermostatKey: string }[],
+  seen: Set<string>,
+  providers: { failed: boolean; needsReconnect: readonly string[] },
+): string[] {
+  if (providers.failed || providers.needsReconnect.length > 0) return [];
+  return [...new Set(active.filter(alert => !seen.has(alert.thermostatKey)).map(alert => alert.thermostatKey))];
+}
+
 export async function checkHousehold(householdId: number, now = Date.now()): Promise<{ failed: boolean }> {
   const { entries, failed, needsReconnect } = await refreshThermostatEntries(householdId, { honeywellStore: honeywellTokenStore, ecobeeStore: ecobeeTokenStore });
   const [settings, active] = await Promise.all([loadThermostatSettings(householdId), activeThermostatAlerts(householdId)]);
@@ -169,15 +183,14 @@ export async function checkHousehold(householdId: number, now = Date.now()): Pro
     }
   }
   // A thermostat that is gone (disconnected, removed) can't be watched: drop its alerts quietly.
-  const gone = active.filter(alert => !seen.has(alert.thermostatKey));
+  const goneKeys = goneAlertKeys(active, seen, { failed, needsReconnect });
   // Forget "not reporting since" for thermostats this household no longer has.
   for (const memoryKey of offlineSince.keys()) {
     if (memoryKey.startsWith(`${householdId}:`) && !seen.has(memoryKey.slice(String(householdId).length + 1))) offlineSince.delete(memoryKey);
   }
-  // Not while a provider is failing or signed out: its thermostats are only out of sight, and their alerts stay up.
-  if (gone.length > 0 && !failed && needsReconnect.length === 0) {
+  if (goneKeys.length > 0) {
     await db.update(thermostatAlertsTable).set({ clearedAt: new Date(now) })
-      .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt), inArray(thermostatAlertsTable.thermostatKey, gone.map(alert => alert.thermostatKey))));
+      .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt), inArray(thermostatAlertsTable.thermostatKey, goneKeys)));
   }
   return { failed };
 }
