@@ -198,8 +198,14 @@ try {
     assert.equal((await declineGroceryRequest({ householdId: 1, requestId: second.ok ? second.id : 0, decidedBy: "parent" }, tx)).kind, "ok");
     assert.equal((await tx.select().from(groceryItemsTable)).length, 1);
 
+    // By voice a parent may ask too, but never someone from another household.
+    assert.equal((await requestGroceryItem({ householdId: 1, memberId: 3, text: "Chips", anyMember: true }, pass, tx, [])).ok, false);
+    const byParent = await requestGroceryItem({ householdId: 1, memberId: 2, text: "Coffee", anyMember: true }, pass, tx, []);
+    assert.equal(byParent.ok, true);
+    assert.equal((await tx.select().from(groceryItemsTable)).length, 1);
+
     // Daily cap per household.
-    for (let i = 2; i < GROCERY_REQUESTS_PER_DAY; i += 1) {
+    for (let i = 3; i < GROCERY_REQUESTS_PER_DAY; i += 1) {
       assert.equal((await requestGroceryItem({ householdId: 1, memberId: 4, text: `Thing ${i}` }, pass, tx, [])).ok, true);
     }
     const capped = await requestGroceryItem({ householdId: 1, memberId: 4, text: "One more" }, pass, tx, []);
