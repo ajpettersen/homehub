@@ -13,7 +13,7 @@ import {
   getGetMeQueryKey,
   type HomeHubWebTab,
 } from "@workspace/api-client-react";
-import { ConnectionsBanner, ProblemCount, useConnectionProblems } from "@/components/connections/ConnectionsBanner";
+import { ConnectionsBanner, ProblemCount, useConnectionHealth } from "@/components/connections/ConnectionsBanner";
 import { useEffect, useState } from "react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
@@ -80,7 +80,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [hasTeams, setHasTeams] = useState(false);
   const signOut = useHomeHubSignOut();
   // Linked services that need a parent (Spotify signed out, …): banner + count on Settings.
-  const connectionProblems = useConnectionProblems();
+  const { problems: connectionProblems, loaded: connectionsLoaded } = useConnectionHealth();
   const problemCount = connectionProblems.length;
   const isFamily = me?.role === "family";
   const musicEnabled = isFamily && !!me?.linkedFamilyMemberId;
@@ -300,7 +300,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 {location === "/people" ? "Back to Settings" : "Back to Home"}
               </Link>
             )}
-            {!location.startsWith("/settings") && <ConnectionsBanner problems={connectionProblems} />}
+            {!location.startsWith("/settings") && <ConnectionsBanner problems={connectionProblems} loaded={connectionsLoaded} />}
             {children}
           </div>
           <div

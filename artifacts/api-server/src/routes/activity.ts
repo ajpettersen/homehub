@@ -5,7 +5,7 @@
  * grown-ups) see only items for everyone; cleaners see nothing.
  */
 import { Router } from "express";
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db, familyMembersTable, householdActivityReadsTable, householdActivityTable, userProfilesTable } from "@workspace/db";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
@@ -44,7 +44,8 @@ router.get("/activity", async (req, res) => {
         .leftJoin(subject, and(eq(subject.id, householdActivityTable.subjectMemberId), eq(subject.householdId, scope.householdId)))
         .where(and(
           eq(householdActivityTable.householdId, scope.householdId),
-          gt(householdActivityTable.updatedAt, since),
+          // A connection that's still broken stays listed, however old (lib/connectionHealth.ts).
+          or(gt(householdActivityTable.updatedAt, since), eq(householdActivityTable.kind, "connection.broken")),
           adult ? undefined : eq(householdActivityTable.audience, "everyone"),
         ))
         .orderBy(desc(householdActivityTable.updatedAt), desc(householdActivityTable.id))

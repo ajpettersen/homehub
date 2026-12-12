@@ -21,6 +21,11 @@ export const CONNECTIONS_QUERY_KEY = ["connections-health"] as const;
  * server answers anyone else with an empty list anyway.
  */
 export function useConnectionProblems(): ConnectionProblem[] {
+  return useConnectionHealth().problems;
+}
+
+/** Same, plus whether the list has actually arrived (an empty list while loading means nothing). */
+export function useConnectionHealth(): { problems: ConnectionProblem[]; loaded: boolean } {
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
   const canFix = me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId);
   const { data } = useQuery({
@@ -35,7 +40,7 @@ export function useConnectionProblems(): ConnectionProblem[] {
     refetchOnWindowFocus: true,
     staleTime: 60_000,
   });
-  return canFix ? data ?? [] : [];
+  return { problems: canFix ? data ?? [] : [], loaded: canFix && data !== undefined };
 }
 
 const DISMISS_KEY = "homehub.connectionsBannerLater";
@@ -56,31 +61,32 @@ export function fixLabel(problem: ConnectionProblem["problem"]): string {
  * needs you to sign in again" with a button straight to its Settings card.
  * "Later" hides it for this browser session until something else breaks.
  */
-export function ConnectionsBanner({ problems }: { problems: ConnectionProblem[] }) {
+export function ConnectionsBanner({ problems, loaded }: { problems: ConnectionProblem[]; loaded: boolean }) {
   const [hiddenFor, setHiddenFor] = useState<string | null>(() => {
     try { return sessionStorage.getItem(DISMISS_KEY); } catch { return null; }
   });
   const current = fingerprint(problems);
   useEffect(() => {
-    // Everything fixed: forget "Later" so the next break shows again.
-    if (problems.length === 0 && hiddenFor) {
+    // Everything fixed (a real answer, not "still loading"): forget "Later" so the next break shows again.
+    if (loaded && problems.length === 0 && hiddenFor) {
       try { sessionStorage.removeItem(DISMISS_KEY); } catch { /* private mode */ }
       setHiddenFor(null);
     }
-  }, [problems.length, hiddenFor]);
+  }, [loaded, problems.length, hiddenFor]);
   if (problems.length === 0 || hiddenFor === current) return null;
   const [first, ...rest] = problems;
 
   return (
     <div role="status" className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950 shadow-sm dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100">
       <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden />
-      <p className="min-w-0 flex-1 text-sm font-semibold leading-snug">
+      {/* On a phone the buttons drop to their own line instead of squeezing the words. */}
+      <p className="min-w-[14rem] flex-1 text-sm font-semibold leading-snug">
         {first.message}
         {rest.length > 0 && (
           <span className="font-normal"> · and {rest.length === 1 ? rest[0].label : `${rest.length} more`}</span>
         )}
       </p>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <Link
           href={first.href}
           className="inline-flex min-h-10 items-center rounded-xl bg-amber-600 px-3 text-sm font-bold text-white hover:bg-amber-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-700 focus-visible:ring-offset-2"
