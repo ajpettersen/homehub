@@ -75,6 +75,8 @@ export interface VoiceContext {
   roomNames?: string[];
   /** The Ring cameras a parent allowed on the wall screen; "show me the sport court" only means something with these. */
   cameras?: VoiceCamera[];
+  /** The camera this screen showed in the last few minutes (its key), for "show it again". */
+  lastCameraKey?: string | null;
 }
 
 export const NOT_ALLOWED_REPLY = "Sorry, I can't do that from the wall screen. You can do it in the HomeHub app.";
@@ -850,7 +852,7 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   // basement" and "play this in the kitchen" mean rooms when those rooms exist.
   // "Show me the sport court": only when it names a camera a parent allowed
   // on this screen; otherwise "show me the calendar" carries on below.
-  const camera = parseCameraPhrase(text, context.cameras ?? []);
+  const camera = parseCameraPhrase(text, context.cameras ?? [], context.lastCameraKey ?? null);
   if (camera) return camera;
 
   const rooms = parseRoomPhrase(text, context.roomNames ?? []);

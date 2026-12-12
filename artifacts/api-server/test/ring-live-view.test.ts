@@ -41,11 +41,12 @@ assert.equal((kiosk.match(/noteLook\(scope\.householdId, camera\)/g) ?? []).leng
 const answers = [...kiosk.matchAll(/\.json\((\{.*\})\);/g)].map(match => match[1]);
 assert.ok(answers.length >= 5);
 for (const answer of answers) {
-  if (answer === "{ cameras: kioskCameraList(await wallScreenCameras(getKioskScope(res).householdId)) }" || answer === "{ cameras: [] }") continue;
   assert.ok(!/ringDeviceId|ticket|token|camera\b/i.test(answer), "Ring's id, ticket and tokens are never put in an answer");
 }
 assert.equal((kiosk.match(/ringDeviceId/g) ?? []).length, 2, "Ring's id is used only to start the view and fetch the still");
-for (const [, logged] of kiosk.matchAll(/req\.log\.\w+\((\{[^}]*\})/g)) assert.equal(logged, "{ reason: reason(err) }");
+for (const [, logged] of kiosk.matchAll(/req\.log\.\w+\((\{[^}]*\})/g)) assert.ok(logged === "{ reason: reason(err) }" || logged === "{ why }", logged);
+// The close reason the screen sends is one of a few fixed words, never its own text.
+assert.ok(/const why = VIEW_CLOSE_REASONS\.find\(word => word === req\.query\.why\) \?\? "unknown";/.test(kiosk));
 // The only kiosk or voice files that know about cameras, and how much they know.
 for (const dir of ["routes", "lib"]) {
   for (const file of readdirSync(path.join(src, dir))) {

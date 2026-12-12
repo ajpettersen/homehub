@@ -5,6 +5,7 @@ import { RingError, fetchRingStill } from "../lib/ringClient";
 import { cameraLabel, findRingCamera, getDailyViews, isMissingRingCameras, kioskCameraList, wallScreenCameras, type RingCameraTarget } from "../lib/ringCameras";
 import { ringTokenStore } from "../lib/ringConnection";
 import { RingViewError, checkViewOffer, ringViewProblemMessage, startRingView, stopRingView } from "../lib/ringLiveView";
+import { noteCameraShown } from "../lib/voiceCameraMemory";
 import { allowView, viewLimitMessage } from "../lib/ringViewLimits";
 
 // The wall screen looking at a Ring camera. The screen has no sign-in and
@@ -25,9 +26,12 @@ import { allowView, viewLimitMessage } from "../lib/ringViewLimits";
 //    parents' Activity feed.
 //
 // Nothing here changes anything at Ring. Anything more (sound, recordings,
-// a list, lights, sirens) needs the owner's yes and kiosk-security-reviewer.
+// lights, sirens, anything about cameras that aren't allowed here) needs the owner's yes and kiosk-security-reviewer.
 
 const router = Router();
+
+/** What the screen may say about why a view closed: the X, the 75 s, video that dropped, another camera picked, the 30 s idle close, the page going away. */
+const VIEW_CLOSE_REASONS = ["x", "ended", "failed", "other", "idle", "gone"] as const;
 
 const NOT_ALLOWED = "That camera isn't set up for this screen. A parent can allow it in the HomeHub app.";
 
@@ -89,6 +93,8 @@ router.post("/kiosk/ring/view", requireKioskPairing, async (req, res) => {
     res.on("close", () => { if (!res.writableFinished) gone.abort(); });
     const view = await startRingView({ householdId: scope.householdId, source: "wall", cameraId: camera.ringDeviceId, offer, store: ringTokenStore, signal: gone.signal });
     noteLook(scope.householdId, camera);
+    // For "show it again" by voice.
+    noteCameraShown(scope.householdId, camera.key);
     res.json({ viewId: view.viewId, answer: view.answer, candidates: view.candidates, seconds: Math.round((view.endsAt - Date.now()) / 1000) });
   } catch (err) {
     req.log.warn({ reason: reason(err) }, "Wall screen camera view didn't start");
@@ -97,6 +103,9 @@ router.post("/kiosk/ring/view", requireKioskPairing, async (req, res) => {
 });
 
 router.delete("/kiosk/ring/view/:id", requireKioskPairing, (req, res) => {
+  // Why the screen closed it, as one of a few fixed words (never free text), to tell a tap from a dropped connection.
+  const why = VIEW_CLOSE_REASONS.find(word => word === req.query.why) ?? "unknown";
+  req.log.info({ why }, "Wall screen camera view closed");
   stopRingView(getKioskScope(res).householdId, "wall", String(req.params.id));
   res.status(204).send();
 });

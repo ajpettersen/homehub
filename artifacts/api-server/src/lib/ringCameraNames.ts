@@ -14,5 +14,6 @@ export function kioskCameraList(cameras: { key: string; name: string; spokenName
   return cameras
     .filter(camera => camera.onWallScreen)
     .map(camera => ({ key: camera.key, name: cameraLabel(camera) }))
-    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
+    .slice(0, 8);
 }

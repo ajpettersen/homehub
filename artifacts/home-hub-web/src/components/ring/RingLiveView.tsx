@@ -39,7 +39,7 @@ function gathered(pc: RTCPeerConnection): Promise<void> {
 }
 
 /** Runs one view of one camera; `attempt` going up starts over ("Keep watching", "Try again"). */
-function useRingView(api: "kiosk" | "app", cameraKey: string, attempt: number, video: React.RefObject<HTMLVideoElement | null>) {
+function useRingView(api: "kiosk" | "app", cameraKey: string, attempt: number, video: React.RefObject<HTMLVideoElement | null>, closeWhy?: React.RefObject<string>) {
   const [phase, setPhase] = useState<Phase>({ kind: "connecting" });
 
   useEffect(() => {
@@ -50,19 +50,20 @@ function useRingView(api: "kiosk" | "app", cameraKey: string, attempt: number, v
     const timers: number[] = [];
     setPhase({ kind: "connecting" });
 
-    const stopVideo = () => {
+    // `why` goes to the server's log as one fixed word, so a view that dropped can be told from one someone closed.
+    const stopVideo = (why: string) => {
       pc?.close();
       pc = null;
       if (video.current) video.current.srcObject = null;
       if (viewId) {
-        void fetch(`${base(api)}/view/${encodeURIComponent(viewId)}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
+        void fetch(`${base(api)}/view/${encodeURIComponent(viewId)}?why=${encodeURIComponent(why)}`, { method: "DELETE", keepalive: true }).catch(() => undefined);
         viewId = null;
       }
     };
 
     // Live video didn't work: the latest still picture, or the reason in words.
     const fallBack = async (message: string) => {
-      stopVideo();
+      stopVideo("failed");
       try {
         const response = await fetch(`${base(api)}/still`, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ camera: cameraKey }), cache: "no-store",
@@ -113,7 +114,7 @@ function useRingView(api: "kiosk" | "app", cameraKey: string, attempt: number, v
         if (!response.ok || !result?.viewId || !result.answer) {
           const message = result?.error ?? "The camera couldn't be reached.";
           // Not allowed, or over the limit: say so, and don't go round it with a picture.
-          if (response.status === 404 || response.status === 429) { stopVideo(); setPhase({ kind: "failed", message }); } else await fallBack(message);
+          if (response.status === 404 || response.status === 429) { stopVideo("failed"); setPhase({ kind: "failed", message }); } else await fallBack(message);
           return;
         }
         viewId = result.viewId;
@@ -124,7 +125,7 @@ function useRingView(api: "kiosk" | "app", cameraKey: string, attempt: number, v
         }
         // The server ends it then; show "Keep watching" at the same moment.
         const endsAt = Date.now() + seconds * 1000;
-        timers.push(window.setTimeout(() => { if (!over) { stopVideo(); setPhase({ kind: "ended" }); } }, seconds * 1000));
+        timers.push(window.setTimeout(() => { if (!over) { stopVideo("ended"); setPhase({ kind: "ended" }); } }, seconds * 1000));
         const element = video.current;
         const onPicture = () => { if (!over && viewId) setPhase({ kind: "live", endsAt }); };
         element?.addEventListener("playing", onPicture, { once: true });
@@ -139,10 +140,10 @@ function useRingView(api: "kiosk" | "app", cameraKey: string, attempt: number, v
     return () => {
       over = true;
       for (const timer of timers) window.clearTimeout(timer);
-      stopVideo();
+      stopVideo(closeWhy?.current ?? "gone");
       if (stillUrl) URL.revokeObjectURL(stillUrl);
     };
-  }, [api, cameraKey, attempt, video]);
+  }, [api, cameraKey, attempt, video, closeWhy]);
 
   return phase;
 }
@@ -162,12 +163,14 @@ function Countdown({ endsAt }: { endsAt: number }) {
  * words and 56px buttons. `onPhase` lets the parent know when nothing is
  * playing anymore (to close itself after a while).
  */
-export function RingLiveView({ api, camera, big = false, onPhase }: {
+export function RingLiveView({ api, camera, big = false, onPhase, closeWhy }: {
   api: "kiosk" | "app"; camera: RingViewCamera; big?: boolean; onPhase?: (phase: Phase["kind"]) => void;
+  /** Read when the view is taken down: why ("x", "idle", "other"…). */
+  closeWhy?: React.RefObject<string>;
 }) {
   const video = useRef<HTMLVideoElement | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const phase = useRingView(api, camera.key, attempt, video);
+  const phase = useRingView(api, camera.key, attempt, video, closeWhy);
   useEffect(() => { onPhase?.(phase.kind); }, [phase.kind, onPhase]);
 
   const words = big ? "text-xl" : "text-base";

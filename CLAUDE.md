@@ -1249,9 +1249,25 @@ record) on every route; connecting and disconnecting need a household admin
     on…" cue plus an allowed camera's name ("the doorbell" means the
     doorbell camera; a name that fits two, like "the cabin", shows a "Which
     camera?" picker). Pattern-matched (`parseCameraPhrase`), never an AI
-    tool; "show me the calendar" still reads the calendar. The camera view
-    is mounted with the Talk sheet (`VoiceSheet` in `KioskVoice.tsx`) and
-    drawn on `<body>`, so `pages/Kiosk.tsx` has nothing to wire.
+    tool; "show me the calendar" still reads the calendar. Also matched:
+    asking again ("put the sport court back up", "sport court camera", "is
+    anyone in the sport court"; weak cues like "put" or "turn on" need
+    "camera", "back" or "again"), "show me Ring" (all allowed), and "show it
+    again" for the camera the screen showed in the last 200 s
+    (`lib/voiceCameraMemory.ts`, memory only). A camera phrase that names
+    none that's allowed is answered with the allowed names ("I can show the
+    sport court here…", `offer` on the action), never sent to the AI; the AI
+    step gets the allowed names as household data and is told to say how to
+    ask, since it has no camera tool.
+  - **The view outlives everything but the X.** It is drawn by its own React
+    root on `<body>` (`startRoot` in `KioskCameraView.tsx`; `KioskCameraHost`
+    in `VoiceSheet` only starts it), so the night clock, a failed refresh or
+    a tab switch in `pages/Kiosk.tsx` can't unmount it and end the view.
+    Talk doesn't listen for a follow-up while a camera is up
+    (`kioskCameraOpen`): on the owner's tablet (2026-12-12) views closed
+    7–9 s in, each time next to a stray follow-up request the AI refused.
+    Every close is logged with one fixed word (`why`: x, ended, failed,
+    other, idle, gone), so a dropped view can be told from a tap.
   - Limits (in memory): 6 opens a minute, and a daily number a parent sets
     in Settings → Ring (default 40, 5 to 200) for the wall screen; the app
     has its own 200 a day. Every wall-screen look is an adults-only Activity

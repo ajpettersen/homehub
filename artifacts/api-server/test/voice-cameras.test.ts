@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { cameraReply, mightBeAboutCameras, parseCameraPhrase, type VoiceCamera } from "../src/lib/voiceCameras";
 import { parseVoiceCommand, voiceNeedsAi } from "../src/lib/voiceCommands";
+import { CAMERA_AGAIN_MS, forgetCamerasShown, lastCameraShown, noteCameraShown } from "../src/lib/voiceCameraMemory";
+import { VOICE_AI_TOOLS, systemPrompt } from "../src/lib/voiceAi";
 
 const cameras: VoiceCamera[] = [
   { key: "k-door", name: "Front Door", kind: "doorbell" },
@@ -33,10 +35,55 @@ assert.equal(keys("show me the weather"), null);
 assert.equal(keys("what's for dinner"), null);
 assert.equal(keys("the sport court"), null, "a name alone opens nothing");
 assert.equal(keys("play music in the sport court"), null);
-assert.equal(keys("sport court camera please"), null);
+assert.equal(keys("the sport court please"), null);
+assert.equal(keys("put on some music"), null, "a weak cue needs 'camera', 'back' or 'again'");
+assert.equal(keys("put on the sport court"), null);
+assert.equal(keys("turn on the sport court"), null);
+assert.equal(keys("go to the calendar"), null);
+assert.equal(keys("bring back the calendar"), null);
+assert.equal(keys("play it again"), null);
+assert.equal(keys("say that again"), null);
+assert.equal(keys("is anyone home"), null);
+assert.equal(keys("what's going on in the world"), null);
+assert.equal(keys("the camera store is on the sport court road"), null, "no cue: only a camera's whole name");
+
+// Asking again, the ways the owner might (2026-12-12: these went to the AI, which said it couldn't).
+for (const said of [
+  "show me the sport court again", "show me the sport court 1 more time", "now show me the sport court",
+  "okay show me the sport court again please", "put the sport court back up", "put the sport court camera on",
+  "bring the sport court back", "bring back the sport court", "go back to the sport court", "turn on the sport court camera",
+  "sport court camera", "the sport court camera please", "sport court again", "let me see the sport court",
+  "open the sport court", "is anyone in the sport court", "is there anybody out on the sport court",
+  "what's going on in the sport court", "who's in the sport court", "get the sport court camera",
+]) assert.deepEqual(keys(said), ["k-court"], said);
+assert.deepEqual(keys("show me ring"), ["k-door", "k-court", "k-cabin1", "k-cabin2"], "'Ring' alone means the cameras");
+assert.deepEqual(keys("cameras"), ["k-door", "k-court", "k-cabin1", "k-cabin2"]);
+assert.equal(keys("ring"), null);
+assert.equal(keys("show me the ring calendar"), null);
+
+// "Show it again": the camera this screen showed in the last few minutes, if it's still allowed.
+const again = (text: string, last: string | null, list = cameras) => parseCameraPhrase(text, list, last)?.cameras.map(camera => camera.key) ?? null;
+for (const said of ["show it again", "show me again", "show me that again", "put it back up", "bring it back", "show it", "open it again", "show me the camera again", "can i see it again", "show that one again"]) {
+  assert.deepEqual(again(said, "k-court"), ["k-court"], said);
+}
+assert.equal(again("show it again", null), null, "nothing was shown lately: not a camera phrase");
+assert.equal(again("show it again", "k-gone"), null, "the last one isn't allowed anymore");
+assert.equal(again("show me", "k-court"), null, "needs 'it' or 'again'");
+assert.equal(again("again", "k-court"), null, "needs a cue");
+assert.equal(again("do it again", "k-court"), null);
+assert.equal(again("play it again", "k-court"), null);
+assert.deepEqual(again("show me the front door again", "k-court"), ["k-door"], "a name wins over 'again'");
+assert.equal(lastCameraShown(7, 1_000), null);
+noteCameraShown(7, "k-court", 1_000);
+assert.equal(lastCameraShown(7, 1_000 + CAMERA_AGAIN_MS), "k-court");
+assert.equal(lastCameraShown(8, 2_000), null, "per household");
+assert.equal(lastCameraShown(7, 1_001 + CAMERA_AGAIN_MS), null, "forgotten after a few minutes");
+forgetCamerasShown();
 // A camera the wall screen isn't allowed to show is never in the answer.
 assert.equal(keys("show me the garage"), null);
 assert.deepEqual(keys("show me the garage camera"), [], "asked for a camera by name: a polite no, not a guess");
+assert.deepEqual(parseCameraPhrase("show me the garage camera", cameras)?.offer, ["Front Door", "sport court", "Cabin Driveway", "Cabin Lake Side"], "the answer names the ones it can show");
+assert.equal(voiceNeedsAi(parseVoiceCommand("show me the garage camera", { cameras }), "show me the garage camera"), false, "answered plainly, not sent to the AI");
 assert.equal(keys("show me the sport court", []), null);
 assert.deepEqual(keys("show me the sport court camera", []), []);
 
@@ -55,5 +102,16 @@ assert.equal(parseVoiceCommand("play music in the sport court", { cameras }).typ
 assert.equal(cameraReply({ type: "camera.show", cameras: [{ key: "k", name: "Sport Court Cam" }] }), "Here's the sport court camera.");
 assert.equal(cameraReply({ type: "camera.show", cameras: [{ key: "a", name: "A" }, { key: "b", name: "B" }] }), "There are 2. Tap the one you want.");
 assert.match(cameraReply({ type: "camera.show", cameras: [] }), /can't show that camera/);
+assert.equal(cameraReply({ type: "camera.show", cameras: [], offer: [] }), cameraReply({ type: "camera.show", cameras: [] }));
+assert.equal(cameraReply({ type: "camera.show", cameras: [], offer: ["Sport Court Cam"] }), 'I can show the sport court here. Say "show me the sport court".');
+assert.equal(cameraReply({ type: "camera.show", cameras: [], offer: ["Front Door", "Sport Court", "Cabin"] }), 'I can show the front door, the sport court or the cabin here. Say "show me" and the one you want.');
+assert.equal(parseVoiceCommand("remind me to check the sport court camera at 5", { cameras }).type, "reminder.add");
+assert.equal(parseVoiceCommand("set a timer for 5 minutes", { cameras, lastCameraKey: "k-court" }).type, "timer.start");
+assert.equal(parseVoiceCommand("play that again", { cameras, lastCameraKey: "k-court" }).type === "camera.show", false);
+assert.equal(parseVoiceCommand("turn it back up", { cameras, lastCameraKey: "k-court" }).type === "camera.show", false, "that's the volume");
+
+// The AI step is told the allowed names and how to answer, and still has no camera tool.
+assert.ok(/show me the/.test(systemPrompt(true)) && /can't open a camera/.test(systemPrompt(true)));
+assert.ok(!VOICE_AI_TOOLS.some(tool => /camera|doorbell|\bring\b/i.test(JSON.stringify(tool))), "no camera tool");
 
 console.log("voice-cameras: ok");

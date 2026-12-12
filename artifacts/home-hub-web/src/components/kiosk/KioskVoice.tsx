@@ -6,7 +6,7 @@ import { turnEnd } from "@/lib/kioskTurn";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
 import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
-import { KioskCameraHost, showCameraFromVoice } from "./KioskCameraView";
+import { KioskCameraHost, kioskCameraOpen, showCameraFromVoice } from "./KioskCameraView";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
 // and closed as soon as the clip is done (at most 10 seconds), so audio never
@@ -327,7 +327,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       const asks = next.kind === "result" && /\?["”']?\s*$/.test(next.reply);
       const startedMusic = actions.some(item => STARTS_MUSIC.test(item.type)
         || (item.type === "music.control" && (item.command === "play" || item.command === "resume")));
-      if (next.kind === "result" && (!startedMusic || asks) && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
+      // Nor while a camera is up: whatever the room says next isn't for the screen, and the view stays.
+      if (next.kind === "result" && (!startedMusic || asks) && !kioskCameraOpen() && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
         // Let the room's echo of the last word die down first.
         while (kioskMakingSound()) await new Promise(resolve => window.setTimeout(resolve, 100));
         if (cancelled.current || run.current !== myRun) return;
