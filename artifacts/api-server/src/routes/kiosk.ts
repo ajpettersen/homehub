@@ -48,6 +48,7 @@ import { storeSpotifySpeakersIn } from "../lib/spotifySpeakerMemory";
 import { spotifySpeakerStore } from "../lib/spotifySpeakerStore";
 import { didYouMeanFavorite, matchFavorite } from "../lib/favoriteMatch";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
+import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
 
 // Enough to tell from Railway's logs why a room couldn't play Spotify.
 reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
@@ -160,6 +161,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         dayOfWeek: mealPlansTable.dayOfWeek,
         mealType: mealPlansTable.mealType,
         meal: mealPlansTable.meal,
+        propertyId: mealPlansTable.propertyId,
       }).from(mealPlansTable).where(and(
         inArray(mealPlansTable.propertyId, scope.propertyIds),
         eq(mealPlansTable.weekStart, weekStart),
@@ -195,6 +197,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     ]);
 
     const memberById = new Map(members.map(member => [member.id, member]));
+    // Which meals have a cookbook recipe to cook step by step (wall screen → Meals → Cook).
+    const cookable = await cookableMeals(scope.propertyIds, meals)
+      .catch(() => new Set<string>());
     res.json({
       householdName: scope.householdName,
       today,
@@ -208,7 +213,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       // Changes whenever the photo does, so the screen can cache it by URL.
       background: resolveKioskBackground(photo?.background, !!photo?.found),
       photoVersion: photo?.found ? String(photo.found.updatedAt.getTime()) : null,
-      meals: meals.map(meal => ({ ...meal, id: String(meal.id) })),
+      meals: meals.map(({ propertyId, ...meal }) => ({ ...meal, id: String(meal.id), hasRecipe: cookable.has(cookableKey(propertyId, meal.meal)) })),
       points: await points.then(found => found && {
         kids: found.kids.map(kid => ({ ...kid, initials: memberById.get(Number(kid.memberId))?.initials ?? null })),
         rewards: found.rewards,

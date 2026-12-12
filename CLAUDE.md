@@ -98,7 +98,11 @@ plus actions that genuinely happen at the screen: today that's checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), tapping
 Done on today's reminder, controlling music playback, and, by voice only,
-adding a one-off reminder for today or tomorrow (at most 10 a day). Settings,
+adding a one-off reminder for today or tomorrow (at most 10 a day).
+Reading this week's recipes for guided cooking is showing, not changing:
+`GET /api/kiosk/meals/:id/recipe` (`lib/kioskRecipes.ts`) returns only the
+meal's ingredients and steps (never notes or the source link), and the
+cooking view's timer buttons start the screen's own local timers. Settings,
 including the wall screen's background photo (Settings → Wall Screen, stored in
 `kiosk_photos`), belong in the signed-in app. Light and dark follow Settings →
 Wall screen → Light & dark (`kiosk_display_settings`, migration 0067,
@@ -828,6 +832,24 @@ Kids earn points for chores and spend them on rewards parents set up
   Emma have"; "I" means every kid, since the screen can't tell who's talking).
 - Test: `test:chore-points` runs the ledger against Postgres in a throwaway
   schema inside a rolled-back transaction (needs the dev `DATABASE_URL`).
+
+## Meals (Kitchen → Meal Plan, Cookbook)
+
+- Each cookbook recipe has meal types (breakfast/lunch/dinner/snack) and a
+  favorite flag in `recipe_tags` (migration 0068, `lib/recipeTags.ts`).
+  Until it's applied, recipes load without tags and saving a tag says so.
+  Untagged recipes are tagged once by `POST /api/recipes/auto-tag`: past
+  meal-plan slots first, then name hints, then one batched AI call (at most
+  once per 10 minutes per household), else dinner. A parent's choice
+  (`meal_types_source = 'parent'`) is never overwritten.
+- The meal picker lists cookbook recipes and past meals A–Z together, filtered
+  by the slot's meal type; free text and a photo (`/api/ai/meal-from-photo`)
+  also work.
+- `PATCH /api/meal-plans/:id` moves a meal (weekStart/dayOfWeek/mealType); an
+  occupied slot answers 409 with the occupant unless `swap: true`.
+- Ingredients are often saved as one string ("1/2 cup shredded cheddar
+  cheese"). Show them through `ingredientView` (`lib/ingredients.ts` in the
+  web app), which splits the amount off the front and scales it.
 
 ## Data model gotchas
 
