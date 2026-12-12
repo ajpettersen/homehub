@@ -42,6 +42,8 @@ export function createFakeSonosState(rooms = DEFAULT_ROOMS) {
     lastBodies: [],
     refusePause: false,
     delayMs: 0,
+    musicStopsWithCoordinator: false,
+    muted: new Set(),
     /** Sonos Favorites (saved in the Sonos app) and Sonos playlists. */
     favorites: [
       { id: "fav-1", name: "Hailey's Mix", description: "Spotify playlist", service: { name: "Spotify", id: "9" } },
@@ -99,6 +101,8 @@ function regroup(state, groupId, add, remove) {
   if (keep.length === 0) return null;
   // The coordinator stays if it's still in; otherwise the music moves to a player that stays.
   const ordered = keep.includes(group.coordinatorId) ? [group.coordinatorId, ...keep.filter(p => p !== group.coordinatorId)] : keep;
+  // A test can make the music stop when its coordinator leaves (unconfirmed how real Sonos treats Spotify Connect).
+  if (state.musicStopsWithCoordinator && !keep.includes(group.coordinatorId)) return newGroup(state, ordered, { ...music, playback: "PLAYBACK_STATE_PAUSED" });
   return newGroup(state, ordered, music);
 }
 
@@ -169,6 +173,15 @@ export function handleFakeSonos(state) {
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/favorites`) return send(200, { version: "v1", items: state.favorites });
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/playlists`) return send(200, { version: "v1", playlists: state.sonosPlaylists });
 
+    const volume = /^\/players\/([^/]+)\/playerVolume$/.exec(path);
+    if (volume && req.method === "GET") return send(200, { volume: 20, muted: state.muted.has(decodeURIComponent(volume[1])), fixed: false });
+    const player = /^\/players\/([^/]+)\/playerVolume\/mute$/.exec(path);
+    if (player && req.method === "POST") {
+      const id = decodeURIComponent(player[1]);
+      if (!state.players.some(p => p.id === id)) return send(404, { errorCode: "ERROR_INVALID_OBJECT_ID" });
+      if (body.muted) state.muted.add(id); else state.muted.delete(id);
+      return send(200, {});
+    }
     const match = /^\/groups\/([^/]+)\/(.+)$/.exec(path);
     if (!match) return send(404, { errorCode: "ERROR_UNSUPPORTED_NAMESPACE" });
     const groupId = decodeURIComponent(match[1]);

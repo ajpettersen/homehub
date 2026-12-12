@@ -26,6 +26,36 @@ export interface SonosSpotifyCheck {
   rooms: Array<{ room: string; spotifyListsIt: boolean; spotifyName: string | null; rememberedId: boolean }>;
   /** Plain sentences: what looks wrong and what fixes it. */
   findings: string[];
+  /** For Settings: each room in one word, the likely cause in one sentence, and the steps that fix it. */
+  diagnosis: SonosDiagnosis;
+}
+
+export type RoomReach = "ready" | "through_room" | "not_set_up";
+export type SonosCause = "none" | "not_added" | "other_account" | "not_used" | "unknown";
+
+export interface SonosDiagnosis {
+  rooms: Array<{ room: string; reach: RoomReach; through: string | null }>;
+  cause: SonosCause;
+  /** One calm sentence, or null when every room is ready. */
+  summary: string | null;
+  /** The fix, step by step (empty when nothing needs fixing). */
+  steps: string[];
+}
+
+/** The one-time fix, in the order a parent does it, for HomeHub's Spotify account. */
+export function sonosFixSteps(account: string | null, room: string | null, cause: SonosCause): string[] {
+  const who = account ? `${account} (HomeHub's Spotify account)` : "the Spotify account HomeHub uses";
+  const where = room ?? "each Sonos room";
+  const steps = [
+    "On your phone, open the Sonos app.",
+    "Tap Settings (the gear, or your account icon then Settings), then Services & Voice (or Manage → Services).",
+    cause === "other_account"
+      ? `Tap Spotify. If it's signed in as someone else, remove it, then Add a Service → Spotify and sign in as ${who}.`
+      : `Under Music & Content, look for Spotify. If it isn't there, tap Add a Service → Spotify and sign in as ${who}. If it's there with another account, add ${who} as well.`,
+    `Open the Spotify app on a phone signed in as ${who}, play anything, tap the speaker icon and pick ${where}.`,
+    "Come back here and tap Check again.",
+  ];
+  return cause === "not_used" ? steps.slice(3) : steps;
 }
 
 const count = (body: unknown, key: string) => {
@@ -106,7 +136,38 @@ export async function checkSonosAndSpotify(
     }
   }
 
+  // Each room in one word, and the likely cause.
+  const listed = (name: string) => matches.find(match => match.room === name)?.spotifyListsIt ?? false;
+  const helper = state.rooms.find(room => listed(room.name) && rooms.find(item => item.name === room.name)?.playback === "idle")?.name ?? null;
+  const reach = state.rooms.map(room => {
+    if (listed(room.name)) return { room: room.name, reach: "ready" as const, through: null };
+    const leader = state.rooms.find(item => item.id === state.groups.find(group => group.roomIds.includes(room.id))?.coordinatorId);
+    const through = leader && leader.id !== room.id && listed(leader.name) ? leader.name : helper;
+    return { room: room.name, reach: through ? "through_room" as const : "not_set_up" as const, through };
+  });
+  const missing = reach.filter(item => item.reach !== "ready");
+  const spotifyThroughSonos = rooms.some(room => room.source && /spotify/i.test(room.source)) || (favorites?.items.some(item => /spotify/i.test(item.source ?? "")) ?? false);
+  let cause: SonosCause = "none";
+  if (missing.length && (!spotify || spotifyProblem)) cause = "unknown";
+  else if (missing.length && matches.some(match => match.spotifyListsIt)) cause = "not_used";
+  else if (missing.length && spotifyThroughSonos) cause = "other_account";
+  else if (missing.length) cause = "not_added";
+  const first = missing[0]?.room ?? null;
+  const accountName = account ? `HomeHub's Spotify account (${account})` : "HomeHub's Spotify account";
+  const summary = cause === "none" ? null
+    : cause === "not_used" ? `Spotify sees your other Sonos speakers but not ${missing.map(item => item.room).join(", ")} yet; HomeHub plays there through ${missing[0].through ?? "another room"} until it does.`
+    : cause === "other_account" ? `Your Sonos plays Spotify with a different account than ${accountName}, so Spotify can't reach ${first} for HomeHub.`
+    : cause === "not_added" ? `Spotify doesn't see any of your Sonos speakers, so Spotify probably isn't added in the Sonos app with ${accountName}.`
+    : "HomeHub couldn't ask Spotify about your speakers just now. Try again in a minute.";
+  const diagnosis: SonosDiagnosis = {
+    rooms: reach,
+    cause,
+    summary,
+    steps: cause === "none" || cause === "unknown" ? [] : sonosFixSteps(account, missing.length === 1 ? first : null, cause),
+  };
+
   return {
+    diagnosis,
     sonos: { rooms, favorites, playlists, problem: sonosProblem },
     spotify: { account, devices, playingOn, problem: spotifyProblem },
     rooms: matches,

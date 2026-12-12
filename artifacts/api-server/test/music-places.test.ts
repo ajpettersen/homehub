@@ -262,7 +262,9 @@ try {
 
   // A room Spotify can't see, even after waking it with a Spotify favorite: the favorite is stopped, and
   // it isn't woken again for a while (lib/kioskSonos.ts wakeForSpotify; the waking itself: sonos-favorites test).
-  // (On its own: grouped under a room Spotify lists, it would be reached through that room; sonos-ready test.)
+  // (Grouped under a room Spotify lists, or with an idle room Spotify lists, it's reached through that room;
+  // sonos-ready test. Here every room Spotify lists is busy playing something of its own, so none is borrowed.)
+  fakePlay(fakeState, [KITCHEN, SPORT]);
   fakePlay(fakeState, [PATIO]);
   await assert.rejects(readyRoomsForSpotify(10, [PATIO], sonosConfig, sonosStore, spotify), (e: SonosError) => e.problem === "spotify_not_found");
   assert.equal(groupOf(PATIO).playback, "PLAYBACK_STATE_PAUSED");
@@ -291,7 +293,10 @@ try {
   assert.deepEqual(plays().at(-1), { method: "PUT", path: "/me/player/play?device_id=sp-sport", body: { context_uri: "spotify:playlist:dinner1" } });
   assert.deepEqual([...groupOf(SPORT).playerIds].sort(), [KITCHEN, SPORT].sort());
 
-  // A room Spotify can't see.
+  // A room Spotify can't see. (Sonos now reports the Sport Court and Kitchen playing Dinner, so neither is
+  // borrowed to reach the Patio.)
+  fakePlay(fakeState, [KITCHEN, SPORT], "Dinner");
+  forgetSonosCache(10);
   const playsBefore = plays().length;
   result = await runMusicInRooms({ type: "music.playlist", name: "dinner", speaker: "patio", prefer: null }, [room("Patio")], sonosState.groups, links);
   // Sonos plays the household's matching Sonos Favorite itself instead (lib/kioskSonos.ts playSonosFavorite).
