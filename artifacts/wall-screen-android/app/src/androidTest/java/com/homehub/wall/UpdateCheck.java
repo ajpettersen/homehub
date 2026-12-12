@@ -12,7 +12,7 @@ import java.security.MessageDigest;
 import java.util.Locale;
 
 /**
- * The emulator check for updates (.github/workflows/wall-screen-android-check.yml):
+ * The emulator check for updates (.github/workflows/wall-screen-android-update-check.yml):
  * the checks Updates.verify makes on real Android, against APKs the workflow
  * built and pushed to /data/local/tmp. With "install" set, it then hands the
  * newer APK to Android's installer (the workflow taps Android's own Update).

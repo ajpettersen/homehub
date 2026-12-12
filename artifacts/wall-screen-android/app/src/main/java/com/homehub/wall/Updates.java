@@ -98,6 +98,14 @@ final class Updates {
         Thread thread = new Thread(() -> {
             try {
                 check(app);
+            } catch (UpdateException refused) {
+                if (refused.getMessage().startsWith("There's no published")) {
+                    // Releases before the version file existed: nothing to say.
+                    prefs(app).edit().putLong(KEY_CHECKED_AT, System.currentTimeMillis()).apply();
+                    return;
+                }
+                // Something specific (an unexpected host, an unreadable file): shown on the status screen.
+                prefs(app).edit().putString(KEY_MESSAGE, refused.getMessage()).putLong(KEY_CHECKED_AT, System.currentTimeMillis() - CHECK_EVERY_MS + 60L * 60 * 1000).apply();
             } catch (IOException ignored) {
                 // Offline or no release yet: try again on the next round, not straight away.
                 prefs(app).edit().putLong(KEY_CHECKED_AT, System.currentTimeMillis() - CHECK_EVERY_MS + 60L * 60 * 1000).apply();
@@ -214,6 +222,8 @@ final class Updates {
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(context.getPackageName());
         params.setSize(apk.length());
+        // Always Android's own "Do you want to update this app?", never left to a default.
+        if (android.os.Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
         int id = installer.createSession(params);
         try (PackageInstaller.Session session = installer.openSession(id)) {
             try (InputStream in = new FileInputStream(apk); OutputStream out = session.openWrite("homehub-wall-screen.apk", 0, apk.length())) {

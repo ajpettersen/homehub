@@ -78,9 +78,26 @@ Sonos speakers → Sonos relay (kids at the wall can't).
 
 ## Updates
 
-Install a newer APK over the old one, the same way (steps 1–3). It keeps its
-pairing. It must be signed with the same key: Android refuses an update signed
-with a different key, and then the old app has to be uninstalled first.
+From version 4 on, the app updates itself, with a parent's OK:
+
+1. When it starts, and about once a day, it reads the version file published
+   with each release (`homehub-wall-screen.json`: version number and the APK's
+   SHA-256). If there's a newer version, a quiet "HomeHub update available"
+   notification appears.
+2. **Unpin the screen**, hold **volume-down** for 2 seconds, and tap **Update**.
+   If the wall screen has an exit PIN, the app asks for it first.
+3. The first time only, Android asks to "Allow from this source" for HomeHub.
+   Turn it on, go back, and tap **Update** again.
+4. The app downloads the APK from the latest release on GitHub. It only
+   continues if the file matches the version file's SHA-256 and is signed with
+   the same key as the installed app. Then Android asks **Update**. Pairing
+   and the Sonos relay are kept.
+
+Nothing downloads or installs without that tap and Android's own question.
+Before version 4, or if it ever goes wrong, install a newer APK over the old
+one by hand, the same way as above (steps 1–3). It keeps its pairing. It must
+be signed with the same key: Android refuses an update signed with a different
+key, and then the old app has to be uninstalled first.
 
 ## For developers
 
@@ -89,6 +106,9 @@ with a different key, and then the old app has to be uninstalled first.
   - `PairActivity`: the relay screen.
   - `RelayService`: the long-poll and the command allow-list.
   - `SonosLan`: SSDP and SOAP, the same requests SoCo's ShareLinkPlugin sends.
+  - `Updates` / `UpdateReceiver`: the update check, download, checks and
+    Android's installer. `.github/workflows/wall-screen-android-update-check.yml`
+    tests them on an emulator (accept/refuse cases, a real update, data kept).
   - The server side is `api-server/src/lib/sonosRelay.ts` and
     `routes/sonosRelay*.ts`.
 - **Build.** With JDK 17 and the Android SDK:

@@ -174,7 +174,7 @@ public class PairActivity extends Activity {
             }
             final String answer = pinSet;
             runOnUiThread(() -> {
-                if (answer == null) finishUpdate("Couldn't reach HomeHub to check the exit PIN. Try again.");
+                if (answer == null) finishUpdate("Couldn't check the exit PIN with HomeHub. Check the Wi-Fi and that the wall screen is paired, then try again.");
                 else if (answer.equals("yes")) askPin();
                 else afterPin();
             });
@@ -251,11 +251,11 @@ public class PairActivity extends Activity {
     /** Whether the household set a wall screen exit PIN (from the wall screen's own summary). */
     private boolean exitPinSet() throws IOException {
         try {
-            return kiosk("GET", "/api/kiosk/summary", null).optBoolean("exitPinSet", false);
-        } catch (RelayService.HttpError error) {
-            // A wall screen that isn't paired shows no household, so there's no PIN to ask for.
-            if (error.status == 401) return false;
-            throw error;
+            // Only a clear "no PIN" skips it. A screen whose pairing was lost (401) can't check, so it can't update:
+            // pair the wall screen again first.
+            JSONObject summary = kiosk("GET", "/api/kiosk/summary", null);
+            if (!summary.has("exitPinSet")) throw new IOException("no answer about the PIN");
+            return summary.getBoolean("exitPinSet");
         } catch (org.json.JSONException error) {
             throw new IOException(error);
         }
