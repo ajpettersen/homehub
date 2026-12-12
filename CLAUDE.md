@@ -217,8 +217,8 @@ a browser signed in to the app. Railway env vars:
   every parent and child. The first person is the main one: the event takes
   their colour, others are small dots. A calendar named only with first names
   ("Emily and Aj") gives its unclaimed events to those people.
-  Two parents with the same first name show as one (the lowest id) until
-  merged (`collapseDuplicateParents`, display only).
+  Two parents where one name starts the other ("AJ" / "AJ Pettersen") show
+  as one (the lowest id) until merged (`collapseDuplicateParents`, display only).
 - **Work events are hidden by default** ("family events only" is on unless an
   admin turns it off). Before the AI answers, a calendar named for work and a
   title that plainly says work (`titleLooksLikeWork` in `lib/calendarSorting.ts`)

@@ -403,21 +403,26 @@ export type PeopleAssigner = ReturnType<typeof createPeopleAssigner>;
  * person never shows "Family".
  */
 /**
- * Until a parent merges them (Settings → Merge duplicates), two parents with
- * the same first name ("AJ" and "AJ Pettersen") are one person on the
+ * Until a parent merges them (Settings → Merge duplicates), two parents where
+ * one name starts the other ("AJ" and "AJ Pettersen") are one person on the
  * calendar: the oldest copy (lowest id, usually the one a parent typed)
  * stands for both, so nobody shows twice. Display only; nothing is changed.
  */
 export function collapseDuplicateParents<P extends Person>(people: P[]): { people: P[]; idOf: (id: number) => number } {
-  const first = (name: string) => name.trim().toLowerCase().split(/\s+/)[0] ?? "";
-  const keeper = new Map<string, P>();
+  const words = (name: string) => name.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  // "AJ" and "AJ Pettersen" are one person; "Sam Smith" and "Sam Jones" aren't.
+  const sameHuman = (a: string[], b: string[]) => {
+    const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+    return short.length > 0 && short.every((word, index) => long[index] === word);
+  };
+  const keepers: Array<{ person: P; words: string[] }> = [];
   const replaced = new Map<number, number>();
   for (const person of [...people].sort((a, b) => a.id - b.id)) {
-    const key = first(person.name);
-    if (person.role !== "parent" || !key) continue;
-    const kept = keeper.get(key);
-    if (kept) replaced.set(person.id, kept.id);
-    else keeper.set(key, person);
+    if (person.role !== "parent") continue;
+    const own = words(person.name);
+    const kept = keepers.find(keeper => sameHuman(keeper.words, own));
+    if (kept) replaced.set(person.id, kept.person.id);
+    else keepers.push({ person, words: own });
   }
   return {
     people: people.filter(person => !replaced.has(person.id)),

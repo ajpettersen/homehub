@@ -288,6 +288,8 @@ const limitsOf = (perDay: number) => [{ limiter: new SlidingWindowLimiter(perDay
   assert.deepEqual(shown.people.map(person => person.id), [17, 19, 20, 30], "oldest copy of each parent, kids untouched");
   assert.deepEqual(collapseIds([22, 19, 23, 17], shown.idOf), [19, 20, 17], "the copies become one, in order");
   assert.ok(isWholeFamily(collapseIds([17, 22, 23, 30], shown.idOf), shown.people), "both parents (either copy) and the kids are the whole family");
+  const twoSams = collapseDuplicateParents([{ id: 1, name: "Sam Smith", role: "parent" }, { id: 2, name: "Sam Jones", role: "parent" }]);
+  assert.equal(twoSams.people.length, 2, "two different parents who share a first name stay two");
 }
 
 console.log("calendar people tests passed");
