@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Loader2, Music, Pause, Play, ShoppingCart, Thermometer, TriangleAlert, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { Loader2, Music, Pause, Play, ShoppingCart, Thermometer } from "lucide-react";
 import { KIOSK_TEXT } from "./kioskSizes";
 import type { KioskGroceryRequest } from "./KidRequests";
 import type { QuickMusic, QuickPlaylist } from "./KioskMusic";
+// Swap for "./KioskThermostats" when the thermostats PR lands, then delete the stub.
+import { formatMainTemp, type KioskThermostatsData } from "./KioskThermostatsStub";
 
 // The tiles under Home's calendar (pages/Kiosk.tsx → HomeTab). Each one either
 // answers a question at a glance or does something in one tap; a tile that is
@@ -156,127 +158,36 @@ export function MusicTile({ size, glass, tone, music, onOpenMusic, chipRoom, nar
 }
 
 // ── Temperature: the main floor at a glance; tap for every thermostat (read-only) ──
+// The data, the all-thermostats view and the alert line come from the thermostats
+// work (KioskThermostatsStub.tsx stands in for its KioskThermostats.tsx).
 
-/**
- * GET /api/kiosk/thermostats (read-only). Built against the shape the
- * thermostats work agreed on; until that route exists the tile simply hides.
- */
-export interface KioskThermostat {
-  name: string;
-  place: string;
-  tempF: number | null;
-  setpointF: number | null;
-  mode: "heat" | "cool" | "auto" | "off" | string;
-  /** What it's doing now. */
-  state: "heating" | "cooling" | "idle" | "off" | string;
-  asOf: string | null;
-  /** The one Home shows (the main floor). */
-  main?: boolean;
-}
-interface KioskThermostats { thermostats: KioskThermostat[] }
-
-const THERMOSTAT_POLL_MS = 5 * 60_000;
-/** A place this cold gets a line across Home ("Cabin is 48°"): pipes freeze. */
-export const COLD_ALERT_F = 50;
-
-export function useKioskThermostats(): KioskThermostat[] | null {
-  const [readings, setReadings] = useState<KioskThermostat[] | null>(null);
-  const load = useCallback(async () => {
-    try {
-      const response = await fetch("/api/kiosk/thermostats", { cache: "no-store" });
-      if (!response.ok) { setReadings(null); return; }
-      const body = await response.json() as KioskThermostats;
-      setReadings(Array.isArray(body.thermostats) ? body.thermostats : null);
-    } catch { /* keep the last reading */ }
-  }, []);
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, THERMOSTAT_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
-  return readings;
-}
-
-export function mainThermostat(readings: KioskThermostat[]): KioskThermostat | null {
-  return readings.find(reading => reading.main) ?? readings[0] ?? null;
-}
-
-function degrees(value: number | null): string {
-  return value === null ? "–" : `${Math.round(value)}°`;
-}
-
-function doing(reading: KioskThermostat): string {
-  if (reading.state === "heating") return `Heating to ${degrees(reading.setpointF)}`;
-  if (reading.state === "cooling") return `Cooling to ${degrees(reading.setpointF)}`;
-  if (reading.mode === "off" || reading.state === "off") return "Off";
-  return reading.setpointF === null ? "Holding" : `Set to ${degrees(reading.setpointF)}`;
-}
-
-export function TemperatureTile({ size, glass, tone, readings, onOpen }: {
-  size: TileSize; glass: string; tone: string; readings: KioskThermostat[]; onOpen: () => void;
+export function TemperatureTile({ size, glass, tone, data, onOpen }: {
+  size: TileSize; glass: string; tone: string; data: KioskThermostatsData; onOpen: () => void;
 }) {
-  const main = mainThermostat(readings);
+  const main = data.thermostats.find(t => t.main) ?? data.thermostats[0];
   if (!main) return null;
-  const others = readings.filter(reading => reading !== main);
+  const { temp, status } = formatMainTemp(main);
+  const others = data.thermostats.filter(t => t !== main);
   const label = main.name === main.place ? main.place : main.name;
+  const statusTone = main.running === "heating" ? "text-orange-600 dark:text-orange-300" : main.running === "cooling" ? "text-sky-600 dark:text-sky-300" : "text-muted-foreground";
+  const degrees = (value: number | null) => (value === null ? "–" : `${Math.round(value)}°`);
   return (
-    <TileShell size={size} glass={glass} tone={tone} icon={<Thermometer />} label={label} onClick={onOpen} ariaLabel={`${label} ${degrees(main.tempF)}, ${doing(main)}. All thermostats`}>
+    <TileShell size={size} glass={glass} tone={tone} icon={<Thermometer />} label={label} onClick={onOpen} ariaLabel={`${label} ${temp}, ${status}. All thermostats`}>
       {size === "row" ? (
         <span className="flex min-w-0 items-end gap-4">
-          <span className="font-serif text-5xl font-medium leading-none tabular-nums">{degrees(main.tempF)}</span>
+          <span className="font-serif text-5xl font-medium leading-none tabular-nums">{temp}</span>
           <span className="min-w-0 flex-1 pb-0.5">
-            <span className={`block truncate text-base ${main.state === "heating" ? "text-orange-600 dark:text-orange-300" : main.state === "cooling" ? "text-sky-600 dark:text-sky-300" : "text-muted-foreground"}`}>{doing(main)}</span>
-            {others.length > 0 && <span className="block truncate text-base text-muted-foreground">{others.map(reading => `${reading.place === main.place ? reading.name : reading.place} ${degrees(reading.tempF)}`).join(" · ")}</span>}
+            <span className={`block truncate text-base ${statusTone}`}>{status}</span>
+            {others.length > 0 && (
+              <span className="block truncate text-base text-muted-foreground">
+                {others.map(t => `${t.place === main.place ? t.name : t.place} ${t.online ? degrees(t.temperature) : "offline"}`).join(" · ")}
+              </span>
+            )}
           </span>
         </span>
       ) : (
-        <span className={`block truncate ${KIOSK_TEXT.value}`}><span className="tabular-nums">{degrees(main.tempF)}</span> <span className="text-muted-foreground">· {doing(main)}</span></span>
+        <span className={`block truncate ${KIOSK_TEXT.value}`}><span className="tabular-nums">{temp}</span> <span className="text-muted-foreground">· {status}</span></span>
       )}
     </TileShell>
-  );
-}
-
-/** Every thermostat, Home and Cabin, read-only. (Replaced by the thermostats work's own view once it lands.) */
-export function ThermostatSheet({ readings, onClose }: { readings: KioskThermostat[]; onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 p-4 pt-[max(1rem,6vh)]" onClick={onClose}>
-      <div role="dialog" aria-label="Thermostats" onClick={event => event.stopPropagation()} className="w-full max-w-3xl rounded-[2.25rem] bg-card p-7 shadow-2xl">
-        <div className="mb-5 flex items-center gap-3">
-          <Thermometer className="h-8 w-8 text-primary" />
-          <h2 className="flex-1 font-serif text-3xl font-semibold">Thermostats</h2>
-          <button type="button" onClick={onClose} className="flex h-14 w-14 items-center justify-center rounded-full active:bg-muted" aria-label="Close"><X className="h-7 w-7" /></button>
-        </div>
-        <ul className="grid gap-3 sm:grid-cols-2">
-          {readings.map((reading, index) => (
-            <li key={index} className={`rounded-3xl border p-5 ${reading.tempF !== null && reading.tempF <= COLD_ALERT_F ? "border-amber-400/60 bg-amber-500/10" : "border-border bg-background/60"}`}>
-              <p className={`truncate text-muted-foreground ${KIOSK_TEXT.label}`}>{reading.place}</p>
-              <p className="truncate text-lg">{reading.name}</p>
-              <p className="mt-2 font-serif text-5xl font-medium tabular-nums">{degrees(reading.tempF)}</p>
-              <p className="mt-1 truncate text-base text-muted-foreground">{doing(reading)}</p>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-5 text-base text-muted-foreground">Change the temperature in the thermostat's own app.</p>
-      </div>
-    </div>
-  );
-}
-
-// ── A thin line across Home for something that needs a look (a cold cabin) ──
-
-export const HOME_ALERT_HEIGHT = 48;
-
-export function homeAlerts(readings: KioskThermostat[] | null): string[] {
-  return (readings ?? [])
-    .filter(reading => reading.tempF !== null && reading.tempF <= COLD_ALERT_F)
-    .map(reading => `${reading.place === reading.name ? reading.place : `${reading.place} ${reading.name}`} is ${degrees(reading.tempF)}`);
-}
-
-export function HomeAlert({ text, glass, onClick }: { text: string; glass: string; onClick?: () => void }) {
-  return (
-    <button type="button" onClick={onClick} className={`flex shrink-0 items-center gap-3 rounded-full px-5 text-left active:opacity-80 ${glass} !border-amber-400/60 !bg-amber-50/85 text-amber-900 dark:!bg-amber-950/60 dark:text-amber-100`} style={{ height: HOME_ALERT_HEIGHT }}>
-      <TriangleAlert className="h-5 w-5 shrink-0" />
-      <span className="min-w-0 flex-1 truncate text-lg">{text}</span>
-    </button>
   );
 }

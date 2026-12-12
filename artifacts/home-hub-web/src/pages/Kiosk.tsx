@@ -23,7 +23,9 @@ import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerGrid, TimerStrip, fitTimers, u
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
 import { MusicTab, useQuickMusic, type QuickMusic } from "@/components/kiosk/KioskMusic";
-import { GroceryTile, HOME_ALERT_HEIGHT, HOME_ROW_TILE, HomeAlert, NARROW_ROW_TILE, MusicTile, TemperatureTile, ThermostatSheet, TileShell, homeAlerts, mainThermostat, useKioskThermostats, type KioskThermostat, type TileSize } from "@/components/kiosk/KioskHomeTiles";
+import { GroceryTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, TemperatureTile, TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
+// Swap for "@/components/kiosk/KioskThermostats" when the thermostats PR lands, then delete the stub.
+import { KioskThermostatAlertBanner, KioskThermostatsView, THERMOSTAT_ALERT_HEIGHT, useKioskThermostats, type KioskThermostatsData } from "@/components/kiosk/KioskThermostatsStub";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { BabysitterTab, useKioskBabysitter } from "@/components/kiosk/KioskBabysitter";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
@@ -708,7 +710,7 @@ interface HomeTileItem { key: string; node: (size: TileSize, width: number) => R
  * has chores. `max` is how many fit; who has chores fills a gap first.
  */
 function homeTileItems({ summary, compact, onOpen, music, readings, onGroceryAsk, onThermostats, calendarNote, portrait }: {
-  summary: KioskSummary; compact: boolean; onOpen: (tab: Tab) => void; music: QuickMusic; readings: KioskThermostat[] | null;
+  summary: KioskSummary; compact: boolean; onOpen: (tab: Tab) => void; music: QuickMusic; readings: KioskThermostatsData | null;
   onGroceryAsk: (() => void) | null; onThermostats: () => void;
   /** Landscape with nothing coming up: "Coming up" as a tile, not a wide card holding one line. */
   calendarNote?: string;
@@ -786,10 +788,11 @@ function homeTileItems({ summary, compact, onOpen, music, readings, onGroceryAsk
     // Playlist buttons: about 100 px each across the tile, none on a short window (one line of content there).
     node: (size, width) => <MusicTile size={size} glass={GLASS} tone={TONES.violet} music={music} onOpenMusic={() => onOpen("music")} chipRoom={compact ? 0 : Math.floor((width - 32) / 100)} narrow={width < NARROW_ROW_TILE} />,
   };
-  const main = readings ? mainThermostat(readings) : null;
+  // Nothing connected ({ thermostats: [] }) or no route yet: no tile.
+  const main = readings?.thermostats.length ? readings : null;
   const temperatureTile: HomeTileItem | null = readings && main ? {
     key: "temperature",
-    node: size => <TemperatureTile size={size} glass={GLASS} tone={TONES.amber} readings={readings} onOpen={onThermostats} />,
+    node: size => <TemperatureTile size={size} glass={GLASS} tone={TONES.amber} data={main!} onOpen={onThermostats} />,
   } : null;
   const items = (portrait
     ? [calendar, dinnerTile, choresTile, groceryTile, musicTile, temperatureTile]
@@ -870,10 +873,10 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onRefresh: () => void;
 }) {
   const music = useQuickMusic();
-  const thermostats = useKioskThermostats();
+  const { data: thermostats } = useKioskThermostats();
   const [sheet, setSheet] = useState<"grocery" | "thermostats" | null>(null);
   const kids = summary.kids ?? [];
-  const alerts = homeAlerts(thermostats);
+  const alerts = thermostats?.alerts ?? [];
   const today = summary.today;
   const tomorrow = addDays(today, 1);
   const colors = useMemo(() => calendarColors(summary.calendar), [summary.calendar]);
@@ -943,7 +946,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   // timers, dinner and chores, what's coming up, the forecast. Whatever's
   // left grows the clock and weather.
   // A thin line for something that needs a look (a cold cabin) comes first, above everything.
-  const alertHeight = alerts.length ? HOME_ALERT_HEIGHT + HOME_GAP : 0;
+  const alertHeight = alerts.length ? THERMOSTAT_ALERT_HEIGHT + HOME_GAP : 0;
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - alertHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileSet = homeTileItems({
     summary, compact, onOpen, music, readings: thermostats,
@@ -1085,11 +1088,11 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   const tiles = showTiles && <HomeTileGrid items={portraitTiles} size="slim" cols={2} height={portraitTilesHeight} width={width} />;
   const rowTiles = showRow ? rowTilesFor(tileSet, rowCols, homeChoresHeight !== undefined) : [];
   const tileRow = showRow && <HomeTileGrid items={rowTiles} size="row" cols={rowTiles.length} height={rowTileHeight} width={width} />;
-  const alertLine = alerts.length > 0 && <HomeAlert text={alerts.join(" · ")} glass={GLASS} onClick={thermostats ? () => setSheet("thermostats") : undefined} />;
+  const alertLine = alerts.length > 0 && <KioskThermostatAlertBanner alerts={alerts} onOpen={() => setSheet("thermostats")} />;
   const sheetNode = sheet === "grocery" && kids.length ? (
     <KidRequestSheet mode="grocery" kids={kids} waiting={summary.groceryRequests ?? []} compact={compact} onClose={() => setSheet(null)} onDone={onRefresh} />
   ) : sheet === "thermostats" && thermostats ? (
-    <ThermostatSheet readings={thermostats} onClose={() => setSheet(null)} />
+    <KioskThermostatsView data={thermostats} onBack={() => setSheet(null)} />
   ) : null;
   // Landscape: the forecast stretches over what the column has left (its content stays centred).
   const fillForecast = wide && heroHeight !== undefined;
