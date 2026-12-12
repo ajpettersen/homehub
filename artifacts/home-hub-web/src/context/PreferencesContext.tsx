@@ -20,7 +20,6 @@ export interface HomeHubPreferences {
     background: AppBackground;
   };
   tabs: {
-    home: { focus: "overview" | "assistant" };
     chores: { defaultFilter: ChoreFilter };
     meals: { defaultView: MealView };
     tasks: { layout: "columns" | "list" };
@@ -35,7 +34,6 @@ export const DEFAULT_PREFERENCES: HomeHubPreferences = {
   version: PREFERENCE_VERSION,
   appearance: { colorMode: "light", density: "comfortable", background: "theme" },
   tabs: {
-    home: { focus: "overview" },
     chores: { defaultFilter: "all" },
     meals: { defaultView: "meals" },
     tasks: { layout: "columns" },
@@ -74,7 +72,6 @@ function parsePreferences(raw: string | null): HomeHubPreferences {
         background: isOneOf(appearance.background, APP_BACKGROUND_IDS, DEFAULT_PREFERENCES.appearance.background),
       },
       tabs: {
-        home: DEFAULT_PREFERENCES.tabs.home,
         chores: DEFAULT_PREFERENCES.tabs.chores,
         meals: DEFAULT_PREFERENCES.tabs.meals,
         tasks: DEFAULT_PREFERENCES.tabs.tasks,
