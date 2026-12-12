@@ -104,7 +104,7 @@ export function parseCameraPhrase(text: string, cameras: VoiceCamera[], lastKey:
   // "Put on…", "turn on…", "go to…" are about a camera only with one of those words.
   if (match?.[2] && !saidCamera && !saidAgain && !SAID_VIDEO.test(rest)) return null;
   const strong = Boolean(match?.[1]);
-  // "Play…" belongs to music unless it says video/ring/camera, and then only for a camera that's allowed.
+  // "Play…" belongs to music unless it says "video", "ring" or "camera", and then only for a camera that's allowed.
   const play = Boolean(match?.[3]);
   if (play && !SAID_VIDEO.test(rest)) return null;
   const place = tidy(rest.replace(CAMERA_WORDS, " ").replace(SMALL_WORDS, " "));
