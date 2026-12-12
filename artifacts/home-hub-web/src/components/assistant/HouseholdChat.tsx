@@ -12,7 +12,9 @@ import {
 
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 
-// The HomeHub Assistant: a card on Home (desktop), and its own page on phones (pages/Assistant.tsx).
+// The HomeHub Assistant: a panel from the button in the corner of every page on a computer
+// (AssistantDock.tsx, mounted once in Shell so the conversation outlives closing it), and its own
+// page on phones (pages/Assistant.tsx).
 
 function memorySourceLabel(source?: string | null): string | null {
   if (source === "meals") return "from meal ratings";
@@ -80,10 +82,14 @@ function ThinkingBubble() {
 
 // Collapsed, the assistant is a single ask bar so past conversations don't
 // crowd the overview; sending a message (or tapping "Continue") opens it.
-export function HouseholdChat({ defaultExpanded, page = false }: {
+export function HouseholdChat({ defaultExpanded, page = false, headerActions, focusInput = false }: {
   defaultExpanded: boolean;
-  /** Its own page (phones): always open, as tall as the page, the conversation scrolling above the box you type in. */
+  /** Its own page or panel: always open, as tall as its box, the conversation scrolling above the box you type in. */
   page?: boolean;
+  /** Extra buttons at the end of the header (the panel's Expand and Close). */
+  headerActions?: React.ReactNode;
+  /** When this turns true (the panel opens), the box you type in gets the focus. */
+  focusInput?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [expandedState, setExpanded] = useState(defaultExpanded || page);
@@ -115,6 +121,12 @@ export function HouseholdChat({ defaultExpanded, page = false }: {
   const fileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesScrollRef = useRef<HTMLDivElement>(null);
+
+  // The box is disabled while history loads and while a reply is coming, so
+  // this runs again once it's usable.
+  useEffect(() => {
+    if (focusInput && !historyLoading && !loading) textareaRef.current?.focus();
+  }, [focusInput, historyLoading, loading]);
 
   // Keep the newest message in view. Without this, new replies can land
   // below the fold of the chat's own small scroll region and the person
@@ -331,6 +343,7 @@ export function HouseholdChat({ defaultExpanded, page = false }: {
             >
               <ChevronUp className="w-4 h-4" /> Hide
             </button>}
+            {headerActions}
           </div>
         </div>
       ) : messages.length > 0 && (

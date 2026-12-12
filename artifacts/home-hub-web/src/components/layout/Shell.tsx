@@ -3,6 +3,7 @@ import { personStyle } from "@/lib/personColors";
 import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, ListChecks, Trophy, Music, MoreHorizontal, Sparkles, X, type LucideIcon } from "lucide-react";
 import { openWallScreen } from "@/lib/wallScreen";
 import { MusicPlayer } from "@/components/music/MusicPlayer";
+import { AssistantDock } from "@/components/assistant/AssistantDock";
 import { MusicProvider } from "@/components/music/MusicContext";
 import { useActiveMember } from "@/context/ActiveMemberContext";
 import { useHomeHubSignOut } from "@/hooks/useHomeHubSignOut";
@@ -43,7 +44,7 @@ const CALENDAR: NavItem = { tabs: [], needs: "family", href: "/calendar", label:
 const CHORES: NavItem = { tabs: ["chores"], href: "/chores", label: "Chores", icon: ListChecks, isActive: (path, view) => (path === "/chores" || path === "/kids") && !isKidsExtra(view) };
 const MEALS: NavItem = { tabs: ["meals"], href: "/meals", label: "Meals", icon: UtensilsCrossed, isActive: path => path === "/meals" };
 const TEAMS: NavItem = { tabs: [], needs: "teams", href: "/teams", label: "Teams", icon: Trophy, isActive: path => path === "/teams" };
-// The HomeHub Assistant: a card on Home on a computer, its own tab on phones (where the card was in the way).
+// The HomeHub Assistant: its own tab on phones; on a computer, the button in the corner of every page (AssistantDock).
 const ASK: NavItem = { tabs: [], href: "/assistant", label: "Ask", icon: Sparkles, isActive: path => path === "/assistant" };
 const MUSIC: NavItem = { tabs: [], needs: "music", href: "/music", label: "Music", icon: Music, isActive: path => path === "/music" };
 const SHARED = [HOME, CALENDAR, CHORES, MEALS, TEAMS, MUSIC];
@@ -64,6 +65,20 @@ const mobileNavItems = [...SHARED.slice(0, 4), ASK, ...SHARED.slice(4), TASKS_CO
 /** The phone tab bar holds this many entries; past that, the last slot is More. */
 const PHONE_SLOTS = 6;
 
+/** True from the md breakpoint (768px) up, where the assistant is a corner button instead of the Ask tab. Read at once, so phones never mount it. */
+function useWideScreen(): boolean {
+  const query = "(min-width: 768px)";
+  const [wide, setWide] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const list = window.matchMedia(query);
+    const onChange = () => setWide(list.matches);
+    list.addEventListener("change", onChange);
+    onChange();
+    return () => list.removeEventListener("change", onChange);
+  }, []);
+  return wide;
+}
+
 export function Shell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   const view = new URLSearchParams(useSearch()).get("view");
@@ -77,6 +92,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [musicBarShown, setMusicBarShown] = useState(false);
   const [wallScreen, setWallScreen] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const [moreOpen, setMoreOpen] = useState(false);
+  const wideScreen = useWideScreen();
   const [hasTeams, setHasTeams] = useState(false);
   const signOut = useHomeHubSignOut();
   // Linked services that need a parent (Spotify signed out, …): banner + count on Settings.
@@ -286,7 +302,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Page content */}
+        {/* Page content, with the assistant's corner button over its bottom right: inside this
+            box, so it sits above the music bar and never covers it. */}
+        <div className="relative flex min-h-0 flex-1 flex-col">
         {/* The Assistant page fills this area exactly (its conversation scrolls, not the page), so it's a column. */}
         <div className={`flex-1 min-h-0 overflow-y-auto p-4 ${fillPage ? "flex flex-col" : ""} ${preferences.appearance.density === "compact" ? "md:p-5" : "md:p-8"}`}>
           <div className={`max-w-6xl mx-auto ${fillPage ? "flex w-full min-h-0 flex-1 flex-col" : ""}`}>
@@ -307,6 +325,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
             className={`${musicBarShown ? "h-[calc(10.5rem+env(safe-area-inset-bottom))]" : "h-[calc(6.5rem+env(safe-area-inset-bottom))]"} shrink-0 md:hidden`}
             aria-hidden="true"
           />
+          {/* Room under the page for the assistant's button, so it never hides the last row or button. */}
+          {wideScreen && !fillPage && <div className="hidden h-16 shrink-0 md:block" aria-hidden="true" />}
+        </div>
+        {wideScreen && <AssistantDock hidden={fillPage} />}
         </div>
 
         {/* Spotify for parents: a now-playing bar under the page (above the tab bar on phones).

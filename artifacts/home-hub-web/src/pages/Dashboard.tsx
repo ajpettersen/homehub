@@ -16,8 +16,6 @@ import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
 import { HomeRing } from "@/components/ring/Ring";
 import { CheckCircle2, Clock, Utensils, AlertTriangle, CheckSquare } from "lucide-react";
 import { formatDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
-import { usePreferences } from "@/context/PreferencesContext";
-import { HouseholdChat } from "@/components/assistant/HouseholdChat";
 
 function greeting(hour: number, name?: string | null): string {
   const part = hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
@@ -28,7 +26,6 @@ function greeting(hour: number, name?: string | null): string {
 // ── Dashboard ─────────────────────────────────────────────────────────────────
 
 export default function Dashboard() {
-  const { preferences } = usePreferences();
   const queryClient = useQueryClient();
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
   // Match the nav: sections for tabs the household turned off stay hidden here too.
@@ -104,7 +101,7 @@ export default function Dashboard() {
       </div>
 
       {/* Summary cards */}
-      {summaryCardCount > 0 && <div className={`grid ${summaryCardCount === 3 ? "grid-cols-3" : summaryCardCount === 2 ? "grid-cols-2" : "grid-cols-1"} gap-3 lg:gap-6 ${preferences.tabs.home.focus === "assistant" ? "order-2" : "order-1"}`}>
+      {summaryCardCount > 0 && <div className={`grid ${summaryCardCount === 3 ? "grid-cols-3" : summaryCardCount === 2 ? "grid-cols-2" : "grid-cols-1"} gap-3 lg:gap-6 order-1`}>
         {showChores && <Link href="/chores" className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
           <Card className="bg-primary/10 border-primary/20 shadow-sm relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer">
             <div className="absolute -right-4 -top-4 opacity-10"><CheckCircle2 className="h-20 w-20 lg:h-32 lg:w-32" /></div>
@@ -159,10 +156,8 @@ export default function Dashboard() {
         </Link>}
       </div>}
 
-      {/* HomeHub Assistant. On phones it's its own tab (Ask, pages/Assistant.tsx) instead, out of the way of Home. */}
-      <div className={`hidden md:block ${preferences.tabs.home.focus === "assistant" ? "order-1" : "order-2"}`}>
-        <HouseholdChat defaultExpanded={preferences.tabs.home.focus === "assistant"} />
-      </div>
+      {/* The HomeHub Assistant isn't a card here any more: on a computer it's the button in the
+          bottom corner of every page (components/assistant/AssistantDock.tsx); on phones, the Ask tab. */}
 
       {/* Who did what lately (chores, groceries, meals…); family accounts only. */}
       {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <ThermostatAlertBanner className="order-first" />}
