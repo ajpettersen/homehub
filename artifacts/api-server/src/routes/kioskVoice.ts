@@ -14,7 +14,7 @@ import { prepareSpeech, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
-import { cleanLastPlace, pickFallbackPlace } from "../lib/musicPlaces";
+import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
 import { MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
@@ -56,6 +56,7 @@ import { countLiveReminders } from "./reminders";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
+import { pickPlaybackSource, type PlaybackControl } from "../lib/musicControl";
 import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/espnFantasyLeagues";
 import { kioskPoints } from "../lib/chorePoints";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
@@ -423,6 +424,36 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
     }
     // A Spotify speaker by its exact name, or (a place nobody said) as if none was named.
     action = { ...action, speaker: place.kind === "speaker" ? place.name : null };
+  }
+
+  // Pause, skip and volume with no place go to what's really playing, decided the
+  // same way as the Music tab's buttons (lib/musicControl.ts): a Sonos group
+  // playing by itself (started from the Sonos app) is controlled through Sonos.
+  if ((action.type === "music.control" || action.type === "music.volume") && !action.speaker) {
+    const sonos = await loadSonos(scope);
+    if (sonos) {
+      const control: PlaybackControl = action.type === "music.volume" ? { kind: "volume", percent: 0 } : { kind: action.command };
+      const source = pickPlaybackSource(control, state && !state.error ? state : null, sonos.state);
+      const group = source.via === "sonos" ? sonos.state.groups.find(item => item.id === source.groupId) : undefined;
+      const rooms = group ? sonos.state.rooms.filter(room => group.roomIds.includes(room.id)) : [];
+      if (rooms.length > 0 && control.kind === "play" && source.via === "sonos") {
+        // "Play" / "resume": pick up what that group had (its own music, or Spotify), rather than start something new.
+        try {
+          await runSonosCommand(scope.householdId, { kind: "play", roomId: source.roomId }, sonos.config, sonosTokenStore);
+          return { done: true, reply: `Playing in ${spokenPlace(rooms.map(room => room.name))}.` };
+        } catch {
+          return { done: false, reply: "The speakers didn't start. Say what to play, like \"play the Beatles\"." };
+        }
+      }
+      if (rooms.length > 0) {
+        return runMusicInRooms(action, rooms, sonos.state.groups, {
+          householdId: scope.householdId,
+          spotify,
+          sonos: { config: sonos.config, store: sonosTokenStore },
+          allowExplicit: () => getAllowExplicit(scope.householdId),
+        });
+      }
+    }
   }
 
   // "Play X" with no place and nothing playing on Spotify: the room that's playing, the last one, or the default.

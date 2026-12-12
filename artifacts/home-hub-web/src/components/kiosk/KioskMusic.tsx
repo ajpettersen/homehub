@@ -757,12 +757,6 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     }
   }, [load]);
 
-  /** A quick command (pause, skip…): only a problem is worth a line. */
-  const quick = useCallback(async (action: string, body: object = {}) => {
-    const problem = await send(action, body);
-    if (problem) setStatus({ kind: "problem", text: problem });
-  }, [send]);
-
   const spotifyNow = state?.nowPlaying ?? null;
   const progress = useProgress(spotifyNow);
 
@@ -810,7 +804,18 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const sonosOnlyGroup = !activeSpeaker
     ? groups.find(group => group.playback === "playing") ?? groups.find(group => group.playback === "paused" && group.nowPlaying) ?? null
     : null;
-  const liveGroup = spotifyGroup ?? sonosOnlyGroup;
+  // What the buttons control, by the server's own rule (lib/musicControl.ts):
+  // a Sonos group that's playing (music started from the Sonos app included),
+  // unless Spotify is playing on a speaker that isn't a Sonos room (a phone, a TV).
+  // Spotify can still report an old or other session while Sonos plays.
+  const spotifyOutside = !!spotifyNow?.speaker && !roomOfSpeaker(spotifyNow.speaker);
+  const sourceGroup: SonosGroup | null = spotifyOutside && spotifyNow?.isPlaying ? null
+    : (spotifyGroup?.playback === "playing" ? spotifyGroup : null)
+      ?? groups.find(group => group.playback === "playing")
+      ?? (spotifyOutside ? null
+        : (spotifyGroup?.playback === "paused" && spotifyGroup.nowPlaying ? spotifyGroup : null)
+          ?? groups.find(group => group.playback === "paused" && group.nowPlaying) ?? null);
+  const liveGroup = sourceGroup ?? spotifyGroup ?? sonosOnlyGroup;
   const currentPlace: Place | null = playingHere
     ? places.find(place => place.here) ?? null
     : liveGroup ? groupPlace(liveGroup, rooms)
@@ -830,12 +835,14 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     ?? (defaultName ? usable(places.find(place => (place.key === "everywhere" ? defaultName === "everywhere" : placeName(place.name) === defaultName))) : undefined)
     ?? (places.length === 1 ? usable(places[0]) ?? null : null);
 
-  // What the player shows: Spotify's view, else what the Sonos group plays by itself.
-  const sonosOwn = !spotifyNow && sonosOnlyGroup?.nowPlaying ? sonosOnlyGroup : null;
-  const shown = spotifyNow
-    ? { title: spotifyNow.title, subtitle: spotifyNow.subtitle, imageUrl: spotifyNow.imageUrl, isPlaying: spotifyNow.isPlaying }
-    : sonosOwn?.nowPlaying
-      ? { title: sonosOwn.nowPlaying.title, subtitle: sonosOwn.nowPlaying.subtitle, imageUrl: sonosOwn.nowPlaying.imageUrl, isPlaying: sonosOwn.playback === "playing" }
+  // What the player shows: what the Sonos group plays by itself, else Spotify's
+  // view. Playing or paused comes from the group the buttons control, if any.
+  const spotifyOnSource = !!sourceGroup && !!spotifyNow && spotifyGroup?.id === sourceGroup.id;
+  const sonosOwn = sourceGroup?.nowPlaying && !spotifyOnSource ? sourceGroup : null;
+  const shown = sonosOwn?.nowPlaying
+    ? { title: sonosOwn.nowPlaying.title, subtitle: sonosOwn.nowPlaying.subtitle, imageUrl: sonosOwn.nowPlaying.imageUrl, isPlaying: sonosOwn.playback === "playing" }
+    : spotifyNow
+      ? { title: spotifyNow.title, subtitle: spotifyNow.subtitle, imageUrl: spotifyNow.imageUrl, isPlaying: spotifyOnSource ? sourceGroup!.playback === "playing" : spotifyNow.isPlaying }
       : null;
 
   // Volume for where it's playing: the Sonos group's own volume (Spotify often
@@ -1016,38 +1023,62 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     closeList();
   };
 
-  const togglePlay = () => {
-    if (sonosOwn) {
-      const playing = sonosOwn.playback === "playing";
-      sonos.setState(prev => prev && { ...prev, groups: prev.groups.map(g => (g.id === sonosOwn.id ? { ...g, playback: playing ? "paused" : "playing" } : g)) });
-      void sonos.send(playing ? "pause" : "play", { roomId: sonosOwn.coordinatorId }).then(problem => { if (problem) setStatus({ kind: "problem", text: problem }); });
-      return;
+  /**
+   * Pause, play, next or previous for what's really playing. The server picks
+   * the Sonos group or Spotify (lib/musicControl.ts). Play/pause shows at once
+   * and goes back the moment the server says it didn't work, with the reason.
+   */
+  const control = async (action: "pause" | "play" | "next" | "previous") => {
+    const playingAfter = action === "pause" ? false : action === "play" ? true : null;
+    let undo: (() => void) | null = null;
+    if (playingAfter !== null && sourceGroup) {
+      const { id, playback } = sourceGroup;
+      sonos.setState(prev => prev && { ...prev, groups: prev.groups.map(g => (g.id === id ? { ...g, playback: playingAfter ? "playing" : "paused" } : g)) });
+      undo = () => sonos.setState(prev => prev && { ...prev, groups: prev.groups.map(g => (g.id === id ? { ...g, playback } : g)) });
+    } else if (playingAfter !== null && spotifyNow) {
+      const before = spotifyNow.isPlaying;
+      const flip = (isPlaying: boolean) => setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying } } : current);
+      flip(playingAfter);
+      undo = () => flip(before);
     }
-    if (spotifyNow?.isPlaying) {
-      setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: false } } : current);
-      void quick("pause");
-      return;
+    const problem = await send(action, action === "play" ? { deviceId: null } : {});
+    // A Sonos group may have changed too.
+    window.setTimeout(() => void sonos.reload(), 600);
+    if (problem) {
+      undo?.();
+      setStatus({ kind: "problem", text: problem });
     }
-    // Nothing active: pick up the music where it was, on the target (or ask where).
-    if (!activeSpeaker) { void playSomewhere({ action: "play", label: MOVED }); return; }
-    setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying: true } } : current);
-    void quick("play", { deviceId: null });
   };
 
-  const skip = () => {
-    if (sonosOwn) { void sonos.send("next", { roomId: sonosOwn.coordinatorId }).then(problem => { if (problem) setStatus({ kind: "problem", text: problem }); }); return; }
-    void quick("next");
+  const togglePlay = () => {
+    if (shown?.isPlaying) { void control("pause"); return; }
+    // Nothing to pick up: play where it was, on the target (or ask where).
+    if (!sourceGroup && !activeSpeaker) { void playSomewhere({ action: "play", label: MOVED }); return; }
+    void control("play");
   };
+
+  const skip = () => { void control("next"); };
 
   const setVolumeTo = (percent: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(percent)));
     if (volumeGroup) {
-      sonos.setState(prev => prev && { ...prev, groups: prev.groups.map(g => (g.id === volumeGroup.id ? { ...g, volume: clamped } : g)) });
-      void sonos.send("volume", { roomId: volumeGroup.coordinatorId, percent: clamped }).then(problem => { if (problem) setStatus({ kind: "problem", text: problem }); });
+      const { id, volume: before } = volumeGroup;
+      const show = (value: number | null) => sonos.setState(prev => prev && { ...prev, groups: prev.groups.map(g => (g.id === id ? { ...g, volume: value } : g)) });
+      show(clamped);
+      void sonos.send("volume", { roomId: volumeGroup.coordinatorId, percent: clamped }).then(problem => {
+        if (!problem) return;
+        show(before);
+        setStatus({ kind: "problem", text: problem });
+      });
       return;
     }
+    const before = volume;
     setVolume(clamped);
-    void quick("volume", { percent: clamped });
+    void send("volume", { percent: clamped }).then(problem => {
+      if (!problem) return;
+      setVolume(before);
+      setStatus({ kind: "problem", text: problem });
+    });
   };
 
   const openPlaces = () => {
@@ -1428,11 +1459,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     : noPlaces ? "No speakers on" : "Choose where to play";
   const whereLead = currentPlace ? (shown?.isPlaying ? "Playing on" : "Paused on") : target ? "Plays on" : "";
   const playDisabled = (outage && !sonosOwn) || noPlaces || busy !== null;
-  const prevDisabled = outage || !spotifyNow || !!sonosOwn;
+  const prevDisabled = (outage && !sourceGroup) || !shown;
   const nextDisabled = (outage && !sonosOwn) || !shown || !canSkip;
   const title = shown ? shown.title : outage ? "Can't see what's playing" : "Nothing playing";
   const subtitle = shown ? shown.subtitle : outage ? "Try again in a moment." : noPlaces ? "Open Spotify on a speaker or phone first." : "Pick a playlist or search.";
-  const percent = spotifyNow?.durationMs && progress !== null ? Math.min(100, (progress / spotifyNow.durationMs) * 100) : null;
+  const percent = !sonosOwn && spotifyNow?.durationMs && progress !== null ? Math.min(100, (progress / spotifyNow.durationMs) * 100) : null;
   const dragVolume = (value: number) => {
     if (volumeGroup) sonos.setState(prev => prev && { ...prev, groups: prev.groups.map(g => (g.id === volumeGroup.id ? { ...g, volume: value } : g)) });
     else setVolume(value);
@@ -1531,7 +1562,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-1">
-          <button type="button" aria-label="Previous song" onClick={() => void quick("previous")} disabled={prevDisabled} className={ICON_BUTTON}>
+          <button type="button" aria-label="Previous song" onClick={() => void control("previous")} disabled={prevDisabled} className={ICON_BUTTON}>
             <SkipBack className="h-6 w-6" fill="currentColor" />
           </button>
           <button type="button" aria-label={shown?.isPlaying ? "Pause" : "Play"} onClick={togglePlay} disabled={playDisabled}
@@ -1561,7 +1592,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     : Math.max(96, Math.min(landscapeNow ? 340 : 420, landscapeNow ? tabHeight - 140 : tabWidth - 96, landscapeNow ? tabWidth * 0.38 : tabHeight - 420));
   const nowControls = (
     <div className={`flex items-center ${compactNow ? "gap-1" : "justify-center gap-6"}`}>
-      <button type="button" aria-label="Previous song" onClick={() => void quick("previous")} disabled={prevDisabled} className={compactNow ? ICON_BUTTON : `${ICON_BUTTON} h-14 w-14`}>
+      <button type="button" aria-label="Previous song" onClick={() => void control("previous")} disabled={prevDisabled} className={compactNow ? ICON_BUTTON : `${ICON_BUTTON} h-14 w-14`}>
         <SkipBack className={compactNow ? "h-6 w-6" : "h-7 w-7"} fill="currentColor" />
       </button>
       <button type="button" aria-label={shown?.isPlaying ? "Pause" : "Play"} onClick={togglePlay} disabled={playDisabled}

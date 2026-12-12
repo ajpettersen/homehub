@@ -40,6 +40,7 @@ export type SonosCommand =
   | { kind: "play"; roomId: string }
   | { kind: "pause"; roomId: string }
   | { kind: "next"; roomId: string }
+  | { kind: "previous"; roomId: string }
   | { kind: "volume"; roomId: string; percent: number }
   | { kind: "volumeBy"; roomId: string; delta: number }
   /** Make `roomId` play along with `toRoomId`'s group (or whatever is playing). */
@@ -69,6 +70,7 @@ export function parseSonosCommand(action: string, body: unknown): SonosCommand |
     case "play":
     case "pause":
     case "next":
+    case "previous":
     case "remove":
     case "spotify":
       return room ? { kind: action, roomId: room } : null;
@@ -239,9 +241,10 @@ async function runOnce(householdId: number, command: SonosCommand, session: Sono
   switch (command.kind) {
     case "play":
     case "pause":
-    case "next": {
+    case "next":
+    case "previous": {
       known(command.roomId);
-      const action = command.kind === "next" ? "skipToNextTrack" : command.kind;
+      const action = command.kind === "next" ? "skipToNextTrack" : command.kind === "previous" ? "skipToPreviousTrack" : command.kind;
       await session.request("POST", at(groupOf(groups, command.roomId), `playback/${action}`));
       return;
     }

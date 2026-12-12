@@ -809,6 +809,16 @@ Things to know:
   device list; nothing regroups unless they pass, and rooms already grouped
   exactly aren't regrouped. Keep new room plays on it rather than calling
   `readyRoomsForSpotify` + `runMusicCommand` again.
+- **Pause, play, skip and volume follow the music** (`lib/musicControl.ts`,
+  `controlPlayback`, used by the Music tab's buttons and voice): a Sonos group
+  that's playing gets them through Sonos's own playback control, unless
+  Spotify is playing on a speaker that isn't a Sonos room (a phone, a TV).
+  Music started from the Sonos app (Spotify inside Sonos, radio) isn't
+  Spotify Connect: Spotify can keep reporting an old or restricted session
+  whose pause "works" and changes nothing (the owner's "pauses for a second,
+  then keeps playing", 2026-12-12). The screen shows paused only once the
+  server says it worked, and failures log `{ action, problem }` codes only.
+  Test: `test:music-control`.
 - **Grouped rooms**: Spotify lists a Sonos group only under the room leading
   it ("Kitchen + 1"). A room grouped under another is reached through that
   leader, which leaves the group once the music plays (`how: "group"`).

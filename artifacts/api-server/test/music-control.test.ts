@@ -1,0 +1,174 @@
+// Pause, play, skip and volume reach what's really playing (lib/musicControl.ts):
+// the rule on its own, then against the fake Sonos with a stubbed Spotify that
+// reports an old session (the owner's "pauses for a second, then keeps playing").
+import assert from "node:assert/strict";
+import { controlPlayback, controlProblem, pickPlaybackSource } from "../src/lib/musicControl";
+import { forgetMusicCache } from "../src/lib/kioskMusic";
+import { forgetSonosCache, getSonosState } from "../src/lib/kioskSonos";
+import { SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
+import { SpotifyError, type SpotifyTokenStore } from "../src/lib/spotifyClient";
+import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, fakePlay, startFakeSonos } from "./fake-sonos.mjs";
+
+let failures = 0;
+async function test(name: string, fn: () => unknown | Promise<unknown>) {
+  try {
+    await fn();
+    console.log(`ok - ${name}`);
+  } catch (error) {
+    failures += 1;
+    console.error(`not ok - ${name}`);
+    console.error(error);
+  }
+}
+
+// ── the rule ──────────────────────────────────────────────────────────────────
+const rooms = [{ id: "S", name: "Sport Court", groupId: "gS" }, { id: "K", name: "Kitchen", groupId: "gK" }];
+const group = (id: string, roomIds: string[], playback: "playing" | "paused" | "idle", title: string | null = "Song") => ({
+  id, name: id, coordinatorId: roomIds[0], roomIds, playback, volume: 30,
+  nowPlaying: title ? { title, subtitle: "", imageUrl: null, source: null } : null,
+});
+const speaker = (name: string) => ({ id: `sp-${name}`, name, type: "Speaker", isActive: true, volumePercent: 30, supportsVolume: true });
+const now = (isPlaying: boolean, on: string | null) => ({
+  title: "Old song", subtitle: "", imageUrl: null, isPlaying, progressMs: 0, durationMs: 1, canSkip: true, speaker: on ? speaker(on) : null,
+});
+
+await test("a Sonos group playing by itself gets pause, while Spotify still reports a song with no speaker", () => {
+  const source = pickPlaybackSource({ kind: "pause" }, { nowPlaying: now(true, null) as never, speakers: [] }, { rooms, groups: [group("gS", ["S"], "playing")] as never });
+  assert.deepEqual(source, { via: "sonos", roomId: "S", groupId: "gS" });
+});
+
+await test("Spotify paused on another Sonos room: pause still goes to the group that's playing", () => {
+  const source = pickPlaybackSource({ kind: "pause" }, { nowPlaying: now(false, "Kitchen") as never, speakers: [] }, {
+    rooms, groups: [group("gS", ["S"], "playing"), group("gK", ["K"], "paused")] as never,
+  });
+  assert.equal(source.via === "sonos" && source.groupId, "gS");
+});
+
+await test("Spotify playing on a phone: that's what pause and volume control", () => {
+  const spotify = { nowPlaying: now(true, "AJ's phone") as never, speakers: [] };
+  const sonos = { rooms, groups: [group("gS", ["S"], "playing")] as never };
+  assert.deepEqual(pickPlaybackSource({ kind: "pause" }, spotify, sonos), { via: "spotify" });
+  assert.deepEqual(pickPlaybackSource({ kind: "volume", percent: 20 }, spotify, sonos), { via: "spotify" });
+});
+
+await test("Spotify on a Sonos room that's grouped: the group, by Spotify's room", () => {
+  const source = pickPlaybackSource({ kind: "next" }, { nowPlaying: now(true, "Kitchen + 1") as never, speakers: [] }, {
+    rooms, groups: [group("gX", ["S"], "playing"), group("gK", ["K"], "playing")] as never,
+  });
+  assert.equal(source.via === "sonos" && source.groupId, "gK");
+});
+
+await test("play resumes a paused Sonos group with music on it; nothing paused anywhere means Spotify", () => {
+  assert.deepEqual(pickPlaybackSource({ kind: "play" }, null, { rooms, groups: [group("gS", ["S"], "paused")] as never }), { via: "sonos", roomId: "S", groupId: "gS" });
+  assert.deepEqual(pickPlaybackSource({ kind: "play" }, null, { rooms, groups: [group("gS", ["S"], "idle", null)] as never }), { via: "spotify" });
+  assert.deepEqual(pickPlaybackSource({ kind: "play" }, { nowPlaying: now(false, "AJ's phone") as never, speakers: [] }, {
+    rooms, groups: [group("gS", ["S"], "paused")] as never,
+  }), { via: "spotify" });
+});
+
+await test("nothing on Sonos: Spotify, as before", () => {
+  assert.deepEqual(pickPlaybackSource({ kind: "pause" }, { nowPlaying: now(true, "Kitchen") as never, speakers: [] }, { rooms, groups: [] }), { via: "spotify" });
+  assert.deepEqual(pickPlaybackSource({ kind: "pause" }, null, null), { via: "spotify" });
+});
+
+await test("log codes say which side and why, nothing else", () => {
+  assert.equal(controlProblem(new SpotifyError("restricted", "Player command failed: Restriction violated")), "spotify:restricted");
+  assert.equal(controlProblem(new SonosError("failed", "x")), "sonos:failed");
+  assert.equal(controlProblem(new Error("secret")), "unknown");
+});
+
+// ── against the fake Sonos ─────────────────────────────────────────────────────
+const SPORT = "RINCON_SPORT01400";
+const KITCHEN = "RINCON_KITCHEN01400";
+const fakeState = createFakeSonosState([[SPORT, "Sport Court"], [KITCHEN, "Kitchen"]]);
+const fake = await startFakeSonos({ state: fakeState });
+process.env.SONOS_LOGIN_URL = fake.loginUrl;
+process.env.SONOS_API_URL = fake.apiUrl;
+const sonosStore: SonosTokenStore = {
+  async load() { return { refreshToken: "rt-1", sonosHouseholdId: FAKE_HOUSEHOLD, needsReconnect: false }; },
+  async saveRefreshToken() {},
+  async markNeedsReconnect() {},
+};
+const sonos = { config: { clientId: FAKE_CLIENT_ID, clientSecret: FAKE_CLIENT_SECRET, redirectUri: "https://home.test/api/sonos/callback" }, store: sonosStore };
+const spotifyStore: SpotifyTokenStore = {
+  async load() { return { refreshToken: "s-rt", needsReconnect: false, spotifyUserId: "me" }; },
+  async saveRefreshToken() {},
+  async markNeedsReconnect() {},
+};
+const spotify = { config: { clientId: "s", clientSecret: "s", redirectUri: "https://x" }, store: spotifyStore };
+
+/** Spotify's view: an old session on a restricted Sport Court speaker, "playing"; its pause answers 204 and changes nothing. */
+let player: unknown = {
+  is_playing: true,
+  item: { type: "track", name: "Old song", artists: [{ name: "Someone" }], album: { images: [] }, duration_ms: 200_000 },
+  device: { id: "sp-sport", name: "Sport Court", type: "Speaker", is_active: true, is_restricted: true, volume_percent: 30 },
+  actions: { disallows: {} },
+};
+let pauseAnswer: () => Response = () => new Response(null, { status: 204 });
+const spotifyCalls: string[] = [];
+const original = globalThis.fetch;
+globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
+  const url = String(input);
+  if (url.startsWith("https://accounts.spotify.com/")) return Response.json({ access_token: "sat", expires_in: 3600 });
+  if (!url.startsWith("https://api.spotify.com/")) return original(input, init);
+  const path = new URL(url).pathname.replace(/^\/v1/, "");
+  spotifyCalls.push(`${init?.method ?? "GET"} ${path}`);
+  if (path === "/me/player") return player ? Response.json(player) : new Response(null, { status: 204 });
+  if (path === "/me/player/devices") return Response.json({ devices: [] });
+  if (path === "/me/player/pause") return pauseAnswer();
+  return new Response(null, { status: 204 });
+}) as typeof fetch;
+
+const fresh = () => { forgetMusicCache(1); forgetSonosCache(1); spotifyCalls.length = 0; };
+const sportGroup = () => [...fakeState.groups.values()].find((g: { playerIds: string[] }) => g.playerIds.includes(SPORT)) as { playback: string; volume: number; track: { name: string } | null };
+
+try {
+  fakePlay(fakeState, [SPORT], "Sonos app song");
+
+  await test("Sonos playing natively, Spotify reporting an old session: pause reaches Sonos and the music stops", async () => {
+    fresh();
+    const state = await getSonosState(1, sonos.config, sonos.store);
+    assert.equal(state.groups.find(g => g.roomIds.includes(SPORT))?.playback, "playing");
+    const source = await controlPlayback(1, { kind: "pause" }, { spotify, sonos });
+    assert.equal(source.via, "sonos");
+    assert.equal(sportGroup().playback, "PLAYBACK_STATE_PAUSED");
+    assert.ok(!spotifyCalls.includes("PUT /me/player/pause"), "Spotify's pause isn't the one used");
+  });
+
+  await test("play resumes the same Sonos group", async () => {
+    fresh();
+    player = { ...(player as object), is_playing: false };
+    assert.equal((await controlPlayback(1, { kind: "play" }, { spotify, sonos })).via, "sonos");
+    assert.equal(sportGroup().playback, "PLAYBACK_STATE_PLAYING");
+  });
+
+  await test("next, previous and volume go to the Sonos group too", async () => {
+    fresh();
+    await controlPlayback(1, { kind: "next" }, { spotify, sonos });
+    assert.match(sportGroup().track!.name, /\(next\)$/);
+    forgetSonosCache(1);
+    await controlPlayback(1, { kind: "previous" }, { spotify, sonos });
+    assert.match(sportGroup().track!.name, /\(previous\)$/);
+    forgetSonosCache(1);
+    await controlPlayback(1, { kind: "volume", percent: 12 }, { spotify, sonos });
+    assert.equal(sportGroup().volume, 12);
+  });
+
+  await test("nothing on Sonos and Spotify refusing: the error comes back, nothing is pretended", async () => {
+    fresh();
+    fakeState.groups.clear();
+    for (const id of [SPORT, KITCHEN]) fakeState.groups.set(`${id}:idle`, { coordinatorId: id, playerIds: [id], playback: "PLAYBACK_STATE_IDLE", volume: 20, track: null });
+    player = { ...(player as object), is_playing: true, device: { id: "phone", name: "AJ's phone", type: "Smartphone", is_active: true, volume_percent: 50 } };
+    pauseAnswer = () => Response.json({ error: { status: 403, message: "Player command failed: Restriction violated", reason: "UNKNOWN" } }, { status: 403 });
+    await assert.rejects(controlPlayback(1, { kind: "pause" }, { spotify, sonos }), (error: unknown) => error instanceof SpotifyError && error.problem === "restricted");
+  });
+} finally {
+  globalThis.fetch = original;
+  await fake.close();
+}
+
+if (failures > 0) {
+  console.error(`${failures} test(s) failed`);
+  process.exit(1);
+}
+console.log("all music control tests passed");

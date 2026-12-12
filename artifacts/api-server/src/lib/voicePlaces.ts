@@ -162,9 +162,9 @@ export async function runMusicInRooms(
   try {
     const targets = oneRoomPerGroup(rooms, groups);
     if (action.type === "music.control") {
-      const kind = action.command === "next" ? "next" : "pause";
+      const kind = action.command === "next" ? "next" : action.command === "previous" ? "previous" : "pause";
       for (const room of targets) await runSonosCommand(householdId, { kind, roomId: room.id }, sonos.config, sonos.store, spotify);
-      return { done: true, reply: kind === "pause" ? `Paused${where}.` : `Skipping${where}.` };
+      return { done: true, reply: kind === "pause" ? `Paused${where}.` : kind === "previous" ? `Going back${where}.` : `Skipping${where}.` };
     }
     // Volume
     for (const room of targets) {
