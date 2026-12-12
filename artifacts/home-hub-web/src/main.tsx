@@ -4,6 +4,7 @@ import App from './App';
 
 import './index.css';
 import { applyTheme, cachedThemeId } from './lib/themes';
+import { reloadForNewBuild } from './lib/lazyPage';
 
 // Start in the theme this browser showed last; the household's choice loads after sign-in.
 applyTheme(cachedThemeId());
@@ -17,6 +18,12 @@ if (startupUrl.searchParams.has(CACHE_BUSTER_PARAM)) {
   startupUrl.searchParams.delete(CACHE_BUSTER_PARAM);
   window.history.replaceState(null, "", `${startupUrl.pathname}${startupUrl.search}${startupUrl.hash}`);
 }
+
+// A chunk's own imports failed to preload (an old tab after a deploy): reload
+// once instead of failing (lib/lazyPage.ts); a second failure shows a Reload button.
+window.addEventListener("vite:preloadError", event => {
+  if (reloadForNewBuild()) event.preventDefault();
+});
 
 createRoot(document.getElementById('root')!).render(<App />);
 

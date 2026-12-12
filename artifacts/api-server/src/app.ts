@@ -97,7 +97,10 @@ if (process.env.NODE_ENV === "production") {
       setHeaders(res, filePath) {
         // Vite's hashed bundles never change under the same name: keep them a year,
         // so a restarted wall screen doesn't download or re-check them.
-        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        if (filePath.endsWith(`${path.sep}index.html`)) {
+          // "/" itself is served from here: re-checked every time, like the fallback below.
+          res.setHeader("Cache-Control", "no-cache");
+        } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
           res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
         } else if (filePath.includes(`${path.sep}kiosk-wake${path.sep}`)) {
           // The ~9 MB wake-name model: a day, then a cheap re-check.
@@ -105,7 +108,16 @@ if (process.env.NODE_ENV === "production") {
         }
       },
     }));
-    app.get(/^\/(?!api\/).*/, (_req, res) => {
+    app.get(/^\/(?!api\/).*/, (req, res) => {
+      // A missing script, style or other asset is a 404, never index.html:
+      // an old tab asking for the last build's chunk must fail cleanly so the
+      // page can reload once (home-hub-web lib/lazyPage.ts).
+      if (req.path.startsWith("/assets/") || /\.(?:m?js|css|map|json|wasm|png|jpe?g|svg|webp|ico|woff2?|onnx|txt)$/i.test(req.path)) {
+        res.status(404).end();
+        return;
+      }
+      // Always re-checked, so a reload after a deploy gets the new build's chunk names.
+      res.setHeader("Cache-Control", "no-cache");
       res.sendFile(path.join(staticDir, "index.html"));
     });
   } else {
