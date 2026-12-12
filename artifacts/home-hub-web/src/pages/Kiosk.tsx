@@ -6,7 +6,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
-import { openWallScreen } from "@/lib/wallScreen";
+import { openWallScreen, takePairAfterSignIn } from "@/lib/wallScreen";
 import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
 import { presetFor, themeBackdropStyle, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
 import { applyTheme, themeById } from "@/lib/themes";
@@ -1357,6 +1357,18 @@ function PairingScreen({ initialMessage, onPaired }: { initialMessage?: string; 
     void pair(fromLink);
   }, [pair]);
 
+  // Back from signing in for "Use my HomeHub sign-in": finish pairing, then sign out here.
+  const pairWithSignIn = useCallback(async (fromSignIn: boolean) => {
+    setBusy(true);
+    setMessage("");
+    const problem = await openWallScreen({ signOutAfter: true, signInIfNeeded: !fromSignIn });
+    // On success openWallScreen reloads /kiosk, now paired (or goes to the sign-in page).
+    if (problem) { setMessage(problem); setBusy(false); }
+  }, []);
+  useEffect(() => {
+    if (takePairAfterSignIn()) void pairWithSignIn(true);
+  }, [pairWithSignIn]);
+
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background px-10 text-center">
       <h1 className="font-serif text-4xl font-bold">Pair this screen</h1>
@@ -1383,19 +1395,13 @@ function PairingScreen({ initialMessage, onPaired }: { initialMessage?: string; 
       <button
         type="button"
         disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          setMessage("");
-          const problem = await openWallScreen({ signOutAfter: true });
-          // On success openWallScreen reloads /kiosk, now paired.
-          if (problem) { setMessage(problem); setBusy(false); }
-        }}
+        onClick={() => void pairWithSignIn(false)}
         className="min-h-20 w-full max-w-xl rounded-2xl border-2 border-primary/40 text-2xl font-bold text-primary active:bg-primary/10 disabled:opacity-50"
       >
         Use my HomeHub sign-in
       </button>
       <p className="max-w-xl text-center text-lg text-muted-foreground">
-        For a household admin who is signed in on this device. It signs you out of HomeHub here afterwards; the wall screen stays paired.
+        For a household admin. Sign in once, the screen pairs, and HomeHub signs you out here; the wall screen stays paired.
       </p>
       {message && <p role="alert" className="text-xl font-semibold text-destructive">{message}</p>}
     </div>
