@@ -21,7 +21,7 @@ const RESULTS: Record<string, { ok: boolean; text: string }> = {
   failed: { ok: false, text: "Couldn't connect Sonos. Please try again." },
 };
 
-/** Settings → Wall Screen: connect the household's Sonos so the screen can group rooms and control them. */
+/** Settings → Music → Sonos speakers: connect the household's Sonos so the screen can group rooms and control them. */
 export function WallScreenSonosSection() {
   const [connection, setConnection] = useState<SonosConnection | null>(null);
   const [busy, setBusy] = useState<"connect" | "disconnect" | null>(null);

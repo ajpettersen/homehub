@@ -10,7 +10,7 @@ interface Code { id: number; code: string; expiresAt: string }
 export const WALL_APP_DOWNLOAD = "https://github.com/ajpettersen/homehub/releases/latest/download/homehub-wall-screen.apk";
 
 /**
- * Settings → Wall Screen → Sonos relay: the wall screen app (Android) plays
+ * Settings → Music → Sonos speakers → Sonos relay: the wall screen app (Android) plays
  * Spotify on the Sonos rooms over the home Wi-Fi, so an idle room starts with
  * no phone. A parent makes a pairing code here and types it into the app once.
  */

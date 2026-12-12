@@ -26,7 +26,7 @@ router.post("/relay/pair", async (req, res) => {
   try {
     const paired = code ? await pairRelay(code) : null;
     if (!paired) {
-      res.status(401).json({ error: "That code didn't work. Make a new one in HomeHub Settings → Wall Screen → Sonos relay." });
+      res.status(401).json({ error: "That code didn't work. Make a new one in HomeHub Settings → Music → Sonos speakers → Sonos relay." });
       return;
     }
     misses.splice(misses.indexOf(now), 1);

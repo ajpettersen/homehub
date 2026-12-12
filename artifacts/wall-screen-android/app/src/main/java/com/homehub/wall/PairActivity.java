@@ -24,8 +24,8 @@ import java.text.DateFormat;
 import java.util.Date;
 
 /**
- * Pairs the Sonos relay: a parent makes a code in HomeHub (Settings → Wall
- * Screen → Sonos relay) and types it here once. The code is traded for this
+ * Pairs the Sonos relay: a parent makes a code in HomeHub (Settings → Music →
+ * Sonos speakers → Sonos relay) and types it here once. The code is traded for this
  * tablet's relay token, kept in the app's private storage. Built in code, big
  * enough to use standing at the wall, and it fits a landscape tablet without
  * scrolling. Pairing again with a new code replaces the old token.
@@ -64,7 +64,7 @@ public class PairActivity extends Activity {
 
         TextView title = text("Play music on your Sonos rooms", 28, true);
         card.addView(title);
-        TextView help = text("In HomeHub on a phone or computer, open Settings → Wall Screen → Sonos relay and tap \"Pair the wall screen app\". Type the code it shows:", 18, false);
+        TextView help = text("In HomeHub on a phone or computer, open Settings → Music → Sonos speakers. Under "Sonos relay", tap \"Pair the wall screen app\". Type the code it shows:", 18, false);
         card.addView(help, spaced(12));
 
         code = new EditText(this);

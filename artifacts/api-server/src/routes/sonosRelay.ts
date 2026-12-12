@@ -3,7 +3,7 @@ import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHouseho
 import { forgetRelay, relayRooms } from "../lib/sonosRelay";
 import { createRelayCode, listRelays, revokeRelay } from "../lib/sonosRelayStore";
 
-// Settings → Wall Screen → Sonos relay: a household admin creates a pairing
+// Settings → Music → Sonos speakers → Sonos relay: a household admin creates a pairing
 // code for the wall screen app, sees whether it's connected, and revokes it.
 // Mounted after requireApprovedHousehold. The app's own endpoints are in
 // routes/sonosRelayDevice.ts.

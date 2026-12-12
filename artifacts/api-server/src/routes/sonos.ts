@@ -18,7 +18,7 @@ import {
 import { deleteSonosConnection, getSonosConnectionInfo, saveSonosConnection } from "../lib/sonosConnection";
 import { forgetSonosCache } from "../lib/kioskSonos";
 
-// Connecting Sonos, from Settings → Wall Screen. Mounted after
+// Connecting Sonos, from Settings → Music → Sonos speakers. Mounted after
 // requireApprovedHousehold, so a signed-in household member is required, and
 // only a household admin can connect or disconnect. The wall screen itself
 // uses /api/kiosk/sonos*.

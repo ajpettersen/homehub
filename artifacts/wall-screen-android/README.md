@@ -24,7 +24,7 @@ Before starting, make sure:
 Then:
 
 1. **Download.** On the tablet, open Chrome and go to HomeHub → Settings →
-   Wall Screen → Sonos relay → **Get the app**. Or type
+   Music → Sonos speakers → Sonos relay → **Get the app**. Or type
    `github.com/ajpettersen/homehub/releases/latest` and tap
    `homehub-wall-screen.apk`.
 2. **Allow installing.** Android asks whether Chrome may install apps. Tap
@@ -40,8 +40,8 @@ Then:
      notice that the Sonos relay is running.
 5. **Pair the Sonos relay.**
    1. The app opens on "Play music on your Sonos rooms".
-   2. On your phone, go to HomeHub → Settings → Wall Screen → Sonos relay and
-      tap **Pair the wall screen app**.
+   2. On your phone, go to HomeHub → Settings → Music → Sonos speakers →
+      Sonos relay and tap **Pair the wall screen app**.
    3. Type the 8-character code into the tablet and tap **Pair**.
    4. Within a few seconds the tablet says "Paired and connected", and
       Settings shows the Sport Court rooms.
@@ -61,8 +61,8 @@ Then:
 
 **To reopen the relay screen later**, hold the tablet's **volume-down** button
 for two seconds. That screen shows whether the relay is connected and which
-rooms it found. To unpair, remove the tablet in HomeHub Settings → Wall Screen
-→ Sonos relay (kids at the wall can't).
+rooms it found. To unpair, remove the tablet in HomeHub Settings → Music →
+Sonos speakers → Sonos relay (kids at the wall can't).
 
 ## If Fully Kiosk Browser (or Chrome) ran the wall screen before
 
