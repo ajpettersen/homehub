@@ -830,8 +830,10 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
     node: (size, width) => <GroceryTile size={size} glass={GLASS} tone={TONES.green} waiting={summary.groceryRequests ?? []} onAsk={onGroceryAsk} narrow={width < NARROW_ROW_TILE} />,
   } : null;
   // Still on the way, and it was there last time: the same slot, empty, so the row doesn't redraw.
+  // A slot is kept until every feed has answered, so the row changes at most once, not once per feed.
+  const waiting = pending.music || pending.thermostats || pending.cameras;
   const placeholder = (key: string): HomeTileItem => ({ key, node: size => <TilePlaceholder size={size} glass={GLASS} /> });
-  const musicTile: HomeTileItem | null = music.unavailable ? (pending.music && remembered.has("music") ? placeholder("music") : null) : {
+  const musicTile: HomeTileItem | null = music.unavailable ? (waiting && remembered.has("music") ? placeholder("music") : null) : {
     key: "music",
     // Playlist buttons: about 100 px each across the tile, none on a short window (one line of content there).
     node: (size, width) => <MusicTile size={size} glass={GLASS} tone={TONES.violet} music={music} onOpenMusic={() => onOpen("music")} chipRoom={compact ? 0 : Math.floor((width - 32) / 100)} narrow={width < NARROW_ROW_TILE} />,
@@ -841,12 +843,12 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
   const temperatureTile: HomeTileItem | null = main ? {
     key: "temperature",
     node: size => <TemperatureTile size={size} glass={GLASS} tone={TONES.amber} data={main} onOpen={onThermostats} />,
-  } : pending.thermostats && remembered.has("temperature") ? placeholder("temperature") : null;
+  } : waiting && remembered.has("temperature") ? placeholder("temperature") : null;
   // "Who's out there?": one tap opens the live view (the picker, or the only camera). Never a picture here.
   const camerasTile: HomeTileItem | null = cameras.length ? {
     key: "cameras",
     node: (size, width) => <CamerasTile size={size} glass={GLASS} tone={TONES.sky} cameras={cameras} onOpen={() => openKioskCamera()} narrow={width < NARROW_ROW_TILE} />,
-  } : pending.cameras && remembered.has("cameras") ? placeholder("cameras") : null;
+  } : waiting && remembered.has("cameras") ? placeholder("cameras") : null;
   // Cameras come before the temperature: when room runs out, the temperature goes first, since the
   // alert line still says when a thermostat needs a look (and voice still opens a camera).
   const items = (portrait
@@ -941,7 +943,8 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   const thermostatsNeedParent = thermostats.needsParent === true;
   const showAlertLine = alerts.length > 0 || thermostatsNeedParent;
   // It was there last time and the thermostats haven't answered yet: keep its room (empty) so nothing jumps.
-  const reserveAlertLine = !showAlertLine && pending.thermostats && memory.alert;
+  // Held until every feed answers, with the tile slots, so Home changes at most once.
+  const reserveAlertLine = !showAlertLine && (pending.thermostats || pending.music || pending.cameras) && memory.alert;
   const today = summary.today;
   const tomorrow = addDays(today, 1);
   const colors = useMemo(() => calendarColors(summary.calendar), [summary.calendar]);
