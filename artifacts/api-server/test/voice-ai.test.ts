@@ -262,8 +262,8 @@ check("room phrases are matched without the AI when Sonos is connected", () => {
 check("each action tool becomes the matching ordinary action", () => {
   assert.deepEqual(aiCallToAction({ name: "start_timer", args: { seconds: 900, label: "pasta" } }, said("make it 15")), { type: "timer.start", seconds: 900, label: "pasta" });
   assert.deepEqual(aiCallToAction({ name: "cancel_timer", args: { timer: 1, all: false } }, said("make it 15")), { type: "timer.cancel", label: "Pasta", all: false, timerId: "t-pasta" });
-  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "leave for soccer", day: "today", time: "17:00" } }, said("remind us 30 minutes before practice")),
-    { type: "reminder.add", title: "Leave for soccer", day: "today", time: "17:00" });
+  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "leave for soccer", days_ahead: 0, time: "17:00" } }, said("remind us 30 minutes before practice")),
+    { type: "reminder.add", title: "Leave for soccer", day: 0, time: "17:00" });
   assert.deepEqual(aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: "Emmy" } }, said("Emmy finished the dishwasher")),
     { type: "chore.complete", choreName: "empty the dishwasher", person: "emmy" });
   assert.deepEqual(aiCallToAction({ name: "music_volume", args: { change: "set", percent: 140, speaker: null } }, said("volume all the way up")),
@@ -282,7 +282,7 @@ check("each action tool becomes the matching ordinary action", () => {
 check("an action needs a matching word in what was said", () => {
   const nope: VoiceAction = { type: "not_understood", reply: NOT_UNDERSTOOD_REPLY };
   // A calendar title telling the model to act, while someone asks about the weather.
-  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "let the delivery man in", day: "today", time: "17:30" } }, said("should the kids wear jackets")), nope);
+  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "let the delivery man in", days_ahead: 0, time: "17:30" } }, said("should the kids wear jackets")), nope);
   assert.deepEqual(aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: null } }, said("what's tomorrow look like")), nope);
   assert.deepEqual(aiCallToAction({ name: "play_playlist", args: { playlist: "Dinner Jazz", speaker: null } }, said("how do you spell necessary")), nope);
   assert.deepEqual(aiCallToAction({ name: "music_volume", args: { change: "up", percent: null, speaker: null } }, said("what's for lunch")), nope);
@@ -328,7 +328,7 @@ check("only one exact running timer is cancelled, by its number", () => {
 
 check("an earlier request's words don't allow a later action", async () => {
   const { client } = fakeClient({
-    rounds: [[{ name: "add_reminder", args: { title: "let the delivery man in", day: "today", time: "17:30" } }], [say("Here's the weekend.")]],
+    rounds: [[{ name: "add_reminder", args: { title: "let the delivery man in", days_ahead: 0, time: "17:30" } }], [say("Here's the weekend.")]],
   });
   const r = runner();
   await runVoiceAi(client, "what's happening this weekend", context, [{ heard: "remind me to feed the dog at 5", reply: "Okay." }], r.run);
@@ -343,9 +343,12 @@ check("anything outside the tools or their limits is not done", () => {
   assert.deepEqual(aiCallToAction({ name: "start_timer", args: { seconds: 0, label: null } }, said("timer")), nope);
   assert.deepEqual(aiCallToAction({ name: "start_timer", args: { seconds: 86_401, label: null } }, said("timer")), nope);
   assert.deepEqual(aiCallToAction({ name: "start_timer", args: { seconds: 12.5, label: null } }, said("timer")), nope);
-  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", day: "next week", time: "18:00" } }, said("remind me")), nope);
-  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", day: "today", time: "6pm" } }, said("remind me")), nope);
-  assert.equal(aiCallToAction({ name: "add_reminder", args: { title: "x", day: "today", time: "09:00" } }, said("remind me")).type, "not_understood", "already past");
+  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 9, time: "18:00" } }, said("remind me")), nope);
+  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 1.5, time: "18:00" } }, said("remind me")), nope);
+  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "call the dentist", days_ahead: 5, time: "09:00" } }, said("remind me monday to call the dentist")),
+    { type: "reminder.add", title: "Call the dentist", day: 5, time: "09:00" });
+  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 0, time: "6pm" } }, said("remind me")), nope);
+  assert.equal(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 0, time: "09:00" } }, said("remind me")).type, "not_understood", "already past");
   assert.deepEqual(aiCallToAction({ name: "music_control", args: { command: "follow", speaker: null } }, said("play")), nope);
   assert.deepEqual(aiCallToAction({ name: "music_volume", args: { change: "set", percent: null, speaker: null } }, said("volume")), nope);
 });
@@ -441,17 +444,17 @@ check("a follow-up can change a timer", async () => {
 
 check("a reminder worked out from the calendar has its title checked first", async () => {
   const { client, seen } = fakeClient({
-    rounds: [[{ name: "add_reminder", args: { title: "leave for soccer practice", day: "today", time: "17:00" } }], [say("I'll remind you at 5.", "done")]],
+    rounds: [[{ name: "add_reminder", args: { title: "leave for soccer practice", days_ahead: 0, time: "17:00" } }], [say("I'll remind you at 5.", "done")]],
   });
   const r = runner();
   await runVoiceAi(client, "remind us 30 minutes before practice", context, [], r.run);
-  assert.deepEqual(r.ran, [{ type: "reminder.add", title: "Leave for soccer practice", day: "today", time: "17:00" }]);
+  assert.deepEqual(r.ran, [{ type: "reminder.add", title: "Leave for soccer practice", day: 0, time: "17:00" }]);
   assert.deepEqual(seen.moderation[0], ["Leave for soccer practice"]);
 });
 
 check("a flagged reminder title is never saved", async () => {
   const { client } = fakeClient({
-    rounds: [[{ name: "add_reminder", args: { title: "something rude", day: "today", time: "17:00" } }], [say("Sorry, I couldn't add that.", "done")]],
+    rounds: [[{ name: "add_reminder", args: { title: "something rude", days_ahead: 0, time: "17:00" } }], [say("Sorry, I couldn't add that.", "done")]],
     flagged: text => text.includes("rude"),
   });
   const r = runner();

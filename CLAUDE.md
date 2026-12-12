@@ -101,7 +101,8 @@ bonus chore (see "Chores" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), tapping
 Done on today's reminder, controlling music playback, and, by voice only,
-adding a one-off reminder for today or tomorrow (at most 10 a day).
+adding a one-off reminder for any day from today to a week ahead
+("Friday at 3", "next Tuesday"; at most 10 new a day).
 Reading this week's recipes for guided cooking is showing, not changing:
 `GET /api/kiosk/meals/:id/recipe` (`lib/kioskRecipes.ts`) returns only the
 meal's ingredients and steps (never notes or the source link), and the

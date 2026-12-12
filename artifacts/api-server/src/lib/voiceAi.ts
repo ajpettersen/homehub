@@ -26,6 +26,7 @@ import { REMINDER_TITLE_MAX } from "./reminders";
 import {
   MAX_TIMER_SECONDS,
   NOT_UNDERSTOOD_REPLY,
+  REMINDER_DAYS_AHEAD,
   VOICE_TEXT_MAX,
   speakTime,
   type VoiceAction,
@@ -202,7 +203,7 @@ export function systemPrompt(generalQuestions: boolean): string {
   return [
     "You are the voice of a family's kitchen wall screen. Children often talk to it on their own. Be warm, brief and practical.",
     "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, the forecast, music, the screen's timers, the kids' fantasy football teams (if listed) and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
-    "To do something, call a tool. The tools are everything you can do: start or cancel timers, add a one-off reminder for today or tomorrow (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood or activity, like a party or a workout; if none fits, use play_music with a few fitting words, like 'kids party hits'), or find any song, artist, album or playlist on Spotify by name with play_music. If the household data lists Sonos rooms, music_rooms chooses where music plays: everywhere, add rooms to what's playing, move it to rooms, stop it in rooms, or turn rooms up or down. You may call up to three action tools for one request.",
+    "To do something, call a tool. The tools are everything you can do: start or cancel timers, add a one-off reminder for any day in the next week (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood or activity, like a party or a workout; if none fits, use play_music with a few fitting words, like 'kids party hits'), or find any song, artist, album or playlist on Spotify by name with play_music. If the household data lists Sonos rooms, music_rooms chooses where music plays: everywhere, add rooms to what's playing, move it to rooms, stop it in rooms, or turn rooms up or down. You may call up to three action tools for one request.",
     "Answer in a single turn: call the action tools you need and say together. With actions, say is a short confirmation of what you're doing (\"Okay, 10 minutes for the pasta.\"); if an action fails, the screen tells them instead. If there's nothing to do, just call say.",
     generalQuestions
       ? "You may also answer simple general-knowledge questions a child might ask, like spelling, arithmetic, unit conversions and basic facts, with kind \"general\". You can't look anything up, so don't answer about news, sports scores (other than the household's own fantasy teams in the data), prices or anything else that changes."
@@ -236,9 +237,9 @@ export const VOICE_AI_TOOLS = [
     timer: { type: ["integer", "null"], description: "The timer's number (#1, #2…) from the household data; null only with all." },
     all: { type: "boolean" },
   }),
-  tool("add_reminder", "Add a one-off reminder the screen says out loud, today or tomorrow only.", {
+  tool("add_reminder", "Add a one-off reminder the screen says out loud, any day from today to a week from today.", {
     title: { type: "string", description: "What to remind about, a few words." },
-    day: { type: "string", enum: ["today", "tomorrow"] },
+    days_ahead: { type: "integer", description: "0 today, 1 tomorrow … 7 a week from today. Work it out from today's date (\"Friday\" is the coming Friday)." },
     time: { type: "string", description: "24-hour HH:MM." },
   }),
   tool("complete_chore", "Check off one of today's chores after someone says they did it.", {
@@ -366,9 +367,9 @@ export function aiCallToAction(call: { name: string; args: unknown }, context: {
       if (!cueAllows("reminder", context.said)) return notUnderstood();
       const title = str(a.title, REMINDER_TITLE_MAX);
       const time = typeof a.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(a.time) ? a.time : null;
-      const day = a.day === "today" || a.day === "tomorrow" ? a.day : null;
-      if (!title || !time || !day) return notUnderstood();
-      if (day === "today" && toMinutes(time) <= toMinutes(context.localTime)) {
+      const day = typeof a.days_ahead === "number" && Number.isInteger(a.days_ahead) && a.days_ahead >= 0 && a.days_ahead <= REMINDER_DAYS_AHEAD ? a.days_ahead : null;
+      if (!title || !time || day === null) return notUnderstood();
+      if (day === 0 && toMinutes(time) <= toMinutes(context.localTime)) {
         return { type: "not_understood", reply: `It's already past ${speakTime(time)}.` };
       }
       return { type: "reminder.add", title: title.charAt(0).toUpperCase() + title.slice(1), day, time };

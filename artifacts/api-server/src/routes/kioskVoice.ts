@@ -32,6 +32,7 @@ import {
   stripWakeName,
   parseVoiceCommand,
   reminderReply,
+  REMINDER_DAYS_AHEAD,
   remindersReply,
   timerReply,
   todayReply,
@@ -65,7 +66,7 @@ import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type V
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
-// the screen), one-off reminders for today or tomorrow, checking off a chore,
+// the screen), one-off reminders up to a week ahead, checking off a chore,
 // and reading out today's information. It never touches routes/ai.ts.
 //
 // The screen sends a clip to /transcribe, shows what it heard, then sends the
@@ -320,7 +321,11 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
 }
 
 async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }>, scope: KioskScope, today: string) {
-  const onDate = action.day === "tomorrow" ? addMaintenanceDays(today, 1) : today;
+  // One-off, today up to a week ahead; anything else never reaches the database.
+  if (!Number.isInteger(action.day) || action.day < 0 || action.day > REMINDER_DAYS_AHEAD) {
+    return { ok: false as const, reply: "From the wall screen I can set one-off reminders for the next week." };
+  }
+  const onDate = addMaintenanceDays(today, action.day);
   // Same checks as a reminder added in Settings, always one-off and for everyone.
   const parsed = parseReminderInput({ title: action.title, time: action.time, onDate, days: 0, familyMemberId: null }, null);
   if (!parsed.ok) return { ok: false as const, reply: `Sorry, I couldn't add that reminder. ${parsed.error}` };
@@ -335,7 +340,7 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
   const [created] = await db.insert(kioskRemindersTable)
     .values({ ...parsed.value, householdId: scope.householdId, source: "voice" })
     .returning({ id: kioskRemindersTable.id });
-  return { ok: true as const, id: String(created.id), onDate, reply: reminderReply(parsed.value.title, action.day, parsed.value.time) };
+  return { ok: true as const, id: String(created.id), onDate, reply: reminderReply(parsed.value.title, action.day, parsed.value.time, onDate) };
 }
 
 async function completeChore(action: Extract<VoiceAction, { type: "chore.complete" }>, scope: KioskScope, today: string) {
@@ -954,7 +959,9 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const wakeName = await getWakeSettings(scope.householdId).then(settings => settings.wakeName).catch(() => null);
     const plain = stripWakeName(heard, wakeName);
     const sonos = mightBeAboutRooms(plain) ? await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope)) : null;
-    const matched = parseVoiceCommand(plain, { localTime: nowTime, roomNames: sonos?.state.rooms.map(room => room.name) });
+    // The household's day of the week (today is its local date), for "remind me Friday".
+    const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+    const matched = parseVoiceCommand(plain, { localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name) });
 
     if (voiceNeedsAi(matched, plain) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
       const started = Date.now();

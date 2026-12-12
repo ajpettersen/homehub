@@ -31,7 +31,8 @@ export type VoiceAction =
   | { type: "timer.cancel"; label: string | null; all: boolean; timerId?: string }
   | { type: "timer.check"; label: string | null }
   // These happen on the server.
-  | { type: "reminder.add"; title: string; day: "today" | "tomorrow"; time: string }
+  // day: how many days from today (0 today, 1 tomorrow … REMINDER_DAYS_AHEAD).
+  | { type: "reminder.add"; title: string; day: number; time: string }
   | { type: "chore.complete"; choreName: string; person: string | null }
   // person: whose fantasy team was asked about ("Liam" in "how's Liam's team doing"), for topic "fantasy",
   // or whose chore points ("how many points does Emma have"), for topic "points".
@@ -58,6 +59,8 @@ export type VoiceAction =
 export interface VoiceContext {
   /** The screen's wall-clock time, "HH:MM". Needed for "in 20 minutes" and for guessing am/pm. */
   localTime?: string | null;
+  /** The screen's day of the week today, 0 = Sunday. Needed for "on Friday". */
+  weekday?: number | null;
   /** The household's Sonos room names, when Sonos is connected; "add the kitchen" only means something with these. */
   roomNames?: string[];
 }
@@ -474,7 +477,43 @@ function parseMusic(text: string): VoiceAction | null {
 // ---------------------------------------------------------------------------
 // Reminders ("remind me to take out the trash at 7 pm", "remind me tomorrow at 8 to call grandma")
 
-const OTHER_DAY = /\b(on (monday|tuesday|wednesday|thursday|friday|saturday|sunday)|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|next month|this weekend|every ?day|every|each|weekly|daily|weekdays|weekends|day after tomorrow|in \d+ days|on the \d+(st|nd|rd|th)?)\b/;
+/** Voice reminders are one-off and at most this many days ahead (a week: "next Tuesday" said on Tuesday). */
+export const REMINDER_DAYS_AHEAD = 7;
+export const WEEKDAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const WEEKDAY = "(sunday|monday|tuesday|wednesday|thursday|friday|saturday)";
+// Things voice can't do: repeating reminders, or dates further away than a week.
+const OTHER_DAY = /\b(next month|every ?day|every|each|weekly|daily|weekdays|weekends|on the \d+(st|nd|rd|th)?|in (\d+|two|three) weeks|(january|february|march|april|june|july|august|september|october|november|december) \d+)\b/;
+const FAR_REPLY = "From the wall screen I can set one-off reminders for the next week. You can set others, and repeating ones, in the HomeHub app.";
+
+/**
+ * Which day was said, as days from today: "tomorrow", "the day after
+ * tomorrow", "in 3 days", "Friday", "on Friday", "this Friday", "next Friday"
+ * (the coming one), "next week" (a week today). Null: nothing said (today);
+ * "far": more than a week away or a weekday without knowing today's.
+ */
+function saidDay(rest: string, weekday: number | null | undefined): { days: number; matched: string } | "far" | null {
+  const after = /\b(the )?day after tomorrow\b/.exec(rest);
+  if (after) return { days: 2, matched: after[0] };
+  if (/\btomorrow\b/.test(rest)) return { days: 1, matched: "" };
+  const inDays = /\bin (\d+|a|one|two|three|four|five|six|seven) days?\b/.exec(rest);
+  if (inDays) {
+    const words: Record<string, number> = { a: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7 };
+    const days = words[inDays[1]] ?? Number(inDays[1]);
+    return days > REMINDER_DAYS_AHEAD ? "far" : { days, matched: inDays[0] };
+  }
+  const nextWeek = /\b(a week from (today|now)|next week|in a week|a week today)\b/.exec(rest);
+  if (nextWeek) return { days: 7, matched: nextWeek[0] };
+  const named = new RegExp(`\\b(?:on |this |next |this coming |coming )?${WEEKDAY}('?s)?\\b`).exec(rest);
+  if (named) {
+    if (weekday === null || weekday === undefined) return "far";
+    const target = WEEKDAY_NAMES.indexOf(named[1]);
+    // The coming one; said on that day, it means a week from today.
+    let days = (target - weekday + 7) % 7;
+    if (days === 0) days = 7;
+    return { days, matched: named[0] };
+  }
+  return null;
+}
 
 function parseReminder(text: string, context: VoiceContext): VoiceAction | null {
   const start = /^(?:remind|set (?:a |an |up a )?reminder|add (?:a |an )?reminder|create (?:a |an )?reminder|make (?:a |an )?reminder|new reminder|reminder)\b\s*(.*)$/.exec(text);
@@ -483,21 +522,24 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
 
   // Who it's for: "remind ella to …" becomes "Ella, …".
   let person: string | null = null;
-  const who = /^ (me|us|everyone|everybody|the kids|the family|[a-z']+) (?=to |about |that |at |in |tomorrow|today|tonight|this )/.exec(rest);
+  const who = /^ (me|us|everyone|everybody|the kids|the family|[a-z']+) (?=to |about |that |at |in |on |next |tomorrow|today|tonight|this |the day |(sun|mon|tues|wednes|thurs|fri|satur)day)/.exec(rest);
   if (who) {
     if (!["me", "us", "everyone", "everybody", "the kids", "the family"].includes(who[1]) && text.startsWith("remind ")) person = who[1];
     rest = rest.slice(who[0].length - 1);
   }
 
-  if (OTHER_DAY.test(rest)) {
-    return { type: "refused", reply: "From the wall screen I can only set reminders for today or tomorrow. You can set others in the HomeHub app." };
-  }
-
-  let day: "today" | "tomorrow" = "today";
-  if (/\btomorrow\b/.test(rest)) day = "tomorrow";
+  if (OTHER_DAY.test(rest)) return { type: "refused", reply: FAR_REPLY };
+  const named = saidDay(rest, context.weekday);
+  if (named === "far") return { type: "refused", reply: FAR_REPLY };
+  let day = named?.days ?? 0;
+  if (named?.matched) rest = rest.replace(named.matched, " ");
   const saidTonight = /\b(tonight|this evening)\b/.test(rest);
-  const saidMorning = /\b(in the morning|this morning|tomorrow morning)\b/.test(rest);
-  const saidAfternoon = /\b(this afternoon|tomorrow afternoon|in the afternoon|this evening|tomorrow evening|tomorrow night)\b/.test(rest);
+  // "Friday morning at 8": a part of the day said next to the time, not part of what to remind.
+  const PART = /\b(?:in the )?(morning|afternoon|evening|night)\b(?=\s+(?:at|to|about|that|\d)|\s*$)/;
+  const part = named ? PART.exec(rest) : null;
+  const saidMorning = /\b(in the morning|this morning|tomorrow morning)\b/.test(rest) || part?.[1] === "morning";
+  const saidAfternoon = /\b(this afternoon|tomorrow afternoon|in the afternoon|this evening|tomorrow evening|tomorrow night)\b/.test(rest) || (!!part && part[1] !== "morning");
+  if (part) rest = rest.replace(part[0], " ");
   rest = rest.replace(/\b(tomorrow|today|tonight)( (morning|afternoon|evening|night))?\b/g, " ")
     .replace(/\bthis (morning|afternoon|evening)\b/g, " ");
 
@@ -512,10 +554,10 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
       return { type: "not_understood", reply: "Tell me a time, like \"remind me at 4 PM to start dinner\"." };
     }
     const due = nowMinutes + Math.ceil(duration.seconds / 60);
-    if (day === "tomorrow" || due >= 24 * 60 * 2) {
-      return { type: "refused", reply: "From the wall screen I can only set reminders for today or tomorrow." };
+    if (day > 0 || due >= 24 * 60 * 2) {
+      return { type: "not_understood", reply: "Tell me a day and a time, like \"remind me Friday at 3 to call grandma\"." };
     }
-    if (due >= 24 * 60) day = "tomorrow";
+    if (due >= 24 * 60) day = 1;
     time = formatHHMM(due % (24 * 60));
     rest = rest.replace(relative[0], " ");
   } else {
@@ -525,7 +567,7 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
         if (saidMorning) clock.meridiem = "am";
         else if (saidAfternoon) clock.meridiem = "pm";
       }
-      time = resolveClockTime(clock, day, nowMinutes, saidTonight);
+      time = resolveClockTime(clock, day === 0 ? "today" : "tomorrow", nowMinutes, saidTonight);
       rest = rest.replace(clock.matched, " ");
     }
   }
@@ -542,7 +584,7 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
   if (!time) {
     return { type: "not_understood", reply: "What time? Say something like \"remind me at 4 PM to start dinner\"." };
   }
-  if (day === "today" && nowMinutes !== null && toMinutes(time)! <= nowMinutes) {
+  if (day === 0 && nowMinutes !== null && toMinutes(time)! <= nowMinutes) {
     return { type: "not_understood", reply: `It's already past ${speakTime(time)}. Say "tomorrow" if you mean tomorrow.` };
   }
   // A reminder is only ever spoken back, so any wording is safe to store.
@@ -872,8 +914,12 @@ export function timerReply(action: Extract<VoiceAction, { type: `timer.${string}
   return ""; // The screen knows how much time is left, so it fills this in.
 }
 
-export function reminderReply(title: string, day: "today" | "tomorrow", time: string): string {
-  return `Okay, I'll remind you ${day === "tomorrow" ? "tomorrow " : ""}at ${speakTime(time)}: ${title}.`;
+/** onDate "YYYY-MM-DD" names the day for reminders further than tomorrow ("on Friday"). */
+export function reminderReply(title: string, day: number, time: string, onDate?: string): string {
+  let when = "";
+  if (day === 1) when = "tomorrow ";
+  else if (day > 1 && onDate) when = `on ${capitalize(WEEKDAY_NAMES[new Date(`${onDate}T12:00:00Z`).getUTCDay()])} `;
+  return `Okay, I'll remind you ${when}at ${speakTime(time)}: ${title}.`;
 }
 
 function capitalize(text: string): string {
