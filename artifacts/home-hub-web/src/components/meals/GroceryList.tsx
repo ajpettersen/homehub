@@ -7,19 +7,20 @@ import {
   useSearchGroceryCatalog, getSearchGroceryCatalogQueryKey,
   useUpdateGroceryItem, useAddGroceryItem, useDeleteGroceryItem,
   useGetStores, getGetStoresQueryKey,
-  useUpdateGroceryListStore,
   type HouseholdStore,
   type GroceryCategoryKey,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link as RouterLink } from "wouter";
-import { Check, CheckCircle2, ChevronDown, Eraser, History, Loader2, Plus, ShoppingBag, Sparkles, Store, Trash2 } from "lucide-react";
+import { Check, CheckCircle2, Eraser, History, Loader2, Plus, ShoppingBag, Sparkles, Store, Trash2 } from "lucide-react";
 import { useUndo } from "./useUndo";
 import { KitchenHistoryDialog } from "./history/KitchenHistoryDialog";
 import { clearGroceryList } from "./history/kitchenHistoryApi";
 import type { KitchenInventoryItem } from "@/hooks/useKitchenInventory";
 import { getMatchedInventoryNames } from "@/lib/inventory-utils";
 import { GroceryRequests } from "@/components/kitchen/GroceryRequests";
+import { ANY_STORE, StoreTabs, type StoreTab, type StoreTabInfo } from "@/components/grocery/StoreTabs";
+import { GroceryEstimateCard } from "@/components/grocery/GroceryEstimateCard";
 
 // The Meals page's Shopping List tab (moved out of pages/Kitchen.tsx unchanged).
 
@@ -103,42 +104,41 @@ export function GrocerySection({ propertyId, meals, recipes, inventory }: { prop
   );
 }
 
-/** Small "which store" tag on a grocery item; tap to reassign it to a different store on the list. */
-function GroceryItemStoreButton({ item, stores, defaultStore, onChange }: { item: any; stores: HouseholdStore[]; defaultStore: HouseholdStore; onChange: (storeId: string | null) => void }) {
+/** Small "which store" tag on a grocery item; tap to move it to another store (remembered for next time). */
+function GroceryItemStoreButton({ item, stores, onChange }: { item: any; stores: HouseholdStore[]; onChange: (storeId: string | null) => void }) {
   const [open, setOpen] = useState(false);
-  const effectiveStore = stores.find(s => s.id === item.storeId) ?? defaultStore;
+  const current = stores.find(s => s.id === item.storeId) ?? null;
+  const options: Array<{ id: string | null; name: string }> = [...stores.map(s => ({ id: s.id as string | null, name: s.name })), { id: null, name: ANY_STORE }];
 
   return (
     <div className="relative shrink-0" onClick={e => e.stopPropagation()}>
       <button
         type="button"
         onClick={() => setOpen(v => !v)}
-        className="flex min-h-8 items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2.5 py-1 text-[10px] font-bold text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors"
+        aria-label={`${item.name}: ${current?.name ?? ANY_STORE}. Move to another store`}
+        className="flex min-h-8 max-w-28 items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2.5 py-1 text-[10px] font-bold text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors"
       >
-        <Store className="w-3 h-3" />
-        {effectiveStore.name}
+        <Store className="w-3 h-3 shrink-0" />
+        <span className="truncate">{current?.name ?? ANY_STORE}</span>
       </button>
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 top-full mt-1 z-40 bg-card border border-border rounded-2xl shadow-lg p-1.5 min-w-[180px]">
-            <button
-              onClick={() => { onChange(null); setOpen(false); }}
-              className={`w-full text-left px-3 py-2 rounded-lg text-xs transition-colors flex items-center gap-2 ${item.storeId === null ? "bg-primary/10 text-primary font-bold" : "hover:bg-muted font-medium"}`}
-            >
-              {item.storeId === null && <Check className="w-3 h-3 shrink-0" />}
-              <span className={item.storeId === null ? "" : "ml-5"}>{defaultStore.name} (list default)</span>
-            </button>
-            {stores.filter(s => s.id !== defaultStore.id).map(s => (
-              <button
-                key={s.id}
-                onClick={() => { onChange(s.id); setOpen(false); }}
-                className={`w-full text-left px-3 py-2 rounded-lg text-xs transition-colors flex items-center gap-2 ${item.storeId === s.id ? "bg-primary/10 text-primary font-bold" : "hover:bg-muted font-medium"}`}
-              >
-                {item.storeId === s.id && <Check className="w-3 h-3 shrink-0" />}
-                <span className={item.storeId === s.id ? "" : "ml-5"}>{s.name}</span>
-              </button>
-            ))}
+          <div className="absolute right-0 top-full mt-1 z-40 bg-card border border-border rounded-2xl shadow-lg p-1.5 min-w-[200px]">
+            <p className="px-3 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Buy at</p>
+            {options.map(option => {
+              const selected = (current?.id ?? null) === option.id;
+              return (
+                <button
+                  key={option.id ?? "any"}
+                  onClick={() => { if (!selected) onChange(option.id); setOpen(false); }}
+                  className={`flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm transition-colors ${selected ? "bg-primary/10 text-primary font-bold" : "hover:bg-muted font-medium"}`}
+                >
+                  {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  <span className={selected ? "" : "ml-[1.375rem]"}>{option.name}</span>
+                </button>
+              );
+            })}
           </div>
         </>
       )}
@@ -149,7 +149,6 @@ function GroceryItemStoreButton({ item, stores, defaultStore, onChange }: { item
 function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; meals: MealForShopping[]; recipes: RecipeForShopping[]; inventory: KitchenInventoryItem[] }) {
   const queryClient = useQueryClient();
   const { data: stores, isLoading: storesLoading } = useGetStores({ query: { queryKey: getGetStoresQueryKey() } });
-  const updateStore = useUpdateGroceryListStore();
 
   const activeStoreId = list.storeId ?? stores?.find(s => s.isDefault)?.id ?? stores?.[0]?.id;
   const store = stores?.find(s => s.id === activeStoreId);
@@ -173,8 +172,11 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
   function setItemActionErrorLater(message: string) { setItemActionError(message); }
   const [addItemMessage, setAddItemMessage] = useState("");
   const [addItemError, setAddItemError] = useState("");
-  const [storePicker, setStorePicker] = useState(false);
-  const [newStoreId, setNewStoreId] = useState<string | null>(null);
+  // Which store's part of the list is showing, and where a new item goes:
+  // "auto" lets the server use the store this family usually buys it at.
+  const [tab, setTabState] = useState<StoreTab>("all");
+  const [buyAt, setBuyAt] = useState<"auto" | "any" | string>("auto");
+  const setTab = (next: StoreTab) => { setTabState(next); setBuyAt(next === "all" ? "auto" : next); };
   const [aiShoppingLoading, setAiShoppingLoading] = useState(false);
   const [aiShoppingError, setAiShoppingError] = useState<string | null>(null);
   const [generatedInventoryMatches, setGeneratedInventoryMatches] = useState<Array<{ name: string; quantity?: string | null }>>([]);
@@ -277,26 +279,27 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
     return apiError.data?.error || apiError.message || "That item could not be added. Please try again.";
   };
 
-  const addNamedItem = async (name: string, category: GroceryCategoryKey | string, storeId?: string | null) => {
+  const addNamedItem = async (name: string, category: GroceryCategoryKey | string) => {
     const normalized = name.trim().toLowerCase();
     if (!normalized) return;
     const existing = (items ?? []).find(item => item.name.trim().toLowerCase() === normalized);
     setAddItemError("");
     setAddItemMessage("");
     try {
-      await addItem.mutateAsync({
+      const saved = await addItem.mutateAsync({
         id: list.id,
-        data: { name: name.trim(), quantity: newQty.trim() || null, category, ...(storeId ? { storeId } : {}) },
+        data: { name: name.trim(), quantity: newQty.trim() || null, category, ...(buyAt === "auto" ? {} : { storeId: buyAt === "any" ? null : buyAt }) },
       });
       setNewItem("");
       setNewQty("");
-      setNewStoreId(null);
+      const placedAt = (stores ?? []).find(s => s.id === saved?.storeId)?.name;
+      const where = (stores ?? []).length > 1 ? ` under ${placedAt ?? ANY_STORE}` : "";
       setAddItemMessage(
         existing?.checked
           ? `${name.trim()} moved back to your active list.`
           : existing
             ? `${name.trim()} is already on your list.`
-            : `${name.trim()} added.`,
+            : `${name.trim()} added${where}.`,
       );
       await invalidate();
     } catch (error) {
@@ -306,7 +309,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    void addNamedItem(newItem, newCategory, newStoreId);
+    void addNamedItem(newItem, newCategory);
   };
 
   const handleCheck = (item: any) => {
@@ -334,25 +337,10 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
     );
   };
 
-  const handleSetStore = (storeId: string) => {
-    setItemActionError("");
-    updateStore.mutate(
-      { id: list.id, data: { storeId } },
-      {
-        onSuccess: () => {
-          queryClient.invalidateQueries({ queryKey: getGetGroceryListsQueryKey() });
-          queryClient.invalidateQueries({ queryKey: getGetGroceryItemsQueryKey(list.id) });
-        },
-        onError: () => setItemActionError("Couldn't change the store. Please try again."),
-      },
-    );
-    setStorePicker(false);
-  };
-
   // One tap clears the list (or just the cart after shopping). The server
   // keeps a copy in history; the clear itself waits behind Undo.
-  const clearItems = (which: "all" | "checked") => {
-    const targets = (items ?? []).filter(item => which === "all" || item.checked);
+  const clearItems = (which: "all" | "checked", only?: Array<{ id: string }>) => {
+    const targets = only ?? (items ?? []).filter(item => which === "all" || item.checked);
     if (targets.length === 0) return;
     setItemActionError("");
     const ids = targets.map(item => String(item.id));
@@ -389,31 +377,36 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
     );
   }
 
-  const unchecked = items?.filter(i => !i.checked) ?? [];
-  const checked   = items?.filter(i => i.checked)  ?? [];
+  // One list, many stores. An item belongs to its own store; one with no
+  // store (or a store that's gone) is "Any store". A store's tab shows that
+  // store's items in its walking order, then the Any-store ones.
+  const placeOf = (item: { storeId?: string | null }): string => stores.some(s => s.id === item.storeId) ? item.storeId as string : "any";
+  const onTab = (item: { storeId?: string | null }) => tab === "all" || placeOf(item) === tab || placeOf(item) === "any";
+  const allUnchecked = items?.filter(i => !i.checked) ?? [];
+  const unchecked = allUnchecked.filter(onTab);
+  const checked   = (items?.filter(i => i.checked) ?? []).filter(onTab);
 
   const storeDepartments = store.departments ?? [];
+  const tabStore = stores.find(s => s.id === tab) ?? store;
 
-  // Group unchecked items by the store they're assigned to (falling back to
-  // the list's own store), then by that store's departments/aisles within
-  // each group — this is what lets one list span multiple stores.
-  const itemsByStoreId = new Map<string, typeof unchecked>();
-  for (const item of unchecked) {
-    const effectiveStoreId = item.storeId ?? store.id;
-    if (!itemsByStoreId.has(effectiveStoreId)) itemsByStoreId.set(effectiveStoreId, []);
-    itemsByStoreId.get(effectiveStoreId)!.push(item);
-  }
-  const orderedStoreIds = [...itemsByStoreId.keys()].sort((a, b) => {
-    if (a === store.id) return -1;
-    if (b === store.id) return 1;
-    return (stores.find(s => s.id === a)?.name ?? "").localeCompare(stores.find(s => s.id === b)?.name ?? "");
+  const sortedStores = [...stores].sort((a, b) => {
+    if (a.id === store.id) return -1;
+    if (b.id === store.id) return 1;
+    return a.name.localeCompare(b.name);
   });
-  const multiStore = orderedStoreIds.length > 1;
+  const countAt = (place: string) => allUnchecked.filter(item => placeOf(item) === place).length;
+  const anyCount = countAt("any");
+  const tabs: StoreTabInfo[] = [
+    { id: "all", label: "All", count: allUnchecked.length },
+    ...sortedStores.map(s => ({ id: s.id, label: s.name, count: countAt(s.id) })),
+    ...(anyCount > 0 || tab === "any" ? [{ id: "any", label: ANY_STORE, count: anyCount }] : []),
+  ];
 
-  const storeSections = orderedStoreIds.map(storeId => {
-    const groupStore = stores.find(s => s.id === storeId);
-    const groupItems = itemsByStoreId.get(storeId) ?? [];
-    const groupDepartments = groupStore?.departments ?? [];
+  const storeSections = [...sortedStores.map(s => s.id), "any"].map(place => {
+    const groupStore = stores.find(s => s.id === place);
+    const groupItems = unchecked.filter(item => placeOf(item) === place);
+    // Any-store items follow the walking order of the store being shopped.
+    const groupDepartments = (groupStore ?? tabStore).departments ?? [];
     const orderedKeys = groupDepartments.map(d => d.categoryKey);
 
     const bySection = groupDepartments
@@ -430,8 +423,10 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
       bySection.push({ key: "other", label: "Other", items: unmappedItems });
     }
 
-    return { storeId, storeName: groupStore?.name ?? "Other store", bySection };
-  });
+    return { storeId: place, storeName: groupStore?.name ?? ANY_STORE, bySection };
+  }).filter(section => section.bySection.length > 0);
+  const multiStore = storeSections.length > 1;
+  const estimateSignature = (items ?? []).map(item => `${item.id}:${item.checked ? 1 : 0}:${item.quantity ?? ""}:${item.storeId ?? ""}`).join("|");
 
   const categoryOptions = storeDepartments.map(dept => {
     return {
@@ -492,56 +487,28 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
         )}
       </div>
 
-      {/* Store picker */}
-      <div className="flex items-center justify-between">
-        <div className="relative">
-          <button
-            onClick={() => setStorePicker(v => !v)}
-            className="flex min-h-11 items-center gap-2 px-3 py-2 rounded-xl bg-muted/50 border border-border/60 text-sm font-medium hover:bg-muted transition-colors"
-          >
-            <Store className="w-4 h-4 text-muted-foreground" />
-            <span className="text-foreground">{store.name}</span>
-            <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
-          </button>
-          {storePicker && (
-            <>
-              <div className="fixed inset-0 z-30" onClick={() => setStorePicker(false)} />
-              <div className="absolute left-0 top-full mt-1 z-40 bg-card border border-border rounded-2xl shadow-lg p-1.5 min-w-[220px]">
-                {stores.map(s => (
-                  <button
-                    key={s.id}
-                    onClick={() => handleSetStore(s.id)}
-                    className={`w-full text-left px-3 py-2 rounded-lg text-sm transition-colors flex items-center gap-2 ${s.id === store.id ? 'bg-primary/10 text-primary font-bold' : 'hover:bg-muted font-medium'}`}
-                  >
-                    {s.id === store.id && <Check className="w-3.5 h-3.5" />}
-                    <span className={s.id === store.id ? "" : "ml-5"}>{s.name}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setHistoryOpen(true)}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-border/60 px-3 text-xs font-bold text-muted-foreground hover:bg-muted"
-            data-testid="button-grocery-history"
-          >
-            <History className="h-3.5 w-3.5" />
-            History
-          </button>
-          <button
-            type="button"
-            disabled={(items ?? []).length === 0}
-            onClick={() => clearItems("all")}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl border border-destructive/25 px-3 text-xs font-bold text-destructive hover:bg-destructive/5 disabled:opacity-40"
-            data-testid="button-clear-list"
-          >
-            <Eraser className="h-3.5 w-3.5" />
-            Clear list
-          </button>
-        </div>
+      {/* Store tabs: one list, narrowed to a store */}
+      {stores.length > 1 && <StoreTabs tabs={tabs} value={tab} onChange={setTab} />}
+      <div className="flex items-center justify-end gap-1.5">
+        <button
+          type="button"
+          onClick={() => setHistoryOpen(true)}
+          className="flex min-h-11 items-center gap-1.5 rounded-xl border border-border/60 px-3 text-xs font-bold text-muted-foreground hover:bg-muted"
+          data-testid="button-grocery-history"
+        >
+          <History className="h-3.5 w-3.5" />
+          History
+        </button>
+        <button
+          type="button"
+          disabled={(items ?? []).length === 0}
+          onClick={() => clearItems("all")}
+          className="flex min-h-11 items-center gap-1.5 rounded-xl border border-destructive/25 px-3 text-xs font-bold text-destructive hover:bg-destructive/5 disabled:opacity-40"
+          data-testid="button-clear-list"
+        >
+          <Eraser className="h-3.5 w-3.5" />
+          Clear list
+        </button>
       </div>
 
       {itemActionError && (
@@ -595,7 +562,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
                 key={item.id}
                 type="button"
                 disabled={addItem.isPending}
-                onClick={() => void addNamedItem(item.name, item.category, newStoreId)}
+                onClick={() => void addNamedItem(item.name, item.category)}
                 className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg px-3 text-left text-sm font-semibold hover:bg-primary/10 disabled:opacity-50"
               >
                 <span>{item.name}</span>
@@ -619,25 +586,20 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
           {stores.length > 1 && (
             <div>
               <p className="mb-1 text-xs font-bold uppercase tracking-wide text-muted-foreground">Buy at</p>
-              <div className="flex gap-1.5 overflow-x-auto pb-1">
-                <button
-                  type="button"
-                  onClick={() => setNewStoreId(null)}
-                  className={`shrink-0 rounded-full border px-3 py-1.5 min-h-9 text-xs font-bold ${newStoreId === null ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}
-                >
-                  {store.name} (list default)
-                </button>
-                {stores.filter(s => s.id !== store.id).map(s => (
+              <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {[{ id: "auto", name: "Usual store" }, ...sortedStores.map(s => ({ id: s.id as string, name: s.name })), { id: "any", name: ANY_STORE }].map(option => (
                   <button
-                    key={`new-item-store-${s.id}`}
+                    key={`new-item-store-${option.id}`}
                     type="button"
-                    onClick={() => setNewStoreId(s.id)}
-                    className={`shrink-0 rounded-full border px-3 py-1.5 min-h-9 text-xs font-bold ${newStoreId === s.id ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}
+                    aria-pressed={buyAt === option.id}
+                    onClick={() => setBuyAt(option.id)}
+                    className={`shrink-0 rounded-full border px-3 py-1.5 min-h-9 text-xs font-bold ${buyAt === option.id ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}
                   >
-                    {s.name}
+                    {option.name}
                   </button>
                 ))}
               </div>
+              {buyAt === "auto" && <p className="text-xs text-muted-foreground">Goes where you usually buy it, else {store.name}.</p>}
             </div>
           )}
           <details>
@@ -678,7 +640,9 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
       )}
 
       {unchecked.length === 0 && checked.length === 0 && (
-        <p className="text-muted-foreground text-sm text-center py-8 italic">List is empty — add items above or plan your meals first.</p>
+        <p className="text-muted-foreground text-sm text-center py-8 italic">
+          {tab === "all" ? "List is empty — add items above or plan your meals first." : `Nothing to buy at ${tab === "any" ? "any store" : tabStore.name} yet.`}
+        </p>
       )}
 
       {/* Sections, grouped by store first (when items span more than one), then store walk order */}
@@ -710,7 +674,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
                     <span className="flex-1 text-sm font-medium">{item.name}</span>
                     {item.quantity && <span className="text-xs text-muted-foreground font-medium">{item.quantity}</span>}
                     {stores.length > 1 && (
-                      <GroceryItemStoreButton item={item} stores={stores} defaultStore={store} onChange={storeId => handleSetItemStore(item, storeId)} />
+                      <GroceryItemStoreButton item={item} stores={stores} onChange={storeId => handleSetItemStore(item, storeId)} />
                     )}
                     <button onClick={e => { e.stopPropagation(); handleDelete(item.id); }} aria-label={`Delete ${item.name}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground opacity-100 transition-all hover:text-destructive sm:h-7 sm:w-7 sm:opacity-0 sm:group-hover:opacity-100">
                       <Trash2 className="w-3.5 h-3.5" />
@@ -723,12 +687,18 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
         </div>
       ))}
 
+      <GroceryEstimateCard
+        listId={String(list.id)}
+        signature={estimateSignature}
+        lines={allUnchecked.map(item => ({ name: item.name, storeId: stores.some(s => s.id === item.storeId) ? item.storeId ?? null : null }))}
+      />
+
       {/* In-cart / checked items */}
       {checked.length > 0 && (
         <div>
           <div className="mb-2 flex items-center justify-between gap-2 px-1">
             <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">✓ In Cart ({checked.length})</p>
-            <button type="button" onClick={() => clearItems("checked")} className="flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-primary hover:bg-primary/5" data-testid="button-done-shopping">
+            <button type="button" onClick={() => clearItems("checked", tab === "all" ? undefined : checked.map(item => ({ id: String(item.id) })))} className="flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-primary hover:bg-primary/5" data-testid="button-done-shopping">
               <ShoppingBag className="h-3.5 w-3.5" /> Done shopping: clear cart
             </button>
           </div>
