@@ -8,8 +8,8 @@
 //
 // What HomeHub keeps: only the refresh token, encrypted. The password goes
 // through the server once, at connect time, and is never stored or logged.
-// We ask for read-only access (smartRead): no thermostat changes, no account
-// or personal-data scopes.
+// We ask for smartRead, plus smartWrite only when the parent ticks "allow
+// changing the temperature": never account or personal-data scopes.
 
 import { createHash, randomBytes } from "node:crypto";
 import type { ThermostatHold, ThermostatMode, ThermostatReading } from "./honeywellClient";
@@ -30,6 +30,8 @@ export const ECOBEE_WEB_REDIRECT_URI = "https://www.ecobee.com/home/authCallback
 const ECOBEE_AUDIENCE = "https://prod.ecobee.com/api/v1";
 /** Read-only. ecobee's website asks for much more (smartWrite, piiRead, piiWrite, deleteGrants). */
 export const ECOBEE_SCOPE = "openid offline_access smartRead";
+/** Read plus thermostat changes (setpoints, holds), when a parent allows it. Still no account or personal-data access. */
+export const ECOBEE_CHANGE_SCOPE = "openid offline_access smartRead smartWrite";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 10;
@@ -46,6 +48,8 @@ export type EcobeeProblem =
   | "not_connected"
   | "reconnect" // ecobee stopped accepting our stored login; a parent reconnects
   | "rate_limited"
+  | "read_only" // connected without permission to change the temperature
+  | "refused" // ecobee turned the change down
   | "unavailable";
 
 export class EcobeeError extends Error {
@@ -64,6 +68,8 @@ export function ecobeeProblemMessage(problem: EcobeeProblem): string {
     case "not_connected": return "ecobee isn't connected yet. A parent can connect it in Settings → Thermostats.";
     case "reconnect": return "ecobee needs to be connected again. A parent can do that in Settings → Thermostats.";
     case "rate_limited": return "ecobee asked us to slow down. The thermostat will update in a few minutes.";
+    case "read_only": return "ecobee was connected for reading only. A parent can reconnect it in Settings → Thermostats with \"Allow changing the temperature\" ticked.";
+    case "refused": return "The ecobee thermostat didn't accept that change.";
     case "unavailable": return "The ecobee thermostat isn't available right now.";
   }
 }
@@ -168,9 +174,16 @@ export interface EcobeeTokens {
 const BROADER_SCOPES = ["smartWrite", "piiRead", "piiWrite", "deleteGrants"];
 
 /** Which unasked-for scopes ecobee granted anyway (Auth0 apps can hand out their defaults). */
-export function extraEcobeeScopes(granted: string): string[] {
+export function extraEcobeeScopes(granted: string, asked: string = ECOBEE_SCOPE): string[] {
   const have = new Set(granted.split(/\s+/).filter(Boolean));
-  return BROADER_SCOPES.filter(scope => have.has(scope));
+  const wanted = new Set(asked.split(/\s+/));
+  return BROADER_SCOPES.filter(scope => have.has(scope) && !wanted.has(scope));
+}
+
+/** Whether a token may change the thermostat. ecobee doesn't always echo the scope; then it's what was asked for. */
+export function ecobeeCanWrite(granted: string, asked: string): boolean {
+  const list = (granted.trim() || asked).split(/\s+/);
+  return list.includes("smartWrite");
 }
 
 /** Where a sign-in paused for a two-step code. Kept on the server only; it holds sign-in cookies. */
@@ -251,7 +264,8 @@ function afterPassword(landed: { url: string; status: number }, session: AuthSes
 }
 
 /** Signs in to ecobee.com. Resolves to tokens, or to a challenge when ecobee asks for a two-step code. */
-export async function startEcobeeLogin(email: string, password: string): Promise<EcobeeLoginResult> {
+export async function startEcobeeLogin(email: string, password: string, scope: string = ECOBEE_SCOPE): Promise<EcobeeLoginResult> {
+  if (scope !== ECOBEE_SCOPE && scope !== ECOBEE_CHANGE_SCOPE) throw new Error("unexpected ecobee scope");
   const origin = new URL(authBase()).origin;
   const session = new AuthSession(origin);
   const { verifier, challenge } = pkcePair();
@@ -261,7 +275,7 @@ export async function startEcobeeLogin(email: string, password: string): Promise
     client_id: ECOBEE_WEB_CLIENT_ID,
     redirect_uri: ECOBEE_WEB_REDIRECT_URI,
     audience: ECOBEE_AUDIENCE,
-    scope: ECOBEE_SCOPE,
+    scope,
     code_challenge: challenge,
     code_challenge_method: "S256",
   }).toString();
@@ -340,11 +354,31 @@ function parseHold(events: unknown): ThermostatHold {
   return Number.isFinite(endYear) && endYear >= new Date().getUTCFullYear() + 2 ? "permanent" : "temporary";
 }
 
+/** What the server needs to change one ecobee thermostat. Stays on the server. All temperatures in tenths of °F, as ecobee uses. */
+export interface EcobeeTarget {
+  identifier: string;
+  heatTenths: number | null;
+  coolTenths: number | null;
+  heatRange: [number, number] | null;
+  coolRange: [number, number] | null;
+  /** The smallest gap ecobee keeps between heat and cool in auto. */
+  minDeltaTenths: number;
+}
+
+function tenthsRange(low: unknown, high: unknown): [number, number] | null {
+  return typeof low === "number" && typeof high === "number" && Number.isFinite(low) && Number.isFinite(high) && low > -5000 && low < high ? [low, high] : null;
+}
+
 /** The thermostat API's `thermostatList` → readings, all filed under "Home". Leaves out identifiers, serials and addresses. */
 export function parseEcobeeThermostats(body: unknown, place = "Home"): ThermostatReading[] {
+  return parseEcobeeDevices(body, place).map(device => device.reading);
+}
+
+/** Like parseEcobeeThermostats, with the server-only details needed to change each one. */
+export function parseEcobeeDevices(body: unknown, place = "Home"): { reading: ThermostatReading; target: EcobeeTarget | null }[] {
   const list = (body as { thermostatList?: unknown } | null)?.thermostatList;
   if (!Array.isArray(list)) return [];
-  const readings: ThermostatReading[] = [];
+  const readings: { reading: ThermostatReading; target: EcobeeTarget | null }[] = [];
   for (const raw of list) {
     const thermostat = raw as Record<string, unknown> | null;
     if (!thermostat || typeof thermostat !== "object") continue;
@@ -355,7 +389,17 @@ export function parseEcobeeThermostats(body: unknown, place = "Home"): Thermosta
     const humidity = typeof runtime.actualHumidity === "number" && Number.isFinite(runtime.actualHumidity) && runtime.actualHumidity >= 0
       ? Math.min(100, Math.round(runtime.actualHumidity))
       : null;
-    readings.push({
+    const identifier = typeof thermostat.identifier === "string" && /^\d{6,20}$/.test(thermostat.identifier) ? thermostat.identifier : "";
+    const tenths = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > -5000 ? value : null;
+    const target: EcobeeTarget | null = identifier ? {
+      identifier,
+      heatTenths: tenths(runtime.desiredHeat),
+      coolTenths: tenths(runtime.desiredCool),
+      heatRange: tenthsRange(settings.heatRangeLow, settings.heatRangeHigh),
+      coolRange: tenthsRange(settings.coolRangeLow, settings.coolRangeHigh),
+      minDeltaTenths: typeof settings.heatCoolMinDelta === "number" && settings.heatCoolMinDelta > 0 && settings.heatCoolMinDelta < 200 ? settings.heatCoolMinDelta : 50,
+    } : null;
+    const reading: ThermostatReading = {
       provider: "ecobee",
       place,
       name: cleanText(thermostat.name) || "Thermostat",
@@ -368,7 +412,8 @@ export function parseEcobeeThermostats(body: unknown, place = "Home"): Thermosta
       coolSetpoint: tenthsF(runtime.desiredCool, unit),
       hold: parseHold(thermostat.events),
       online: runtime.connected !== false,
-    });
+    };
+    readings.push({ reading, target });
   }
   return readings;
 }
@@ -377,12 +422,13 @@ export function parseEcobeeThermostats(body: unknown, place = "Home"): Thermosta
 
 export interface EcobeeTokenStore {
   /** `version` identifies the stored login (its updated_at); writes back pass it so they never touch a newer connection. */
-  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean; version?: unknown } | null>;
+  /** `allowChanges`: the parent connected with "Allow changing the temperature" (smartWrite asked for). */
+  load(householdId: number): Promise<{ refreshToken: string; needsReconnect: boolean; allowChanges?: boolean; version?: unknown } | null>;
   saveRefreshToken(householdId: number, refreshToken: string, version?: unknown): Promise<void>;
   markNeedsReconnect(householdId: number, version?: unknown): Promise<void>;
 }
 
-const accessTokens = new Map<number, { token: string; expiresAt: number }>();
+const accessTokens = new Map<number, { token: string; expiresAt: number; canWrite: boolean }>();
 const refreshing = new Map<number, Promise<string>>();
 const generations = new Map<number, number>();
 
@@ -408,7 +454,8 @@ async function accessTokenFor(householdId: number, store: EcobeeTokenStore): Pro
         await store.saveRefreshToken(householdId, tokens.refreshToken, stored.version);
       }
       if ((generations.get(householdId) ?? 0) === generation) {
-        accessTokens.set(householdId, { token: tokens.accessToken, expiresAt: tokens.expiresAt });
+        const canWrite = stored.allowChanges === true && ecobeeCanWrite(tokens.scope, ECOBEE_CHANGE_SCOPE);
+        accessTokens.set(householdId, { token: tokens.accessToken, expiresAt: tokens.expiresAt, canWrite });
       }
       return tokens.accessToken;
     } catch (error) {
@@ -435,12 +482,12 @@ function statusCode(body: unknown): number | null {
   return typeof code === "number" ? code : null;
 }
 
-/** Every thermostat on the connected account. */
-export async function fetchEcobeeThermostats(householdId: number, store: EcobeeTokenStore): Promise<ThermostatReading[]> {
-  const url = `${apiBase()}/1/thermostat?${new URLSearchParams({ json: SELECTION })}`;
+/** One signed request to ecobee's thermostat API, retried once with a fresh token if the access token was refused. */
+async function authorizedFetch(householdId: number, store: EcobeeTokenStore, url: string, init: RequestInit = {}): Promise<{ response: Response; body: unknown }> {
   const send = async (token: string) => {
     try {
       const response = await fetch(url, {
+        ...init,
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json;charset=UTF-8" },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
@@ -449,14 +496,60 @@ export async function fetchEcobeeThermostats(householdId: number, store: EcobeeT
       throw new EcobeeError("unavailable", "couldn't reach ecobee");
     }
   };
-  let { response, body } = await send(await accessTokenFor(householdId, store));
-  const code = statusCode(body);
-  if (response.status === 401 || code === 14 || code === 1 || code === 16) {
+  let result = await send(await accessTokenFor(householdId, store));
+  const code = statusCode(result.body);
+  if (result.response.status === 401 || code === 14 || code === 1 || code === 16) {
     // The access token expired early or was revoked: get a fresh one and try once more.
     accessTokens.delete(householdId);
-    ({ response, body } = await send(await accessTokenFor(householdId, store)));
+    result = await send(await accessTokenFor(householdId, store));
   }
+  return result;
+}
+
+/** Every thermostat on the connected account. */
+export async function fetchEcobeeThermostats(householdId: number, store: EcobeeTokenStore): Promise<ThermostatReading[]> {
+  return (await fetchEcobeeDevices(householdId, store)).map(device => device.reading);
+}
+
+export async function fetchEcobeeDevices(householdId: number, store: EcobeeTokenStore) {
+  const { response, body } = await authorizedFetch(householdId, store, `${apiBase()}/1/thermostat?${new URLSearchParams({ json: SELECTION })}`);
   if (response.status === 429) throw new EcobeeError("rate_limited", "thermostat rate-limited");
   if (!response.ok) throw new EcobeeError("unavailable", `thermostat said ${response.status} (${statusCode(body) ?? "-"})`);
-  return parseEcobeeThermostats(body);
+  return parseEcobeeDevices(body);
+}
+
+/** Whether the household's current ecobee token may change the thermostat (allowed by the parent and granted by ecobee); null until a token has been fetched. */
+export function ecobeeSessionCanWrite(householdId: number): boolean | null {
+  return accessTokens.get(householdId)?.canWrite ?? null;
+}
+
+// ── changing the temperature (signed-in app only; checked in lib/thermostatControl.ts first) ──
+
+/**
+ * Holds new setpoints until the next scheduled change (ecobee's "nextTransition",
+ * what the thermostat itself does), or `resume` returns to the schedule.
+ * Values are tenths of °F and have already been checked. Mode is never changed.
+ */
+export async function setEcobeeSetpoints(
+  householdId: number,
+  store: EcobeeTokenStore,
+  target: EcobeeTarget,
+  change: { heatTenths: number; coolTenths: number } | { resume: true },
+): Promise<void> {
+  await accessTokenFor(householdId, store);
+  if (accessTokens.get(householdId)?.canWrite !== true) throw new EcobeeError("read_only", "connected read-only");
+  const fn = "resume" in change
+    ? { type: "resumeProgram", params: { resumeAll: false } }
+    : { type: "setHold", params: { holdType: "nextTransition", heatHoldTemp: change.heatTenths, coolHoldTemp: change.coolTenths } };
+  const { response, body } = await authorizedFetch(householdId, store, `${apiBase()}/1/thermostat?format=json`, {
+    method: "POST",
+    body: JSON.stringify({ selection: { selectionType: "thermostats", selectionMatch: target.identifier }, functions: [fn] }),
+  });
+  const code = statusCode(body);
+  if (response.ok && code === 0) return;
+  if (response.status === 429) throw new EcobeeError("rate_limited", "change rate-limited");
+  // 3 = not authorized (a read-only token), 4 = processing error, 6 = validation error (e.g. outside the thermostat's range).
+  if (code === 3 || response.status === 403) throw new EcobeeError("read_only", "change not allowed");
+  if (code === 4 || code === 6 || response.status === 400) throw new EcobeeError("refused", "change refused");
+  throw new EcobeeError("unavailable", `change said ${response.status} (${code ?? "-"})`);
 }

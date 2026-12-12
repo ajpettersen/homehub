@@ -9,6 +9,8 @@ export const ecobeeConnectionsTable = pgTable("ecobee_connections", {
   householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
   encryptedRefreshToken: text("encrypted_refresh_token").notNull(),
   needsReconnect: boolean("needs_reconnect").notNull().default(false),
+  /** The parent allowed changing the temperature (smartWrite) when connecting. Migration 0084. */
+  allowChanges: boolean("allow_changes").notNull().default(false),
   /** Account id of the parent who connected it. */
   connectedBy: text("connected_by"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

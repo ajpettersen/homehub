@@ -1,6 +1,7 @@
 // Honeywell Home thermostats through Resideo's official consumer API
 // (developer.honeywellhome.com): OAuth 2 Authorization Code, then
-// GET /v2/locations for every thermostat the account can see. Read-only.
+// GET /v2/locations for every thermostat the account can see, and (from the
+// signed-in app only) POST /v2/devices/thermostats/{id} to change a setpoint.
 //
 // The server holds the tokens; browsers only ever get the shaped readings.
 // Resideo asks apps to poll no more than every five minutes, so readings are
@@ -50,6 +51,7 @@ export type HoneywellProblem =
   | "not_connected" // nobody has connected Honeywell yet
   | "reconnect" // Resideo stopped accepting our login; a parent reconnects in Settings
   | "rate_limited"
+  | "refused" // the thermostat turned a change down (out of its range, or a mode it doesn't allow)
   | "unavailable";
 
 export class HoneywellError extends Error {
@@ -64,6 +66,7 @@ export function honeywellProblemMessage(problem: HoneywellProblem): string {
     case "not_connected": return "Honeywell isn't connected yet. A parent can connect it in Settings → Thermostats.";
     case "reconnect": return "Honeywell needs to be connected again. A parent can do that in Settings → Thermostats.";
     case "rate_limited": return "Honeywell asked us to slow down. The thermostat will update in a few minutes.";
+    case "refused": return "The Honeywell thermostat didn't accept that change.";
     case "unavailable": return "The Honeywell thermostat isn't available right now.";
   }
 }
@@ -165,6 +168,12 @@ export interface ThermostatReading {
   coolSetpoint: number | null;
   hold: ThermostatHold | null;
   online: boolean;
+  /** Opaque handle for changing it (an HMAC, never the provider's device id). Added by lib/thermostats.ts. */
+  key?: string;
+  /** True when a parent can change the temperature from HomeHub. Added by lib/thermostats.ts. */
+  canChange?: boolean;
+  /** The lowest and highest temperatures HomeHub will set, in `unit`. Added by lib/thermostats.ts. */
+  limits?: { heat: [number, number] | null; cool: [number, number] | null; gap: number } | null;
 }
 
 function finite(value: unknown): number | null {
@@ -194,12 +203,40 @@ function parseHold(value: unknown): ThermostatHold | null {
   }
 }
 
+/**
+ * What the server needs to change one Honeywell thermostat. Stays on the
+ * server: the device id contains the thermostat's MAC address.
+ */
+export interface HoneywellTarget {
+  deviceId: string;
+  locationId: string;
+  /** The device's own limits, in its unit. */
+  heatRange: [number, number] | null;
+  coolRange: [number, number] | null;
+  /** Resideo's changeableValues as they were, minus anything we don't send back. */
+  values: Record<string, unknown>;
+}
+
+/** Only these changeableValues are sent back with a change (Resideo wants the whole set, not just the new setpoint). */
+const WRITABLE_VALUES = ["mode", "heatSetpoint", "coolSetpoint", "autoChangeoverActive", "thermostatSetpointStatus", "nextPeriodTime", "heatCoolMode"];
+
+function range(low: unknown, high: unknown): [number, number] | null {
+  const a = finite(low);
+  const b = finite(high);
+  return a !== null && b !== null && a < b ? [a, b] : null;
+}
+
 /** GET /v2/locations → every thermostat, in the order Resideo lists them. Other devices (leak sensors, valves, cameras) are skipped. */
 export function parseHoneywellLocations(body: unknown): ThermostatReading[] {
+  return parseHoneywellDevices(body).map(device => device.reading);
+}
+
+/** Like parseHoneywellLocations, with the server-only details needed to change each one. */
+export function parseHoneywellDevices(body: unknown): { reading: ThermostatReading; target: HoneywellTarget | null }[] {
   if (!Array.isArray(body)) return [];
-  const readings: ThermostatReading[] = [];
+  const readings: { reading: ThermostatReading; target: HoneywellTarget | null }[] = [];
   for (const rawLocation of body) {
-    const location = rawLocation as { name?: unknown; devices?: unknown } | null;
+    const location = rawLocation as { name?: unknown; devices?: unknown; locationID?: unknown } | null;
     if (!location || !Array.isArray(location.devices)) continue;
     const place = cleanText(location.name) || "Honeywell";
     for (const rawDevice of location.devices) {
@@ -207,7 +244,16 @@ export function parseHoneywellLocations(body: unknown): ThermostatReading[] {
       if (!device || device.deviceClass !== "Thermostat") continue;
       const values = (device.changeableValues ?? {}) as Record<string, unknown>;
       const humidity = finite(device.indoorHumidity);
-      readings.push({
+      const deviceId = typeof device.deviceID === "string" ? device.deviceID : "";
+      const locationId = typeof location.locationID === "number" || typeof location.locationID === "string" ? String(location.locationID) : "";
+      const target: HoneywellTarget | null = deviceId && locationId ? {
+        deviceId,
+        locationId,
+        heatRange: range(device.minHeatSetpoint, device.maxHeatSetpoint),
+        coolRange: range(device.minCoolSetpoint, device.maxCoolSetpoint),
+        values: Object.fromEntries(WRITABLE_VALUES.filter(name => name in values).map(name => [name, values[name]])),
+      } : null;
+      const reading: ThermostatReading = {
         provider: "honeywell",
         place,
         name: cleanText(device.userDefinedDeviceName) || cleanText(device.name) || "Thermostat",
@@ -220,7 +266,8 @@ export function parseHoneywellLocations(body: unknown): ThermostatReading[] {
         coolSetpoint: finite(values.coolSetpoint),
         hold: parseHold(values.thermostatSetpointStatus),
         online: device.isAlive !== false,
-      });
+      };
+      readings.push({ reading, target });
     }
   }
   return readings;
@@ -280,20 +327,69 @@ async function accessTokenFor(householdId: number, config: HoneywellAppConfig, s
   }
 }
 
-/** Every thermostat on the connected account. One API call (plus a token refresh about every half hour). */
-export async function fetchHoneywellThermostats(householdId: number, config: HoneywellAppConfig, store: HoneywellTokenStore): Promise<ThermostatReading[]> {
-  const url = `${apiBase()}/v2/locations?${new URLSearchParams({ apikey: config.consumerKey })}`;
-  const send = async (token: string) => timedFetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } });
+/** One signed request to Resideo, retried once with a fresh token if the access token was refused. */
+async function authorizedFetch(householdId: number, config: HoneywellAppConfig, store: HoneywellTokenStore, url: string, init: RequestInit = {}): Promise<Response> {
+  const send = async (token: string) => timedFetch(url, { ...init, headers: { ...init.headers as Record<string, string>, Authorization: `Bearer ${token}`, Accept: "application/json" } });
   let response = await send(await accessTokenFor(householdId, config, store));
   if (response.status === 401) {
     // The access token expired early or was revoked: get a fresh one and try once more.
+    await response.body?.cancel().catch(() => undefined);
     accessTokens.delete(householdId);
     response = await send(await accessTokenFor(householdId, config, store));
   }
+  return response;
+}
+
+/** Every thermostat on the connected account. One API call (plus a token refresh about every half hour). */
+export async function fetchHoneywellThermostats(householdId: number, config: HoneywellAppConfig, store: HoneywellTokenStore): Promise<ThermostatReading[]> {
+  return (await fetchHoneywellDevices(householdId, config, store)).map(device => device.reading);
+}
+
+export async function fetchHoneywellDevices(householdId: number, config: HoneywellAppConfig, store: HoneywellTokenStore) {
+  const url = `${apiBase()}/v2/locations?${new URLSearchParams({ apikey: config.consumerKey })}`;
+  const response = await authorizedFetch(householdId, config, store, url);
   if (response.status === 429) throw new HoneywellError("rate_limited", "locations rate-limited");
   if (!response.ok) throw new HoneywellError("unavailable", `locations said ${response.status}`);
   const body = await response.json().catch(() => {
     throw new HoneywellError("unavailable", "locations answer wasn't JSON");
   });
-  return parseHoneywellLocations(body);
+  return parseHoneywellDevices(body);
+}
+
+// ── changing the temperature (signed-in app only; checked in lib/thermostatControl.ts first) ──
+
+/**
+ * Sets new heat/cool setpoints as a temporary hold (until the thermostat's
+ * next scheduled period), or `resume` returns it to its schedule. The values
+ * have already been checked against HomeHub's limits; this only sends them.
+ * Mode is never changed.
+ */
+export async function setHoneywellSetpoints(
+  householdId: number,
+  config: HoneywellAppConfig,
+  store: HoneywellTokenStore,
+  target: HoneywellTarget,
+  change: { heat: number | null; cool: number | null } | { resume: true },
+): Promise<void> {
+  const body: Record<string, unknown> = { ...target.values };
+  if ("resume" in change) {
+    body.thermostatSetpointStatus = "NoHold";
+    delete body.nextPeriodTime;
+  } else {
+    if (change.heat !== null) body.heatSetpoint = change.heat;
+    if (change.cool !== null) body.coolSetpoint = change.cool;
+    // A change made at the thermostat holds until the next period; do the same.
+    if (body.thermostatSetpointStatus === "NoHold" || body.thermostatSetpointStatus === undefined) body.thermostatSetpointStatus = "TemporaryHold";
+  }
+  const url = `${apiBase()}/v2/devices/thermostats/${encodeURIComponent(target.deviceId)}?${new URLSearchParams({ apikey: config.consumerKey, locationId: target.locationId })}`;
+  const response = await authorizedFetch(householdId, config, store, url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  await response.body?.cancel().catch(() => undefined);
+  if (response.ok) return;
+  if (response.status === 429) throw new HoneywellError("rate_limited", "change rate-limited");
+  if (response.status === 400) throw new HoneywellError("refused", "change refused");
+  throw new HoneywellError("unavailable", `change said ${response.status}`);
 }
