@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Camera, Check, Link as LinkIcon, Loader2, Plus, Search, Star, ThumbsDown, ThumbsUp } from "lucide-react";
+import { BookOpen, Camera, Check, Link as LinkIcon, Loader2, Pencil, Plus, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ImagePicker, type PickedImage } from "../ImagePicker";
+import { useKeyboardSafeStyle } from "../keyboardSafe";
 import { optionFitsSlot, RATING_LABEL, SLOT_LABEL, type MealOption, type MealSlot } from "./mealPlan";
 
 export type PhotoRecipe = {
@@ -89,11 +90,17 @@ export function MealPickerDialog({
     }
   };
 
+  // Only typing brings up the keyboard: on a tablet it covered the list.
+  const keyboardSafe = useKeyboardSafeStyle(open);
+
   return (
     <Dialog open={open} onOpenChange={value => { if (!busy) onOpenChange(value); }}>
       <DialogContent
         className="flex max-h-[min(44rem,calc(100dvh-1rem))] flex-col gap-3 overflow-hidden sm:max-w-xl"
-        onOpenAutoFocus={event => { event.preventDefault(); setTimeout(() => inputRef.current?.focus(), 30); }}
+        style={keyboardSafe}
+        // Focus the dialog itself, never the text box: focusing it opens the
+        // on-screen keyboard before anyone has decided to type.
+        onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true }); }}
       >
         <DialogHeader className="pr-10 text-left">
           <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{dayLabel}</p>
@@ -117,15 +124,17 @@ export function MealPickerDialog({
               onSubmit={event => { event.preventDefault(); if (query.trim()) void pick(query.trim()); }}
               className="relative"
             >
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Pencil className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-primary" />
               <input
                 ref={inputRef}
                 value={query}
                 onChange={event => { setQuery(event.target.value); setError(""); }}
                 maxLength={100}
-                placeholder={`Type ${slotLabel.toLowerCase()}, or search your meals`}
+                placeholder="Type a meal, or search"
+                enterKeyHint="done"
+                autoComplete="off"
                 aria-label={`Type ${slotLabel.toLowerCase()} or search`}
-                className="min-h-12 w-full rounded-xl border-2 border-border bg-background pl-9 pr-3 text-base font-medium focus:border-primary focus:outline-none"
+                className="min-h-12 w-full rounded-xl border-2 border-dashed border-primary/40 bg-primary/5 pl-9 pr-3 text-base font-semibold placeholder:text-primary/80 focus:border-solid focus:border-primary focus:bg-background focus:outline-none"
               />
             </form>
 

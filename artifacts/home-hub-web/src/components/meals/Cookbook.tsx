@@ -13,6 +13,7 @@ import { GuidedCooking, IngredientShopping } from "./RecipeTools";
 import { RecipeImport } from "./RecipeImport";
 import { RecipeIngredients } from "./RecipeIngredients";
 import { fetchAndSaveAiRecipeDetails } from "./aiRecipe";
+import { useKeyboardSafeStyle } from "./keyboardSafe";
 import { MEAL_SLOTS, RATING_LABEL, SLOT_LABEL, isMealSlot, normalizeName, type MealSlot } from "./plan/mealPlan";
 
 type Filter = "all" | "favorites" | MealSlot;
@@ -249,6 +250,8 @@ function RecipeDialog({ recipe, propertyId, inventory, onClose, onChanged, onAdd
     }
   };
 
+  const keyboardSafe = useKeyboardSafeStyle(!!recipe);
+
   if (cooking && recipe) return <GuidedCooking recipe={recipe} onClose={() => setCooking(false)} />;
 
   const types = (recipe?.mealTypes ?? []).filter(isMealSlot);
@@ -257,7 +260,7 @@ function RecipeDialog({ recipe, propertyId, inventory, onClose, onChanged, onAdd
   return (
     <Dialog open={!!recipe} onOpenChange={open => { if (!open) onClose(); }}>
       {recipe && (
-        <DialogContent className="gap-5 sm:max-w-2xl" data-testid="recipe-detail">
+        <DialogContent className="gap-5 sm:max-w-2xl" style={keyboardSafe} data-testid="recipe-detail">
           <DialogHeader className="pr-10 text-left">
             <div className="flex items-start gap-3">
               <DialogTitle className="min-w-0 flex-1 text-3xl leading-tight">{recipe.name}</DialogTitle>

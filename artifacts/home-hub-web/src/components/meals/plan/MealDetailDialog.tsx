@@ -12,6 +12,7 @@ import { cleanItemName } from "@/lib/ingredients";
 import { RecipeIngredients } from "../RecipeIngredients";
 import { personColor } from "@/lib/personColors";
 import { DAYS, MEAL_SLOTS, SLOT_LABEL, isMealSlot, apiDayToIndex, type MealSlot } from "./mealPlan";
+import { useKeyboardSafeStyle } from "../keyboardSafe";
 
 export type MoveResult = { ok: true } | { ok: false; occupant: string };
 
@@ -106,9 +107,12 @@ export function MealDetailDialog({
     }
   };
 
+  // Notes are typed here: keep the dialog above the on-screen keyboard.
+  const keyboardSafe = useKeyboardSafeStyle(open);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-5 sm:max-w-2xl" data-testid="meal-detail">
+      <DialogContent className="gap-5 sm:max-w-2xl" style={keyboardSafe} data-testid="meal-detail">
         <DialogHeader className="pr-10 text-left">
           <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">{SLOT_LABEL[slot]} · {dayLabel}</p>
           <DialogTitle className="text-3xl leading-tight">{meal.meal}</DialogTitle>

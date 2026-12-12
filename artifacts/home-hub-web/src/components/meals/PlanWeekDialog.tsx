@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { ImagePicker, type PickedImage } from "./ImagePicker";
+import { useKeyboardSafeStyle } from "./keyboardSafe";
 
 type Message = { role: 'user' | 'assistant', content: string };
 
@@ -26,6 +27,7 @@ const INITIAL_MESSAGES: Message[] = [
 
 export function PlanWeekDialog({ open, onOpenChange, onChat, onPlan }: PlanWeekDialogProps) {
   const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
+  const keyboardSafe = useKeyboardSafeStyle(open);
   const [inputValue, setInputValue] = useState("");
   const [images, setImages] = useState<PickedImage[]>([]);
   const [error, setError] = useState("");
@@ -121,7 +123,7 @@ export function PlanWeekDialog({ open, onOpenChange, onChat, onPlan }: PlanWeekD
         if (!isChatting && !isPlanning) onOpenChange(nextOpen);
       }}
     >
-      <DialogContent className="max-w-md w-[calc(100%-1rem)] sm:rounded-[2rem] border-0 p-0 shadow-2xl flex flex-col h-[90dvh] sm:h-[80vh] overflow-hidden">
+      <DialogContent style={keyboardSafe && { top: keyboardSafe.top, height: keyboardSafe.maxHeight }} className="max-w-md w-[calc(100%-1rem)] sm:rounded-[2rem] border-0 p-0 shadow-2xl flex flex-col h-[90dvh] sm:h-[80vh] overflow-hidden">
         <div className="bg-primary/5 p-4 sm:p-6 pb-4 border-b shrink-0 z-10">
           <DialogHeader>
             <div className="flex items-center gap-3 text-primary mb-1">
