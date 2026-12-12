@@ -39,6 +39,7 @@ import {
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 import { FILL_PARTS_EXTRA, NEXT_DAYS_HEIGHT, TodayWeather, WeatherPicture, dayParts, recessWeather, todayWeatherHeight, weatherWord, type KioskWeather } from "@/components/kiosk/KioskWeather";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
+import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { LunchCard, isSchoolDay, lunchCardHeight, lunchesToShow, type KioskSchool } from "@/components/kiosk/KioskLunch";
 
 interface KioskChore {
@@ -1723,6 +1724,11 @@ export default function Kiosk() {
   const webPlayback = useWebPlayback(() => undefined);
   const canPlayHere = signedInToApp && canPlayInThisBrowser();
   const [tab, setTab] = useState<Tab>("home");
+  // Crashes go to the server log: which tab, and errors that escape React.
+  // Set while rendering (a plain assignment), so a crash on the first draw
+  // already knows its tab.
+  setCrashReportTab(tab);
+  useEffect(() => listenForKioskErrors(), []);
   // Home's own feeds live here, so going back to Home shows what's known at once (polling music only on Home).
   const homeMusic = useQuickMusic(state.kind === "ready" && tab === "home");
   const { data: homeThermostats, reload: reloadThermostats } = useKioskThermostats();

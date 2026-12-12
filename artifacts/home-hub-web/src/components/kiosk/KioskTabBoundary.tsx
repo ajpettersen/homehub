@@ -1,13 +1,15 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { RotateCw } from "lucide-react";
 import { KIOSK_TAP, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
+import { reportKioskError } from "@/lib/kioskCrashReport";
 
 /**
  * Keeps one wall-screen tab's crash inside that tab. Without it, any render
  * error whites out the whole screen until someone reloads the tablet (the
  * Music tab did that on 2026-12-12). The card has a fixed height and never
  * scrolls; tapping it draws the tab again. Kiosk.tsx keys it by tab, so
- * switching tabs starts fresh too.
+ * switching tabs starts fresh too. Each crash is reported to the server log
+ * (lib/kioskCrashReport.ts), once per page load.
  */
 export class KioskTabBoundary extends Component<{ children: ReactNode; glass: string }, { failed: boolean; attempt: number }> {
   state = { failed: false, attempt: 0 };
@@ -16,9 +18,11 @@ export class KioskTabBoundary extends Component<{ children: ReactNode; glass: st
     return { failed: true };
   }
 
-  componentDidCatch(error: Error, _info: ErrorInfo) {
+  componentDidCatch(error: Error, info: ErrorInfo) {
     // The error's name only: a message can quote household data.
     console.error("Wall screen tab failed to draw", error?.name ?? "Error");
+    // The server log gets a short, checked report (lib/kioskCrashReport.ts).
+    reportKioskError("tab", error, info?.componentStack);
   }
 
   render() {

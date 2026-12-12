@@ -7,6 +7,7 @@ import { loadSignedInUser } from "./lib/userSessions";
 import router from "./routes";
 import { logger } from "./lib/logger";
 import { serializeRequestForLog } from "./lib/requestLogging";
+import { CLIENT_ERROR_BODY_LIMIT } from "./lib/kioskClientErrors";
 
 const app: Express = express();
 
@@ -58,6 +59,18 @@ app.use(cors({
     callback(null, ALLOWED_ORIGINS.has(origin));
   },
 }));
+// The wall screen's crash reports get a tiny limit of their own. Parsed
+// here first, so the 15 MB parser below leaves them alone.
+app.use("/api/kiosk/client-error", express.json({ limit: CLIENT_ERROR_BODY_LIMIT }));
+// Too big for that limit: a bare 413, matched the same way as the parser
+// (any case, trailing slash), so nothing reaches Express's default handler.
+app.use("/api/kiosk/client-error", (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if ((err as { type?: string } | null)?.type === "entity.too.large") {
+    res.status(413).end();
+    return;
+  }
+  next(err);
+});
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true }));
 // A body that isn't valid JSON: answer 400 without logging anything. The

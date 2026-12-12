@@ -25,8 +25,15 @@ if (!basePath) {
   );
 }
 
+// The deployed commit (Railway sets it during the build), so a wall screen's
+// crash report says which build it was running. Empty locally.
+const buildId = (process.env.RAILWAY_GIT_COMMIT_SHA ?? '').slice(0, 12);
+
 export default defineConfig({
   base: basePath,
+  define: {
+    'import.meta.env.VITE_BUILD_ID': JSON.stringify(buildId),
+  },
   plugins: [
     react(),
     tailwindcss(),
