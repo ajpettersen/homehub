@@ -218,6 +218,8 @@ export function recessWeather(
 // ---------------------------------------------------------------------------
 
 const PARTS_HEIGHT = 128;
+/** Today's parts, a size up, in a stretched card. */
+const PARTS_HEIGHT_BIG = 172;
 const RECESS_HEIGHT = 60;
 const CHROME = 20;
 
@@ -226,17 +228,32 @@ export function todayWeatherHeight(withRecess: boolean): number {
 }
 
 /** Morning, midday and evening (today's, then tomorrow's once they're over), and recess with what to wear. */
-export function TodayWeather({ parts, recess, glass, height }: { parts: DayPart[]; recess: RecessWeather | null; glass: string; height: number }) {
+/** The next days' row (weekday, picture, high and low) that a stretched forecast adds. */
+export const NEXT_DAYS_HEIGHT = 132;
+/** What the bigger parts add to a stretched card. */
+export const FILL_PARTS_EXTRA = 44;
+
+export function TodayWeather({ parts, recess, glass, height, fill = false, days = [] }: {
+  parts: DayPart[]; recess: RecessWeather | null; glass: string;
+  /** Its own height, or the least it takes when it fills. */
+  height: number;
+  /** Stretch over the rest of the column (landscape Home with no chores card). */
+  fill?: boolean;
+  /** With fill: the next few days, under today's, so the room isn't empty glass. */
+  days?: KioskWeather["forecast"];
+}) {
+  // A size up only when the room for the next days was there too (the caller checks that).
+  const big = fill && days.length > 0;
   return (
-    <section className={`flex shrink-0 flex-col justify-center overflow-hidden rounded-[1.75rem] px-3 ${glass}`} style={{ height }} aria-label="Weather today">
-      <ul className="grid w-full gap-2 text-center" style={{ height: PARTS_HEIGHT, gridTemplateColumns: `repeat(${Math.max(1, parts.length)}, minmax(0, 1fr))` }}>
+    <section className={`flex flex-col overflow-hidden rounded-[1.75rem] px-3 ${fill ? "min-h-0 flex-1 justify-evenly" : "shrink-0 justify-center"} ${glass}`} style={fill ? { minHeight: height } : { height }} aria-label="Weather today">
+      <ul className="grid w-full shrink-0 gap-2 text-center" style={{ height: big ? PARTS_HEIGHT_BIG : PARTS_HEIGHT, gridTemplateColumns: `repeat(${Math.max(1, parts.length)}, minmax(0, 1fr))` }}>
         {parts.map(part => (
           <li key={part.key} className="flex min-w-0 flex-col items-center justify-center rounded-2xl">
             {/* Plain case, not spaced capitals: "Tomorrow morning" has to fit a third of a landscape column. */}
             <p className="w-full truncate text-base font-medium leading-tight text-muted-foreground">{part.label}</p>
-            <WeatherPicture code={part.code} isDay={part.isDay} className="my-0.5 h-11 w-11" />
-            <p className="font-serif text-2xl font-medium leading-none tabular-nums">{part.tempF}°</p>
-            <p className="mt-1 w-full truncate text-base">{weatherWord(part.code, part.isDay)}</p>
+            <WeatherPicture code={part.code} isDay={part.isDay} className={big ? "my-1 h-16 w-16" : "my-0.5 h-11 w-11"} />
+            <p className={`font-serif font-medium leading-none tabular-nums ${big ? "text-4xl" : "text-2xl"}`}>{part.tempF}°</p>
+            <p className={`mt-1 w-full truncate ${big ? "text-lg" : "text-base"}`}>{weatherWord(part.code, part.isDay)}</p>
           </li>
         ))}
       </ul>
@@ -252,6 +269,17 @@ export function TodayWeather({ parts, recess, glass, height }: { parts: DayPart[
             <p className="truncate text-lg font-medium text-sky-800 dark:text-sky-300">{recess.advice.charAt(0).toUpperCase() + recess.advice.slice(1)}</p>
           </div>
         </div>
+      )}
+      {big && (
+        <ul className="grid w-full shrink-0 gap-2 border-t border-border/60 pt-2 text-center" style={{ height: NEXT_DAYS_HEIGHT, gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }} aria-label="Next days">
+          {days.map(day => (
+            <li key={day.date} className="flex min-w-0 flex-col items-center justify-center">
+              <p className="w-full truncate text-base font-medium leading-tight text-muted-foreground">{new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}</p>
+              <WeatherPicture code={day.code} className="my-0.5 h-12 w-12" />
+              <p className="tabular-nums"><span className="font-serif text-2xl font-medium">{day.highF}°</span> <span className="text-base text-muted-foreground">{day.lowF}°</span></p>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );
