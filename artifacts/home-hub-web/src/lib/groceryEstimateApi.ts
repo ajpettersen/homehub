@@ -110,3 +110,33 @@ export function parsePrice(text: string): number | null {
   const cents = Math.round(Number(cleaned) * 100);
   return cents >= 1 && cents <= 100_000 ? cents : null;
 }
+
+export interface ReceiptReading {
+  storeId: string | null;
+  storeName: string | null;
+  boughtOn: string | null;
+  lines: Array<{ name: string; priceCents: number }>;
+}
+
+/** Sends one receipt photo to be read. Nothing is saved, and the photo isn't kept. */
+export async function readReceipt(imageDataUrl: string): Promise<ReceiptReading> {
+  const response = await fetch("/api/grocery-receipt/read", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ image: imageDataUrl }),
+  });
+  const body = await readJson(response);
+  if (!response.ok) throw new EstimateError(body?.error ?? "We couldn't read that receipt. Please try again.", response.status);
+  return body as ReceiptReading;
+}
+
+export async function saveReceiptPrices(input: { storeId: string | null; boughtOn: string | null; lines: Array<{ name: string; priceCents: number }> }): Promise<number> {
+  const response = await fetch("/api/grocery-prices/receipt", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const body = await readJson(response);
+  if (!response.ok) throw new EstimateError(body?.error ?? "Couldn't save those prices.", response.status);
+  return Number(body?.saved ?? 0);
+}

@@ -14,6 +14,7 @@ import {
   savePrice,
   type EstimateView,
 } from "@/lib/groceryEstimateApi";
+import { ReceiptScanner } from "./ReceiptScanner";
 
 export interface EstimateLine { name: string; storeId: string | null }
 
@@ -22,8 +23,9 @@ export interface EstimateLine { name: string; storeId: string | null }
  * estimate: no store publishes its prices, so it's the family's own prices
  * plus a guess for the rest. Shows nothing for accounts that can't see costs.
  */
-export function GroceryEstimateCard({ listId, lines, signature }: {
+export function GroceryEstimateCard({ listId, lines, signature, stores }: {
   listId: string;
+  stores: Array<{ id: string; name: string }>;
   /** Things still to buy, for "add a price". */
   lines: EstimateLine[];
   /** Changes whenever the list does, so the card can say it's out of date. */
@@ -120,7 +122,7 @@ export function GroceryEstimateCard({ listId, lines, signature }: {
               Not included (no good guess): {estimate.notIncluded.join(", ")}. Add a price below to count {estimate.notIncluded.length === 1 ? "it" : "them"}.
             </p>
           )}
-          <PriceEditor lines={lines} onChanged={() => void queryClient.invalidateQueries({ queryKey: estimateKey(listId) })} />
+          <PriceEditor lines={lines} stores={stores} onChanged={() => void queryClient.invalidateQueries({ queryKey: estimateKey(listId) })} />
         </div>
       )}
     </section>
@@ -128,7 +130,7 @@ export function GroceryEstimateCard({ listId, lines, signature }: {
 }
 
 /** Type what something costs; the estimate uses it instead of a guess from then on. */
-function PriceEditor({ lines, onChanged }: { lines: EstimateLine[]; onChanged: () => void }) {
+function PriceEditor({ lines, stores, onChanged }: { lines: EstimateLine[]; stores: Array<{ id: string; name: string }>; onChanged: () => void }) {
   const queryClient = useQueryClient();
   const { data: prices } = useQuery({ queryKey: PRICES_KEY, queryFn: getPrices, staleTime: 60_000 });
   const [name, setName] = useState("");
@@ -210,6 +212,7 @@ function PriceEditor({ lines, onChanged }: { lines: EstimateLine[]; onChanged: (
       )}
       <p className="text-xs text-muted-foreground">The price for one, at the store it's filed under.</p>
       {error && <p role="alert" className="text-xs font-semibold text-destructive">{error}</p>}
+      <ReceiptScanner stores={stores} onSaved={changed} />
       {(prices ?? []).length > 0 && (
         <ul className="max-h-48 space-y-1 overflow-y-auto">
           {(prices ?? []).map(saved => (

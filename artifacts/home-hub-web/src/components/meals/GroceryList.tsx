@@ -690,6 +690,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
       <GroceryEstimateCard
         listId={String(list.id)}
         signature={estimateSignature}
+        stores={stores.map(s => ({ id: s.id, name: s.name }))}
         lines={allUnchecked.map(item => ({ name: item.name, storeId: stores.some(s => s.id === item.storeId) ? item.storeId ?? null : null }))}
       />
 

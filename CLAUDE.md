@@ -1268,6 +1268,16 @@ Adults only.
   /api/grocery-estimate` never calls the model. `POST …/refresh` calls it only
   when something changed and a line lacks a price: 6 a day per household, 100
   server-wide (`ESTIMATE_LIMITS`). Keep both if you change either.
+- **Receipts are prices only** (`lib/groceryReceipt.ts`,
+  `lib/groceryReceiptRules.ts`, `components/grocery/ReceiptScanner.tsx`):
+  `POST /api/grocery-receipt/read` sends one photo to the model and saves
+  nothing; the photo is never stored. `cleanReceipt` decides what comes back:
+  product names (no links, no runs of 5+ digits), a price for one, a date in
+  the last year, and a store only if it matches one of the household's own.
+  A parent checks the lines, then `POST /api/grocery-prices/receipt` saves
+  them (`source = 'receipt'`). 10 photos a day per household, 50 server-wide
+  (`RECEIPT_LIMITS`). Never keep totals, card digits or anything else from a
+  receipt. Test: `test:grocery-receipt`.
 - Routes log error names only: an error's message can hold what's on the list.
 - Test: `test:grocery-estimate` (sums, then Postgres with a made-up model).
 

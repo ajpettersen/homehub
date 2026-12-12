@@ -8,6 +8,10 @@ import {
   refreshEstimate,
   savePrice,
 } from "../lib/groceryEstimate";
+import { RECEIPT_LIMITS, askModelAboutReceipt } from "../lib/groceryReceipt";
+import { cleanConfirmedLines, cleanReceipt, cleanReceiptDate } from "../lib/groceryReceiptRules";
+import { takeVoiceSlot } from "../lib/voiceLimits";
+import { parseRecipeImage } from "./ai";
 
 // The shopping list's cost estimate and the prices it learns from. Adults
 // only (what a family spends is not for a cleaner's or a kid's login).
@@ -146,6 +150,88 @@ router.post("/grocery-prices", async (req, res) => {
     res.status(201).json({ ok: true });
   } catch (err) {
     fail(res, err, errName => req.log.error({ err: { name: errName } }, "Failed to save a grocery price"));
+  }
+});
+
+const todayUtc = () => new Date().toISOString().slice(0, 10);
+
+// Read a receipt photo into item + price lines for a parent to check. The
+// photo goes to the model and is dropped; nothing is saved by this call.
+router.post("/grocery-receipt/read", async (req, res) => {
+  const scope = requireApprovedLinkedAdult(res);
+  if (!scope) return;
+  const image = parseRecipeImage(req.body?.image);
+  if (image.error || !image.dataUrl) {
+    res.status(400).json({ error: "Please send one photo (JPEG, PNG or WebP, up to 8 MB)." });
+    return;
+  }
+  if (!takeVoiceSlot(RECEIPT_LIMITS, scope.householdId)) {
+    res.status(429).json({ error: "That's enough receipts for today. Try again tomorrow." });
+    return;
+  }
+  try {
+    const stores = await householdStoreIds(scope.householdId);
+    const raw = await askModelAboutReceipt(image.dataUrl);
+    const reading = cleanReceipt(raw, [...stores].map(([id, name]) => ({ id, name })), todayUtc());
+    if (!reading) {
+      res.status(422).json({ error: "We couldn't read prices from that picture. Try a flatter, closer photo of the receipt." });
+      return;
+    }
+    res.json({
+      storeId: reading.storeId === null ? null : String(reading.storeId),
+      storeName: reading.storeName,
+      boughtOn: reading.boughtOn,
+      lines: reading.lines,
+    });
+  } catch (err) {
+    // Names only: the error can hold what the receipt said.
+    req.log.error({ err: { name: (err as Error)?.name ?? "Error" } }, "Failed to read a receipt");
+    res.status(502).json({ error: "We couldn't read that receipt just now. Please try again." });
+  }
+});
+
+// Save the lines a parent confirmed from a receipt. Prices only: no photo,
+// no totals, nothing else from the receipt.
+router.post("/grocery-prices/receipt", async (req, res) => {
+  const scope = requireApprovedLinkedAdult(res);
+  if (!scope) return;
+  const lines = cleanConfirmedLines(req.body?.lines);
+  if (!lines) {
+    res.status(400).json({ error: "Each line needs an item name and a price between 1 cent and $1,000 (80 lines at most)." });
+    return;
+  }
+  const rawStore = req.body?.storeId;
+  const rawDate = req.body?.boughtOn;
+  const boughtOn = rawDate === undefined || rawDate === null || rawDate === "" ? null : cleanReceiptDate(rawDate, todayUtc());
+  if (rawDate && !boughtOn) {
+    res.status(400).json({ error: "That date doesn't look right." });
+    return;
+  }
+  try {
+    let storeId: number | null = null;
+    if (rawStore !== undefined && rawStore !== null && rawStore !== "") {
+      storeId = parseId(rawStore);
+      if (!storeId || !(await householdStoreIds(scope.householdId)).has(storeId)) {
+        res.status(404).json({ error: "Store not found" });
+        return;
+      }
+    }
+    await db.transaction(async tx => {
+      for (const line of lines) {
+        await savePrice({
+          householdId: scope.householdId,
+          name: line.name,
+          storeId,
+          priceCents: line.priceCents,
+          source: "receipt",
+          boughtOn,
+          createdBy: scope.clerkId,
+        }, tx);
+      }
+    });
+    res.status(201).json({ saved: lines.length });
+  } catch (err) {
+    fail(res, err, name => req.log.error({ err: { name } }, "Failed to save receipt prices"));
   }
 });
 
