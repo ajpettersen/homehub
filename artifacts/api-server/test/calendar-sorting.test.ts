@@ -423,6 +423,20 @@ const mixed = [{ url: MIXED_URL, kind: "mixed" }];
   assert.equal(pickExamples(sorts).filter(item => item.title.toLowerCase().includes("family 39")).length, 1, "the same title on two calendars is one example");
 }
 
+// A removed calendar's corrections stop being examples at once.
+{
+  const { store } = memoryStore();
+  const { client, calls } = fakeClient();
+  const sorter = sorterWith(client, store);
+  const OTHER_URL = "https://calendar.example.com/other-mixed.ics";
+  const gone = event(OTHER_URL, "Old work", "Secret project");
+  await sorter.correct(1, gone.sortKey, "work", { title: gone.title, calendar: gone.calendar });
+  await sorter.sort(1, [...mixed, { url: OTHER_URL, kind: "mixed" }], [event(MIXED_URL, "Mine", "Piano")], 1_000);
+  assert.equal(userContent(calls[0]).examples?.[0]?.title, "Secret project", "connected: sent (examples cross calendars)");
+  await sorter.sort(1, mixed, [event(MIXED_URL, "Mine", "Violin")], 1_000);
+  assert.equal(userContent(calls[1]).examples, undefined, "calendar removed: no longer sent");
+}
+
 // A title with instructions in it is one labelled example, nothing more.
 {
   const { store } = memoryStore();

@@ -211,9 +211,13 @@ function describe(event: SortableEvent): Record<string, unknown> {
  * The latest corrections with a kept title, as the AI sees them: at most
  * `max`, half work and half family where there are enough of each, newest
  * first. One per title (the same title on two calendars is one example).
+ * With `calendarTags`, only corrections on those calendars.
  */
-export function pickExamples(sorts: Map<string, StoredSort>, max = SORTING_EXAMPLE_MAX): Array<SortExample & { kind: EventKind }> {
-  const newest = [...sorts.values()]
+export function pickExamples(sorts: Map<string, StoredSort>, max = SORTING_EXAMPLE_MAX, calendarTags?: Set<string>): Array<SortExample & { kind: EventKind }> {
+  const newest = [...sorts.entries()]
+    // Only calendars still connected: a removed calendar's titles stop going to the AI at once.
+    .filter(([key]) => !calendarTags || calendarTags.has(key.split(".")[0]))
+    .map(([, sort]) => sort)
     .filter((sort): sort is StoredSort & { example: SortExample } => sort.by === "parent" && !!sort.example?.title.trim())
     .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   const seen = new Set<string>();
@@ -286,9 +290,9 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
     return { event, kind: "family", by: "unsorted" };
   }
 
-  async function classifyBatch(householdId: number, batch: SortableEvent[], sorts: Map<string, StoredSort>): Promise<void> {
+  async function classifyBatch(householdId: number, batch: SortableEvent[], sorts: Map<string, StoredSort>, calendarTags: Set<string>): Promise<void> {
     let content: string | null | undefined;
-    const examples = pickExamples(households.get(householdId)?.sorts ?? sorts);
+    const examples = pickExamples(households.get(householdId)?.sorts ?? sorts, SORTING_EXAMPLE_MAX, calendarTags);
     try {
       const response = await options.client().chat.completions.create({
         model: SORTING_MODEL,
@@ -376,7 +380,7 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
       for (const batch of batches) {
         // Over the daily cap: the rest stay unsorted (shown as family) and are tried again later.
         if (!takeVoiceSlot(limits, householdId, now())) break;
-        const work = classifyBatch(householdId, batch, sorts).finally(() => {
+        const work = classifyBatch(householdId, batch, sorts, new Set(kinds.keys())).finally(() => {
           for (const event of batch) inFlight.delete(`${householdId}:${event.sortKey}`);
         });
         for (const event of batch) inFlight.set(`${householdId}:${event.sortKey}`, work);

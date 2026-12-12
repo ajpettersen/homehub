@@ -28,20 +28,24 @@ function exampleSecret(): string | null {
   return process.env.SESSION_SECRET?.trim() || null;
 }
 
-/** A corrected event's title and calendar, encrypted together for the table. */
-function sealExample(example: SortExample | null | undefined): string | null {
+/**
+ * A corrected event's title and calendar, encrypted together for the table,
+ * bound to its row (household and key): copied to another row it won't open.
+ */
+function sealExample(householdId: number, key: string, example: SortExample | null | undefined): string | null {
   const secret = exampleSecret();
   if (!example || !secret) return null;
-  return encryptSecret(JSON.stringify({ title: example.title, calendar: example.calendar }), secret, CALENDAR_SORT_EXAMPLES_PURPOSE);
+  return encryptSecret(JSON.stringify({ row: `${householdId}:${key}`, title: example.title, calendar: example.calendar }), secret, CALENDAR_SORT_EXAMPLES_PURPOSE);
 }
 
-function openExample(sealed: string | null | undefined): SortExample | null {
+function openExample(householdId: number, key: string, sealed: string | null | undefined): SortExample | null {
   const secret = exampleSecret();
   if (!sealed || !secret) return null;
   const plain = decryptSecret(sealed, secret, CALENDAR_SORT_EXAMPLES_PURPOSE);
   if (!plain) return null;
   try {
-    const parsed = JSON.parse(plain) as { title?: unknown; calendar?: unknown };
+    const parsed = JSON.parse(plain) as { row?: unknown; title?: unknown; calendar?: unknown };
+    if (parsed.row !== `${householdId}:${key}`) return null;
     return typeof parsed.title === "string" ? { title: parsed.title, calendar: typeof parsed.calendar === "string" ? parsed.calendar : "" } : null;
   } catch {
     return null;
@@ -53,6 +57,8 @@ const missingTable = (err: unknown) => (err as { code?: string; cause?: { code?:
 
 /** AI sorts not touched for this long are deleted (titles of past one-off events). Corrections stay. */
 const PRUNE_AFTER_DAYS = 90;
+/** How long a correction's title is kept as an example (from when it was made). */
+const EXAMPLE_KEEP_DAYS = 90;
 const prunedAt = new Map<number, number>();
 
 export const dbStore: SortStore = {
@@ -64,6 +70,10 @@ export const dbStore: SortStore = {
         eq(calendarEventSortsTable.sortedBy, "ai"),
         sql`${calendarEventSortsTable.updatedAt} < now() - make_interval(days => ${PRUNE_AFTER_DAYS})`,
       )).catch(() => undefined);
+      // A correction's kept title lasts 90 days; the correction itself stays.
+      await db.execute(sql`UPDATE calendar_event_sorts SET example = NULL
+        WHERE household_id = ${householdId} AND sorted_by = 'parent' AND example IS NOT NULL
+          AND updated_at < now() - make_interval(days => ${EXAMPLE_KEEP_DAYS})`).catch(() => undefined);
     }
     const columns = { key: calendarEventSortsTable.eventKey, kind: calendarEventSortsTable.kind, by: calendarEventSortsTable.sortedBy, at: calendarEventSortsTable.updatedAt };
     const where = eq(calendarEventSortsTable.householdId, householdId);
@@ -82,7 +92,7 @@ export const dbStore: SortStore = {
         kind: row.kind,
         by: row.by,
         // Only a parent's correction has an example.
-        example: row.by === "parent" ? openExample(row.example) : null,
+        example: row.by === "parent" ? openExample(householdId, row.key, row.example) : null,
         at: row.at ? new Date(row.at).getTime() : 0,
       });
     }
@@ -90,7 +100,7 @@ export const dbStore: SortStore = {
   },
   async save(householdId, key, sort) {
     // Titles are kept for a parent's corrections only, never for AI sorts.
-    const example = sort.by === "parent" ? sealExample(sort.example) : null;
+    const example = sort.by === "parent" ? sealExample(householdId, key, sort.example) : null;
     await db.insert(calendarEventSortsTable)
       .values({ householdId, eventKey: key, kind: sort.kind, sortedBy: sort.by, example })
       .onConflictDoUpdate({
@@ -110,7 +120,7 @@ export const dbStore: SortStore = {
       });
   },
   async saveExample(householdId, key, example) {
-    const sealed = sealExample(example);
+    const sealed = sealExample(householdId, key, example);
     if (!sealed) return;
     await db.update(calendarEventSortsTable).set({ example: sealed }).where(and(
       eq(calendarEventSortsTable.householdId, householdId),

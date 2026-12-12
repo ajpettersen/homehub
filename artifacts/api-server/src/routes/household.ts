@@ -1093,14 +1093,20 @@ router.put("/household/kiosk-calendar-sorting/events/:key", async (req, res) => 
       res.status(400).json({ error: "Choose family or work." });
       return;
     }
+    // Undoing always works, even for an event that's gone: it only deletes the row and its title.
+    if (kind === null) {
+      await calendarSorter.correct(scope.householdId, key, null);
+      res.json({ kind });
+      return;
+    }
     const config = await getKioskFeedConfig(scope.householdId);
     const event = await findCurrentEvent(config.calendars, key);
     if (!event) {
       res.status(404).json({ error: "That event isn't on the calendar anymore." });
       return;
     }
-    // A correction keeps the event's title so future sorting learns from it; undoing it forgets the title.
-    await calendarSorter.correct(scope.householdId, key, kind, kind === null ? null : event);
+    // A correction keeps the event's title so future sorting learns from it.
+    await calendarSorter.correct(scope.householdId, key, kind, event);
     res.json({ kind });
   } catch (err) {
     // Never log `err` itself: it could carry the event's key in a query, and nothing more is needed.

@@ -200,7 +200,9 @@ a browser signed in to the app. Railway env vars:
   own feed, never the browser. AI-sorted titles are never stored. Each AI call
   gets the 30 latest corrections (half work, half family) as quoted
   `examples` in the user message, never the system message. "Let AI sort it
-  again" deletes the row and its title. Corrections from before 0090 get
+  again" deletes the row and its title (it works even for a gone event).
+  Titles last 90 days from the correction, only connected calendars supply
+  examples, and each sealed title is bound to its household and key. Corrections from before 0090 get
   their title when Settings next lists that event.
   The switch is on by default (no row = on). The screen waits at most 1.5 s
   for the AI; until it answers, a work-named calendar or a plainly-work title
