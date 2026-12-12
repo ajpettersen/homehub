@@ -18,10 +18,12 @@ export function isKioskBackground(value: unknown): value is KioskBackground {
 
 /**
  * What the screen should show. Households that uploaded a photo before
- * presets existed have no saved choice, so they keep their photo.
+ * presets existed have no saved choice, so they keep their photo; everyone
+ * else gets the household theme's own background, so the screen wears the
+ * theme picked in Settings → Look & feel unless someone chose otherwise.
  */
 export function resolveKioskBackground(saved: string | null | undefined, hasPhoto: boolean): KioskBackground {
-  if (saved === "photo") return hasPhoto ? "photo" : "sky";
+  if (saved === "photo") return hasPhoto ? "photo" : "theme";
   if (isKioskBackground(saved)) return saved;
-  return hasPhoto ? "photo" : "sky";
+  return hasPhoto ? "photo" : "theme";
 }

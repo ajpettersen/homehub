@@ -42,7 +42,7 @@ type Step =
 
 function KidDot({ kid }: { kid: KioskKid }) {
   return (
-    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-2xl font-bold text-white" style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
+    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-xl font-semibold text-white" style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
       {kid.initials ?? kid.name.charAt(0)}
     </span>
   );
@@ -51,7 +51,7 @@ function KidDot({ kid }: { kid: KioskKid }) {
 function Worth({ posting }: { posting: KioskPosting }) {
   if (posting.points <= 0 && !posting.paid) return null;
   return (
-    <span className="flex shrink-0 items-center gap-1 text-xl font-bold tabular-nums text-amber-700 dark:text-amber-300">
+    <span className="flex shrink-0 items-center gap-1 text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-300">
       {posting.points > 0 && <><Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />{posting.points}</>}
       {posting.paid && <span className="ml-1 text-base">💵</span>}
     </span>
@@ -111,15 +111,15 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
         <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-3" : "mb-5"}`}>
           {step.kind === "who" && postings.length > 1 && (
             <button type="button" onClick={() => { setError(null); setStep({ kind: "pick" }); }} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Back to the list">
-              <ChevronLeft className="h-8 w-8" />
+              <ChevronLeft className="h-6 w-6" />
             </button>
           )}
-          <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}>
+          <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
             <Hand className="h-9 w-9 shrink-0 text-amber-600" aria-hidden="true" />
             <span className="truncate">{title}</span>
           </h2>
           <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
-            <X className="h-8 w-8" />
+            <X className="h-6 w-6" />
           </button>
         </div>
 
@@ -130,7 +130,7 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
                 <button key={posting.id} type="button" onClick={() => { setError(null); setStep({ kind: "who", posting }); }}
                   className="flex h-20 min-w-0 items-center gap-3 rounded-3xl border-2 border-border bg-background px-5 text-left active:border-primary active:bg-primary/10">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-2xl font-bold">{posting.title}</span>
+                    <span className="block truncate text-xl font-semibold">{posting.title}</span>
                     {posting.spotsLeft > 1 && <span className="block text-base text-muted-foreground">{posting.spotsLeft} spots left</span>}
                   </span>
                   <Worth posting={posting} />
@@ -139,11 +139,11 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
             </div>
             {pages > 1 && (
               <div className="mt-4 flex shrink-0 items-center justify-between">
-                <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)} className="flex min-h-14 items-center gap-2 rounded-full bg-muted px-6 text-xl font-bold disabled:opacity-40">
+                <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)} className="flex min-h-14 items-center gap-2 rounded-full bg-muted px-6 text-lg font-semibold disabled:opacity-40">
                   <ChevronLeft className="h-6 w-6" /> Back
                 </button>
                 <span className="text-lg tabular-nums text-muted-foreground">{current + 1} of {pages}</span>
-                <button type="button" disabled={current >= pages - 1} onClick={() => setPage(current + 1)} className="flex min-h-14 items-center gap-2 rounded-full bg-muted px-6 text-xl font-bold disabled:opacity-40">
+                <button type="button" disabled={current >= pages - 1} onClick={() => setPage(current + 1)} className="flex min-h-14 items-center gap-2 rounded-full bg-muted px-6 text-lg font-semibold disabled:opacity-40">
                   Next <ChevronRight className="h-6 w-6" />
                 </button>
               </div>
@@ -153,7 +153,7 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
 
         {step.kind === "who" && (
           <div className="flex min-h-0 flex-col gap-4">
-            <p className="flex min-w-0 items-center gap-3 text-2xl font-bold">
+            <p className="flex min-w-0 items-center gap-3 text-xl font-semibold">
               <span className="truncate">{step.posting.title}</span>
               <Worth posting={step.posting} />
             </p>
@@ -166,7 +166,7 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
                   <button key={kid.id} type="button" disabled={saving} onClick={() => void take(step.posting, kid)}
                     className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10 disabled:opacity-60">
                     <KidDot kid={kid} />
-                    <span className="max-w-full truncate text-2xl font-bold">{kid.name}</span>
+                    <span className="max-w-full truncate text-xl font-semibold">{kid.name}</span>
                   </button>
                 ))}
               </div>
@@ -179,11 +179,11 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
         {step.kind === "done" && (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 py-4 text-center">
             <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-12 w-12" /></span>
-            <p className="line-clamp-2 max-w-2xl text-3xl font-bold">{step.posting.title}</p>
-            <p className="max-w-2xl text-2xl text-muted-foreground">
+            <p className="line-clamp-2 max-w-2xl text-xl">{step.posting.title}</p>
+            <p className="max-w-2xl text-xl text-muted-foreground">
               It's on {step.kid.name}'s chores now. Check it off when it's done{step.posting.points > 0 ? ` for ${step.posting.points} stars` : ""}.
             </p>
-            <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-xl font-bold text-primary-foreground">OK</button>
+            <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-lg font-semibold text-primary-foreground">OK</button>
           </div>
         )}
       </div>

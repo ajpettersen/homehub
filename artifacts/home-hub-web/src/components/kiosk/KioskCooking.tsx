@@ -41,10 +41,10 @@ export function stepTimes(step: string): number[] {
 }
 
 /** Step text sizes, in px: as big as fits the card, never below readable across a kitchen. */
-const STEP_MAX = 76;
+const STEP_MAX = 56;
 const STEP_MIN = 18;
 
-const ROW = 64;
+const ROW = 56;
 
 export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStartTimer, onRemoveTimer, onTalk, onClose }: {
   mealId: string;
@@ -157,16 +157,16 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
   const ingredients = recipe?.ingredients ?? [];
   const pages = Math.max(1, Math.ceil(ingredients.length / perPage));
   const shownIngredients = ingredients.slice(page * perPage, page * perPage + perPage);
-  const big = "flex min-h-16 items-center justify-center gap-2 rounded-[1.5rem] px-5 text-xl font-bold disabled:opacity-35";
+  const big = "flex min-h-14 items-center justify-center gap-2 rounded-[1.5rem] px-5 text-lg font-semibold disabled:opacity-35";
   // Controls under the step: a little lower on short windows, so the step keeps the room.
-  const control = "flex min-h-16 items-center gap-2 rounded-[1.5rem] text-xl font-bold [@media(max-height:720px)]:min-h-14";
+  const control = "flex min-h-14 items-center gap-2 rounded-[1.5rem] text-lg font-semibold [@media(max-height:720px)]:min-h-14";
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col gap-3 bg-background/95 p-4 backdrop-blur-xl" role="dialog" aria-label={`Cooking ${mealName}`}>
       <header className="flex shrink-0 items-center gap-3">
-        <ChefHat className="h-8 w-8 shrink-0 text-primary" />
+        <ChefHat className="h-6 w-6 shrink-0 text-primary" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-2xl font-bold">{recipe?.meal ?? mealName}</p>
+          <p className="truncate text-xl font-semibold">{recipe?.meal ?? mealName}</p>
           {recipe && (
             <p className="truncate text-base text-muted-foreground">
               {view === "steps" ? (steps.length ? `Step ${step + 1} of ${steps.length}` : "No steps yet") : `${ingredients.length} ingredients${recipe.servings ? ` · serves ${recipe.servings}` : ""}`}
@@ -191,8 +191,8 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
       <TimerStrip timers={timers} onRemove={onRemoveTimer} glass={glass} />
 
       {!recipe ? (
-        <div className="flex flex-1 items-center justify-center text-2xl text-muted-foreground">
-          {error ? error : <><Loader2 className="mr-3 h-8 w-8 animate-spin" /> Getting the recipe…</>}
+        <div className="flex flex-1 items-center justify-center text-xl text-muted-foreground">
+          {error ? error : <><Loader2 className="mr-3 h-6 w-6 animate-spin" /> Getting the recipe…</>}
         </div>
       ) : view === "ingredients" ? (
         <>
@@ -201,17 +201,17 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
               const shown = ingredientView(item);
               return (
                 <li key={`${item.name}-${index}`} style={{ height: ROW }} className={`flex shrink-0 items-center gap-4 rounded-2xl px-5 ${glass}`}>
-                  <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{shown.name}</span>
-                  {shown.amount && <span className="shrink-0 text-2xl font-bold tabular-nums text-muted-foreground">{shown.amount}</span>}
+                  <span className="min-w-0 flex-1 truncate text-xl">{shown.name}</span>
+                  {shown.amount && <span className="shrink-0 text-xl font-semibold tabular-nums text-muted-foreground">{shown.amount}</span>}
                 </li>
               );
             })}
           </ul>
           {pages > 1 && (
             <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3">
-              <button type="button" disabled={page === 0} onClick={() => setPage(p => p - 1)} className={`${big} bg-card`}><ChevronLeft className="h-7 w-7" /> Back</button>
+              <button type="button" disabled={page === 0} onClick={() => setPage(p => p - 1)} className={`${big} bg-card`}><ChevronLeft className="h-6 w-6" /> Back</button>
               <span className="text-lg font-semibold text-muted-foreground">{page + 1} / {pages}</span>
-              <button type="button" disabled={page >= pages - 1} onClick={() => setPage(p => p + 1)} className={`${big} bg-card`}>Next <ChevronRight className="h-7 w-7" /></button>
+              <button type="button" disabled={page >= pages - 1} onClick={() => setPage(p => p + 1)} className={`${big} bg-card`}>Next <ChevronRight className="h-6 w-6" /></button>
             </div>
           )}
         </>
@@ -281,11 +281,11 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
             )}
           </div>
           <div className="grid shrink-0 grid-cols-2 gap-3">
-            <button type="button" disabled={step === 0} onClick={() => go(step - 1)} className={`${big} min-h-20 [@media(max-height:720px)]:min-h-16 bg-card text-2xl`}><ChevronLeft className="h-8 w-8" /> Back</button>
+            <button type="button" disabled={step === 0} onClick={() => go(step - 1)} className={`${big} min-h-16 [@media(max-height:720px)]:min-h-14 bg-card text-xl`}><ChevronLeft className="h-6 w-6" /> Back</button>
             {step < steps.length - 1 ? (
-              <button type="button" onClick={() => go(step + 1)} className={`${big} min-h-20 [@media(max-height:720px)]:min-h-16 bg-primary text-2xl text-primary-foreground`}>Next <ChevronRight className="h-8 w-8" /></button>
+              <button type="button" onClick={() => go(step + 1)} className={`${big} min-h-16 [@media(max-height:720px)]:min-h-14 bg-primary text-xl text-primary-foreground`}>Next <ChevronRight className="h-6 w-6" /></button>
             ) : (
-              <button type="button" onClick={onClose} className={`${big} min-h-20 [@media(max-height:720px)]:min-h-16 bg-primary text-2xl text-primary-foreground`}>All done</button>
+              <button type="button" onClick={onClose} className={`${big} min-h-16 [@media(max-height:720px)]:min-h-14 bg-primary text-xl text-primary-foreground`}>All done</button>
             )}
           </div>
         </>

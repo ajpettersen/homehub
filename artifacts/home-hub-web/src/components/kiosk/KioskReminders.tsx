@@ -102,19 +102,19 @@ function ReminderCard({ reminder, onDone, compact = false, slim = false }: {
   if (compact) {
     return (
       <li className={`flex min-w-0 items-center gap-4 rounded-2xl border-l-8 bg-card pl-4 pr-2 ${slim ? "py-1.5" : "py-2"} shadow-md shadow-black/5 dark:ring-1 dark:ring-white/15`} style={{ borderLeftColor: color }}>
-        <span className="w-24 shrink-0 text-lg font-bold tabular-nums text-muted-foreground">{reminderTimeLabel(reminder.time)}</span>
-        <span className="min-w-0 flex-1 truncate text-xl font-semibold">
-          {reminder.title}{reminder.personName && <span className="text-lg font-medium text-muted-foreground"> · {reminder.personName}</span>}
+        <span className="w-24 shrink-0 text-base font-medium tabular-nums text-muted-foreground">{reminderTimeLabel(reminder.time)}</span>
+        <span className="min-w-0 flex-1 truncate text-xl">
+          {reminder.title}{reminder.personName && <span className="text-lg text-muted-foreground"> · {reminder.personName}</span>}
         </span>
-        {error && <span role="alert" className="text-lg font-bold text-destructive dark:text-red-200">{error}</span>}
+        {error && <span role="alert" className="text-base font-medium text-destructive dark:text-red-200">{error}</span>}
         <button
           type="button"
           disabled={saving}
           onClick={() => void markDone()}
           aria-label={`${reminder.title} is done`}
-          className={`flex shrink-0 items-center gap-2 rounded-full bg-emerald-600 px-5 text-lg ${slim ? "min-h-12" : "min-h-14"} font-bold text-white active:bg-emerald-700`}
+          className={`flex shrink-0 items-center gap-2 rounded-full bg-emerald-600 px-5 text-base min-h-12 font-semibold text-white active:bg-emerald-700`}
         >
-          {saving ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check className="h-6 w-6" />}
+          {saving ? <Loader2 className="h-5 w-5 animate-spin" /> : <Check className="h-5 w-5" />}
           Done
         </button>
       </li>
@@ -126,27 +126,27 @@ function ReminderCard({ reminder, onDone, compact = false, slim = false }: {
       style={{ borderColor: personColor(color) }}
     >
       <span
-        className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-2xl font-bold ring-2 ring-white/0 dark:ring-white/40 motion-safe:animate-pulse"
+        className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-semibold ring-2 ring-white/0 dark:ring-white/40 motion-safe:animate-pulse"
         style={personStyle(color)}
         aria-hidden
       >
-        {reminder.personInitials ?? <BellRing className="h-8 w-8" />}
+        {reminder.personInitials ?? <BellRing className="h-7 w-7" />}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-lg font-bold uppercase tracking-[0.12em] text-muted-foreground">
+        <p className="text-sm font-semibold uppercase tracking-[0.12em] text-muted-foreground">
           {reminderTimeLabel(reminder.time)}{reminder.personName ? ` · ${reminder.personName}` : ""}
         </p>
-        <p className={`font-bold leading-tight ${slim ? "line-clamp-1 text-2xl" : "text-3xl"}`}>{reminder.title}</p>
-        {error && <p role="alert" className="mt-2 rounded-xl bg-destructive/10 px-3 py-1.5 text-xl font-bold text-destructive dark:bg-destructive/25 dark:text-red-200">{error}</p>}
+        <p className={`font-semibold leading-tight ${slim ? "line-clamp-1 text-xl" : "line-clamp-2 text-2xl"}`}>{reminder.title}</p>
+        {error && <p role="alert" className="mt-2 rounded-xl bg-destructive/10 px-3 py-1.5 text-lg font-medium text-destructive dark:bg-destructive/25 dark:text-red-200">{error}</p>}
       </div>
       <button
         type="button"
         disabled={saving}
         onClick={() => void markDone()}
         aria-label={`${reminder.title} is done`}
-        className={`flex shrink-0 items-center gap-2 rounded-full bg-emerald-600 px-7 text-2xl ${slim ? "min-h-16" : "min-h-20"} font-bold text-white shadow-md shadow-emerald-600/30 active:bg-emerald-700`}
+        className={`flex shrink-0 items-center gap-2 rounded-full bg-emerald-600 px-6 text-lg ${slim ? "min-h-12" : "min-h-14"} font-semibold text-white shadow-md shadow-emerald-600/30 active:bg-emerald-700`}
       >
-        {saving ? <Loader2 className="h-7 w-7 animate-spin" /> : <Check className="h-7 w-7" />}
+        {saving ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check className="h-6 w-6" />}
         Done
       </button>
     </li>

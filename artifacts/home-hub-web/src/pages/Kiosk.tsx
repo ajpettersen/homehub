@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { personStyle } from "@/lib/personColors";
 import {
   CalendarDays, Check,
-  Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, LogOut, X, Home, ListChecks, Loader2, Moon, Music, Trophy, UtensilsCrossed, Volume2, Wrench, WifiOff,
+  Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, X, Home, ListChecks, Loader2, Moon, Music, Trophy, UtensilsCrossed, Volume2, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -12,6 +12,7 @@ import { presetFor, themeBackdropStyle, presetStyle, type KioskBackground } from
 import { applyTheme, themeById } from "@/lib/themes";
 import { kioskIsDark, type KioskDisplay } from "@/lib/kioskTheme";
 import { KioskModeBar } from "@/components/kiosk/KioskModeBar";
+import { KIOSK_NAV, KIOSK_ROW, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
 import {
   ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
@@ -90,11 +91,8 @@ const MEAL_ORDER = ["breakfast", "lunch", "dinner"];
 const WEEK_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
 /** Tab bar buttons: tall with the label under the icon, or one slim row on a short window (wide enough for both side by side). */
-const NAV_BUTTON = {
-  normal: "min-h-[4.5rem] flex-col gap-1 text-base sm:text-lg",
-  compact: "min-h-14 flex-col gap-0.5 text-sm min-[900px]:flex-row min-[900px]:gap-2 min-[900px]:text-base",
-};
-const NAV_ICON = { normal: "h-7 w-7", compact: "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" };
+const NAV_BUTTON = KIOSK_NAV.button;
+const NAV_ICON = KIOSK_NAV.icon;
 
 const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: "home", label: "Home", Icon: Home },
@@ -159,11 +157,15 @@ function useNow(intervalMs: number): Date {
 
 /** Frosted glass over the full-screen background: white by day, dark at night. */
 // Tinted with the household theme's card and page colours.
-const GLASS = "border border-white/40 bg-card/72 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-background/60";
+// Tinted with the household theme: its page colour (a pastel on the bright themes) and a border from its glow.
+const GLASS = "border border-[hsl(var(--glow-a)/0.7)] bg-background/78 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-background/60";
 const ON_PHOTO = "text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.45)]";
 
+// Icon chips: the theme's own colours for the main ones, so the screen wears the theme.
 const TONES = {
   primary: "bg-primary/12 text-primary",
+  secondary: "bg-secondary text-secondary-foreground",
+  accent: "bg-accent text-accent-foreground",
   sky: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
   green: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
   amber: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
@@ -188,9 +190,9 @@ function Card({ title, Icon, children, className = "", tone = "primary", aside, 
     : CARD_CHROME + (rows.count === 0 ? 52 : rows.height + (rows.count > 1 ? MORE_ROW : 0));
   return (
     <section className={`flex min-h-0 shrink-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS} ${className}`} style={{ maxHeight, minHeight }}>
-      <h2 className="mb-2 flex shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground">
-        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES[tone]}`}><Icon className="h-5 w-5" /></span>
-        <span className="flex-1 uppercase tracking-[0.14em]">{title}</span>
+      <h2 className={`mb-2 flex shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label}`}>
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES[tone]}`}><Icon className="h-[1.1rem] w-[1.1rem]" /></span>
+        <span className="flex-1">{title}</span>
         {aside}
       </h2>
       {children}
@@ -199,7 +201,7 @@ function Card({ title, Icon, children, className = "", tone = "primary", aside, 
 }
 
 function Empty({ children }: { children: React.ReactNode }) {
-  return <p className="py-2 text-xl text-muted-foreground">{children}</p>;
+  return <p className={`py-2 text-muted-foreground ${KIOSK_TEXT.body}`}>{children}</p>;
 }
 
 /**
@@ -273,8 +275,8 @@ function FitList<T>({ items, rowHeight, keyOf, render, more }: {
 
 function MoreButton({ hidden, label, onClick }: { hidden: number; label: string; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="flex h-11 w-full items-center gap-2 rounded-2xl px-3 text-lg font-bold text-primary active:bg-primary/10">
-      + {hidden} more <span className="font-semibold text-muted-foreground">· {label}</span> <ChevronRight className="ml-auto h-6 w-6" />
+    <button type="button" onClick={onClick} className="flex h-12 w-full items-center gap-2 rounded-2xl px-3 text-base font-semibold text-primary active:bg-primary/10">
+      + {hidden} more <span className="font-normal text-muted-foreground">· {label}</span> <ChevronRight className="ml-auto h-6 w-6" />
     </button>
   );
 }
@@ -325,7 +327,7 @@ function PagedList({ rows, resetKey, pager = "below" }: { rows: PagedRow[]; rese
   }, [rows, height, pagerHeight]);
 
   const shown = Math.min(page, pages.length - 1);
-  const button = `flex items-center justify-center gap-2 rounded-2xl text-xl font-bold disabled:opacity-35 ${side ? "h-14 w-full" : pager === "compact" ? "h-12 flex-1" : "h-14 flex-1"}`;
+  const button = `flex items-center justify-center gap-2 rounded-2xl text-base font-semibold disabled:opacity-35 ${side ? "h-12 w-full" : pager === "compact" ? "h-12 flex-1" : "h-12 flex-1"}`;
   return (
     <div ref={ref} className={`flex min-h-0 flex-1 overflow-hidden ${side ? "flex-row gap-5" : "flex-col"}`}>
       <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -334,16 +336,16 @@ function PagedList({ rows, resetKey, pager = "below" }: { rows: PagedRow[]; rese
       {pages.length > 1 && (
         <div style={side ? undefined : { height: pagerHeight }} className={`flex shrink-0 items-center gap-3 ${side ? "w-40 flex-col justify-center" : "pt-2"}`}>
           <button type="button" disabled={shown === 0} onClick={() => setPage(shown - 1)} className={`${button} bg-muted/70 active:bg-muted`}>
-            <ChevronLeft className="h-7 w-7" /> Back
+            <ChevronLeft className="h-6 w-6" /> Back
           </button>
-          <span className="w-24 text-center text-lg font-semibold tabular-nums text-muted-foreground">{shown + 1} of {pages.length}</span>
+          <span className="w-24 text-center text-base font-medium tabular-nums text-muted-foreground">{shown + 1} of {pages.length}</span>
           <button
             type="button"
             disabled={shown >= pages.length - 1}
             onClick={() => setPage(shown + 1)}
             className={`${button} bg-primary text-primary-foreground active:bg-primary/90`}
           >
-            Next <ChevronRight className="h-7 w-7" />
+            Next <ChevronRight className="h-6 w-6" />
           </button>
         </div>
       )}
@@ -392,7 +394,7 @@ function DoneButton({ chore }: { chore: KioskChore }) {
         onClick={() => void onTap()}
         disabled={step === "saving"}
         aria-label={step === "confirm" ? `Confirm ${chore.title} is done` : `Mark ${chore.title} done`}
-        className={`flex min-h-14 items-center gap-2 rounded-full px-4 text-lg font-bold transition-colors ${step === "idle"
+        className={`flex min-h-12 items-center gap-2 rounded-full px-4 text-base font-semibold transition-colors ${step === "idle"
           ? "border-2 border-emerald-500/40 text-emerald-700 active:bg-emerald-500/10 dark:text-emerald-400"
           : "bg-emerald-600 text-white shadow-md shadow-emerald-600/30"}`}
       >
@@ -403,22 +405,22 @@ function DoneButton({ chore }: { chore: KioskChore }) {
   );
 }
 
-function Avatar({ name, initials, color, size = "h-11 w-11 text-base" }: { name: string | null; initials: string | null; color: string | null; size?: string }) {
+function Avatar({ name, initials, color, size = "h-10 w-10 text-sm" }: { name: string | null; initials: string | null; color: string | null; size?: string }) {
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-bold ${size}`} style={personStyle(color)} aria-label={name ?? "Anyone"}>
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size}`} style={personStyle(color)} aria-label={name ?? "Anyone"}>
       {initials ?? "·"}
     </span>
   );
 }
 
-const CHORE_ROW = 66;
+const CHORE_ROW = KIOSK_ROW.normal;
 function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; showPerson?: boolean }) {
   return (
     <div className="flex w-full items-center gap-4 border-b border-border/60 last:border-0" style={{ height: CHORE_ROW }}>
       {showPerson && <Avatar name={chore.assigneeName} initials={chore.assigneeInitials} color={chore.assigneeColor} />}
-      <span className="min-w-0 flex-1 truncate text-xl font-semibold">{chore.title}</span>
-      {chore.awaitingApproval && <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-sm font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">Check pending</span>}
-      {chore.isOverdue && <span className="shrink-0 rounded-full bg-destructive/10 px-3 py-1 text-sm font-bold text-destructive">Overdue</span>}
+      <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row}`}>{chore.title}</span>
+      {chore.awaitingApproval && <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">Check pending</span>}
+      {chore.isOverdue && <span className="shrink-0 rounded-full bg-destructive/10 px-3 py-1 text-sm font-medium text-destructive">Overdue</span>}
       <DoneButton chore={chore} />
     </div>
   );
@@ -426,8 +428,10 @@ function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; showPerson?
 
 /** The house photo or a preset, covering the whole screen behind everything. */
 function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary; isDay: boolean; calm: boolean; now: Date }) {
-  const usePhoto = (summary.background ?? (summary.photoVersion ? "photo" : "sky")) === "photo" && !!summary.photoVersion;
-  const themed = !usePhoto && summary.background === "theme";
+  // No choice saved (or a photo that's gone): the household theme's own background.
+  const background = summary.background ?? (summary.photoVersion ? "photo" : "theme");
+  const usePhoto = background === "photo" && !!summary.photoVersion;
+  const themed = !usePhoto && (background === "theme" || background === "photo");
   return (
     <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
       {usePhoto ? (
@@ -437,7 +441,7 @@ function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary; isDay:
           className="h-full w-full scale-105 object-cover motion-safe:animate-[kiosk-drift_60s_ease-in-out_infinite_alternate]"
         />
       ) : (
-        <div className="h-full w-full" style={summary.background === "theme" ? themeBackdropStyle(themeById(summary.theme), isDay) : presetStyle(presetFor(summary.background, now), isDay)} />
+        <div className="h-full w-full" style={themed ? themeBackdropStyle(themeById(summary.theme), isDay) : presetStyle(presetFor(summary.background, now), isDay)} />
       )}
       {/* Shade the top for the clock and, on the busier tabs, everything a little more. */}
       {/* The theme background keeps its clock side deep already, so it needs only a little, or the pastels go murky. */}
@@ -456,15 +460,15 @@ function TopBar({ now, size }: { now: Date; size: "big" | "normal" | "compact" }
   const big = size === "big";
   const compact = size === "compact";
   return (
-    <header className={`flex shrink-0 justify-between gap-4 px-7 ${compact ? "items-center pb-2 pt-0.5" : big ? "items-start pb-5 pt-4" : "items-start pb-3 pt-2"} ${ON_PHOTO}`}>
-      <div className={compact ? "flex min-w-0 flex-wrap items-baseline gap-x-4" : ""}>
-        <p className={`font-serif font-semibold leading-[0.9] tracking-tight tabular-nums ${big ? "text-[7rem]" : compact ? "text-5xl" : "text-6xl"}`}>
-          {time}<span className={`ml-2 font-medium tracking-normal text-white/80 ${big ? "text-4xl" : "text-2xl"}`}>{meridiem}</span>
+    <header className={`flex shrink-0 justify-between gap-4 px-7 ${compact ? "items-center pb-2 pt-1.5" : big ? "items-start pb-4 pt-4" : "items-start pb-3 pt-3"} ${ON_PHOTO}`}>
+      <HoldToExit className={compact ? "flex min-w-0 flex-wrap items-baseline gap-x-4" : ""}>
+        <p className={`font-serif font-medium leading-[0.9] tracking-tight tabular-nums ${big ? "text-[5rem]" : compact ? "text-4xl" : "text-5xl"}`}>
+          {time}<span className={`ml-2 font-normal tracking-normal text-white/80 ${big ? "text-3xl" : "text-xl"}`}>{meridiem}</span>
         </p>
-        <p className={`truncate font-semibold text-white/90 ${big ? "mt-3 text-2xl" : compact ? "text-xl" : "mt-1 text-xl"}`}>
+        <p className={`truncate font-medium text-white/90 ${big ? "mt-2 text-xl" : compact ? "text-lg" : "mt-1 text-lg"}`}>
           {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
         </p>
-      </div>
+      </HoldToExit>
       {/* Weather lives on Home only. */}
     </header>
   );
@@ -488,10 +492,10 @@ function TodayRow({ item, now, today, colors, compact = false }: { item: TodayIt
     const work = isWorkEvent(item.event);
     return (
       <div style={color.vars} className={`flex w-full items-center ${compact ? "gap-3" : "gap-4"} ${isPast ? "opacity-45" : ""}`}>
-        <span className={`h-9 w-1.5 shrink-0 rounded-full ${color.dot} ${work ? "opacity-60" : ""}`} />
-        <span className={`shrink-0 font-bold tabular-nums ${compact ? "w-[5.5rem] text-base" : "w-28 text-lg"} ${color.text}`}>{eventTime(item.event)}</span>
+        <span className={`h-8 w-1.5 shrink-0 rounded-full ${color.dot} ${work ? "opacity-60" : ""}`} />
+        <span className={`shrink-0 ${KIOSK_TEXT.meta} ${compact ? "w-[5.25rem]" : "w-24"} ${color.text}`}>{eventTime(item.event)}</span>
         {work && <WorkMark className="h-5 w-5" />}
-        <span className={`min-w-0 flex-1 truncate ${compact ? "text-xl" : "text-2xl"} ${work ? WORK_TITLE : "font-medium"}`}>{item.event.title}</span>
+        <span className={`min-w-0 flex-1 truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} ${work ? WORK_TITLE : ""}`}>{item.event.title}</span>
         <PeopleDots event={item.event} className="h-3.5 w-3.5" />
       </div>
     );
@@ -500,10 +504,11 @@ function TodayRow({ item, now, today, colors, compact = false }: { item: TodayIt
     const { reminder } = item;
     const due = !reminder.doneToday && minutesSince(reminder.time, now) >= 0;
     return (
-      <div className={`flex w-full items-center gap-4 ${reminder.doneToday ? "opacity-45" : ""}`}>
-        <BellRing className={`h-6 w-6 shrink-0 ${due ? "text-violet-600 dark:text-violet-400" : "text-muted-foreground"}`} />
-        <span className="w-[6.25rem] shrink-0 text-lg font-bold tabular-nums text-violet-600 dark:text-violet-400">{reminderTimeLabel(reminder.time)}</span>
-        <span className={`min-w-0 flex-1 truncate text-2xl font-semibold ${reminder.doneToday ? "line-through" : ""}`}>{reminder.title}</span>
+      <div className={`flex w-full items-center ${compact ? "gap-3" : "gap-4"} ${reminder.doneToday ? "opacity-45" : ""}`}>
+        {/* Takes the event bar's 6px, so the time and title line up with the events' (overhanging into the gap, not out of the list). */}
+        <BellRing className={`-mr-[10px] h-4 w-4 shrink-0 ${due ? "text-violet-600 dark:text-violet-400" : "text-muted-foreground"}`} />
+        <span className={`${compact ? "w-[5.25rem]" : "w-24"} shrink-0 ${KIOSK_TEXT.meta} text-violet-600 dark:text-violet-400`}>{reminderTimeLabel(reminder.time)}</span>
+        <span className={`min-w-0 flex-1 truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} ${reminder.doneToday ? "line-through" : ""}`}>{reminder.title}</span>
         {reminder.personName && <Avatar name={reminder.personName} initials={reminder.personInitials} color={reminder.personColor} size="h-9 w-9 text-sm" />}
         {reminder.doneToday && <Check className="h-6 w-6 shrink-0 text-emerald-600" aria-label="Done" />}
       </div>
@@ -512,30 +517,40 @@ function TodayRow({ item, now, today, colors, compact = false }: { item: TodayIt
   const { task } = item;
   return (
     <div className="flex w-full items-center gap-4">
-      <Wrench className="h-6 w-6 shrink-0 text-muted-foreground" />
-      <span className={`w-[6.25rem] shrink-0 text-lg font-bold ${task.isOverdue ? "text-destructive" : "text-muted-foreground"}`}>
+      <Wrench className="h-5 w-5 shrink-0 text-muted-foreground" />
+      <span className={`w-24 shrink-0 ${KIOSK_TEXT.meta} ${task.isOverdue ? "text-destructive" : "text-muted-foreground"}`}>
         {task.isOverdue ? "Overdue" : shortDay(task.nextDueDate, today)}
       </span>
-      <span className="min-w-0 flex-1 truncate text-2xl font-semibold">{task.title}</span>
+      <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row}`}>{task.title}</span>
     </div>
   );
 }
 
 /** Home: a calm glance that fills the screen. Fixed heights, so it can be fitted exactly. */
 const HOME_GAP = 12;
-const HOME_ROW = { normal: 64, compact: 56 };
-const HOME_DAY_HEADING = 40;
-/** "Coming up" card padding plus its title row (which holds the "+N more" button). */
-const HOME_CARD_CHROME = { normal: 76, compact: 64 };
-const HOME_TILES = { normal: 96, compact: 76 };
+const HOME_ROW = KIOSK_ROW;
+const HOME_DAY_HEADING = 36;
+/** "Coming up" card padding plus its title row (which holds the "+N more" button): pt-3 + h-12 + mb-0.5 + pb-3, compact pt-2 + h-12 + pb-2. */
+const HOME_CARD_CHROME = { normal: 74, compact: 64 };
+const HOME_TILES = { normal: 80, compact: 68 };
 /** The clock and weather never get less than this; whatever Home doesn't need also goes to them. */
 /** compactWide: a short landscape window (1280x650 under the Kiosk mode strip) still fits the clock, date and weather in a line at 108. */
-const HERO_MIN = { tall: 220, wide: 150, compact: 96, compactWide: 108 };
+const HERO_MIN = { tall: 200, wide: 150, compact: 96, compactWide: 108 };
+/**
+ * Landscape: the clock, date and weather take just this much at the top of
+ * the left column (the owner found the old, stretchy hero mostly blank
+ * space); what's left goes to the forecast, today's chores and dinner.
+ */
+const HERO_WIDE = 156;
+/** Today's chores on Home (landscape): shown when at least this many fit. */
+const HOME_CHORES_MIN_ROWS = 2;
+/** That card's padding and title row. */
+const HOME_CHORES_CHROME = 64;
 /**
  * Portrait with something coming up: the clock takes this share of Home on a
  * busy day, up to the larger share on a quiet one, and the cards fill the rest.
  */
-const HERO_TALL_SHARE = { busy: 0.27, quiet: 0.48 };
+const HERO_TALL_SHARE = { busy: 0.22, quiet: 0.34 };
 /** A glance, not the calendar: on the tall tablet, at most this many rows of what's coming. */
 const HOME_TALL_MAX_ROWS = 6;
 /** Morning, midday and evening need about this much width. */
@@ -612,36 +627,42 @@ function fitHomeRows(rows: HomeRow[], space: number, maxItems: number): HomeFit 
  * height Home has left and scale to it (container units), so a quiet day
  * gets a big clock instead of empty glass.
  */
-function HomeHero({ summary, now, stacked, height }: {
+function HomeHero({ summary, now, stacked, height, modeLabel = false }: {
   summary: KioskSummary; now: Date;
+  /** Landscape: the fading "Kiosk mode" label lives on the hero's empty right side. */
+  modeLabel?: boolean;
   /** A fixed height (portrait with cards to fill); otherwise it takes whatever Home has left. */
   height?: number;
   /** Wide screens: the hero is a column, so the weather goes under the date. */
   stacked: boolean;
 }) {
   const { weather } = summary;
+  const canExit = useContext(ExitContext) !== undefined;
+  const label = modeLabel && <KioskModeBar exitHint={canExit} inHero />;
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
   // With no weather beside it, the clock can take more of the width.
-  const clock = stacked ? "min(47cqh, 30cqw, 18rem)" : `min(55cqh, ${weather ? 24 : 30}cqw, 18rem)`;
+  // Capped well below the old 18rem: big enough to read across the kitchen, not a poster.
+  const clock = stacked ? "min(47cqh, 30cqw, 9rem)" : `min(55cqh, ${weather ? 24 : 30}cqw, 10rem)`;
   const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   const clockText = (
-    <>
-      <p className="font-serif font-semibold leading-[0.9] tracking-tight tabular-nums" style={{ fontSize: clock }}>
-        {time}<span className="ml-[0.12em] font-medium tracking-normal text-white/80" style={{ fontSize: `calc(${clock} * 0.3)` }}>{meridiem}</span>
+    <HoldToExit>
+      <p className="font-serif font-medium leading-[0.9] tracking-tight tabular-nums" style={{ fontSize: clock }}>
+        {time}<span className="ml-[0.12em] font-normal tracking-normal text-white/80" style={{ fontSize: `calc(${clock} * 0.3)` }}>{meridiem}</span>
       </p>
-      <p className="mt-[0.3em] truncate font-semibold leading-tight text-white/90" style={{ fontSize: `max(1.125rem, calc(${clock} * 0.19))` }}>{date}</p>
-    </>
+      <p className="mt-[0.25em] truncate font-medium leading-tight text-white/90" style={{ fontSize: `max(1.125rem, calc(${clock} * 0.19))` }}>{date}</p>
+    </HoldToExit>
   );
   if (stacked) {
     return (
-      <section className={`flex min-h-0 min-w-0 flex-1 flex-col justify-center overflow-hidden px-3 ${ON_PHOTO}`} style={{ containerType: "size" }} aria-label="Clock and weather">
+      <section className={`relative flex min-h-0 min-w-0 flex-col justify-center overflow-hidden px-3 ${height ? "shrink-0" : "flex-1"} ${ON_PHOTO}`} style={{ containerType: "size", height }} aria-label="Clock and weather">
+        {label}
         <div className="relative min-w-0">
           {clockText}
           {weather && (
             <div className="mt-[0.6em] flex min-w-0 items-center gap-[0.5em]" style={{ fontSize: `max(1rem, calc(${clock} * 0.12))` }}>
               <WeatherPicture code={weather.code} isDay={weather.isDay} className="h-[2.6em] w-[2.6em] drop-shadow-md" />
-              <span className="font-serif text-[2.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
-              <span className="min-w-0 truncate font-semibold leading-snug">Now: {weatherWord(weather.code, weather.isDay)}<br />High {weather.highF}° · Low {weather.lowF}°</span>
+              <span className="font-serif text-[2.4em] font-medium leading-none tabular-nums">{weather.temperatureF}°</span>
+              <span className="min-w-0 truncate font-medium leading-snug">Now: {weatherWord(weather.code, weather.isDay)}<br />High {weather.highF}° · Low {weather.lowF}°</span>
             </div>
           )}
         </div>
@@ -649,20 +670,21 @@ function HomeHero({ summary, now, stacked, height }: {
     );
   }
   return (
-    <section className={`flex min-h-0 min-w-0 flex-col justify-center overflow-hidden px-3 ${height ? "shrink-0" : "flex-1"} ${ON_PHOTO}`} style={{ containerType: "size", height }} aria-label="Clock and weather">
-      {/* The weather centred beside the clock. */}
-      <div className="flex min-w-0 items-stretch justify-between gap-4">
+    <section className={`relative flex min-h-0 min-w-0 flex-col justify-center overflow-hidden px-3 ${height ? "shrink-0" : "flex-1"} ${ON_PHOTO}`} style={{ containerType: "size", height }} aria-label="Clock and weather">
+        {label}
+      {/* The weather right beside the clock, not pushed to the far edge with a gap between. */}
+      <div className="flex min-w-0 items-stretch gap-[clamp(1.5rem,4cqw,3rem)]">
         <div className="min-w-0">{clockText}</div>
-        <div className="flex shrink-0 flex-col items-end gap-3 text-right">
+        <div className="flex shrink-0 flex-col items-start gap-3 text-left">
           {weather && (
             // Readable across the room, never taller than the hero (it's ~7em tall), and gone when there's no room at all.
             <div className="my-auto [@container(max-height:100px)]:hidden" style={{ fontSize: `min(max(1rem, min(1.25rem, 3.2cqw), calc(${clock} * 0.12)), 14cqh)` }}>
-              <div className="flex items-center justify-end gap-[0.4em]">
+              <div className="flex items-center gap-[0.4em]">
                 <WeatherPicture code={weather.code} isDay={weather.isDay} className="h-[3em] w-[3em] drop-shadow-md" />
-                <span className="font-serif text-[3.4em] font-semibold leading-none tabular-nums">{weather.temperatureF}°</span>
+                <span className="font-serif text-[3.4em] font-medium leading-none tabular-nums">{weather.temperatureF}°</span>
               </div>
-              <p className="mt-[0.3em] font-semibold">Now: {weatherWord(weather.code, weather.isDay)}</p>
-              <p className="font-semibold text-white/85">High {weather.highF}° · Low {weather.lowF}°</p>
+              <p className="mt-[0.3em] font-medium">Now: {weatherWord(weather.code, weather.isDay)}</p>
+              <p className="font-medium text-white/85">High {weather.highF}° · Low {weather.lowF}°</p>
             </div>
           )}
         </div>
@@ -672,7 +694,7 @@ function HomeHero({ summary, now, stacked, height }: {
 }
 
 /** Dinner and chores, one tap from their tabs. */
-function HomeTiles({ summary, height, width, compact, onOpen }: { summary: KioskSummary; height: number; width: number; compact: boolean; onOpen: (tab: Tab) => void }) {
+function HomeTiles({ summary, height, width, compact, onOpen, dinnerOnly = false }: { summary: KioskSummary; height: number; width: number; compact: boolean; onOpen: (tab: Tab) => void; /** Today's chores are listed above already. */ dinnerOnly?: boolean }) {
   const todayDow = new Date(`${summary.today}T12:00:00`).getDay();
   const dinner = summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner");
   // Chores as who still has some, not every chore.
@@ -686,22 +708,22 @@ function HomeTiles({ summary, height, width, compact, onOpen }: { summary: Kiosk
   const tile = `flex min-w-0 items-center gap-3 rounded-[1.75rem] text-left active:opacity-80 ${compact ? "px-4" : "px-5"} ${GLASS}`;
   // Narrow tiles give the icon's room to the words.
   const icon = `shrink-0 items-center justify-center rounded-xl ${(width - HOME_GAP) / 2 < 220 ? "hidden" : "flex"} ${compact ? "h-9 w-9" : "h-11 w-11"}`;
-  const label = "truncate text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground";
+  const label = `truncate text-muted-foreground ${KIOSK_TEXT.label}`;
   return (
-    <div className="grid shrink-0 grid-cols-2 gap-3" style={{ height }}>
+    <div className={`grid shrink-0 gap-3 ${dinnerOnly ? "grid-cols-1" : "grid-cols-2"}`} style={{ height }}>
       <button type="button" onClick={() => onOpen("meals")} className={tile}>
-        <span className={`${icon} ${TONES.amber}`}><UtensilsCrossed className="h-5 w-5" /></span>
+        <span className={`${icon} ${TONES.accent}`}><UtensilsCrossed className="h-5 w-5" /></span>
         <span className="min-w-0 flex-1">
           <span className={`block ${label}`}>Dinner</span>
-          <span className={`block truncate font-semibold ${compact ? "text-lg" : "text-xl"} ${dinner ? "" : "text-muted-foreground"}`}>{dinner ? dinner.meal : "Not planned yet"}</span>
+          <span className={`block truncate ${compact ? "text-base" : "text-lg"} ${dinner ? "" : "text-muted-foreground"}`}>{dinner ? dinner.meal : "Not planned yet"}</span>
         </span>
       </button>
-      <button type="button" onClick={() => onOpen("chores")} className={tile}>
-        <span className={`${icon} ${TONES.green}`}><ListChecks className="h-5 w-5" /></span>
+      {!dinnerOnly && <button type="button" onClick={() => onOpen("chores")} className={tile}>
+        <span className={`${icon} ${TONES.secondary}`}><ListChecks className="h-5 w-5" /></span>
         <span className="min-w-0 flex-1">
           <span className={`block ${label}`}>{choresByPerson.length ? "Chores left" : "Chores"}</span>
           {choresByPerson.length === 0 ? (
-            <span className={`block truncate font-semibold ${compact ? "text-lg" : "text-xl"}`}>All done 🎉</span>
+            <span className={`block truncate ${compact ? "text-base" : "text-lg"}`}>All done 🎉</span>
           ) : (width - HOME_GAP) / 2 < 150 + 64 * choresByPerson.length ? (
             // Not room for everyone's count: their faces, overlapping, and the total.
             <span className="mt-0.5 flex min-w-0 items-center gap-2">
@@ -710,12 +732,12 @@ function HomeTiles({ summary, height, width, compact, onOpen }: { summary: Kiosk
                   <Avatar key={person.name} name={person.name} initials={person.initials} color={person.color} size={`${compact ? "h-7 w-7 text-xs" : "h-8 w-8 text-sm"} ring-2 ring-white dark:ring-neutral-900`} />
                 ))}
               </span>
-              <span className={`truncate font-semibold tabular-nums ${compact ? "text-lg" : "text-xl"}`}>{summary.chores.length}</span>
+              <span className={`truncate font-medium tabular-nums ${compact ? "text-base" : "text-lg"}`}>{summary.chores.length}</span>
             </span>
           ) : (
             <span className="mt-0.5 flex min-w-0 items-center gap-x-3">
               {choresByPerson.map(person => (
-                <span key={person.name} className={`flex shrink-0 items-center gap-1.5 font-semibold tabular-nums ${compact ? "text-lg" : "text-xl"}`}>
+                <span key={person.name} className={`flex shrink-0 items-center gap-1.5 font-medium tabular-nums ${compact ? "text-base" : "text-lg"}`}>
                   <Avatar name={person.name} initials={person.initials} color={person.color} size={compact ? "h-7 w-7 text-xs" : "h-8 w-8 text-sm"} />
                   {person.count}
                 </span>
@@ -724,13 +746,42 @@ function HomeTiles({ summary, height, width, compact, onOpen }: { summary: Kiosk
           )}
         </span>
         <ChevronRight className="h-6 w-6 shrink-0 text-muted-foreground" />
-      </button>
+      </button>}
     </div>
   );
 }
 
+/**
+ * Landscape Home: today's chores as a short list with Done buttons, filling
+ * the left column's spare room. Whole rows only; what doesn't fit is a
+ * "+N more" button in the title row (like Coming up), so no row is spent on it.
+ */
+function HomeChores({ summary, height, onOpen }: { summary: KioskSummary; height: number; onOpen: (tab: Tab) => void }) {
+  const fits = Math.max(1, Math.floor((height - HOME_CHORES_CHROME) / CHORE_ROW));
+  const shown = summary.chores.slice(0, fits);
+  const hidden = summary.chores.length - shown.length;
+  return (
+    <section className={`flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[1.75rem] px-5 pb-2 pt-2 ${GLASS}`} style={{ height }} aria-label="Chores today">
+      <h2 className={`flex h-12 shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label}`}>
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.secondary}`}><ListChecks className="h-[1.1rem] w-[1.1rem]" /></span>
+        <span className="flex-1 truncate">Chores today</span>
+        {hidden > 0 ? (
+          <button type="button" onClick={() => onOpen("chores")} className={`-mr-2 flex h-12 shrink-0 items-center gap-1.5 rounded-2xl px-3 normal-case tracking-normal text-primary active:bg-primary/10 ${KIOSK_TEXT.button}`}>
+            +{hidden} more <ChevronRight className="h-5 w-5" />
+          </button>
+        ) : (
+          <span className="font-medium tabular-nums">{summary.chores.length} left</span>
+        )}
+      </h2>
+      <ul>
+        {shown.map(chore => <li key={chore.id} style={{ height: CHORE_ROW }} className="flex items-center"><ChoreRow chore={chore} /></li>)}
+      </ul>
+    </section>
+  );
+}
+
 function DayHeading({ children }: { children: React.ReactNode }) {
-  return <p className="w-full pt-2 text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">{children}</p>;
+  return <p className={`w-full pt-2 text-muted-foreground ${KIOSK_TEXT.label}`}>{children}</p>;
 }
 
 function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
@@ -766,7 +817,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
     const result: HomeRow[] = upcoming.map(item => row(item));
     const tomorrowEvents = eventsOnDay(summary.calendar.events, tomorrow);
     if (tomorrowEvents.length > 0) {
-      if (result.length === 0) result.push({ key: "nothing-today", height: rowHeight, note: true, node: <p className="text-xl text-muted-foreground">Nothing else today.</p> });
+      if (result.length === 0) result.push({ key: "nothing-today", height: rowHeight, note: true, node: <p className={`text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing else today.</p> });
       result.push({ key: "h-tomorrow", height: HOME_DAY_HEADING, heading: true, node: <DayHeading>Tomorrow</DayHeading> });
       result.push(...tomorrowEvents.map(event => row({ kind: "event", key: `t${event.id}`, sort: "", event }, false)));
     }
@@ -775,12 +826,12 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
       const day = addDays(today, n);
       const dayEvents = eventsOnDay(summary.calendar.events, day);
       if (dayEvents.length === 0) continue;
-      if (result.length === 0) result.push({ key: "nothing-soon", height: rowHeight, note: true, node: <p className="text-xl text-muted-foreground">Nothing else today.</p> });
+      if (result.length === 0) result.push({ key: "nothing-soon", height: rowHeight, note: true, node: <p className={`text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing else today.</p> });
       result.push({ key: `h-${day}`, height: HOME_DAY_HEADING, heading: true, extra: true, node: <DayHeading>{dayHeading(day, today)}</DayHeading> });
       result.push(...dayEvents.map(event => ({ ...row({ kind: "event", key: `d${day}${event.id}`, sort: "", event }, false), extra: true })));
     }
     // Shown only when everything above fits: says the list is complete rather than leaving bare glass.
-    if (result.length > 0) result.push({ key: "end", height: rowHeight, note: true, extra: true, node: <p className="text-xl text-muted-foreground">Nothing else this week.</p> });
+    if (result.length > 0) result.push({ key: "end", height: rowHeight, note: true, extra: true, node: <p className={`text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing else this week.</p> });
     return result;
   }, [summary.calendar.events, summary.reminders, today, tomorrow, now, rowHeight, colors, compact]);
 
@@ -813,17 +864,31 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
   let showTiles: boolean;
   let showForecast: boolean;
   let showLunch = false;
+  /** Landscape: the height of today's chores card, when it's shown. */
+  let homeChoresHeight: number | undefined;
   const fitComingUp = (space: number, maxItems: number) => {
     if (space < comingUpMin) return null;
     return rows.length === 0 ? { shown: [], hidden: 0, hiddenWork: 0, height: 52 } : fitHomeRows(rows, space - chrome, maxItems);
   };
   if (wide) {
-    // Two columns: clock, forecast, dinner and chores on the left; what's coming up on the right.
+    // Two columns: a compact clock, the forecast, today's chores and dinner on the left; what's coming up on the right.
     const columnWidth = (width - HOME_GAP) / 2;
-    let left = contentHeight - heroMin;
+    if (!compact) heroHeight = HERO_WIDE;
+    let left = contentHeight - (heroHeight ?? heroMin);
     showTiles = left >= tilesHeight + HOME_GAP;
     if (showTiles) left -= tilesHeight + HOME_GAP;
     showForecast = hasForecast && columnWidth >= FORECAST_MIN_WIDTH && left >= forecastHeight + HOME_GAP;
+    if (showForecast) left -= forecastHeight + HOME_GAP;
+    // The rest of the column lists today's chores (when a couple fit). Otherwise
+    // the clock stays this size (a growing clock is what read as blank space)
+    // and the photo shows above the tiles, unless the clock is all there is.
+    const choresSpace = left - HOME_GAP;
+    if (!compact && summary.chores.length > 0 && choresSpace >= HOME_CHORES_CHROME + HOME_CHORES_MIN_ROWS * CHORE_ROW) {
+      // Whole rows only, so the card ends at its last row and the dinner tile sits at the bottom.
+      homeChoresHeight = HOME_CHORES_CHROME + Math.min(summary.chores.length, Math.floor((choresSpace - HOME_CHORES_CHROME) / CHORE_ROW)) * CHORE_ROW;
+    } else if (!showForecast) {
+      heroHeight = undefined;
+    }
     // Lunch heads the right column on school mornings, over what's coming up.
     showLunch = lunches.length > 0 && contentHeight >= lunchHeight + HOME_GAP + comingUpMin;
     comingUp = fitComingUp(contentHeight - (showLunch ? lunchHeight + HOME_GAP : 0), Infinity);
@@ -860,11 +925,11 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
 
   const comingUpCard = comingUp && (
     <section className={`flex shrink-0 flex-col rounded-[1.75rem] ${compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"} ${GLASS}`} style={{ height: comingUpFill ?? chrome + comingUp.height }} aria-label="Coming up">
-      <h2 className={`flex h-12 shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground ${compact ? "" : "mb-1"}`}>
-        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${TONES.primary}`}><CalendarDays className="h-5 w-5" /></span>
-        <span className="flex-1 truncate uppercase tracking-[0.14em]">Coming up</span>
+      <h2 className={`flex h-12 shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label} ${compact ? "" : "mb-0.5"}`}>
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.primary}`}><CalendarDays className="h-[1.1rem] w-[1.1rem]" /></span>
+        <span className="flex-1 truncate">Coming up</span>
         {(comingUp.hidden > 0 || comingUp.hiddenWork > 0) && (
-          <button type="button" onClick={() => onOpen("calendar")} className="-mr-2 flex h-12 shrink-0 items-center gap-1.5 rounded-2xl px-3 text-lg font-bold normal-case tracking-normal text-primary active:bg-primary/10">
+          <button type="button" onClick={() => onOpen("calendar")} className="-mr-2 flex h-12 shrink-0 items-center gap-1.5 rounded-2xl px-3 text-base font-semibold normal-case tracking-normal text-primary active:bg-primary/10">
             {comingUp.hidden > 0 && <span>+{comingUp.hidden}{compact ? "" : " more"}</span>}
             {comingUp.hidden > 0 && comingUp.hiddenWork > 0 && <span className="text-muted-foreground">·</span>}
             {comingUp.hiddenWork > 0 && <span className="flex items-center gap-1 text-muted-foreground"><WorkMark className="h-4 w-4" />+{comingUp.hiddenWork}{compact ? "" : " work"}</span>}
@@ -873,7 +938,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
         )}
       </h2>
       {rows.length === 0 ? (
-        <p className="flex h-[52px] items-center text-xl text-muted-foreground">
+        <p className={`flex h-[52px] items-center text-muted-foreground ${KIOSK_TEXT.body}`}>
           {calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today." : "No calendar yet. Add one in Settings → Calendar & weather."}
         </p>
       ) : (
@@ -886,7 +951,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
   const timerGrid = timerLayout && (
     <TimerGrid timers={timers} onRemove={onRemoveTimer} cols={timerLayout.cols} size={timerLayout.size} shown={timerLayout.shown} glass={GLASS} />
   );
-  const tiles = showTiles && <HomeTiles summary={summary} height={tilesHeight} width={wide ? (width - HOME_GAP) / 2 : width} compact={compact} onOpen={onOpen} />;
+  const tiles = showTiles && <HomeTiles summary={summary} height={tilesHeight} width={wide ? (width - HOME_GAP) / 2 : width} compact={compact} onOpen={onOpen} dinnerOnly={homeChoresHeight !== undefined} />;
   const forecast = showForecast && <TodayWeather parts={parts} recess={recess} glass={GLASS} height={forecastHeight} />;
   const lunchCard = showLunch && <LunchCard lunches={lunches} glass={GLASS} compact={compact} height={lunchHeight} />;
 
@@ -898,8 +963,11 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
             <div className={`grid min-h-0 flex-1 gap-3 ${comingUpCard ? "grid-cols-2" : "grid-cols-1"}`}>
               <div className="flex min-h-0 min-w-0 flex-col gap-3">
                 {/* Weather beside the clock, big enough to read across the room, when the column is wide enough; a short window has no height to stack them either. */}
-                <HomeHero summary={summary} now={now} stacked={!compact && (width - HOME_GAP) / 2 < HERO_SIDE_BY_SIDE_MIN_WIDTH} />
+                <HomeHero summary={summary} now={now} height={heroHeight} modeLabel stacked={!compact && (width - HOME_GAP) / 2 < HERO_SIDE_BY_SIDE_MIN_WIDTH} />
                 {forecast}
+                {homeChoresHeight !== undefined && <HomeChores summary={summary} height={homeChoresHeight} onOpen={onOpen} />}
+                {/* The tiles sit at the bottom under a fixed-height clock (its gap cancelled, so the column adds up). */}
+                {heroHeight !== undefined && <div className="-mt-3 min-h-0 flex-1" aria-hidden="true" />}
                 {tiles}
               </div>
               {comingUpCard && <div className="flex min-h-0 min-w-0 flex-col gap-3">{lunchCard}{comingUpCard}</div>}
@@ -908,7 +976,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
           </>
         ) : (
           <>
-            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} />
+            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} modeLabel={shape.wide} />
             {timerGrid}
             {lunchCard}
             {comingUpCard}
@@ -946,10 +1014,10 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
         heading: true,
         height: 60,
         node: (
-          <h2 className="flex w-full items-center gap-3 pt-2 text-xl font-bold">
+          <h2 className="flex w-full items-center gap-3 pt-2 text-lg font-semibold">
             <Avatar name={person} initials={chores[0].assigneeInitials} color={chores[0].assigneeColor} size="h-10 w-10 text-sm" />
             {person}
-            <span className="rounded-full bg-muted px-3 py-0.5 text-base font-bold tabular-nums">{chores.length}</span>
+            <span className="rounded-full bg-muted px-3 py-0.5 text-base font-medium tabular-nums">{chores.length}</span>
           </h2>
         ),
       },
@@ -984,7 +1052,7 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
           </>
         )}
         {rows.length === 0
-          ? <div className="flex h-20 shrink-0 items-center text-2xl text-muted-foreground">Nothing due. Nice work, everyone. 🎉</div>
+          ? <div className={`flex h-20 shrink-0 items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing due. Nice work, everyone. 🎉</div>
           : <PagedList rows={rows} pager={pagerFor(shape)} />}
       </section>
       {sheet}
@@ -1005,7 +1073,7 @@ function mealsFit(height: number, wide: boolean): { types: string[]; lines: numb
     // Panel and day padding, the day's name, then per meal: its label and ~25 px lines, 8 px apart.
     const inner = height - 76;
     const perMeal = Math.floor(((inner - 24) / 3 - 16) / 25);
-    if (perMeal >= 1) return { types: MEAL_ORDER, lines: Math.min(2, perMeal) };
+    if (perMeal >= 1) return { types: MEAL_ORDER, lines: Math.min(3, perMeal) };
     return { types: ["dinner"], lines: Math.max(1, Math.min(3, Math.floor((inner - 24) / 25))) };
   }
   // Header row and padding, then seven rows 6 px apart, ~28 px a line.
@@ -1016,13 +1084,13 @@ function mealsFit(height: number, wide: boolean): { types: string[]; lines: numb
 /** A meal with recipe steps opens guided cooking; the rest are plain text. */
 function MealName({ meal, className, onCook }: { meal: KioskMeal | undefined; className: string; onCook: (meal: KioskMeal) => void }) {
   if (!meal) return <span className={`${className} text-muted-foreground/70`}>—</span>;
-  if (!meal.hasRecipe) return <span className={`${className} font-semibold`}>{meal.meal}</span>;
+  if (!meal.hasRecipe) return <span className={className}>{meal.meal}</span>;
   // The clamp sits on the inner text (a `block` button would override its
   // display and let a long name wrap past its fixed row), and the button's
   // py-3/-my-3 makes the tap area 24 px taller than the text without moving it.
   return (
     <button type="button" onClick={() => onCook(meal)} aria-label={`Cook ${meal.meal}`} className="-my-3 block w-full min-w-0 rounded-lg py-3 text-left active:bg-primary/10">
-      <span className={`${className} font-semibold text-primary underline decoration-primary/40 decoration-2 underline-offset-4`}>
+      <span className={`${className} font-medium text-primary underline decoration-primary/40 decoration-2 underline-offset-4`}>
         <ChefHat className="mr-1.5 inline h-[1em] w-[1em] align-[-0.125em]" />{meal.meal}
       </span>
     </button>
@@ -1042,15 +1110,15 @@ function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wide: bool
           const isToday = dow === todayDow;
           return (
             <div key={dow} className={`flex min-h-0 min-w-0 flex-col gap-2 rounded-2xl p-3 ${isToday ? "bg-primary/12 ring-1 ring-primary/35" : "odd:bg-muted/40"}`}>
-              <p className="text-xl font-bold leading-tight">
+              <p className="text-lg font-semibold leading-tight">
                 {new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}
-                {isToday && <span className="ml-2 text-xs font-bold uppercase tracking-wide text-primary">Today</span>}
+                {isToday && <span className="ml-2 text-xs font-semibold uppercase tracking-wide text-primary">Today</span>}
               </p>
               {types.map(type => {
                 const meal = summary.meals.find(item => item.dayOfWeek === dow && item.mealType === type);
                 return (
                   <div key={type} className="min-h-0 flex-1 overflow-hidden">
-                    <p className="text-xs font-bold uppercase tracking-[0.12em] text-muted-foreground">{type}</p>
+                    <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">{type}</p>
                     <MealName meal={meal} onCook={onCook} className={`${CLAMP[lines]} text-lg leading-snug`} />
                   </div>
                 );
@@ -1063,7 +1131,7 @@ function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wide: bool
   }
   return (
     <section ref={ref} className={`flex h-full flex-col rounded-[1.75rem] px-5 py-3 ${GLASS}`}>
-      <div className="grid shrink-0 grid-cols-[7.5rem_repeat(3,minmax(0,1fr))] gap-3 px-3 pb-2 text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">
+      <div className="grid shrink-0 grid-cols-[7.5rem_repeat(3,minmax(0,1fr))] gap-3 px-3 pb-2 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
         <span />
         {MEAL_ORDER.map(type => <span key={type}>{type}</span>)}
       </div>
@@ -1073,14 +1141,14 @@ function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wide: bool
           const isToday = dow === todayDow;
           return (
             <li key={dow} className={`grid min-h-0 grid-cols-[7.5rem_repeat(3,minmax(0,1fr))] items-center gap-3 rounded-2xl px-3 ${isToday ? "bg-primary/12 ring-1 ring-primary/35" : "odd:bg-muted/40"}`}>
-              <span className="text-xl font-bold leading-tight">
+              <span className="text-lg font-semibold leading-tight">
                 {new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short" })}
-                {isToday && <span className="block text-xs font-bold uppercase tracking-wide text-primary">Today</span>}
+                {isToday && <span className="block text-xs font-semibold uppercase tracking-wide text-primary">Today</span>}
               </span>
               {MEAL_ORDER.map(type => {
                 const meal = summary.meals.find(item => item.dayOfWeek === dow && item.mealType === type);
                 return (
-                  <MealName key={type} meal={meal} onCook={onCook} className={`${CLAMP[lines]} text-xl leading-snug`} />
+                  <MealName key={type} meal={meal} onCook={onCook} className={`${CLAMP[lines]} text-lg leading-snug`} />
                 );
               })}
             </li>
@@ -1092,19 +1160,38 @@ function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wide: bool
 }
 
 /**
- * The way back to the app. With an exit PIN set it always asks for it; with
- * none, it only shows on a browser that's also signed in to HomeHub, so the
- * kids' tablet never gets a button to a sign-in page.
+ * The way back to the app: hold the clock for a moment. With an exit PIN set
+ * it always asks for it; with none, it only works on a browser that's also
+ * signed in to HomeHub, so the kids' tablet never gets a way to a sign-in
+ * page. (It used to be a small icon in a strip across the top; the family
+ * wanted the strip gone.)
  */
-function ExitButton({ pinSet, onAsk }: { pinSet: boolean; onAsk: () => void }) {
-  // A small, dim icon in the corner: easy for a parent to find, not a big
-  // target for kids. The invisible margin keeps it an easy tap anyway.
-  const className = "relative -mr-2 flex h-9 w-9 items-center justify-center rounded-full text-white/45 transition-colors before:absolute before:-inset-1.5 active:bg-white/15 active:text-white/80";
-  const icon = <LogOut className="h-[1.1rem] w-[1.1rem]" />;
-  if (pinSet) {
-    return <button type="button" onClick={onAsk} className={className} aria-label="Exit the wall screen" title="Exit" data-testid="kiosk-exit">{icon}</button>;
-  }
-  return <a href="/" className={className} aria-label="Exit the wall screen" title="Exit" data-testid="kiosk-exit">{icon}</a>;
+const ExitContext = createContext<(() => void) | undefined>(undefined);
+const HOLD_TO_EXIT_MS = 900;
+
+function HoldToExit({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  const onExit = useContext(ExitContext);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  if (!onExit) return <div className={className}>{children}</div>;
+  const cancel = () => window.clearTimeout(timer.current);
+  return (
+    <div
+      className={`touch-none ${className}`}
+      data-testid="kiosk-exit"
+      role="button"
+      tabIndex={0}
+      aria-label="Exit the wall screen (hold the clock)"
+      onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onExit(); } }}
+      onPointerDown={() => { cancel(); timer.current = window.setTimeout(onExit, HOLD_TO_EXIT_MS); }}
+      onPointerUp={cancel}
+      onPointerLeave={cancel}
+      onPointerCancel={cancel}
+      onContextMenu={event => event.preventDefault()}
+    >
+      {children}
+    </div>
+  );
 }
 
 const SAVED_SUMMARY_KEY = "homehub-kiosk-last-summary";
@@ -1172,28 +1259,28 @@ function ExitPinPad({ onClose, compact = false }: { onClose: () => void; compact
   };
 
   const press = (digit: string) => { setMessage(null); setPin(current => (current.length < 8 ? current + digit : current)); };
-  const keyHeight = compact ? "h-14" : "h-20";
-  const key = `flex ${keyHeight} items-center justify-center rounded-3xl bg-muted/70 text-4xl font-semibold active:bg-muted`;
+  const keyHeight = compact ? "h-14" : "h-16";
+  const key = `flex ${keyHeight} items-center justify-center rounded-3xl bg-muted/70 text-3xl font-medium tabular-nums active:bg-muted`;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-md" role="dialog" aria-modal="true" aria-label="Enter the exit PIN">
-      <div className={`rounded-[2rem] ${compact ? "flex items-center gap-6 p-5" : "w-[26rem] p-6"} ${GLASS} bg-white/90 dark:bg-neutral-900/85`}>
+      <div className={`rounded-[2rem] ${compact ? "flex items-center gap-6 p-5" : "w-[24rem] p-6"} ${GLASS} bg-white/90 dark:bg-neutral-900/85`}>
         <div className={compact ? "flex w-56 flex-col" : ""}>
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-2xl font-bold">Exit PIN</h2>
-            <button type="button" onClick={onClose} aria-label="Cancel" className="flex h-12 w-12 items-center justify-center rounded-full active:bg-muted"><X className="h-7 w-7" /></button>
+            <h2 className="text-xl font-semibold">Exit PIN</h2>
+            <button type="button" onClick={onClose} aria-label="Cancel" className="flex h-12 w-12 items-center justify-center rounded-full active:bg-muted"><X className="h-6 w-6" /></button>
           </div>
           <div className="mb-2 flex h-10 items-center justify-center gap-3" aria-label={`${pin.length} digits entered`}>
             {Array.from({ length: Math.max(4, pin.length) }, (_, index) => (
               <span key={index} className={`h-4 w-4 rounded-full ${index < pin.length ? "bg-foreground" : "bg-muted-foreground/30"}`} />
             ))}
           </div>
-          <p role="alert" className={`mb-3 text-center text-base font-semibold text-destructive ${compact ? "min-h-6 leading-snug" : "h-6"}`}>{message}</p>
+          <p role="alert" className={`mb-3 text-center text-base font-medium text-destructive ${compact ? "min-h-6 leading-snug" : "h-6"}`}>{message}</p>
         </div>
         <div className={`grid grid-cols-3 ${compact ? "w-72 gap-2" : "gap-3"}`}>
           {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map(digit => (
             <button key={digit} type="button" className={key} onClick={() => press(digit)}>{digit}</button>
           ))}
-          <button type="button" className={key} onClick={() => setPin(current => current.slice(0, -1))} aria-label="Delete"><Delete className="h-8 w-8" /></button>
+          <button type="button" className={key} onClick={() => setPin(current => current.slice(0, -1))} aria-label="Delete"><Delete className="h-7 w-7" /></button>
           <button type="button" className={key} onClick={() => press("0")}>0</button>
           <button
             type="button"
@@ -1202,7 +1289,7 @@ function ExitPinPad({ onClose, compact = false }: { onClose: () => void; compact
             aria-label="Enter"
             className={`flex ${keyHeight} items-center justify-center rounded-3xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-40`}
           >
-            {busy ? <Loader2 className="h-8 w-8 animate-spin" /> : <Check className="h-9 w-9" />}
+            {busy ? <Loader2 className="h-7 w-7 animate-spin" /> : <Check className="h-8 w-8" />}
           </button>
         </div>
       </div>
@@ -1219,7 +1306,7 @@ function NightClock({ now, onWake }: { now: Date; onWake: () => void }) {
       aria-label="Wake the screen"
     >
       <Moon className="mb-6 h-10 w-10" />
-      <span className="font-serif text-8xl font-bold tabular-nums">
+      <span className="font-serif text-8xl font-medium tabular-nums">
         {now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
       </span>
       <span className="mt-4 text-2xl">Tap to wake</span>
@@ -1230,7 +1317,7 @@ function NightClock({ now, onWake }: { now: Date; onWake: () => void }) {
 function Notice({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background px-10 text-center">
-      <h1 className="font-serif text-4xl font-bold">{title}</h1>
+      <h1 className="font-serif text-4xl font-semibold">{title}</h1>
       <div className="max-w-xl space-y-3 text-xl text-muted-foreground">{children}</div>
     </div>
   );
@@ -1525,17 +1612,21 @@ export default function Kiosk() {
   const isDark = kioskIsDark(summary.display, now, summary.weather ? summary.weather.isDay : null);
   // Anything but the tall portrait tablet: height is what runs out, so pinned alerts take less of it.
   const pinnedTight = !shape.tall || shape.wide;
-  const exit = summary.exitPinSet || signedInToApp ? <ExitButton pinSet={summary.exitPinSet === true} onAsk={() => setPinPadOpen(true)} /> : null;
+  const onExit = summary.exitPinSet || signedInToApp
+    ? () => { if (summary.exitPinSet) setPinPadOpen(true); else window.location.href = "/"; }
+    : undefined;
   return (
     <CompleteChoreContext.Provider value={completeChore}>
-    <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
+    <ExitContext.Provider value={onExit}>
+    <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
-      <KioskModeBar exit={exit} compact={shape.compact} />
+      {/* Floats over the top and fades away a few seconds after a tap: the screen is full-bleed. */}
+      {!(tab === "home" && shape.wide) && <KioskModeBar exitHint={!!onExit} />}
       {/* Home draws its own, bigger clock and weather. One slim line on a
           landscape or short screen while reminders or timers are pinned, so
           the tab keeps its room. */}
       {tab !== "home" && <TopBar now={now} size={shape.compact || (pinnedTight && (dueReminders.length > 0 || timers.length > 0)) ? "compact" : "normal"} />}
-      <div className={`shrink-0 empty:hidden ${tab === "home" ? "pt-1" : ""}`}>
+      <div className={`shrink-0 empty:hidden ${tab === "home" ? "pt-3" : ""}`}>
       {offline && (
         <p className="mx-4 mb-2 flex items-center gap-2 rounded-2xl bg-amber-100/95 px-5 py-2 text-lg font-semibold text-amber-900 dark:bg-amber-500/25 dark:text-amber-100">
           <WifiOff className="h-5 w-5" /> Offline. Showing the last update.
@@ -1566,10 +1657,10 @@ export default function Kiosk() {
             type="button"
             onClick={() => setTab(id)}
             aria-current={tab === id ? "page" : undefined}
-            className={`flex items-center justify-center rounded-[1.5rem] font-bold transition-colors ${NAV_BUTTON[shape.compact ? "compact" : "normal"]} ${tab === id ? "bg-primary text-primary-foreground shadow-md shadow-primary/30" : "text-muted-foreground active:bg-muted"}`}
+            className={`flex items-center justify-center rounded-[1.5rem] transition-colors ${NAV_BUTTON[shape.compact ? "compact" : "normal"]} ${tab === id ? "bg-primary text-primary-foreground shadow-md shadow-primary/30" : "text-muted-foreground active:bg-muted"}`}
           >
             <Icon className={NAV_ICON[shape.compact ? "compact" : "normal"]} />
-            <span className="max-w-full truncate px-0.5 text-[clamp(0.8rem,2.2vw,1.125rem)]">{label}</span>
+            <span className={`max-w-full truncate px-0.5 ${KIOSK_NAV.label}`}>{label}</span>
           </button>
         ))}
         <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => void voice.listen()} onStop={voice.stop} wake={<WakeIndicator status={wake} compact={shape.compact} />} wakeLabel={wakeLabel(wake)} />
@@ -1592,6 +1683,7 @@ export default function Kiosk() {
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
     </div>
+    </ExitContext.Provider>
     </CompleteChoreContext.Provider>
   );
 }

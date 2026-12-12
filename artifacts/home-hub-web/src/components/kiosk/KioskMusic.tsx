@@ -45,7 +45,7 @@ const GLASS = "border border-white/40 bg-white/72 shadow-[0_8px_32px_-12px_rgb(0
 /** A round 48 px button with just an icon. */
 const ICON_BUTTON = "flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-foreground active:bg-foreground/10 disabled:opacity-30";
 /** A 48 px pill button (Rooms, Fix, Play on…). */
-const PILL = "flex h-12 min-w-0 shrink-0 items-center gap-2 rounded-full px-4 text-base font-bold active:scale-95 disabled:opacity-50";
+const PILL = "flex h-12 min-w-0 shrink-0 items-center gap-2 rounded-full px-4 text-base font-semibold active:scale-95 disabled:opacity-50";
 const GAP_PX = 8;
 /** A list row (songs, places, the library): 64 px tall. */
 const ROW_PX = 64;
@@ -311,7 +311,7 @@ function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (
 function Heading({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="flex min-h-12 shrink-0 items-center gap-2">
-      <h2 className="min-w-0 flex-1 truncate text-xl font-bold text-foreground">{children}</h2>
+      <h2 className="min-w-0 flex-1 truncate text-xl font-semibold text-foreground">{children}</h2>
       {right}
     </div>
   );
@@ -338,7 +338,7 @@ function Row({ label, onClick, disabled, selected, busy, image, round, Icon, tit
         <span className={`block truncate text-base font-semibold leading-snug ${selected ? "text-primary" : "text-foreground"}`}>{title}</span>
         {detail && (
           <span className="flex items-center gap-1.5 text-sm text-foreground/70">
-            {badge && <span className="shrink-0 rounded-sm bg-foreground/20 px-1 text-xs font-bold text-foreground" aria-label="Explicit">{badge}</span>}
+            {badge && <span className="shrink-0 rounded-sm bg-foreground/20 px-1 text-xs font-semibold text-foreground" aria-label="Explicit">{badge}</span>}
             <span className="truncate">{detail}</span>
           </span>
         )}
@@ -424,7 +424,7 @@ function Shelf<T>({ shelf, width, px: fitPx, compact }: { shelf: ShelfSpec<T>; w
       <Heading right={(
         <>
           {shelf.onShowAll && shelf.items.length > cols && (
-            <button type="button" onClick={shelf.onShowAll} className="h-12 shrink-0 rounded-full px-3 text-sm font-bold text-foreground/70 active:bg-foreground/10">
+            <button type="button" onClick={shelf.onShowAll} className="h-12 shrink-0 rounded-full px-3 text-sm font-semibold text-foreground/70 active:bg-foreground/10">
               Show all
             </button>
           )}
@@ -1273,7 +1273,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           {head(null)}
           <div className="flex min-h-0 flex-1 gap-4">
             <div className="flex w-[38%] shrink-0 flex-col">
-              <h3 className="flex h-10 shrink-0 items-center text-lg font-bold">Top result</h3>
+              <h3 className="flex h-10 shrink-0 items-center text-lg font-semibold">Top result</h3>
               <button
                 type="button"
                 aria-label={`Top result: ${resultLabel(top)}`}
@@ -1283,9 +1283,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
               >
                 <Art src={top.imageUrl} round={top.type === "artist"} Icon={resultIcon(top.type)} className="h-20 w-20 shadow-md" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xl font-bold leading-tight text-foreground">{top.name}</span>
+                  <span className="block truncate text-xl font-semibold leading-tight text-foreground">{top.name}</span>
                   <span className="mt-1 flex items-center gap-1.5 text-sm text-foreground/70">
-                    {top.explicit && <span className="shrink-0 rounded-sm bg-foreground/20 px-1 text-xs font-bold text-foreground" aria-label="Explicit">E</span>}
+                    {top.explicit && <span className="shrink-0 rounded-sm bg-foreground/20 px-1 text-xs font-semibold text-foreground" aria-label="Explicit">E</span>}
                     <span className="truncate">{resultDetail(top)}</span>
                   </span>
                 </span>
@@ -1300,7 +1300,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
                 keyOf={item => `${item.type}:${item.id}`}
                 resetKey={`${search.query}|${resultKind}`}
                 maxCols={1}
-                head={arrows => <div className="flex h-10 shrink-0 items-center"><h3 className="flex-1 text-lg font-bold">Songs and more</h3>{arrows}</div>}
+                head={arrows => <div className="flex h-10 shrink-0 items-center"><h3 className="flex-1 text-lg font-semibold">Songs and more</h3>{arrows}</div>}
                 render={item => resultRow(item, resultDetail(item))}
               />
             </div>
@@ -1482,7 +1482,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       {retry && instead && (
         <button type="button" onClick={() => void retryOn(instead)} disabled={disabledNow}
           aria-label={`Play ${retry.what.label === MOVED ? "the music" : retry.what.label} on ${instead.name} instead`}
-          className="flex h-12 min-w-0 max-w-[14rem] items-center gap-2 rounded-full bg-primary px-4 text-base font-bold text-primary-foreground active:scale-95 disabled:opacity-50">
+          className="flex h-12 min-w-0 max-w-[14rem] items-center gap-2 rounded-full bg-primary px-4 text-base font-semibold text-primary-foreground active:scale-95 disabled:opacity-50">
           {playingKey === instead.key ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : null}
           <span className="truncate">Play on {instead.name}</span>
         </button>
@@ -1577,7 +1577,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     <div className="absolute inset-0 z-20 flex flex-col overflow-hidden rounded-2xl border border-white/40 bg-white/92 shadow-2xl backdrop-blur-2xl dark:border-white/10 dark:bg-neutral-950/92" role="dialog" aria-label="Now playing">
       <div className={`flex shrink-0 items-center gap-2 px-2 ${compactNow ? "h-12" : "h-14"}`}>
         <button type="button" aria-label="Close what's playing" onClick={() => setNowOpen(false)} className={ICON_BUTTON}><ChevronDown className="h-7 w-7" /></button>
-        <span className="min-w-0 flex-1 truncate text-center text-sm font-bold uppercase tracking-wider text-foreground/70">Now playing</span>
+        <span className="min-w-0 flex-1 truncate text-center text-sm font-semibold uppercase tracking-wider text-foreground/70">Now playing</span>
         <span className="w-12" />
       </div>
       {notice}
@@ -1585,7 +1585,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         <Art src={shown?.imageUrl} px={nowArt} className="rounded-lg shadow-xl" />
         <div className={`flex min-w-0 flex-col ${compactNow ? "max-w-3xl flex-1 gap-2" : landscapeNow ? "max-w-xl flex-1 gap-4" : "w-full max-w-xl gap-4"}`}>
           <div className="min-w-0">
-            <p className={compactNow ? "truncate text-xl font-bold leading-tight text-foreground" : "line-clamp-2 text-2xl font-bold leading-tight text-foreground"}>{title}</p>
+            <p className={compactNow ? "truncate text-xl font-semibold leading-tight text-foreground" : "line-clamp-2 text-2xl font-semibold leading-tight text-foreground"}>{title}</p>
             <p className={`truncate text-foreground/70 ${compactNow ? "text-base" : "text-lg"}`}>{subtitle}</p>
           </div>
           {percent !== null && progress !== null && spotifyNow?.durationMs ? (
@@ -1620,7 +1620,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         const on = section === id && !picker;
         return (
           <button key={id} type="button" onClick={() => goTo(id)} aria-current={on ? "page" : undefined} aria-label={tinyNav ? label : undefined}
-            className={`flex h-12 shrink-0 items-center gap-3 rounded-xl text-base font-bold ${tinyNav ? "w-12 justify-center" : `min-w-0 px-3 ${sideNav ? "" : "justify-center"}`} ${on ? "bg-foreground/10 text-foreground" : "text-foreground/65 active:bg-foreground/10"}`}>
+            className={`flex h-12 shrink-0 items-center gap-3 rounded-xl text-base font-semibold ${tinyNav ? "w-12 justify-center" : `min-w-0 px-3 ${sideNav ? "" : "justify-center"}`} ${on ? "bg-foreground/10 text-foreground" : "text-foreground/65 active:bg-foreground/10"}`}>
             <Icon className="h-6 w-6 shrink-0" strokeWidth={on ? 2.5 : 2} />
             {!tinyNav && <span className="truncate">{label}</span>}
           </button>
