@@ -6,6 +6,8 @@ import { PersonColorPicker } from "@/components/PersonColorPicker";
 import { personStyle, sameColor } from "@/lib/personColors";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 
+interface FamilyColor { color: string; themeColor: string; chosen: boolean }
+
 interface Member { id: string | number; name: string; color: string; photoUrl?: string | null }
 
 /**
@@ -21,25 +23,30 @@ export function FamilyColorsSection({ members, canEdit, canEditFamily = false }:
   const { theme } = useHouseholdTheme();
   const [confirming, setConfirming] = useState(false);
   const [applying, setApplying] = useState(false);
-  // "Family": the colour of calendar events that are for everyone (church, a family dinner).
-  const [familyColor, setFamilyColor] = useState<string | null>(null);
+  // "Family": the colour of calendar events that are for everyone (church, a family
+  // dinner). It follows the theme's own Family colour until a parent picks one.
+  const [family, setFamily] = useState<FamilyColor | null>(null);
   const [savingFamily, setSavingFamily] = useState(false);
   useEffect(() => {
     let live = true;
     fetch("/api/household/family-color", { cache: "no-store" })
       .then(response => (response.ok ? response.json() : null))
-      .then((body: { color?: string } | null) => { if (live && body?.color) setFamilyColor(body.color); })
+      .then((body: FamilyColor | null) => { if (live && body?.color) setFamily(body); })
       .catch(() => undefined);
     return () => { live = false; };
-  }, []);
-  const chooseFamily = async (color: string) => {
-    const before = familyColor;
-    setFamilyColor(color); setSavingFamily(true); setError(null);
+  }, [theme.id]);
+  // A hex picks that colour; null goes back to the theme's.
+  const chooseFamily = async (color: string | null) => {
+    const before = family;
+    if (family) setFamily({ ...family, color: color ?? family.themeColor, chosen: color !== null });
+    setSavingFamily(true); setError(null);
     try {
       const response = await fetch("/api/household/family-color", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ color }) });
-      if (!response.ok) throw new Error(((await response.json().catch(() => ({}))) as { error?: string }).error ?? "");
+      const body = await response.json().catch(() => ({})) as Partial<FamilyColor> & { error?: string };
+      if (!response.ok || !body.color) throw new Error(body.error ?? "");
+      setFamily(body as FamilyColor);
     } catch (err) {
-      setFamilyColor(before);
+      setFamily(before);
       setError((err as Error).message || "Couldn't change the Family colour.");
     } finally {
       setSavingFamily(false);
@@ -66,6 +73,8 @@ export function FamilyColorsSection({ members, canEdit, canEditFamily = false }:
         if (sameColor(member.color, color)) continue;
         await updateMember.mutateAsync({ id: member.id as never, data: { color } });
       }
+      // Family goes back to the theme's own colour too.
+      if (canEditFamily && family?.chosen) await chooseFamily(null);
     } catch {
       setError("Couldn't change everyone's colour. Some may have changed; try again.");
     } finally {
@@ -108,14 +117,21 @@ export function FamilyColorsSection({ members, canEdit, canEditFamily = false }:
         </div>
       )}
       <ul className="divide-y divide-border rounded-xl border border-border">
-        {familyColor && (
+        {family && (
           <li className="px-4 py-3">
             <div className="flex items-center gap-3">
-              <span className="flex h-10 min-w-10 shrink-0 items-center justify-center rounded-full px-3 text-sm font-bold" style={personStyle(familyColor)}>F</span>
+              <span className="flex h-10 min-w-10 shrink-0 items-center justify-center rounded-full px-3 text-sm font-bold" style={personStyle(family.color)}>F</span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">Family</span>
-                <span className="block truncate text-xs text-muted-foreground">Calendar events for everyone, shown once in this colour</span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {family.chosen ? "Calendar events for everyone, shown once in this colour" : `Calendar events for everyone · the ${theme.name} theme's colour`}
+                </span>
               </span>
+              {canEditFamily && family.chosen && (
+                <button type="button" onClick={() => void chooseFamily(null)} disabled={savingFamily} className="h-10 rounded-lg px-3 text-sm font-semibold text-muted-foreground hover:bg-muted disabled:opacity-60">
+                  Use the theme's
+                </button>
+              )}
               {canEditFamily && (
                 <button type="button" onClick={() => setOpen(open === "family" ? null : "family")} className="h-10 rounded-lg px-3 text-sm font-semibold text-primary hover:bg-primary/10">
                   {open === "family" ? "Done" : "Change"}
@@ -124,7 +140,7 @@ export function FamilyColorsSection({ members, canEdit, canEditFamily = false }:
             </div>
             {open === "family" && (
               <div className="mt-3">
-                <PersonColorPicker value={familyColor} onChange={color => void chooseFamily(color)} name="Family" usedFor="Used for calendar events that are for the whole family, here and on the wall screen." />
+                <PersonColorPicker value={family.color} onChange={color => void chooseFamily(color)} name="Family" usedFor="Used for calendar events that are for the whole family, here and on the wall screen." />
               </div>
             )}
           </li>

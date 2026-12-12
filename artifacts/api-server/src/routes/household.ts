@@ -34,7 +34,7 @@ import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, pars
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
 import { calendarSorter, getFamilyOnly, isCurrentEventKey, isCurrentSeriesKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
 import { FAMILY_ID, PEOPLE_KEY_PATTERN } from "../lib/calendarPeople";
-import { FamilyColorNeedsMigration, HEX_COLOR, getFamilyColor, saveFamilyColor } from "../lib/familyColor";
+import { FamilyColorNeedsMigration, HEX_COLOR, clearFamilyColor, getFamilyColor, getFamilyColorSetting, saveFamilyColor } from "../lib/familyColor";
 import { likelyDuplicates, mergeMembers, previewMemberMerge, type MergePlan } from "../lib/memberMerge";
 import { householdPeople, peopleAssigner } from "../lib/calendarPeopleService";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
@@ -1122,29 +1122,32 @@ router.put("/household/kiosk-display", async (req, res) => {
   }
 });
 
-/** GET /api/household/family-color — the colour of events for the whole family. */
+/** GET /api/household/family-color — the colour of events for the whole family: {color, themeColor, chosen}. */
 router.get("/household/family-color", async (_req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
-    res.json({ color: await getFamilyColor(scope.householdId) });
+    res.json(await getFamilyColorSetting(scope.householdId));
   } catch (err) {
     _req.log.error({ err }, "Failed to read the family colour");
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
-/** PUT /api/household/family-color {color} — household admins only. */
+/** PUT /api/household/family-color {color} — household admins only. {color: null} follows the theme again. */
 router.put("/household/family-color", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
     const color = req.body?.color;
-    if (typeof color !== "string" || !HEX_COLOR.test(color)) {
+    if (color === null) {
+      await clearFamilyColor(scope.householdId);
+    } else if (typeof color !== "string" || !HEX_COLOR.test(color)) {
       res.status(400).json({ error: "Pick a colour." });
       return;
+    } else {
+      await saveFamilyColor(scope.householdId, color);
     }
-    await saveFamilyColor(scope.householdId, color);
-    res.json({ color: color.toUpperCase() });
+    res.json(await getFamilyColorSetting(scope.householdId));
   } catch (err) {
     if (err instanceof FamilyColorNeedsMigration) {
       res.status(503).json({ error: "The Family colour needs HomeHub's database update 0072 first." });

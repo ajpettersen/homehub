@@ -7,7 +7,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { createCalendarSorter, type EventKind, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
 import { isWholeFamily, mergeDuplicates, type AssignedBy } from "./calendarPeople";
-import { DEFAULT_FAMILY_COLOR, getFamilyColor } from "./familyColor";
+import { getFamilyColor } from "./familyColor";
+import { DEFAULT_THEME_ID, THEME_FAMILY_COLORS } from "./householdTheme";
 import { householdPeople, peopleAssigner, type HouseholdPerson } from "./calendarPeopleService";
 import { CALENDAR_WAIT_MS, getKioskCalendar, type KioskCalendarEvent } from "./kioskFeeds";
 import type { CalendarSource } from "./kioskFeedSettings";
@@ -141,7 +142,7 @@ export async function getWallScreenCalendar(
     getKioskCalendar(sources, days, waitMs),
     getFamilyOnly(householdId),
     householdPeople(householdId).catch(() => [] as HouseholdPerson[]),
-    getFamilyColor(householdId).catch(() => DEFAULT_FAMILY_COLOR),
+    getFamilyColor(householdId).catch(() => THEME_FAMILY_COLORS[DEFAULT_THEME_ID]),
   ]);
   const remaining = () => waitMs - (Date.now() - started);
   // Stay inside the screen's overall wait where possible (PR #19: never sit on Loading).

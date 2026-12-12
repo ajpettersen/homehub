@@ -3,6 +3,7 @@ import { Briefcase, Home, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { personColor, personStyle } from "@/lib/personColors";
+import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 
 type EventKind = "family" | "work";
 type SortedBy = "parent" | "calendar" | "ai" | "unsorted";
@@ -54,6 +55,7 @@ async function errorFrom(response: Response, fallback: string): Promise<string> 
  */
 export function WallScreenCalendarSorting({ version }: { version: string }) {
   const [sorting, setSorting] = useState<Sorting | null>(null);
+  const { theme } = useHouseholdTheme();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -154,7 +156,7 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
                   {event.kind === "family" && event.seriesKey && (sorting.people?.length ?? 0) > 0 && (
                     <div className="flex basis-full flex-wrap items-center gap-1.5 pl-7" role="group" aria-label={`Who "${event.title}" is for`}>
                       <span className="mr-1 text-xs text-muted-foreground">For:</span>
-                      {[{ id: FAMILY_ID, name: "Family", color: sorting.familyColor ?? "#1E3A5F", initials: "F" }, ...sorting.people!].map(person => {
+                      {[{ id: FAMILY_ID, name: "Family", color: sorting.familyColor ?? theme.family.hex, initials: "F" }, ...sorting.people!].map(person => {
                         const on = (event.people ?? []).includes(person.id);
                         return (
                           <button

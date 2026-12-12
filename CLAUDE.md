@@ -208,7 +208,10 @@ a browser signed in to the app. Railway env vars:
   `details` (description, attendees) or the hashes reach the kiosk.
   Member id `0` (`FAMILY_ID`) means "the whole family": the AI's `everyone`
   flag or a parent's pick, shown once as a "Family" person in the household's
-  Family colour (`lib/familyColor.ts`, migration 0072); so does a list naming
+  Family colour (`lib/familyColor.ts`): the theme's `family` colour
+  (`THEME_FAMILY_COLORS` in `lib/householdTheme.ts`, kept equal to `themes.ts`
+  by `test:themes`) until a parent picks one in Family colours (stored by
+  migration 0072); so does a list naming
   every parent and child. The first person is the main one: the event takes
   their colour, others are small dots. A calendar named only with first names
   ("Emily and Aj") gives its unclaimed events to those people.

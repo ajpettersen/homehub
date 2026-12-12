@@ -62,6 +62,8 @@ assert.equal(hslTriple("#FFFFFF"), "0 0% 100%");
 const server = readFileSync(new URL("../../api-server/src/lib/householdTheme.ts", import.meta.url), "utf8");
 for (const theme of THEMES) assert.ok(server.includes(`"${theme.id}"`), `server knows ${theme.id}`);
 assert.ok(server.includes(`DEFAULT_THEME_ID = "${DEFAULT_THEME_ID}"`), "same default on the server");
+// The server knows each theme's Family colour (events for everyone) too.
+for (const theme of THEMES) assert.ok(server.includes(`"${theme.id}": "${theme.family.hex}"`), `server has ${theme.id}'s family colour ${theme.family.hex}`);
 
 
 // Theme colours are also in the person palette, under the same names, so the picker can name them.
