@@ -35,16 +35,19 @@ async function send(url: string, method: string, body?: unknown): Promise<{ ok: 
 const errorText = (body: Record<string, unknown> | null, fallback: string): string =>
   typeof body?.error === "string" ? body.error : fallback;
 
+const KEY = "whitespace-nowrap rounded border border-border bg-muted px-1 py-px font-sans text-xs text-foreground";
+const CODE = "rounded bg-muted px-1 py-px font-mono text-xs text-foreground";
+
 function Steps() {
   return (
     <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
       <li>On a computer (not a phone), go to <strong className="text-foreground">espn.com</strong> and sign in with the ESPN account that has the kids' teams.</li>
       <li>
-        Open the browser's developer tools: in Chrome or Edge, press <kbd>F12</kbd> (Windows) or <kbd>⌥ Option</kbd>+<kbd>⌘ Cmd</kbd>+<kbd>I</kbd> (Mac).
-        In Safari, first turn on Settings → Advanced → "Show features for web developers", then press <kbd>⌥ Option</kbd>+<kbd>⌘ Cmd</kbd>+<kbd>I</kbd>.
+        Open the browser's developer tools: in Chrome or Edge, press <kbd className={KEY}>F12</kbd> (Windows) or <span className="whitespace-nowrap"><kbd className={KEY}>⌥ Option</kbd>+<kbd className={KEY}>⌘ Cmd</kbd>+<kbd className={KEY}>I</kbd></span> (Mac).
+        In Safari, first turn on Settings → Advanced → "Show features for web developers", then press <span className="whitespace-nowrap"><kbd className={KEY}>⌥ Option</kbd>+<kbd className={KEY}>⌘ Cmd</kbd>+<kbd className={KEY}>I</kbd></span>.
       </li>
       <li>Open the <strong className="text-foreground">Application</strong> tab (Safari and Firefox call it <strong className="text-foreground">Storage</strong>), then <strong className="text-foreground">Cookies → https://www.espn.com</strong>.</li>
-      <li>Find the row named <code>espn_s2</code> and copy its whole Value (it's long). Then find <code>SWID</code> and copy its Value, including the curly braces.</li>
+      <li>Find the row named <code className={CODE}>espn_s2</code> and copy its whole Value (it's long). Then find <code className={CODE}>SWID</code> and copy its Value, including the curly braces.</li>
       <li>Paste both below and press Connect.</li>
     </ol>
   );
@@ -227,7 +230,7 @@ function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onCha
               <CopyFromBrowser connected={account.connected} onSaved={done} />
             </div>
           ) : (
-            <button type="button" className="text-sm text-muted-foreground underline" onClick={() => setShowCopy(true)}>
+            <button type="button" className="py-1 text-left text-sm text-muted-foreground underline" onClick={() => setShowCopy(true)}>
               Sign-in not working? Copy it from your browser instead
             </button>
           )}
@@ -346,14 +349,14 @@ function LeagueCard({ league, members, onChanged }: { league: FantasyLeague; mem
 
   return (
     <div className="space-y-3 rounded-xl border border-border p-4" data-testid={`fantasy-league-${league.id}`}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
           <p className="truncate font-semibold">{league.name || `League ${league.leagueId}`}</p>
           <p className="text-xs text-muted-foreground">
             ESPN {league.sportName} · league {league.leagueId}{league.season ? ` · ${league.season} season` : ""}
           </p>
         </div>
-        <Button type="button" variant="ghost" size="sm" onClick={() => void remove()} disabled={busy !== null} aria-label="Remove league">
+        <Button type="button" variant="ghost" size="sm" className="shrink-0" onClick={() => void remove()} disabled={busy !== null} aria-label="Remove league">
           <Trash2 className="h-4 w-4" />
         </Button>
       </div>
@@ -368,13 +371,15 @@ function LeagueCard({ league, members, onChanged }: { league: FantasyLeague; mem
         <div className="space-y-2">
           <p className="text-sm font-semibold">Whose team is whose</p>
           {members.map(member => (
-            <label key={member.id} className="flex items-center gap-3">
-              <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: member.color }} />
-              <span className="w-28 shrink-0 truncate text-sm">{member.name}</span>
+            <label key={member.id} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+              <span className="flex min-w-0 items-center gap-2 sm:w-40 sm:shrink-0">
+                <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: member.color }} />
+                <span className="truncate text-sm">{member.name}</span>
+              </span>
               <select
                 value={picks[member.id] ?? ""}
                 onChange={event => setPicks({ ...picks, [member.id]: event.target.value })}
-                className="h-10 min-w-0 flex-1 rounded-md border border-input bg-background px-3 text-sm"
+                className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm sm:flex-1"
                 aria-label={`${member.name}'s team`}
               >
                 <option value="">No team</option>
@@ -473,7 +478,7 @@ export function WallScreenFantasySection() {
           {addError && <p role="alert" className="text-sm font-semibold text-destructive">{addError}</p>}
         </form>
       ) : (
-        <button type="button" className="flex items-center gap-1.5 text-sm text-muted-foreground underline" onClick={() => setShowLink(true)}>
+        <button type="button" className="flex items-center gap-1.5 py-1 text-left text-sm text-muted-foreground underline" onClick={() => setShowLink(true)}>
           <LinkIcon className="h-4 w-4" /> Add a league by pasting its link instead
         </button>
       ))}
