@@ -32,6 +32,7 @@ export const ACTIVITY_KINDS = [
   "grocery.added", "meal.planned", "recipe.saved",
   "reminder.voice", "reminder.kid",
   "request.grocery", "request.reward",
+  "camera.viewed",
   "thermostat.low", "thermostat.high", "thermostat.offline", "thermostat.ok",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
@@ -40,6 +41,8 @@ export type ActivityKind = typeof ACTIVITY_KINDS[number];
 const ADULTS_ONLY = new Set<ActivityKind>([
   "chore.approved", "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken", "request.grocery", "request.reward",
+  // Who looked at a camera, and when, is for parents.
+  "camera.viewed",
   // Whether a house is cold, hot or not reporting can say it's empty.
   "thermostat.low", "thermostat.high", "thermostat.offline", "thermostat.ok",
 ]);
@@ -61,6 +64,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "reminder.kid": "/settings",
   "request.grocery": "/meals?view=shopping",
   "request.reward": "/kids?view=points",
+  "camera.viewed": "/settings?section=ring",
   "thermostat.low": "/settings?section=thermostats",
   "thermostat.high": "/settings?section=thermostats",
   "thermostat.offline": "/settings?section=thermostats",
@@ -220,6 +224,7 @@ export function activityText(item: {
     case "reminder.kid": return `added a reminder: ${t ?? "(untitled)"}${item.detail ? ` for ${dayLabel(item.detail)}` : ""}`;
     case "request.grocery": return n > 1 ? `asked for ${n} things from the store` : `asked for ${t ?? "something"} from the store`;
     case "request.reward": return `asked for the reward ${t ?? ""}`.trim();
+    case "camera.viewed": return n > 1 ? `looked at the ${item.target ?? "a"} camera ${n} times` : `looked at the ${item.target ?? "a"} camera`;
     // The actor is "Thermostat"; target is "Cabin · Living room", detail "48°F".
     case "thermostat.low": return `${item.target ?? "a thermostat"} is down to ${item.detail ?? "a low temperature"}`;
     case "thermostat.high": return `${item.target ?? "a thermostat"} is up to ${item.detail ?? "a high temperature"}`;

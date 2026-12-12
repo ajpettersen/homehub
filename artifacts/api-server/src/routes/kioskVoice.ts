@@ -37,6 +37,7 @@ import {
   groceryAskReply,
   pickAsker,
   stripWakeName,
+  normalizeTranscript,
   parseVoiceCommand,
   reminderReply,
   REMINDER_DAYS_AHEAD,
@@ -71,6 +72,8 @@ import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState, runSonosCommand } from "../lib/kioskSonos";
 import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
+import { cameraReply, mightBeAboutCameras, type VoiceCamera } from "../lib/voiceCameras";
+import { cameraLabel, wallScreenCameras } from "../lib/ringCameras";
 import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type VoiceMusicAction } from "../lib/voicePlaces";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
@@ -906,6 +909,9 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       const result = await runVoiceMusic(action, scope, heard, lastPlace);
       return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
     }
+    case "camera.show":
+      // The screen opens it (components/kiosk/KioskCameraView.tsx) through /api/kiosk/ring/view, which checks the camera again.
+      return { action, reply: cameraReply(action), ok: action.cameras.length > 0 };
     case "music.sleep":
       // Runs on the screen, like a timer: it pauses the music when the time is up.
       return { action, reply: `Okay, I'll turn the music off in ${describeDuration(action.seconds)}.`, ok: true };
@@ -1085,7 +1091,13 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const sonos = mightBeAboutRooms(plain) ? await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope)) : null;
     // The household's day of the week (today is its local date), for "remind me Friday".
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
-    const matched = parseVoiceCommand(plain, { localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name) });
+    // Only the cameras a parent allowed on this screen, and only when it sounds like "show me…".
+    const cameras: VoiceCamera[] = mightBeAboutCameras(normalizeTranscript(plain))
+      ? await wallScreenCameras(scope.householdId).then(list => list.map(camera => ({
+        key: camera.key, name: cameraLabel(camera), otherNames: camera.spokenName ? [camera.name] : [], kind: camera.kind,
+      }))).catch(() => [])
+      : [];
+    const matched = parseVoiceCommand(plain, { localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name), cameras });
 
     if (voiceNeedsAi(matched, plain) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
       const started = Date.now();

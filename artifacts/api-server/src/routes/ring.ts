@@ -1,7 +1,13 @@
 import { Router, type Response } from "express";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
-import { RingError, forgetRingSession, rememberRingSession, ringProblemMessage, ringSignIn } from "../lib/ringClient";
+import { RingError, fetchRingStill, forgetRingSession, rememberRingSession, ringProblemMessage, ringSignIn } from "../lib/ringClient";
+import {
+  DEFAULT_DAILY_VIEWS, MAX_DAILY_VIEWS, MIN_DAILY_VIEWS, clampDailyViews, cleanSpokenName, deleteRingCameras, findRingCamera,
+  forgetRingCameraList, getDailyViews, isMissingRingCameras, listRingCameras, publicCamera, setDailyViews, updateRingCamera,
+} from "../lib/ringCameras";
+import { RING_VIEW_MS, RingViewError, checkViewOffer, ringViewProblemMessage, startRingView, stopAllRingViews, stopRingView } from "../lib/ringLiveView";
+import { APP_DAILY_VIEWS, allowView, viewLimitMessage } from "../lib/ringViewLimits";
 import { deleteRingConnection, getRingConnectionInfo, ringHardwareIdFor, ringTokenStore, saveRingConnection } from "../lib/ringConnection";
 import { forgetRingCache, getRingSnapshot } from "../lib/ringStatus";
 
@@ -11,11 +17,13 @@ import { forgetRingCache, getRingSnapshot } from "../lib/ringStatus";
 // every route is parents only: camera activity says who is home and when.
 // Connecting and disconnecting need a household administrator.
 //
-// READ-ONLY, on purpose. No snapshots, recordings, live view, settings,
-// sirens or lights, and none of this is reachable from the wall screen
-// (/api/kiosk) or voice. The password and code are used once, here, and are
-// never stored, logged or echoed back. Adding anything more needs the
-// owner's explicit approval and kiosk-security-reviewer first.
+// LOOK, DON'T TOUCH, on purpose. A parent can watch a camera live (video
+// only, nothing recorded or saved; lib/ringLiveView.ts) and choose which
+// cameras the wall screen may show. No recordings, settings, sirens, lights
+// or talking through a camera. The wall screen's own, much narrower routes
+// are in routes/kioskRing.ts. The password and code are used once, here,
+// and are never stored, logged or echoed back. Adding anything more needs
+// the owner's explicit approval and kiosk-security-reviewer first.
 
 const router = Router();
 
@@ -86,7 +94,7 @@ function requireAdmin(res: Response): PropertyAuthorizationScope | null {
 
 /** A short, safe description of a failure for the log: never the error object, which could carry provider or database text. */
 function reason(err: unknown): string {
-  return err instanceof RingError ? err.problem : err instanceof Error ? err.name : "unknown";
+  return err instanceof RingError || err instanceof RingViewError ? err.problem : err instanceof Error ? err.name : "unknown";
 }
 
 function sendProblem(res: Response, err: unknown): void {
@@ -147,6 +155,10 @@ router.post("/ring/connection", async (req, res) => {
     await saveRingConnection(scope.householdId, { refreshToken: result.tokens.refreshToken, hardwareId, connectedBy: scope.clerkId });
     rememberRingSession(scope.householdId, result.tokens, hardwareId);
     forgetRingCache(scope.householdId);
+    forgetRingCameraList(scope.householdId);
+    // A different Ring account may have been connected: bring the cameras in line now, so none of the old ones stays allowed on the wall screen.
+    stopAllRingViews(scope.householdId);
+    await listRingCameras(scope.householdId, ringTokenStore).catch(() => undefined);
     // The day's wrong tries are deliberately not cleared here: connecting your own account must not reset guessing at another.
     res.json({ connected: true });
   } catch (err) {
@@ -160,9 +172,12 @@ router.delete("/ring/connection", async (req, res) => {
   const scope = requireAdmin(res);
   if (!scope) return;
   try {
+    stopAllRingViews(scope.householdId);
     await deleteRingConnection(scope.householdId);
+    await deleteRingCameras(scope.householdId);
     forgetRingSession(scope.householdId);
     forgetRingCache(scope.householdId);
+    forgetRingCameraList(scope.householdId);
     res.status(204).send();
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to disconnect Ring");
@@ -191,6 +206,150 @@ router.get("/ring/events", async (req, res) => {
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to read Ring events");
     res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// ── cameras and live view ────────────────────────────────────────────────────
+
+// The household's cameras, for watching one and for choosing which the wall
+// screen may show. Each has a random key; Ring's own ids never leave the server.
+router.get("/ring/cameras", async (req, res) => {
+  const scope = requireParent(res);
+  if (!scope) return;
+  res.set("Cache-Control", "no-store");
+  const limits = { defaultDailyViews: DEFAULT_DAILY_VIEWS, minDailyViews: MIN_DAILY_VIEWS, maxDailyViews: MAX_DAILY_VIEWS, viewSeconds: RING_VIEW_MS / 1000 };
+  try {
+    if (!(await getRingConnectionInfo(scope.householdId))) {
+      res.json({ ready: true, canManage: scope.isAdmin, cameras: [], stale: false, dailyViews: DEFAULT_DAILY_VIEWS, ...limits });
+      return;
+    }
+    const { cameras, stale } = await listRingCameras(scope.householdId, ringTokenStore);
+    res.json({ ready: true, canManage: scope.isAdmin, cameras: cameras.map(publicCamera), stale, dailyViews: await getDailyViews(scope.householdId), ...limits });
+  } catch (err) {
+    // Before migration 0089: no live view yet.
+    if (isMissingRingCameras(err)) {
+      res.json({ ready: false, canManage: scope.isAdmin, cameras: [], stale: false, dailyViews: DEFAULT_DAILY_VIEWS, ...limits });
+      return;
+    }
+    req.log.error({ reason: reason(err) }, "Failed to list Ring cameras");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Allow a camera on the wall screen (or not), and what the family calls it.
+router.put("/ring/cameras/:key", async (req, res) => {
+  const scope = requireAdmin(res);
+  if (!scope) return;
+  const change: { onWallScreen?: boolean; spokenName?: string | null } = {};
+  if (typeof req.body?.onWallScreen === "boolean") change.onWallScreen = req.body.onWallScreen;
+  if (req.body?.spokenName !== undefined) {
+    const spokenName = cleanSpokenName(req.body.spokenName);
+    if (spokenName === undefined) {
+      res.status(400).json({ error: "Use a short, plain name: letters and numbers, up to 30 characters." });
+      return;
+    }
+    change.spokenName = spokenName;
+  }
+  if (Object.keys(change).length === 0) {
+    res.status(400).json({ error: "Nothing to change." });
+    return;
+  }
+  try {
+    const camera = await updateRingCamera(scope.householdId, String(req.params.key), change);
+    if (!camera) {
+      res.status(404).json({ error: "That camera isn't on this Ring account anymore." });
+      return;
+    }
+    // Taken off the wall screen: whatever it is showing ends now.
+    if (change.onWallScreen === false) stopRingView(scope.householdId, "wall");
+    res.json({ camera: publicCamera(camera) });
+  } catch (err) {
+    req.log.error({ reason: reason(err) }, "Failed to change a Ring camera");
+    res.status(500).json({ error: "Couldn't save that. Please try again." });
+  }
+});
+
+// How many live views a day the wall screen may open.
+router.put("/ring/wall-settings", async (req, res) => {
+  const scope = requireAdmin(res);
+  if (!scope) return;
+  const dailyViews = clampDailyViews(req.body?.dailyViews);
+  if (dailyViews === null) {
+    res.status(400).json({ error: `Pick a number from ${MIN_DAILY_VIEWS} to ${MAX_DAILY_VIEWS}.` });
+    return;
+  }
+  try {
+    await setDailyViews(scope.householdId, dailyViews);
+    res.json({ dailyViews });
+  } catch (err) {
+    req.log.error({ reason: reason(err) }, "Failed to save the wall screen's camera limit");
+    res.status(500).json({ error: "Couldn't save that. Please try again." });
+  }
+});
+
+function sendViewProblem(res: Response, err: unknown): void {
+  const problem = err instanceof RingViewError ? err.problem : err instanceof RingError ? err.problem : "unavailable";
+  res.status(problem === "bad_offer" ? 400 : problem === "rate_limited" ? 429 : 502).json({ problem, error: ringViewProblemMessage(problem) });
+}
+
+// A parent watches a camera in the app: the browser's video-only offer goes
+// in, Ring's answer comes out, and the video runs straight from Ring to the
+// browser. Any of the household's cameras, whatever the wall screen's switches say.
+router.post("/ring/view", async (req, res) => {
+  const scope = requireParent(res);
+  if (!scope) return;
+  res.set("Cache-Control", "no-store");
+  try {
+    const camera = await findRingCamera(scope.householdId, req.body?.camera, false);
+    if (!camera) {
+      res.status(404).json({ error: "That camera isn't on this Ring account anymore." });
+      return;
+    }
+    const offer = checkViewOffer(req.body?.offer);
+    const limit = allowView("app", scope.householdId, APP_DAILY_VIEWS);
+    if (limit !== "ok") {
+      res.status(429).json({ problem: "limit", error: viewLimitMessage(limit, "app") });
+      return;
+    }
+    // The browser went away before the answer: don't leave a camera awake for nobody.
+    const gone = new AbortController();
+    res.on("close", () => { if (!res.writableFinished) gone.abort(); });
+    const view = await startRingView({ householdId: scope.householdId, source: "app", cameraId: camera.ringDeviceId, offer, store: ringTokenStore, signal: gone.signal });
+    res.json({ viewId: view.viewId, answer: view.answer, candidates: view.candidates, seconds: Math.round((view.endsAt - Date.now()) / 1000) });
+  } catch (err) {
+    req.log.warn({ reason: reason(err) }, "Ring live view didn't start");
+    sendViewProblem(res, err);
+  }
+});
+
+router.delete("/ring/view/:id", (req, res) => {
+  const scope = requireParent(res);
+  if (!scope) return;
+  stopRingView(scope.householdId, "app", String(req.params.id));
+  res.status(204).send();
+});
+
+// The camera's latest still picture, for when live video can't connect. Passed through, never stored.
+router.post("/ring/still", async (req, res) => {
+  const scope = requireParent(res);
+  if (!scope) return;
+  res.set("Cache-Control", "no-store");
+  try {
+    const camera = await findRingCamera(scope.householdId, req.body?.camera, false);
+    if (!camera) {
+      res.status(404).json({ error: "That camera isn't on this Ring account anymore." });
+      return;
+    }
+    const limit = allowView("app", scope.householdId, APP_DAILY_VIEWS, "still");
+    if (limit !== "ok") {
+      res.status(429).json({ problem: "limit", error: viewLimitMessage(limit, "app") });
+      return;
+    }
+    const picture = await fetchRingStill(scope.householdId, ringTokenStore, camera.ringDeviceId);
+    res.set("Content-Type", "image/jpeg").set("X-Content-Type-Options", "nosniff").send(picture);
+  } catch (err) {
+    req.log.warn({ reason: reason(err) }, "Ring still picture failed");
+    sendViewProblem(res, err);
   }
 });
 

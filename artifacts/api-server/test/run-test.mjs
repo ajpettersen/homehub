@@ -60,6 +60,8 @@ const allowedTests = new Set([
     "thermostat-alerts.test.ts",
     "simplisafe-client.test.ts",
     "ring-client.test.ts",
+  "ring-live-view.test.ts",
+  "voice-cameras.test.ts",
     "chore-points.integration.ts",
     "kiosk-chores.integration.ts",
     "kids-batch.integration.ts",

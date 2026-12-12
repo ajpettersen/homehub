@@ -38,6 +38,7 @@ import kioskWakeRouter from "./kioskWake";
 import kioskSonosRouter from "./kioskSonos";
 import kioskRecipesRouter from "./kioskRecipes";
 import kioskBabysitterRouter from "./kioskBabysitter";
+import kioskRingRouter from "./kioskRing";
 import kioskThermostatsRouter from "./kioskThermostats";
 import babysitterRouter from "./babysitter";
 import hatchRouter from "./hatch";
@@ -67,6 +68,7 @@ router.use(kioskWakeRouter);
 router.use(kioskSonosRouter);
 router.use(kioskRecipesRouter);
 router.use(kioskBabysitterRouter);
+router.use(kioskRingRouter);
 router.use(kioskThermostatsRouter);
 // The wall screen app's Sonos relay: a relay token, not a sign-in (routes/sonosRelayDevice.ts).
 router.use(sonosRelayDeviceRouter);
