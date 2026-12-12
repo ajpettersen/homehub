@@ -19,7 +19,7 @@ export const espnAccountsTable = pgTable("espn_accounts", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-/** ESPN fantasy leagues the wall screen follows. `sport` is ESPN's code: ffl football, fba basketball, flb baseball. */
+/** ESPN fantasy leagues the wall screen follows. `sport` is ESPN's code: ffl football, fba basketball, flb baseball, fhl hockey. */
 export const espnFantasyLeaguesTable = pgTable(
   "espn_fantasy_leagues",
   {
@@ -35,7 +35,7 @@ export const espnFantasyLeaguesTable = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   table => [
-    check("espn_fantasy_leagues_sport", sql`${table.sport} IN ('ffl', 'fba', 'flb')`),
+    check("espn_fantasy_leagues_sport", sql`${table.sport} IN ('ffl', 'fba', 'flb', 'fhl')`),
     check("espn_fantasy_leagues_league_id", sql`${table.leagueId} ~ '^[0-9]{1,12}$'`),
     unique("espn_fantasy_leagues_unique").on(table.householdId, table.sport, table.leagueId),
   ],

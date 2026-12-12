@@ -18,6 +18,7 @@ router.get("/kiosk/fantasy", requireKioskPairing, async (req, res) => {
       configured: teams.length > 0,
       teams: teams.map(entry => ({
         key: entry.key,
+        sport: entry.sport,
         memberName: entry.memberName,
         color: entry.color,
         initials: entry.initials,
@@ -25,6 +26,7 @@ router.get("/kiosk/fantasy", requireKioskPairing, async (req, res) => {
         problem: entry.problem,
         stale: entry.stale,
         seasonOver: entry.seasonOver,
+        out: entry.view?.out ?? false,
         updatedAt: entry.updatedAt,
         team: entry.view ? {
           name: entry.view.team.name,

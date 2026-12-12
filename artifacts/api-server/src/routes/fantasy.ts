@@ -28,6 +28,7 @@ import {
   savePicks,
 } from "../lib/espnFantasyLeagues";
 import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
+import { normalizeSignIn, pauseSignIn, signInPausedFor, signInToEspn } from "../lib/espnSignIn";
 
 // Settings → Fantasy teams (Wall screen group). Mounted after
 // requireApprovedHousehold, and every route is household-admin only: it shows
@@ -45,6 +46,17 @@ const ESPN_CHECK_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(10, 10 * 60_000), perHousehold: true },
   { limiter: new SlidingWindowLimiter(60, 10 * 60_000), perHousehold: false },
 ];
+
+/**
+ * Sign-ins with an ESPN password. Few, so a typo can't turn into a lock on the
+ * household's ESPN account, and so HomeHub never looks like a password-guessing bot.
+ */
+const SIGN_IN_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(5, 60 * 60_000), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(30, 60 * 60_000), perHousehold: false },
+];
+
+const BROWSER_STEPS = "Use the other way below instead: copy two values from a browser that's signed in to ESPN.";
 
 function requireWallScreenAdmin(res: Response) {
   const scope = getApprovedHouseholdScope(res);
@@ -117,6 +129,73 @@ router.put("/fantasy/account", async (req, res) => {
     res.json({ ...describeAccount(await loadAccount(scope.householdId)), checked: checked === "ok" });
   } catch (err) {
     failed(req, res, err, "Failed to save the ESPN account");
+  }
+});
+
+/**
+ * POST /api/fantasy/account/sign-in {email, password} — sign in to ESPN once
+ * and keep only the two login values it hands back (encrypted). The password
+ * is used for this one request to Disney and is never stored or logged. When
+ * ESPN wants a captcha or a code, HomeHub doesn't try to get around it: the
+ * answer says to use the copy-from-browser steps.
+ */
+router.post("/fantasy/account/sign-in", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const typed = normalizeSignIn(req.body?.email, req.body?.password);
+    if ("error" in typed) {
+      res.status(400).json({ error: typed.error });
+      return;
+    }
+    const paused = signInPausedFor(scope.householdId);
+    if (paused > 0) {
+      res.status(429).json({ error: `ESPN turned HomeHub's last sign-in away, so it waits before trying again (${paused} more minutes). ${BROWSER_STEPS}`, kind: "paused", useBrowserSteps: true });
+      return;
+    }
+    if (!takeVoiceSlot(SIGN_IN_LIMITS, scope.householdId)) {
+      res.status(429).json({ error: "That's a lot of sign-in tries. Wait an hour, or use the other way below.", kind: "too_many", useBrowserSteps: true });
+      return;
+    }
+    const outcome = await signInToEspn(typed.email, typed.password);
+    // Only the outcome and Disney's error code names: never the email, password or anything Disney sent back.
+    req.log.info({ espnSignIn: outcome.kind, codes: outcome.codes }, "ESPN sign-in");
+    switch (outcome.kind) {
+      case "wrong_password":
+        res.status(422).json({ error: "ESPN says that email or password is wrong. Check them by signing in on espn.com, then try again.", kind: outcome.kind });
+        return;
+      case "needs_browser": {
+        pauseSignIn(scope.householdId);
+        const why = outcome.reason === "code"
+          ? "ESPN wants to send a one-time code before it lets HomeHub in, and HomeHub can't take that step."
+          : outcome.reason === "captcha"
+            ? "ESPN wants to check that a person is signing in, which HomeHub can't do for you."
+            : "ESPN didn't let HomeHub sign in this way.";
+        res.status(422).json({ error: `${why} ${BROWSER_STEPS}`, kind: outcome.kind, useBrowserSteps: true });
+        return;
+      }
+      case "locked":
+        pauseSignIn(scope.householdId);
+        res.status(429).json({ error: `ESPN has paused sign-ins for this account for now. Wait an hour and try again. ${BROWSER_STEPS}`, kind: outcome.kind, useBrowserSteps: true });
+        return;
+      case "unavailable":
+        res.status(502).json({ error: "ESPN's sign-in isn't answering right now. Try again in a few minutes.", kind: outcome.kind });
+        return;
+    }
+    // Signed in. Make sure the values work for reading leagues before keeping them.
+    let leagues: number | null = null;
+    try {
+      leagues = (await findAccountLeagues(outcome.login)).length;
+    } catch (err) {
+      if (err instanceof EspnError && err.problem === "login_rejected") {
+        res.status(422).json({ error: `ESPN signed in but then wouldn't let HomeHub read the account's leagues. ${BROWSER_STEPS}`, kind: "needs_browser", useBrowserSteps: true });
+        return;
+      }
+    }
+    await saveAccount(scope.householdId, outcome.login, scope.clerkId);
+    res.json({ ...describeAccount(await loadAccount(scope.householdId)), checked: leagues !== null, leagues });
+  } catch (err) {
+    failed(req, res, err, "Failed to sign in to ESPN");
   }
 });
 
@@ -228,7 +307,7 @@ router.post("/fantasy/leagues", async (req, res) => {
     } else {
       const rawSport = req.body?.sport;
       const rawId = String(req.body?.leagueId ?? "");
-      if (!(rawSport === "ffl" || rawSport === "fba" || rawSport === "flb") || !/^\d{1,12}$/.test(rawId)) {
+      if (!(rawSport === "ffl" || rawSport === "fba" || rawSport === "flb" || rawSport === "fhl") || !/^\d{1,12}$/.test(rawId)) {
         res.status(400).json({ error: "Send { link } or { sport, leagueId }." });
         return;
       }
@@ -236,7 +315,7 @@ router.post("/fantasy/leagues", async (req, res) => {
       leagueId = rawId;
     }
     if (!SUPPORTED_SPORTS.includes(sport)) {
-      res.status(422).json({ error: `Only football leagues work on the wall screen so far, and that's a ${SPORT_NAMES[sport]} league.` });
+      res.status(422).json({ error: `Football, basketball and hockey leagues work on the wall screen so far, and that's a ${SPORT_NAMES[sport]} league.` });
       return;
     }
     if (!takeVoiceSlot(ESPN_CHECK_LIMITS, scope.householdId)) return tooMany(res);

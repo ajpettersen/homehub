@@ -9,7 +9,10 @@ type GameState = "to_play" | "playing" | "done" | "bye" | "unknown";
 interface FantasyPlayer { name: string; slot: string; points: number; projected: number | null; game: GameState; kickoff: number | null; injury: string | null }
 interface FantasyMatchup {
   week: number;
+  /** "Week 15 · Playoffs", "Matchup 9", "Week 16 · Consolation" (made by the server). */
+  label: string;
   playoff: boolean;
+  consolation: boolean;
   bye: boolean;
   myPoints: number;
   myProjected: number | null;
@@ -21,6 +24,8 @@ interface FantasyMatchup {
 }
 export interface KioskFantasyEntry {
   key: string;
+  /** ffl football (scored weekly); fba basketball, fhl hockey (scored day by day). */
+  sport: string;
   memberName: string;
   color: string;
   initials: string;
@@ -28,6 +33,8 @@ export interface KioskFantasyEntry {
   problem: string | null;
   stale: boolean;
   seasonOver: boolean;
+  /** Knocked out of the playoffs (no game, not even consolation). */
+  out: boolean;
   updatedAt: number | null;
   team: { name: string; abbrev: string; wins: number; losses: number; ties: number; standing: number; teamCount: number } | null;
   matchup: FantasyMatchup | null;
@@ -81,12 +88,12 @@ function kickoffLabel(kickoff: number | null): string {
   return date.toDateString() === today.toDateString() ? time : `${date.toLocaleDateString([], { weekday: "short" })} ${time}`;
 }
 
-function GameBadge({ player }: { player: FantasyPlayer }) {
+function GameBadge({ player, daily }: { player: FantasyPlayer; daily: boolean }) {
   if (player.game === "playing") {
     return <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-sm font-medium text-emerald-700 dark:text-emerald-400"><span className="h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" />Playing</span>;
   }
   if (player.game === "to_play") return <span className="rounded-full bg-sky-500/12 px-3 py-1 text-sm font-medium text-sky-700 dark:text-sky-400">{kickoffLabel(player.kickoff)}</span>;
-  if (player.game === "bye") return <span className="rounded-full bg-muted px-3 py-1 text-sm font-medium text-muted-foreground">Bye</span>;
+  if (player.game === "bye") return <span className="rounded-full bg-muted px-3 py-1 text-sm font-medium text-muted-foreground">{daily ? "No game" : "Bye"}</span>;
   if (player.game === "done") return <span className="px-3 py-1 text-sm font-medium text-muted-foreground">Done</span>;
   return null;
 }
@@ -115,7 +122,7 @@ function useMedia(query: string): boolean {
   return matches;
 }
 
-function PlayerRow({ player }: { player: FantasyPlayer }) {
+function PlayerRow({ player, daily }: { player: FantasyPlayer; daily: boolean }) {
   return (
     <div className="flex w-full items-center gap-3 border-b border-border/40 px-1">
       <span className="w-14 shrink-0 rounded-lg bg-muted/70 py-1 text-center text-sm font-medium text-muted-foreground">{player.slot}</span>
@@ -123,7 +130,7 @@ function PlayerRow({ player }: { player: FantasyPlayer }) {
         {player.name}
         {player.injury && <span className="ml-2 rounded bg-red-500/15 px-1.5 text-sm font-medium text-red-700 dark:text-red-400">{player.injury}</span>}
       </span>
-      <GameBadge player={player} />
+      <GameBadge player={player} daily={daily} />
       <span className={`w-16 shrink-0 text-right text-xl font-medium tabular-nums ${player.game === "to_play" || player.game === "bye" ? "text-muted-foreground/60" : ""}`}>
         {pts(player.points)}
       </span>
@@ -135,18 +142,20 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
   const team = entry.team!;
   const matchup = entry.matchup;
   const leading = matchup?.opponent ? matchup.myPoints - matchup.opponent.points : 0;
+  // Basketball and hockey score day by day: "still to play" means today's games.
+  const today = entry.sport !== "ffl" ? " today" : "";
   const status = !matchup ? null
     : matchup.result === "won" ? "You won this week! 🎉"
       : matchup.result === "lost" ? "Final: lost this week"
         : matchup.result === "tied" ? "Final: a tie"
           : matchup.bye ? "Bye week: no opponent"
-            : matchup.leftToPlay === 0 ? "All players are done"
-              : `${matchup.leftToPlay} still to play${matchup.playingNow ? ` · ${matchup.playingNow} playing now` : ""}`;
+            : matchup.leftToPlay === 0 ? (today ? "Today's games are done" : "All players are done")
+              : `${matchup.leftToPlay} still to play${today}${matchup.playingNow ? ` · ${matchup.playingNow} playing now` : ""}`;
   return (
     <section className={`shrink-0 rounded-[1.75rem] px-6 py-4 ${glass}`} aria-label={`${entry.memberName}'s matchup`}>
       <p className="flex items-center gap-2 truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
         <Trophy className="h-4 w-4 shrink-0" />
-        <span className="truncate">{entry.leagueName}{matchup ? ` · Week ${matchup.week}${matchup.playoff ? " · Playoffs" : ""}` : ""}</span>
+        <span className="truncate">{entry.leagueName}{matchup ? ` · ${matchup.label}` : ""}</span>
       </p>
       <div className="mt-2 flex items-center gap-4">
         <div className="min-w-0 flex-1">
@@ -172,7 +181,8 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
         )}
       </div>
       <p className="mt-2 truncate text-lg font-medium">
-        {status ?? (entry.seasonOver ? `Season over: finished ${ordinal(team.standing)} of ${team.teamCount}` : "No game this week")}
+        {status ?? (entry.seasonOver ? `Season over: finished ${ordinal(team.standing)} of ${team.teamCount}`
+          : entry.out ? `Out of the playoffs: finished the season ${ordinal(team.standing)} of ${team.teamCount}` : "No game this week")}
       </p>
     </section>
   );
@@ -203,7 +213,7 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
   const rows = useMemo<PagedRow[]>(() => (entry?.matchup?.starters ?? []).map((player, index) => ({
     key: `${index}-${player.name}`,
     height: rowHeight,
-    node: <PlayerRow player={player} />,
+    node: <PlayerRow player={player} daily={entry.sport !== "ffl"} />,
   })), [entry, rowHeight]);
 
   if (!entry) {

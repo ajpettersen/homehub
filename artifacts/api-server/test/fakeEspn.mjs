@@ -11,6 +11,15 @@
 
 import { createServer } from "node:http";
 
+/**
+ * Disney's sign-in (registerdisney.go.com) as "Sign in with ESPN" calls it.
+ * FAKE_SIGN_IN signs in and gets FAKE_LOGIN back. Other emails act out what a
+ * real account might run into: captcha@… (a bot check), code@… (a one-time
+ * code), locked@… (429), weird@… (signed in, but no espn_s2 in the answer).
+ * Anything else is a wrong password, like Disney's AUTHORIZATION_CREDENTIALS.
+ */
+export const FAKE_SIGN_IN = { email: "parent@example.com", password: "correct horse battery staple" };
+
 export const FAKE_LOGIN = {
   espnS2: "AEBfakeEspnS2CookieValue%2Bthat%2Fis%2Flong%2Benough%3Dfor%2Bthe%2Bcheck0123456789",
   swid: "{11111111-2222-3333-4444-555555555555}",
@@ -28,15 +37,38 @@ const PLAYERS = [
   ["Justin Jefferson", 3, 16, 4], ["Travis Kelce", 4, 12, 6], ["Puka Nacua", 3, 14, 23], ["Ravens D/ST", 16, 33, 16],
   ["Harrison Butker", 5, 12, 17], ["Bench Guy", 2, 9, 20], ["Hurt Guy", 3, 9, 21],
 ];
+// Basketball and hockey: same pro teams and game times, their own lineup slots.
+const PLAYERS_BY_SPORT = {
+  ffl: PLAYERS,
+  fba: [
+    ["Luka Doncic", 1, 12, 0], ["Stephen Curry", 1, 1, 1], ["Jayson Tatum", 3, 21, 2], ["Giannis Antetokounmpo", 4, 4, 3],
+    ["Nikola Jokic", 5, 16, 4], ["Tyrese Haliburton", 1, 14, 5], ["Bench Guy", 2, 9, 12], ["Hurt Guy", 3, 9, 13],
+  ],
+  fhl: [
+    ["Connor McDavid", 1, 12, 0], ["Artemi Panarin", 2, 1, 1], ["Nikita Kucherov", 3, 21, 2], ["Cale Makar", 4, 4, 4],
+    ["Quinn Hughes", 4, 16, 4], ["Igor Shesterkin", 5, 14, 5], ["Bench Guy", 2, 9, 7], ["Hurt Guy", 3, 9, 8],
+  ],
+};
+const BENCH = { ffl: [20, 21], fba: [12, 13], fhl: [7, 8] };
+/** Public league ids per sport. */
+export const FAKE_LEAGUES = { ffl: "111111", fba: "666666", fhl: "777777" };
 
 /**
- * @param {{ now?: () => number, week?: number }} [options]
+ * @param {{ now?: () => number, week?: number, sport?: "ffl" | "fba" | "fhl" }} [options]
+ * Football is in its playoffs (week 14 after a 13-week season): 1v4, 2v3 and
+ * 5v6 in the bracket, 7v8 in the consolation ladder, 9 and 10 knocked out.
+ * Basketball and hockey are mid-season: day 55 of matchup 8, everyone playing.
  * Kickoffs are placed around `now()`: pro team 12 already finished, 1 and 21
  * are playing, 4/16/14 kick off in two hours, 33 is on a bye, the rest finished.
  */
 export function fakeEspnData(options = {}) {
   const now = options.now ?? (() => Date.now());
-  const week = options.week ?? 14;
+  const sport = options.sport ?? "ffl";
+  const daily = sport !== "ffl";
+  const week = options.week ?? (daily ? 55 : 14);
+  const matchupPeriod = daily ? 8 : week;
+  const players = PLAYERS_BY_SPORT[sport];
+  const bench = BENCH[sport];
   const kickoffFor = (proTeamId) => {
     const t = now();
     if (proTeamId === 33) return null; // bye
@@ -69,7 +101,7 @@ export function fakeEspnData(options = {}) {
   }));
 
   const roster = (teamId) => ({
-    entries: PLAYERS.map(([fullName, defaultPositionId, proTeamId, lineupSlotId], index) => {
+    entries: players.map(([fullName, defaultPositionId, proTeamId, lineupSlotId], index) => {
       const kickoff = kickoffFor(proTeamId);
       const played = kickoff !== null && kickoff < now();
       const points = played ? Math.round((teamId * 3 + index * 2.7) * 10) / 10 : 0;
@@ -95,30 +127,66 @@ export function fakeEspnData(options = {}) {
   });
   const side = (teamId) => {
     const r = roster(teamId);
-    const total = r.entries.filter(e => e.lineupSlotId !== 20 && e.lineupSlotId !== 21)
+    const total = r.entries.filter(e => !bench.includes(e.lineupSlotId))
       .reduce((sum, e) => sum + e.playerPoolEntry.appliedStatTotal, 0);
     return { teamId, totalPoints: Math.round(total * 100) / 100, totalPointsLive: Math.round(total * 100) / 100, totalProjectedPointsLive: Math.round((total + 40) * 100) / 100, rosterForCurrentScoringPeriod: r };
   };
-  // Week 14: teams pair up 1v4, 2v3, 5v6, 7v8; 9 and 10 have no game (out of the playoffs).
-  const pairs = [[1, 4], [2, 3], [5, 6], [7, 8]];
+  // Football week 14: 1v4, 2v3, 5v6 in the bracket, 7v8 consolation; 9 and 10 are out.
+  // Basketball and hockey: everyone plays, regular season.
+  const pairs = daily ? [[1, 4], [2, 3], [5, 6], [7, 8], [9, 10]] : [[1, 4], [2, 3], [5, 6], [7, 8]];
+  const tierFor = (i) => (daily ? "NONE" : i === 3 ? "LOSERS_CONSOLATION_LADDER" : "WINNERS_BRACKET");
   const schedule = [
-    // Last week, finished: must be ignored.
-    { id: 1, matchupPeriodId: week - 1, home: { teamId: 1, totalPoints: 100 }, away: { teamId: 2, totalPoints: 90 }, winner: "HOME", playoffTierType: "NONE" },
+    // Last matchup, finished: must be ignored.
+    { id: 1, matchupPeriodId: matchupPeriod - 1, home: { teamId: 1, totalPoints: 100 }, away: { teamId: 2, totalPoints: 90 }, winner: "HOME", playoffTierType: "NONE" },
     ...pairs.map(([home, away], i) => ({
-      id: 10 + i, matchupPeriodId: week, home: side(home), away: side(away), winner: "UNDECIDED", playoffTierType: "WINNERS_BRACKET",
+      id: 10 + i, matchupPeriodId: matchupPeriod, home: side(home), away: side(away), winner: "UNDECIDED", playoffTierType: tierFor(i),
     })),
   ];
 
   const league = (id) => ({
     id: Number(id),
-    seasonId: 2026,
+    seasonId: daily ? 2027 : 2026,
     scoringPeriodId: week,
-    status: { currentMatchupPeriod: week, isActive: true, latestScoringPeriod: week, finalScoringPeriod: 17 },
-    settings: { name: id === "222222" ? "Secret Squirrel League" : "Pettersen Family League", scheduleSettings: { matchupPeriodCount: 14, playoffTeamCount: 8 } },
+    status: { currentMatchupPeriod: matchupPeriod, isActive: true, latestScoringPeriod: week, finalScoringPeriod: daily ? 170 : 17 },
+    settings: {
+      name: id === "222222" ? "Secret Squirrel League" : daily ? `Pettersen ${sport === "fba" ? "Hoops" : "Hockey"} League` : "Pettersen Family League",
+      scheduleSettings: { matchupPeriodCount: daily ? 18 : 13, playoffTeamCount: 6 },
+    },
     members,
     teams,
   });
   return { proSchedule, league, schedule };
+}
+
+function fakeDisney(req, res, url, mode) {
+  const json = (status, body, headers = {}) => res.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(body));
+  const fail = (status, code) => json(status, { data: null, error: { keyCategory: "FAILURE_BY_DESIGN", errors: [{ code, category: "FAILURE_BY_DESIGN" }] } });
+  if (req.method !== "POST" || !url.pathname.startsWith("/jgc/v8/client/ESPN-ONESITE.WEB-PROD/")) { fail(404, "CLIENT_NOT_FOUND"); return; }
+  if (mode === "down") { res.writeHead(503).end("{}"); return; }
+  if (mode === "redirect") { res.writeHead(302, { location: "http://127.0.0.1:1/steal" }).end(); return; }
+  if (url.pathname.endsWith("/api-key")) { json(200, { data: null, error: null }, { "api-key": "fake-api-key-123" }); return; }
+  if (!url.pathname.endsWith("/guest/login")) { fail(404, "NOT_FOUND"); return; }
+  let raw = "";
+  req.on("data", chunk => { raw += chunk; });
+  req.on("end", () => {
+    if (req.headers.authorization !== "APIKEY fake-api-key-123") { fail(401, "AUTHORIZATION_INVALID_OR_EXPIRED_TOKEN"); return; }
+    let body = {};
+    try { body = JSON.parse(raw); } catch { /* bad body */ }
+    const email = String(body.loginValue ?? "").toLowerCase();
+    if (email.startsWith("captcha@")) { fail(400, "PALOMINO_CHECK_FAILED"); return; }
+    if (email.startsWith("code@")) { fail(400, "OTP_REQUIRED"); return; }
+    if (email.startsWith("locked@")) { fail(429, "RATE_LIMITED"); return; }
+    if (email.startsWith("weird@")) { json(200, { data: { token: { access_token: "x" }, profile: {} }, error: null }); return; }
+    if (email !== FAKE_SIGN_IN.email || body.password !== FAKE_SIGN_IN.password) { fail(400, "AUTHORIZATION_CREDENTIALS"); return; }
+    json(200, {
+      data: {
+        token: { access_token: "fake-access", swid: FAKE_LOGIN.swid },
+        profile: { swid: FAKE_LOGIN.swid, email: FAKE_SIGN_IN.email },
+        s2: FAKE_LOGIN.espnS2,
+      },
+      error: null,
+    });
+  });
 }
 
 /**
@@ -134,6 +202,7 @@ export function startFakeEspn(options = {}) {
     const url = new URL(req.url ?? "/", "http://fake");
     requests.push({ path: url.pathname, views: url.searchParams.getAll("view"), query: Object.fromEntries(url.searchParams), headers: req.headers });
     const mode = options.mode?.() ?? "ok";
+    if (url.pathname.startsWith("/jgc/v8/client/")) { fakeDisney(req, res, url, mode); return; }
     if (req.method !== "GET") { res.writeHead(405).end(); return; }
     if (mode === "down") { res.writeHead(503).end("{}"); return; }
     if (mode === "slow") return; // never answers
@@ -145,7 +214,8 @@ export function startFakeEspn(options = {}) {
       res.end(`{"pad":"${"x".repeat(4 * 1024 * 1024)}"}`);
       return;
     }
-    const data = fakeEspnData(options);
+    const sportMatch = /^\/apps\/fantasy\/(ffl|fba|fhl)\//.exec(url.pathname);
+    const data = fakeEspnData({ ...options, sport: sportMatch?.[1] ?? "ffl" });
     const cookie = req.headers.cookie ?? "";
     const loggedIn = cookie.includes(`espn_s2=${FAKE_LOGIN.espnS2}`) && cookie.includes(`SWID=${FAKE_LOGIN.swid}`);
     if (mode === "expired" && cookie) {
@@ -160,9 +230,9 @@ export function startFakeEspn(options = {}) {
         res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: "unauthorized" }));
         return;
       }
-      const entry = (gameId, seasonId, groupId, groupName, entryId, teamName) => ({
+      const entry = (gameId, seasonId, groupId, groupName, entryId, teamName, abbrev = "FFL") => ({
         id: `pref-${groupId}-${seasonId}`, type: { id: 9, code: "fantasy" },
-        metaData: { entry: { gameId, seasonId, entryId, abbrev: "FFL", entryMetadata: { teamName }, groups: [{ groupId, groupName, groupSize: 10 }] } },
+        metaData: { entry: { gameId, seasonId, entryId, abbrev, entryMetadata: { teamName }, groups: [{ groupId, groupName, groupSize: 10 }] } },
       });
       send({
         id: FAKE_LOGIN.swid,
@@ -170,20 +240,22 @@ export function startFakeEspn(options = {}) {
           entry(1, 2026, 222222, "Secret Squirrel League", 9, "Hail Mary Hens"),
           entry(1, 2026, 111111, "Pettersen Family League", 1, "Liam's Lightning"),
           entry(1, 2025, 333333, "Last Year's League", 2, "Old Team"),
-          entry(3, 2027, 444444, "Hoops League", 4, "Dunkers"),
+          entry(3, 2027, 444444, "Hoops League", 4, "Dunkers", "FBA"),
+          entry(4, 2027, 777777, "Pettersen Hockey League", 2, "Slapshots", "FHL"),
           { id: "not-fantasy", type: { id: 1, code: "team" }, metaData: { team: { id: 16 } } },
         ],
       });
       return;
     }
-    let match = /^\/apps\/fantasy\/ffl\/seasons\/(\d{4})$/.exec(url.pathname);
+    let match = /^\/apps\/fantasy\/(?:ffl|fba|fhl)\/seasons\/(\d{4})$/.exec(url.pathname);
     if (match) { send(data.proSchedule); return; }
-    match = /^\/apps\/fantasy\/ffl\/seasons\/(\d{4})\/segments\/0\/leagues\/(\d+)$/.exec(url.pathname);
+    match = /^\/apps\/fantasy\/(?:ffl|fba|fhl)\/seasons\/(\d{4})\/segments\/0\/leagues\/(\d+)$/.exec(url.pathname);
     if (match?.[2] === "555555") {
       res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ messages: ["You are not authorized to view this League."] }));
       return;
     }
-    if (!match || !["111111", "222222"].includes(match[2])) {
+    const known = sportMatch?.[1] === "ffl" ? ["111111", "222222"] : sportMatch ? [FAKE_LEAGUES[sportMatch[1]]] : [];
+    if (!match || !known.includes(match[2])) {
       res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ messages: ["Not found"] }));
       return;
     }

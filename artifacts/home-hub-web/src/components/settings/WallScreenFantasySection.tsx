@@ -50,31 +50,90 @@ function Steps() {
   );
 }
 
-/** The household's one ESPN account. The two values are write-only: the page never gets them back. */
-function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onChanged: () => Promise<void> }) {
-  const [editing, setEditing] = useState(false);
+/** The two values copied from a signed-in browser: the fallback when ESPN won't let HomeHub sign in. */
+function CopyFromBrowser({ connected, onSaved }: { connected: boolean; onSaved: (text: string) => Promise<void> }) {
   const [espnS2, setEspnS2] = useState("");
   const [swid, setSwid] = useState("");
-  const [busy, setBusy] = useState<"save" | "disconnect" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    const result = await send("/api/fantasy/account", "PUT", { espnS2, swid }).catch(() => null);
+    setBusy(false);
+    if (!result?.ok) { setError(errorText(result?.body ?? null, "Couldn't save the ESPN account.")); return; }
+    setEspnS2("");
+    setSwid("");
+    await onSaved(result.body?.checked === false
+      ? "Saved, but ESPN couldn't be reached to check it. If the wall screen asks to reconnect, paste them again."
+      : "ESPN accepted the account.");
+  };
+
+  return (
+    <div className="space-y-3">
+      <Steps />
+      <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">
+        <strong className="text-foreground">These two values are a full ESPN login</strong> for that account: anyone who has them can use it.
+        HomeHub encrypts them, uses them only to read your leagues, never shows them again, never logs them and never sends them to the
+        wall screen.
+      </p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="space-y-1">
+          <span className="text-xs font-semibold">espn_s2</span>
+          <Input type="password" value={espnS2} autoComplete="off" spellCheck={false} placeholder="AEB…" onChange={event => setEspnS2(event.target.value)} />
+        </label>
+        <label className="space-y-1">
+          <span className="text-xs font-semibold">SWID</span>
+          <Input type="password" value={swid} autoComplete="off" spellCheck={false} placeholder="{1A2B3C4D-…}" onChange={event => setSwid(event.target.value)} />
+        </label>
+      </div>
+      <Button type="button" variant="outline" onClick={() => void save()} disabled={busy || !espnS2.trim() || !swid.trim()}>
+        {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
+        {connected ? "Reconnect with these values" : "Connect with these values"}
+      </Button>
+      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+/**
+ * The household's one ESPN account. A parent signs in with the ESPN email and
+ * password (HomeHub keeps only the login ESPN hands back, never the password);
+ * when ESPN wants a captcha or a code, the copy-from-browser steps take over.
+ */
+function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onChanged: () => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showCopy, setShowCopy] = useState(false);
+  const [busy, setBusy] = useState<"sign-in" | "disconnect" | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const showForm = !account.connected || account.needsReconnect || editing;
 
-  const save = async () => {
-    setBusy("save");
-    setMessage(null);
-    const result = await send("/api/fantasy/account", "PUT", { espnS2, swid }).catch(() => null);
-    setBusy(null);
-    if (!result?.ok) { setMessage({ ok: false, text: errorText(result?.body ?? null, "Couldn't save the ESPN account.") }); return; }
-    setEspnS2("");
-    setSwid("");
+  const done = async (text: string) => {
     setEditing(false);
-    setMessage({
-      ok: true,
-      text: result.body?.checked === false
-        ? "Saved, but ESPN couldn't be reached to check it. If the wall screen asks to reconnect, paste them again."
-        : "ESPN accepted the account.",
-    });
+    setShowCopy(false);
+    setMessage({ ok: true, text });
     await onChanged();
+  };
+
+  const signIn = async () => {
+    setBusy("sign-in");
+    setMessage(null);
+    const result = await send("/api/fantasy/account/sign-in", "POST", { email, password }).catch(() => null);
+    setBusy(null);
+    if (!result?.ok) {
+      // Wrong password: let them retype it. Anything else: the typed password isn't needed again.
+      if (result?.body?.kind !== "wrong_password") setPassword("");
+      if (result?.body?.useBrowserSteps === true) setShowCopy(true);
+      setMessage({ ok: false, text: errorText(result?.body ?? null, "Couldn't sign in to ESPN.") });
+      return;
+    }
+    setPassword("");
+    setEmail("");
+    const leagues = typeof result.body?.leagues === "number" ? result.body.leagues : null;
+    await done(leagues === null ? "Signed in to ESPN." : `Signed in to ESPN. It lists ${leagues} ${leagues === 1 ? "league" : "leagues"} for this account: press Find my leagues.`);
   };
 
   const disconnect = async () => {
@@ -98,7 +157,7 @@ function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onCha
           </span>
           {!editing && (
             <>
-              <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)} disabled={busy !== null}>Replace</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setEditing(true)} disabled={busy !== null}>Sign in again</Button>
               <Button type="button" variant="outline" size="sm" onClick={() => void disconnect()} disabled={busy !== null}>
                 {busy === "disconnect" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Unplug className="mr-2 h-4 w-4" />} Disconnect
               </Button>
@@ -110,8 +169,8 @@ function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onCha
         <div className="space-y-2">
           <p className="flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-800 dark:text-amber-300">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            ESPN stopped accepting the saved account. That happens after about a year, or when the ESPN password changes.
-            Paste fresh values below to reconnect. Until then the wall screen asks the kids to get a parent.
+            ESPN stopped accepting the saved sign-in. That happens after about a year, or when the ESPN password changes.
+            Sign in again below. Until then the wall screen asks the kids to get a parent.
           </p>
           <Button type="button" variant="outline" size="sm" onClick={() => void disconnect()} disabled={busy !== null}>
             <Unplug className="mr-2 h-4 w-4" /> Disconnect
@@ -120,40 +179,54 @@ function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onCha
       )}
       {!account.connected && (
         <p className="text-sm text-muted-foreground">
-          The kids' leagues are private, so HomeHub reads them as the ESPN account that has their teams. ESPN has no
-          "connect" button for this, so it takes two values copied from a signed-in browser, once.
+          Private leagues need the ESPN account that has the kids' teams. If their leagues are public, you can skip this
+          and paste a league's link below.
         </p>
       )}
 
       {showForm && (
         <div className="space-y-3">
-          <Steps />
-          <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">
-            <strong className="text-foreground">These two values are a full ESPN login</strong> for that account: anyone who has them can use it.
-            HomeHub encrypts them, uses them only to read your leagues, never shows them again, never logs them and never sends them to the
-            wall screen. They stop working after about a year or when the ESPN password changes; changing the password is also how to cut them off.
-          </p>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="space-y-1">
-              <span className="text-xs font-semibold">espn_s2</span>
-              <Input type="password" value={espnS2} autoComplete="off" spellCheck={false} placeholder="AEB…" onChange={event => setEspnS2(event.target.value)} />
-            </label>
-            <label className="space-y-1">
-              <span className="text-xs font-semibold">SWID</span>
-              <Input type="password" value={swid} autoComplete="off" spellCheck={false} placeholder="{1A2B3C4D-…}" onChange={event => setSwid(event.target.value)} />
-            </label>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={() => void save()} disabled={busy !== null || !espnS2.trim() || !swid.trim()}>
-              {busy === "save" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
-              {account.connected ? "Reconnect" : "Connect"}
-            </Button>
-            {editing && <Button type="button" variant="ghost" onClick={() => { setEditing(false); setEspnS2(""); setSwid(""); }}>Cancel</Button>}
-          </div>
+          <form className="space-y-2" onSubmit={event => { event.preventDefault(); void signIn(); }}>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="space-y-1">
+                <span className="text-xs font-semibold">ESPN email</span>
+                <Input type="email" value={email} autoComplete="off" spellCheck={false} placeholder="you@example.com" onChange={event => setEmail(event.target.value)} />
+              </label>
+              <label className="space-y-1">
+                <span className="text-xs font-semibold">ESPN password</span>
+                <Input type="password" value={password} autoComplete="off" onChange={event => setPassword(event.target.value)} />
+              </label>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              HomeHub signs in to ESPN once and keeps only the sign-in ESPN gives back, encrypted. Your password is not saved or logged.
+              The sign-in lasts about a year; changing the ESPN password ends it.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={busy !== null || !email.trim() || !password}>
+                {busy === "sign-in" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />} Sign in with ESPN
+              </Button>
+              {editing && <Button type="button" variant="ghost" onClick={() => { setEditing(false); setEmail(""); setPassword(""); setShowCopy(false); }}>Cancel</Button>}
+            </div>
+          </form>
+
+          {message && (
+            <p role="status" className={`text-sm font-semibold ${message.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}>{message.text}</p>
+          )}
+
+          {showCopy ? (
+            <div className="space-y-2 border-t border-border pt-3">
+              <p className="text-sm font-semibold">Other way: copy the sign-in from your browser</p>
+              <CopyFromBrowser connected={account.connected} onSaved={done} />
+            </div>
+          ) : (
+            <button type="button" className="text-sm text-muted-foreground underline" onClick={() => setShowCopy(true)}>
+              Sign-in not working? Copy it from your browser instead
+            </button>
+          )}
         </div>
       )}
 
-      {message && (
+      {!showForm && message && (
         <p role="status" className={`text-sm font-semibold ${message.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}>{message.text}</p>
       )}
     </div>
@@ -213,7 +286,7 @@ function FindLeagues({ onAdded }: { onAdded: () => Promise<void> }) {
                 </p>
               </div>
               {league.added ? <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Added</span>
-                : !league.supported ? <span className="text-xs text-muted-foreground">Football only, for now</span>
+                : !league.supported ? <span className="text-xs text-muted-foreground">Not on the wall screen yet</span>
                   : (
                     <Button type="button" size="sm" onClick={() => void add(league)} disabled={busy !== null}>
                       {busy === `${league.sport}:${league.leagueId}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />} Add
@@ -358,7 +431,7 @@ export function WallScreenFantasySection() {
         Shows each kid's ESPN fantasy team on the wall screen's Teams tab: this week's score against their opponent,
         their record and place in the league, and which players still have to play. Kids can also ask Talk
         "how's my team doing?". It only reads from ESPN; nothing on the wall screen can change a lineup or the league.
-        Football works now; basketball and baseball can come later.
+        Football, basketball and hockey leagues work; baseball can come later.
       </p>
 
       {data === null && !error && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
@@ -378,7 +451,7 @@ export function WallScreenFantasySection() {
             <Input
               value={link}
               inputMode="url"
-              placeholder="https://fantasy.espn.com/football/league?leagueId=…"
+              placeholder="https://fantasy.espn.com/basketball/league?leagueId=…"
               onChange={event => setLink(event.target.value)}
             />
             <span className="block text-xs text-muted-foreground">

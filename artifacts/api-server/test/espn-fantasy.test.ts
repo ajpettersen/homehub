@@ -22,7 +22,8 @@ import { fantasySpokenReply, fantasyVoiceLines, ordinal, type KioskFantasyTeam }
 import { parseVoiceCommand, voiceNeedsAi } from "../src/lib/voiceCommands";
 import { describeHousehold } from "../src/lib/voiceAi";
 // @ts-expect-error plain JS test helper
-import { FAKE_LOGIN, startFakeEspn } from "./fakeEspn.mjs";
+import { FAKE_LOGIN, FAKE_SIGN_IN, startFakeEspn } from "./fakeEspn.mjs";
+import { classifyErrors, espnSignInBase, forgetSignInPauses, normalizeSignIn, pauseSignIn, signInPausedFor, signInToEspn } from "../src/lib/espnSignIn";
 
 // ── league links ──────────────────────────────────────────────────────────────
 assert.deepEqual(parseLeagueLink("https://fantasy.espn.com/football/league?leagueId=123456&seasonId=2026"),
@@ -35,7 +36,9 @@ assert.ok("error" in parseLeagueLink("https://evil.example/football/league?leagu
 assert.ok("error" in parseLeagueLink("https://espn.com.evil.example/football/league?leagueId=1"), "suffix tricks don't pass");
 assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/football/league"), "a league id is required");
 assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/football/league?leagueId=1%2F..%2F2"), "ids are digits only");
-assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/hockey/league?leagueId=1"));
+assert.deepEqual(parseLeagueLink("https://fantasy.espn.com/hockey/league?leagueId=77"),
+  { sport: "fhl", leagueId: "77", season: null, teamId: null });
+assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/golf/league?leagueId=1"));
 assert.ok("error" in parseLeagueLink(42));
 
 // ── seasons ───────────────────────────────────────────────────────────────────
@@ -44,6 +47,8 @@ assert.equal(currentSeason("ffl", new Date("2027-01-05T12:00:00Z")), 2026, "Janu
 assert.equal(currentSeason("ffl", new Date("2027-08-20T12:00:00Z")), 2027);
 assert.equal(currentSeason("fba", new Date("2026-12-11T12:00:00Z")), 2027);
 assert.equal(currentSeason("flb", new Date("2026-06-11T12:00:00Z")), 2026);
+assert.equal(currentSeason("fhl", new Date("2026-12-12T12:00:00Z")), 2027, "hockey seasons are named for the spring they end in");
+assert.equal(currentSeason("fhl", new Date("2027-04-12T12:00:00Z")), 2027);
 
 // ── the private-league login ──────────────────────────────────────────────────
 assert.deepEqual(normalizeEspnLogin(FAKE_LOGIN.espnS2, "11111111-2222-3333-4444-555555555555"), FAKE_LOGIN, "braces are added");
@@ -67,7 +72,7 @@ assert.equal(gameState(1000, "ffl", 0), "to_play");
 assert.equal(gameState(0, "ffl", 60_000), "playing");
 assert.equal(gameState(0, "ffl", 5 * 60 * 60_000), "done");
 assert.equal(problemMessage("login_rejected"), "Ask a parent to reconnect ESPN.", "the wall screen just asks for a grown-up");
-assert.ok(settingsProblemMessage("login_rejected").includes("espn_s2"));
+assert.ok(settingsProblemMessage("login_rejected").includes("Sign in again"));
 for (const problem of ["private", "login_rejected", "not_found", "unsupported", "unavailable"] as const) {
   assert.ok(!problemMessage(problem).includes(FAKE_LOGIN.swid));
 }
@@ -111,6 +116,9 @@ try {
   assert.equal(liam.matchup!.opponent!.name, "Emma's End Zone");
   assert.equal(liam.matchup!.week, 14);
   assert.equal(liam.matchup!.playoff, true);
+  assert.equal(liam.matchup!.label, "Week 14 · Playoffs");
+  assert.equal(liam.out, false);
+  assert.equal(snapshot.inPlayoffs, true, "week 14 comes after a 13-week regular season");
   assert.equal(liam.matchup!.result, null);
   const starters = liam.matchup!.starters;
   assert.equal(starters.length, 9, "bench and IR aren't starters");
@@ -124,6 +132,11 @@ try {
   assert.equal(liam.matchup!.leftToPlay, 5);
   assert.equal(liam.matchup!.playingNow, 2);
   assert.equal(teamView(snapshot, 9)!.matchup, null, "no game this week");
+  assert.equal(teamView(snapshot, 9)!.out, true, "no game in the playoffs means knocked out, not a bye");
+  const consolation = teamView(snapshot, 7)!.matchup!;
+  assert.equal(consolation.playoff, false, "a consolation game isn't the playoffs");
+  assert.equal(consolation.consolation, true);
+  assert.equal(consolation.label, "Week 14 · Consolation");
   assert.equal(teamView(snapshot, 4)!.matchup!.opponent!.name, "Liam's Lightning", "the away side sees the home team");
   assert.equal(teamView(snapshot, 77), null);
 
@@ -201,7 +214,7 @@ try {
   // Finding the account's leagues through ESPN's fan profile.
   const found = await findAccountLeagues(FAKE_LOGIN, { env, now: clock });
   assert.deepEqual(found.map(league => [league.sport, league.leagueId, league.season, league.teamId]), [
-    ["fba", "444444", 2027, 4], ["ffl", "111111", 2026, 1], ["ffl", "222222", 2026, 9],
+    ["fba", "444444", 2027, 4], ["fhl", "777777", 2027, 2], ["ffl", "111111", 2026, 1], ["ffl", "222222", 2026, 9],
   ], "this season only, every sport, newest first");
   assert.equal(found.find(league => league.leagueId === "222222")!.leagueName, "Secret Squirrel League");
   const fanRequest = fake.requests.filter((r: { path: string }) => r.path.startsWith("/apis/v2/fans/")).at(-1);
@@ -214,8 +227,31 @@ try {
 
   // Sports that aren't supported yet don't call ESPN.
   const count = fake.requests.length;
-  assert.equal((await getLeagueSnapshot({ sport: "fba", leagueId: "111111", env, now: clock })).problem, "unsupported");
+  assert.equal((await getLeagueSnapshot({ sport: "flb", leagueId: "111111", env, now: clock })).problem, "unsupported");
   assert.equal(fake.requests.length, count);
+
+  // Basketball and hockey: scored day by day inside a weekly matchup.
+  for (const [sport, leagueId, slots] of [
+    ["fba", "666666", ["PG", "SG", "G", "SF", "PF", "C"]],
+    ["fhl", "777777", ["C", "LW", "RW", "D", "D", "G"]],
+  ] as const) {
+    forgetEspnCache();
+    const daily = await getLeagueSnapshot({ sport, leagueId, env, now: clock });
+    assert.equal(daily.problem, null, sport);
+    const shot = daily.snapshot!;
+    assert.equal(shot.season, 2027, `${sport}: this winter's season is named for the spring`);
+    assert.equal(shot.scoringPeriod, 55);
+    assert.equal(shot.matchupPeriod, 8);
+    assert.equal(shot.inPlayoffs, false);
+    const request = fake.requests.filter((r: { path: string; views: string[] }) => r.path.endsWith(`/${leagueId}`) && r.views.includes("mBoxscore")).at(-1);
+    assert.equal(request.query.scoringPeriodId, "55", `${sport}: today's scoring period`);
+    assert.deepEqual(JSON.parse(request.headers["x-fantasy-filter"]), { schedule: { filterMatchupPeriodIds: { value: [8] } } }, `${sport}: this matchup`);
+    const view = teamView(shot, 1)!;
+    assert.deepEqual(view.matchup!.starters.map(p => p.slot), slots, `${sport}: starters in ESPN's order, no bench or IR`);
+    assert.equal(view.matchup!.label, "Matchup 8");
+    assert.equal(view.matchup!.week, 8);
+    assert.equal(teamView(shot, 10)!.matchup!.opponent!.name, "Hail Mary Hens", `${sport}: everyone plays mid-season`);
+  }
 
   // ESPN can't be reached at all.
   forgetEspnCache();
@@ -240,6 +276,8 @@ assert.equal(snapshotTtl({ ...idle, nextKickoff: 1_000 }, 0), 60_000);
 const fantasyRead = (said: string) => parseVoiceCommand(said, { localTime: "18:00" });
 assert.deepEqual(fantasyRead("How's Liam's team doing?"), { type: "read", topic: "fantasy", mealType: null, person: "liam" });
 assert.deepEqual(fantasyRead("who's winning Emma's game"), { type: "read", topic: "fantasy", mealType: null, person: "emma" });
+assert.deepEqual(fantasyRead("how's Liam's fantasy hockey team doing"), { type: "read", topic: "fantasy", mealType: null, person: "liam" });
+assert.deepEqual(fantasyRead("is Emma's basketball team winning"), { type: "read", topic: "fantasy", mealType: null, person: "emma" });
 assert.deepEqual(fantasyRead("how many points does my team have"), { type: "read", topic: "fantasy", mealType: null, person: null });
 assert.deepEqual(fantasyRead("what's the score in my fantasy league"), { type: "read", topic: "fantasy", mealType: null, person: null });
 assert.equal(voiceNeedsAi(fantasyRead("How's Liam's team doing?"), "How's Liam's team doing?"), false, "fantasy scores are a free, fixed answer");
@@ -269,8 +307,8 @@ const liamSays = fantasySpokenReply(kids, "liam");
 assert.match(liamSays, /^Liam's team is behind, \d+ to \d+, with 5 players still to play\. They're 10 and 3, in 1st place of 10\.$/);
 assert.ok(!liamSays.includes("Lightning") && !liamSays.includes("End Zone"), "team names (chosen by strangers) aren't read aloud");
 assert.match(fantasySpokenReply(kids, "emma"), /^Emma's team is winning/);
-assert.match(fantasySpokenReply(kids, "nora"), /^Nora's team has no game this week\. They're 2 and 10 and 1, in 9th place of 10\.$/);
-assert.match(fantasySpokenReply([kids[1], { ...kids[2], memberId: kids[1].memberId, memberName: "Emma Pettersen" }], "emma"), /^Emma's team is winning.*\. Emma's other team has no game this week\. They're 2 and 10 and 1/);
+assert.match(fantasySpokenReply(kids, "nora"), /^Nora's team is out of the playoffs\. They finished the regular season 2 and 10 and 1, in 9th place of 10\.$/);
+assert.match(fantasySpokenReply([kids[1], { ...kids[2], memberId: kids[1].memberId, memberName: "Emma Pettersen" }], "emma"), /^Emma's team is winning.*\. Emma's other team is out of the playoffs\. They finished the regular season 2 and 10 and 1/);
 assert.match(fantasySpokenReply(kids, "zed"), /^I don't know zed's team\. Liam's team/);
 assert.match(fantasySpokenReply([kids[0]], null), /^Liam's team is behind/);
 assert.match(fantasySpokenReply([], null), /No fantasy teams are set up yet/);
@@ -280,12 +318,64 @@ assert.equal(ordinal(1), "1st"); assert.equal(ordinal(12), "12th"); assert.equal
 
 // The AI gets the summary as household data (a user message), not as rules.
 const lines = fantasyVoiceLines(kids);
-assert.match(lines[0], /^Liam Pettersen's ESPN fantasy football team "Liam's Lightning" in "Pettersen Family League": record 10-3, 1st of 10\. Week 14 \(playoffs\) vs "Emma's End Zone"/);
+assert.match(lines[0], /^Liam Pettersen's ESPN fantasy football team "Liam's Lightning" in "Pettersen Family League": record 10-3, 1st of 10\. Week 14 · Playoffs vs "Emma's End Zone"/);
+assert.match(lines[2], /Out of the playoffs\./);
+const hoops = fantasySpokenReply([{ ...kids[0], sport: "fba" }], "liam");
+assert.match(hoops, /still to play today\./, "daily sports talk about today's games");
+assert.match(fantasyVoiceLines([{ ...kids[0], sport: "fhl" }])[0], /ESPN fantasy hockey team/);
 const household = describeHousehold({
   dateLabel: "Sunday, December 13, 2026", localTime: "14:00", family: [], events: null, meals: [], chores: [], reminders: [],
   weather: null, music: { status: "not_connected", nowPlaying: null, speakers: [], playlists: [] }, timers: [], generalQuestions: true, fantasy: lines,
 });
 assert.ok(household.includes("Fantasy teams (ESPN, read-only"));
 assert.ok(household.includes("Liam's Lightning"));
+
+// ── Sign in with ESPN ─────────────────────────────────────────────────────────
+assert.deepEqual(normalizeSignIn(" Parent@Example.com ", "pw"), { email: "Parent@Example.com", password: "pw" });
+assert.ok("error" in normalizeSignIn("not-an-email", "pw"));
+assert.ok("error" in normalizeSignIn("a@b.co", ""));
+assert.ok("error" in normalizeSignIn("a@b.co", "x".repeat(300)));
+assert.equal(espnSignInBase({ NODE_ENV: "production", ESPN_SIGN_IN_URL: "http://127.0.0.1:1" }), "https://registerdisney.go.com");
+assert.equal(espnSignInBase({ ESPN_SIGN_IN_URL: "http://127.0.0.1:1/" }), "http://127.0.0.1:1");
+// What Disney's codes mean. Unknown codes are never "wrong password" (so a parent isn't told to retype a right one).
+assert.equal(classifyErrors(["AUTHORIZATION_CREDENTIALS"], 400).kind, "wrong_password");
+assert.deepEqual(classifyErrors(["PALOMINO_CHECK_FAILED"], 400), { kind: "needs_browser", reason: "captcha" });
+assert.deepEqual(classifyErrors(["OTP_REQUIRED"], 400), { kind: "needs_browser", reason: "code" });
+assert.deepEqual(classifyErrors(["SOMETHING_NEW"], 400), { kind: "needs_browser", reason: "other" });
+assert.equal(classifyErrors([], 429).kind, "locked");
+assert.equal(classifyErrors(["ACCOUNT_LOCKED_OUT"], 400).kind, "locked");
+assert.equal(classifyErrors([], 503).kind, "unavailable");
+
+let disneyMode = "ok";
+const disney = await startFakeEspn({ mode: () => disneyMode });
+try {
+  const signInEnv = { ESPN_SIGN_IN_URL: disney.url };
+  const ok = await signInToEspn(FAKE_SIGN_IN.email, FAKE_SIGN_IN.password, { env: signInEnv });
+  assert.deepEqual(ok, { kind: "ok", login: FAKE_LOGIN, codes: [] }, "only the two login values come back");
+  const loginRequest = disney.requests.filter((r: { path: string }) => r.path.endsWith("/guest/login")).at(-1);
+  assert.equal(loginRequest.headers.authorization, "APIKEY fake-api-key-123", "the api key from the first call is used");
+  assert.equal(loginRequest.headers.cookie, undefined);
+  assert.deepEqual(await signInToEspn(FAKE_SIGN_IN.email, "wrong", { env: signInEnv }), { kind: "wrong_password", codes: ["AUTHORIZATION_CREDENTIALS"] });
+  assert.deepEqual(await signInToEspn("captcha@example.com", "x", { env: signInEnv }), { kind: "needs_browser", reason: "captcha", codes: ["PALOMINO_CHECK_FAILED"] });
+  assert.deepEqual(await signInToEspn("code@example.com", "x", { env: signInEnv }), { kind: "needs_browser", reason: "code", codes: ["OTP_REQUIRED"] });
+  assert.equal((await signInToEspn("locked@example.com", "x", { env: signInEnv })).kind, "locked");
+  assert.deepEqual(await signInToEspn("weird@example.com", "x", { env: signInEnv }), { kind: "needs_browser", reason: "other", codes: [] }, "signed in without the values isn't a success");
+  const before = disney.requests.length;
+  await signInToEspn(FAKE_SIGN_IN.email, "wrong", { env: signInEnv });
+  assert.equal(disney.requests.length, before + 2, "one key call and one sign-in: no retries");
+  disneyMode = "down";
+  assert.equal((await signInToEspn(FAKE_SIGN_IN.email, FAKE_SIGN_IN.password, { env: signInEnv })).kind, "unavailable");
+  disneyMode = "redirect";
+  assert.equal((await signInToEspn(FAKE_SIGN_IN.email, FAKE_SIGN_IN.password, { env: signInEnv })).kind, "unavailable", "a redirect is never followed");
+  assert.equal((await signInToEspn(FAKE_SIGN_IN.email, FAKE_SIGN_IN.password, { env: { ESPN_SIGN_IN_URL: "http://127.0.0.1:9" } })).kind, "unavailable");
+} finally {
+  await disney.close();
+}
+// A refusal pauses that household's sign-ins for an hour; others aren't affected.
+forgetSignInPauses();
+pauseSignIn(1, 0);
+assert.equal(signInPausedFor(1, 1_000), 60);
+assert.equal(signInPausedFor(2, 1_000), 0);
+assert.equal(signInPausedFor(1, 61 * 60_000), 0);
 
 console.log("espn-fantasy tests passed");
