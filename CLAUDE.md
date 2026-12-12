@@ -193,8 +193,17 @@ a browser signed in to the app. Railway env vars:
   batches of 40 from one calendar, title/time/all-day/calendar name only,
   never the link; 12 calls a day per household, 100 server-wide).
   Sorts are keyed by a hash of calendar link + title (`calendar_event_sorts`;
-  no titles stored; AI rows unused for 90 days are pruned), so a series is
-  sorted once and a renamed event again.
+  AI rows unused for 90 days are pruned), so a series is sorted once and a
+  renamed event again. **Corrections teach the AI** (migration 0090): a
+  parent's correction keeps that event's title and calendar name, encrypted
+  in `example` (purpose `calendar-sort-examples-v1`), taken from the server's
+  own feed, never the browser. AI-sorted titles are never stored. Each AI call
+  gets the 30 latest corrections (half work, half family) as quoted
+  `examples` in the user message, never the system message. "Let AI sort it
+  again" deletes the row and its title (it works even for a gone event).
+  Titles last 90 days from the correction, only connected calendars supply
+  examples, and each sealed title is bound to its household and key. Corrections from before 0090 get
+  their title when Settings next lists that event.
   The switch is on by default (no row = on). The screen waits at most 1.5 s
   for the AI; until it answers, a work-named calendar or a plainly-work title
   is work, and anything else unsorted, failed or over the daily cap counts as

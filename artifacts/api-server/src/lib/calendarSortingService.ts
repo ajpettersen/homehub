@@ -5,7 +5,8 @@
 import { db, calendarEventSortsTable, kioskCalendarFilterTable } from "@workspace/db";
 import { and, eq, sql } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { createCalendarSorter, type EventKind, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
+import { createCalendarSorter, type EventKind, type SortExample, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
+import { CALENDAR_SORT_EXAMPLES_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import { collapseDuplicateParents, collapseIds, isWholeFamily, mergeDuplicates, type AssignedBy } from "./calendarPeople";
 import { getFamilyColor } from "./familyColor";
 import { DEFAULT_THEME_ID, THEME_FAMILY_COLORS } from "./householdTheme";
@@ -19,14 +20,48 @@ const SCREEN_SORT_WAIT_MS = 1_500;
 const SETTINGS_WAIT_MS = 8_000;
 const SETTINGS_LIST_MAX = 60;
 
+/** Before migration 0090 the `example` column doesn't exist: sorting works, without examples. */
+const missingColumn = (err: unknown) => (err as { code?: string })?.code === "42703"
+  || (err as { cause?: { code?: string } })?.cause?.code === "42703";
+
+function exampleSecret(): string | null {
+  return process.env.SESSION_SECRET?.trim() || null;
+}
+
+/**
+ * A corrected event's title and calendar, encrypted together for the table,
+ * bound to its row (household and key): copied to another row it won't open.
+ */
+function sealExample(householdId: number, key: string, example: SortExample | null | undefined): string | null {
+  const secret = exampleSecret();
+  if (!example || !secret) return null;
+  return encryptSecret(JSON.stringify({ row: `${householdId}:${key}`, title: example.title, calendar: example.calendar }), secret, CALENDAR_SORT_EXAMPLES_PURPOSE);
+}
+
+function openExample(householdId: number, key: string, sealed: string | null | undefined): SortExample | null {
+  const secret = exampleSecret();
+  if (!sealed || !secret) return null;
+  const plain = decryptSecret(sealed, secret, CALENDAR_SORT_EXAMPLES_PURPOSE);
+  if (!plain) return null;
+  try {
+    const parsed = JSON.parse(plain) as { row?: unknown; title?: unknown; calendar?: unknown };
+    if (parsed.row !== `${householdId}:${key}`) return null;
+    return typeof parsed.title === "string" ? { title: parsed.title, calendar: typeof parsed.calendar === "string" ? parsed.calendar : "" } : null;
+  } catch {
+    return null;
+  }
+}
+
 const missingTable = (err: unknown) => (err as { code?: string; cause?: { code?: string } })?.code === "42P01"
   || (err as { cause?: { code?: string } })?.cause?.code === "42P01";
 
 /** AI sorts not touched for this long are deleted (titles of past one-off events). Corrections stay. */
 const PRUNE_AFTER_DAYS = 90;
+/** How long a correction's title is kept as an example (from when it was made). */
+const EXAMPLE_KEEP_DAYS = 90;
 const prunedAt = new Map<number, number>();
 
-const dbStore: SortStore = {
+export const dbStore: SortStore = {
   async load(householdId) {
     if (Date.now() - (prunedAt.get(householdId) ?? 0) > 24 * 60 * 60_000) {
       prunedAt.set(householdId, Date.now());
@@ -35,26 +70,64 @@ const dbStore: SortStore = {
         eq(calendarEventSortsTable.sortedBy, "ai"),
         sql`${calendarEventSortsTable.updatedAt} < now() - make_interval(days => ${PRUNE_AFTER_DAYS})`,
       )).catch(() => undefined);
+      // A correction's kept title lasts 90 days; the correction itself stays.
+      await db.execute(sql`UPDATE calendar_event_sorts SET example = NULL
+        WHERE household_id = ${householdId} AND sorted_by = 'parent' AND example IS NOT NULL
+          AND updated_at < now() - make_interval(days => ${EXAMPLE_KEEP_DAYS})`).catch(() => undefined);
     }
-    const rows = await db.select({ key: calendarEventSortsTable.eventKey, kind: calendarEventSortsTable.kind, by: calendarEventSortsTable.sortedBy })
-      .from(calendarEventSortsTable).where(eq(calendarEventSortsTable.householdId, householdId))
+    const columns = { key: calendarEventSortsTable.eventKey, kind: calendarEventSortsTable.kind, by: calendarEventSortsTable.sortedBy, at: calendarEventSortsTable.updatedAt };
+    const where = eq(calendarEventSortsTable.householdId, householdId);
+    const rows: Array<{ key: string; kind: string; by: string; at: Date; example?: string | null }> = await db
+      .select({ ...columns, example: calendarEventSortsTable.example }).from(calendarEventSortsTable).where(where)
+      .catch(async err => {
+        if (missingColumn(err)) return db.select(columns).from(calendarEventSortsTable).where(where);
+        throw err;
+      })
       // Before migration 0053 the table doesn't exist: nothing stored yet.
       .catch(err => { if (missingTable(err)) return []; throw err; });
     const sorts = new Map<string, StoredSort>();
     for (const row of rows) {
-      if ((row.kind === "family" || row.kind === "work") && (row.by === "ai" || row.by === "parent")) sorts.set(row.key, { kind: row.kind, by: row.by });
+      if ((row.kind !== "family" && row.kind !== "work") || (row.by !== "ai" && row.by !== "parent")) continue;
+      sorts.set(row.key, {
+        kind: row.kind,
+        by: row.by,
+        // Only a parent's correction has an example.
+        example: row.by === "parent" ? openExample(householdId, row.key, row.example) : null,
+        at: row.at ? new Date(row.at).getTime() : 0,
+      });
     }
     return sorts;
   },
   async save(householdId, key, sort) {
+    // Titles are kept for a parent's corrections only, never for AI sorts.
+    const example = sort.by === "parent" ? sealExample(householdId, key, sort.example) : null;
     await db.insert(calendarEventSortsTable)
-      .values({ householdId, eventKey: key, kind: sort.kind, sortedBy: sort.by })
+      .values({ householdId, eventKey: key, kind: sort.kind, sortedBy: sort.by, example })
       .onConflictDoUpdate({
         target: [calendarEventSortsTable.householdId, calendarEventSortsTable.eventKey],
-        set: { kind: sort.kind, sortedBy: sort.by, updatedAt: sql`now()` },
+        set: { kind: sort.kind, sortedBy: sort.by, updatedAt: sql`now()`, example },
         // The AI never replaces a parent's correction.
         ...(sort.by === "ai" ? { setWhere: sql`${calendarEventSortsTable.sortedBy} = 'ai'` } : {}),
+      })
+      .catch(async err => {
+        if (!missingColumn(err)) throw err;
+        // Before migration 0090: Drizzle names every schema column, so save without it by hand.
+        await db.execute(sql`
+          INSERT INTO calendar_event_sorts (household_id, event_key, kind, sorted_by)
+          VALUES (${householdId}, ${key}, ${sort.kind}, ${sort.by})
+          ON CONFLICT (household_id, event_key) DO UPDATE SET kind = EXCLUDED.kind, sorted_by = EXCLUDED.sorted_by, updated_at = now()
+          ${sort.by === "ai" ? sql`WHERE calendar_event_sorts.sorted_by = 'ai'` : sql``}`);
       });
+  },
+  async saveExample(householdId, key, example) {
+    const sealed = sealExample(householdId, key, example);
+    if (!sealed) return;
+    await db.update(calendarEventSortsTable).set({ example: sealed }).where(and(
+      eq(calendarEventSortsTable.householdId, householdId),
+      eq(calendarEventSortsTable.eventKey, key),
+      eq(calendarEventSortsTable.sortedBy, "parent"),
+      sql`${calendarEventSortsTable.example} IS NULL`,
+    )).catch(err => { if (!missingColumn(err)) throw err; });
   },
   async remove(householdId, key) {
     await db.delete(calendarEventSortsTable)
@@ -223,6 +296,10 @@ export async function listSortedEvents(householdId: number, sources: CalendarSou
   // Everything hidden comes first, so a parent can always see and correct it.
   const hiddenFirst = [...sorted.filter(result => result.kind === "work"), ...sorted.filter(result => result.kind !== "work")]
     .slice(0, SETTINGS_LIST_MAX);
+  // Corrections from before titles were kept get theirs now, from the feed.
+  await Promise.all(hiddenFirst.filter(result => result.by === "parent").map(({ event }) =>
+    calendarSorter.rememberExample(householdId, event.sortKey, { title: event.title, calendar: event.calendar })
+      .catch(err => console.warn("Couldn't keep a corrected title", (err as { code?: string })?.code ?? (err as Error)?.name))));
   const people = await householdPeople(householdId).catch(() => [] as HouseholdPerson[]);
   const kindOf = new Map(hiddenFirst.map(result => [result.event, result.kind]));
   const assigned = await peopleAssigner.assign(householdId, people, hiddenFirst.map(result => result.event), SETTINGS_WAIT_MS, event => kindOf.get(event) === "family")
@@ -244,9 +321,14 @@ export async function isCurrentSeriesKey(sources: CalendarSource[], key: string)
   return calendar.events.some(event => event.seriesKey === key);
 }
 
-/** Whether `key` belongs to one of the household's current events (so corrections can't fill the table with junk). */
-export async function isCurrentEventKey(sources: CalendarSource[], key: string): Promise<boolean> {
-  if (sources.length === 0) return false;
+/**
+ * The current event with sort key `key` (so corrections can't fill the table
+ * with junk), as its title and calendar for the kept example; null if none.
+ * The title comes from the feed the server read, never from the browser.
+ */
+export async function findCurrentEvent(sources: CalendarSource[], key: string): Promise<SortExample | null> {
+  if (sources.length === 0) return null;
   const calendar = await getKioskCalendar(sources, 14, SETTINGS_WAIT_MS);
-  return calendar.events.some(event => event.sortKey === key);
+  const event = calendar.events.find(item => item.sortKey === key);
+  return event ? { title: event.title, calendar: event.calendar } : null;
 }

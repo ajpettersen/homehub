@@ -131,6 +131,9 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
             How the next two weeks were sorted
             <span className="ml-2 font-normal text-muted-foreground">{hidden} work, {sorting.events.length - hidden} family</span>
           </p>
+          <p className="text-xs text-muted-foreground">
+            Your corrections teach future sorting: HomeHub keeps the titles of events you correct (only those, for up to 90 days) to show the AI as examples. "Let AI sort it again" forgets one at once.
+          </p>
           <ul className="max-h-96 divide-y divide-border overflow-y-auto rounded-xl border border-border">
             {sorting.events.map(event => {
               const other: EventKind = event.kind === "work" ? "family" : "work";
