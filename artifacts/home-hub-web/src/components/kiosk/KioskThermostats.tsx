@@ -300,7 +300,9 @@ export function KioskThermostatsView({ data, onBack, glass = "bg-white/60 backdr
         </h2>
         {asOf && <span className={`shrink-0 ${KIOSK_TEXT.meta} ${ON_PHOTO} text-white/90`}>Updated {asOf}</span>}
       </div>
-      {(data.alerts.length > 0 || data.needsParent) && <div className="shrink-0"><KioskThermostatAlertBanner alerts={data.alerts} needsParent={data.needsParent} /></div>}
+      {/* Here each gets its own line, so Home's "+1 more" is spelled out. */}
+      {data.alerts.length > 0 && <div className="shrink-0"><KioskThermostatAlertBanner alerts={data.alerts} /></div>}
+      {data.needsParent && <div className="shrink-0"><KioskThermostatAlertBanner alerts={[]} needsParent /></div>}
       {list.length === 0 ? (
         <p className={`shrink-0 rounded-3xl px-5 py-4 ${glass} ${KIOSK_TEXT.body} text-muted-foreground`}>No thermostats yet. A parent can connect them in the HomeHub app.</p>
       ) : (
