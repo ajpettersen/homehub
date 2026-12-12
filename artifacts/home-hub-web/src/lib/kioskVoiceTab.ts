@@ -1,8 +1,9 @@
 // Which wall-screen tab shows what a voice command just did, so the screen
 // can switch there once the Talk sheet has closed. Only things that worked
-// count; chit-chat, the time and the date go nowhere.
+// count; chit-chat, the time and the date go nowhere. The Kids tab is named
+// with its section ("kids/teams").
 
-export type VoiceTab = "home" | "calendar" | "chores" | "meals" | "teams" | "music";
+export type VoiceTab = "home" | "calendar" | "kids/chores" | "kids/teams" | "kids/grocery" | "meals" | "music";
 
 type Action = { type: string; done?: unknown; topic?: unknown; [key: string]: unknown };
 
@@ -11,10 +12,10 @@ const READ_TABS: Record<string, VoiceTab> = {
   today: "home",
   weather: "home",
   reminders: "home",
-  chores: "chores",
-  points: "chores",
+  chores: "kids/chores",
+  points: "kids/chores",
   meals: "meals",
-  fantasy: "teams",
+  fantasy: "kids/teams",
 };
 
 /** The tab for one action that worked, or null. */
@@ -24,8 +25,9 @@ function tabFor(action: Action): VoiceTab | null {
   if (type.startsWith("music.") || type.startsWith("rooms.")) return "music";
   // Timers and reminders show on Home (big countdowns, today's reminders).
   if (type.startsWith("timer.") || type === "reminder.add") return "home";
-  // A grocery ask waits on the Chores tab ("Grocery ask") until a parent decides.
-  if (type === "chore.complete" || type === "grocery.ask") return "chores";
+  if (type === "chore.complete") return "kids/chores";
+  // A grocery ask waits in Kids → Grocery until a parent decides.
+  if (type === "grocery.ask") return "kids/grocery";
   if (type === "read" && typeof action.topic === "string") return READ_TABS[action.topic] ?? null;
   return null;
 }

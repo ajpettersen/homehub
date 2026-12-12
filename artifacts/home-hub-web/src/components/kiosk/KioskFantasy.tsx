@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Trophy } from "lucide-react";
 
-// The wall screen's Teams tab: each kid's ESPN fantasy team, read-only. It
+// The wall screen's Kids → Teams section: each kid's ESPN fantasy team, read-only. It
 // talks only to /api/kiosk/fantasy; the server holds any ESPN login and never
 // sends one here. Problems (private league, ESPN down) stay inside this tab.
 
@@ -51,7 +51,7 @@ const ACTIVE_POLL_MS = 60_000;
 const IDLE_POLL_MS = 10 * 60_000;
 const RETRY_MS = 15_000;
 
-/** Whether the household has any teams (so the Teams tab shows), refreshed every minute while the tab is open. */
+/** Whether the household has any teams (so Kids shows a Teams section), refreshed every minute while it is open. */
 export function useKioskFantasy(active: boolean): KioskFantasy {
   const [data, setData] = useState<KioskFantasy>({ configured: false, teams: [] });
   useEffect(() => {

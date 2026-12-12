@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertCircle, BellPlus, Check, ChevronLeft, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { usePointsLineRoom } from "./KioskPoints";
@@ -28,7 +28,8 @@ const FAILED_SHOWN_MS = 60_000;
 // which takes a second or two. The kid shouldn't wait for that: the sheet
 // says "Sent!" at once, a grocery ask counts as waiting straight away, and
 // the request finishes in the background. Only if the server says no does a
-// quiet note appear on the Chores tab's request line.
+// quiet note appear (reminders on the Kids tab's Chores line, grocery asks on
+// its Grocery line).
 
 interface OutboxItem { id: number; mode: Mode; kidName: string; text: string; failed: string | null }
 let outbox: OutboxItem[] = [];
@@ -142,19 +143,22 @@ function useWordsLevel(inline: boolean, content: string): [React.RefObject<HTMLD
 }
 
 /**
- * One line on the Chores tab: kids add their own reminder, ask for groceries,
- * or take a chore that's up for grabs. `inline` drops the line's own border
+ * One line on the Kids tab's Chores: kids add their own reminder, take a chore
+ * that's up for grabs, or (where Grocery has no section of its own) ask for groceries. `inline` drops the line's own border
  * and height so it can share the points bar's line on a wide screen.
  */
-export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs = 0, onGrab }: {
+export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs = 0, onGrab, grocery = true }: {
   waiting: number; onOpen: (mode: Mode) => void; inline?: boolean;
+  /** Show the Grocery ask button. Off on the Kids tab, where Grocery has its own section. */
+  grocery?: boolean;
   /** Bonus chores up for grabs (components/kiosk/UpForGrabs.tsx); the button shows only when there are some. */
   grabs?: number; onGrab?: () => void;
 }) {
   const items = useOutbox();
   // Asks still on their way count as waiting already.
   const waiting = saved + items.filter(item => item.mode === "grocery" && !item.failed).length;
-  const failed = items.filter(item => item.failed).slice(-1)[0];
+  // With Grocery in its own section, its failures show there instead.
+  const failed = items.filter(item => item.failed && (grocery || item.mode !== "grocery")).slice(-1)[0];
   const showGrabs = grabs > 0 && !!onGrab;
   const [lineRef, level] = useWordsLevel(inline, `${waiting}|${showGrabs ? grabs : 0}|${failed?.id ?? ""}`);
   // Buttons keep their size: when room runs out the words go, never half a word.
@@ -170,10 +174,10 @@ export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs =
       <button type="button" onClick={() => onOpen("reminder")} aria-label="My reminder" className={`${button} bg-sky-100 text-sky-900 active:bg-sky-200 dark:bg-sky-500/20 dark:text-sky-100`}>
         <BellPlus className="h-6 w-6 shrink-0" aria-hidden="true" />{words && <span>My reminder</span>}
       </button>
-      <button type="button" onClick={() => onOpen("grocery")} className={`${button} bg-emerald-100 text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100`} aria-label={waiting > 0 ? `Grocery ask, ${waiting} waiting` : "Grocery ask"}>
+      {grocery && <button type="button" onClick={() => onOpen("grocery")} className={`${button} bg-emerald-100 text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100`} aria-label={waiting > 0 ? `Grocery ask, ${waiting} waiting` : "Grocery ask"}>
         <ShoppingCart className="h-6 w-6 shrink-0" aria-hidden="true" />{words && <span>Grocery ask</span>}
         {waiting > 0 && <span className={`${badge} bg-emerald-700/15 dark:bg-emerald-300/20`}>{waiting}{level === 3 && " waiting"}</span>}
-      </button>
+      </button>}
       {showGrabs && (
         <button type="button" onClick={onGrab} aria-label={`Up for grabs, ${grabs}`} className={`${button} bg-amber-100 text-amber-900 active:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-100`}>
           <Hand className="h-6 w-6 shrink-0" aria-hidden="true" />{words && <span>Up for grabs</span>}
@@ -184,6 +188,30 @@ export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs =
       {failed && <FailedNote item={failed} iconOnly={inline && level === 0} />}
     </div>
   );
+}
+
+/**
+ * The top line of the Kids tab's Grocery section: one big button opens the
+ * grocery-ask sheet (the same sheet and limits as before); a failed ask shows
+ * its note here.
+ */
+export function GroceryAskLine({ onAsk }: { onAsk: () => void }) {
+  const items = useOutbox();
+  const failed = items.filter(item => item.mode === "grocery" && item.failed).slice(-1)[0];
+  return (
+    <div className="flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: KID_BAR_HEIGHT + 8 }}>
+      <button type="button" onClick={onAsk} className="flex min-h-14 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-emerald-100 px-5 text-lg font-semibold text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100">
+        <ShoppingCart className="h-6 w-6 shrink-0" aria-hidden="true" /> Ask for something
+      </button>
+      {failed ? <FailedNote item={failed} iconOnly={false} /> : <span className="min-w-0 truncate text-base text-muted-foreground">A parent says yes in the app</span>}
+    </div>
+  );
+}
+
+/** Grocery asks sent from this screen that the server hasn't saved yet (they show as waiting). */
+export function useGroceryOnTheWay(): Array<{ id: string; text: string; personName: string }> {
+  const items = useOutbox();
+  return useMemo(() => items.filter(item => item.mode === "grocery" && !item.failed).map(item => ({ id: `outbox-${item.id}`, text: item.text, personName: item.kidName })), [items]);
 }
 
 type Step =

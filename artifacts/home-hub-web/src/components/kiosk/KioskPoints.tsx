@@ -70,7 +70,7 @@ const BUTTON_GAP = 12;
 /** What the word "Rewards" adds to its button, until it's been measured. */
 const REWARDS_WORD_GUESS = 100;
 
-/** One line above the Chores tab's list: each kid's stars and a Rewards button. */
+/** One line above the Kids tab's chores list: each kid's stars and a Rewards button. */
 export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: () => void }) {
   // Kids that don't fit wrap onto a hidden second line (never one cut in
   // half), and a "+N" button says so and opens the sheet that lists everyone.
