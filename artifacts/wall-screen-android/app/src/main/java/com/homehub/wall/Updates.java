@@ -209,7 +209,7 @@ final class Updates {
     }
 
     /** Android's installer, through a session: it shows its own "Do you want to update this app?" screen. */
-    private static void install(Context context, File apk) throws IOException {
+    static void install(Context context, File apk) throws IOException {
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(context.getPackageName());
