@@ -134,7 +134,7 @@ export function presetStyle(preset: KioskPreset, isDay: boolean): CSSProperties 
 export function themeBackdropStyle(theme: AppTheme, isDay: boolean): CSSProperties {
   if (isDay) {
     const t = theme.light;
-    return { backgroundImage: `radial-gradient(55% 50% at 95% 95%, ${t.glowB}, transparent 70%), linear-gradient(125deg, ${t.primary} 0%, ${t.primary} 30%, ${t.glowA} 66%, ${t.glowB} 100%)` };
+    return { backgroundImage: `radial-gradient(55% 50% at 95% 95%, ${t.glowB}, transparent 70%), linear-gradient(140deg, ${t.primary} 0%, ${t.primary} 40%, ${t.glowA} 74%, ${t.glowB} 100%)` };
   }
   const t = theme.dark;
   return { backgroundImage: `radial-gradient(60% 45% at 85% 85%, ${t.glowB}, transparent 70%), radial-gradient(70% 50% at 10% 60%, ${t.glowA}, transparent 70%), linear-gradient(170deg, ${t.background}, ${t.card})` };
