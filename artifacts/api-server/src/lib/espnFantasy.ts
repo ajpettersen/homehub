@@ -14,16 +14,16 @@
 
 import { createHash } from "node:crypto";
 
-export type FantasySport = "ffl" | "fba" | "flb" | "fhl";
+export type FantasySport = "ffl" | "fba" | "flb";
 
 /** Sports the wall screen can show today. The rest parse, and are refused politely. */
-export const SUPPORTED_SPORTS: readonly FantasySport[] = ["ffl", "fba", "fhl"];
+export const SUPPORTED_SPORTS: readonly FantasySport[] = ["ffl", "flb"];
 
 /** Sports scored day by day inside a weekly (or longer) matchup. Football scores once a week. */
 export const isDailySport = (sport: FantasySport): boolean => sport !== "ffl";
 
-const SPORT_BY_PATH: Record<string, FantasySport> = { football: "ffl", basketball: "fba", baseball: "flb", hockey: "fhl" };
-export const SPORT_NAMES: Record<FantasySport, string> = { ffl: "football", fba: "basketball", flb: "baseball", fhl: "hockey" };
+const SPORT_BY_PATH: Record<string, FantasySport> = { football: "ffl", basketball: "fba", baseball: "flb" };
+export const SPORT_NAMES: Record<FantasySport, string> = { ffl: "football", fba: "basketball", flb: "baseball" };
 
 const DEFAULT_API_URL = "https://lm-api-reads.fantasy.espn.com";
 const REQUEST_TIMEOUT_MS = 8_000;
@@ -38,7 +38,7 @@ const FIRST_BACKOFF_MS = 30_000;
 const MAX_BACKOFF_MS = 15 * 60_000;
 const PRO_SCHEDULE_TTL_MS = 6 * 60 * 60_000;
 /** How long after kickoff a game counts as still being played. */
-const GAME_LENGTH_MS: Record<FantasySport, number> = { ffl: 4 * 60 * 60_000, fba: 3 * 60 * 60_000, flb: 4 * 60 * 60_000, fhl: 3 * 60 * 60_000 };
+const GAME_LENGTH_MS: Record<FantasySport, number> = { ffl: 4 * 60 * 60_000, fba: 3 * 60 * 60_000, flb: 4 * 60 * 60_000 };
 const MAX_CACHE_ENTRIES = 50;
 
 /**
@@ -87,7 +87,7 @@ export function parseLeagueLink(input: unknown): ParsedLeagueLink | { error: str
   const sportPath = url.pathname.split("/").filter(Boolean)[0]?.toLowerCase() ?? "";
   const sport = SPORT_BY_PATH[sportPath] ?? null;
   if (!sport) {
-    return { error: "That link isn't for a football, basketball, hockey or baseball league." };
+    return { error: "That link isn't for a football, basketball or baseball league." };
   }
   const seasonText = url.searchParams.get("seasonId") ?? "";
   const season = /^\d{4}$/.test(seasonText) ? Number(seasonText) : null;
@@ -99,14 +99,15 @@ export function parseLeagueLink(input: unknown): ParsedLeagueLink | { error: str
 /**
  * The season ESPN files games under right now. Football seasons are named for
  * the fall they start in (the 2026 season ends in January 2027), basketball
- * and hockey for the spring they end in, baseball for the calendar year.
+ * for the spring it ends in, baseball for the calendar year (but January and
+ * February still show last year's, since leagues renew for spring training).
  */
 export function currentSeason(sport: FantasySport, now = new Date()): number {
   const year = now.getUTCFullYear();
   const month = now.getUTCMonth() + 1;
   if (sport === "ffl") return month <= 7 ? year - 1 : year;
-  if (sport === "fba" || sport === "fhl") return month >= 9 ? year + 1 : year;
-  return year;
+  if (sport === "fba") return month >= 9 ? year + 1 : year;
+  return month <= 2 ? year - 1 : year;
 }
 
 // ── the private-league login (two cookies) ────────────────────────────────────
@@ -155,7 +156,7 @@ export function problemMessage(problem: EspnProblem): string {
     case "private": return "Ask a parent to connect ESPN in HomeHub Settings.";
     case "login_rejected": return "Ask a parent to reconnect ESPN.";
     case "not_found": return "ESPN can't find this league for this season.";
-    case "unsupported": return "Only football, basketball and hockey leagues can be shown so far.";
+    case "unsupported": return "Only football and baseball leagues can be shown so far.";
     default: return "ESPN isn't answering right now. Showing the last scores we had.";
   }
 }
@@ -166,7 +167,7 @@ export function settingsProblemMessage(problem: EspnProblem): string {
     case "private": return "ESPN says this league is private, and the connected ESPN account isn't in it (or none is connected). Connect the account that has the team, or have the league manager make the league viewable to the public.";
     case "login_rejected": return "ESPN stopped accepting the saved account (it expires after about a year, or when the ESPN password changes). Sign in again above.";
     case "not_found": return "ESPN can't find this league for this season.";
-    case "unsupported": return "Only football, basketball and hockey leagues can be shown so far.";
+    case "unsupported": return "Only football and baseball leagues can be shown so far.";
     default: return "ESPN isn't answering right now. Try again in a few minutes.";
   }
 }
@@ -258,7 +259,10 @@ export interface FantasyPlayer {
 
 export interface FantasySide {
   teamId: number;
+  /** Fantasy points, or in a categories league the categories won so far. */
   points: number;
+  /** Categories leagues: categories won, lost and tied this matchup. */
+  categories: { wins: number; losses: number; ties: number } | null;
   projected: number | null;
   starters: FantasyPlayer[];
 }
@@ -288,8 +292,12 @@ export interface FantasyTeam {
   standing: number;
 }
 
+/** How the league is scored: head-to-head points, head-to-head categories, or rotisserie (no matchups, a standings table). */
+export type LeagueScoring = "points" | "categories" | "roto";
+
 export interface LeagueSnapshot {
   sport: FantasySport;
+  scoring: LeagueScoring;
   season: number;
   leagueId: string;
   leagueName: string;
@@ -310,7 +318,7 @@ export interface LeagueSnapshot {
 
 // Lineup slots per sport (ESPN's ids, as the community espn-api library maps
 // them), the order ESPN lists starters in, and the slots that aren't starting
-// (bench, injured). Basketball and hockey ids are unverified against a real
+// (bench, injured). Baseball and basketball ids are unverified against a real
 // league; an unknown slot still shows, just without a label.
 interface SlotMap { labels: Record<number, string>; order: number[]; notStarting: Set<number>; }
 const SLOTS: Record<FantasySport, SlotMap> = {
@@ -326,11 +334,6 @@ const SLOTS: Record<FantasySport, SlotMap> = {
     labels: { 0: "PG", 1: "SG", 2: "SF", 3: "PF", 4: "C", 5: "G", 6: "F", 7: "SG/SF", 8: "G/F", 9: "PF/C", 10: "F/C", 11: "UTIL", 12: "BE", 13: "IR" },
     order: [0, 1, 5, 2, 3, 6, 4, 7, 8, 9, 10, 11],
     notStarting: new Set([12, 13]),
-  },
-  fhl: {
-    labels: { 0: "C", 1: "LW", 2: "RW", 3: "F", 4: "D", 5: "G", 6: "UTIL", 7: "BE", 8: "IR" },
-    order: [0, 1, 2, 3, 4, 6, 5],
-    notStarting: new Set([7, 8]),
   },
   flb: {
     labels: {
@@ -429,7 +432,7 @@ function parsePlayer(entry: unknown, scoringPeriod: number, sport: FantasySport,
   };
 }
 
-function parseSide(raw: unknown, scoringPeriod: number, sport: FantasySport, pro: ProSchedule | null, now: number): FantasySide | null {
+function parseSide(raw: unknown, scoringPeriod: number, sport: FantasySport, pro: ProSchedule | null, now: number, categoryScoring = false): FantasySide | null {
   const side = obj(raw);
   const teamId = optNum(side.teamId);
   if (teamId === null) return null;
@@ -444,10 +447,14 @@ function parseSide(raw: unknown, scoringPeriod: number, sport: FantasySport, pro
     .slice(0, 20)
     .map(({ slotId: _slotId, ...player }) => player);
   const live = optNum(side.totalPointsLive);
+  const cumulative = obj(side.cumulativeScore);
+  const categories = categoryScoring && (optNum(cumulative.wins) !== null || optNum(cumulative.losses) !== null)
+    ? { wins: num(cumulative.wins), losses: num(cumulative.losses), ties: num(cumulative.ties) } : null;
   return {
     teamId,
-    points: round(live ?? num(side.totalPoints)),
-    projected: optNum(side.totalProjectedPointsLive) === null ? null : round(num(side.totalProjectedPointsLive)),
+    points: categories ? categories.wins : round(live ?? num(side.totalPoints)),
+    categories,
+    projected: categories || optNum(side.totalProjectedPointsLive) === null ? null : round(num(side.totalProjectedPointsLive)),
     starters,
   };
 }
@@ -471,6 +478,10 @@ export function parseLeague(
   const status = obj(league.status);
   const settings = obj(league.settings);
   const scoringPeriod = num(league.scoringPeriodId, num(status.latestScoringPeriod, 1));
+  // ESPN's scoringType: H2H_POINTS, H2H_CATEGORY, H2H_MOST_CATEGORIES, ROTO (or TOTAL_POINTS: a table, like roto).
+  const scoringType = String(obj(settings.scoringSettings).scoringType ?? "H2H_POINTS");
+  const scoring: LeagueScoring = scoringType.includes("CATEGOR") ? "categories"
+    : scoringType === "ROTO" || scoringType === "TOTAL_POINTS" ? "roto" : "points";
   const matchupPeriod = num(status.currentMatchupPeriod, scoringPeriod);
 
   const owners = new Map<string, string>();
@@ -503,12 +514,12 @@ export function parseLeague(
   teams.sort((a, b) => a.standing - b.standing);
 
   const matchups: FantasyMatchup[] = [];
-  for (const raw of arr(obj(matchupRaw).schedule)) {
+  for (const raw of scoring === "roto" ? [] : arr(obj(matchupRaw).schedule)) {
     const m = obj(raw);
     if (num(m.matchupPeriodId, -1) !== matchupPeriod) continue;
-    const home = parseSide(m.home, scoringPeriod, details.sport, pro, now);
+    const home = parseSide(m.home, scoringPeriod, details.sport, pro, now, scoring === "categories");
     if (!home) continue;
-    const away = parseSide(m.away, scoringPeriod, details.sport, pro, now);
+    const away = parseSide(m.away, scoringPeriod, details.sport, pro, now, scoring === "categories");
     const winner = m.winner === "HOME" ? "home" : m.winner === "AWAY" ? "away" : m.winner === "TIE" ? "tie" : null;
     const tier = typeof m.playoffTierType === "string" ? m.playoffTierType : "NONE";
     // ESPN's tiers: NONE (regular season), WINNERS_BRACKET, and consolation ladders
@@ -527,6 +538,7 @@ export function parseLeague(
 
   return {
     sport: details.sport,
+    scoring,
     season: details.season,
     leagueId: details.leagueId,
     leagueName: cleanName(settings.name, 50) || "Fantasy league",
@@ -655,7 +667,15 @@ export async function getLeagueSnapshot(request: LeagueRequest): Promise<LeagueR
 
   const attempt = (async (): Promise<LeagueResult> => {
     try {
-      const snapshot = await fetchSnapshot(request.sport, season, request.leagueId, login, request.env, now);
+      let snapshot: LeagueSnapshot;
+      try {
+        snapshot = await fetchSnapshot(request.sport, season, request.leagueId, login, request.env, now);
+      } catch (err) {
+        // Baseball leagues renew for spring at different times: until this year's
+        // exists, show last season's final standings.
+        if (request.season !== undefined || request.sport !== "flb" || !(err instanceof EspnError && err.problem === "not_found")) throw err;
+        snapshot = await fetchSnapshot(request.sport, season - 1, request.leagueId, login, request.env, now);
+      }
       if (cache.size >= MAX_CACHE_ENTRIES && !cache.has(key)) cache.delete(cache.keys().next().value!);
       cache.set(key, { snapshot, goodAt: now, freshUntil: now + snapshotTtl(snapshot, now), failures: 0, retryAt: 0, lastProblem: null });
       return { snapshot, problem: null, stale: false };
@@ -688,9 +708,8 @@ export async function getLeagueSnapshot(request: LeagueRequest): Promise<LeagueR
 
 const DEFAULT_FAN_API_URL = "https://fan.api.espn.com";
 /** ESPN's game ids in the fan profile. */
-// 4 for hockey is the community's mapping, unverified; the abbreviation is checked first.
-const SPORT_BY_GAME_ID: Record<number, FantasySport> = { 1: "ffl", 2: "flb", 3: "fba", 4: "fhl" };
-const SPORT_BY_ABBREV: Record<string, FantasySport> = { FFL: "ffl", FBA: "fba", FLB: "flb", FHL: "fhl" };
+const SPORT_BY_GAME_ID: Record<number, FantasySport> = { 1: "ffl", 2: "flb", 3: "fba" };
+const SPORT_BY_ABBREV: Record<string, FantasySport> = { FFL: "ffl", FBA: "fba", FLB: "flb" };
 
 /** The fan API (lists an account's leagues). ESPN_FANTASY_API_URL stands in for it in tests, never in production. */
 export function espnFanBase(env: NodeJS.ProcessEnv = process.env): string {
@@ -750,18 +769,23 @@ export async function findAccountLeagues(login: EspnLogin, options: { env?: Node
 export interface TeamView {
   team: FantasyTeam;
   teamCount: number;
+  scoring: LeagueScoring;
+  /** The season these standings are from (last season's, in baseball's off-season). */
+  season: number;
   /** Knocked out: the league is in its playoffs and this team has no game (not even consolation). */
   out: boolean;
   matchup: {
     week: number;
     /** What the screen says above the score: "Week 15 · Playoffs", "Matchup 9", "Week 16 · Consolation". */
     label: string;
+    /** Categories leagues: the score is categories won ("6-3-1"), not points. */
+    myCategories: string | null;
     playoff: boolean;
     consolation: boolean;
     bye: boolean;
     myPoints: number;
     myProjected: number | null;
-    opponent: { name: string; abbrev: string; points: number; projected: number | null; record: string } | null;
+    opponent: { name: string; abbrev: string; points: number; projected: number | null; record: string; categories: string | null } | null;
     /** Whether the week is over and who won it. */
     result: "won" | "lost" | "tied" | null;
     starters: FantasyPlayer[];
@@ -779,8 +803,10 @@ export function teamView(snapshot: LeagueSnapshot, teamId: number): TeamView | n
   const team = snapshot.teams.find(candidate => candidate.id === teamId);
   if (!team) return null;
   const matchup = snapshot.matchups.find(m => m.home.teamId === teamId || m.away?.teamId === teamId);
-  if (!matchup) {
-    return { team, teamCount: snapshot.teams.length, out: snapshot.inPlayoffs && !snapshot.seasonOver, matchup: null };
+  const base = { team, teamCount: snapshot.teams.length, scoring: snapshot.scoring, season: snapshot.season };
+  // After the season, ESPN still lists the final matchup; the screen shows the final standing instead.
+  if (!matchup || snapshot.seasonOver) {
+    return { ...base, out: !snapshot.seasonOver && snapshot.inPlayoffs, matchup: null };
   }
   const isHome = matchup.home.teamId === teamId;
   const mine = isHome ? matchup.home : matchup.away!;
@@ -793,11 +819,12 @@ export function teamView(snapshot: LeagueSnapshot, teamId: number): TeamView | n
   // playoff rounds; daily sports count matchups instead.
   const period = isDailySport(snapshot.sport) ? `Matchup ${matchup.matchupPeriod}` : `Week ${snapshot.scoringPeriod}`;
   const round = matchup.round === "playoffs" ? " · Playoffs" : matchup.round === "consolation" ? " · Consolation" : "";
+  const catText = (side: FantasySide | null) => side?.categories ? recordText(side.categories) : null;
   return {
-    team,
-    teamCount: snapshot.teams.length,
+    ...base,
     out: false,
     matchup: {
+      myCategories: catText(mine),
       week: isDailySport(snapshot.sport) ? matchup.matchupPeriod : snapshot.scoringPeriod,
       label: `${period}${round}`,
       playoff: matchup.playoff,
@@ -811,6 +838,7 @@ export function teamView(snapshot: LeagueSnapshot, teamId: number): TeamView | n
         points: theirs.points,
         projected: theirs.projected,
         record: opponentTeam ? recordText(opponentTeam) : "",
+        categories: catText(theirs),
       } : null,
       result,
       starters: mine.starters,
@@ -852,17 +880,23 @@ export function fantasyVoiceLines(teams: KioskFantasyTeam[]): string[] {
     const { team, teamCount, matchup } = entry.view;
     const parts = [`${head} "${team.name}" in "${entry.leagueName}": record ${recordText(team)}, ${ordinal(team.standing)} of ${teamCount}.`];
     if (!matchup) {
-      parts.push(entry.seasonOver ? "The season is over." : entry.view.out ? "Out of the playoffs." : "No game this week.");
+      parts.push(entry.seasonOver
+        ? (entry.sport === "flb" ? `The ${entry.view.season} season is over; baseball starts again in the spring.` : "The season is over.")
+        : entry.view.out ? "Out of the playoffs."
+          : entry.view.scoring === "roto" ? "A rotisserie league: no weekly games, just the standings."
+            : "No game this week.");
     } else if (!matchup.opponent) {
       parts.push(`${matchup.label}: a bye, ${pts(matchup.myPoints)} points.`);
     } else {
       const state = matchup.result ? `final, ${matchup.result}` : `${matchup.leftToPlay} starters still to play or playing${isDailySport(entry.sport) ? " today" : ""}`;
-      parts.push(`${matchup.label} vs "${matchup.opponent.name}": ${pts(matchup.myPoints)} to ${pts(matchup.opponent.points)} (${state}).`);
+      const score = matchup.myCategories && matchup.opponent.categories
+        ? `${matchup.myCategories} in categories` : `${pts(matchup.myPoints)} to ${pts(matchup.opponent.points)}`;
+      parts.push(`${matchup.label} vs "${matchup.opponent.name}": ${score} (${state}).`);
       const projected = matchup.myProjected !== null && matchup.opponent.projected !== null
         ? ` Projected ${pts(matchup.myProjected)} to ${pts(matchup.opponent.projected)}.` : "";
       if (projected) parts.push(projected.trim());
       const top = [...matchup.starters].sort((a, b) => b.points - a.points)[0];
-      if (top && top.points > 0) parts.push(`Top scorer: ${top.name} (${pts(top.points)}).`);
+      if (entry.view.scoring === "points" && top && top.points > 0) parts.push(`Top scorer: ${top.name} (${pts(top.points)}).`);
     }
     if (entry.stale) parts.push("(ESPN isn't answering; these are the last scores we had.)");
     return parts.join(" ");
@@ -884,23 +918,27 @@ function spokenTeam(entry: KioskFantasyTeam, withRecord: boolean, other = false)
   const { team, teamCount, matchup } = entry.view;
   const standing = `${team.wins} and ${team.losses}${team.ties ? ` and ${team.ties}` : ""}, in ${ordinal(team.standing)} place of ${teamCount}`;
   if (!matchup) {
+    if (entry.seasonOver && entry.sport === "flb") return `Baseball starts again in the spring. Last season, ${who} finished ${standing}.`;
     if (entry.seasonOver) return `${who} is done for the season. They finished ${standing}.`;
+    if (entry.view.scoring === "roto") return `${who} is in ${ordinal(team.standing)} place of ${teamCount}.`;
     if (entry.view.out) return `${who} is out of the playoffs. They finished the regular season ${standing}.`;
     return `${who} has no game this week. They're ${standing}.`;
   }
+  const cats = matchup.myCategories !== null;
+  const unit = cats ? " categories" : "";
   const mine = spokenPoints(matchup.myPoints);
   const record = withRecord ? ` They're ${standing}.` : "";
   if (!matchup.opponent) return `${who} has a bye this week, with ${mine} points.${record}`;
   const theirs = spokenPoints(matchup.opponent.points);
-  if (matchup.result === "won") return `${who} won this week, ${mine} to ${theirs}!${record}`;
-  if (matchup.result === "lost") return `${who} lost this week, ${mine} to ${theirs}.${record}`;
-  if (matchup.result === "tied") return `${who} tied this week, ${mine} to ${theirs}.${record}`;
+  if (matchup.result === "won") return `${who} won this week, ${mine}${unit} to ${theirs}!${record}`;
+  if (matchup.result === "lost") return `${who} lost this week, ${mine}${unit} to ${theirs}.${record}`;
+  if (matchup.result === "tied") return `${who} tied this week, ${mine}${unit} to ${theirs}.${record}`;
   const diff = matchup.myPoints - matchup.opponent.points;
   const state = Math.abs(diff) < 0.05 ? "is tied" : diff > 0 ? "is winning" : "is behind";
   const today = isDailySport(entry.sport);
   const left = matchup.leftToPlay === 0 ? (today ? "and today's games are done" : "and all their players are done")
     : `with ${matchup.leftToPlay} ${matchup.leftToPlay === 1 ? "player" : "players"} still to play${today ? " today" : ""}`;
-  return `${who} ${state}, ${mine} to ${theirs}, ${left}.${record}`;
+  return `${who} ${state}, ${mine}${unit} to ${theirs}, ${left}.${record}`;
 }
 
 /**

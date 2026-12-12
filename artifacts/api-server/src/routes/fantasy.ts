@@ -314,7 +314,7 @@ router.post("/fantasy/leagues", async (req, res) => {
     } else {
       const rawSport = req.body?.sport;
       const rawId = String(req.body?.leagueId ?? "");
-      if (!(rawSport === "ffl" || rawSport === "fba" || rawSport === "flb" || rawSport === "fhl") || !/^\d{1,12}$/.test(rawId)) {
+      if (!(rawSport === "ffl" || rawSport === "fba" || rawSport === "flb") || !/^\d{1,12}$/.test(rawId)) {
         res.status(400).json({ error: "Send { link } or { sport, leagueId }." });
         return;
       }
@@ -322,7 +322,7 @@ router.post("/fantasy/leagues", async (req, res) => {
       leagueId = rawId;
     }
     if (!SUPPORTED_SPORTS.includes(sport)) {
-      res.status(422).json({ error: `Football, basketball and hockey leagues work on the wall screen so far, and that's a ${SPORT_NAMES[sport]} league.` });
+      res.status(422).json({ error: `Football and baseball leagues work on the wall screen so far, and that's a ${SPORT_NAMES[sport]} league.` });
       return;
     }
     if (!takeVoiceSlot(ESPN_CHECK_LIMITS, scope.householdId)) return tooMany(res);

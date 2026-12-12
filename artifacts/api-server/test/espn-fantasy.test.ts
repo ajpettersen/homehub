@@ -22,7 +22,7 @@ import { fantasySpokenReply, fantasyVoiceLines, ordinal, type KioskFantasyTeam }
 import { parseVoiceCommand, voiceNeedsAi } from "../src/lib/voiceCommands";
 import { describeHousehold } from "../src/lib/voiceAi";
 // @ts-expect-error plain JS test helper
-import { FAKE_LOGIN, FAKE_SIGN_IN, startFakeEspn } from "./fakeEspn.mjs";
+import { FAKE_BASEBALL, FAKE_LOGIN, FAKE_SIGN_IN, startFakeEspn } from "./fakeEspn.mjs";
 import { classifyErrors, espnSignInBase, forgetSignInPauses, normalizeSignIn, noteWrongPassword, pauseSignIn, signInPausedFor, signInToEspn } from "../src/lib/espnSignIn";
 
 // ── league links ──────────────────────────────────────────────────────────────
@@ -36,9 +36,9 @@ assert.ok("error" in parseLeagueLink("https://evil.example/football/league?leagu
 assert.ok("error" in parseLeagueLink("https://espn.com.evil.example/football/league?leagueId=1"), "suffix tricks don't pass");
 assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/football/league"), "a league id is required");
 assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/football/league?leagueId=1%2F..%2F2"), "ids are digits only");
-assert.deepEqual(parseLeagueLink("https://fantasy.espn.com/hockey/league?leagueId=77"),
-  { sport: "fhl", leagueId: "77", season: null, teamId: null });
-assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/golf/league?leagueId=1"));
+assert.deepEqual(parseLeagueLink("https://fantasy.espn.com/baseball/league?leagueId=77&seasonId=2026"),
+  { sport: "flb", leagueId: "77", season: 2026, teamId: null });
+assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/hockey/league?leagueId=1"));
 assert.ok("error" in parseLeagueLink(42));
 
 // ── seasons ───────────────────────────────────────────────────────────────────
@@ -47,8 +47,9 @@ assert.equal(currentSeason("ffl", new Date("2027-01-05T12:00:00Z")), 2026, "Janu
 assert.equal(currentSeason("ffl", new Date("2027-08-20T12:00:00Z")), 2027);
 assert.equal(currentSeason("fba", new Date("2026-12-11T12:00:00Z")), 2027);
 assert.equal(currentSeason("flb", new Date("2026-06-11T12:00:00Z")), 2026);
-assert.equal(currentSeason("fhl", new Date("2026-12-12T12:00:00Z")), 2027, "hockey seasons are named for the spring they end in");
-assert.equal(currentSeason("fhl", new Date("2027-04-12T12:00:00Z")), 2027);
+assert.equal(currentSeason("flb", new Date("2026-12-12T12:00:00Z")), 2026, "December shows the season just played");
+assert.equal(currentSeason("flb", new Date("2027-02-12T12:00:00Z")), 2026, "January and February too");
+assert.equal(currentSeason("flb", new Date("2027-03-12T12:00:00Z")), 2027, "March: this year's season");
 
 // ── the private-league login ──────────────────────────────────────────────────
 assert.deepEqual(normalizeEspnLogin(FAKE_LOGIN.espnS2, "11111111-2222-3333-4444-555555555555"), FAKE_LOGIN, "braces are added");
@@ -214,7 +215,7 @@ try {
   // Finding the account's leagues through ESPN's fan profile.
   const found = await findAccountLeagues(FAKE_LOGIN, { env, now: clock });
   assert.deepEqual(found.map(league => [league.sport, league.leagueId, league.season, league.teamId]), [
-    ["fba", "444444", 2027, 4], ["fhl", "777777", 2027, 2], ["ffl", "111111", 2026, 1], ["ffl", "222222", 2026, 9],
+    ["fba", "444444", 2027, 4], ["flb", "888888", 2026, 2], ["ffl", "111111", 2026, 1], ["ffl", "222222", 2026, 9],
   ], "this season only, every sport, newest first");
   assert.equal(found.find(league => league.leagueId === "222222")!.leagueName, "Secret Squirrel League");
   const fanRequest = fake.requests.filter((r: { path: string }) => r.path.startsWith("/apis/v2/fans/")).at(-1);
@@ -227,31 +228,64 @@ try {
 
   // Sports that aren't supported yet don't call ESPN.
   const count = fake.requests.length;
-  assert.equal((await getLeagueSnapshot({ sport: "flb", leagueId: "111111", env, now: clock })).problem, "unsupported");
+  assert.equal((await getLeagueSnapshot({ sport: "fba", leagueId: "111111", env, now: clock })).problem, "unsupported");
   assert.equal(fake.requests.length, count);
 
-  // Basketball and hockey: scored day by day inside a weekly matchup.
-  for (const [sport, leagueId, slots] of [
-    ["fba", "666666", ["PG", "SG", "G", "SF", "PF", "C"]],
-    ["fhl", "777777", ["C", "LW", "RW", "D", "D", "G"]],
-  ] as const) {
-    forgetEspnCache();
-    const daily = await getLeagueSnapshot({ sport, leagueId, env, now: clock });
-    assert.equal(daily.problem, null, sport);
-    const shot = daily.snapshot!;
-    assert.equal(shot.season, 2027, `${sport}: this winter's season is named for the spring`);
-    assert.equal(shot.scoringPeriod, 55);
-    assert.equal(shot.matchupPeriod, 8);
-    assert.equal(shot.inPlayoffs, false);
-    const request = fake.requests.filter((r: { path: string; views: string[] }) => r.path.endsWith(`/${leagueId}`) && r.views.includes("mBoxscore")).at(-1);
-    assert.equal(request.query.scoringPeriodId, "55", `${sport}: today's scoring period`);
-    assert.deepEqual(JSON.parse(request.headers["x-fantasy-filter"]), { schedule: { filterMatchupPeriodIds: { value: [8] } } }, `${sport}: this matchup`);
-    const view = teamView(shot, 1)!;
-    assert.deepEqual(view.matchup!.starters.map(p => p.slot), slots, `${sport}: starters in ESPN's order, no bench or IR`);
-    assert.equal(view.matchup!.label, "Matchup 8");
-    assert.equal(view.matchup!.week, 8);
-    assert.equal(teamView(shot, 10)!.matchup!.opponent!.name, "Hail Mary Hens", `${sport}: everyone plays mid-season`);
-  }
+  // Baseball in December: last season's final standing, not its last matchup.
+  forgetEspnCache();
+  const offseason = await getLeagueSnapshot({ sport: "flb", leagueId: FAKE_BASEBALL.points, env, now: clock });
+  assert.equal(offseason.problem, null);
+  assert.equal(offseason.snapshot!.season, 2026);
+  assert.equal(offseason.snapshot!.seasonOver, true);
+  const finalView = teamView(offseason.snapshot!, 1)!;
+  assert.equal(finalView.matchup, null, "the final matchup's 'won' isn't news in December");
+  assert.equal(finalView.out, false);
+  assert.equal(finalView.season, 2026);
+
+  // March, before the league renews: this year's 404 falls back to last season.
+  forgetEspnCache();
+  const march = Date.UTC(2027, 2, 10, 18, 0, 0);
+  const renewing = await getLeagueSnapshot({ sport: "flb", leagueId: FAKE_BASEBALL.points, env, now: march });
+  assert.equal(renewing.problem, null);
+  assert.equal(renewing.snapshot!.season, 2026);
+  assert.ok(fake.requests.some((r: { path: string }) => r.path.includes("/flb/seasons/2027/")), "this year was tried first");
+  // A league that's really gone is still "not found".
+  assert.equal((await getLeagueSnapshot({ sport: "flb", leagueId: "424242", env, now: march })).problem, "not_found");
+
+  // Mid-season baseball: day by day inside a weekly matchup, MLB lineup slots.
+  mode = "baseball_live";
+  const may = Date.UTC(2027, 4, 15, 23, 0, 0);
+  const liveClock = clock;
+  clock = may;
+  forgetEspnCache();
+  const live = (await getLeagueSnapshot({ sport: "flb", leagueId: FAKE_BASEBALL.points, env, now: may })).snapshot!;
+  assert.equal(live.season, 2027);
+  assert.equal(live.scoring, "points");
+  assert.equal(live.scoringPeriod, 45);
+  const liveRequest = fake.requests.filter((r: { path: string; views: string[] }) => r.path.endsWith(`/${FAKE_BASEBALL.points}`) && r.views.includes("mBoxscore")).at(-1);
+  assert.equal(liveRequest.query.scoringPeriodId, "45", "today's scoring period");
+  assert.deepEqual(JSON.parse(liveRequest.headers["x-fantasy-filter"]), { schedule: { filterMatchupPeriodIds: { value: [7] } } }, "this week's matchup");
+  const liveView = teamView(live, 1)!;
+  assert.deepEqual(liveView.matchup!.starters.map(p => p.slot), ["C", "1B", "2B", "SS", "OF", "OF", "SP", "RP"], "no bench or IL");
+  assert.equal(liveView.matchup!.label, "Matchup 7");
+  assert.equal(liveView.matchup!.myCategories, null);
+  // Categories: the score is categories won, not points.
+  const cats = (await getLeagueSnapshot({ sport: "flb", leagueId: FAKE_BASEBALL.categories, env, now: may })).snapshot!;
+  assert.equal(cats.scoring, "categories");
+  const catView = teamView(cats, 1)!.matchup!;
+  assert.equal(catView.myCategories, "5-3-2");
+  assert.equal(catView.opponent!.categories, "5-3-2");
+  assert.equal(catView.myPoints, 5);
+  assert.equal(catView.myProjected, null);
+  assert.equal(teamView(cats, 2)!.matchup!.myCategories, "6-2-2");
+  // Roto: no weekly games, just the standings.
+  const roto = (await getLeagueSnapshot({ sport: "flb", leagueId: FAKE_BASEBALL.roto, env, now: may })).snapshot!;
+  assert.equal(roto.scoring, "roto");
+  assert.equal(roto.matchups.length, 0);
+  assert.equal(teamView(roto, 1)!.matchup, null);
+  assert.equal(teamView(roto, 1)!.out, false);
+  mode = "ok";
+  clock = liveClock;
 
   // ESPN can't be reached at all.
   forgetEspnCache();
@@ -276,8 +310,8 @@ assert.equal(snapshotTtl({ ...idle, nextKickoff: 1_000 }, 0), 60_000);
 const fantasyRead = (said: string) => parseVoiceCommand(said, { localTime: "18:00" });
 assert.deepEqual(fantasyRead("How's Liam's team doing?"), { type: "read", topic: "fantasy", mealType: null, person: "liam" });
 assert.deepEqual(fantasyRead("who's winning Emma's game"), { type: "read", topic: "fantasy", mealType: null, person: "emma" });
-assert.deepEqual(fantasyRead("how's Liam's fantasy hockey team doing"), { type: "read", topic: "fantasy", mealType: null, person: "liam" });
-assert.deepEqual(fantasyRead("is Emma's basketball team winning"), { type: "read", topic: "fantasy", mealType: null, person: "emma" });
+assert.deepEqual(fantasyRead("how's Liam's fantasy baseball team doing"), { type: "read", topic: "fantasy", mealType: null, person: "liam" });
+assert.deepEqual(fantasyRead("is Emma's baseball team winning"), { type: "read", topic: "fantasy", mealType: null, person: "emma" });
 assert.deepEqual(fantasyRead("how many points does my team have"), { type: "read", topic: "fantasy", mealType: null, person: null });
 assert.deepEqual(fantasyRead("what's the score in my fantasy league"), { type: "read", topic: "fantasy", mealType: null, person: null });
 assert.equal(voiceNeedsAi(fantasyRead("How's Liam's team doing?"), "How's Liam's team doing?"), false, "fantasy scores are a free, fixed answer");
@@ -320,9 +354,17 @@ assert.equal(ordinal(1), "1st"); assert.equal(ordinal(12), "12th"); assert.equal
 const lines = fantasyVoiceLines(kids);
 assert.match(lines[0], /^Liam Pettersen's ESPN fantasy football team "Liam's Lightning" in "Pettersen Family League": record 10-3, 1st of 10\. Week 14 · Playoffs vs "Emma's End Zone"/);
 assert.match(lines[2], /Out of the playoffs\./);
-const hoops = fantasySpokenReply([{ ...kids[0], sport: "fba" }], "liam");
-assert.match(hoops, /still to play today\./, "daily sports talk about today's games");
-assert.match(fantasyVoiceLines([{ ...kids[0], sport: "fhl" }])[0], /ESPN fantasy hockey team/);
+const baseball = fantasySpokenReply([{ ...kids[0], sport: "flb" }], "liam");
+assert.match(baseball, /still to play today\./, "baseball talks about today's games");
+assert.match(fantasyVoiceLines([{ ...kids[0], sport: "flb" }])[0], /ESPN fantasy baseball team/);
+const winter = { ...kids[0], sport: "flb" as const, seasonOver: true, view: { ...kids[0].view!, matchup: null, season: 2026 } };
+assert.match(fantasySpokenReply([winter], "liam"), /^Baseball starts again in the spring\. Last season, Liam's team finished 10 and 3, in 1st place of 10\.$/);
+assert.match(fantasyVoiceLines([winter])[0], /The 2026 season is over; baseball starts again in the spring\./);
+const catsEntry = { ...kids[0], sport: "flb" as const, view: { ...kids[0].view!, scoring: "categories" as const, matchup: { ...kids[0].view!.matchup!, myPoints: 6, myCategories: "6-3-1", opponent: { ...kids[0].view!.matchup!.opponent!, points: 3, categories: "3-6-1" } } } };
+assert.match(fantasySpokenReply([catsEntry], "liam"), /^Liam's team is winning, 6 categories to 3,/);
+assert.match(fantasyVoiceLines([catsEntry])[0], /6-3-1 in categories/);
+const rotoEntry = { ...kids[0], sport: "flb" as const, view: { ...kids[0].view!, scoring: "roto" as const, matchup: null } };
+assert.match(fantasySpokenReply([rotoEntry], "liam"), /^Liam's team is in 1st place of 10\.$/);
 const household = describeHousehold({
   dateLabel: "Sunday, December 13, 2026", localTime: "14:00", family: [], events: null, meals: [], chores: [], reminders: [],
   weather: null, music: { status: "not_connected", nowPlaying: null, speakers: [], playlists: [] }, timers: [], generalQuestions: true, fantasy: lines,

@@ -37,27 +37,29 @@ const PLAYERS = [
   ["Justin Jefferson", 3, 16, 4], ["Travis Kelce", 4, 12, 6], ["Puka Nacua", 3, 14, 23], ["Ravens D/ST", 16, 33, 16],
   ["Harrison Butker", 5, 12, 17], ["Bench Guy", 2, 9, 20], ["Hurt Guy", 3, 9, 21],
 ];
-// Basketball and hockey: same pro teams and game times, their own lineup slots.
+// Baseball: same pro teams and game times, its own lineup slots.
 const PLAYERS_BY_SPORT = {
   ffl: PLAYERS,
-  fba: [
-    ["Luka Doncic", 1, 12, 0], ["Stephen Curry", 1, 1, 1], ["Jayson Tatum", 3, 21, 2], ["Giannis Antetokounmpo", 4, 4, 3],
-    ["Nikola Jokic", 5, 16, 4], ["Tyrese Haliburton", 1, 14, 5], ["Bench Guy", 2, 9, 12], ["Hurt Guy", 3, 9, 13],
-  ],
-  fhl: [
-    ["Connor McDavid", 1, 12, 0], ["Artemi Panarin", 2, 1, 1], ["Nikita Kucherov", 3, 21, 2], ["Cale Makar", 4, 4, 4],
-    ["Quinn Hughes", 4, 16, 4], ["Igor Shesterkin", 5, 14, 5], ["Bench Guy", 2, 9, 7], ["Hurt Guy", 3, 9, 8],
+  flb: [
+    ["Cal Raleigh", 2, 12, 0], ["Freddie Freeman", 3, 1, 1], ["Jose Altuve", 4, 21, 2], ["Bobby Witt Jr.", 6, 4, 4],
+    ["Aaron Judge", 9, 16, 5], ["Juan Soto", 9, 14, 5], ["Tarik Skubal", 1, 12, 14], ["Emmanuel Clase", 11, 1, 15],
+    ["Bench Guy", 9, 9, 16], ["Hurt Guy", 1, 9, 17],
   ],
 };
-const BENCH = { ffl: [20, 21], fba: [12, 13], fhl: [7, 8] };
-/** Public league ids per sport. */
-export const FAKE_LEAGUES = { ffl: "111111", fba: "666666", fhl: "777777" };
+const BENCH = { ffl: [20, 21], flb: [16, 17] };
+/**
+ * Baseball leagues: 888888 head-to-head points, 999999 head-to-head
+ * categories, 101010 rotisserie. Their 2026 season is over (it's the
+ * off-season); 2027 answers only in mode "baseball_live" (mid-May).
+ */
+export const FAKE_BASEBALL = { points: "888888", categories: "999999", roto: "101010" };
 
 /**
- * @param {{ now?: () => number, week?: number, sport?: "ffl" | "fba" | "fhl" }} [options]
+ * @param {{ now?: () => number, week?: number, sport?: "ffl" | "flb", season?: number, leagueId?: string }} [options]
  * Football is in its playoffs (week 14 after a 13-week season): 1v4, 2v3 and
  * 5v6 in the bracket, 7v8 in the consolation ladder, 9 and 10 knocked out.
- * Basketball and hockey are mid-season: day 55 of matchup 8, everyone playing.
+ * Baseball 2027 is mid-season: day 45 of matchup 7, everyone playing; 2026
+ * is over (its last matchup, 24, decided).
  * Kickoffs are placed around `now()`: pro team 12 already finished, 1 and 21
  * are playing, 4/16/14 kick off in two hours, 33 is on a bye, the rest finished.
  */
@@ -65,8 +67,10 @@ export function fakeEspnData(options = {}) {
   const now = options.now ?? (() => Date.now());
   const sport = options.sport ?? "ffl";
   const daily = sport !== "ffl";
-  const week = options.week ?? (daily ? 55 : 14);
-  const matchupPeriod = daily ? 8 : week;
+  const finished = daily && options.season === 2026;
+  const week = options.week ?? (daily ? (finished ? 186 : 45) : 14);
+  const matchupPeriod = daily ? (finished ? 24 : 7) : week;
+  const scoringType = options.leagueId === FAKE_BASEBALL.categories ? "H2H_CATEGORY" : options.leagueId === FAKE_BASEBALL.roto ? "ROTO" : "H2H_POINTS";
   const players = PLAYERS_BY_SPORT[sport];
   const bench = BENCH[sport];
   const kickoffFor = (proTeamId) => {
@@ -129,7 +133,8 @@ export function fakeEspnData(options = {}) {
     const r = roster(teamId);
     const total = r.entries.filter(e => !bench.includes(e.lineupSlotId))
       .reduce((sum, e) => sum + e.playerPoolEntry.appliedStatTotal, 0);
-    return { teamId, totalPoints: Math.round(total * 100) / 100, totalPointsLive: Math.round(total * 100) / 100, totalProjectedPointsLive: Math.round((total + 40) * 100) / 100, rosterForCurrentScoringPeriod: r };
+    const cumulativeScore = scoringType === "H2H_CATEGORY" ? { wins: 4 + (teamId % 3), losses: 4 - (teamId % 3), ties: 2 } : undefined;
+    return { teamId, cumulativeScore, totalPoints: Math.round(total * 100) / 100, totalPointsLive: Math.round(total * 100) / 100, totalProjectedPointsLive: Math.round((total + 40) * 100) / 100, rosterForCurrentScoringPeriod: r };
   };
   // Football week 14: 1v4, 2v3, 5v6 in the bracket, 7v8 consolation; 9 and 10 are out.
   // Basketball and hockey: everyone plays, regular season.
@@ -139,18 +144,19 @@ export function fakeEspnData(options = {}) {
     // Last matchup, finished: must be ignored.
     { id: 1, matchupPeriodId: matchupPeriod - 1, home: { teamId: 1, totalPoints: 100 }, away: { teamId: 2, totalPoints: 90 }, winner: "HOME", playoffTierType: "NONE" },
     ...pairs.map(([home, away], i) => ({
-      id: 10 + i, matchupPeriodId: matchupPeriod, home: side(home), away: side(away), winner: "UNDECIDED", playoffTierType: tierFor(i),
+      id: 10 + i, matchupPeriodId: matchupPeriod, home: side(home), away: side(away), winner: finished ? "HOME" : "UNDECIDED", playoffTierType: tierFor(i),
     })),
   ];
 
   const league = (id) => ({
     id: Number(id),
-    seasonId: daily ? 2027 : 2026,
+    seasonId: daily ? (options.season ?? 2027) : 2026,
     scoringPeriodId: week,
-    status: { currentMatchupPeriod: matchupPeriod, isActive: true, latestScoringPeriod: week, finalScoringPeriod: daily ? 170 : 17 },
+    status: { currentMatchupPeriod: matchupPeriod, isActive: !finished, latestScoringPeriod: week, finalScoringPeriod: daily ? 186 : 17 },
     settings: {
-      name: id === "222222" ? "Secret Squirrel League" : daily ? `Pettersen ${sport === "fba" ? "Hoops" : "Hockey"} League` : "Pettersen Family League",
-      scheduleSettings: { matchupPeriodCount: daily ? 18 : 13, playoffTeamCount: 6 },
+      name: id === "222222" ? "Secret Squirrel League" : daily ? `Pettersen Baseball (${scoringType})` : "Pettersen Family League",
+      scheduleSettings: { matchupPeriodCount: daily ? 21 : 13, playoffTeamCount: 6 },
+      scoringSettings: { scoringType },
     },
     members,
     teams,
@@ -215,8 +221,8 @@ export function startFakeEspn(options = {}) {
       res.end(`{"pad":"${"x".repeat(4 * 1024 * 1024)}"}`);
       return;
     }
-    const sportMatch = /^\/apps\/fantasy\/(ffl|fba|fhl)\//.exec(url.pathname);
-    const data = fakeEspnData({ ...options, sport: sportMatch?.[1] ?? "ffl" });
+    const sportMatch = /^\/apps\/fantasy\/(ffl|flb)\/seasons\/(\d{4})(?:\/segments\/0\/leagues\/(\d+))?$/.exec(url.pathname);
+    const data = fakeEspnData({ ...options, sport: sportMatch?.[1] ?? "ffl", season: Number(sportMatch?.[2] ?? 2026), leagueId: sportMatch?.[3] });
     const cookie = req.headers.cookie ?? "";
     const loggedIn = cookie.includes(`espn_s2=${FAKE_LOGIN.espnS2}`) && cookie.includes(`SWID=${FAKE_LOGIN.swid}`);
     if (mode === "expired" && cookie) {
@@ -242,20 +248,23 @@ export function startFakeEspn(options = {}) {
           entry(1, 2026, 111111, "Pettersen Family League", 1, "Liam's Lightning"),
           entry(1, 2025, 333333, "Last Year's League", 2, "Old Team"),
           entry(3, 2027, 444444, "Hoops League", 4, "Dunkers", "FBA"),
-          entry(4, 2027, 777777, "Pettersen Hockey League", 2, "Slapshots", "FHL"),
+          entry(2, 2026, 888888, "Pettersen Baseball League", 2, "Dingers", "FLB"),
           { id: "not-fantasy", type: { id: 1, code: "team" }, metaData: { team: { id: 16 } } },
         ],
       });
       return;
     }
-    let match = /^\/apps\/fantasy\/(?:ffl|fba|fhl)\/seasons\/(\d{4})$/.exec(url.pathname);
+    let match = /^\/apps\/fantasy\/(?:ffl|flb)\/seasons\/(\d{4})$/.exec(url.pathname);
     if (match) { send(data.proSchedule); return; }
-    match = /^\/apps\/fantasy\/(?:ffl|fba|fhl)\/seasons\/(\d{4})\/segments\/0\/leagues\/(\d+)$/.exec(url.pathname);
+    match = /^\/apps\/fantasy\/(?:ffl|flb)\/seasons\/(\d{4})\/segments\/0\/leagues\/(\d+)$/.exec(url.pathname);
     if (match?.[2] === "555555") {
       res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ messages: ["You are not authorized to view this League."] }));
       return;
     }
-    const known = sportMatch?.[1] === "ffl" ? ["111111", "222222"] : sportMatch ? [FAKE_LEAGUES[sportMatch[1]]] : [];
+    // Baseball's 2027 season only exists mid-season (mode "baseball_live"); 2026 is over.
+    const baseballSeasonExists = match?.[1] === "2026" || (match?.[1] === "2027" && mode === "baseball_live");
+    const known = sportMatch?.[1] === "ffl" ? ["111111", "222222"]
+      : sportMatch?.[1] === "flb" && baseballSeasonExists ? Object.values(FAKE_BASEBALL) : [];
     if (!match || !known.includes(match[2])) {
       res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ messages: ["Not found"] }));
       return;
