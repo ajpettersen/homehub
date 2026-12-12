@@ -73,6 +73,7 @@ import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState, runSonosCommand } from "../lib/kioskSonos";
 import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
 import { cameraReply, mightBeAboutCameras, type VoiceCamera } from "../lib/voiceCameras";
+import { lastCameraShown } from "../lib/voiceCameraMemory";
 import { cameraLabel, wallScreenCameras } from "../lib/ringCameras";
 import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type VoiceMusicAction } from "../lib/voicePlaces";
 
@@ -1091,19 +1092,22 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const sonos = mightBeAboutRooms(plain) ? await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope)) : null;
     // The household's day of the week (today is its local date), for "remind me Friday".
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
-    // Only the cameras a parent allowed on this screen, and only when it sounds like "show me…".
-    const cameras: VoiceCamera[] = mightBeAboutCameras(normalizeTranscript(plain))
-      ? await wallScreenCameras(scope.householdId).then(list => list.map(camera => ({
-        key: camera.key, name: cameraLabel(camera), otherNames: camera.spokenName ? [camera.name] : [], kind: camera.kind,
-      }))).catch(() => [])
-      : [];
-    const matched = parseVoiceCommand(plain, { localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name), cameras });
+    // Only the cameras a parent allowed on this screen (HomeHub's own table, never a call to Ring).
+    const cameras: VoiceCamera[] = await wallScreenCameras(scope.householdId).then(list => list.map(camera => ({
+      key: camera.key, name: cameraLabel(camera), otherNames: camera.spokenName ? [camera.name] : [], kind: camera.kind,
+    }))).catch(() => []);
+    const matched = parseVoiceCommand(plain, {
+      localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name),
+      cameras, lastCameraKey: lastCameraShown(scope.householdId),
+    });
 
     if (voiceNeedsAi(matched, plain) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
       const started = Date.now();
       const done: Done[] = [];
       try {
         const context = await buildAiContext(scope, today, timeZone, nowTime, now, timers);
+        // Names only, and only when it sounds like a camera was asked about, so it can say how to ask; it has no tool that opens one.
+        if (mightBeAboutCameras(normalizeTranscript(plain))) context.cameras = cameras.map(camera => camera.name);
         const contextMs = Date.now() - started;
         // How many timers the screen will have, as this request's actions add and cancel them.
         let screenTimers = timers.length;

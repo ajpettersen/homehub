@@ -98,7 +98,8 @@ plus actions that genuinely happen at the screen: today that's a kid adding
 their own reminder for a day in the coming week or asking for something on the
 grocery list, typed or by voice (see "Kids at the wall screen" below), taking an "up for grabs"
 bonus chore (see "Chores" below), looking at a Ring camera a parent allowed
-for the screen (live video only, by voice; see "Ring" below), checking off
+for the screen (live video only, by voice or the Cameras tile, which lists
+only those cameras' names; see "Ring" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), tapping
 Done on today's reminder, controlling music playback, and, by voice only,
@@ -1225,7 +1226,7 @@ record) on every route; connecting and disconnecting need a household admin
   sirens, lights, settings, talking through a camera or intercom unlock, and
   no AI tool; `test:ring-client` and `test:ring-live-view` fail if any of
   that changes. Anything more (sound, recordings, a doorbell notice on the
-  wall screen, a camera list or button there) needs the owner's explicit yes
+  wall screen, anything about cameras that aren't allowed there) needs the owner's explicit yes
   and `kiosk-security-reviewer` first.
 - **Live view** (`lib/ringLiveView.ts`, `lib/ringCameras.ts`,
   `lib/ringViewLimits.ts`, `routes/kioskRing.ts`, `lib/voiceCameras.ts`,
@@ -1249,15 +1250,44 @@ record) on every route; connecting and disconnecting need a household admin
   - **Wall screen**: only cameras a household admin switched on (Settings →
     Ring → "Allow on the wall screen", off by default, plus an optional
     "what you call it out loud" name). `/api/kiosk/ring/view`,
-    `DELETE …/view/:id` and `/api/kiosk/ring/still` are the only routes;
-    there is deliberately no route that lists cameras, and the screen never
-    polls Ring. It opens by voice only: a "show me / pull up / open / check
+    `DELETE …/view/:id`, `/api/kiosk/ring/still` and
+    `GET /api/kiosk/ring/cameras` are the only routes, and the screen never
+    polls Ring. The list (owner's yes, 2026-12-12, for a Cameras tile on
+    Home) is the allowed cameras only, as `{ key, name }` (the spoken name,
+    else Ring's): never Ring ids, kinds, battery, or any hint of cameras
+    that aren't switched on, and empty when Ring isn't connected. It reads
+    HomeHub's table only (`wallScreenCameras`, `kioskCameraList` in
+    `lib/ringCameraNames.ts`), so it never calls Ring. A tile uses
+    `useKioskCameras()` (hide it while the list is empty) and
+    `openKioskCamera(key?)` from `KioskCameraView.tsx`: one camera opens,
+    several show the picker. A tap goes through the same view route as
+    voice, so the allowed check, 75 s, one at a time, limits and Activity
+    item are the same. By voice it opens with a "show me / pull up / open / check
     on…" cue plus an allowed camera's name ("the doorbell" means the
     doorbell camera; a name that fits two, like "the cabin", shows a "Which
     camera?" picker). Pattern-matched (`parseCameraPhrase`), never an AI
-    tool; "show me the calendar" still reads the calendar. The camera view
-    is mounted with the Talk sheet (`VoiceSheet` in `KioskVoice.tsx`) and
-    drawn on `<body>`, so `pages/Kiosk.tsx` has nothing to wire.
+    tool; "show me the calendar" still reads the calendar. Also matched:
+    asking again ("put the sport court back up", "sport court camera", "is
+    anyone in the sport court"; weak cues like "put" or "turn on" need
+    "camera", "back" or "again"), "play the video on ring on the cabin lake
+    side" ("play" is music's word: a camera only with video/ring/camera/feed
+    AND an allowed camera's name, else it stays music; "lake side" fits a
+    camera called "Lakeside"), "show me Ring" (all allowed), and "show it
+    again" for the camera the screen showed in the last 200 s
+    (`lib/voiceCameraMemory.ts`, memory only). A camera phrase that names
+    none that's allowed is answered with the allowed names ("I can show the
+    sport court here…", `offer` on the action), never sent to the AI; the AI
+    step gets the allowed names as household data and is told to say how to
+    ask, since it has no camera tool.
+  - **The view outlives everything but the X.** It is drawn by its own React
+    root on `<body>` (`startRoot` in `KioskCameraView.tsx`; `KioskCameraHost`
+    in `VoiceSheet` only starts it), so the night clock, a failed refresh or
+    a tab switch in `pages/Kiosk.tsx` can't unmount it and end the view.
+    Talk doesn't listen for a follow-up while a camera is up
+    (`kioskCameraOpen`): on the owner's tablet (2026-12-12) views closed
+    7–9 s in, each time next to a stray follow-up request the AI refused.
+    Every close is logged with one fixed word (`why`: x, ended, failed,
+    other, idle, gone), so a dropped view can be told from a tap.
   - Limits (in memory): 6 opens a minute, and a daily number a parent sets
     in Settings → Ring (default 40, 5 to 200) for the wall screen; the app
     has its own 200 a day. Every wall-screen look is an adults-only Activity

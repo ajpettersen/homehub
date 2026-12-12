@@ -8,7 +8,10 @@
 import { randomBytes } from "node:crypto";
 import { db, ringCamerasTable, ringWallSettingsTable } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
+import { cameraLabel, kioskCameraList, type KioskCamera } from "./ringCameraNames";
 import { fetchRingCameraRefs, type RingCameraRef, type RingTokenStore } from "./ringClient";
+
+export { cameraLabel, kioskCameraList, type KioskCamera };
 
 export const DEFAULT_DAILY_VIEWS = 40;
 export const MIN_DAILY_VIEWS = 5;
@@ -50,10 +53,6 @@ export function publicCamera(camera: RingCameraTarget): RingCamera {
   return rest;
 }
 
-/** The name to show and say: the family's, else Ring's. */
-export function cameraLabel(camera: { name: string; spokenName: string | null }): string {
-  return camera.spokenName?.trim() || camera.name;
-}
 
 /**
  * Brings the table in line with Ring's current list (new cameras get a key
