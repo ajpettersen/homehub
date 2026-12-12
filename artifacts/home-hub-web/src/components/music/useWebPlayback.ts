@@ -108,8 +108,8 @@ export type WebPlaybackProblem = "unsupported" | "premium" | "reconnect" | "reje
 export const WEB_PLAYBACK_MESSAGES: Record<WebPlaybackProblem, string> = {
   unsupported: "This browser can't play Spotify. Try Chrome, Edge, Firefox or Safari on a computer.",
   premium: "Playing on this computer needs Spotify Premium, and the connected account doesn't have it.",
-  reconnect: "Reconnect Spotify to play on this computer. A household admin can do that in Settings → Wall Screen.",
-  rejected: "Spotify didn't accept this computer. Try again; if it keeps happening, reconnect Spotify in Settings → Wall Screen.",
+  reconnect: "Reconnect Spotify to play on this computer. A household admin can do that in Settings → Music → Spotify.",
+  rejected: "Spotify didn't accept this computer. Try again; if it keeps happening, reconnect Spotify in Settings → Music → Spotify.",
   playback: "Spotify couldn't play that here. Try again.",
   unavailable: "Couldn't start Spotify on this computer. Try again in a moment.",
 };

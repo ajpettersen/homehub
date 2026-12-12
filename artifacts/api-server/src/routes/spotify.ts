@@ -19,7 +19,7 @@ import { forgetMusicCache } from "../lib/kioskMusic";
 import { deleteSpotifySpeakers } from "../lib/spotifySpeakerStore";
 import { forgetKeepReady, forgetRoomSpeakers, forgetSpotifyWake } from "../lib/kioskSonos";
 
-// Connecting Spotify, from Settings → Wall Screen. Mounted after
+// Connecting Spotify, from Settings → Music → Spotify. Mounted after
 // requireApprovedHousehold, so a signed-in household member is required, and
 // only a household admin (who also manages the rest of the wall screen) can
 // connect or disconnect. The wall screen itself uses /api/kiosk/music*.

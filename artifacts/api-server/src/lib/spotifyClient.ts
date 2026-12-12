@@ -96,13 +96,13 @@ export class SpotifyError extends Error {
 /** What the wall screen says for each problem. Plain words; read from across a kitchen. */
 export function problemMessage(problem: SpotifyProblem): string {
   switch (problem) {
-    case "not_connected": return "Spotify isn't connected yet. A parent can connect it in Settings → Wall Screen.";
-    case "reconnect": return "Spotify needs to be connected again. A parent can do that in Settings → Wall Screen.";
+    case "not_connected": return "Spotify isn't connected yet. A parent can connect it in Settings → Music → Spotify.";
+    case "reconnect": return "Spotify needs to be connected again. A parent can do that in Settings → Music → Spotify.";
     case "premium": return "Playing music from here needs Spotify Premium, and the connected Spotify account doesn't have it.";
     case "no_device": return "Nothing is playing right now. Pick a speaker to play on.";
     case "restricted": return "That speaker didn't allow that right now.";
     case "unknown_playlist": return "That playlist isn't on this screen's list anymore. Pick another one.";
-    case "explicit": return "That's marked explicit, and explicit music is off. A parent can change that in HomeHub's Settings → Wall Screen.";
+    case "explicit": return "That's marked explicit, and explicit music is off. A parent can change that in HomeHub's Settings → Music → Music search & explicit songs.";
     case "cant_filter": return "Spotify doesn't let HomeHub look inside that playlist to skip explicit songs, so it can't play while explicit music is off. Try an album or artist instead.";
     case "not_found": return "Spotify couldn't find that anymore. Try searching again.";
     case "rate_limited": return "Spotify asked us to slow down. Try again in a moment.";

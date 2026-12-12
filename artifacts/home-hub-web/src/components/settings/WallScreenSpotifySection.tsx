@@ -22,12 +22,12 @@ const RESULTS: Record<string, { ok: boolean; text: string }> = {
   failed: { ok: false, text: "Couldn't connect Spotify. Please try again." },
 };
 
-/** True when Settings was just opened by Spotify's redirect, so the Wall Screen section can start open. */
+/** True when Settings was just opened by Spotify's redirect, so the Music section can start open. */
 export function cameBackFromSpotify(): boolean {
   return new URLSearchParams(window.location.search).has("spotify");
 }
 
-/** Settings → Wall Screen: connect the household's Spotify so the screen can work its speakers. */
+/** Settings → Music → Spotify: connect the household's Spotify so the screen can work its speakers. */
 export function WallScreenSpotifySection() {
   const [connection, setConnection] = useState<SpotifyConnection | null>(null);
   const [busy, setBusy] = useState<"connect" | "disconnect" | null>(null);
