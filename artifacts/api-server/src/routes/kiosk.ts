@@ -121,10 +121,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const weekEnd = addMaintenanceDays(weekStart, 6);
     const inThirtyDays = addMaintenanceDays(today, 30);
 
+    const noProperties = scope.propertyIds.length === 0;
+    // A daily chore checked off yesterday is today's chore again, even if
+    // nobody has opened the app's chore list since. Started first and awaited
+    // just before chores are read, so it overlaps the other lookups.
+    const reopened = noProperties ? Promise.resolve() : reopenDueChoresIn(scope.propertyIds)
+      .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"); });
+
     const feeds = await getKioskFeedConfig(scope.householdId);
     const calendarSources = feeds.calendars;
 
-    const noProperties = scope.propertyIds.length === 0;
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
     const display = getDisplaySettings(scope.householdId);
     const theme = getHouseholdTheme(scope.householdId);
@@ -142,12 +148,6 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       eq(groceryRequestsTable.status, "pending"),
     )).orderBy(groceryRequestsTable.createdAt).limit(30)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load grocery requests"); return []; });
-    // A daily chore checked off yesterday is today's chore again, even if
-    // nobody has opened the app's chore list since.
-    if (!noProperties) {
-      await reopenDueChoresIn(scope.propertyIds)
-        .catch(err => req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"));
-    }
     // Recess time and school lunch menus (Settings → Calendar & weather). Like
     // the photo, a problem here never takes the screen down.
     const school = getSchoolSettings(scope.householdId)
@@ -156,6 +156,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         lunches: settings.lunchMenus.length ? await getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1)) : [],
       }))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
+    await reopened;
     const [members, chores, maintenance, meals, calendar, weather, photo, hatch, reminders] = await Promise.all([
       db.select({
         id: familyMembersTable.id,

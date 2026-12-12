@@ -84,19 +84,33 @@ export type KidReminderResult =
   | { ok: true; id: number; onDate: string; title: string }
   | { ok: false; status: number; error: string };
 
-/** A kid's own one-off reminder for today or tomorrow, said by the screen at `time`. */
+/** How far ahead a kid can set a reminder: today and the next six days. */
+export const KID_REMINDER_DAYS_AHEAD = 6;
+
+/**
+ * Which day a kid picked, as days from today: 0 = today, 1 = tomorrow, up to
+ * KID_REMINDER_DAYS_AHEAD. "today" / "tomorrow" are still accepted from
+ * screens that haven't reloaded since the week picker arrived.
+ */
+export function kidReminderDayOffset(day: unknown): number | null {
+  if (day === "today") return 0;
+  if (day === "tomorrow") return 1;
+  if (typeof day === "number" && Number.isInteger(day) && day >= 0 && day <= KID_REMINDER_DAYS_AHEAD) return day;
+  return null;
+}
+
+/** A kid's own one-off reminder for a day in the coming week, said by the screen at `time`. */
 export async function addKidReminder(
   args: { householdId: number; memberId: number; title: unknown; day: unknown; time: unknown; today: string },
   moderate: Moderator = moderateScreenText,
   limits: LimitRule[] = SCREEN_REQUEST_LIMITS,
 ): Promise<KidReminderResult> {
-  if (args.day !== "today" && args.day !== "tomorrow") return { ok: false, status: 400, error: "Pick today or tomorrow." };
+  const offset = kidReminderDayOffset(args.day);
+  if (offset === null) return { ok: false, status: 400, error: "Pick a day this week." };
   const title = cleanScreenText(args.title, KID_REMINDER_MAX);
   if (!title) return { ok: false, status: 400, error: `Use plain words, up to ${KID_REMINDER_MAX} letters.` };
-  const kid = await findKid(db, args.householdId, args.memberId);
-  if (!kid) return { ok: false, status: 404, error: "Pick your name again." };
-  const onDate = args.day === "tomorrow" ? addMaintenanceDays(args.today, 1) : args.today;
-  const parsed = parseReminderInput({ title, time: args.time, onDate, days: 0, familyMemberId: kid.id }, null);
+  const onDate = addMaintenanceDays(args.today, offset);
+  const parsed = parseReminderInput({ title, time: args.time, onDate, days: 0, familyMemberId: args.memberId }, null);
   if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
   // Every attempt counts, flagged or not, before the (paid-account) moderation
   // call, so a screen can't loop it. Shares voice's 10-a-day reminder allowance.
@@ -106,8 +120,17 @@ export async function addKidReminder(
   if (!takeVoiceSlot(VOICE_REMINDER_LIMITS, args.householdId)) {
     return { ok: false, status: 429, error: "That's enough new reminders for today. A parent can add more in the app." };
   }
-  if (await moderate([title])) return { ok: false, status: 422, error: "That one can't go on the screen. Try different words." };
-  if (await countLiveReminders(args.householdId, args.today) >= MAX_REMINDERS) {
+  // Moderation is the slow part (a call to OpenAI): the database checks run
+  // alongside it rather than one after another. Nothing is saved until all
+  // of them pass.
+  const [flagged, kid, live] = await Promise.all([
+    moderate([title]),
+    findKid(db, args.householdId, args.memberId),
+    countLiveReminders(args.householdId, args.today),
+  ]);
+  if (!kid) return { ok: false, status: 404, error: "Pick your name again." };
+  if (flagged) return { ok: false, status: 422, error: "That one can't go on the screen. Try different words." };
+  if (live >= MAX_REMINDERS) {
     return { ok: false, status: 409, error: "The reminder list is full. Ask a parent to clear some." };
   }
   const [created] = await db.insert(kioskRemindersTable)
@@ -129,12 +152,13 @@ export async function requestGroceryItem(
 ): Promise<GroceryRequestResult> {
   const text = cleanScreenText(args.text, GROCERY_REQUEST_MAX);
   if (!text) return { ok: false, status: 400, error: `Use plain words, up to ${GROCERY_REQUEST_MAX} letters.` };
-  const kid = await findKid(ex, args.householdId, args.memberId);
-  if (!kid) return { ok: false, status: 404, error: "Pick your name again." };
   if (!takeVoiceSlot(limits, args.householdId)) {
     return { ok: false, status: 429, error: "Slow down a little and try again in a minute." };
   }
-  if (await moderate([text])) return { ok: false, status: 422, error: "That one can't go on the list. Try different words." };
+  // The kid lookup runs alongside moderation (the slow, paid call).
+  const [flagged, kid] = await Promise.all([moderate([text]), findKid(ex, args.householdId, args.memberId)]);
+  if (!kid) return { ok: false, status: 404, error: "Pick your name again." };
+  if (flagged) return { ok: false, status: 422, error: "That one can't go on the list. Try different words." };
   // Count and insert under a per-household lock, so requests sent at once
   // can't all pass the caps.
   const outcome = await ex.transaction(async tx => {

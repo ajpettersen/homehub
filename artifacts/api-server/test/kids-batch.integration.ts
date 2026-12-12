@@ -20,10 +20,17 @@ import {
   approveGroceryRequest,
   cleanScreenText,
   declineGroceryRequest,
+  kidReminderDayOffset,
   requestGroceryItem,
 } from "../src/lib/kidScreenRequests";
 
 class Rollback extends Error {}
+
+// Which day a kid's reminder is for: today through six days ahead.
+assert.equal(kidReminderDayOffset("today"), 0);
+assert.equal(kidReminderDayOffset("tomorrow"), 1);
+assert.equal(kidReminderDayOffset(6), 6);
+for (const bad of [7, -1, 1.5, "3", "monday", null, undefined]) assert.equal(kidReminderDayOffset(bad), null);
 
 // What a kid may type at the screen.
 assert.equal(cleanScreenText("  Goldfish   crackers ", 60), "Goldfish crackers");

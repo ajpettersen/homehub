@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { BellPlus, Check, ChevronLeft, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AlertCircle, BellPlus, Check, ChevronLeft, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 
-// Things a kid adds at the wall screen: their own reminder for today or
-// tomorrow, and a grocery request a parent approves in the app before it joins
+// Things a kid adds at the wall screen: their own reminder for a day in the
+// coming week, and a grocery request a parent approves in the app before it joins
 // the list. The kid picks their name; the server checks it's a child of the
 // household, that the words are short and plain, moderates them, and caps
 // how many a day. Speaking uses the same transcription (and limits) as Talk.
@@ -18,6 +18,73 @@ const RECORD_MS = 6_000;
 
 type Mode = "reminder" | "grocery";
 
+/** Days ahead a kid can pick for a reminder (server: KID_REMINDER_DAYS_AHEAD). */
+const DAYS_AHEAD = 6;
+const FAILED_SHOWN_MS = 60_000;
+
+// ── Sending without waiting ────────────────────────────────────────────────
+// The server moderates every request (a call to OpenAI) before saving it,
+// which takes a second or two. The kid shouldn't wait for that: the sheet
+// says "Sent!" at once, a grocery ask counts as waiting straight away, and
+// the request finishes in the background. Only if the server says no does a
+// quiet note appear on the Chores tab's request line.
+
+interface OutboxItem { id: number; mode: Mode; kidName: string; text: string; failed: string | null }
+let outbox: OutboxItem[] = [];
+let nextOutboxId = 1;
+const outboxListeners = new Set<() => void>();
+function setOutbox(next: OutboxItem[]) {
+  outbox = next;
+  outboxListeners.forEach(listener => listener());
+}
+function useOutbox(): OutboxItem[] {
+  return useSyncExternalStore(
+    listener => { outboxListeners.add(listener); return () => { outboxListeners.delete(listener); }; },
+    () => outbox,
+  );
+}
+function dropFromOutbox(id: number) {
+  setOutbox(outbox.filter(item => item.id !== id));
+}
+
+function sendKidRequest(mode: Mode, kid: KioskKid, text: string, body: Record<string, unknown>, onSent: () => void) {
+  const id = nextOutboxId++;
+  setOutbox([...outbox, { id, mode, kidName: kid.name, text, failed: null }]);
+  const fail = (message: string) => {
+    setOutbox(outbox.map(item => (item.id === id ? { ...item, failed: message } : item)));
+    window.setTimeout(() => dropFromOutbox(id), FAILED_SHOWN_MS);
+  };
+  fetch(mode === "reminder" ? "/api/kiosk/kid-reminders" : "/api/kiosk/grocery-requests", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).then(async response => {
+    if (response.ok) {
+      dropFromOutbox(id);
+      onSent();
+      return;
+    }
+    const answer = await response.json().catch(() => null) as { error?: string } | null;
+    fail(answer?.error ?? "Couldn't save. Try again.");
+  }).catch(() => fail("No connection. Try again in a moment."));
+}
+
+/** A request the server turned down, as one quiet line a kid can tap away. */
+function FailedNote({ item, compact }: { item: OutboxItem; compact: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={() => dropFromOutbox(item.id)}
+      aria-label={`"${item.text}" wasn't sent: ${item.failed}. Tap to dismiss.`}
+      title={item.failed ?? undefined}
+      className="flex min-h-12 min-w-12 max-w-[22rem] shrink items-center gap-2 rounded-full bg-red-100 px-3 text-base font-semibold text-red-900 active:bg-red-200 dark:bg-red-500/20 dark:text-red-100"
+    >
+      <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+      <span className={compact ? "hidden truncate @[60rem]:inline" : "truncate"}>“{item.text}” wasn't sent</span>
+    </button>
+  );
+}
+
 function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
   return (
     <span className={`flex shrink-0 items-center justify-center rounded-full font-bold text-white ${size}`} style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
@@ -31,7 +98,11 @@ function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
  * `inline` drops the line's own border and height so it can share the points
  * bar's line on a wide screen; the waiting count then rides on the grocery button.
  */
-export function KidRequestsBar({ waiting, onOpen, inline = false }: { waiting: number; onOpen: (mode: Mode) => void; inline?: boolean }) {
+export function KidRequestsBar({ waiting: saved, onOpen, inline = false }: { waiting: number; onOpen: (mode: Mode) => void; inline?: boolean }) {
+  const items = useOutbox();
+  // Asks still on their way count as waiting already.
+  const waiting = saved + items.filter(item => item.mode === "grocery" && !item.failed).length;
+  const failed = items.filter(item => item.failed).slice(-1)[0];
   const button = "flex min-h-12 min-w-12 shrink items-center justify-center gap-2 rounded-full px-4 text-lg font-bold";
   // Sharing a line with the kids' stars, the words go first so every kid's
   // stars still fit (the row in Kiosk.tsx is the @container).
@@ -45,6 +116,7 @@ export function KidRequestsBar({ waiting, onOpen, inline = false }: { waiting: n
         <ShoppingCart className="h-6 w-6 shrink-0" aria-hidden="true" /> <span className={words}>Grocery ask</span>
         {inline && waiting > 0 && <span className="shrink-0 rounded-full bg-emerald-700/15 px-2.5 text-base tabular-nums dark:bg-emerald-300/20">{waiting}<span className="hidden @[60rem]:inline"> waiting</span></span>}
       </button>
+      {failed && <FailedNote item={failed} compact={inline} />}
       {!inline && waiting > 0 && (
         <span className="ml-auto hidden shrink-0 truncate text-lg text-muted-foreground @[34rem]:inline">{waiting} grocery {waiting === 1 ? "ask" : "asks"} waiting</span>
       )}
@@ -84,7 +156,7 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
   const title = step.kind === "who"
     ? "Who is it for?"
     : step.kind === "done"
-      ? (mode === "reminder" ? "Reminder added" : "Asked!")
+      ? (mode === "reminder" ? "Reminder sent!" : "Asked!")
       : mode === "reminder" ? `${step.kid.name}'s reminder` : `${step.kid.name} wants…`;
 
   return (
@@ -133,7 +205,8 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
             mode={mode}
             kid={step.kid}
             waiting={waiting.filter(request => request.personName === step.kid.name)}
-            onSaved={(text, when) => { setStep({ kind: "done", kid: step.kid, text, when }); onDone(); }}
+            onDone={onDone}
+            onSaved={(text, when) => setStep({ kind: "done", kid: step.kid, text, when })}
           />
         )}
 
@@ -238,49 +311,49 @@ function useSpeakToText(onText: (text: string) => void) {
   return { state, error, start, stop };
 }
 
-function WriteStep({ mode, kid, waiting, onSaved }: {
-  mode: Mode; kid: KioskKid; waiting: KioskGroceryRequest[]; onSaved: (text: string, when: string | null) => void;
+/** "Today", "Tomorrow", then the weekday ("Sat"), for `offset` days from now on the screen's clock. */
+function dayLabel(offset: number, long = false): string {
+  if (offset === 0) return "Today";
+  if (offset === 1) return "Tomorrow";
+  const date = new Date();
+  date.setDate(date.getDate() + offset);
+  return date.toLocaleDateString(undefined, { weekday: long ? "long" : "short" });
+}
+
+/** How the done step says when: "today at 4:30 PM", "on Saturday at 9:00 AM". */
+function whenLabel(offset: number, time: string): string {
+  const day = offset <= 1 ? dayLabel(offset).toLowerCase() : `on ${dayLabel(offset, true)}`;
+  return `${day} at ${timeLabel(time)}`;
+}
+
+function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
+  mode: Mode; kid: KioskKid; waiting: KioskGroceryRequest[]; onSaved: (text: string, when: string | null) => void; onDone: () => void;
 }) {
   const [text, setText] = useState("");
   // Late in the evening, today is nearly over: start on tomorrow morning.
   const late = new Date().getHours() >= 22;
-  const [day, setDay] = useState<"today" | "tomorrow">(late ? "tomorrow" : "today");
+  const [day, setDay] = useState(late ? 1 : 0);
   const [time, setTime] = useState(() => (late ? "07:30" : nextHalfHour()));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const speak = useSpeakToText(words => { setText(words); setError(null); });
+  const speak = useSpeakToText(words => setText(words));
+  const items = useOutbox();
   const trimmed = text.trim();
+  // Asks of this kid's still on their way show as waiting too.
+  const waitingNow = [...waiting.map(request => request.text), ...items.filter(item => item.mode === "grocery" && !item.failed && item.kidName === kid.name).map(item => item.text)];
 
-  const save = async () => {
-    if (!trimmed || saving) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const response = mode === "reminder"
-        ? await fetch("/api/kiosk/kid-reminders", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ memberId: kid.id, title: trimmed, day, time, timezone: getResolvedTimeZone() }),
-        })
-        : await fetch("/api/kiosk/grocery-requests", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ memberId: kid.id, text: trimmed }),
-        });
-      const body = await response.json().catch(() => null) as { error?: string; title?: string; text?: string } | null;
-      if (!response.ok) { setError(body?.error ?? "Couldn't save. Try again."); return; }
-      onSaved(body?.title ?? body?.text ?? trimmed, mode === "reminder" ? `${day} at ${timeLabel(time)}` : null);
-    } catch {
-      setError("No connection. Try again in a moment.");
-    } finally {
-      setSaving(false);
-    }
+  // Says "Sent!" straight away; the server's checks finish in the background.
+  const save = () => {
+    if (!trimmed) return;
+    const body = mode === "reminder"
+      ? { memberId: kid.id, title: trimmed, day, time, timezone: getResolvedTimeZone() }
+      : { memberId: kid.id, text: trimmed };
+    sendKidRequest(mode, kid, trimmed, body, onDone);
+    onSaved(trimmed, mode === "reminder" ? whenLabel(day, time) : null);
   };
 
-  const segment = (active: boolean) => `min-h-14 flex-1 rounded-2xl px-4 text-xl font-bold ${active ? "bg-foreground text-background" : "bg-muted text-foreground active:bg-muted-foreground/20"}`;
+  const segment = (active: boolean) => `min-h-14 min-w-0 rounded-2xl px-1 text-lg font-bold ${active ? "bg-foreground text-background" : "bg-muted text-foreground active:bg-muted-foreground/20"}`;
 
   return (
-    <form className="flex min-h-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); void save(); }}>
+    <form className="flex min-h-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); save(); }}>
       <div className="flex items-center gap-3">
         <input
           autoFocus
@@ -305,10 +378,15 @@ function WriteStep({ mode, kid, waiting, onSaved }: {
       {speak.state === "recording" && <p className="text-xl text-muted-foreground">Listening… tap the square when you're done.</p>}
 
       {mode === "reminder" && (
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex min-w-[16rem] flex-1 gap-2" role="radiogroup" aria-label="Which day">
-            <button type="button" role="radio" aria-checked={day === "today"} onClick={() => setDay("today")} className={segment(day === "today")}>Today</button>
-            <button type="button" role="radio" aria-checked={day === "tomorrow"} onClick={() => setDay("tomorrow")} className={segment(day === "tomorrow")}>Tomorrow</button>
+        <div className="flex flex-col gap-3">
+          {/* Today, tomorrow and the five days after: one row of seven. */}
+          <div className="grid grid-cols-7 gap-2" role="radiogroup" aria-label="Which day">
+            {Array.from({ length: DAYS_AHEAD + 1 }, (_, offset) => (
+              <button key={offset} type="button" role="radio" aria-checked={day === offset} aria-label={dayLabel(offset, true)}
+                onClick={() => setDay(offset)} className={segment(day === offset)}>
+                <span className="block truncate">{dayLabel(offset)}</span>
+              </button>
+            ))}
           </div>
           <label className="flex items-center gap-3 text-xl font-bold">
             at
@@ -323,14 +401,14 @@ function WriteStep({ mode, kid, waiting, onSaved }: {
         </div>
       )}
 
-      {mode === "grocery" && waiting.length > 0 && (
-        <p className="truncate text-xl text-muted-foreground">Already waiting: {waiting.map(request => request.text).join(", ")}</p>
+      {mode === "grocery" && waitingNow.length > 0 && (
+        <p className="truncate text-xl text-muted-foreground">Already waiting: {waitingNow.join(", ")}</p>
       )}
 
-      {(error || speak.error) && <p role="alert" className="truncate text-lg font-semibold text-destructive">{error ?? speak.error}</p>}
+      {speak.error && <p role="alert" className="truncate text-lg font-semibold text-destructive">{speak.error}</p>}
 
-      <button type="submit" disabled={!trimmed || saving || speak.state !== "idle"} className="flex min-h-16 items-center justify-center gap-3 rounded-full bg-primary px-10 text-2xl font-bold text-primary-foreground disabled:opacity-50">
-        {saving ? <Loader2 className="h-7 w-7 animate-spin" /> : <Check className="h-7 w-7" />}
+      <button type="submit" disabled={!trimmed || speak.state !== "idle"} className="flex min-h-16 items-center justify-center gap-3 rounded-full bg-primary px-10 text-2xl font-bold text-primary-foreground disabled:opacity-50">
+        <Check className="h-7 w-7" />
         {mode === "reminder" ? "Add reminder" : "Ask a parent"}
       </button>
     </form>
