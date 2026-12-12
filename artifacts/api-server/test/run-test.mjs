@@ -60,6 +60,7 @@ const allowedTests = new Set([
     "kids-batch.integration.ts",
     "household-activity.integration.ts",
     "chore-edit-rules.test.ts",
+    "grocery-estimate.integration.ts",
     "member-merge.integration.ts",
     "grocery-store-memory.integration.ts",
     "kitchen-setup.test.ts",

@@ -1236,6 +1236,31 @@ account linked to a parent record.
 - Until 0082 is applied nobody is prompted and the page says it isn't
   switched on yet.
 
+## Grocery cost estimate
+
+What this week's list will cost (`lib/groceryEstimate.ts`,
+`lib/groceryEstimateMath.ts`, `routes/groceryEstimate.ts`; tables
+`grocery_prices` and `grocery_estimates`, migration 0083). No store has a
+price API, so it is always a low–high range and always called an estimate.
+Adults only.
+
+- A line the family has a price for (`grocery_prices`: typed, or from a
+  receipt a parent confirmed) counts at that price ±10%, times a plain count
+  ("2 bags"; a weight like "2 lbs" is one line). The newest price at the
+  item's own store wins, else the newest anywhere.
+- Everything else goes to the model in one call (`gpt-5.6-luna`): name,
+  amount, store name and the home's state (from the address; the address
+  itself never leaves). What it can't price is listed as "not included",
+  never guessed. Its answers are checked (`cleanAiRange`) and can only fill
+  lines it was asked about.
+- **Cost is bounded**: the last estimate is saved per list with a hash of the
+  lines and prices used, so opening the list is free and `GET
+  /api/grocery-estimate` never calls the model. `POST …/refresh` calls it only
+  when something changed and a line lacks a price: 6 a day per household, 100
+  server-wide (`ESTIMATE_LIMITS`). Keep both if you change either.
+- Routes log error names only: an error's message can hold what's on the list.
+- Test: `test:grocery-estimate` (sums, then Postgres with a made-up model).
+
 ## Workouts
 
 The page opens on the week's plan (`components/workouts/WorkoutWeekGrid.tsx`):
