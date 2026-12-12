@@ -109,12 +109,12 @@ const commandTimes = new Map<number, number[]>();
 const playBodyCache = new Map<string, { at: number; body: PlayBody }>();
 const PLAY_BODY_FRESH_MS = 2 * 60_000;
 
-async function cachedPlayBody(householdId: number, item: MusicItemRef, allowExplicit: boolean, session: ReturnType<typeof spotifySession>): Promise<PlayBody> {
-  const key = `${householdId}|${allowExplicit ? 1 : 0}|${item.type}:${item.id}`;
+async function cachedPlayBody(householdId: number, item: MusicItemRef, allowExplicit: boolean, session: ReturnType<typeof spotifySession>, artistAsTracks = false): Promise<PlayBody> {
+  const key = `${householdId}|${allowExplicit ? 1 : 0}${artistAsTracks ? "t" : ""}|${item.type}:${item.id}`;
   const now = Date.now();
   const cached = playBodyCache.get(key);
   if (cached && now - cached.at < PLAY_BODY_FRESH_MS) return cached.body;
-  const body = await playBodyFor(item, allowExplicit, session);
+  const body = await playBodyFor(item, allowExplicit, session, { artistAsTracks });
   playBodyCache.set(key, { at: now, body });
   if (playBodyCache.size > 300) {
     for (const [k, entry] of playBodyCache) if (now - entry.at >= PLAY_BODY_FRESH_MS) playBodyCache.delete(k);
@@ -201,6 +201,38 @@ export async function precheckMusicCommand(householdId: number, command: MusicCo
   }
   if (command.kind === "play_item") await cachedPlayBody(householdId, command.item, allowExplicit, session);
 }
+
+/**
+ * What a play means as Spotify links, for the wall screen's Sonos relay, which
+ * hands them to the speaker itself (lib/sonosRelay.ts) instead of asking
+ * Spotify to play: the same command limit, household playlist allow-list and
+ * explicit filter as runMusicCommand. An artist becomes a list of their songs.
+ */
+export async function spotifyLinksFor(householdId: number, command: RoomPlay, config: SpotifyAppConfig, store: SpotifyTokenStore, allowExplicit = false): Promise<string[]> {
+  const now = Date.now();
+  const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
+  if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
+    throw new SpotifyError("rate_limited", "Too many music commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
+  }
+  commandTimes.set(householdId, [...recent, now]);
+  const session = spotifySession(householdId, config, store);
+  let body: PlayBody;
+  if (command.kind === "play") {
+    // Resume isn't a thing a speaker's queue can do from nothing: a play here always names a playlist.
+    if (!command.playlistId) throw new SpotifyError("not_found", "Nothing to play");
+    const playlists = await loadPlaylists(householdId, config, store);
+    if (!playlists.some(playlist => playlist.id === command.playlistId)) {
+      throw new SpotifyError("unknown_playlist", "That playlist isn't one of the household's");
+    }
+    body = allowExplicit ? { context_uri: `spotify:playlist:${command.playlistId}` } : await cachedPlayBody(householdId, { type: "playlist", id: command.playlistId }, false, session);
+  } else {
+    if (command.item.type === "artist") commandTimes.set(householdId, [...(commandTimes.get(householdId) ?? []), now, now, now]);
+    body = await cachedPlayBody(householdId, command.item, allowExplicit, session, true);
+  }
+  return "uris" in body ? body.uris : [body.context_uri];
+}
+
+type RoomPlay = Extract<MusicCommand, { kind: "play" | "play_item" }>;
 
 /**
  * Sends one command to Spotify. Throws SpotifyError with a problem the screen

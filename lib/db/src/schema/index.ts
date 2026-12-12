@@ -53,3 +53,4 @@ export * from "./sonosConnections";
 export * from "./spotifySpeakers";
 export * from "./kioskDisplaySettings";
 export * from "./householdThemes";
+export * from "./sonosRelays";

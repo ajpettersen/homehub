@@ -11,6 +11,7 @@ import {
 } from "../src/lib/kioskSonos";
 import { forgetMusicCache, getMusicState } from "../src/lib/kioskMusic";
 import { playIn, type PlayLinks } from "../src/lib/playInRooms";
+import { relayPoll, resetRelays } from "../src/lib/sonosRelay";
 import { rememberSpotifySpeakers, rememberedSpeakerFor, storeSpotifySpeakersIn } from "../src/lib/spotifySpeakerMemory";
 import { parseRoomPhrase } from "../src/lib/voiceSonos";
 // @ts-expect-error plain JS test helper
@@ -116,6 +117,8 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
   }
   if (path === "/me/playlists") return Response.json({ items: [{ id: "dinner1", name: "Dinner", tracks: { total: 10 } }] });
   if (/^\/playlists\/\w+\/items$/.test(path)) return Response.json({ total: 1, items: [{ track: { type: "track", id: "clean1", name: "Clean", explicit: false, uri: "spotify:track:clean1", is_playable: true } }] });
+  if (path === "/tracks/relayClean01") return Response.json({ type: "track", id: "relayClean01", name: "Clean", explicit: false, uri: "spotify:track:relayClean01" });
+  if (path === "/tracks/relayRude001") return Response.json({ type: "track", id: "relayRude001", name: "Rude", explicit: true, uri: "spotify:track:relayRude001" });
   if (path === "/tracks/clean1") return Response.json({ type: "track", id: "clean1", name: "Clean", explicit: false, uri: "spotify:track:clean1" });
   if (path === "/tracks/rude1") return Response.json({ type: "track", id: "rude1", name: "Rude", explicit: true, uri: "spotify:track:rude1" });
   return Response.json({ error: { status: 404, message: "Not found" } }, { status: 404 });
@@ -339,6 +342,46 @@ try {
   fakeState.favorites = savedFavs;
   fakeState.sonosPlaylists = savedLists;
   spot.playMovesSonos = false;
+
+  // 5d. The wall screen app's Sonos relay is connected and found the Sport Court: the speaker plays the Spotify
+  //     links itself (no Spotify Connect, no regrouping through the cloud), even though Spotify lists nothing.
+  reset();
+  spot.listed = new Set();
+  spot.plays.length = 0;
+  const relayRoomList = [{ uuid: SPORT, name: "Sport Court" }];
+  const callsBefore = fakeState.calls.filter((call: string) => call.startsWith("POST")).length;
+  let relayPolled = relayPoll(H, 1, relayRoomList, [], { waitMs: 2_000 });
+  const viaRelay = playIn(links(), [SPORT], track("relayClean01"));
+  const delivered = await relayPolled;
+  assert.equal(delivered.length, 1);
+  assert.deepEqual(delivered[0].command, { kind: "play", rooms: [SPORT], links: ["spotify:track:relayClean01"] });
+  relayPolled = relayPoll(H, 1, relayRoomList, [{ id: delivered[0].id, ok: true }], { waitMs: 20 });
+  played = await viaRelay;
+  assert.ok(played.ok && played.how === "relay" && played.roomNames.join() === "Sport Court", JSON.stringify(played));
+  assert.equal(spot.plays.length, 0, "Spotify Connect wasn't used");
+  assert.equal(fakeState.calls.filter((call: string) => call.startsWith("POST")).length, callsBefore, "nothing changed through the cloud");
+  await relayPolled;
+  // The explicit filter still applies: nothing is sent to the speaker.
+  relayPolled = relayPoll(H, 1, relayRoomList, [], { waitMs: 50 });
+  played = await playIn(links(), [SPORT], track("relayRude001"));
+  assert.ok(!played.ok && played.problem === "explicit", JSON.stringify(played));
+  assert.deepEqual(await relayPolled, []);
+  // Sonos has no Spotify account: the speaker says so, and the reply says how to fix it.
+  relayPolled = relayPoll(H, 1, relayRoomList, [], { waitMs: 2_000 });
+  const refusedPlay = playIn(links(), [SPORT], track("relayClean01"));
+  const refusedCmd = await relayPolled;
+  relayPolled = relayPoll(H, 1, relayRoomList, [{ id: refusedCmd[0].id, ok: false, problem: "spotify_not_added" }], { waitMs: 20 });
+  played = await refusedPlay;
+  assert.ok(!played.ok && played.problem === "spotify_not_added" && /Sonos app/.test(played.reply), JSON.stringify(played));
+  await relayPolled;
+  // A room the relay didn't find (the Kitchen) goes the usual way.
+  resetRelays();
+  relayPolled = relayPoll(H, 1, relayRoomList, [], { waitMs: 50 });
+  spot.listed = new Set(["Kitchen"]);
+  played = await playIn(links(), [KITCHEN], track("clean1"));
+  assert.ok(played.ok && played.how !== "relay", JSON.stringify(played));
+  assert.deepEqual(await relayPolled, []);
+  resetRelays();
 
   // 6. Latency: the checks, Sonos's groups and Spotify's devices are looked up together, not one after another.
   reset();

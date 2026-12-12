@@ -213,7 +213,7 @@ function cleanOrRefuse(uris: string[], stats: { explicit: number }): PlayBody {
  * non-explicit songs, read fresh from Spotify (the screen's word that a
  * result was clean is never trusted).
  */
-export async function playBodyFor(item: MusicItemRef, allowExplicit: boolean, session: Requester): Promise<PlayBody> {
+export async function playBodyFor(item: MusicItemRef, allowExplicit: boolean, session: Requester, { artistAsTracks = false } = {}): Promise<PlayBody> {
   const stats = { explicit: 0 };
   switch (item.type) {
     case "track": {
@@ -239,7 +239,8 @@ export async function playBodyFor(item: MusicItemRef, allowExplicit: boolean, se
       return cleanOrRefuse(uris, stats);
     }
     case "artist": {
-      if (allowExplicit) return { context_uri: `spotify:artist:${item.id}` };
+      // A Sonos speaker can't queue an artist (the wall screen's Sonos relay): it gets their songs as a list.
+      if (allowExplicit && !artistAsTracks) return { context_uri: `spotify:artist:${item.id}` };
       // An artist's top tracks aren't available anymore: search their songs by name.
       const artist = await session.request("GET", `/artists/${item.id}`).catch(notFound) as Record<string, unknown> | null;
       const name = text(artist?.name).replace(/"/g, "");
@@ -253,7 +254,7 @@ export async function playBodyFor(item: MusicItemRef, allowExplicit: boolean, se
           const track = raw as { artists?: unknown } | null;
           const byThem = Array.isArray(track?.artists) && track.artists.some(entry => (entry as { id?: unknown } | null)?.id === item.id);
           if (!byThem) continue;
-          const uri = cleanTrackUri(raw, false, stats);
+          const uri = cleanTrackUri(raw, allowExplicit, stats);
           if (uri) uris.push(uri);
         }
         if (list.length < SEARCH_LIMIT) break;
