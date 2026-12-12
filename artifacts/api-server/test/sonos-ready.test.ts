@@ -237,7 +237,7 @@ try {
   fakeState.sonosPlaylists = [];
   played = await playIn(links(), [SPORT], track("clean1"));
   assert.equal(played.ok, false);
-  assert.ok(!played.ok && played.reply === "The Sport Court isn't set up for Spotify yet. A parent can fix it once in Settings → Wall Screen → Sonos.", JSON.stringify(played));
+  assert.ok(!played.ok && played.reply === "The Sport Court isn't set up for Spotify yet. A parent can fix it once in Settings → Music → Sonos speakers.", JSON.stringify(played));
   assert.deepEqual(events.map(e => [e.event, e.outcome]), [["sonos_favorites", undefined], ["wake_failed", "no_waker"], ["play_in_rooms", "spotify_not_found"]]);
   // What Sonos sent against what HomeHub kept, counts only: tells "no favorites" from "favorites HomeHub can't read".
   assert.deepEqual(events[0], { event: "sonos_favorites", householdId: H, favoritesSent: 0, favoritesKept: 0, playlistsSent: 0, playlistsKept: 0, spotifyFavorites: 0 });

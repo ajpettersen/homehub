@@ -3,7 +3,7 @@ import { Loader2 } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 
 /**
- * Settings → Wall Screen, by the Spotify card: whether music search and
+ * Settings → Music → Music search & explicit songs: whether music search and
  * playback (wall screen, sidebar player and voice) may include songs Spotify
  * marks explicit. Off by default.
  */

@@ -21,7 +21,7 @@ export interface PlayerAccessInput {
   connection: { needsReconnect: boolean; scopes: string } | null;
 }
 
-export const RECONNECT_FOR_PLAYER = "Reconnect Spotify to play on this computer. A household admin can do that in Settings → Wall Screen.";
+export const RECONNECT_FOR_PLAYER = "Reconnect Spotify to play on this computer. A household admin can do that in Settings → Music → Spotify.";
 
 /** Null when the browser may have a token; otherwise why not. Checked in this order. */
 export function checkPlayerAccess(input: PlayerAccessInput): PlayerRefusal | null {
@@ -32,10 +32,10 @@ export function checkPlayerAccess(input: PlayerAccessInput): PlayerRefusal | nul
     return { status: 409, problem: "not_set_up", error: "Spotify isn't set up for HomeHub yet." };
   }
   if (!input.connection) {
-    return { status: 409, problem: "not_connected", error: "Spotify isn't connected yet. A household admin can connect it in Settings → Wall Screen." };
+    return { status: 409, problem: "not_connected", error: "Spotify isn't connected yet. A household admin can connect it in Settings → Music → Spotify." };
   }
   if (input.connection.needsReconnect) {
-    return { status: 409, problem: "reconnect", error: "Spotify needs to be connected again. A household admin can do that in Settings → Wall Screen." };
+    return { status: 409, problem: "reconnect", error: "Spotify needs to be connected again. A household admin can do that in Settings → Music → Spotify." };
   }
   if (missingScopes(input.connection.scopes, PLAYER_SCOPES).length > 0) {
     return { status: 409, problem: "player_scopes", error: RECONNECT_FOR_PLAYER };

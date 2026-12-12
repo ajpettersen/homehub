@@ -831,7 +831,7 @@ Things to know:
   (`routes/sonosRelayDevice.ts`, mounted before the household check) and runs
   only play (spotify: links) / pause / resume / next / previous / volume for
   rooms it found itself. A parent pairs it with an 8-character code from
-  Settings → Wall Screen → Sonos relay (`sonos_relays`, migration 0079; code
+  Settings → Music → Sonos speakers → Sonos relay (`sonos_relays`, migration 0079; code
   and token stored as SHA-256 only). `playIn` prefers it when it's connected
   and found the rooms (`how: "relay"`); it falls back to the cloud only when
   the play never reached the relay (`relay_offline` / `relay_not_sent`),
@@ -863,7 +863,7 @@ Things to know:
   something else; one refusal stops it until the next play. Voice "move it",
   "add the kitchen" and "everywhere" never take Spotify off a phone or car
   that's playing; they say where it's playing instead.
-- **A room Spotify can't reach**: Settings → Wall Screen → Sonos checks by
+- **A room Spotify can't reach**: Settings → Music → Sonos speakers checks by
   itself (`SonosSpotifyCheck`, from `/api/sonos/check`'s `diagnosis`): HomeHub's
   Spotify account, each room as Ready / Plays through X / Not set up, the
   likely cause in one sentence and the one-time steps (`sonosFixSteps`). The

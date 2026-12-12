@@ -77,8 +77,8 @@ export class SonosError extends Error {
 /** What the wall screen says for each problem. Plain words; read from across a kitchen. */
 export function sonosProblemMessage(problem: SonosProblem): string {
   switch (problem) {
-    case "not_connected": return "Sonos isn't connected yet. A parent can connect it in Settings → Wall Screen.";
-    case "reconnect": return "Sonos needs to be connected again. A parent can do that in Settings → Wall Screen.";
+    case "not_connected": return "Sonos isn't connected yet. A parent can connect it in Settings → Music → Sonos speakers.";
+    case "reconnect": return "Sonos needs to be connected again. A parent can do that in Settings → Music → Sonos speakers.";
     case "no_household": return "The connected Sonos account doesn't have any speakers set up.";
     case "unknown_room": return "That room isn't in the Sonos system anymore.";
     case "group_changed": return "The speakers were just regrouped. Try again.";

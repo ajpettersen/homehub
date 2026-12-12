@@ -233,7 +233,7 @@ try {
   const saved = fakeState.favorites;
   const idle = () => fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
   const kelsea = "Play songs by Kelsea Ballerini in the sport court";
-  const reach = "The Sport Court isn't set up for Spotify yet. A parent can fix it once in Settings → Wall Screen → Sonos.";
+  const reach = "The Sport Court isn't set up for Spotify yet. A parent can fix it once in Settings → Music → Sonos speakers.";
 
   // (a) Spotify favorites: woken with one (covered above), and the room's Spotify id is remembered from then on.
   // (b) Only non-Spotify favorites (a radio station, a Sonos playlist): woken with the Sonos playlist, which can be
@@ -260,7 +260,7 @@ try {
   fakeState.refusePause = true;
   idle();
   result = await say(kelsea);
-  assert.equal(result.reply, "The Sport Court isn't set up for Spotify yet. A parent can fix it once in Settings → Wall Screen → Sonos. Kids Radio is still playing there; stop it in the Sonos app.");
+  assert.equal(result.reply, "The Sport Court isn't set up for Spotify yet. A parent can fix it once in Settings → Music → Sonos speakers. Kids Radio is still playing there; stop it in the Sonos app.");
   fakeState.refusePause = false;
   fakeState.sonosPlaylists = savedLists;
   forgetSonosFavorites(20);

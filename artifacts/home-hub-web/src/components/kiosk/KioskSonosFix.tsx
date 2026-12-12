@@ -31,7 +31,7 @@ export function KioskSonosFix({ room, onClose }: { room: string; onClose: () => 
             </li>
           ))}
         </ol>
-        <p className="text-base text-foreground/70">A parent can see which Spotify account HomeHub uses in Settings → Wall Screen → Sonos.</p>
+        <p className="text-base text-foreground/70">A parent can see which Spotify account HomeHub uses in Settings → Music → Sonos speakers.</p>
         <button type="button" onClick={onClose} className="h-14 rounded-2xl bg-primary text-lg font-bold text-primary-foreground active:scale-95">Got it</button>
       </div>
     </div>

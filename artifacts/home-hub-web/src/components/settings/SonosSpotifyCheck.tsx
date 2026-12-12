@@ -14,7 +14,7 @@ interface CheckResult {
 }
 
 /**
- * Settings → Wall Screen → Sonos: whether each Sonos room can play the
+ * Settings → Music → Sonos speakers: whether each Sonos room can play the
  * household's Spotify, checked as soon as the card opens (GET /api/sonos/check,
  * read-only), with the likely cause in one sentence and the one-time fix.
  */
