@@ -208,7 +208,9 @@ function CameraOverlay() {
       {camera ? (
         <RingLiveView key={camera.key} api="kiosk" camera={camera} big onPhase={onPhase} closeWhy={closeWhy} />
       ) : (
-        <div className="flex h-full w-full items-center justify-center overflow-hidden p-6 pt-24">
+        // Centred like the camera's own card: room for the X above on narrow screens (and the same below, so it
+        // stays in the middle); on wide ones the card ends well short of the X.
+        <div className="flex h-full w-full items-center justify-center overflow-hidden p-6 pt-24 min-[700px]:pb-24 min-[1100px]:py-6">
           <div className={`${GLASS} flex max-h-full w-full max-w-4xl flex-col items-center gap-6 overflow-hidden rounded-3xl px-8 py-8`}>
           <p className="text-3xl font-semibold">Which camera?</p>
           <div className="grid w-full grid-cols-1 gap-3 min-[700px]:grid-cols-2 min-[700px]:gap-4">
@@ -229,11 +231,14 @@ function CameraOverlay() {
       )}
       {/* One row, so the name, "Other camera" and the X can never overlap: a long name truncates. */}
       <div className="pointer-events-none absolute inset-x-4 top-4 flex items-center gap-3">
-        {camera && (
-          <p className={`flex min-h-12 min-w-0 items-center rounded-full bg-black/55 px-5 text-xl font-semibold text-white backdrop-blur-md transition-opacity duration-300 ${showing ? "" : "opacity-0"}`}>
-            <span className="truncate">{camera.name}</span>
-          </p>
-        )}
+        {/* The name takes the left; "Other camera" and the X keep to the right, in the same place with or without it. */}
+        <div className="flex min-w-0 flex-1">
+          {camera && (
+            <p className={`flex min-h-12 min-w-0 items-center rounded-full bg-black/55 px-5 text-xl font-semibold text-white backdrop-blur-md transition-opacity duration-300 ${showing ? "" : "opacity-0"}`}>
+              <span className="truncate">{camera.name}</span>
+            </p>
+          )}
+        </div>
         {camera && choices.length > 1 && (
           <button type="button" onClick={() => { closeWhy.current = "other"; setCamera(null); setIdle(true); }} className={`pointer-events-auto min-h-12 shrink-0 rounded-full bg-black/60 px-5 text-white ring-1 ring-white/40 active:bg-white/30 ${KIOSK_TEXT.button}`}>
             Other camera

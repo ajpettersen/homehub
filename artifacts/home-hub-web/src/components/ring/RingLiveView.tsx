@@ -197,10 +197,11 @@ export function RingLiveView({ api, camera, big = false, onPhase, closeWhy }: {
         <div className={`absolute inset-0 flex items-center justify-center ${big ? "p-6" : "p-3"}`}>
           {/* One card for every no-picture state, the same size, so nothing jumps between them. */}
           <div
-            className={`${GLASS} flex w-full flex-col items-center justify-center text-center ${big ? "max-w-xl gap-5 rounded-3xl px-10 py-10 min-h-[21rem]" : "h-full max-w-md gap-3 rounded-2xl px-5 py-4"}`}
+            className={`${GLASS} flex w-full flex-col items-center justify-center text-center ${big ? "max-w-xl gap-5 rounded-3xl px-10 py-10 min-h-[23.5rem]" : "h-full max-w-md gap-3 rounded-2xl px-5 py-4"}`}
             role={phase.kind === "failed" ? "alert" : "status"}
             data-testid="ring-view-card"
           >
+            {/* Small (the app's Watch dialog): its title already has the name, and on a phone the box is short, so only the words and the button. */}
             {phase.kind === "connecting" && (
               <>
                 <span className={`relative flex ${chip} shrink-0 items-center justify-center`} aria-hidden>
@@ -209,22 +210,22 @@ export function RingLiveView({ api, camera, big = false, onPhase, closeWhy }: {
                   <span className="absolute inset-0 animate-ping rounded-full bg-primary/20 [animation-delay:1.2s] [animation-duration:2.4s] motion-reduce:animate-none" />
                   <span className="relative flex h-full w-full items-center justify-center rounded-full bg-primary/15 text-primary"><Cctv className={icon} /></span>
                 </span>
-                <p className={`max-w-full truncate ${title}`}>{camera.name}</p>
-                <p className={`${body} text-muted-foreground`}>Connecting… a battery camera can take a few seconds to wake up.</p>
+                {big && <p className={`max-w-full truncate ${title}`}>{camera.name}</p>}
+                <p className={`text-balance ${body} text-muted-foreground`}>Connecting… a battery camera can take a few seconds to wake up.</p>
               </>
             )}
             {phase.kind === "ended" && (
               <>
-                <span className={`flex ${chip} shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary`} aria-hidden><Cctv className={icon} /></span>
-                <p className={`max-w-full truncate ${title}`}>{camera.name}</p>
+                {big && <span className={`flex ${chip} shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary`} aria-hidden><Cctv className={icon} /></span>}
+                {big && <p className={`max-w-full truncate ${title}`}>{camera.name}</p>}
                 <p className={`${body} text-muted-foreground`}>The live view ended.</p>
                 <button type="button" className={primary} onClick={again} data-testid="ring-keep-watching"><Play className="h-5 w-5" /> Keep watching</button>
               </>
             )}
             {phase.kind === "failed" && (
               <>
-                <span className={`flex ${chip} shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400`} aria-hidden><AlertTriangle className={icon} /></span>
-                <p className={`max-w-full truncate ${title}`}>{camera.name}</p>
+                {big && <span className={`flex ${chip} shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400`} aria-hidden><AlertTriangle className={icon} /></span>}
+                {big && <p className={`max-w-full truncate ${title}`}>{camera.name}</p>}
                 <p className={`line-clamp-3 ${body} text-muted-foreground`}>{phase.message}</p>
                 <button type="button" className={primary} onClick={again}><RefreshCw className="h-5 w-5" /> Try again</button>
               </>
