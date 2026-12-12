@@ -2,9 +2,11 @@
 // making a second copy of them. Production ended up with "AJ" and "AJ
 // Pettersen", "Emily" and "Emily Pettersen": the parents a parent typed in
 // Settings, and the copies HomeHub made from the account names when those
-// accounts were linked. Every place that gives a sign-in its family member
-// (the first owner, an invite link, an approved join request) asks
-// `findParentToLink` first and only creates a member when nobody matches.
+// accounts were linked. The configured first owner's sign-in asks
+// `findParentToLink` before creating a member. Invite links and join
+// requests don't: their account name is self-chosen, so matching on it would
+// let someone become an existing parent. Duplicates from those are cleaned up
+// with Settings → Merge duplicates (lib/memberMerge.ts).
 
 import { and, eq, isNotNull } from "drizzle-orm";
 import { familyMembersTable, userProfilesTable } from "@workspace/db";
@@ -12,7 +14,7 @@ import { familyMembersTable, userProfilesTable } from "@workspace/db";
 export interface ParentCandidate { id: number; name: string }
 
 function words(name: string): string[] {
-  return name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
+  return name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
     .replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).filter(Boolean);
 }
 

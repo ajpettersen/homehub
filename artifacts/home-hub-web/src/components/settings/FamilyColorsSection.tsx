@@ -124,7 +124,7 @@ export function FamilyColorsSection({ members, canEdit, canEditFamily = false }:
             </div>
             {open === "family" && (
               <div className="mt-3">
-                <PersonColorPicker value={familyColor} onChange={color => void chooseFamily(color)} name="Family" />
+                <PersonColorPicker value={familyColor} onChange={color => void chooseFamily(color)} name="Family" usedFor="Used for calendar events that are for the whole family, here and on the wall screen." />
               </div>
             )}
           </li>

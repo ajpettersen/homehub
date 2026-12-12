@@ -33,7 +33,7 @@ function Swatches({ colors, value, onChange, label }: { colors: PaletteColor[]; 
  * it gets, so what you see is how their chips will look; every one is
  * checked to read at 4.5:1 (lib/personColors.ts, lib/themes.ts).
  */
-export function PersonColorPicker({ value, onChange, name }: { value: string; onChange: (hex: string) => void; name?: string }) {
+export function PersonColorPicker({ value, onChange, name, usedFor }: { value: string; onChange: (hex: string) => void; name?: string; usedFor?: string }) {
   const { theme } = useHouseholdTheme();
   const themeColors = theme.people;
   const more = PERSON_COLORS.filter(color => !themeColors.some(own => sameColor(own.hex, color.hex)));
@@ -51,7 +51,7 @@ export function PersonColorPicker({ value, onChange, name }: { value: string; on
       </div>
       <p className="text-xs text-muted-foreground">
         {chosen ? <>{chosen.name}. </> : null}
-        Used for {name ? `${name}'s` : "their"} calendar events, chores, reminders and points, here and on the wall screen.
+        {usedFor ?? `Used for ${name ? `${name}'s` : "their"} calendar events, chores, reminders and points, here and on the wall screen.`}
       </p>
     </div>
   );

@@ -156,6 +156,9 @@ export function MergeDuplicatesSection({ members }: { members: Member[] }) {
             <p className="flex flex-wrap items-center gap-2 text-sm">
               {chip(plan.drop)} <ArrowRight className="h-4 w-4 text-muted-foreground" /> {chip(plan.keep)}
             </p>
+            {plan.drop.hasSignIn && (
+              <p className="text-sm font-semibold">{plan.drop.name}'s sign-in will belong to {plan.keep.name} from now on.</p>
+            )}
             {plan.moves.length > 0 ? (
               <ul className="grid gap-1 text-sm sm:grid-cols-2">
                 {plan.moves.map(move => (

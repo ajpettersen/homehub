@@ -145,6 +145,8 @@ async function ensureBootstrapAdult(
   }
   // Link to the parent already in the household ("AJ" for "AJ Pettersen")
   // before making a new one: creating here is how duplicate parents appeared.
+  // Only here, for the configured owner; invite and join paths never match by
+  // a self-chosen name.
   const existingId = await findParentToLink(tx, profile.householdId, displayName);
   const memberId = existingId ?? (await tx.insert(familyMembersTable).values({
     householdId: profile.householdId,
@@ -893,7 +895,9 @@ router.post("/me/household-invites/redeem", async (req, res): Promise<void> => {
           eq(familyMembersTable.role, "parent"),
         )).limit(1)
         : [null];
-      const memberId = member?.id ?? await findParentToLink(tx, invite.householdId, displayName) ?? (await tx.insert(familyMembersTable).values({
+      // A new member, never an existing one picked by the (self-chosen) account
+      // name: an invite link can be forwarded. Duplicates: Settings → Merge duplicates.
+      const memberId = member?.id ?? (await tx.insert(familyMembersTable).values({
         householdId: invite.householdId,
         name: displayName,
         role: "parent",
@@ -1066,8 +1070,8 @@ router.put("/admin/join-requests/:requestId", async (req, res) => {
         const name = request.requesterDisplayName.trim()
           || request.requesterEmail.split("@")[0]
           || "HomeHub member";
-        const existingId = await findParentToLink(tx, adult.householdId, name);
-        const [createdMember] = existingId !== null ? [{ id: existingId }] : await tx.insert(familyMembersTable).values({
+        // A new member, as the admin chose (they pick an existing one by id instead).
+        const [createdMember] = await tx.insert(familyMembersTable).values({
            householdId: adult.householdId,
           name,
           role: "parent",
@@ -1282,7 +1286,8 @@ router.post("/admin/family-members/merge-adults", async (req, res) => {
     return;
   }
   try {
-    const adult = await requireApprovedAdult(req, res);
+    // Household admins only, like Settings → Merge duplicates (routes/household.ts).
+    const adult = await requireFamilyAdmin(req, res);
     if (!adult) return;
     // Keep this endpoint's own rule (keep has the sign-in, legacy has none),
     // then the shared merge, which moves every reference (lib/memberMerge.ts).
