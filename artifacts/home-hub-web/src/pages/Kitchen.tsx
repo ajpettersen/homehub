@@ -23,6 +23,7 @@ import { GrocerySection, resolveCategory } from "@/components/meals/GroceryList"
 import { Cookbook } from "@/components/meals/Cookbook";
 import { PantryMealsDialog } from "@/components/meals/PantryScanner";
 import { fetchAndSaveAiRecipeDetails } from "@/components/meals/aiRecipe";
+import { useMakeShortSteps } from "@/components/meals/shortSteps";
 import { WeekPlanner, DayDialog } from "@/components/meals/plan/WeekPlanner";
 import { MealPickerDialog, type ImportedUrlRecipe, type PhotoRecipe } from "@/components/meals/plan/MealPickerDialog";
 import { MealDetailDialog, type MoveResult } from "@/components/meals/plan/MealDetailDialog";
@@ -108,6 +109,9 @@ export default function Meals() {
   const createRecipe = useCreateRecipe();
   const updateRecipe = useUpdateRecipe();
   const mealOptions = buildMealOptions(recipes, history);
+  // Short guided-cooking steps for this week's planned recipes, so the wall
+  // screen has them too (it never asks for new ones itself).
+  useMakeShortSteps(propertyIdStr, (meals ?? []).map(meal => findRecipe(recipes, meal.meal)), () => void queryClient.invalidateQueries({ queryKey: recipesKey }));
 
   const invalidateMeals = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: getGetMealPlansQueryKey({ weekStart }) }),

@@ -1,5 +1,6 @@
 import { db, mealPlansTable, recipesTable } from "@workspace/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { readShortSteps } from "./recipeShortSteps";
 
 /**
  * Guided cooking on the wall screen: read-only. A planned meal links to a
@@ -41,6 +42,8 @@ export type KioskRecipe = {
   cookMinutes: number | null;
   ingredients: Array<{ name: string; quantity: string | null }>;
   steps: string[];
+  /** A short, plain version of each step (same order), or null if none is made yet. */
+  shortSteps: string[] | null;
 };
 
 /** The recipe for one meal on this week's plan, or null. */
@@ -56,6 +59,7 @@ export async function kioskRecipeForMeal(propertyIds: number[], mealPlanId: numb
     .limit(1);
   if (!plan) return null;
   const [recipe] = await db.select({
+    id: recipesTable.id,
     servings: recipesTable.servings,
     prepMinutes: recipesTable.prepMinutes,
     cookMinutes: recipesTable.cookMinutes,
@@ -70,6 +74,12 @@ export async function kioskRecipeForMeal(propertyIds: number[], mealPlanId: numb
     ))
     .limit(1);
   if (!recipe) return null;
+  // Only short steps already made in the app: the screen never asks for new ones (that's a paid call).
+  const short = (await readShortSteps([recipe]).catch(() => new Map<number, string[]>())).get(recipe.id) ?? null;
+  const all = recipe.instructions ?? [];
+  const kept = all.map((step, index) => ({ step, short: short?.[index] ?? null }))
+    .filter(item => typeof item.step === "string" && item.step.trim())
+    .slice(0, MAX_STEPS);
   return {
     meal: plan.meal,
     servings: recipe.servings ?? null,
@@ -79,6 +89,7 @@ export async function kioskRecipeForMeal(propertyIds: number[], mealPlanId: numb
       name: String(item.name ?? "").slice(0, 300),
       quantity: typeof item.quantity === "string" ? item.quantity.slice(0, 100) : null,
     })),
-    steps: (recipe.instructions ?? []).filter(step => typeof step === "string" && step.trim()).slice(0, MAX_STEPS).map(step => step.slice(0, 2_000)),
+    steps: kept.map(item => item.step.slice(0, 2_000)),
+    shortSteps: short ? kept.map(item => String(item.short ?? item.step).slice(0, 300)) : null,
   };
 }

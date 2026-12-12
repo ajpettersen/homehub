@@ -165,7 +165,7 @@ const SERVER_SPEECH_TIMEOUT_MS = 15_000;
 let speechQueue: Promise<void> = Promise.resolve();
 
 /** One queued line. `owner` lets the voice sheet drop its own reply without touching a reminder. */
-type Line = { text: string; parts: string[]; owner: string | null; cancelled: boolean };
+type Line = { text: string; parts: string[]; owner: string | null; cancelled: boolean; deviceOnly?: boolean };
 const pending = new Set<Line>();
 let current: Line | null = null;
 let currentSource: AudioBufferSourceNode | null = null;
@@ -247,6 +247,7 @@ async function speakNow(line: Line): Promise<void> {
   if (line.cancelled) return;
   current = line;
   try {
+    if (line.deviceOnly) return await speakWithDevice(line);
     const ctx = audioContext();
     // Sound still locked until a tap: only the (already primed) device voice can get through.
     if (!ctx || ctx.state !== "running") return await speakWithDevice(line);
@@ -287,6 +288,21 @@ export function speak(text: string, owner: string | null = null): Promise<void> 
   const trimmed = text.trim();
   if (!trimmed) return Promise.resolve();
   const line: Line = { text: trimmed, parts: speechParts(trimmed), owner, cancelled: false };
+  pending.add(line);
+  const next = speechQueue.then(() => speakNow(line)).catch(() => undefined);
+  speechQueue = next;
+  return next;
+}
+
+/**
+ * Says it in the tablet's own voice only (free, nothing sent to the server),
+ * in the same queue as everything else, so the microphone knows the screen is
+ * talking. Used for reading recipe steps aloud.
+ */
+export function speakOnDevice(text: string, owner: string | null = null): Promise<void> {
+  const trimmed = text.trim();
+  if (!trimmed) return Promise.resolve();
+  const line: Line = { text: trimmed, parts: [trimmed], owner, cancelled: false, deviceOnly: true };
   pending.add(line);
   const next = speechQueue.then(() => speakNow(line)).catch(() => undefined);
   speechQueue = next;

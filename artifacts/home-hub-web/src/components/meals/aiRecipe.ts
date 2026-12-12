@@ -1,9 +1,12 @@
 // Asks the AI for a full recipe (ingredients + steps) for an existing
 // AI-sourced cookbook entry and saves the result onto it. Shared so both the
 // Cookbook's own "open to fill in details" flow and the "save straight from
-// a planned meal" flow produce the same fully-detailed recipe.
+// a planned meal" flow produce the same fully-detailed recipe. New AI recipes
+// get their short guided-cooking steps right away too.
+import { requestShortSteps } from "./shortSteps";
+
 export async function fetchAndSaveAiRecipeDetails(
-  recipe: { id: string; name: string; instructions: string[] },
+  recipe: { id: string; name: string; instructions: string[]; propertyId?: string },
   updateRecipeMutateAsync: (args: { id: string; data: Record<string, unknown> }) => Promise<unknown>,
 ): Promise<void> {
   if (recipe.instructions.length > 0) return;
@@ -43,4 +46,5 @@ export async function fetchAndSaveAiRecipeDetails(
       sourceType: "ai",
     },
   });
+  if (recipe.propertyId) await requestShortSteps(recipe.propertyId, [recipe.id]);
 }

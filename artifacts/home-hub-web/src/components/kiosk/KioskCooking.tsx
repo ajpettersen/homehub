@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChefHat, ChevronLeft, ChevronRight, List, Loader2, Mic, Timer, X } from "lucide-react";
+import { ChefHat, ChevronLeft, ChevronRight, List, Loader2, Mic, Square, Timer, Volume2, X } from "lucide-react";
 import { ingredientView } from "@/lib/ingredients";
+import { speakOnDevice, stopSpeaking } from "@/lib/kioskAudio";
+import { useStoredSwitch } from "@/lib/stepSpeech";
 import { TimerStrip, type KioskTimer } from "./KioskTimers";
 
 /**
- * Guided cooking on the wall screen: one step at a time in big type, Back and
- * Next, and a timer button for any time a step mentions ("simmer 10 minutes"),
+ * Guided cooking on the wall screen: one step at a time in big type (the short,
+ * plain version when the app has made one; the full text a tap away), Back
+ * and Next, Read (the tablet's own voice, optionally on every Next), and a timer button for any time a step mentions ("simmer 10 minutes"),
  * which starts one of the screen's own timers. Read-only: it only fetches the
  * recipe (GET /api/kiosk/meals/:id/recipe). Nothing scrolls: long ingredient
  * lists are paged, like every wall screen list.
@@ -18,7 +21,11 @@ type Recipe = {
   cookMinutes: number | null;
   ingredients: Array<{ name: string; quantity: string | null }>;
   steps: string[];
+  /** One short step per step (same order), made in the app; null if none yet. */
+  shortSteps: string[] | null;
 };
+
+const SPEECH_OWNER = "cooking";
 
 /** Times a step mentions, in minutes ("3-4 minutes" → 3, "1 hour" → 60, "1½ hours" → 90). */
 export function stepTimes(step: string): number[] {
@@ -57,6 +64,10 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
   const [view, setView] = useState<"steps" | "ingredients">("steps");
   const [page, setPage] = useState(0);
   const [started, setStarted] = useState<string | null>(null);
+  const [showFull, setShowFull] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [autoRead, setAutoRead] = useStoredSwitch("kiosk-cooking-auto-read");
+  const readCount = useRef(0);
   const listRef = useRef<HTMLUListElement>(null);
   const fitRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLParagraphElement>(null);
@@ -86,7 +97,28 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
   }, [view, recipe]);
 
   const steps = recipe?.steps ?? [];
-  const text = steps[step] ?? "";
+  const short = recipe?.shortSteps?.length === steps.length ? recipe.shortSteps : null;
+  const shownStep = (index: number) => (showFull || !short ? steps[index] : short[index]) ?? "";
+  const text = shownStep(step);
+  const hasShorter = !!short && short[step] !== steps[step];
+
+  // Reading stops when cooking closes.
+  useEffect(() => () => stopSpeaking(SPEECH_OWNER), []);
+  const read = (index: number, full = showFull) => {
+    const line = (full || !short ? steps[index] : short[index]) ?? "";
+    if (!line) return;
+    stopSpeaking(SPEECH_OWNER);
+    const mine = ++readCount.current;
+    setSpeaking(true);
+    void speakOnDevice(`Step ${index + 1}. ${line}`, SPEECH_OWNER).finally(() => { if (readCount.current === mine) setSpeaking(false); });
+  };
+  const stopReading = () => { readCount.current++; stopSpeaking(SPEECH_OWNER); setSpeaking(false); };
+  const go = (index: number) => {
+    stopReading();
+    setStep(index);
+    setShowFull(false);
+    if (autoRead) read(index, false);
+  };
 
   // The step text takes the biggest size that fits the space it has (so a
   // short step is huge and a long one still fits a short window). Set on the
@@ -112,7 +144,7 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
     const observer = new ResizeObserver(fit);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [text, view, recipe]);
+  }, [text, view, recipe, showFull]);
 
   useEffect(() => {
     if (!started) return;
@@ -120,7 +152,8 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
     return () => clearTimeout(timer);
   }, [started]);
 
-  const times = stepTimes(text);
+  // Times come from the full step, which is what the short one was made from.
+  const times = stepTimes(steps[step] ?? "");
   const ingredients = recipe?.ingredients ?? [];
   const pages = Math.max(1, Math.ceil(ingredients.length / perPage));
   const shownIngredients = ingredients.slice(page * perPage, page * perPage + perPage);
@@ -181,10 +214,38 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
               <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${steps.length ? ((step + 1) / steps.length) * 100 : 0}%` }} />
             </div>
             <div ref={fitRef} className="flex min-h-0 flex-1 flex-col justify-center overflow-hidden">
-              <p ref={textRef} className="shrink-0 font-serif font-semibold leading-snug [overflow-wrap:anywhere]">{text || "This recipe has no steps yet."}</p>
+              <p ref={textRef} className="shrink-0 font-serif font-normal leading-snug [overflow-wrap:anywhere]">{text || "This recipe has no steps yet."}</p>
             </div>
-            {times.length > 0 && (
+            {steps.length > 0 && (
               <div className="mt-5 flex shrink-0 flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => (speaking ? stopReading() : read(step))}
+                  className="flex min-h-16 items-center gap-2 rounded-[1.5rem] border border-border bg-card px-6 text-xl font-bold"
+                >
+                  {speaking ? <><Square className="h-6 w-6" /> Stop</> : <><Volume2 className="h-6 w-6" /> Read</>}
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoRead}
+                  onClick={() => setAutoRead(!autoRead)}
+                  className={`flex min-h-16 items-center gap-3 rounded-[1.5rem] border px-5 text-xl font-bold ${autoRead ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground"}`}
+                >
+                  <span className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${autoRead ? "bg-primary" : "bg-muted-foreground/30"}`}>
+                    <span className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${autoRead ? "left-6" : "left-1"}`} />
+                  </span>
+                  Read each step
+                </button>
+                {hasShorter && (
+                  <button type="button" onClick={() => setShowFull(!showFull)} className="flex min-h-16 items-center rounded-[1.5rem] px-4 text-xl font-semibold text-primary underline decoration-primary/40 decoration-2 underline-offset-4">
+                    {showFull ? "Short step" : "Full step"}
+                  </button>
+                )}
+              </div>
+            )}
+            {times.length > 0 && (
+              <div className="mt-3 flex shrink-0 flex-wrap items-center gap-3">
                 {times.map(minutes => (
                   <button
                     key={minutes}
@@ -203,9 +264,9 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
             )}
           </div>
           <div className="grid shrink-0 grid-cols-2 gap-3">
-            <button type="button" disabled={step === 0} onClick={() => setStep(s => s - 1)} className={`${big} min-h-20 bg-card text-2xl`}><ChevronLeft className="h-8 w-8" /> Back</button>
+            <button type="button" disabled={step === 0} onClick={() => go(step - 1)} className={`${big} min-h-20 bg-card text-2xl`}><ChevronLeft className="h-8 w-8" /> Back</button>
             {step < steps.length - 1 ? (
-              <button type="button" onClick={() => setStep(s => s + 1)} className={`${big} min-h-20 bg-primary text-2xl text-primary-foreground`}>Next <ChevronRight className="h-8 w-8" /></button>
+              <button type="button" onClick={() => go(step + 1)} className={`${big} min-h-20 bg-primary text-2xl text-primary-foreground`}>Next <ChevronRight className="h-8 w-8" /></button>
             ) : (
               <button type="button" onClick={onClose} className={`${big} min-h-20 bg-primary text-2xl text-primary-foreground`}>All done</button>
             )}
