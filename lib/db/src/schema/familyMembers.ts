@@ -1,4 +1,4 @@
-import { pgTable, serial, text, timestamp, integer, unique } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, timestamp, integer, unique, date } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { householdsTable } from "./households";
@@ -11,6 +11,8 @@ export const familyMembersTable = pgTable("family_members", {
   color: text("color").notNull().default("#2D6A4F"),
   avatarInitials: text("avatar_initials").notNull(),
   photoUrl: text("photo_url"),
+  // Optional; puts kids in age order (oldest first) on the wall screen.
+  birthDate: date("birth_date", { mode: "string" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   unique("family_members_id_household_key").on(table.id, table.householdId),

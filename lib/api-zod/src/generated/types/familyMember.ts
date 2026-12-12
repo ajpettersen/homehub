@@ -13,6 +13,8 @@ export interface FamilyMember {
   role: FamilyMemberRole;
   color: string;
   photoUrl?: string | null;
+  /** Optional; puts kids in age order on the wall screen. */
+  birthDate?: Date | null;
   hasLinkedAccount: boolean;
   linkedAccountDisplayName?: string | null;
 }

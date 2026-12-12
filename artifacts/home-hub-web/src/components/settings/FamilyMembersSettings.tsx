@@ -43,6 +43,17 @@ export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = 
         <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Color</label>
         <ColorPicker value={form.color} onChange={c => set("color", c)} />
       </div>
+      {form.role === "child" && (
+        <div>
+          <label htmlFor="member-birthday" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block">
+            Birthday <span className="font-normal normal-case text-muted-foreground">(optional)</span>
+          </label>
+          <input id="member-birthday" type="date" value={form.birthDate ?? ""} max={new Date().toISOString().slice(0, 10)}
+            onChange={e => set("birthDate", e.target.value)}
+            className="w-full sm:max-w-[14rem] bg-background border-2 border-border rounded-xl px-4 py-2.5 min-h-11 text-sm font-medium focus:outline-none focus:border-primary" />
+          <p className="mt-1.5 text-xs text-muted-foreground">Puts kids oldest first on the wall screen and the Chores page.</p>
+        </div>
+      )}
       <div>
         <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block flex items-center gap-1.5">
           <Image className="w-3.5 h-3.5" /> Photo URL <span className="font-normal normal-case text-muted-foreground">(optional)</span>

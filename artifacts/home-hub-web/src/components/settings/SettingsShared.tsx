@@ -26,7 +26,7 @@ export function getCat(key: string) {
   return CATEGORIES.find(c => c.key === key) ?? CATEGORIES[CATEGORIES.length - 1];
 }
 
-export interface MemberFormState { name: string; role: Role; color: string; photoUrl: string; }
+export interface MemberFormState { name: string; role: Role; color: string; photoUrl: string; birthDate?: string; }
 export interface PropertyFormState { name: string; address: string; type: "house" | "cabin"; }
 export type NewPropertyFormState = PropertyFormState;
 export interface TaskFormState {

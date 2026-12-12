@@ -277,6 +277,7 @@ export const GetFamilyMembersResponseItem = zod.object({
   "role": zod.enum(['parent', 'child', 'pet']),
   "color": zod.string(),
   "photoUrl": zod.string().nullish(),
+  "birthDate": zod.coerce.date().nullish().describe('Optional; puts kids in age order on the wall screen.'),
   "hasLinkedAccount": zod.boolean(),
   "linkedAccountDisplayName": zod.string().nullish()
 })
@@ -294,7 +295,8 @@ export const CreateFamilyMemberBody = zod.object({
   "name": zod.string().min(1),
   "role": zod.enum(['child', 'pet']),
   "color": zod.string(),
-  "photoUrl": zod.string().nullish()
+  "photoUrl": zod.string().nullish(),
+  "birthDate": zod.coerce.date().nullish()
 })
 
 export const CreateFamilyMemberResponse = zod.object({
@@ -303,6 +305,7 @@ export const CreateFamilyMemberResponse = zod.object({
   "role": zod.enum(['parent', 'child', 'pet']),
   "color": zod.string(),
   "photoUrl": zod.string().nullish(),
+  "birthDate": zod.coerce.date().nullish().describe('Optional; puts kids in age order on the wall screen.'),
   "hasLinkedAccount": zod.boolean(),
   "linkedAccountDisplayName": zod.string().nullish()
 })
@@ -323,7 +326,8 @@ export const UpdateFamilyMemberBody = zod.object({
   "name": zod.string().min(1).optional(),
   "role": zod.enum(['parent', 'child', 'pet']).optional(),
   "color": zod.string().optional(),
-  "photoUrl": zod.string().nullish()
+  "photoUrl": zod.string().nullish(),
+  "birthDate": zod.coerce.date().nullish()
 })
 
 export const UpdateFamilyMemberResponse = zod.object({
@@ -332,6 +336,7 @@ export const UpdateFamilyMemberResponse = zod.object({
   "role": zod.enum(['parent', 'child', 'pet']),
   "color": zod.string(),
   "photoUrl": zod.string().nullish(),
+  "birthDate": zod.coerce.date().nullish().describe('Optional; puts kids in age order on the wall screen.'),
   "hasLinkedAccount": zod.boolean(),
   "linkedAccountDisplayName": zod.string().nullish()
 })
@@ -476,7 +481,7 @@ export const CompleteOnboardingBody = zod.object({
   "chores": zod.array(zod.object({
   "title": zod.string(),
   "canonicalKey": zod.string().nullish(),
-  "frequency": zod.enum(['daily', 'weekly', 'biweekly', 'monthly', 'custom'])
+  "frequency": zod.enum(['once', 'daily', 'weekly', 'biweekly', 'monthly', 'custom'])
 })).optional(),
   "maintenanceTasks": zod.array(zod.object({
   "title": zod.string(),
@@ -556,7 +561,7 @@ export const GetChoresResponseItem = zod.object({
   "assigneeName": zod.string().nullish(),
   "propertyId": zod.string(),
   "propertyName": zod.string(),
-  "frequency": zod.enum(['daily', 'weekly', 'biweekly', 'monthly', 'custom']),
+  "frequency": zod.enum(['once', 'daily', 'weekly', 'biweekly', 'monthly', 'custom']),
   "dueDate": zod.coerce.date().nullish(),
   "completedAt": zod.coerce.date().nullish(),
   "completedBy": zod.string().nullish(),
@@ -582,11 +587,12 @@ export const CreateChoreBody = zod.object({
   "title": zod.string(),
   "assigneeId": zod.string().nullish(),
   "propertyId": zod.string(),
-  "frequency": zod.enum(['daily', 'weekly', 'biweekly', 'monthly', 'custom']),
+  "frequency": zod.enum(['once', 'daily', 'weekly', 'biweekly', 'monthly', 'custom']),
   "dueDate": zod.coerce.date().nullish(),
   "points": zod.number().optional(),
   "rewardCents": zod.number().min(createChoreBodyRewardCentsMin).default(createChoreBodyRewardCentsDefault),
-  "bundleItems": zod.array(zod.string()).optional()
+  "bundleItems": zod.array(zod.string()).optional(),
+  "assignToAllKids": zod.boolean().optional().describe('Everyone has to do it. Makes one chore per kid (assigneeId is ignored).')
 })
 
 export const createChoreResponseRewardCentsMin = 0;
@@ -600,7 +606,7 @@ export const CreateChoreResponse = zod.object({
   "assigneeName": zod.string().nullish(),
   "propertyId": zod.string(),
   "propertyName": zod.string(),
-  "frequency": zod.enum(['daily', 'weekly', 'biweekly', 'monthly', 'custom']),
+  "frequency": zod.enum(['once', 'daily', 'weekly', 'biweekly', 'monthly', 'custom']),
   "dueDate": zod.coerce.date().nullish(),
   "completedAt": zod.coerce.date().nullish(),
   "completedBy": zod.string().nullish(),
@@ -628,11 +634,12 @@ export const UpdateChoreBody = zod.object({
   "title": zod.string().optional(),
   "assigneeId": zod.string().nullish(),
   "propertyId": zod.string().optional(),
-  "frequency": zod.enum(['daily', 'weekly', 'biweekly', 'monthly', 'custom']).optional(),
+  "frequency": zod.enum(['once', 'daily', 'weekly', 'biweekly', 'monthly', 'custom']).optional(),
   "dueDate": zod.coerce.date().nullish(),
   "points": zod.number().optional(),
   "rewardCents": zod.number().min(updateChoreBodyRewardCentsMin).optional(),
-  "bundleItems": zod.array(zod.string()).optional()
+  "bundleItems": zod.array(zod.string()).optional(),
+  "assignToAllKids": zod.boolean().optional().describe('Everyone has to do it. This chore stays with its kid (or goes to the oldest) and every other kid gets a copy.')
 })
 
 export const updateChoreResponseRewardCentsMin = 0;
@@ -646,7 +653,7 @@ export const UpdateChoreResponse = zod.object({
   "assigneeName": zod.string().nullish(),
   "propertyId": zod.string(),
   "propertyName": zod.string(),
-  "frequency": zod.enum(['daily', 'weekly', 'biweekly', 'monthly', 'custom']),
+  "frequency": zod.enum(['once', 'daily', 'weekly', 'biweekly', 'monthly', 'custom']),
   "dueDate": zod.coerce.date().nullish(),
   "completedAt": zod.coerce.date().nullish(),
   "completedBy": zod.string().nullish(),
@@ -692,7 +699,7 @@ export const CompleteChoreResponse = zod.object({
   "assigneeName": zod.string().nullish(),
   "propertyId": zod.string(),
   "propertyName": zod.string(),
-  "frequency": zod.enum(['daily', 'weekly', 'biweekly', 'monthly', 'custom']),
+  "frequency": zod.enum(['once', 'daily', 'weekly', 'biweekly', 'monthly', 'custom']),
   "dueDate": zod.coerce.date().nullish(),
   "completedAt": zod.coerce.date().nullish(),
   "completedBy": zod.string().nullish(),
@@ -743,7 +750,7 @@ export const GetWalletsResponseItem = zod.object({
   "id": zod.string(),
   "memberId": zod.string(),
   "amountCents": zod.number().describe('Signed virtual-wallet amount in cents'),
-  "type": zod.enum(['chore_reward', 'manual_credit', 'manual_debit', 'adjustment']),
+  "type": zod.enum(['chore_reward', 'manual_credit', 'manual_debit', 'adjustment', 'points']),
   "description": zod.string(),
   "choreId": zod.string().nullish(),
   "createdBy": zod.string(),
@@ -773,7 +780,7 @@ export const CreateWalletTransactionResponse = zod.object({
   "id": zod.string(),
   "memberId": zod.string(),
   "amountCents": zod.number().describe('Signed virtual-wallet amount in cents'),
-  "type": zod.enum(['chore_reward', 'manual_credit', 'manual_debit', 'adjustment']),
+  "type": zod.enum(['chore_reward', 'manual_credit', 'manual_debit', 'adjustment', 'points']),
   "description": zod.string(),
   "choreId": zod.string().nullish(),
   "createdBy": zod.string(),
@@ -808,7 +815,8 @@ export const GetPointsResponse = zod.object({
   "source": zod.enum(['screen', 'app']),
   "createdAt": zod.coerce.date(),
   "decidedAt": zod.coerce.date().nullish()
-}))
+})),
+  "centsPerPoint": zod.number().nullable().describe('What a point is worth in cents; null = points can\'t move to a wallet.')
 })
 
 
@@ -823,7 +831,7 @@ export const GetPointHistoryResponseItem = zod.object({
   "id": zod.string(),
   "memberId": zod.string(),
   "points": zod.number().describe('Signed change in points'),
-  "type": zod.enum(['chore', 'chore_undo', 'reward', 'adjustment']),
+  "type": zod.enum(['chore', 'chore_undo', 'reward', 'adjustment', 'wallet']),
   "description": zod.string(),
   "createdAt": zod.coerce.date(),
   "canTakeBack": zod.boolean()
@@ -851,10 +859,93 @@ export const AdjustPointsResponse = zod.object({
   "id": zod.string(),
   "memberId": zod.string(),
   "points": zod.number().describe('Signed change in points'),
-  "type": zod.enum(['chore', 'chore_undo', 'reward', 'adjustment']),
+  "type": zod.enum(['chore', 'chore_undo', 'reward', 'adjustment', 'wallet']),
   "description": zod.string(),
   "createdAt": zod.coerce.date(),
   "canTakeBack": zod.boolean()
+})
+
+
+/**
+ * @summary A parent sets what a point is worth (or turns it off with null)
+ */
+export const setPointValueBodyCentsPerPointMax = 1000;
+
+
+
+export const SetPointValueBody = zod.object({
+  "centsPerPoint": zod.number().min(1).max(setPointValueBodyCentsPerPointMax).nullable()
+})
+
+export const setPointValueResponseCentsPerPointMax = 1000;
+
+
+
+export const SetPointValueResponse = zod.object({
+  "centsPerPoint": zod.number().min(1).max(setPointValueResponseCentsPerPointMax).nullable()
+})
+
+
+/**
+ * @summary A parent moves a kid's points into their wallet (a record only)
+ */
+export const MovePointsToWalletParams = zod.object({
+  "memberId": zod.coerce.string()
+})
+
+
+
+
+export const MovePointsToWalletBody = zod.object({
+  "points": zod.number().min(1)
+})
+
+export const MovePointsToWalletResponse = zod.object({
+  "points": zod.number(),
+  "amountCents": zod.number()
+})
+
+
+/**
+ * @summary Grocery requests kids made at the wall screen, waiting for a parent
+ */
+export const GetGroceryRequestsResponseItem = zod.object({
+  "id": zod.string(),
+  "memberId": zod.string(),
+  "memberName": zod.string(),
+  "text": zod.string(),
+  "createdAt": zod.coerce.date()
+})
+export const GetGroceryRequestsResponse = zod.array(GetGroceryRequestsResponseItem)
+
+
+/**
+ * @summary A parent adds a kid's request to a grocery list
+ */
+export const ApproveGroceryRequestParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const ApproveGroceryRequestBody = zod.object({
+  "listId": zod.string()
+})
+
+export const ApproveGroceryRequestResponse = zod.object({
+  "id": zod.string(),
+  "status": zod.enum(['approved', 'declined'])
+})
+
+
+/**
+ * @summary A parent says no to a kid's grocery request
+ */
+export const DeclineGroceryRequestParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const DeclineGroceryRequestResponse = zod.object({
+  "id": zod.string(),
+  "status": zod.enum(['approved', 'declined'])
 })
 
 

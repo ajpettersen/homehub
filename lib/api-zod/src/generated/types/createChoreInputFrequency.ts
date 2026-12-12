@@ -10,6 +10,7 @@ export type CreateChoreInputFrequency = typeof CreateChoreInputFrequency[keyof t
 
 
 export const CreateChoreInputFrequency = {
+  once: 'once',
   daily: 'daily',
   weekly: 'weekly',
   biweekly: 'biweekly',

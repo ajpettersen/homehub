@@ -68,6 +68,14 @@ export const VOICE_REMINDER_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(10, DAY), perHousehold: true },
 ];
 
+// Kids' reminders and grocery requests typed at the wall screen: every
+// attempt, flagged or not, before the moderation call.
+export const SCREEN_REQUEST_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(10, MINUTE), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(40, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
+];
+
 // Commands are free (no AI) but can write reminders and check off chores.
 export const COMMAND_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(20, MINUTE), perHousehold: true },

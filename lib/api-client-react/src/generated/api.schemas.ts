@@ -789,6 +789,8 @@ export interface FamilyMember {
   role: FamilyMemberRole;
   color: string;
   photoUrl?: string | null;
+  /** Optional; puts kids in age order on the wall screen. */
+  birthDate?: string | null;
   hasLinkedAccount: boolean;
   linkedAccountDisplayName?: string | null;
 }
@@ -895,6 +897,7 @@ export interface CreateFamilyMemberInput {
   role: CreateFamilyMemberInputRole;
   color: string;
   photoUrl?: string | null;
+  birthDate?: string | null;
 }
 
 export type UpdateFamilyMemberInputRole = typeof UpdateFamilyMemberInputRole[keyof typeof UpdateFamilyMemberInputRole];
@@ -912,6 +915,7 @@ export interface UpdateFamilyMemberInput {
   role?: UpdateFamilyMemberInputRole;
   color?: string;
   photoUrl?: string | null;
+  birthDate?: string | null;
 }
 
 export type PropertyType = typeof PropertyType[keyof typeof PropertyType];
@@ -1049,6 +1053,7 @@ export type OnboardingChoreInputFrequency = typeof OnboardingChoreInputFrequency
 
 
 export const OnboardingChoreInputFrequency = {
+  once: 'once',
   daily: 'daily',
   weekly: 'weekly',
   biweekly: 'biweekly',
@@ -1117,6 +1122,7 @@ export type ChoreFrequency = typeof ChoreFrequency[keyof typeof ChoreFrequency];
 
 
 export const ChoreFrequency = {
+  once: 'once',
   daily: 'daily',
   weekly: 'weekly',
   biweekly: 'biweekly',
@@ -1157,6 +1163,7 @@ export type CreateChoreInputFrequency = typeof CreateChoreInputFrequency[keyof t
 
 
 export const CreateChoreInputFrequency = {
+  once: 'once',
   daily: 'daily',
   weekly: 'weekly',
   biweekly: 'biweekly',
@@ -1174,12 +1181,15 @@ export interface CreateChoreInput {
   /** @minimum 0 */
   rewardCents?: number;
   bundleItems?: string[];
+  /** Everyone has to do it. Makes one chore per kid (assigneeId is ignored). */
+  assignToAllKids?: boolean;
 }
 
 export type UpdateChoreInputFrequency = typeof UpdateChoreInputFrequency[keyof typeof UpdateChoreInputFrequency];
 
 
 export const UpdateChoreInputFrequency = {
+  once: 'once',
   daily: 'daily',
   weekly: 'weekly',
   biweekly: 'biweekly',
@@ -1197,6 +1207,8 @@ export interface UpdateChoreInput {
   /** @minimum 0 */
   rewardCents?: number;
   bundleItems?: string[];
+  /** Everyone has to do it. This chore stays with its kid (or goes to the oldest) and every other kid gets a copy. */
+  assignToAllKids?: boolean;
 }
 
 export interface CompleteChoreInput {
@@ -1225,6 +1237,7 @@ export const WalletTransactionType = {
   manual_credit: 'manual_credit',
   manual_debit: 'manual_debit',
   adjustment: 'adjustment',
+  points: 'points',
 } as const;
 
 export interface WalletTransaction {
@@ -1272,6 +1285,7 @@ export const PointTransactionType = {
   chore_undo: 'chore_undo',
   reward: 'reward',
   adjustment: 'adjustment',
+  wallet: 'wallet',
 } as const;
 
 export interface PointTransaction {
@@ -1334,6 +1348,51 @@ export interface PointsOverview {
   kids: ChildPoints[];
   rewards: Reward[];
   pendingRequests: RewardRequest[];
+  /** What a point is worth in cents; null = points can't move to a wallet. */
+  centsPerPoint: number | null;
+}
+
+export interface PointValueInput {
+  /**
+     * @minimum 1
+     * @maximum 1000
+     */
+  centsPerPoint: number | null;
+}
+
+export interface MovePointsInput {
+  /** @minimum 1 */
+  points: number;
+}
+
+export interface MovePointsResult {
+  points: number;
+  amountCents: number;
+}
+
+export interface GroceryRequest {
+  id: string;
+  memberId: string;
+  memberName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface ApproveGroceryRequestInput {
+  listId: string;
+}
+
+export type GroceryRequestDecisionStatus = typeof GroceryRequestDecisionStatus[keyof typeof GroceryRequestDecisionStatus];
+
+
+export const GroceryRequestDecisionStatus = {
+  approved: 'approved',
+  declined: 'declined',
+} as const;
+
+export interface GroceryRequestDecision {
+  id: string;
+  status: GroceryRequestDecisionStatus;
 }
 
 export interface AdjustPointsInput {

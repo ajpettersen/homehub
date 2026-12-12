@@ -14,4 +14,5 @@ export const PointTransactionType = {
   chore_undo: 'chore_undo',
   reward: 'reward',
   adjustment: 'adjustment',
+  wallet: 'wallet',
 } as const;

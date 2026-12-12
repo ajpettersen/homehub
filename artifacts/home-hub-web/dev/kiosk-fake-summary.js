@@ -62,11 +62,14 @@
     const rewardTitles = ["15 min screen time", "Pick the movie", "Stay up 15 min late", "Pick dinner", "Ice cream trip", "Skip a chore", "Friend sleepover", "New book", "Trip to the trampoline park", "$5 at the toy store", "Breakfast in bed", "Choose the weekend outing"];
     const points = { kids: people.map(([name, color, initials], i) => ({ memberId: `k${i}`, name, color, initials, balance: [240, 35, 1280][i], available: [190, 35, 1280][i], waiting: i === 0 })),
       rewards: rewardTitles.map((title, i) => ({ id: `w${i}`, title, cost: [25, 40, 50, 100, 120, 150, 300, 200, 500, 400, 75, 250][i] })).sort((a, b) => a.cost - b.cost) };
+    // Kids oldest first (Noah, Emma, Liam): chores group in that order. Two grocery asks waiting.
+    const kids = [people[2], people[0], people[1]].map(([name, color, initials], i) => ({ id: `k${[2, 0, 1][i]}`, name, color, initials }));
+    const groceryRequests = [{ id: "g1", text: "Goldfish crackers", personName: "Emma" }, { id: "g2", text: "Strawberry yogurt tubes", personName: "Liam" }];
     const mode = window.__kioskFake || "busy";
-    if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
-    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; points.kids[2].name = "Maximilian-Alexander"; }
-    const merged = { ...s, weather, meals, chores, reminders, points, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const g of groceryRequests) g.text += " the big family-size box please"; }
+    const merged = { ...s, weather, meals, chores, reminders, points, kids, groceryRequests, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };

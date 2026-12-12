@@ -21,6 +21,7 @@ import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskW
 import { MusicTab } from "@/components/kiosk/KioskMusic";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
+import { KidRequestSheet, KidRequestsBar, type KioskGroceryRequest, type KioskKid } from "@/components/kiosk/KidRequests";
 import {
   CalendarTab, WORK_TITLE, WorkMark, calendarColors, colorOf, isWorkEvent, type CalendarColor, type KioskCalendar, type KioskEvent,
 } from "@/components/kiosk/KioskCalendar";
@@ -66,6 +67,10 @@ interface KioskSummary {
   calendar: KioskCalendar;
   /** Kids' chore points and rewards. Null/missing before the points migration. */
   points?: KioskPoints | null;
+  /** The household's kids, oldest first. Missing from older servers. */
+  kids?: KioskKid[];
+  /** Kids' grocery requests waiting for a parent. */
+  groceryRequests?: KioskGroceryRequest[];
 }
 
 type Tab = "home" | "calendar" | "chores" | "meals" | "teams" | "music";
@@ -951,14 +956,18 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
 
 function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape: ScreenShape; onRefresh: () => void }) {
   const [rewardsOpen, setRewardsOpen] = useState(false);
+  const [kidSheet, setKidSheet] = useState<"reminder" | "grocery" | null>(null);
   const points = summary.points?.kids.length ? summary.points : null;
+  const kids = summary.kids ?? [];
   const rows = useMemo<PagedRow[]>(() => {
     const byPerson = new Map<string, KioskChore[]>();
     for (const chore of summary.chores) {
       const key = chore.assigneeName ?? "Anyone";
       byPerson.set(key, [...(byPerson.get(key) ?? []), chore]);
     }
-    const groups = [...byPerson.entries()].sort(([a], [b]) => (a === "Anyone" ? 1 : b === "Anyone" ? -1 : a.localeCompare(b)));
+    // Kids oldest first (the server's order), then anyone else by name, then "Anyone".
+    const age = (name: string) => { const index = kids.findIndex(kid => kid.name === name); return index < 0 ? kids.length : index; };
+    const groups = [...byPerson.entries()].sort(([a], [b]) => (a === "Anyone" ? 1 : b === "Anyone" ? -1 : age(a) - age(b) || a.localeCompare(b)));
     // A short window can't spare a heading row per person: each chore shows its own avatar instead.
     if (shape.compact) {
       return groups.flatMap(([, chores]) => chores.map(chore => ({ key: chore.id, height: CHORE_ROW, node: <ChoreRow chore={chore} /> })));
@@ -978,19 +987,32 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
       },
       ...chores.map(chore => ({ key: chore.id, height: CHORE_ROW, node: <div className="w-full pl-[3.25rem]"><ChoreRow chore={chore} showPerson={false} /></div> })),
     ]);
-  }, [summary.chores, shape.compact]);
+  }, [summary.chores, shape.compact, kids]);
 
-  const sheet = rewardsOpen && points && (
+  const sheet = rewardsOpen && points ? (
     <RewardsSheet points={points} compact={shape.compact} onClose={() => setRewardsOpen(false)} onRequested={onRefresh} />
-  );
-  if (rows.length === 0 && !points) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
+  ) : kidSheet && kids.length ? (
+    <KidRequestSheet mode={kidSheet} kids={kids} waiting={summary.groceryRequests ?? []} compact={shape.compact} onClose={() => setKidSheet(null)} onDone={onRefresh} />
+  ) : null;
+  if (rows.length === 0 && !points && !kids.length) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
   // The sheet sits outside the glass: its backdrop blur would otherwise hold a
   // fixed overlay inside the card instead of over the whole screen.
   return (
     <>
       {/* With nothing due, the card ends after its one line and the photo shows below. */}
       <section className={`flex flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${rows.length === 0 ? "" : "h-full"} ${GLASS}`}>
-        {points && <PointsBar points={points} onOpen={() => setRewardsOpen(true)} />}
+        {/* Wide screens have room across: points and the kids' buttons share one line, leaving the height to chores. */}
+        {points && kids.length > 0 && shape.wide ? (
+          <div className="flex shrink-0 items-center gap-4 border-b border-border/60">
+            <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={() => setRewardsOpen(true)} /></div>
+            <KidRequestsBar inline waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} />
+          </div>
+        ) : (
+          <>
+            {points && <PointsBar points={points} onOpen={() => setRewardsOpen(true)} />}
+            {kids.length > 0 && <KidRequestsBar waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} />}
+          </>
+        )}
         {rows.length === 0
           ? <div className="flex h-20 shrink-0 items-center text-2xl text-muted-foreground">Nothing due. Nice work, everyone. 🎉</div>
           : <PagedList rows={rows} pager={pagerFor(shape)} />}

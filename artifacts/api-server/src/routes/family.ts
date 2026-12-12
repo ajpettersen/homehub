@@ -49,6 +49,16 @@ async function requireApprovedLinkedAdult(
   return requireApprovedLinkedAdultScope(res);
 }
 
+/** An optional birthday: "YYYY-MM-DD" (a real date, not in the future) or null. */
+function parseBirthDate(value: unknown): { ok: true; value: string | null } | { ok: false } {
+  if (value === null || value === "") return { ok: true, value: null };
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return { ok: false };
+  const date = new Date(`${value}T12:00:00Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return { ok: false };
+  if (value < "1900-01-01" || date.getTime() > Date.now() + 24 * 60 * 60 * 1000) return { ok: false };
+  return { ok: true, value };
+}
+
 function memberToJson(m: any, linkedAccount: { clerkId: string } | null = null) {
   return {
     id: String(m.id),
@@ -56,6 +66,7 @@ function memberToJson(m: any, linkedAccount: { clerkId: string } | null = null) 
     role: m.role,
     color: m.color,
     photoUrl: m.photoUrl ?? null,
+    birthDate: m.birthDate ?? null,
     hasLinkedAccount: linkedAccount !== null,
   };
 }
@@ -85,9 +96,14 @@ router.post("/family-members", async (req, res) => {
   try {
     const scope = await requireApprovedLinkedAdult(req, res);
     if (!scope) return;
-    const { name, role, color, photoUrl } = req.body ?? {};
+    const { name, role, color, photoUrl, birthDate } = req.body ?? {};
     if (!name || typeof name !== "string" || !name.trim()) {
       res.status(400).json({ error: "name is required" });
+      return;
+    }
+    const birthday = birthDate === undefined ? { ok: true as const, value: null } : parseBirthDate(birthDate);
+    if (!birthday.ok) {
+      res.status(400).json({ error: "birthDate must be a past date (YYYY-MM-DD)" });
       return;
     }
     if (!["child", "pet"].includes(role)) {
@@ -108,6 +124,7 @@ router.post("/family-members", async (req, res) => {
         color,
         avatarInitials: name.trim().charAt(0).toUpperCase(),
         photoUrl: photoUrl ?? null,
+        birthDate: birthday.value,
       })
       .returning();
 
@@ -128,7 +145,7 @@ router.put("/family-members/:id", async (req, res) => {
       return;
     }
 
-    const { name, role, color, photoUrl } = req.body ?? {};
+    const { name, role, color, photoUrl, birthDate } = req.body ?? {};
     if (role !== undefined && !VALID_ROLES.includes(role)) {
       res.status(400).json({ error: "role must be parent | child | pet" });
       return;
@@ -146,6 +163,14 @@ router.put("/family-members/:id", async (req, res) => {
     if (role !== undefined) updates.role = role;
     if (color !== undefined) updates.color = color;
     if (photoUrl !== undefined) updates.photoUrl = photoUrl ?? null;
+    if (birthDate !== undefined) {
+      const birthday = parseBirthDate(birthDate);
+      if (!birthday.ok) {
+        res.status(400).json({ error: "birthDate must be a past date (YYYY-MM-DD)" });
+        return;
+      }
+      updates.birthDate = birthday.value;
+    }
 
     const result = await db.transaction(async (tx) => {
       const [current] = await tx.select().from(familyMembersTable).where(and(

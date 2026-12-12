@@ -1,0 +1,335 @@
+import { useEffect, useRef, useState } from "react";
+import { BellPlus, Check, ChevronLeft, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
+import { getResolvedTimeZone } from "@/lib/dateOnly";
+
+// Things a kid adds at the wall screen: their own reminder for today or
+// tomorrow, and a grocery request a parent approves in the app before it joins
+// the list. The kid picks their name; the server checks it's a child of the
+// household, that the words are short and plain, moderates them, and caps
+// how many a day. Speaking uses the same transcription (and limits) as Talk.
+
+export interface KioskKid { id: string; name: string; color: string; initials: string | null }
+export interface KioskGroceryRequest { id: string; text: string; personName: string | null }
+
+export const KID_BAR_HEIGHT = 64;
+const TEXT_MAX = 60;
+const DONE_CLOSE_MS = 4_000;
+const RECORD_MS = 6_000;
+
+type Mode = "reminder" | "grocery";
+
+function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
+  return (
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-bold text-white ${size}`} style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
+      {kid.initials ?? kid.name.charAt(0)}
+    </span>
+  );
+}
+
+/**
+ * One line on the Chores tab: kids add their own reminder or ask for groceries.
+ * `inline` drops the line's own border and height so it can share the points
+ * bar's line on a wide screen; the waiting count then rides on the grocery button.
+ */
+export function KidRequestsBar({ waiting, onOpen, inline = false }: { waiting: number; onOpen: (mode: Mode) => void; inline?: boolean }) {
+  const button = "flex min-h-12 min-w-0 shrink items-center justify-center gap-2 rounded-full px-4 text-lg font-bold";
+  return (
+    <div className={`flex shrink-0 items-center gap-3 ${inline ? "" : "@container border-b border-border/60"}`} style={inline ? undefined : { height: KID_BAR_HEIGHT }}>
+      <button type="button" onClick={() => onOpen("reminder")} className={`${button} bg-sky-100 text-sky-900 active:bg-sky-200 dark:bg-sky-500/20 dark:text-sky-100`}>
+        <BellPlus className="h-6 w-6 shrink-0" /> <span className="truncate">My reminder</span>
+      </button>
+      <button type="button" onClick={() => onOpen("grocery")} className={`${button} bg-emerald-100 text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100`} aria-label={waiting > 0 ? `Grocery ask, ${waiting} waiting` : undefined}>
+        <ShoppingCart className="h-6 w-6 shrink-0" /> <span className="truncate">Grocery ask</span>
+        {inline && waiting > 0 && <span className="shrink-0 rounded-full bg-emerald-700/15 px-2.5 text-base tabular-nums dark:bg-emerald-300/20">{waiting} waiting</span>}
+      </button>
+      {!inline && waiting > 0 && (
+        <span className="ml-auto hidden shrink-0 truncate text-lg text-muted-foreground @[34rem]:inline">{waiting} grocery {waiting === 1 ? "ask" : "asks"} waiting</span>
+      )}
+    </div>
+  );
+}
+
+type Step =
+  | { kind: "who" }
+  | { kind: "write"; kid: KioskKid }
+  | { kind: "done"; kid: KioskKid; text: string; when: string | null };
+
+/** The next half hour from now, as "HH:MM" (at most 23:30). */
+function nextHalfHour(now = new Date()): string {
+  const minutes = Math.min(23 * 60 + 30, Math.ceil((now.getHours() * 60 + now.getMinutes() + 1) / 30) * 30);
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+function timeLabel(time: string): string {
+  const [h, m] = time.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone }: {
+  mode: Mode; kids: KioskKid[]; waiting: KioskGroceryRequest[]; compact: boolean; onClose: () => void; onDone: () => void;
+}) {
+  const [step, setStep] = useState<Step>(() => kids.length === 1 ? { kind: "write", kid: kids[0] } : { kind: "who" });
+
+  useEffect(() => {
+    if (step.kind !== "done") return;
+    const timer = window.setTimeout(onClose, DONE_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [step, onClose]);
+
+  const Icon = mode === "reminder" ? BellPlus : ShoppingCart;
+  const suffix = mode === "reminder" ? "'s reminder" : " wants…";
+  const title = step.kind === "who"
+    ? "Who is it for?"
+    : step.kind === "done"
+      ? (mode === "reminder" ? "Reminder added" : "Asked!")
+      : mode === "reminder" ? `${step.kid.name}'s reminder` : `${step.kid.name} wants…`;
+
+  return (
+    // Near the top on every screen: the on-screen keyboard covers the lower half (more of it in landscape).
+    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 p-4 pt-[max(1rem,4vh)]" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label={title}
+        onClick={event => event.stopPropagation()}
+        className={`flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-[2.25rem] bg-card shadow-2xl ${compact ? "p-5" : "p-7"}`}
+      >
+        <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-3" : "mb-5"}`}>
+          {step.kind === "write" && kids.length > 1 && (
+            <button type="button" onClick={() => setStep({ kind: "who" })} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Back to who it's for">
+              <ChevronLeft className="h-8 w-8" />
+            </button>
+          )}
+          <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}>
+            <Icon className={`h-9 w-9 shrink-0 ${mode === "reminder" ? "text-sky-600" : "text-emerald-600"}`} />
+            {/* A long name gives way, never the words after it. */}
+            {step.kind === "write"
+              ? <span className="flex min-w-0"><span className="truncate">{step.kid.name}</span><span className="shrink-0 whitespace-pre">{suffix}</span></span>
+              : <span className="truncate">{title}</span>}
+          </h2>
+          <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
+            <X className="h-8 w-8" />
+          </button>
+        </div>
+
+        {step.kind === "who" && (
+          <div
+            className="grid min-h-0 gap-3 overflow-hidden"
+            style={{ gridTemplateColumns: `repeat(${kids.length === 4 ? 2 : Math.max(1, Math.min(kids.length, 3))},minmax(0,1fr))`, gridAutoRows: "minmax(0,10rem)" }}
+          >
+            {kids.slice(0, 9).map(kid => (
+              <button key={kid.id} type="button" onClick={() => setStep({ kind: "write", kid })} className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10">
+                <KidDot kid={kid} size="h-16 w-16 text-2xl" />
+                <span className="max-w-full truncate text-2xl font-bold">{kid.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {step.kind === "write" && (
+          <WriteStep
+            mode={mode}
+            kid={step.kid}
+            waiting={waiting.filter(request => request.personName === step.kid.name)}
+            onSaved={(text, when) => { setStep({ kind: "done", kid: step.kid, text, when }); onDone(); }}
+          />
+        )}
+
+        {step.kind === "done" && (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 py-4 text-center">
+            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-12 w-12" /></span>
+            <p className="line-clamp-2 max-w-2xl text-3xl font-bold">{step.text}</p>
+            <p className="max-w-2xl text-2xl text-muted-foreground">
+              {mode === "reminder"
+                ? `The screen will remind ${step.kid.name} ${step.when ?? ""}.`
+                : "A parent will add it to the list, or say no, in the HomeHub app."}
+            </p>
+            <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-xl font-bold text-primary-foreground">OK</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Spoken text cut to the limit at a word boundary, never mid-word. */
+function fitWords(text: string): string {
+  if (text.length <= TEXT_MAX) return text;
+  const cut = text.slice(0, TEXT_MAX + 1);
+  const space = cut.lastIndexOf(" ");
+  return (space > 0 ? cut.slice(0, space) : cut.slice(0, TEXT_MAX)).trim();
+}
+
+function pickMimeType(): string | undefined {
+  if (typeof MediaRecorder === "undefined") return undefined;
+  return ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find(type => MediaRecorder.isTypeSupported(type));
+}
+
+/** Tap to speak (up to 6 s), tap again to stop; the words land in the text box to check before saving. */
+function useSpeakToText(onText: (text: string) => void) {
+  const [state, setState] = useState<"idle" | "recording" | "working">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const recorder = useRef<MediaRecorder | null>(null);
+  const stopTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (stopTimer.current) window.clearTimeout(stopTimer.current);
+    if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
+  }, []);
+
+  const stop = () => {
+    if (stopTimer.current) window.clearTimeout(stopTimer.current);
+    if (recorder.current && recorder.current.state !== "inactive") recorder.current.stop();
+  };
+
+  const start = async () => {
+    setError(null);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("This screen can't use the microphone. Type it instead.");
+      return;
+    }
+    let media: MediaStream;
+    try {
+      media = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+    } catch {
+      setError("The microphone is off. Type it instead.");
+      return;
+    }
+    const mimeType = pickMimeType();
+    const chunks: Blob[] = [];
+    let rec: MediaRecorder;
+    try {
+      rec = new MediaRecorder(media, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 32_000 });
+    } catch {
+      media.getTracks().forEach(track => track.stop());
+      setError("This screen can't record. Type it instead.");
+      return;
+    }
+    recorder.current = rec;
+    rec.ondataavailable = event => { if (event.data.size > 0) chunks.push(event.data); };
+    rec.onstop = async () => {
+      media.getTracks().forEach(track => track.stop());
+      recorder.current = null;
+      setState("working");
+      try {
+        const blob = new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" });
+        const response = await fetch("/api/kiosk/voice/transcribe", {
+          method: "POST",
+          headers: { "Content-Type": blob.type || "application/octet-stream" },
+          body: blob,
+        });
+        const body = await response.json().catch(() => null) as { text?: string; error?: string } | null;
+        if (!response.ok) setError(body?.error ?? "Couldn't hear that. Type it instead.");
+        else if (body?.text?.trim()) onText(fitWords(body.text.trim().replace(/[.!?]+$/, "")));
+        else setError("Didn't catch that. Try again, or type it.");
+      } catch {
+        setError("No connection. Type it instead.");
+      } finally {
+        setState("idle");
+      }
+    };
+    rec.start();
+    setState("recording");
+    stopTimer.current = window.setTimeout(stop, RECORD_MS);
+  };
+
+  return { state, error, start, stop };
+}
+
+function WriteStep({ mode, kid, waiting, onSaved }: {
+  mode: Mode; kid: KioskKid; waiting: KioskGroceryRequest[]; onSaved: (text: string, when: string | null) => void;
+}) {
+  const [text, setText] = useState("");
+  // Late in the evening, today is nearly over: start on tomorrow morning.
+  const late = new Date().getHours() >= 22;
+  const [day, setDay] = useState<"today" | "tomorrow">(late ? "tomorrow" : "today");
+  const [time, setTime] = useState(() => (late ? "07:30" : nextHalfHour()));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const speak = useSpeakToText(words => { setText(words); setError(null); });
+  const trimmed = text.trim();
+
+  const save = async () => {
+    if (!trimmed || saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = mode === "reminder"
+        ? await fetch("/api/kiosk/kid-reminders", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ memberId: kid.id, title: trimmed, day, time, timezone: getResolvedTimeZone() }),
+        })
+        : await fetch("/api/kiosk/grocery-requests", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ memberId: kid.id, text: trimmed }),
+        });
+      const body = await response.json().catch(() => null) as { error?: string; title?: string; text?: string } | null;
+      if (!response.ok) { setError(body?.error ?? "Couldn't save. Try again."); return; }
+      onSaved(body?.title ?? body?.text ?? trimmed, mode === "reminder" ? `${day} at ${timeLabel(time)}` : null);
+    } catch {
+      setError("No connection. Try again in a moment.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const segment = (active: boolean) => `min-h-14 flex-1 rounded-2xl px-4 text-xl font-bold ${active ? "bg-foreground text-background" : "bg-muted text-foreground active:bg-muted-foreground/20"}`;
+
+  return (
+    <form className="flex min-h-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); void save(); }}>
+      <div className="flex items-center gap-3">
+        <input
+          autoFocus
+          aria-label={mode === "reminder" ? "What to remind you" : "What you want from the store"}
+          value={text}
+          maxLength={TEXT_MAX}
+          enterKeyHint="done"
+          onChange={event => setText(event.target.value)}
+          placeholder={mode === "reminder" ? "Pack my swim bag" : "Goldfish crackers"}
+          className="min-h-16 min-w-0 flex-1 rounded-2xl border-2 border-border bg-background px-5 text-2xl font-semibold focus:border-primary focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={() => (speak.state === "recording" ? speak.stop() : void speak.start())}
+          disabled={speak.state === "working"}
+          aria-label={speak.state === "recording" ? "Stop" : "Say it"}
+          className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-full ${speak.state === "recording" ? "animate-pulse bg-red-500 text-white" : "bg-muted text-foreground active:bg-muted-foreground/20"}`}
+        >
+          {speak.state === "working" ? <Loader2 className="h-8 w-8 animate-spin" /> : speak.state === "recording" ? <Square className="h-7 w-7" /> : <Mic className="h-8 w-8" />}
+        </button>
+      </div>
+      {speak.state === "recording" && <p className="text-xl text-muted-foreground">Listening… tap the square when you're done.</p>}
+
+      {mode === "reminder" && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex min-w-[16rem] flex-1 gap-2" role="radiogroup" aria-label="Which day">
+            <button type="button" role="radio" aria-checked={day === "today"} onClick={() => setDay("today")} className={segment(day === "today")}>Today</button>
+            <button type="button" role="radio" aria-checked={day === "tomorrow"} onClick={() => setDay("tomorrow")} className={segment(day === "tomorrow")}>Tomorrow</button>
+          </div>
+          <label className="flex items-center gap-3 text-xl font-bold">
+            at
+            <input
+              type="time"
+              value={time}
+              required
+              onChange={event => setTime(event.target.value)}
+              className="min-h-14 rounded-2xl border-2 border-border bg-background px-4 text-xl font-bold focus:border-primary focus:outline-none"
+            />
+          </label>
+        </div>
+      )}
+
+      {mode === "grocery" && waiting.length > 0 && (
+        <p className="truncate text-xl text-muted-foreground">Already waiting: {waiting.map(request => request.text).join(", ")}</p>
+      )}
+
+      {(error || speak.error) && <p role="alert" className="truncate text-lg font-semibold text-destructive">{error ?? speak.error}</p>}
+
+      <button type="submit" disabled={!trimmed || saving || speak.state !== "idle"} className="flex min-h-16 items-center justify-center gap-3 rounded-full bg-primary px-10 text-2xl font-bold text-primary-foreground disabled:opacity-50">
+        {saving ? <Loader2 className="h-7 w-7 animate-spin" /> : <Check className="h-7 w-7" />}
+        {mode === "reminder" ? "Add reminder" : "Ask a parent"}
+      </button>
+    </form>
+  );
+}

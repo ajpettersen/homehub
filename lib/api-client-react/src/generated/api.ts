@@ -21,6 +21,7 @@ import type {
 
 import type {
   AdjustPointsInput,
+  ApproveGroceryRequestInput,
   AutoTagRecipes200,
   AutoTagRecipesBody,
   ChildWallet,
@@ -68,6 +69,8 @@ import type {
   GroceryCatalogItem,
   GroceryItem,
   GroceryList,
+  GroceryRequest,
+  GroceryRequestDecision,
   HealthStatus,
   Household,
   HouseholdInvite,
@@ -92,6 +95,8 @@ import type {
   MealRecipeResult,
   MergeDuplicateAdultInput,
   MergeDuplicateAdultResult,
+  MovePointsInput,
+  MovePointsResult,
   NotificationPreferences,
   OkResponse,
   OnboardingInput,
@@ -101,6 +106,7 @@ import type {
   PersonalSetupInput,
   PersonalSetupResult,
   PointTransaction,
+  PointValueInput,
   PointsOverview,
   Property,
   ReadRecipeStepInput,
@@ -2907,6 +2913,369 @@ export const useAdjustPoints = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getAdjustPointsMutationOptions(options));
+    }
+
+export const getSetPointValueUrl = () => {
+
+
+
+
+  return `/api/points/value`
+}
+
+/**
+ * @summary A parent sets what a point is worth (or turns it off with null)
+ */
+export const setPointValue = async (pointValueInput: PointValueInput, options?: RequestInit): Promise<PointValueInput> => {
+
+  return customFetch<PointValueInput>(getSetPointValueUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(pointValueInput)
+  }
+);}
+
+
+
+
+
+export const getSetPointValueMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setPointValue>>, TError,{data: BodyType<PointValueInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setPointValue>>, TError,{data: BodyType<PointValueInput>}, TContext> => {
+
+const mutationKey = ['setPointValue'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setPointValue>>, {data: BodyType<PointValueInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  setPointValue(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetPointValueMutationResult = NonNullable<Awaited<ReturnType<typeof setPointValue>>>
+    export type SetPointValueMutationBody = BodyType<PointValueInput>
+    export type SetPointValueMutationError = ErrorType<void>
+
+    /**
+ * @summary A parent sets what a point is worth (or turns it off with null)
+ */
+export const useSetPointValue = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setPointValue>>, TError,{data: BodyType<PointValueInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof setPointValue>>,
+        TError,
+        {data: BodyType<PointValueInput>},
+        TContext
+      > => {
+      return useMutation(getSetPointValueMutationOptions(options));
+    }
+
+export const getMovePointsToWalletUrl = (memberId: string,) => {
+
+
+
+
+  return `/api/points/${memberId}/to-wallet`
+}
+
+/**
+ * @summary A parent moves a kid's points into their wallet (a record only)
+ */
+export const movePointsToWallet = async (memberId: string,
+    movePointsInput: MovePointsInput, options?: RequestInit): Promise<MovePointsResult> => {
+
+  return customFetch<MovePointsResult>(getMovePointsToWalletUrl(memberId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(movePointsInput)
+  }
+);}
+
+
+
+
+
+export const getMovePointsToWalletMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof movePointsToWallet>>, TError,{memberId: string;data: BodyType<MovePointsInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof movePointsToWallet>>, TError,{memberId: string;data: BodyType<MovePointsInput>}, TContext> => {
+
+const mutationKey = ['movePointsToWallet'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof movePointsToWallet>>, {memberId: string;data: BodyType<MovePointsInput>}> = (props) => {
+          const {memberId,data} = props ?? {};
+
+          return  movePointsToWallet(memberId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type MovePointsToWalletMutationResult = NonNullable<Awaited<ReturnType<typeof movePointsToWallet>>>
+    export type MovePointsToWalletMutationBody = BodyType<MovePointsInput>
+    export type MovePointsToWalletMutationError = ErrorType<void>
+
+    /**
+ * @summary A parent moves a kid's points into their wallet (a record only)
+ */
+export const useMovePointsToWallet = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof movePointsToWallet>>, TError,{memberId: string;data: BodyType<MovePointsInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof movePointsToWallet>>,
+        TError,
+        {memberId: string;data: BodyType<MovePointsInput>},
+        TContext
+      > => {
+      return useMutation(getMovePointsToWalletMutationOptions(options));
+    }
+
+export const getGetGroceryRequestsUrl = () => {
+
+
+
+
+  return `/api/grocery-requests`
+}
+
+/**
+ * @summary Grocery requests kids made at the wall screen, waiting for a parent
+ */
+export const getGroceryRequests = async ( options?: RequestInit): Promise<GroceryRequest[]> => {
+
+  return customFetch<GroceryRequest[]>(getGetGroceryRequestsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetGroceryRequestsQueryKey = () => {
+    return [
+    `/api/grocery-requests`
+    ] as const;
+    }
+
+
+export const getGetGroceryRequestsQueryOptions = <TData = Awaited<ReturnType<typeof getGroceryRequests>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getGroceryRequests>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetGroceryRequestsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getGroceryRequests>>> = ({ signal }) => getGroceryRequests({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getGroceryRequests>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetGroceryRequestsQueryResult = NonNullable<Awaited<ReturnType<typeof getGroceryRequests>>>
+export type GetGroceryRequestsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Grocery requests kids made at the wall screen, waiting for a parent
+ */
+
+export function useGetGroceryRequests<TData = Awaited<ReturnType<typeof getGroceryRequests>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getGroceryRequests>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetGroceryRequestsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getApproveGroceryRequestUrl = (id: string,) => {
+
+
+
+
+  return `/api/grocery-requests/${id}/approve`
+}
+
+/**
+ * @summary A parent adds a kid's request to a grocery list
+ */
+export const approveGroceryRequest = async (id: string,
+    approveGroceryRequestInput: ApproveGroceryRequestInput, options?: RequestInit): Promise<GroceryRequestDecision> => {
+
+  return customFetch<GroceryRequestDecision>(getApproveGroceryRequestUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(approveGroceryRequestInput)
+  }
+);}
+
+
+
+
+
+export const getApproveGroceryRequestMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveGroceryRequest>>, TError,{id: string;data: BodyType<ApproveGroceryRequestInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof approveGroceryRequest>>, TError,{id: string;data: BodyType<ApproveGroceryRequestInput>}, TContext> => {
+
+const mutationKey = ['approveGroceryRequest'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof approveGroceryRequest>>, {id: string;data: BodyType<ApproveGroceryRequestInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  approveGroceryRequest(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApproveGroceryRequestMutationResult = NonNullable<Awaited<ReturnType<typeof approveGroceryRequest>>>
+    export type ApproveGroceryRequestMutationBody = BodyType<ApproveGroceryRequestInput>
+    export type ApproveGroceryRequestMutationError = ErrorType<void>
+
+    /**
+ * @summary A parent adds a kid's request to a grocery list
+ */
+export const useApproveGroceryRequest = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveGroceryRequest>>, TError,{id: string;data: BodyType<ApproveGroceryRequestInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof approveGroceryRequest>>,
+        TError,
+        {id: string;data: BodyType<ApproveGroceryRequestInput>},
+        TContext
+      > => {
+      return useMutation(getApproveGroceryRequestMutationOptions(options));
+    }
+
+export const getDeclineGroceryRequestUrl = (id: string,) => {
+
+
+
+
+  return `/api/grocery-requests/${id}/decline`
+}
+
+/**
+ * @summary A parent says no to a kid's grocery request
+ */
+export const declineGroceryRequest = async (id: string, options?: RequestInit): Promise<GroceryRequestDecision> => {
+
+  return customFetch<GroceryRequestDecision>(getDeclineGroceryRequestUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeclineGroceryRequestMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof declineGroceryRequest>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof declineGroceryRequest>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['declineGroceryRequest'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof declineGroceryRequest>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  declineGroceryRequest(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeclineGroceryRequestMutationResult = NonNullable<Awaited<ReturnType<typeof declineGroceryRequest>>>
+
+    export type DeclineGroceryRequestMutationError = ErrorType<void>
+
+    /**
+ * @summary A parent says no to a kid's grocery request
+ */
+export const useDeclineGroceryRequest = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof declineGroceryRequest>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof declineGroceryRequest>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getDeclineGroceryRequestMutationOptions(options));
     }
 
 export const getTakeBackChorePointsUrl = (id: string,) => {

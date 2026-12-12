@@ -41,6 +41,11 @@ const migration = await readFile(
   path.resolve(process.cwd(), "../../lib/db/migrations/0058_chore_points.sql"),
   "utf8",
 );
+// 0064 adds the wallet link to the same ledger; the schema code expects it.
+const migration0064 = await readFile(
+  path.resolve(process.cwd(), "../../lib/db/migrations/0064_kids_requests_and_points_cash.sql"),
+  "utf8",
+);
 
 try {
   await db.transaction(async tx => {
@@ -54,6 +59,7 @@ try {
         name text NOT NULL,
         role text NOT NULL,
         color text NOT NULL DEFAULT '#000',
+        birth_date date,
         CONSTRAINT family_members_id_household_key UNIQUE (id, household_id)
       );
       CREATE TABLE chores (
@@ -77,7 +83,17 @@ try {
       INSERT INTO family_members (id, household_id, name, role) VALUES
         (1, 1, 'Sam', 'child'), (2, 1, 'Mom', 'parent'), (3, 2, 'Other kid', 'child'), (4, 1, 'Ava', 'child');
     `));
+    await tx.execute(sql.raw(`
+      CREATE TABLE wallet_transactions (
+        id serial PRIMARY KEY, household_id integer NOT NULL, member_id integer NOT NULL,
+        amount_cents integer NOT NULL, type text NOT NULL, description text NOT NULL,
+        chore_id integer, occurrence_key text, created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE TABLE kiosk_reminders (id serial PRIMARY KEY, household_id integer NOT NULL);
+      CREATE TABLE grocery_lists (id serial PRIMARY KEY);
+    `));
     await tx.execute(sql.raw(migration));
+    await tx.execute(sql.raw(migration0064));
 
     const H = 1;
     const SAM = 1;

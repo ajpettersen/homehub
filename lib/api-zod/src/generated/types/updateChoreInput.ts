@@ -17,4 +17,6 @@ export interface UpdateChoreInput {
   /** @minimum 0 */
   rewardCents?: number;
   bundleItems?: string[];
+  /** Everyone has to do it. This chore stays with its kid (or goes to the oldest) and every other kid gets a copy. */
+  assignToAllKids?: boolean;
 }

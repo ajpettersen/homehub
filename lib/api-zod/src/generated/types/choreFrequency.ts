@@ -10,6 +10,7 @@ export type ChoreFrequency = typeof ChoreFrequency[keyof typeof ChoreFrequency];
 
 
 export const ChoreFrequency = {
+  once: 'once',
   daily: 'daily',
   weekly: 'weekly',
   biweekly: 'biweekly',

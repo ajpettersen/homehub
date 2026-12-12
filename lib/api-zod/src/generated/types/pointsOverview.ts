@@ -13,4 +13,6 @@ export interface PointsOverview {
   kids: ChildPoints[];
   rewards: Reward[];
   pendingRequests: RewardRequest[];
+  /** What a point is worth in cents; null = points can't move to a wallet. */
+  centsPerPoint: number | null;
 }
