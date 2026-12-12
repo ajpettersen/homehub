@@ -1632,8 +1632,9 @@ Hatch, calendar links and ESPN fantasy. Things to know:
   and the kiosk summary carries at most a yes/no per feature it already
   shows (`calendar.needsParent`). Don't add a route under `/api/kiosk` that
   lists connections.
-- HomeHub has no push or email, so nothing reaches a phone until someone
-  opens the app. Test: `test:connection-health`.
+- It doesn't send phone notifications yet. Web push exists (Settings →
+  Notifications, `notifications.ts` + `notificationPlanner.ts`), but nothing
+  plans a push for a broken connection. Test: `test:connection-health`.
 
 ## Data model gotchas
 
