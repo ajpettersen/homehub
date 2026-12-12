@@ -1007,6 +1007,32 @@ screenshot from anywhere (the owner's Grok chat) into the same editable plan
 the AI planner makes; nothing is saved until it's reviewed. There's no live
 sync with Grok yet.
 
+## Colour themes (Settings → Look & feel)
+
+One theme per household (`household_themes`, migration 0073,
+`lib/householdThemeSettings.ts`; ids in `lib/householdTheme.ts`), worn by the
+app and the wall screen (`summary.theme`). No row means Cotton Candy, a
+pastel. The colours live only in the web app (`src/lib/themes.ts`):
+`applyTheme` writes them as CSS variables for light and `.dark`, so
+`bg-primary`, `bg-muted`, `bg-card`… follow the theme everywhere. Light or
+dark is still per browser; the wall screen keeps its own Light & dark rule.
+Things to know:
+
+- `test:themes` (home-hub-web) checks every text pairing at 4.5:1 in
+  light and dark, that the server's id list matches, and that each theme's
+  person colours are in `PERSON_COLORS` under the same names. A new theme
+  needs all three.
+- `primary` is used both as a fill and as text (`text-primary`), so it has to
+  be deep in light mode; the pastels are the page, `secondary`, `accent`,
+  the page wash (`.theme-wash`, `--glow-a/b`) and the person colours. In dark
+  mode primary is a pastel with dark text: use `text-primary-foreground` on
+  `bg-primary`, never `text-white`. Use `secondary`/`accent` as fills with
+  their `-foreground`, not as text.
+- Person colours stay per person; a theme only offers its palette first in
+  the picker and "Use theme's person colours" (Family colours) hands them out.
+  Each theme also has a `family` colour reserved for things that are
+  everyone's.
+
 ## Data model gotchas
 
 - **Meal plan weeks are Monday-based, everywhere, in UTC.** See

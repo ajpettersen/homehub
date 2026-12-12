@@ -252,10 +252,11 @@ export function TimerAlarm({ timers, onRemove, onAddMinute, compact = false }: {
         )}
       </div>
       <div className="relative flex flex-wrap items-center justify-center gap-4">
+        {/* primary-foreground, not white: in dark the pastel primary would be text on white. */}
         <button
           type="button"
           onClick={stop}
-          className={`flex items-center gap-4 rounded-full bg-white font-bold text-primary shadow-2xl active:scale-95 ${compact ? "min-h-20 px-14 text-4xl" : "min-h-32 px-20 text-6xl"}`}
+          className={`flex items-center gap-4 rounded-full bg-primary-foreground font-bold text-primary shadow-2xl active:scale-95 ${compact ? "min-h-20 px-14 text-4xl" : "min-h-32 px-20 text-6xl"}`}
         >
           <BellOff className={compact ? "h-9 w-9" : "h-14 w-14"} /> Stop
         </button>
@@ -263,7 +264,7 @@ export function TimerAlarm({ timers, onRemove, onAddMinute, compact = false }: {
           <button
             type="button"
             onClick={oneMore}
-            className={`flex items-center gap-2 rounded-full border-4 border-white/70 font-bold active:bg-white/15 ${compact ? "min-h-16 px-6 text-2xl" : "min-h-24 px-10 text-3xl"}`}
+            className={`flex items-center gap-2 rounded-full border-4 border-primary-foreground/70 font-bold active:bg-primary-foreground/15 ${compact ? "min-h-16 px-6 text-2xl" : "min-h-24 px-10 text-3xl"}`}
           >
             <Plus className="h-8 w-8" /> 1 minute
           </button>

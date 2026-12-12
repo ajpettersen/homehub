@@ -432,7 +432,7 @@ function HouseholdChat({ defaultExpanded }: { defaultExpanded: boolean }) {
               <button
                 onClick={() => void loadHistory()}
                 disabled={historyLoading}
-                className="bg-secondary/10 text-secondary border border-secondary/20 px-4 py-2 min-h-[44px] rounded-xl font-bold text-xs hover:bg-secondary/20 transition-colors disabled:opacity-50"
+                className="bg-secondary text-secondary-foreground border border-secondary px-4 py-2 min-h-[44px] rounded-xl font-bold text-xs hover:opacity-90 transition-colors disabled:opacity-50"
               >
                 Retry
               </button>
@@ -617,14 +617,14 @@ export default function Dashboard() {
         </Link>}
 
         {showMeals && <Link href="/meals" className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">
-          <Card className="bg-secondary/10 border-secondary/20 shadow-sm relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer">
+          <Card className="bg-secondary text-secondary-foreground border-secondary shadow-sm relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer">
             <div className="absolute -right-4 -top-4 opacity-10"><Utensils className="h-20 w-20 lg:h-32 lg:w-32" /></div>
             <CardHeader className="p-3 pb-1 sm:p-4 sm:pb-2 lg:p-6 lg:pb-2">
-              <CardTitle className="text-secondary text-[11px] leading-tight sm:text-xs lg:text-sm uppercase tracking-wider font-sans">Today's Meals</CardTitle>
+              <CardTitle className="text-secondary-foreground text-[11px] leading-tight sm:text-xs lg:text-sm uppercase tracking-wider font-sans">Today's Meals</CardTitle>
             </CardHeader>
             <CardContent className="p-3 pt-0 sm:p-4 sm:pt-0 lg:p-6 lg:pt-0">
-              <div className="text-3xl sm:text-4xl lg:text-5xl font-serif font-bold text-secondary">{dashboard.todaysMeals.length}</div>
-              <p className="hidden sm:block text-xs font-semibold text-secondary/70 mt-3">Open meal plan →</p>
+              <div className="text-3xl sm:text-4xl lg:text-5xl font-serif font-bold text-secondary-foreground">{dashboard.todaysMeals.length}</div>
+              <p className="hidden sm:block text-xs font-semibold text-secondary-foreground/85 mt-3">Open meal plan →</p>
             </CardContent>
           </Card>
         </Link>}
@@ -676,7 +676,7 @@ export default function Dashboard() {
                   <Card className="border-l-4 border-l-secondary transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer">
                   <CardContent className="p-4 flex justify-between items-center">
                     <div>
-                      <Badge variant="outline" className="mb-2 bg-secondary/10 text-secondary border-secondary/20">{meal.mealType}</Badge>
+                      <Badge variant="outline" className="mb-2 bg-secondary text-secondary-foreground border-secondary">{meal.mealType}</Badge>
                       <h3 className="font-semibold text-lg">{meal.meal}</h3>
                       {meal.notes && <p className="text-sm text-muted-foreground mt-1">{meal.notes}</p>}
                     </div>
@@ -705,7 +705,7 @@ export default function Dashboard() {
                   </p>
                 </div>
                 <div className="w-10 h-10 rounded-full bg-accent/20 flex items-center justify-center shrink-0">
-                  <CheckSquare className="text-accent w-5 h-5" />
+                  <CheckSquare className="text-accent-foreground w-5 h-5" />
                 </div>
               </CardContent>
             </Card>

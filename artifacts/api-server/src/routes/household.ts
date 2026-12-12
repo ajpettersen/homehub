@@ -29,6 +29,7 @@ import { WakeSettingsNeedMigration, getWakeSettings, saveWakeSettings } from "..
 import { normalizeClock, normalizeWakeName, wakeKeywordLine, wakeNameAdvice } from "../lib/wakeWord";
 import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
+import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
 import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
 import { calendarSorter, getFamilyOnly, isCurrentEventKey, isCurrentSeriesKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
@@ -1033,6 +1034,42 @@ router.put("/household/kiosk-background", async (req, res) => {
     res.json({ ok: true, background });
   } catch (err) {
     req.log.error({ err }, "Failed to save wall screen background");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/theme — the household's colour theme (everyone in the household sees it). */
+router.get("/household/theme", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    res.json({ theme: await getHouseholdTheme(scope.householdId) });
+  } catch (err) {
+    req.log.error({ err }, "Failed to load the household theme");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/theme {theme} — household admins only; the app and the wall screen follow it. */
+router.put("/household/theme", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const theme = (req.body as { theme?: unknown } | undefined)?.theme;
+    if (!isThemeId(theme)) {
+      res.status(400).json({ error: "Pick one of the themes." });
+      return;
+    }
+    await saveHouseholdTheme(scope.householdId, theme);
+    res.json({ ok: true, theme });
+  } catch (err) {
+    if (err instanceof HouseholdThemeNeedsMigration) {
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0073)." });
+      return;
+    }
+    req.log.error({ err }, "Failed to save the household theme");
     res.status(500).json({ error: "Internal server error" });
   }
 });

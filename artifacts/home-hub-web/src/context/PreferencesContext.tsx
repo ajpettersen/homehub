@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { ACCENTS, DEFAULT_ACCENT, applyAccent, type Surface } from "@/lib/appTheme";
 
 const STORAGE_KEY = "homehub-preferences";
 const PREFERENCE_VERSION = 1 as const;
@@ -16,9 +15,6 @@ export interface HomeHubPreferences {
   appearance: {
     colorMode: ColorMode;
     density: Density;
-    /** An id from ACCENTS (lib/appTheme.ts). */
-    accent: string;
-    surface: Surface;
   };
   tabs: {
     home: { focus: "overview" | "assistant" };
@@ -34,7 +30,7 @@ export interface HomeHubPreferences {
 
 export const DEFAULT_PREFERENCES: HomeHubPreferences = {
   version: PREFERENCE_VERSION,
-  appearance: { colorMode: "light", density: "comfortable", accent: DEFAULT_ACCENT, surface: "warm" },
+  appearance: { colorMode: "light", density: "comfortable" },
   tabs: {
     home: { focus: "overview" },
     chores: { defaultFilter: "all" },
@@ -72,8 +68,6 @@ function parsePreferences(raw: string | null): HomeHubPreferences {
       appearance: {
         colorMode: isOneOf(appearance.colorMode, ["light", "dark", "system"], DEFAULT_PREFERENCES.appearance.colorMode),
         density: isOneOf(appearance.density, ["comfortable", "compact"], DEFAULT_PREFERENCES.appearance.density),
-        accent: isOneOf(appearance.accent, ACCENTS.map(accent => accent.id), DEFAULT_PREFERENCES.appearance.accent),
-        surface: isOneOf(appearance.surface, ["warm", "neutral", "cool"], DEFAULT_PREFERENCES.appearance.surface),
       },
       tabs: {
         home: DEFAULT_PREFERENCES.tabs.home,
@@ -135,14 +129,12 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
       // Private browsing and storage-disabled browsers still get working in-memory preferences.
     }
     const root = document.documentElement;
-    const { colorMode, density, accent, surface } = preferences.appearance;
+    const { colorMode, density } = preferences.appearance;
     const deviceDark = window.matchMedia?.("(prefers-color-scheme: dark)");
     const applyMode = () => root.classList.toggle("dark", colorMode === "dark" || (colorMode === "system" && !!deviceDark?.matches));
     applyMode();
     root.dataset.colorMode = colorMode;
     root.dataset.density = density;
-    root.dataset.surface = surface;
-    applyAccent(root, accent);
     if (colorMode !== "system" || !deviceDark) return;
     deviceDark.addEventListener("change", applyMode);
     return () => deviceDark.removeEventListener("change", applyMode);

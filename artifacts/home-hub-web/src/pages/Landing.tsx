@@ -160,7 +160,7 @@ export default function Landing() {
               className="rounded-3xl bg-[#f0fdf4] dark:bg-card border border-border overflow-hidden relative group p-8 flex flex-col justify-between"
             >
               <div className="z-10 relative">
-                <div className="w-12 h-12 rounded-2xl bg-secondary/10 text-secondary flex items-center justify-center mb-6">
+                <div className="w-12 h-12 rounded-2xl bg-secondary text-secondary-foreground flex items-center justify-center mb-6">
                   <CheckSquare className="w-6 h-6" />
                 </div>
                 <h3 className="text-3xl font-serif font-medium text-foreground mb-3">Fair sharing</h3>

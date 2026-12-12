@@ -51,3 +51,4 @@ export * from "./calendarSorting";
 export * from "./sonosConnections";
 export * from "./spotifySpeakers";
 export * from "./kioskDisplaySettings";
+export * from "./householdThemes";

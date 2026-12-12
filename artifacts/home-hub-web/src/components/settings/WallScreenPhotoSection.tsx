@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ImagePlus, Loader2, Trash2 } from "lucide-react";
-import { KIOSK_PRESETS, KIOSK_PRESET_IDS, KIOSK_SEASONS, presetStyle, seasonFor, type KioskBackground, type KioskPreset } from "@/lib/kioskBackgrounds";
+import { KIOSK_PRESETS, KIOSK_PRESET_IDS, KIOSK_SEASONS, presetStyle, seasonFor, themeBackdropStyle, type KioskBackground, type KioskPreset } from "@/lib/kioskBackgrounds";
 import { Button } from "@/components/ui/button";
+import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 
 const MAX_EDGE = 2400;
 /** Everything that isn't a season. */
@@ -54,6 +55,7 @@ type Busy = "upload" | "remove" | KioskBackground | null;
  * photo. Shown behind the clock on the wall screen's Home tab.
  */
 export function WallScreenPhotoSection() {
+  const { theme } = useHouseholdTheme();
   const inputRef = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState<KioskBackground | null>(null);
   const [photoVersion, setPhotoVersion] = useState<string | null>(null);
@@ -189,6 +191,18 @@ export function WallScreenPhotoSection() {
         </p>
         <h3 className="pt-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">Scenes and your photo</h3>
         <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
+          <button
+            type="button"
+            onClick={() => void choose("theme")}
+            aria-pressed={selected === "theme"}
+            aria-label={`${theme.name} theme colours as the background`}
+            className={tileClass(selected === "theme")}
+          >
+            <span className="absolute inset-0" style={themeBackdropStyle(theme, true)} />
+            <span className="absolute inset-x-0 bottom-0 top-1/2" style={{ ...themeBackdropStyle(theme, false), clipPath: "polygon(0 35%, 100% 0, 100% 100%, 0 100%)" }} />
+            <span className="absolute left-2 top-2 rounded-full bg-black/45 px-2 py-0.5 text-[11px] font-bold text-white">Theme</span>
+            {label(theme.name, selected === "theme", busy === "theme")}
+          </button>
           {SCENES.map(preset => presetTile(preset))}
 
           {photoVersion ? (
