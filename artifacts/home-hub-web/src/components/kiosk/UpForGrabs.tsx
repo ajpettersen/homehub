@@ -1,0 +1,168 @@
+import { useEffect, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
+import { getResolvedTimeZone } from "@/lib/dateOnly";
+import type { KioskKid } from "./KidRequests";
+
+// "Up for grabs": bonus chores a parent posted in the app. A kid taps one and
+// picks their name, and the server gives them their own copy, due today, to
+// check off like any chore (points as usual; paid ones wait for a parent).
+// The screen only takes a spot: it can't post, change or remove one.
+
+export interface KioskPosting { id: string; title: string; points: number; paid: boolean; spotsLeft: number; takenBy: string[] }
+
+const PAGE = 6;
+const DONE_CLOSE_MS = 4_000;
+
+type Step =
+  | { kind: "pick" }
+  | { kind: "who"; posting: KioskPosting }
+  | { kind: "done"; posting: KioskPosting; kid: KioskKid };
+
+function KidDot({ kid }: { kid: KioskKid }) {
+  return (
+    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-2xl font-bold text-white" style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
+      {kid.initials ?? kid.name.charAt(0)}
+    </span>
+  );
+}
+
+function Worth({ posting }: { posting: KioskPosting }) {
+  if (posting.points <= 0 && !posting.paid) return null;
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-xl font-bold tabular-nums text-amber-700 dark:text-amber-300">
+      {posting.points > 0 && <><Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />{posting.points}</>}
+      {posting.paid && <span className="ml-1 text-base">💵</span>}
+    </span>
+  );
+}
+
+export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
+  postings: KioskPosting[]; kids: KioskKid[]; compact: boolean; onClose: () => void; onDone: () => void;
+}) {
+  const [step, setStep] = useState<Step>(() => (postings.length === 1 ? { kind: "who", posting: postings[0] } : { kind: "pick" }));
+  const [page, setPage] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (step.kind !== "done") return;
+    const timer = window.setTimeout(onClose, DONE_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [step, onClose]);
+
+  const take = async (posting: KioskPosting, kid: KioskKid) => {
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/kiosk/chores/${encodeURIComponent(posting.id)}/grab`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberId: kid.id, timezone: getResolvedTimeZone() }),
+      });
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      if (!response.ok) { setError(body?.error ?? "Couldn't take it. Try again."); onDone(); return; }
+      setStep({ kind: "done", posting, kid });
+      onDone();
+    } catch {
+      setError("No connection. Try again in a moment.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const pages = Math.max(1, Math.ceil(postings.length / PAGE));
+  const shown = postings.slice(page * PAGE, page * PAGE + PAGE);
+  const free = step.kind === "who" ? kids.filter(kid => !step.posting.takenBy.includes(kid.id)) : [];
+  const title = step.kind === "pick" ? "Up for grabs" : step.kind === "who" ? "Who's taking it?" : "It's yours!";
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 p-4 pt-[max(1rem,4vh)]" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label={title}
+        onClick={event => event.stopPropagation()}
+        className={`flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-[2.25rem] bg-card shadow-2xl ${compact ? "p-5" : "p-7"}`}
+      >
+        <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-3" : "mb-5"}`}>
+          {step.kind === "who" && postings.length > 1 && (
+            <button type="button" onClick={() => { setError(null); setStep({ kind: "pick" }); }} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Back to the list">
+              <ChevronLeft className="h-8 w-8" />
+            </button>
+          )}
+          <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}>
+            <Gift className="h-9 w-9 shrink-0 text-amber-600" aria-hidden="true" />
+            <span className="truncate">{title}</span>
+          </h2>
+          <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
+            <X className="h-8 w-8" />
+          </button>
+        </div>
+
+        {step.kind === "pick" && (
+          <>
+            <div className="grid min-h-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              {shown.map(posting => (
+                <button key={posting.id} type="button" onClick={() => { setError(null); setStep({ kind: "who", posting }); }}
+                  className="flex h-20 min-w-0 items-center gap-3 rounded-3xl border-2 border-border bg-background px-5 text-left active:border-primary active:bg-primary/10">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-2xl font-bold">{posting.title}</span>
+                    {posting.spotsLeft > 1 && <span className="block text-base text-muted-foreground">{posting.spotsLeft} spots left</span>}
+                  </span>
+                  <Worth posting={posting} />
+                </button>
+              ))}
+            </div>
+            {pages > 1 && (
+              <div className="mt-4 flex shrink-0 items-center justify-between">
+                <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)} className="flex min-h-14 items-center gap-2 rounded-full bg-muted px-6 text-xl font-bold disabled:opacity-40">
+                  <ChevronLeft className="h-6 w-6" /> Back
+                </button>
+                <span className="text-lg tabular-nums text-muted-foreground">{page + 1} of {pages}</span>
+                <button type="button" disabled={page >= pages - 1} onClick={() => setPage(page + 1)} className="flex min-h-14 items-center gap-2 rounded-full bg-muted px-6 text-xl font-bold disabled:opacity-40">
+                  Next <ChevronRight className="h-6 w-6" />
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        {step.kind === "who" && (
+          <div className="flex min-h-0 flex-col gap-4">
+            <p className="flex min-w-0 items-center gap-3 text-2xl font-bold">
+              <span className="truncate">{step.posting.title}</span>
+              <Worth posting={step.posting} />
+            </p>
+            {free.length === 0 ? (
+              <p className="text-xl text-muted-foreground">Everyone who can has already taken this one.</p>
+            ) : (
+              <div className="grid min-h-0 gap-3 overflow-hidden"
+                style={{ gridTemplateColumns: `repeat(${free.length === 4 ? 2 : Math.max(1, Math.min(free.length, 3))},minmax(0,1fr))`, gridAutoRows: "minmax(0,9rem)" }}>
+                {free.slice(0, 9).map(kid => (
+                  <button key={kid.id} type="button" disabled={saving} onClick={() => void take(step.posting, kid)}
+                    className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10 disabled:opacity-60">
+                    <KidDot kid={kid} />
+                    <span className="max-w-full truncate text-2xl font-bold">{kid.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {saving && <p className="flex items-center gap-2 text-xl text-muted-foreground"><Loader2 className="h-6 w-6 animate-spin" /> Taking it…</p>}
+            {error && <p role="alert" className="truncate text-lg font-semibold text-destructive">{error}</p>}
+          </div>
+        )}
+
+        {step.kind === "done" && (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 py-4 text-center">
+            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-12 w-12" /></span>
+            <p className="line-clamp-2 max-w-2xl text-3xl font-bold">{step.posting.title}</p>
+            <p className="max-w-2xl text-2xl text-muted-foreground">
+              It's on {step.kid.name}'s chores now. Check it off when it's done{step.posting.points > 0 ? ` for ${step.posting.points} stars` : ""}.
+            </p>
+            <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-xl font-bold text-primary-foreground">OK</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AlertCircle, BellPlus, Check, ChevronLeft, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
+import { AlertCircle, BellPlus, Check, ChevronLeft, Gift, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 
 // Things a kid adds at the wall screen: their own reminder for a day in the
@@ -98,7 +98,11 @@ function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
  * `inline` drops the line's own border and height so it can share the points
  * bar's line on a wide screen; the waiting count then rides on the grocery button.
  */
-export function KidRequestsBar({ waiting: saved, onOpen, inline = false }: { waiting: number; onOpen: (mode: Mode) => void; inline?: boolean }) {
+export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs = 0, onGrab }: {
+  waiting: number; onOpen: (mode: Mode) => void; inline?: boolean;
+  /** Bonus chores up for grabs (components/kiosk/UpForGrabs.tsx); the button shows only when there are some. */
+  grabs?: number; onGrab?: () => void;
+}) {
   const items = useOutbox();
   // Asks still on their way count as waiting already.
   const waiting = saved + items.filter(item => item.mode === "grocery" && !item.failed).length;
@@ -116,6 +120,12 @@ export function KidRequestsBar({ waiting: saved, onOpen, inline = false }: { wai
         <ShoppingCart className="h-6 w-6 shrink-0" aria-hidden="true" /> <span className={words}>Grocery ask</span>
         {inline && waiting > 0 && <span className="shrink-0 rounded-full bg-emerald-700/15 px-2.5 text-base tabular-nums dark:bg-emerald-300/20">{waiting}<span className="hidden @[60rem]:inline"> waiting</span></span>}
       </button>
+      {grabs > 0 && onGrab && (
+        <button type="button" onClick={onGrab} aria-label={`Up for grabs, ${grabs}`} className={`${button} bg-amber-100 text-amber-900 active:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-100`}>
+          <Gift className="h-6 w-6 shrink-0" aria-hidden="true" /> <span className={words}>Up for grabs</span>
+          <span className="shrink-0 rounded-full bg-amber-700/15 px-2.5 text-base tabular-nums dark:bg-amber-300/20">{grabs}</span>
+        </button>
+      )}
       {failed && <FailedNote item={failed} compact={inline} />}
       {!inline && waiting > 0 && (
         <span className="ml-auto hidden shrink-0 truncate text-lg text-muted-foreground @[34rem]:inline">{waiting} grocery {waiting === 1 ? "ask" : "asks"} waiting</span>

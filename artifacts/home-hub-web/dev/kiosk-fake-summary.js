@@ -96,6 +96,11 @@
     // Kids oldest first (Noah, Emma, Liam): chores group in that order. Two grocery asks waiting.
     const kids = [people[2], people[0], people[1]].map(([name, color, initials], i) => ({ id: `k${[2, 0, 1][i]}`, name, color, initials }));
     const groceryRequests = [{ id: "g1", text: "Goldfish crackers", personName: "Emma" }, { id: "g2", text: "Strawberry yogurt tubes", personName: "Liam" }];
+    const upForGrabs = [
+      { id: "u1", title: "Wash the car", points: 25, paid: false, spotsLeft: 2, takenBy: [] },
+      { id: "u2", title: "Rake the front yard", points: 40, paid: true, spotsLeft: 1, takenBy: [] },
+      { id: "u3", title: "Clean out the garage shelves", points: 30, paid: false, spotsLeft: 1, takenBy: [] },
+    ];
     // Hourly: cold, light snow around midday today, clear tomorrow.
     weather.hourly = [0, 1].flatMap(n => Array.from({ length: 24 }, (_, h) => ({
       time: `${day(n)}T${String(h).padStart(2, "0")}:00`,
@@ -113,10 +118,10 @@
     };
     if (window.__kioskFakeTwoLunches) school.lunches.push({ label: "Emma", status: "ok", today: lunchDay(0, ["Orange Chicken", "Teriyaki Tofu Bowl"], ["Brown Rice"]), tomorrow: null });
     const mode = window.__kioskFake || "busy";
-    if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
-    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; school.recess.label = "Brody and Emma's afternoon recess"; for (const l of school.lunches) { l.label = "Maximilian-Alexander"; l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const g of groceryRequests) g.text += " the big family-size box please"; }
-    const merged = { ...s, weather, school, meals, chores, reminders, points, kids, groceryRequests, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; school.recess.label = "Brody and Emma's afternoon recess"; for (const l of school.lunches) { l.label = "Maximilian-Alexander"; l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
+    const merged = { ...s, weather, school, meals, chores, reminders, points, kids, groceryRequests, upForGrabs, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };
