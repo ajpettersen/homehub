@@ -1,6 +1,8 @@
 // A fake OpenAI for trying the wall screen's voice locally, with no key and
-// no cost: Realtime speech (WebSocket), moderation, transcription and the
-// Responses API, with roughly real timings so latency can be measured.
+// no cost: Realtime speech (WebSocket), moderation, transcription, the
+// Responses API, and Anthropic's Messages API (for VOICE_BRAIN=claude, with
+// ANTHROPIC_BASE_URL=https://127.0.0.1:5074 and any ANTHROPIC_API_KEY), with
+// roughly real timings so latency can be measured.
 //
 //   node artifacts/api-server/test/fake-openai.mjs            # https://127.0.0.1:5074
 //   AI_INTEGRATIONS_OPENAI_BASE_URL=https://127.0.0.1:5074/v1 \
@@ -87,6 +89,19 @@ const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: rea
       output: [{ type: "message", id: "msg_fake", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }],
       output_text: text,
       usage: { input_tokens: 1000, output_tokens: 30, total_tokens: 1030 },
+    });
+  }
+  if (req.method === "POST" && url.pathname === "/v1/messages") {
+    // Anthropic's Messages API, for VOICE_BRAIN=claude (ANTHROPIC_BASE_URL=https://127.0.0.1:5074).
+    await sleep(RESPONSES_MS);
+    const request = JSON.parse(body.toString() || "{}");
+    const last = request.messages?.at(-1);
+    const answeredTools = Array.isArray(last?.content) && last.content.some(block => block.type === "tool_result");
+    console.log(`messages: ${request.model}, ${request.tools?.length ?? 0} tools, thinking ${request.thinking?.type}, ${request.messages?.length} messages`);
+    return json(res, 200, {
+      id: "msg_fake", type: "message", role: "assistant", model: request.model, stop_reason: "tool_use", stop_sequence: null,
+      content: [{ type: "tool_use", id: "toolu_fake", name: "say", input: { reply: answeredTools ? "Done." : "Sure! Soccer practice is at four, so leave by three thirty.", kind: "household" } }],
+      usage: { input_tokens: 1200, output_tokens: 40, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
     });
   }
   json(res, 404, { error: { message: `fake-openai has no ${req.method} ${url.pathname}` } });

@@ -16,7 +16,9 @@ import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { cleanLastPlace, pickFallbackPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { MAX_SCREEN_TIMERS, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
+import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
 import {
@@ -699,6 +701,15 @@ const voiceAiClient: VoiceAiClient = {
   moderations: { create: (body, options) => openai.moderations.create(body, options) },
 };
 
+// The AI step's model (VOICE_BRAIN, lib/voiceBrain.ts): OpenAI's unless set
+// to "claude" with an Anthropic key. Decided once at start.
+const brainChoice = chooseBrain(process.env);
+const voiceBrain: VoiceBrain | undefined = brainChoice.name === "claude"
+  ? claudeBrain(anthropicClient(), { model: brainChoice.model, tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_AI_MAX_OUTPUT_TOKENS, timeoutMs: VOICE_AI_TIMEOUT_MS })
+  : undefined;
+const brainName = voiceBrain ? `claude:${voiceBrain.model}` : "openai";
+if ("reason" in brainChoice && brainChoice.reason) logger.warn({ reason: brainChoice.reason }, "VOICE_BRAIN not used; the voice AI step uses OpenAI");
+
 // The last couple of exchanges per household, for follow-ups like "make it
 // 15" or "what about Saturday?". Only in this server's memory, for two
 // minutes; never in the database or the logs.
@@ -982,14 +993,17 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           if (action.type === "timer.cancel") screenTimers = action.all ? 0 : Math.max(0, screenTimers - 1);
           done.push(outcome);
           return { ok: outcome.ok, result: outcome.reply };
-        }, (draft, passes) => {
-          // Start the answer's audio while moderation checks it; none of it is heard or kept unless it passes.
-          if (speakAhead) void prepareSpeech(scope.householdId, draft, true, passes);
+        }, {
+          brain: voiceBrain,
+          onDraft: (draft, passes) => {
+            // Start the answer's audio while moderation checks it; none of it is heard or kept unless it passes.
+            if (speakAhead) void prepareSpeech(scope.householdId, draft, true, passes);
+          },
         });
         // Timing only: no transcript or reply in the log.
         req.log.info({
           ms: Date.now() - started, screen, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
-          actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type,
+          actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
         }, "Wall screen voice AI");
         if (done.some(item => item.ok)) forgetAiData(scope.householdId);
         remember(scope.householdId, { heard, reply: result.reply });
