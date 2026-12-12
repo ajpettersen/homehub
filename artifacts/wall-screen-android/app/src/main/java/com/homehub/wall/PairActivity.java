@@ -20,6 +20,7 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.text.DateFormat;
 import java.util.Date;
 
@@ -34,6 +35,9 @@ public class PairActivity extends Activity {
     private TextView status;
     private EditText code;
     private Button pair;
+    private TextView updateLine;
+    private Button update;
+    private boolean updating;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresh = new Runnable() {
         @Override
@@ -103,6 +107,17 @@ public class PairActivity extends Activity {
         buttons.addView(skip);
         buttons.addView(pair);
         card.addView(buttons, spaced(18));
+
+        // Updates: only here (hold volume-down), behind the wall screen's exit PIN when one is set.
+        LinearLayout updates = new LinearLayout(this);
+        updates.setOrientation(LinearLayout.HORIZONTAL);
+        updates.setGravity(Gravity.CENTER_VERTICAL);
+        updateLine = text("", 16, false);
+        updates.addView(updateLine, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        update = button("Update", true);
+        update.setOnClickListener(view -> startUpdate());
+        updates.addView(update);
+        card.addView(updates, spaced(14));
         // Never cut off: on an unusually short window the card can scroll instead of losing its buttons.
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.setFillViewport(true);
@@ -125,7 +140,175 @@ public class PairActivity extends Activity {
         super.onPause();
     }
 
+    private void showUpdate() {
+        if (updating) return;
+        String name = Updates.availableName(this);
+        String message = Updates.prefs(this).getString(Updates.KEY_MESSAGE, "");
+        String installed = "";
+        try {
+            installed = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            // Left out.
+        }
+        update.setVisibility(name != null ? android.view.View.VISIBLE : android.view.View.GONE);
+        String line = name != null ? "Update available: " + name + " (this is " + installed + ")." : "App " + installed + ". Up to date as of the last check.";
+        updateLine.setText(message.isEmpty() ? line : line + " " + message);
+    }
+
+    /** Pinned screen? PIN? Allowed to install? Then download, check and hand to Android's installer. */
+    private void startUpdate() {
+        android.app.ActivityManager activities = getSystemService(android.app.ActivityManager.class);
+        if (activities.getLockTaskModeState() != android.app.ActivityManager.LOCK_TASK_MODE_NONE) {
+            updateLine.setText("Unpin the screen first (hold Back and Recents together), then tap Update again.");
+            return;
+        }
+        updating = true;
+        update.setEnabled(false);
+        updateLine.setText("Checking…");
+        new Thread(() -> {
+            String pinSet;
+            try {
+                pinSet = exitPinSet() ? "yes" : "no";
+            } catch (IOException error) {
+                pinSet = null;
+            }
+            final String answer = pinSet;
+            runOnUiThread(() -> {
+                if (answer == null) finishUpdate("Couldn't check the exit PIN with HomeHub. Check the Wi-Fi and that the wall screen is paired, then try again.");
+                else if (answer.equals("yes")) askPin();
+                else afterPin();
+            });
+        }).start();
+    }
+
+    private void askPin() {
+        EditText pin = new EditText(this);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setFilters(new InputFilter[] {new InputFilter.LengthFilter(8)});
+        pin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        pin.setGravity(Gravity.CENTER);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Exit PIN")
+                .setMessage("Updating the app needs the wall screen's exit PIN.")
+                .setView(pin)
+                .setNegativeButton("Cancel", (dialog, which) -> finishUpdate(""))
+                .setOnCancelListener(dialog -> finishUpdate(""))
+                .setPositiveButton("Update", (dialog, which) -> {
+                    String typed = pin.getText().toString();
+                    updateLine.setText("Checking the PIN…");
+                    new Thread(() -> {
+                        String problem;
+                        try {
+                            JSONObject body = new JSONObject();
+                            body.put("pin", typed);
+                            kiosk("POST", "/api/kiosk/exit-pin", body);
+                            problem = null;
+                        } catch (RelayService.HttpError error) {
+                            problem = error.getMessage();
+                        } catch (Exception error) {
+                            problem = "Couldn't reach HomeHub to check the PIN. Try again.";
+                        }
+                        final String shown = problem;
+                        runOnUiThread(() -> {
+                            if (shown == null) afterPin();
+                            else finishUpdate(shown);
+                        });
+                    }).start();
+                })
+                .show();
+    }
+
+    private void afterPin() {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            // Once: Android's own switch for "allow this app to install updates". Back here afterwards.
+            finishUpdate("Turn on \"Allow from this source\" for HomeHub, come back, and tap Update again.");
+            startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        updateLine.setText("Downloading the update…");
+        new Thread(() -> {
+            String problem = null;
+            try {
+                Updates.downloadAndInstall(this);
+            } catch (Updates.UpdateException error) {
+                problem = error.getMessage();
+            } catch (IOException error) {
+                problem = "The download didn't finish. Check the Wi-Fi and try again.";
+            }
+            final String shown = problem;
+            runOnUiThread(() -> finishUpdate(shown == null ? "Android will ask you to approve the update." : shown));
+        }).start();
+    }
+
+    private void finishUpdate(String message) {
+        updating = false;
+        update.setEnabled(true);
+        Updates.prefs(this).edit().putString(Updates.KEY_MESSAGE, message).apply();
+        showUpdate();
+    }
+
+    /** Whether the household set a wall screen exit PIN (from the wall screen's own summary). */
+    private boolean exitPinSet() throws IOException {
+        try {
+            // Only a clear "no PIN" skips it. A screen whose pairing was lost (401) can't check, so it can't update:
+            // pair the wall screen again first.
+            JSONObject summary = kiosk("GET", "/api/kiosk/summary", null);
+            if (!summary.has("exitPinSet")) throw new IOException("no answer about the PIN");
+            return summary.getBoolean("exitPinSet");
+        } catch (org.json.JSONException error) {
+            throw new IOException(error);
+        }
+    }
+
+    /** A wall screen request with the screen's own pairing cookie (the page's, from the app's WebView). */
+    private JSONObject kiosk(String method, String path, JSONObject body) throws IOException, org.json.JSONException {
+        String url = "https://" + BuildConfig.HOMEHUB_HOST + path;
+        java.net.HttpURLConnection connection = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        try {
+            connection.setConnectTimeout(15_000);
+            connection.setReadTimeout(20_000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestMethod(method);
+            String cookie = android.webkit.CookieManager.getInstance().getCookie(url);
+            if (cookie != null) connection.setRequestProperty("Cookie", cookie);
+            if (body != null) {
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                try (java.io.OutputStream out = connection.getOutputStream()) {
+                    out.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+            int code = connection.getResponseCode();
+            java.io.InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            if (stream != null) {
+                byte[] buffer = new byte[8192];
+                int n;
+                int total = 0;
+                while ((n = stream.read(buffer)) > 0) {
+                    total += n;
+                    if (total > 4_000_000) throw new IOException("reply too big");
+                    out.write(buffer, 0, n);
+                }
+                stream.close();
+            }
+            String text = out.toString("UTF-8");
+            JSONObject reply;
+            try {
+                reply = text.isEmpty() ? new JSONObject() : new JSONObject(text);
+            } catch (org.json.JSONException notJson) {
+                reply = new JSONObject();
+            }
+            if (code >= 400) throw new RelayService.HttpError(code, reply.optString("error", "HomeHub said no (" + code + ")"));
+            return reply;
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     private void showStatus() {
+        showUpdate();
         // No Unpair here: anyone can reach this screen at the wall. A parent removes the relay in HomeHub Settings.
         boolean paired = RelayService.token(this) != null;
         String state = RelayService.prefs(this).getString(RelayService.KEY_STATUS, "");

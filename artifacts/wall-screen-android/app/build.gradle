@@ -21,6 +21,8 @@ android {
         versionName "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         // The only server this app talks to, and the only site its screen shows.
         buildConfigField "String", "HOMEHUB_HOST", '"homehub-production-5db0.up.railway.app"'
+        // Only for the emulator check in CI (app/src/androidTest); never part of the APK people install.
+        testInstrumentationRunner "com.homehub.wall.UpdateCheck"
     }
 
     buildFeatures {
