@@ -10,7 +10,7 @@ import {
   keepRoomsReady, readyRoomsForSpotify, reportSpeakerEventsTo, runSonosCommand, type SpeakerEvent,
 } from "../src/lib/kioskSonos";
 import { forgetMusicCache, getMusicState } from "../src/lib/kioskMusic";
-import { playIn, type PlayLinks } from "../src/lib/playInRooms";
+import { forgetLastPlaylist, playIn, type PlayLinks } from "../src/lib/playInRooms";
 import { relayPoll, resetRelays } from "../src/lib/sonosRelay";
 import { rememberSpotifySpeakers, rememberedSpeakerFor, storeSpotifySpeakersIn } from "../src/lib/spotifySpeakerMemory";
 import { parseRoomPhrase } from "../src/lib/voiceSonos";
@@ -68,6 +68,7 @@ const spot = {
   /** Extra devices, e.g. a Sonos group listed under its leader ("Kitchen + 1"). */
   extra: [] as Array<{ id: string; name: string }>,
   delayMs: 0,
+  noPlaylists: false,
   calls: [] as string[],
   plays: [] as string[],
   transfers: [] as Array<{ device_ids: string[]; play: boolean }>,
@@ -115,7 +116,7 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
     if (group && spot.playMovesSonos) { group.playback = "PLAYBACK_STATE_PLAYING"; group.track = { name: "Clean", artist: { name: "A" }, album: { name: "" }, imageUrl: null, service: { name: "Spotify Connect" } }; }
     return new Response(null, { status: 204 });
   }
-  if (path === "/me/playlists") return Response.json({ items: [{ id: "dinner1", name: "Dinner", tracks: { total: 10 } }] });
+  if (path === "/me/playlists") return Response.json({ items: spot.noPlaylists ? [] : [{ id: "dinner1", name: "Dinner", tracks: { total: 10 } }] });
   if (/^\/playlists\/\w+\/items$/.test(path)) return Response.json({ total: 1, items: [{ track: { type: "track", id: "clean1", name: "Clean", explicit: false, uri: "spotify:track:clean1", is_playable: true } }] });
   if (path === "/tracks/relayClean01") return Response.json({ type: "track", id: "relayClean01", name: "Clean", explicit: false, uri: "spotify:track:relayClean01" });
   if (path === "/tracks/relayRude001") return Response.json({ type: "track", id: "relayRude001", name: "Rude", explicit: true, uri: "spotify:track:relayRude001" });
@@ -381,6 +382,63 @@ try {
   played = await playIn(links(), [KITCHEN], track("clean1"));
   assert.ok(played.ok && played.how !== "relay", JSON.stringify(played));
   assert.deepEqual(await relayPolled, []);
+  resetRelays();
+
+  const groupOfRoom5e = (id: string) => [...fakeState.groups.values()].find((g: { playerIds: string[] }) => g.playerIds.includes(id)) as { playback: string };
+  // 5e. A plain "play music here" (voice "play music in the Sport Court", the Rooms view's start button) through
+  //     the relay: never a silent nothing, and never through Spotify Connect.
+  reset();
+  forgetSonosCache(H);
+  forgetMusicCache(H);
+  forgetLastPlaylist(H);
+  spot.listed = new Set();
+  spot.plays.length = 0;
+  const plainPlay = { kind: "play" as const, playlistId: null, deviceId: null };
+  // An idle room: the household's playlist, on the speaker itself, said by name.
+  relayPolled = relayPoll(H, 1, relayRoomList, [], { waitMs: 2_000 });
+  let plain = playIn(links(), [SPORT], plainPlay);
+  let sent = await relayPolled;
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].command.kind === "play" && sent[0].command.rooms.join() === SPORT, JSON.stringify(sent));
+  relayPolled = relayPoll(H, 1, relayRoomList, [{ id: sent[0].id, ok: true }], { waitMs: 20 });
+  played = await plain;
+  assert.ok(played.ok && played.how === "relay" && played.playing === "Dinner", JSON.stringify(played));
+  await relayPolled;
+  // A paused room picks its own music back up.
+  groupOfRoom5e(SPORT).playback = "PLAYBACK_STATE_PAUSED";
+  forgetSonosCache(H);
+  relayPolled = relayPoll(H, 1, relayRoomList, [], { waitMs: 2_000 });
+  plain = playIn(links(), [SPORT], plainPlay);
+  sent = await relayPolled;
+  assert.deepEqual(sent[0].command, { kind: "resume", room: SPORT });
+  relayPolled = relayPoll(H, 1, relayRoomList, [{ id: sent[0].id, ok: true }], { waitMs: 20 });
+  played = await plain;
+  assert.ok(played.ok && played.how === "relay" && !played.playing, JSON.stringify(played));
+  await relayPolled;
+  // Paused on nothing the speaker can play (it refuses): the household's music instead.
+  relayPolled = relayPoll(H, 1, relayRoomList, [], { waitMs: 2_000 });
+  plain = playIn(links(), [SPORT], plainPlay);
+  sent = await relayPolled;
+  assert.equal(sent[0].command.kind, "resume");
+  relayPolled = relayPoll(H, 1, relayRoomList, [{ id: sent[0].id, ok: false, problem: "failed" }], { waitMs: 2_000 });
+  sent = await relayPolled;
+  assert.equal(sent[0]?.command.kind, "play", "then the playlist");
+  relayPolled = relayPoll(H, 1, relayRoomList, [{ id: sent[0].id, ok: true }], { waitMs: 20 });
+  played = await plain;
+  assert.ok(played.ok && played.playing === "Dinner", JSON.stringify(played));
+  await relayPolled;
+  assert.equal(spot.plays.length, 0, "Spotify Connect wasn't used");
+  // No household playlists to fall back on: it says so instead of claiming it played.
+  groupOfRoom5e(SPORT).playback = "PLAYBACK_STATE_IDLE";
+  forgetSonosCache(H);
+  forgetMusicCache(H);
+  spot.noPlaylists = true;
+  relayPolled = relayPoll(H, 1, relayRoomList, [], { waitMs: 50 });
+  played = await playIn(links(), [SPORT], plainPlay);
+  assert.ok(!played.ok && played.problem === "nothing_to_play" && /Nothing is queued/.test(played.reply), JSON.stringify(played));
+  assert.deepEqual(await relayPolled, []);
+  spot.noPlaylists = false;
+  forgetMusicCache(H);
   resetRelays();
 
   // 6. Latency: the checks, Sonos's groups and Spotify's devices are looked up together, not one after another.

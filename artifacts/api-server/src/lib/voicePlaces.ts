@@ -138,7 +138,7 @@ export async function runMusicInRooms(
       const failedBefore = spotifyWakeFailed(householdId);
       if (spotify) {
         const played = await playIn({ householdId, spotify, sonos, allowExplicit: await links.allowExplicit() }, rooms.map(room => room.id), { kind: "play", playlistId: null, deviceId: null });
-        if (played.ok) return { done: true, reply: `Playing in ${spokenPlace(played.roomNames)}.` };
+        if (played.ok) return { done: true, reply: played.playing ? `Playing ${cleanPlaceName(played.playing)} in ${spokenPlace(played.roomNames)}.` : `Playing in ${spokenPlace(played.roomNames)}.` };
         if (played.problem !== "spotify_not_found") return { done: false, reply: playProblemReply(played, rooms) };
         // A wake that just failed stopped its favorite: don't resume it, say why instead.
         const woke = spotifyWakeFailed(householdId);
