@@ -171,6 +171,8 @@ export function RingLiveView({ api, camera, big = false, onPhase }: {
   useEffect(() => { onPhase?.(phase.kind); }, [phase.kind, onPhase]);
 
   const words = big ? "text-xl" : "text-base";
+  // The one line that says what is going on: a size up on the wall screen, to read from across the room.
+  const headline = big ? "text-2xl font-semibold" : "font-semibold";
   const button = `inline-flex items-center justify-center gap-2 rounded-full bg-white font-semibold text-black shadow-lg active:scale-95 ${big ? "min-h-14 px-8 text-xl" : "min-h-11 px-5 text-base"}`;
   const again = () => setAttempt(value => value + 1);
 
@@ -183,7 +185,7 @@ export function RingLiveView({ api, camera, big = false, onPhase }: {
       {phase.kind === "connecting" && (
         <div className={`absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center ${words}`} role="status">
           <Loader2 className={`${big ? "h-12 w-12" : "h-8 w-8"} animate-spin`} />
-          <p className="font-semibold">Connecting to {camera.name}…</p>
+          <p className={`max-w-3xl ${headline}`}>Connecting to {camera.name}…</p>
           <p className="text-white/70">A battery camera can take a few seconds to wake up.</p>
         </div>
       )}
@@ -194,7 +196,7 @@ export function RingLiveView({ api, camera, big = false, onPhase }: {
       )}
       {phase.kind === "ended" && (
         <div className={`absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center ${words}`}>
-          <p className="font-semibold">The live view ended.</p>
+          <p className={headline}>The live view ended.</p>
           <button type="button" className={button} onClick={again} data-testid="ring-keep-watching"><Play className="h-5 w-5" /> Keep watching</button>
         </div>
       )}
@@ -207,7 +209,7 @@ export function RingLiveView({ api, camera, big = false, onPhase }: {
       {phase.kind === "failed" && (
         <div className={`absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center ${words}`} role="alert">
           <AlertTriangle className={`${big ? "h-12 w-12" : "h-8 w-8"} text-amber-400`} />
-          <p className="max-w-xl font-semibold">{phase.message}</p>
+          <p className={`max-w-xl ${headline}`}>{phase.message}</p>
           <button type="button" className={button} onClick={again}><RefreshCw className="h-5 w-5" /> Try again</button>
         </div>
       )}

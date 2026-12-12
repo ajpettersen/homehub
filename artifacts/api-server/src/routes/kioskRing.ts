@@ -68,7 +68,10 @@ router.post("/kiosk/ring/view", requireKioskPairing, async (req, res) => {
       res.status(429).json({ problem: "limit", error: viewLimitMessage(limit, "wall") });
       return;
     }
-    const view = await startRingView({ householdId: scope.householdId, source: "wall", cameraId: camera.ringDeviceId, offer, store: ringTokenStore });
+    // The browser went away before the answer: don't leave a camera awake for nobody.
+    const gone = new AbortController();
+    res.on("close", () => { if (!res.writableFinished) gone.abort(); });
+    const view = await startRingView({ householdId: scope.householdId, source: "wall", cameraId: camera.ringDeviceId, offer, store: ringTokenStore, signal: gone.signal });
     noteLook(scope.householdId, camera);
     res.json({ viewId: view.viewId, answer: view.answer, candidates: view.candidates, seconds: Math.round((view.endsAt - Date.now()) / 1000) });
   } catch (err) {

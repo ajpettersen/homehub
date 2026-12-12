@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { RingError, fetchRingCameraRefs, fetchRingLiveTicket, fetchRingStill, rememberRingSession, ringHosts, ringSignIn, type RingTokenStore } from "../src/lib/ringClient";
-import { RingViewError, checkViewOffer, fixViewAnswer, openRingViewCount, startRingView, stopAllRingViews, stopRingView } from "../src/lib/ringLiveView";
+import { RingViewError, answerIsVideoOnly, checkViewOffer, fixViewAnswer, openRingViewCount, startRingView, stopAllRingViews, stopRingView } from "../src/lib/ringLiveView";
 import { VIEWS_PER_MINUTE, allowView, resetViewLimits } from "../src/lib/ringViewLimits";
 // @ts-expect-error a plain .mjs helper shared with scripts/fake-ring.mjs
-import { FAKE_RING_CODE, FAKE_RING_LOGIN, startFakeRing } from "./fakeRing.mjs";
+import { FAKE_RING_ANSWER, FAKE_RING_CODE, FAKE_RING_LOGIN, startFakeRing } from "./fakeRing.mjs";
 
 const src = path.resolve("src");
 const read = (file: string) => readFileSync(path.join(src, file), "utf8");
@@ -70,6 +70,17 @@ bad(offer("recvonly", "m=application 9 UDP/DTLS/SCTP webrtc-datachannel"), "a da
 bad(offer().replace("m=video", "m=audio"), "sound only");
 bad(offer() + "x".repeat(30_000), "too big");
 bad(offer().replace("s=-", "s=\u0001"), "control characters");
+// However a parser might read line ends, nothing hides a second section or another direction.
+bad(offer() + "\rm=audio 9 UDP/TLS/RTP/SAVPF 111\ra=recvonly", "sound behind a bare carriage return");
+bad(offer() + "\rm=audio 9 UDP/TLS/RTP/SAVPF 111", "sound with no direction");
+bad(offer() + "\rm=application 9 UDP/DTLS/SCTP webrtc-datachannel", "a data channel behind a bare carriage return");
+bad(offer().replace("a=recvonly", "a=sendrecv "), "trailing space");
+bad(offer().replace("a=recvonly", "a=recvonly\r\na=sendrecv "), "two directions");
+bad(offer().replace("a=recvonly\r\n", "") , "no direction means both ways");
+bad(offer().replace("a=recvonly\r\n", "").replace("s=-", "s=-\r\na=recvonly"), "receive-only must be in the video section");
+assert.equal(answerIsVideoOnly(FAKE_RING_ANSWER), true);
+assert.equal(answerIsVideoOnly(FAKE_RING_ANSWER + "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"), false);
+assert.equal(answerIsVideoOnly(FAKE_RING_ANSWER + "\rm=audio 9 x"), false);
 assert.equal(fixViewAnswer("m=video\r\na=sendrecv\r\na=x\r\n"), "m=video\r\na=sendonly\r\na=x\r\n");
 assert.equal(fixViewAnswer("a=sendrecv\n"), "a=sendonly\n");
 
@@ -164,6 +175,36 @@ try {
   assert.equal(openRingViewCount(), 1);
   stopAllRingViews(HOUSEHOLD);
   assert.equal(openRingViewCount(), 0);
+
+  // Two at the same moment: one view is left, and it can be closed.
+  const racing = await Promise.allSettled([
+    startRingView({ householdId: HOUSEHOLD, source: "wall", cameraId: "2001", offer: offer(), store }),
+    startRingView({ householdId: HOUSEHOLD, source: "wall", cameraId: "1001", offer: offer(), store }),
+  ]);
+  await wait(60);
+  assert.equal(openRingViewCount(), 1);
+  assert.equal(ring.state.views.filter((each: { open: boolean }) => each.open).length, 1, "no socket is left that nothing can close");
+  assert.ok(racing.some(result => result.status === "fulfilled"));
+  stopAllRingViews(HOUSEHOLD);
+  await wait(60);
+  assert.equal(ring.state.views.filter((each: { open: boolean }) => each.open).length, 0);
+
+  // Whoever asked went away before the answer: the view is ended, and the request still settles.
+  mode = "camera_asleep";
+  const gone = new AbortController();
+  const abandoned = startRingView({ householdId: HOUSEHOLD, source: "wall", cameraId: "2001", offer: offer(), store, signal: gone.signal });
+  await wait(150);
+  gone.abort();
+  await assert.rejects(abandoned, viewProblem("unavailable"));
+  await wait(50);
+  assert.equal(openRingViewCount(), 0);
+  assert.equal(ring.state.views.at(-1).open, false);
+  mode = "ok";
+  // Closed in the moment between Ring's answer and the reply: still settles.
+  const closing = startRingView({ householdId: HOUSEHOLD, source: "app", cameraId: "2001", offer: offer().replace(/a=candidate[^\r]*\r\n/g, ""), store });
+  const settled = await Promise.race([closing.then(() => "ok", () => "rejected"), (async () => { for (let i = 0; i < 40; i += 1) { await wait(10); stopRingView(HOUSEHOLD, "app"); } return "hung"; })()]);
+  assert.notEqual(settled, "hung");
+  stopAllRingViews(HOUSEHOLD);
 
   // A bad offer never reaches Ring.
   const tickets = ring.state.tickets.size;

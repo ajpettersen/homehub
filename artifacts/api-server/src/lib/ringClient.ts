@@ -576,7 +576,18 @@ export async function fetchRingStill(householdId: number, store: RingTokenStore,
       await response.body?.cancel().catch(() => undefined);
       return { status: 502, value: null };
     }
-    return { status: response.status, value: Buffer.from(await response.arrayBuffer()) };
+    // Read with a cap, whatever Content-Length said.
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body ?? []) {
+      size += chunk.byteLength;
+      if (size > RING_STILL_MAX_BYTES) {
+        await response.body?.cancel().catch(() => undefined);
+        return { status: 502, value: null };
+      }
+      chunks.push(chunk);
+    }
+    return { status: response.status, value: Buffer.concat(chunks) };
   });
   // Only ever pass on something that really is a JPEG of a sane size.
   if (!value || value.length < 4 || value.length > RING_STILL_MAX_BYTES || value[0] !== 0xff || value[1] !== 0xd8) {

@@ -1094,8 +1094,9 @@ record) on every route; connecting and disconnecting need a household admin
     in Settings → Ring (default 40, 5 to 200) for the wall screen; the app
     has its own 200 a day. Every wall-screen look is an adults-only Activity
     item ("Wall screen looked at the Sport Court camera"), grouped per camera.
-  - Disconnecting Ring deletes its camera rows (so another account can't
-    inherit a switch) and ends any view; switching a camera off the wall
+  - Disconnecting Ring deletes its camera rows and ends any view; a camera
+    Ring no longer lists (removed, or another account connected) is switched
+    off the wall screen the next time the list is read; switching a camera off the wall
     screen ends the wall screen's view.
   - Not verified on real cameras yet: that Ring answers a video-only offer
     (its own apps offer audio too), that its signalling accepts the server's

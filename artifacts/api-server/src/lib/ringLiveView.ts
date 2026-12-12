@@ -58,10 +58,26 @@ export function ringViewProblemMessage(problem: RingViewProblem): string {
 export function checkViewOffer(offer: unknown): string {
   if (typeof offer !== "string" || offer.length > MAX_OFFER_CHARS || !offer.startsWith("v=0")) throw new RingViewError("bad_offer", "not an offer");
   if (/[^\x09\x0a\x0d\x20-\x7e]/.test(offer)) throw new RingViewError("bad_offer", "odd characters");
-  const sections = offer.split(/\r?\n(?=m=)/).slice(1);
-  if (sections.length !== 1 || !sections[0].startsWith("m=video ")) throw new RingViewError("bad_offer", "exactly one video section");
-  if (!/^a=recvonly\r?$/m.test(sections[0]) || /^a=(sendrecv|sendonly)\r?$/m.test(offer)) throw new RingViewError("bad_offer", "must be receive-only");
+  // Lines are read every way a parser at Ring might read them (\r\n, a bare \r, a bare \n), so nothing can hide a second section.
+  const lines = sdpLines(offer);
+  if (!onlyVideo(lines)) throw new RingViewError("bad_offer", "exactly one video section");
+  const directions = lines.filter(line => /^a=(sendrecv|sendonly|recvonly|inactive)\b/.test(line));
+  if (directions.length !== 1 || directions[0] !== "a=recvonly" || lines.indexOf("a=recvonly") < lines.findIndex(line => line.startsWith("m="))) {
+    throw new RingViewError("bad_offer", "must be receive-only");
+  }
   return offer;
+}
+
+const sdpLines = (sdp: string) => sdp.split(/\r\n|\r|\n/).map(line => line.trim());
+/** Exactly one media section, and it is video. */
+function onlyVideo(lines: string[]): boolean {
+  const media = lines.filter(line => line.startsWith("m="));
+  return media.length === 1 && media[0].startsWith("m=video ");
+}
+
+/** Ring's answer must be video only too; anything else is never handed to the browser. */
+export function answerIsVideoOnly(answer: string): boolean {
+  return onlyVideo(sdpLines(answer));
 }
 
 /**
@@ -126,6 +142,8 @@ export async function startRingView(input: {
   store: RingTokenStore;
   maxMs?: number;
   answerTimeoutMs?: number;
+  /** Aborted when whoever asked has gone away: the view is ended instead of running with nobody watching. */
+  signal?: AbortSignal;
 }): Promise<RingViewStarted> {
   const offer = checkViewOffer(input.offer);
   if (!/^\d{1,20}$/.test(input.cameraId)) throw new RingViewError("bad_offer", "bad camera id");
@@ -139,6 +157,9 @@ export async function startRingView(input: {
   } catch (error) {
     throw new RingViewError(error instanceof RingError ? error.problem : "unavailable", "no ticket");
   }
+  if (input.signal?.aborted) throw new RingViewError("unavailable", "nobody is waiting");
+  // Again, for a view that started while the ticket was being fetched.
+  open.get(key)?.close(true);
 
   const viewId = randomBytes(18).toString("base64url");
   const dialogId = randomUUID();
@@ -149,6 +170,7 @@ export async function startRingView(input: {
   return new Promise<RingViewStarted>((resolve, reject) => {
     let sessionId: string | null = null;
     let answered = false;
+    let replied = false;
     let closed = false;
     const candidates: RingViewCandidate[] = [];
     let ping: ReturnType<typeof setInterval> | undefined;
@@ -183,8 +205,14 @@ export async function startRingView(input: {
       } catch {
         // Already closed.
       }
-      if (!answered) reject(new RingViewError(problem ?? "unavailable", "view ended before it started"));
+      input.signal?.removeEventListener("abort", onAbort);
+      if (!replied) {
+        replied = true;
+        reject(new RingViewError(problem ?? "unavailable", "view ended before it started"));
+      }
     };
+    const onAbort = () => close(true, "unavailable");
+    input.signal?.addEventListener("abort", onAbort, { once: true });
 
     const answerTimer = setTimeout(() => close(true, "no_answer"), input.answerTimeoutMs ?? RING_VIEW_ANSWER_TIMEOUT_MS);
     open.set(key, { id: viewId, close: tellRing => close(tellRing) });
@@ -223,6 +251,10 @@ export async function startRingView(input: {
           return;
         case "sdp": {
           if (answered || typeof body.sdp !== "string" || body.sdp.length > MAX_OFFER_CHARS * 2) return;
+          if (!answerIsVideoOnly(body.sdp)) {
+            close(true, "camera_refused");
+            return;
+          }
           answered = true;
           clearTimeout(answerTimer);
           const answer = fixViewAnswer(body.sdp);
@@ -231,7 +263,11 @@ export async function startRingView(input: {
           ping = setInterval(() => send("ping"), PING_MS);
           const endsAt = Date.now() + maxMs;
           endTimer = setTimeout(() => close(true), maxMs);
-          const reply = () => resolve({ viewId, answer, candidates: [...candidates], endsAt });
+          const reply = () => {
+            if (replied) return;
+            replied = true;
+            resolve({ viewId, answer, candidates: [...candidates], endsAt });
+          };
           if (/^a=candidate:/m.test(answer)) reply();
           else graceTimer = setTimeout(reply, CANDIDATE_GRACE_MS);
           return;

@@ -156,6 +156,9 @@ router.post("/ring/connection", async (req, res) => {
     rememberRingSession(scope.householdId, result.tokens, hardwareId);
     forgetRingCache(scope.householdId);
     forgetRingCameraList(scope.householdId);
+    // A different Ring account may have been connected: bring the cameras in line now, so none of the old ones stays allowed on the wall screen.
+    stopAllRingViews(scope.householdId);
+    await listRingCameras(scope.householdId, ringTokenStore).catch(() => undefined);
     // The day's wrong tries are deliberately not cleared here: connecting your own account must not reset guessing at another.
     res.json({ connected: true });
   } catch (err) {
@@ -308,7 +311,10 @@ router.post("/ring/view", async (req, res) => {
       res.status(429).json({ problem: "limit", error: viewLimitMessage(limit, "app") });
       return;
     }
-    const view = await startRingView({ householdId: scope.householdId, source: "app", cameraId: camera.ringDeviceId, offer, store: ringTokenStore });
+    // The browser went away before the answer: don't leave a camera awake for nobody.
+    const gone = new AbortController();
+    res.on("close", () => { if (!res.writableFinished) gone.abort(); });
+    const view = await startRingView({ householdId: scope.householdId, source: "app", cameraId: camera.ringDeviceId, offer, store: ringTokenStore, signal: gone.signal });
     res.json({ viewId: view.viewId, answer: view.answer, candidates: view.candidates, seconds: Math.round((view.endsAt - Date.now()) / 1000) });
   } catch (err) {
     req.log.warn({ reason: reason(err) }, "Ring live view didn't start");

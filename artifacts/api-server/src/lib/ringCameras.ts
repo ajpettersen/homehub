@@ -58,13 +58,21 @@ export function cameraLabel(camera: { name: string; spokenName: string | null })
 /**
  * Brings the table in line with Ring's current list (new cameras get a key
  * and start OFF the wall screen; renamed ones get the new name) and returns
- * the cameras Ring lists now. A camera Ring stops listing keeps its row, so
- * a blip doesn't lose a parent's choices, but isn't returned.
+ * the cameras Ring lists now. A camera Ring no longer lists (removed, or a
+ * different Ring account was connected) is taken off the wall screen and
+ * isn't returned.
  */
 export async function syncRingCameras(householdId: number, refs: RingCameraRef[]): Promise<RingCameraTarget[]> {
   const rows = await db.select().from(ringCamerasTable).where(eq(ringCamerasTable.householdId, householdId));
   const byId = new Map(rows.map(row => [row.ringDeviceId, row]));
   const out: RingCameraTarget[] = [];
+  const listed = new Set(refs.map(ref => ref.id));
+  for (const row of rows) {
+    if (row.onWallScreen && !listed.has(row.ringDeviceId)) {
+      await db.update(ringCamerasTable).set({ onWallScreen: false, updatedAt: new Date() })
+        .where(and(eq(ringCamerasTable.householdId, householdId), eq(ringCamerasTable.ringDeviceId, row.ringDeviceId)));
+    }
+  }
   for (const ref of refs) {
     const existing = byId.get(ref.id);
     if (!existing) {
