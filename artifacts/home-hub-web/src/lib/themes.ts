@@ -291,7 +291,7 @@ export function applyTheme(id: string | null | undefined): AppTheme {
   try {
     window.localStorage.setItem(CACHE_KEY, theme.id);
     // The colours index.html's splash needs before any script or CSS loads.
-    const pick = (t: ThemeTokens) => [t.background, t.foreground, t.primary, t.primaryForeground, t.glowA, t.glowB];
+    const pick = (t: ThemeTokens) => [t.background, t.foreground, t.primary, t.primaryForeground, t.glowA, t.glowB, t.card];
     window.localStorage.setItem(SPLASH_KEY, JSON.stringify({ light: pick(theme.light), dark: pick(theme.dark) }));
   } catch { /* storage off: fine */ }
   return theme;

@@ -1,56 +1,31 @@
-import { useEffect, useRef } from 'react';
+import { Component, Suspense, useEffect, useRef, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
-
-import { useGetMe, getGetMeQueryKey } from '@workspace/api-client-react';
 import { ActiveMemberProvider, useActiveMember } from '@/context/ActiveMemberContext';
 import { PreferencesProvider } from '@/context/PreferencesContext';
-import CalendarPage from '@/pages/Calendar';
-import MusicPage from '@/pages/Music';
-import TeamsPage from '@/pages/Teams';
-import { Shell } from '@/components/layout/Shell';
-import { useHomeHubSignOut } from '@/hooks/useHomeHubSignOut';
-
-import Onboarding from '@/pages/Onboarding';
-import AssistantPage from "@/pages/Assistant";
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
-import Dashboard from '@/pages/Dashboard';
-import Chores from '@/pages/Chores';
-import Kitchen from '@/pages/Kitchen';
-import Tasks from '@/pages/Tasks';
-import Workouts from '@/pages/Workouts';
-import Settings from '@/pages/Settings';
-import People from '@/pages/People';
-import NotFound from '@/pages/not-found';
-import Landing from '@/pages/Landing';
-import AccountSetup from '@/pages/AccountSetup';
-import Invite from '@/pages/Invite';
-import Kiosk from '@/pages/Kiosk';
-import PersonalSetup from '@/pages/PersonalSetup';
-import KitchenSetup from '@/pages/KitchenSetup';
-import { KitchenSetupPrompt } from '@/components/kitchen-setup/KitchenSetupPrompt';
-import { SetPasswordPage, SignInPage, SignUpPage } from '@/pages/AuthPages';
-import { Redirect, Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
+import { lazyPage, reloadForNewBuild } from '@/lib/lazyPage';
+import { themeBackdropStyle } from '@/lib/kioskBackgrounds';
+import { cachedThemeId, themeById } from '@/lib/themes';
+import { Route, Switch, Router as WouterRouter } from 'wouter';
+
+// Each entry point is its own chunk: the wall screen (/kiosk) downloads only
+// itself, and the signed-in app never downloads the wall screen. A chunk that
+// fails to load (an old tab after a deploy) reloads the page once
+// (lib/lazyPage.ts); if that doesn't help, ChunkErrorScreen offers a reload.
+const loadKiosk = () => import('@/pages/Kiosk');
+const isWallScreenPath = /\/kiosk\/?$/.test(window.location.pathname);
+// Start the wall screen's download at once, not when React first draws it.
+if (isWallScreenPath) void loadKiosk().catch(() => undefined);
+const Kiosk = lazyPage(loadKiosk);
+const SignedInApp = lazyPage(() => import('@/SignedInApp'));
+const SignInPage = lazyPage(() => import('@/pages/AuthPages').then(module => ({ default: module.SignInPage })));
+const SignUpPage = lazyPage(() => import('@/pages/AuthPages').then(module => ({ default: module.SignUpPage })));
+const SetPasswordPage = lazyPage(() => import('@/pages/AuthPages').then(module => ({ default: module.SetPasswordPage })));
+const Invite = lazyPage(() => import('@/pages/Invite'));
 
 const queryClient = new QueryClient();
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
-function SignInRedirect() {
-  const [, setLocation] = useLocation();
-
-  useEffect(() => {
-    setLocation('/sign-in', { replace: true });
-  }, [setLocation]);
-
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4">
-      <p className="text-sm text-muted-foreground">Opening sign in…</p>
-    </div>
-  );
-}
-
-function isDevelopmentPreviewMode(): boolean {
-  return import.meta.env.DEV;
-}
 
 function ProfileInitializer() {
   const { isLoaded, isSignedIn } = useAuth();
@@ -80,174 +55,68 @@ function AuthScopedStateReset() {
   return null;
 }
 
-/**
- * Shows the first-login setup wizard to approved household owners whose
- * household has not completed onboarding yet. Everyone else (pending users,
- * cleaners, already-onboarded households) sees the normal app.
- */
-function OnboardingGate({ children }: { children: React.ReactNode }) {
-  // The API authenticates via the session cookie, so a successful /api/me
-  // response is the authoritative signal that the user is signed in.
-  const signOut = useHomeHubSignOut();
-  const { data: me, isLoading, isError, refetch } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
 
-  if (isError) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <div className="max-w-sm text-center">
-          <p className="font-bold text-foreground">We couldn’t load your account.</p>
-          <p className="mt-1 text-sm text-muted-foreground">Try again, or sign out and return later.</p>
-          <div className="mt-4 flex justify-center gap-2">
-            <button type="button" onClick={() => void refetch()} className="rounded-lg bg-primary px-4 py-2 text-sm font-bold text-primary-foreground">Try again</button>
-            <button type="button" onClick={() => void signOut()} className="rounded-lg border border-border px-4 py-2 text-sm font-bold">Sign out</button>
+/** Shown when a page's code couldn't load even after the one automatic reload; retries each minute. */
+class ChunkErrorScreen extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  private retry: ReturnType<typeof setTimeout> | undefined;
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidUpdate() {
+    // Nobody may be at the wall tablet to tap Reload: try again by itself
+    // each minute (lazyPage allows one reload a minute).
+    if (this.state.failed && !this.retry) this.retry = setTimeout(() => reloadForNewBuild(), 60_000);
+  }
+
+  componentWillUnmount() {
+    clearTimeout(this.retry);
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    if (isWallScreenPath) {
+      // The wall screen's version: on its backdrop (like its splash), readable from across the room.
+      const hour = new Date().getHours();
+      return (
+        <div className="flex min-h-[100dvh] items-center justify-center bg-black px-8 text-white" style={themeBackdropStyle(themeById(cachedThemeId()), hour >= 7 && hour < 19)}>
+          <div className="max-w-xl text-center" role="alert">
+            <p className="font-serif text-4xl font-bold tracking-tight [text-shadow:0_1px_12px_rgba(0,0,0,.35)]">HomeHub didn't finish loading.</p>
+            <p className="mt-3 text-xl text-white/85 [text-shadow:0_1px_8px_rgba(0,0,0,.35)]">Check the connection. It tries again by itself every minute.</p>
+            <button type="button" onClick={() => { reloadForNewBuild(true); }} className="mt-8 min-h-14 rounded-2xl bg-white px-8 text-xl font-bold text-neutral-900 shadow-lg">Reload now</button>
           </div>
+        </div>
+      );
+    }
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-background px-6">
+        <div className="max-w-sm text-center">
+          <p className="font-bold text-foreground">HomeHub didn't finish loading.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Check the connection, then reload.</p>
+          <button type="button" onClick={() => { reloadForNewBuild(true); }} className="mt-4 rounded-lg bg-primary px-5 py-3 text-base font-bold text-primary-foreground">Reload</button>
         </div>
       </div>
     );
   }
-
-  if (isLoading || !me) {
-    return (
-      <BrandedSplash label="Loading your account…" />
-    );
-  }
-
-  if (me.role === 'pending') {
-    return <AccountSetup />;
-  }
-
-  if (me?.role === 'family' && me.isAdmin && !me.onboardingCompleted) {
-    return <Onboarding />;
-  }
-  
-  if (me.needsPersonalSetup) {
-    return <PersonalSetup />;
-  }
-
-  return <>{children}</>;
-}
-
-function SetupRerun() {
-  const [, navigate] = useLocation();
-  const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
-
-  if (!me) {
-    return (
-      <BrandedSplash label="Loading household setup…" />
-    );
-  }
-
-  if (me.role !== "family" || !me.isAdmin) {
-    return <Redirect to="/settings" />;
-  }
-
-  return (
-    <Onboarding
-      rerun
-      onCancel={() => navigate("/settings")}
-      onComplete={() => navigate("/settings")}
-    />
-  );
-}
-function AuthenticatedApp() {
-  const { isLoaded, isSignedIn } = useAuth();
-  const previewMode = isDevelopmentPreviewMode();
-
-  if (!isLoaded && !previewMode) {
-    return (
-      <BrandedSplash label="Loading HomeHub…" />
-    );
-  }
-
-  if (!isSignedIn && !previewMode) {
-    return <SignInRedirect />;
-  }
-
-  if (previewMode) {
-    return (
-      <Shell>
-        <KitchenSetupPrompt />
-        <Switch>
-          <Route path="/" component={Dashboard} />
-          <Route path="/chores" component={Chores} />
-          <Route path="/kids" component={Chores} />
-          <Route path="/meals" component={Kitchen} />
-          <Route path="/calendar" component={CalendarPage} />
-          <Route path="/assistant" component={AssistantPage} />
-          <Route path="/music" component={MusicPage} />
-          <Route path="/teams" component={TeamsPage} />
-          <Route path="/tasks" component={Tasks} />
-          <Route path="/workouts" component={Workouts} />
-          <Route path="/properties">
-            <Redirect to="/tasks?view=maintenance&preview=1" />
-          </Route>
-          <Route path="/settings" component={Settings} />
-          <Route path="/kitchen-setup" component={KitchenSetup} />
-          <Route path="/people" component={People} />
-          <Route component={NotFound} />
-        </Switch>
-      </Shell>
-    );
-  }
-
-  return (
-    <OnboardingGate>
-      <Shell>
-        <KitchenSetupPrompt />
-        <Switch>
-          <Route path="/" component={Dashboard} />
-          <Route path="/chores" component={Chores} />
-          <Route path="/kids" component={Chores} />
-          <Route path="/meals" component={Kitchen} />
-          <Route path="/calendar" component={CalendarPage} />
-          <Route path="/assistant" component={AssistantPage} />
-          <Route path="/music" component={MusicPage} />
-          <Route path="/teams" component={TeamsPage} />
-          <Route path="/tasks" component={Tasks} />
-          <Route path="/workouts" component={Workouts} />
-          <Route path="/properties">
-            <Redirect to="/tasks?view=maintenance" />
-          </Route>
-          <Route path="/settings" component={Settings} />
-          <Route path="/setup" component={SetupRerun} />
-          <Route path="/kitchen-setup" component={KitchenSetup} />
-          <Route path="/people" component={People} />
-          <Route component={NotFound} />
-        </Switch>
-      </Shell>
-    </OnboardingGate>
-  );
-}
-
-/**
- * "/" and every other signed-in path render this same component, so moving
- * to or from Home keeps Shell (and the music player in it) mounted instead of
- * swapping one route component for another. Signed-out visitors to "/" get
- * the landing page; anywhere else AuthenticatedApp sends them to sign in.
- */
-function AppEntry() {
-  const [location] = useLocation();
-  const { isLoaded, isSignedIn } = useAuth();
-  const previewMode = isDevelopmentPreviewMode();
-
-  if (location === "/" && isLoaded && !isSignedIn && !previewMode) {
-    return <Landing />;
-  }
-
-  return <AuthenticatedApp />;
 }
 
 function Router() {
   return (
-    <Switch>
-      <Route path="/sign-in/*?" component={SignInPage} />
-      <Route path="/sign-up/*?" component={SignUpPage} />
-      <Route path="/set-password" component={SetPasswordPage} />
-      <Route path="/invite" component={Invite} />
-      <Route path="/kiosk" component={Kiosk} />
-      <Route path="/" component={AppEntry} />
-      <Route component={AppEntry} />
-    </Switch>
+    <ChunkErrorScreen>
+      <Suspense fallback={isWallScreenPath ? <BrandedSplash wall label="Getting the house ready…" /> : <BrandedSplash />}>
+        <Switch>
+          <Route path="/sign-in/*?" component={SignInPage} />
+          <Route path="/sign-up/*?" component={SignUpPage} />
+          <Route path="/set-password" component={SetPasswordPage} />
+          <Route path="/invite" component={Invite} />
+          <Route path="/kiosk" component={Kiosk} />
+          <Route component={SignedInApp} />
+        </Switch>
+      </Suspense>
+    </ChunkErrorScreen>
   );
 }
 
