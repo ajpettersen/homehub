@@ -3,7 +3,8 @@ import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-
 import { kioskAudioLocked, kioskMakingSound, playChime, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { turnEnd } from "@/lib/kioskTurn";
-import { voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
+import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
+import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
@@ -307,6 +308,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     setPhase(next);
     conversationActions.current.push(...actions);
     if (next.kind === "result" && next.ok) pendingTab.current = voiceTab(actions) ?? pendingTab.current;
+    const music = musicAfter(actions);
+    if (music !== null) noteMusicPlaying(music);
     const myRun = run.current;
     // Queued after anything already being said (a reminder, say), not over it.
     const endedAt = turnEndedAt.current;
@@ -525,7 +528,11 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     }).catch(() => undefined);
     // Quiet the music for the whole conversation, alongside listening (never waited on);
     // each follow-up keeps it down a little longer.
-    if (!musicLowered.current) musicLowered.current = lowerMusic();
+    if (!musicLowered.current) {
+      musicLowered.current = lowerMusic();
+      // Something was lowered or paused: music was playing in the house.
+      void musicLowered.current.then(how => { if (how) noteMusicPlaying(true); });
+    }
     else void musicLowered.current.then(how => { if (how === "ducked") void lowerMusic(); });
 
     // Watch the sound level so the clip ends when the person stops talking.
@@ -742,7 +749,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       if (!at || Date.now() < at) return;
       try { window.localStorage.removeItem(MUSIC_OFF_KEY); } catch { /* nothing to do */ }
       // Long overdue (the screen was off): don't stop music someone started since.
-      if (Date.now() - at < 10 * 60_000) void postMusic("pause");
+      if (Date.now() - at < 10 * 60_000) void postMusic("pause").then(ok => { if (ok) noteMusicPlaying(false); });
     };
     check();
     const timer = window.setInterval(check, 10_000);

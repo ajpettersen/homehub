@@ -14,6 +14,10 @@ let wantedKeywords = null;
 let busyMs = 0;
 let audioMs = 0;
 let statsAt = Date.now();
+// Chunks straight from the audio thread: whether the page says to skip them, and how evenly they arrive.
+let paused = false;
+let lastArrival = 0;
+let gapMax = 0;
 
 self.Module = {
   locateFile: path => BASE + path,
@@ -64,6 +68,9 @@ function build(keywords) {
       keywordsBufSize: bytes,
     });
     stream = spotter.createStream();
+    // Building takes a second or more; don't count that wait as the page starving the listener.
+    lastArrival = 0;
+    gapMax = 0;
     self.postMessage({ type: "ready" });
   } catch (err) {
     free();
@@ -125,7 +132,7 @@ function resample(samples, rate) {
   return out.subarray(0, count);
 }
 
-function listen(samples, rate, at) {
+function listen(samples, rate, at, arrived) {
   if (!spotter || !stream) return;
   const started = performance.now();
   const chunk = resample(samples, rate);
@@ -142,14 +149,28 @@ function listen(samples, rate, at) {
   busyMs += performance.now() - started;
   audioMs += (chunk.length / TARGET_RATE) * 1000;
   // `at`: when the page got the chunk that finished the name, so the page can tell how far behind listening runs.
-  if (heard) self.postMessage({ type: "wake", at });
+  // `lagMs` (direct chunks): how long that chunk waited here before the name was heard.
+  if (heard) self.postMessage({ type: "wake", at, lagMs: arrived === undefined ? undefined : performance.now() - arrived });
   if (Date.now() - statsAt > 30000 && audioMs > 0) {
-    // Share of real time spent listening (0.05 = 5% of one CPU core).
-    self.postMessage({ type: "stats", load: busyMs / audioMs });
+    // Share of real time spent listening (0.05 = 5% of one CPU core), and the
+    // longest wait between two chunks from the audio thread (20 ms is on time).
+    self.postMessage({ type: "stats", load: busyMs / audioMs, gapMs: gapMax });
     busyMs = 0;
     audioMs = 0;
+    gapMax = 0;
     statsAt = Date.now();
   }
+}
+
+// Chunks straight from the audio thread (capture.js), not through the page.
+// The page says when to skip them (Talk, the PIN pad, a chime…).
+function direct(port, rate) {
+  port.onmessage = event => {
+    const arrived = performance.now();
+    if (lastArrival) gapMax = Math.max(gapMax, arrived - lastArrival);
+    lastArrival = arrived;
+    if (!paused) listen(event.data, rate, undefined, arrived);
+  };
 }
 
 self.onmessage = event => {
@@ -161,5 +182,11 @@ self.onmessage = event => {
     listen(message.samples, message.rate, message.at);
   } else if (message.type === "reset") {
     if (spotter && stream) spotter.reset(stream);
+  } else if (message.type === "listener" && message.port) {
+    direct(message.port, message.rate);
+  } else if (message.type === "pause") {
+    // Coming back from a pause starts the name afresh, as "reset" does.
+    if (paused && !message.paused && spotter && stream) spotter.reset(stream);
+    paused = Boolean(message.paused);
   }
 };

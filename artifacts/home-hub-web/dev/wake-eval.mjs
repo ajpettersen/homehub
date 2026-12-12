@@ -30,6 +30,9 @@ fs.mkdirSync(CLIPS, { recursive: true });
 // The microphone's rate. 16000 skips the worker's resampling; the tablet's
 // AudioContext runs at 48000 (WAKE_EVAL_RATE=48000), so test that path too.
 const R = Number(process.env.WAKE_EVAL_RATE ?? 16000);
+// WAKE_EVAL_LOUD_MUSIC=1 adds speech over music as loud as the voice (close and
+// far), and false wakes over the TV lines with music as loud as them too.
+const LOUD_MUSIC = process.env.WAKE_EVAL_LOUD_MUSIC === "1";
 
 // ---- the real worker, in Node ----
 globalThis.require = createRequire(import.meta.url); globalThis.module = { exports: {} };
@@ -46,8 +49,10 @@ async function setKeywords(text) {
   await ready;
 }
 /** Seconds into the clip of each wake. A fresh stream per clip, so one clip can't change the next. */
+let busyMs = 0, heardSeconds = 0;
 function wakes(samples) {
   const at = []; let pos = 0;
+  const started = performance.now(); heardSeconds += samples.length / R;
   vm.runInThisContext("stream.free(); stream = spotter.createStream();");
   onMsg = m => { if (m.type === "wake") at.push(pos / R); };
   const size = R / 50; // 20 ms pieces, as capture.js sends
@@ -55,6 +60,7 @@ function wakes(samples) {
     pos = Math.min(samples.length, off + size);
     self.onmessage({ data: { type: "audio", samples: samples.slice(off, pos), rate: R, at: 0 } });
   }
+  busyMs += performance.now() - started;
   return at;
 }
 
@@ -125,21 +131,28 @@ for (const v of VOICES) for (const r of RATES) {
   trials.push({ cond: "far", a: peakTo(far(base), 0.12) });
   trials.push({ cond: "tv", a: mix(peakTo(base, 0.4), babble, 6) });
   trials.push({ cond: "far+music", a: mix(peakTo(far(base), 0.12), song, 6) });
+  if (LOUD_MUSIC) {
+    // Speakers in the same room as the tablet (echo cancellation only removes the tablet's own sound).
+    trials.push({ cond: "music0", a: mix(peakTo(base, 0.3), song, 0) });
+    trials.push({ cond: "far+music0", a: mix(peakTo(far(base), 0.12), song, 0) });
+  }
 }
 const parts = [];
 for (const v of VOICES.slice(0, 9)) for (const line of TV) parts.push(peakTo(say(v, 175, line), 0.4), new Float32Array(R * 0.3));
 const fx = new Float32Array(parts.reduce((s, p) => s + p.length, 0)); { let o = 0; for (const p of parts) { fx.set(p, o); o += p.length; } }
 const fxMusic = mix(fx, song, 8);
-const minutes = (fx.length * 2 / R / 60).toFixed(1);
+const fxLoud = LOUD_MUSIC ? mix(fx, song, 0) : null;
+const minutes = (fx.length * (LOUD_MUSIC ? 3 : 2) / R / 60).toFixed(1);
 
 for (const cfg of configs) {
   await setKeywords(cfg.lines.join("\n"));
+  busyMs = 0; heardSeconds = 0;
   const by = {}; let hits = 0;
   for (const t of trials) {
     const ok = wakes(roomTone(t.a)).length > 0;
     by[t.cond] = by[t.cond] ?? [0, 0]; by[t.cond][0] += ok ? 1 : 0; by[t.cond][1]++; hits += ok ? 1 : 0;
   }
-  const falses = wakes(roomTone(fx)).length + wakes(roomTone(fxMusic)).length;
-  console.log(`${cfg.label.padEnd(36)} heard ${hits}/${trials.length}  ` + Object.entries(by).map(([k, [h, n]]) => `${k} ${h}/${n}`).join("  ") + `  | false wakes ${falses} in ${minutes} min`);
+  const falses = wakes(roomTone(fx)).length + wakes(roomTone(fxMusic)).length + (fxLoud ? wakes(roomTone(fxLoud)).length : 0);
+  console.log(`${cfg.label.padEnd(36)} heard ${hits}/${trials.length}  ` + Object.entries(by).map(([k, [h, n]]) => `${k} ${h}/${n}`).join("  ") + `  | false wakes ${falses} in ${minutes} min  | load ${(busyMs / 10 / heardSeconds).toFixed(1)}% of a core`);
 }
 process.exit(0);

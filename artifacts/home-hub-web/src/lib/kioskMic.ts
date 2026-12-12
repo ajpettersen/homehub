@@ -1,3 +1,4 @@
+import { musicLikelyPlaying } from "./kioskMusicState";
 // The wall screen's one open microphone, shared. When the wake name is on,
 // its listener (KioskWake) keeps the microphone open and hands every chunk of
 // sound here. Talk records from the same sound instead of opening the
@@ -147,7 +148,7 @@ export function recentWake(withinMs = 1_500): { at: number; spotLagMs: number | 
 
 // ---- Anonymous listening stats, sent with each /command so the real tablet's
 // numbers show up in the server log (numbers only: no audio, no words). ----
-const wakeStatsNow = { wakes: 0, taps: 0, load: null as number | null, rate: 0, ns: -1, agc: -1, ec: -1, gapMax: 0, gapAt: 0 };
+const wakeStatsNow = { wakes: 0, taps: 0, load: null as number | null, workerGap: null as number | null, rate: 0, ns: -1, agc: -1, ec: -1, gapMax: 0, gapAt: 0 };
 /** What the microphone actually gave the wake listener (browsers may ignore what was asked for). */
 export function noteMicSettings(track: MediaStreamTrack | undefined, rate: number): void {
   const settings = (track?.getSettings?.() ?? {}) as MediaTrackSettings;
@@ -158,7 +159,11 @@ export function noteMicSettings(track: MediaStreamTrack | undefined, rate: numbe
   wakeStatsNow.ec = flag(settings.echoCancellation);
 }
 /** The listener's share of one core over the last 30 s. */
-export function noteWakeLoad(load: number): void { wakeStatsNow.load = load; }
+export function noteWakeLoad(load: number, workerGapMs: number | null): void {
+  wakeStatsNow.load = load;
+  // The longest wait between chunks reaching the listener straight from the audio thread (last 30 s).
+  if (workerGapMs !== null) wakeStatsNow.workerGap = workerGapMs;
+}
 /** Time between two 20 ms microphone pieces reaching the page; much more than 20 means the page was too busy. Kept for 5 minutes. */
 export function noteChunkGap(ms: number): void {
   const now = Date.now();
@@ -169,9 +174,16 @@ export function noteChunkGap(ms: number): void {
 export function noteTurnStart(byWake: boolean): void {
   if (byWake) wakeStatsNow.wakes += 1; else wakeStatsNow.taps += 1;
 }
+// Which tab was showing, as a number (the log keeps numbers only).
+const TAB_CODES: Record<string, number> = { home: 0, calendar: 1, chores: 2, meals: 3, music: 4, teams: 5, sitter: 6 };
+let screenTab = -1;
+export function noteScreenTab(tab: string): void { screenTab = TAB_CODES[tab] ?? 9; }
+
 export function wakeStats(): Record<string, number> {
-  const out: Record<string, number> = { wakeCount: wakeStatsNow.wakes, tapCount: wakeStatsNow.taps };
+  const out: Record<string, number> = { wakeCount: wakeStatsNow.wakes, tapCount: wakeStatsNow.taps, musicOn: musicLikelyPlaying() ? 1 : 0 };
+  if (screenTab >= 0) out.tab = screenTab;
   if (wakeStatsNow.load !== null) out.wakeLoad = wakeStatsNow.load;
+  if (wakeStatsNow.workerGap !== null) out.workerGapMs = Math.round(wakeStatsNow.workerGap);
   if (wakeStatsNow.rate) {
     out.micRate = wakeStatsNow.rate;
     out.maxChunkGapMs = Math.round(wakeStatsNow.gapMax);

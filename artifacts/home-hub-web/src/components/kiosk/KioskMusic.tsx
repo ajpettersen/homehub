@@ -1,3 +1,4 @@
+import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
 import { KioskSonosFix } from "@/components/kiosk/KioskSonosFix";
@@ -844,6 +845,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     : spotifyNow
       ? { title: spotifyNow.title, subtitle: spotifyNow.subtitle, imageUrl: spotifyNow.imageUrl, isPlaying: spotifyOnSource ? sourceGroup!.playback === "playing" : spotifyNow.isPlaying }
       : null;
+
+  // Whether music is on anywhere in the house, for the anonymous wake numbers in the voice log.
+  const anythingPlaying = state === null ? null : (spotifyNow?.isPlaying ?? false) || groups.some(group => group.playback === "playing");
+  useEffect(() => { if (anythingPlaying !== null) noteMusicPlaying(anythingPlaying); }, [anythingPlaying]);
 
   // Volume for where it's playing: the Sonos group's own volume (Spotify often
   // can't set a Sonos speaker's), else the Spotify speaker's.

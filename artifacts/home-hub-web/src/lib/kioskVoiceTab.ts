@@ -35,3 +35,14 @@ export function voiceTab(actions: readonly Action[]): VoiceTab | null {
   for (const action of actions) tab = tabFor(action) ?? tab;
   return tab;
 }
+
+/** Whether a turn's actions leave music playing (true), stopped (false), or say nothing about it (null). */
+export function musicAfter(actions: readonly Action[]): boolean | null {
+  let playing: boolean | null = null;
+  for (const action of actions) {
+    if (action.done === false) continue;
+    if (action.type === "music.playlist" || action.type === "music.more") playing = true;
+    else if (action.type === "music.control") playing = action.command === "pause" ? false : action.command === "play" ? true : playing;
+  }
+  return playing;
+}

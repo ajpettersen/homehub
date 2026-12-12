@@ -1,6 +1,6 @@
 // Which tab the wall screen opens after a voice command (src/lib/kioskVoiceTab.ts).
 import assert from "node:assert/strict";
-import { voiceTab } from "../src/lib/kioskVoiceTab.ts";
+import { musicAfter, voiceTab } from "../src/lib/kioskVoiceTab.ts";
 
 assert.equal(voiceTab([{ type: "music.playlist", done: true }]), "music");
 assert.equal(voiceTab([{ type: "rooms.move", done: true }]), "music");
@@ -21,4 +21,14 @@ assert.equal(voiceTab([]), null);
 // The last one with a tab wins; one that failed doesn't override.
 assert.equal(voiceTab([{ type: "timer.start" }, { type: "music.playlist", done: true }]), "music");
 assert.equal(voiceTab([{ type: "chore.complete", done: true }, { type: "music.playlist", done: false }]), "chores");
+
+// Whether music is left playing (the wake listener listens harder over it).
+assert.equal(musicAfter([{ type: "music.playlist", done: true }]), true);
+assert.equal(musicAfter([{ type: "music.more" }]), true);
+assert.equal(musicAfter([{ type: "music.control", command: "pause" }]), false);
+assert.equal(musicAfter([{ type: "music.control", command: "play" }]), true);
+assert.equal(musicAfter([{ type: "music.control", command: "next" }]), null);
+assert.equal(musicAfter([{ type: "music.playlist", done: false }]), null);
+assert.equal(musicAfter([{ type: "music.playlist" }, { type: "music.control", command: "pause" }]), false);
+assert.equal(musicAfter([{ type: "timer.start" }]), null);
 console.log("voice tab checks passed");
