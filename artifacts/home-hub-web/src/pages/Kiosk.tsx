@@ -1014,7 +1014,7 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
         )}
         {rows.length === 0
           ? <div className="flex h-20 shrink-0 items-center text-2xl text-muted-foreground">Nothing due. Nice work, everyone. 🎉</div>
-          : <PagedList rows={rows} pager={shape.wide && shape.short ? "side" : pagerFor(shape)} />}
+          : <PagedList rows={rows} pager={pagerFor(shape)} />}
       </section>
       {sheet}
     </>
