@@ -905,7 +905,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       // Spotify can't reach that room: say so in one short line, offer it last
       // from now on, and offer the places that do work right under the message.
       const unreachable = lastProblem.current === "spotify_not_found" && !!place.roomIds;
-      if (unreachable) { failedPlaces.set(place.key, Date.now()); setFailedTick(tick => tick + 1); }
+      if (unreachable) {
+        failedPlaces.set(place.key, Date.now()); setFailedTick(tick => tick + 1);
+        // Back to the player, where the line offers places that work and "Fix <room>".
+        setView("home"); setWaiting(null);
+      }
       setStatus({ kind: "problem", text: problem, retry: alreadyThere ? undefined : { what, from: place, after }, setup: unreachable ? place.name : undefined });
       return false;
     }

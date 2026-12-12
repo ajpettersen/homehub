@@ -43,7 +43,7 @@ export function SonosSpotifyCheck() {
   const diagnosis = result?.diagnosis;
   const allReady = diagnosis && diagnosis.rooms.length > 0 && diagnosis.cause === "none";
   return (
-    <div className="space-y-3 rounded-xl border border-border p-4" data-testid="sonos-spotify-check">
+    <div className="space-y-3 rounded-xl border border-border p-4 [overflow-wrap:anywhere]" data-testid="sonos-spotify-check">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm font-semibold">Spotify on your Sonos rooms</p>
         <Button type="button" variant="outline" size="sm" onClick={() => void check()} disabled={loading}>
@@ -59,12 +59,12 @@ export function SonosSpotifyCheck() {
       {diagnosis && diagnosis.rooms.length > 0 && (
         <ul className="space-y-1.5">
           {diagnosis.rooms.map(room => (
-            <li key={room.room} className="flex items-center gap-2 text-sm">
+            <li key={room.room} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
               {room.reach === "ready" ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                 : room.reach === "through_room" ? <Route className="h-4 w-4 shrink-0 text-sky-600" />
                 : <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />}
-              <span className="min-w-0 flex-1 truncate font-medium">{room.room}</span>
-              <span className="shrink-0 text-xs text-muted-foreground">
+              <span className="min-w-[6rem] flex-1 truncate font-medium">{room.room}</span>
+              <span className="min-w-0 text-xs text-muted-foreground">
                 {room.reach === "ready" ? "Ready" : room.reach === "through_room" ? `Plays through ${room.through}` : "Not set up for Spotify yet"}
               </span>
             </li>
