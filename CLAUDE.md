@@ -926,8 +926,8 @@ Things to know:
 Settings → Thermostats connects each provider (household
 admin) and lists every thermostat; Home shows the same tiles once one is
 connected (ecobee first, then the cabin). Family accounts only: a cleaner gets nothing, since a vacation
-hold or heat turned down says a house is empty. The wall screen shows
-nothing yet. `GET /api/thermostats`
+hold or heat turned down says a house is empty. The wall screen shows a
+read-only glance (below). `GET /api/thermostats`
 (`lib/thermostats.ts`) merges providers, each failing on its own. Things to
 know:
 
@@ -1004,6 +1004,30 @@ know:
   mode moved since the app's reading, so a stale cache can never undo a change
   made at the thermostat. **Apply migration 0084 before deploying**: the
   ecobee store selects `allow_changes`, so without it every ecobee read fails.
+- **Wall screen, read-only** (`GET /api/kiosk/thermostats`,
+  `routes/kioskThermostats.ts`, `kioskThermostats` in
+  `lib/thermostatAlerts.ts`, `components/kiosk/KioskThermostats.tsx`): served
+  from the server's cache only (`cachedThermostatEntries`), so a paired screen
+  polling never causes a call to ecobee or Resideo; the alert check keeps the
+  cache warm. Names, places, temperatures, setpoints, mode, what's running,
+  humidity and alerts only: no keys, ids, tokens or limits, at most 8, and no
+  write route. The "main" one (the Home tile) is picked in Settings →
+  Thermostats (`thermostat_settings.show_on_wall`), else the first at Home.
+- **Alerts** (`lib/thermostatAlerts.ts`, migration 0087: `thermostat_settings`,
+  `thermostat_alerts`): per thermostat, below a low or above a high limit
+  (defaults 55°F / 82°F, stored in °F) or not reporting for 4 hours. A timer
+  started in `index.ts` checks connected households every 10 minutes through
+  the normal cache (so providers are still asked at most every 5 minutes) and
+  backs off to hourly while a provider fails. An alert is raised once (one
+  active row per thermostat and kind) and clears only 2° back inside the
+  limit. "Not reporting" is tracked in memory, so a restart restarts that
+  4-hour clock. Alerts show as a banner on Home (`GET /api/thermostats/alerts`,
+  parents only), in Home → Activity (`thermostat.*` kinds, adults only), and on the
+  wall screen as temperature plus thermostat name. HomeHub sends no email or
+  push, so nothing reaches a phone. A provider that stops accepting
+  HomeHub's sign-in raises a "sign-in" offline alert at once and keeps its
+  thermostats' alerts up until a parent reconnects, so watching the cabin
+  never stops silently. Test: `test:thermostat-alerts`.
 
 ## Cabin security (SimpliSafe, read-only)
 

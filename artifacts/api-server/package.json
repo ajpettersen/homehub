@@ -51,6 +51,7 @@
     "test:honeywell-client": "node ./test/run-test.mjs honeywell-client.test.ts",
     "test:ecobee-client": "node ./test/run-test.mjs ecobee-client.test.ts",
     "test:thermostat-control": "node ./test/run-test.mjs thermostat-control.test.ts",
+    "test:thermostat-alerts": "node ./test/run-test.mjs thermostat-alerts.test.ts",
     "test:simplisafe-client": "node ./test/run-test.mjs simplisafe-client.test.ts",
     "test:chore-points": "node ./test/run-test.mjs chore-points.integration.ts",
     "test:kiosk-chores": "node ./test/run-test.mjs kiosk-chores.integration.ts",

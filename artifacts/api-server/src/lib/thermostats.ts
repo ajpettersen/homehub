@@ -55,7 +55,8 @@ export interface ThermostatsSnapshot {
 }
 
 type Target = { provider: "honeywell"; honeywell: HoneywellTarget } | { provider: "ecobee"; ecobee: EcobeeTarget };
-type Device = { reading: ThermostatReading; target: Target | null };
+/** `key` is kept on stale readings (whose target is dropped), so alerts and the wall screen still know which is which. */
+type Device = { reading: ThermostatReading; target: Target | null; key?: string };
 type CacheEntry = { expiresAt: number; devices: Device[]; status: ProviderStatus };
 const cache = new Map<string, CacheEntry>();
 const inFlight = new Map<string, Promise<CacheEntry>>();
@@ -80,6 +81,10 @@ function thermostatKey(householdId: number, target: Target): string {
   const deviceId = target.provider === "honeywell" ? `${target.honeywell.locationId}/${target.honeywell.deviceId}` : target.ecobee.identifier;
   const secret = process.env.SESSION_SECRET?.trim() || fallbackKeySecret;
   return createHmac("sha256", secret).update(`thermostat-key-v1:${householdId}:${target.provider}:${deviceId}`).digest("base64url").slice(0, 22);
+}
+
+function deviceKey(householdId: number, device: Device): string | null {
+  return device.target ? thermostatKey(householdId, device.target) : device.key ?? null;
 }
 
 interface ProviderReader {
@@ -114,7 +119,7 @@ async function readProvider(householdId: number, reader: ProviderReader, now: ()
       return {
         expiresAt: at + FAILURE_TTL_MS,
         // Stale readings stay visible but can't be changed: their targets are dropped.
-        devices: keep ? (last?.devices ?? []).map(device => ({ reading: device.reading, target: null })) : [],
+        devices: keep ? (last?.devices ?? []).map(device => ({ reading: device.reading, target: null, key: deviceKey(householdId, device) ?? undefined })) : [],
         status: { provider: reader.provider, connected: true, problem, problemMessage: message, readAt: keep ? last?.status.readAt ?? null : null },
       };
     }
@@ -395,4 +400,56 @@ export async function changeThermostat(
     entry.devices = fresh.map((existing, at) => at === freshIndex ? updated : existing);
   }
   return present(householdId, updated, true);
+}
+
+// ── for alerts and the wall screen (server-side only) ────────────────────────
+
+/** One thermostat with its key and how fresh its reading is. Never sent to a browser as is. */
+export interface ThermostatEntry {
+  key: string;
+  reading: ThermostatReading;
+  /** When the provider last answered (ISO), even if this reading is being kept through an outage. */
+  readAt: string | null;
+  /** The provider's last read failed; this is the last good reading. */
+  stale: boolean;
+}
+
+function entriesOf(householdId: number, entries: (CacheEntry | undefined)[]): ThermostatEntry[] {
+  const list: ThermostatEntry[] = [];
+  for (const entry of entries) {
+    if (!entry) continue;
+    for (const device of entry.devices) {
+      const key = deviceKey(householdId, device);
+      if (!key) continue;
+      const { key: _k, canChange: _c, limits: _l, ...reading } = device.reading;
+      list.push({ key, reading, readAt: entry.status.readAt, stale: entry.status.problem !== null });
+    }
+  }
+  return list;
+}
+
+/** Reads (through the cache, so at most every 5 minutes per provider) and lists every thermostat. For the alert check. */
+export async function refreshThermostatEntries(
+  householdId: number,
+  deps: ThermostatDeps,
+): Promise<{ entries: ThermostatEntry[]; failed: boolean; needsReconnect: ThermostatProvider[] }> {
+  const { ecobee, honeywell } = await readAll(householdId, deps);
+  const failed = [ecobee, honeywell].some(entry => entry.status.problem !== null && entry.status.problem !== "reconnect");
+  const needsReconnect = [ecobee, honeywell].filter(entry => entry.status.problem === "reconnect").map(entry => entry.status.provider);
+  return { entries: entriesOf(householdId, [ecobee, honeywell]), failed, needsReconnect };
+}
+
+/** A stable 22-character key for "this provider's sign-in", so a lost login can be an alert like any thermostat. */
+export function signInAlertKey(householdId: number, provider: ThermostatProvider): string {
+  const secret = process.env.SESSION_SECRET?.trim() || fallbackKeySecret;
+  return createHmac("sha256", secret).update(`thermostat-signin-v1:${householdId}:${provider}`).digest("base64url").slice(0, 22);
+}
+
+/**
+ * Whatever is in the cache, however old, without ever calling a provider.
+ * The wall screen uses only this: a paired screen polling can never cause a
+ * call to ecobee or Resideo. The alert check keeps the cache warm.
+ */
+export function cachedThermostatEntries(householdId: number): ThermostatEntry[] {
+  return entriesOf(householdId, [cache.get(keyOf("ecobee", householdId)), cache.get(keyOf("honeywell", householdId))]);
 }

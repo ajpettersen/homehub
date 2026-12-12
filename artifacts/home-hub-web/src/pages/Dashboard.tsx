@@ -9,6 +9,7 @@ import { Link } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { HomeThermostats } from "@/components/thermostats/Thermostats";
+import { ThermostatAlertBanner } from "@/components/thermostats/ThermostatAlerts";
 import { HomeWeek } from "@/components/calendar/HomeWeek";
 import { HomeActivity } from "@/components/activity/HomeActivity";
 import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
@@ -163,6 +164,7 @@ export default function Dashboard() {
       </div>
 
       {/* Who did what lately (chores, groceries, meals…); family accounts only. */}
+      {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <ThermostatAlertBanner className="order-first" />}
       {me?.role === "family" && <HomeActivity className="order-3" />}
 
       {me?.role === "family" && <HomeWeek className="order-3" />}
