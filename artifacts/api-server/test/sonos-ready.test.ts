@@ -428,6 +428,17 @@ try {
   assert.ok(played.ok && played.playing === "Dinner", JSON.stringify(played));
   await relayPolled;
   assert.equal(spot.plays.length, 0, "Spotify Connect wasn't used");
+  // The household's Spotify is playing on a phone: a plain "play music here" doesn't cut it off.
+  groupOfRoom5e(SPORT).playback = "PLAYBACK_STATE_IDLE";
+  forgetSonosCache(H);
+  forgetMusicCache(H);
+  spot.active = { id: "phone", name: "Adam's iPhone", playing: true };
+  relayPolled = relayPoll(H, 1, relayRoomList, [], { waitMs: 50 });
+  played = await playIn(links(), [SPORT], plainPlay);
+  assert.ok(!played.ok && played.problem === "playing_elsewhere" && /iPhone/.test(played.reply), JSON.stringify(played));
+  assert.deepEqual(await relayPolled, [], "nothing sent to the speaker");
+  spot.active = null;
+  forgetMusicCache(H);
   // No household playlists to fall back on: it says so instead of claiming it played.
   groupOfRoom5e(SPORT).playback = "PLAYBACK_STATE_IDLE";
   forgetSonosCache(H);

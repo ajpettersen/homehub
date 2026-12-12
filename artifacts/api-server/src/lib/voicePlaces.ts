@@ -97,7 +97,11 @@ function sonosReply(error: unknown, rooms: PlaceRoom[]): string {
 }
 
 /** A failed room play, said aloud: Spotify's problems in voice words, Sonos's as the screen says them. */
+/** Problems playIn words itself (the relay's, nothing to play, music playing elsewhere): said as written. */
+const OWN_REPLY = new Set(["nothing_to_play", "playing_elsewhere", "rate_limited", "relay_timeout", "spotify_not_added", "speaker_unreachable", "unknown_room", "refused", "failed"]);
+
 function playProblemReply(played: Extract<PlayInResult, { ok: false }>, rooms: PlaceRoom[]): string {
+  if (OWN_REPLY.has(played.problem)) return played.reply;
   if (played.from === "spotify") return voiceMusicProblem(played.problem as SpotifyError["problem"]);
   return sonosReply(new SonosError(played.problem as SonosError["problem"], played.reply), rooms);
 }

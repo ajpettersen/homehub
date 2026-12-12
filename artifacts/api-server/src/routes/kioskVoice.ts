@@ -498,6 +498,8 @@ async function roomsMusicSource(scope: KioskScope, groups: Array<{ playback: str
   const config = spotifyConfig();
   const state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null) : null;
   if (state?.nowPlaying?.isPlaying) return { kind: "elsewhere", speaker: state.nowPlaying.speaker?.name ?? "another device" };
+  // Spotify not answering: it can't be told whether music plays elsewhere, so regroup as before rather than start.
+  if (!state || state.error) return { kind: "sonos" };
   return { kind: "start" };
 }
 
