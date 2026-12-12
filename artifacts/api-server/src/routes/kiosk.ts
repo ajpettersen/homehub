@@ -30,6 +30,7 @@ import { loadHatchAccount } from "../lib/hatchCredentials";
 import { getKioskWeather } from "../lib/kioskFeeds";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
+import { getSchoolSettings, getScreenLunches } from "../lib/schoolLunch";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete, reopenDueChoresIn } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
@@ -145,6 +146,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       await reopenDueChoresIn(scope.propertyIds)
         .catch(err => req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"));
     }
+    // Recess time and school lunch menus (Settings → Calendar & weather). Like
+    // the photo, a problem here never takes the screen down.
+    const school = getSchoolSettings(scope.householdId)
+      .then(async settings => ({
+        recess: settings.recess,
+        lunches: settings.lunchMenus.length ? await getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1)) : [],
+      }))
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
     const [members, chores, maintenance, meals, calendar, weather, photo, hatch, reminders] = await Promise.all([
       db.select({
         id: familyMembersTable.id,
@@ -238,6 +247,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekStart,
       weekEnd,
       weather,
+      school: await school,
       // Whether leaving the wall screen asks for a PIN (never the PIN itself).
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.
