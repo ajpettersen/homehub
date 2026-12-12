@@ -4,7 +4,7 @@ import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { listLeagues, loadKioskFantasy } from "../lib/espnFantasyLeagues";
 
-// The signed-in app's versions of the wall screen's Calendar and Teams tabs,
+// The signed-in app's versions of the wall screen's Calendar tab and Kids → Teams,
 // so the app offers what the screen does. Mounted after requireApprovedHousehold,
 // for family accounts (not cleaners). Read-only: they show what the wall
 // screen shows, through the same server code, and change nothing. The app
@@ -61,7 +61,7 @@ router.get("/app/calendar", async (req: Request, res: Response) => {
   }
 });
 
-/** The kids' fantasy teams, as the wall screen's Teams tab shows them. */
+/** The kids' fantasy teams, as the wall screen's Kids → Teams section shows them. */
 router.get("/app/teams", async (req: Request, res: Response) => {
   const scope = familyScope(res);
   if (!scope) return;

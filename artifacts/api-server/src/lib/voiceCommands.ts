@@ -721,10 +721,10 @@ function parseChoreComplete(text: string): VoiceAction | null {
 }
 
 // ---------------------------------------------------------------------------
-// Chore points (read-only). Asking for a reward is a tap on the Chores tab,
+// Chore points (read-only). Asking for a reward is a tap in Kids → Chores,
 // and only a parent changes points, in the signed-in app.
 
-export const REWARD_BY_TAP_REPLY = "To ask for a reward, tap Rewards on the Chores tab. A parent says yes or no in the HomeHub app.";
+export const REWARD_BY_TAP_REPLY = "To ask for a reward, tap Rewards on the Kids tab. A parent says yes or no in the HomeHub app.";
 export const POINTS_CHANGE_REPLY = "Only a parent can change points, in the HomeHub app.";
 /** Words that make "points" about the kids' fantasy teams, not chores. */
 const FANTASY_POINT_CUES = /\b(team|teams|matchup|fantasy|football|game|league|baseball|winning|losing|score|scored|scoring|playing|player|players|week)\b/;

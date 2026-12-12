@@ -368,7 +368,7 @@ function LeagueCard({ league, members, suggestion, onSuggestionDone, onChanged }
     const result = await send(`/api/fantasy/leagues/${league.id}/picks`, "PUT", { picks: chosen }).catch(() => null);
     setBusy(null);
     if (!result?.ok) { setMessage({ ok: false, text: errorText(result?.body ?? null, "Couldn't save the teams.") }); return; }
-    setMessage({ ok: true, text: "Saved. The wall screen's Teams tab shows them within a minute." });
+    setMessage({ ok: true, text: "Saved. The wall screen's Kids tab shows them under Teams within a minute." });
     await onChanged();
   };
 
@@ -515,7 +515,7 @@ export function WallScreenFantasySection() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Shows each kid's ESPN fantasy team on the wall screen's Teams tab: this week's score against their opponent,
+        Shows each kid's ESPN fantasy team on the wall screen's Kids tab, under Teams: this week's score against their opponent,
         their record and place in the league, and which players still have to play. Kids can also ask Talk
         "how's my team doing?". It only reads from ESPN; nothing on the wall screen can change a lineup or the league.
         Football and baseball leagues work. In baseball's off-season it shows how each team finished last season.

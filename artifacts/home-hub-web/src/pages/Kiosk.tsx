@@ -3,7 +3,7 @@ import { noteScreenTab } from "@/lib/kioskMic";
 import { personStyle } from "@/lib/personColors";
 import {
   CalendarDays, Check,
-  Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, X, Home, ListChecks, Loader2, Moon, Music, Trophy, UtensilsCrossed, Volume2, Wrench, WifiOff,
+  Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, X, Home, ListChecks, Loader2, Moon, Music, ShoppingCart, Smile, UtensilsCrossed, Volume2, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -28,10 +28,10 @@ import { CamerasTile, GroceryTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, Te
 import { loadKioskCameras, openKioskCamera, useKioskCameras } from "@/components/kiosk/KioskCameraView";
 import type { RingViewCamera } from "@/components/ring/RingLiveView";
 import { KioskThermostatAlertBanner, KioskThermostatsView, useKioskThermostats, type KioskThermostatsData } from "@/components/kiosk/KioskThermostats";
-import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
+import { FantasyTab, useKioskFantasy, type KioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { BabysitterTab, useKioskBabysitter } from "@/components/kiosk/KioskBabysitter";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
-import { KidRequestSheet, KidRequestsBar, type KioskGroceryRequest, type KioskKid } from "@/components/kiosk/KidRequests";
+import { GroceryAskLine, KID_BAR_HEIGHT, KidRequestSheet, KidRequestsBar, useGroceryOnTheWay, type KioskGroceryRequest, type KioskKid } from "@/components/kiosk/KidRequests";
 import { UpForGrabsSheet, type KioskPosting } from "@/components/kiosk/UpForGrabs";
 import {
   CalendarTab, PeopleDots, WORK_TITLE, WorkMark, calendarColors, colorOf, isWorkEvent, type CalendarColor, type KioskCalendar, type KioskEvent,
@@ -39,6 +39,7 @@ import {
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 import { FILL_PARTS_EXTRA, NEXT_DAYS_HEIGHT, TodayWeather, WeatherPicture, dayParts, recessWeather, todayWeatherHeight, weatherWord, type KioskWeather } from "@/components/kiosk/KioskWeather";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
+import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { LunchCard, isSchoolDay, lunchCardHeight, lunchesToShow, type KioskSchool } from "@/components/kiosk/KioskLunch";
 
@@ -80,7 +81,8 @@ interface KioskSummary {
   upForGrabs?: KioskPosting[];
 }
 
-type Tab = "home" | "sitter" | "calendar" | "chores" | "meals" | "teams" | "music";
+// Kids holds chores, the kids' fantasy teams and grocery asks, as sections (components/kiosk/KioskKids.tsx).
+type Tab = "home" | "sitter" | "calendar" | "kids" | "meals" | "music";
 type LoadState =
   | { kind: "loading" }
   | { kind: "needsPairing"; message?: string }
@@ -107,10 +109,8 @@ const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
   // Only while a parent has the Babysitter tab switched on (People → Babysitter info).
   { id: "sitter", label: "Sitter", Icon: Baby },
   { id: "calendar", label: "Calendar", Icon: CalendarDays },
-  { id: "chores", label: "Chores", Icon: ListChecks },
+  { id: "kids", label: "Kids", Icon: Smile },
   { id: "meals", label: "Meals", Icon: UtensilsCrossed },
-  // Only when a parent has picked fantasy teams (Settings → Fantasy teams).
-  { id: "teams", label: "Teams", Icon: Trophy },
   { id: "music", label: "Music", Icon: Music },
 ];
 
@@ -800,7 +800,7 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
   const choresTile: HomeTileItem = {
     key: "chores",
     node: (size, width) => (
-      <TileShell size={size} glass={GLASS} tone={TONES.secondary} icon={<ListChecks />} label={choresByPerson.length ? "Chores left" : "Chores"} onClick={() => onOpen("chores")}>
+      <TileShell size={size} glass={GLASS} tone={TONES.secondary} icon={<ListChecks />} label={choresByPerson.length ? "Chores left" : "Chores"} onClick={() => onOpen("kids")}>
         {choresByPerson.length === 0 ? (
           <span className={`block truncate ${value}`}>All done 🎉</span>
         ) : width < (size === "row" ? 60 : 130) + 64 * choresByPerson.length ? (
@@ -909,7 +909,7 @@ function HomeChores({ summary, height, onOpen }: { summary: KioskSummary; height
         <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.secondary}`}><ListChecks className="h-[1.1rem] w-[1.1rem]" /></span>
         <span className="flex-1 truncate">Chores today</span>
         {hidden > 0 ? (
-          <button type="button" onClick={() => onOpen("chores")} className={`-mr-2 flex h-12 shrink-0 items-center gap-1.5 rounded-2xl px-3 normal-case tracking-normal text-primary active:bg-primary/10 ${KIOSK_TEXT.button}`}>
+          <button type="button" onClick={() => onOpen("kids")} className={`-mr-2 flex h-12 shrink-0 items-center gap-1.5 rounded-2xl px-3 normal-case tracking-normal text-primary active:bg-primary/10 ${KIOSK_TEXT.button}`}>
             +{hidden} more <ChevronRight className="h-5 w-5" />
           </button>
         ) : (
@@ -1293,12 +1293,12 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
         {points && kids.length > 0 && shape.wide ? (
           <div className="flex shrink-0 items-center gap-4 border-b border-border/60">
             <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={() => setRewardsOpen(true)} /></div>
-            <KidRequestsBar inline waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />
+            <KidRequestsBar inline grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />
           </div>
         ) : (
           <>
             {points && <PointsBar points={points} onOpen={() => setRewardsOpen(true)} />}
-            {kids.length > 0 && <KidRequestsBar waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />}
+            {kids.length > 0 && <KidRequestsBar grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />}
           </>
         )}
         {rows.length === 0
@@ -1306,6 +1306,72 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
           : <PagedList rows={rows} pager={pagerFor(shape)} />}
       </section>
       {sheet}
+    </>
+  );
+}
+
+const GROCERY_ROW = 64;
+
+/** The Kids tab: Chores, Teams and Grocery, switched by a row of big buttons (none when Chores is all there is). */
+function KidsTab({ sections, section, onSection, summary, shape, onRefresh, fantasy }: {
+  sections: KidsSection[]; section: KidsSection; onSection: (section: KidsSection) => void;
+  summary: KioskSummary; shape: ScreenShape; onRefresh: () => void; fantasy: KioskFantasy;
+}) {
+  const onTheWay = useGroceryOnTheWay();
+  const live = fantasy.teams.some(entry => (entry.matchup?.playingNow ?? 0) > 0);
+  const waiting = (summary.groceryRequests?.length ?? 0) + onTheWay.length;
+  const body = section === "teams"
+    ? <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />
+    : section === "grocery"
+      ? <GrocerySection summary={summary} shape={shape} onRefresh={onRefresh} onTheWay={onTheWay} />
+      : <ChoresTab summary={summary} shape={shape} onRefresh={onRefresh} />;
+  if (sections.length < 2) return body;
+  // A short, wide window has width to spare and no height: the switch becomes a
+  // column on the left, so Teams' starters and the lists keep the whole height.
+  const rail = shape.short && shape.wide;
+  return (
+    <div className={`flex h-full min-h-0 gap-3 ${rail ? "flex-row" : "flex-col"}`}>
+      <KidsSectionSwitch sections={sections} current={section} onSelect={onSection} glass={GLASS} live={live} waiting={waiting} compact={shape.compact} vertical={rail} />
+      <div className="min-h-0 min-w-0 flex-1">{body}</div>
+    </div>
+  );
+}
+
+/** Grocery asks waiting for a parent, and the button that asks for one more (the same sheet as Home's Grocery ask tile). */
+function GrocerySection({ summary, shape, onRefresh, onTheWay }: {
+  summary: KioskSummary; shape: ScreenShape; onRefresh: () => void; onTheWay: KioskGroceryRequest[];
+}) {
+  const [asking, setAsking] = useState(false);
+  const kids = summary.kids ?? [];
+  const saved = summary.groceryRequests ?? [];
+  const rows = useMemo<PagedRow[]>(() => [...saved, ...onTheWay].map(request => ({
+    key: request.id,
+    height: GROCERY_ROW,
+    node: (
+      <div className="flex w-full items-center gap-3">
+        <ShoppingCart className="h-6 w-6 shrink-0 text-emerald-700 dark:text-emerald-300" aria-hidden="true" />
+        <span className={`min-w-0 flex-1 truncate ${shape.compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row}`}>{request.text}</span>
+        {request.personName && <span className="max-w-[40%] shrink-0 truncate text-base text-muted-foreground">{request.personName}</span>}
+      </div>
+    ),
+  })), [saved, onTheWay]);
+  // Never taller than its rows need, so a couple of asks don't sit in a screen-high
+  // card (padding and border, the ask line, the heading, the rows).
+  const maxHeight = rows.length ? 26 + KID_BAR_HEIGHT + 8 + 48 + rows.length * GROCERY_ROW : undefined;
+  return (
+    <>
+      <section className={`flex flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${rows.length === 0 ? "" : "h-full"} ${GLASS}`} style={{ maxHeight }}>
+        <GroceryAskLine onAsk={() => setAsking(true)} />
+        {rows.length === 0
+          ? <div className={`flex h-20 shrink-0 items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing waiting for a parent.</div>
+          : <>
+              <h2 className={`flex h-12 shrink-0 items-center text-muted-foreground ${KIOSK_TEXT.label}`}>Waiting for a parent · {rows.length}</h2>
+              <PagedList rows={rows} pager={pagerFor(shape)} />
+            </>}
+      </section>
+      {asking && kids.length > 0 && (
+        <KidRequestSheet mode="grocery" kids={kids} waiting={saved} compact={shape.compact} onClose={() => setAsking(false)} onDone={onRefresh} />
+      )}
     </>
   );
 }
@@ -1724,10 +1790,15 @@ export default function Kiosk() {
   const webPlayback = useWebPlayback(() => undefined);
   const canPlayHere = signedInToApp && canPlayInThisBrowser();
   const [tab, setTab] = useState<Tab>("home");
+  // Which section the Kids tab shows. Kept while the screen is in use (a kid
+  // checking scores isn't sent back to Chores on every tab switch); going back
+  // to Home after a while untouched resets it to Chores.
+  const [kidsSection, setKidsSection] = useState<KidsSection>("chores");
   // Crashes go to the server log: which tab, and errors that escape React.
   // Set while rendering (a plain assignment), so a crash on the first draw
-  // already knows its tab.
-  setCrashReportTab(tab);
+  // already knows its tab. Kids names its section ("kids-teams"): the log
+  // takes only letters and hyphens.
+  setCrashReportTab(tab === "kids" ? `kids-${kidsSection}` : tab);
   useEffect(() => listenForKioskErrors(), []);
   // Home's own feeds live here, so going back to Home shows what's known at once (polling music only on Home).
   const homeMusic = useQuickMusic(state.kind === "ready" && tab === "home");
@@ -1752,13 +1823,16 @@ export default function Kiosk() {
     thermostats: homeThermostats === firstThermostats.current && !homeFeedsWaited,
     cameras: camerasLoading && !homeFeedsWaited,
   };
-  // For the anonymous wake numbers in the voice log (which tab the name was said on).
-  useEffect(() => noteScreenTab(tab), [tab]);
+  // For the anonymous wake numbers in the voice log (which tab the name was said on; Kids by section, as before).
+  useEffect(() => noteScreenTab(tab === "kids" ? (kidsSection === "grocery" ? "chores" : kidsSection) : tab), [tab, kidsSection]);
   // Guided cooking for one of this week's meals (read-only; its timers are the screen's own).
   const [cooking, setCooking] = useState<{ id: string; meal: string } | null>(null);
-  const fantasy = useKioskFantasy(tab === "teams");
+  const fantasy = useKioskFantasy(tab === "kids" && kidsSection === "teams");
   const babysitter = useKioskBabysitter(tab === "sitter");
-  const tabs = TABS.filter(t => (t.id !== "teams" || fantasy.configured) && (t.id !== "sitter" || babysitter.on));
+  const tabs = TABS.filter(t => t.id !== "sitter" || babysitter.on);
+  // Kids' sections: Teams once a parent set up fantasy teams, Grocery when there are kids to ask.
+  const kidsSections: KidsSection[] = ["chores", ...(fantasy.configured ? ["teams" as const] : []), ...(state.kind === "ready" && state.summary.kids?.length ? ["grocery" as const] : [])];
+  const kidsSectionShown: KidsSection = kidsSections.includes(kidsSection) ? kidsSection : "chores";
   // Switched off (or its time ran out) while open: back to Home.
   useEffect(() => { if (tab === "sitter" && !babysitter.on) setTab("home"); }, [tab, babysitter.on]);
   const [offline, setOffline] = useState(false);
@@ -1843,7 +1917,7 @@ export default function Kiosk() {
   useEffect(() => {
     if (tab === "home") return;
     const timer = window.setInterval(() => {
-      if (Date.now() - lastTouch.current > BACK_TO_HOME_MS) setTab("home");
+      if (Date.now() - lastTouch.current > BACK_TO_HOME_MS) { setTab("home"); setKidsSection("chores"); }
     }, 10_000);
     return () => window.clearInterval(timer);
   }, [tab]);
@@ -1892,9 +1966,12 @@ export default function Kiosk() {
     onChanged: () => void load(),
     // After a voice command, show what it did (music, chores…), if this screen has that tab.
     onShowTab: next => {
-      if (!tabs.some(item => item.id === next)) return;
+      const [nextTab, section] = next.split("/") as [Tab, KidsSection | undefined];
+      if (!tabs.some(item => item.id === nextTab)) return;
+      if (section && !kidsSections.includes(section)) return;
       lastTouch.current = Date.now();
-      setTab(next);
+      if (section) setKidsSection(section);
+      setTab(nextTab);
     },
   });
   // Hearing its name opens Talk, like tapping it. Not while Talk, the PIN pad or a ringing timer is up.
@@ -1974,9 +2051,18 @@ export default function Kiosk() {
         <KioskTabBoundary key={tab} glass={GLASS}>
         {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} />}
         {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
-        {tab === "chores" && <ChoresTab summary={summary} shape={shape} onRefresh={() => void load()} />}
+        {tab === "kids" && (
+          <KidsTab
+            sections={kidsSections}
+            section={kidsSectionShown}
+            onSection={setKidsSection}
+            summary={summary}
+            shape={shape}
+            onRefresh={() => void load()}
+            fantasy={fantasy}
+          />
+        )}
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} onCook={meal => setCooking({ id: meal.id, meal: meal.meal })} />}
-        {tab === "teams" && <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />}
         {tab === "sitter" && babysitter.on && <BabysitterTab babysitter={babysitter} kit={{ GLASS, PagedList }} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
         </KioskTabBoundary>

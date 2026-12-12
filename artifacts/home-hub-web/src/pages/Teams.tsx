@@ -6,7 +6,7 @@ import { AlertTriangle, Loader2, Settings as SettingsIcon, Trophy } from "lucide
 import { useGetMe, getGetMeQueryKey } from "@workspace/api-client-react";
 import type { KioskFantasy, KioskFantasyEntry } from "@/components/kiosk/KioskFantasy";
 
-// The kids' ESPN fantasy teams, as the wall screen's Teams tab shows them,
+// The kids' ESPN fantasy teams, as the wall screen's Kids → Teams section shows them,
 // through /api/app/teams (read-only, same server code). The sidebar only
 // lists this page once a parent has picked teams in Settings → Fantasy teams.
 

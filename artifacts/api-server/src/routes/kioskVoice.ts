@@ -360,7 +360,7 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
 
 /**
  * "Add Takis to the grocery list for Holden." Nothing joins a list here: it
- * files the same ask a kid types on the Chores tab, which a parent approves
+ * files the same ask a kid types in Kids → Grocery, which a parent approves
  * or declines in the app. The person named must be one of the household's
  * family members; the words go through the same plain-text check and
  * moderation (failing closed) and the same caps, plus voice's own daily one.
@@ -382,7 +382,7 @@ async function askForGrocery(action: Extract<VoiceAction, { type: "grocery.ask" 
   if (!result.ok) {
     const reply = result.status === 422 ? "That one can't go on the list. Try different words."
       : result.status === 429 || result.status === 409 ? result.error
-      : "Sorry, I couldn't pass that on. Try it on the Chores tab with Grocery ask.";
+      : "Sorry, I couldn't pass that on. Try it on the Kids tab, under Grocery.";
     return { ok: false as const, reply };
   }
   // Home → Activity, the same entry a typed ask makes.
