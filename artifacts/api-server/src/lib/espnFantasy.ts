@@ -154,7 +154,7 @@ export class EspnError extends Error {
 export function problemMessage(problem: EspnProblem): string {
   switch (problem) {
     case "private": return "Ask a parent to connect ESPN in HomeHub Settings.";
-    case "login_rejected": return "Ask a parent to reconnect ESPN.";
+    case "login_rejected": return "Fantasy scores need a parent to reconnect them in HomeHub.";
     case "not_found": return "ESPN can't find this league for this season.";
     case "unsupported": return "Only football and baseball leagues can be shown so far.";
     default: return "ESPN isn't answering right now. Showing the last scores we had.";

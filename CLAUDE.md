@@ -1609,6 +1609,36 @@ wallet money, reward approvals and kids' requests. Things to know:
   account (`household_activity_reads`); your own actions never show as new.
   Test: `test:household-activity`.
 
+## Connections health ("sign in again")
+
+`lib/connectionHealth.ts` reports which linked services need a parent:
+Spotify, Sonos, the wall screen app's relay, ecobee, Honeywell, SimpliSafe,
+Ring, Hatch, calendar links and ESPN fantasy. A lost ecobee or Honeywell
+sign-in is reported only here; the thermostat alert check (every 10 minutes)
+runs this registry so it's reported even with nobody in the app, and it
+never takes a temperature alert down. Things to know:
+
+- **It never calls a provider.** Each check reads what HomeHub already
+  stored: a `needs_reconnect` flag, Spotify's granted scopes, the relay's
+  `last_seen_at`, or what the server remembers about a recent failure (Hatch
+  refusing the saved password, a calendar link failing every read for 6
+  hours). The memory-only ones start fresh after a restart.
+- **A new connection is one entry in `CONNECTION_CHECKS`**: its id, label,
+  Settings section and the wall-screen feature it breaks.
+- Parents and admins see it in the signed-in app (`GET
+  /api/connections/health`, everyone else gets an empty list): a banner on
+  every page except Settings, a red count on Settings, a note on the
+  affected Settings tiles, and one Home → Activity item per break
+  (`connection.broken`, adults only, kept until fixed, deleted on reconnect).
+- **The wall screen gets no list.** Its lines stay plain ("Music needs a
+  parent to reconnect it in HomeHub"), with no service name or menu path,
+  and the kiosk summary carries at most a yes/no per feature it already
+  shows (`calendar.needsParent`). Don't add a route under `/api/kiosk` that
+  lists connections.
+- It doesn't send phone notifications yet. Web push exists (Settings →
+  Notifications, `notifications.ts` + `notificationPlanner.ts`), but nothing
+  plans a push for a broken connection. Test: `test:connection-health`.
+
 ## Data model gotchas
 
 - **Duplicate family members.** Before 2026-12-11 the first owner's sign-in

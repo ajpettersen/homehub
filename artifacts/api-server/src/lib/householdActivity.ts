@@ -34,6 +34,8 @@ export const ACTIVITY_KINDS = [
   "request.grocery", "request.reward",
   "camera.viewed",
   "thermostat.low", "thermostat.high", "thermostat.offline", "thermostat.ok",
+  // Written only by lib/connectionHealth.ts: one row per break, deleted on reconnect.
+  "connection.broken",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
@@ -45,6 +47,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "camera.viewed",
   // Whether a house is cold, hot or not reporting can say it's empty.
   "thermostat.low", "thermostat.high", "thermostat.offline", "thermostat.ok",
+  // Which services the house uses and that one is down: parents' business.
+  "connection.broken",
 ]);
 
 /** Where a tap on the item goes in the app. */
@@ -69,6 +73,8 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "thermostat.high": "/settings?section=thermostats",
   "thermostat.offline": "/settings?section=thermostats",
   "thermostat.ok": "/settings?section=thermostats",
+  // The real row links to that connection's Settings card (lib/connectionHealth.ts).
+  "connection.broken": "/settings",
 };
 
 /** Repeats by the same person with the same key within this window become one item. */
@@ -232,9 +238,18 @@ export function activityText(item: {
       ? `can't reach ${item.target ?? "the thermostats"}: reconnect in Settings → Thermostats`
       : `${item.target ?? "a thermostat"} hasn't reported for hours`;
     case "thermostat.ok": return `${item.target ?? "a thermostat"} is back to normal${item.detail ? ` (${item.detail})` : ""}`;
+    // The actor is the service ("Spotify"); detail is the problem.
+    case "connection.broken": return CONNECTION_TEXT[item.detail ?? ""] ?? "needs a parent to look at it";
     default: return "did something";
   }
 }
+
+const CONNECTION_TEXT: Record<string, string> = {
+  reconnect: "needs you to sign in again",
+  update: "needs a fresh sign-in for Play on this computer",
+  offline: "hasn't checked in for a while",
+  failing: "keeps failing to load",
+};
 
 const lastPrune = new Map<number, number>();
 /** Drops items older than KEEP_DAYS, at most hourly per household. Never throws. */
@@ -244,6 +259,8 @@ export async function pruneActivity(householdId: number, now = Date.now()): Prom
   try {
     await db.delete(householdActivityTable).where(and(
       eq(householdActivityTable.householdId, householdId),
+      // A break stays listed until it's fixed, however long that takes.
+      sql`${householdActivityTable.kind} <> 'connection.broken'`,
       lt(householdActivityTable.updatedAt, new Date(now - KEEP_DAYS * 24 * 60 * 60 * 1000)),
     ));
   } catch (err) {

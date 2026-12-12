@@ -14,7 +14,8 @@
 // Busy and long include hourly weather (snow at recess), "Brody's recess" at 1 PM and Brody's school lunch.
 // It also fakes Home's Music tile (/api/kiosk/music: three kids' tagged playlists, something playing on the
 // Sport Court) and Temperature tile (/api/kiosk/thermostats), except in "empty". window.__kioskFakeCold = true
-// makes the cabin 48°, for Home's alert line.
+// makes the cabin 48°, for Home's alert line. window.__kioskFakeSignIn = true adds the "Thermostats need a
+// parent to reconnect them" line (a lost ecobee/Honeywell sign-in), alone or with the cold cabin.
 // Reload the page to go back to real data.
 (() => {
   if (window.__kioskFakeTime && !window.__RealDate) {
@@ -51,6 +52,7 @@
       return fakeJson({
         thermostats: [t("Main floor", "Home", 69, 68, "heating", true), t("Upstairs", "Home", 67, 66, "idle", false), cabin],
         alerts: cold ? [{ name: "Living room", place: "Cabin", kind: "low", temperature: 48, unit: "F" }] : [],
+        needsParent: window.__kioskFakeSignIn === true,
       });
     }
     const response = await real(input, init);

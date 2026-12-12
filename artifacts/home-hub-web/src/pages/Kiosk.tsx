@@ -877,6 +877,9 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   const [sheet, setSheet] = useState<"grocery" | "thermostats" | null>(null);
   const kids = summary.kids ?? [];
   const alerts = thermostats.alerts;
+  // A thermostat sign-in a parent must fix (a yes/no; the line never names the service).
+  const thermostatsNeedParent = thermostats.needsParent === true;
+  const showAlertLine = alerts.length > 0 || thermostatsNeedParent;
   const today = summary.today;
   const tomorrow = addDays(today, 1);
   const colors = useMemo(() => calendarColors(summary.calendar), [summary.calendar]);
@@ -946,7 +949,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   // timers, dinner and chores, what's coming up, the forecast. Whatever's
   // left grows the clock and weather.
   // A thin line for something that needs a look (a cold cabin) comes first, above everything.
-  const alertHeight = alerts.length ? KIOSK_TAP + HOME_GAP : 0;
+  const alertHeight = showAlertLine ? KIOSK_TAP + HOME_GAP : 0;
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - alertHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileSet = homeTileItems({
     summary, compact, onOpen, music, readings: thermostats,
@@ -1088,7 +1091,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   const tiles = showTiles && <HomeTileGrid items={portraitTiles} size="slim" cols={2} height={portraitTilesHeight} width={width} />;
   const rowTiles = showRow ? rowTilesFor(tileSet, rowCols, homeChoresHeight !== undefined) : [];
   const tileRow = showRow && <HomeTileGrid items={rowTiles} size="row" cols={rowTiles.length} height={rowTileHeight} width={width} />;
-  const alertLine = alerts.length > 0 && <KioskThermostatAlertBanner alerts={alerts} onOpen={() => setSheet("thermostats")} />;
+  const alertLine = showAlertLine && <KioskThermostatAlertBanner alerts={alerts} needsParent={thermostatsNeedParent} onOpen={() => setSheet("thermostats")} />;
   const sheetNode = sheet === "grocery" && kids.length ? (
     <KidRequestSheet mode="grocery" kids={kids} waiting={summary.groceryRequests ?? []} compact={compact} onClose={() => setSheet(null)} onDone={onRefresh} />
   ) : null;

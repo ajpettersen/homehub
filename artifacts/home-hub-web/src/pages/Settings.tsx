@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useConnectionProblems } from "@/components/connections/ConnectionsBanner";
 import { Bone } from "@/components/brand/PageSkeleton";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import {
@@ -52,6 +53,7 @@ import {
   Sandwich,
   Timer,
   ShoppingBasket,
+  AlertTriangle,
 } from "lucide-react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -612,6 +614,9 @@ export default function Settings() {
       icon: <Sparkle className="h-6 w-6" />, tone: TILE_TONES.amber, content: null },
   ];
   const visibleSections = sections.filter(section => section.show !== false);
+  // Linked services that need a parent, marked on their tiles and at the top of their page.
+  const connectionProblems = useConnectionProblems();
+  const problemsIn = (sectionId: string) => connectionProblems.filter(problem => problem.settingsSection === sectionId);
   // Spotify and Sonos send people back with ?spotify=… / ?sonos=…, which belong
   // to Music now (older links say wall-screen, or have no section at all).
   const backFromMusicSignIn = searchParams.has("spotify") || searchParams.has("sonos");
@@ -634,6 +639,14 @@ export default function Settings() {
             <h1 className="font-serif text-4xl md:text-5xl font-bold text-foreground tracking-tight">{current.title}</h1>
             <p className="text-muted-foreground mt-1 font-medium">{current.description}</p>
           </div>
+          {problemsIn(current.id).length > 0 && (
+            <div role="status" className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden />
+              <ul className="space-y-1 font-semibold">
+                {problemsIn(current.id).map(problem => <li key={`${problem.id}:${problem.problem}`}>{problem.message}. Fix it below.</li>)}
+              </ul>
+            </div>
+          )}
           {current.content}
         </SectionPageContext.Provider>
       ) : (
@@ -661,6 +674,12 @@ export default function Settings() {
                       <span className="min-w-0 flex-1">
                         <span className="block text-base font-bold text-foreground">{section.title}</span>
                         <span className="mt-0.5 block text-sm leading-snug text-muted-foreground">{section.description}</span>
+                        {problemsIn(section.id).length > 0 && (
+                          <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-bold text-destructive">
+                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+                            {problemsIn(section.id).map(problem => problem.label).join(", ")} {problemsIn(section.id).length === 1 ? "needs" : "need"} you
+                          </span>
+                        )}
                       </span>
                       <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
                     </button>

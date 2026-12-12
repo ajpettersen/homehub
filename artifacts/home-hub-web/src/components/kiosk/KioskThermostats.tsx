@@ -29,7 +29,8 @@ export interface KioskThermostat {
 
 export interface KioskThermostatAlert { name: string; place: string; kind: KioskAlertKind; temperature: number | null; unit: "F" | "C" }
 
-export interface KioskThermostatsData { thermostats: KioskThermostat[]; alerts: KioskThermostatAlert[] }
+/** `needsParent`: a thermostat service stopped accepting HomeHub's sign-in (just a yes/no; missing from older servers). */
+export interface KioskThermostatsData { thermostats: KioskThermostat[]; alerts: KioskThermostatAlert[]; needsParent?: boolean }
 
 const EMPTY: KioskThermostatsData = { thermostats: [], alerts: [] };
 const POLL_MS = 5 * 60_000;
@@ -103,19 +104,20 @@ export function formatMainTemp(t: KioskThermostat): { temp: string; status: stri
 
 export function alertSentence(alert: KioskThermostatAlert): string {
   const where = `${alert.place} · ${alert.name}`;
-  // The server's alert for a provider that stopped accepting HomeHub's sign-in.
-  if (alert.kind === "offline" && alert.name.endsWith(" sign-in")) return `${alert.name.replace(/ sign-in$/, "")} thermostats aren't being watched`;
   if (alert.kind === "offline") return `${where} isn't reporting`;
   const temp = kioskDegrees(alert.temperature, alert.unit);
   return alert.kind === "low" ? `${where} is down to ${temp}` : `${where} is up to ${temp}`;
 }
 
 /** One line across the screen: the most urgent alert (cold first). Tap opens the thermostats. */
-export function KioskThermostatAlertBanner({ alerts, onOpen }: { alerts: KioskThermostatAlert[]; onOpen?: () => void }) {
-  if (alerts.length === 0) return null;
+export const NEEDS_PARENT_LINE = "Thermostats need a parent to reconnect them in HomeHub";
+
+export function KioskThermostatAlertBanner({ alerts, needsParent = false, onOpen }: { alerts: KioskThermostatAlert[]; needsParent?: boolean; onOpen?: () => void }) {
+  if (alerts.length === 0 && !needsParent) return null;
   const order: KioskAlertKind[] = ["low", "high", "offline"];
-  const first = [...alerts].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))[0];
-  const more = alerts.length - 1;
+  // A temperature problem comes first; the sign-in line (no service name) after.
+  const first = alerts.length > 0 ? [...alerts].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))[0] : null;
+  const more = alerts.length - 1 + (needsParent && first ? 1 : 0);
   return (
     <button
       type="button"
@@ -125,8 +127,8 @@ export function KioskThermostatAlertBanner({ alerts, onOpen }: { alerts: KioskTh
       className="flex w-full min-w-0 items-center gap-3 rounded-2xl bg-red-600 px-4 text-left text-white shadow-lg active:scale-[0.99]"
       data-testid="kiosk-thermostat-alert"
     >
-      {first.kind === "offline" ? <WifiOff className="h-6 w-6 shrink-0" /> : <AlertTriangle className="h-6 w-6 shrink-0" />}
-      <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row}`}>{alertSentence(first)}</span>
+      {!first || first.kind === "offline" ? <WifiOff className="h-6 w-6 shrink-0" /> : <AlertTriangle className="h-6 w-6 shrink-0" />}
+      <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row}`}>{first ? alertSentence(first) : NEEDS_PARENT_LINE}</span>
       {more > 0 && <span className={`shrink-0 ${KIOSK_TEXT.meta} text-white/85`}>+{more} more</span>}
     </button>
   );
@@ -298,7 +300,9 @@ export function KioskThermostatsView({ data, onBack, glass = "bg-white/60 backdr
         </h2>
         {asOf && <span className={`shrink-0 ${KIOSK_TEXT.meta} ${ON_PHOTO} text-white/90`}>Updated {asOf}</span>}
       </div>
+      {/* Here each gets its own line, so Home's "+1 more" is spelled out. */}
       {data.alerts.length > 0 && <div className="shrink-0"><KioskThermostatAlertBanner alerts={data.alerts} /></div>}
+      {data.needsParent && <div className="shrink-0"><KioskThermostatAlertBanner alerts={[]} needsParent /></div>}
       {list.length === 0 ? (
         <p className={`shrink-0 rounded-3xl px-5 py-4 ${glass} ${KIOSK_TEXT.body} text-muted-foreground`}>No thermostats yet. A parent can connect them in the HomeHub app.</p>
       ) : (

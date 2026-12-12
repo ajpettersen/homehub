@@ -8,7 +8,7 @@ import type { ThermostatReading } from "../src/lib/honeywellClient";
 // The alert module loads the database client, which wants a URL; nothing here connects.
 process.env.DATABASE_URL ??= "postgres://test:test@127.0.0.1:1/none";
 const {
-  DEFAULT_HIGH_F, DEFAULT_LOW_F, OFFLINE_AFTER_MS, alertView, evaluateThermostat, settingsOrDefaults, shapeKioskThermostats,
+  DEFAULT_HIGH_F, DEFAULT_LOW_F, OFFLINE_AFTER_MS, alertView, evaluateThermostat, goneAlertKeys, settingsOrDefaults, shapeKioskThermostats,
 } = await import("../src/lib/thermostatAlerts");
 const { cachedThermostatEntries, signInAlertKey } = await import("../src/lib/thermostats");
 
@@ -89,11 +89,30 @@ const picked = shapeKioskThermostats(entries, new Map([[KEY_CABIN, settingsOrDef
 assert.deepEqual(picked.thermostats.map(t => t.main), [false, true], "Settings' pick wins");
 assert.equal(shapeKioskThermostats(Array.from({ length: 12 }, (_, i) => ({ ...entries[0], key: String(i).padStart(22, "x") })), new Map(), []).thermostats.length, 8, "at most 8, so the screen never has to scroll");
 
-// A lost sign-in becomes an alert with a key the database accepts, one per household and provider.
+// The key the old sign-in alerts used (still cleared by the check; lib/connectionHealth.ts reports sign-ins now).
 assert.match(signInAlertKey(1, "honeywell"), /^[A-Za-z0-9_-]{22}$/);
 assert.notEqual(signInAlertKey(1, "honeywell"), signInAlertKey(1, "ecobee"));
 assert.notEqual(signInAlertKey(1, "honeywell"), signInAlertKey(2, "honeywell"));
 const checker = readFileSync(path.join(src, "lib/thermostatAlerts.ts"), "utf8");
-assert.match(checker, /!failed && needsReconnect\.length === 0/, "a signed-out provider never clears its thermostats' alerts");
+assert.match(checker, /goneAlertKeys\(active, seen, \{ failed, needsReconnect \}\)/, "the check uses the rule tested below: a signed-out provider never clears its thermostats' alerts");
+
+// ── a lost sign-in never takes a temperature alert down ──────────────────────
+// The cabin is cold (an active "low" alert), then Honeywell stops accepting
+// HomeHub's sign-in: its thermostats drop out of the readings, but the alert stays.
+{
+  const coldCabin = [{ thermostatKey: "cabin-living-room" }, { thermostatKey: "home-hall" }];
+  const seenWhileSignedOut = new Set(["home-hall"]); // only ecobee's thermostats came back
+  assert.deepEqual(goneAlertKeys(coldCabin, seenWhileSignedOut, { failed: false, needsReconnect: ["honeywell"] }), [], "signed out: the cabin's alert stays up");
+  assert.deepEqual(goneAlertKeys(coldCabin, seenWhileSignedOut, { failed: true, needsReconnect: [] }), [], "provider down: stays up too");
+  // Only when every provider answered and the thermostat really is gone is its alert dropped.
+  assert.deepEqual(goneAlertKeys(coldCabin, seenWhileSignedOut, { failed: false, needsReconnect: [] }), ["cabin-living-room"]);
+  assert.deepEqual(goneAlertKeys(coldCabin, new Set(["home-hall", "cabin-living-room"]), { failed: false, needsReconnect: [] }), []);
+}
+// The check no longer raises its own sign-in alert: connections health reports it, run from this same timer, before old sign-in rows are cleared.
+{
+  const check = shaper.slice(shaper.indexOf("export async function checkHousehold"), shaper.indexOf("// ── the timer"));
+  assert.ok(!/kind: "offline",\s*name: `\$\{/.test(check) && !/detail: "sign-in"/.test(check), "no sign-in alert row or activity of its own");
+  assert.ok(check.indexOf("syncConnectionActivity(") > -1 && check.indexOf("syncConnectionActivity(") < check.indexOf("signInKeys.includes"), "registry first, then old rows cleared: never a gap");
+}
 
 console.log("thermostat-alerts tests passed");
