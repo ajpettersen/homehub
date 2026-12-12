@@ -20,7 +20,7 @@ import {
   ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
 } from "@/components/kiosk/KioskReminders";
 import { KioskCooking } from "@/components/kiosk/KioskCooking";
-import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerGrid, TimerStrip, fitTimers, useKioskTimers, type KioskTimer } from "@/components/kiosk/KioskTimers";
+import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerFocus, TimerGrid, TimerStrip, fitTimers, useKioskTimers, type KioskTimer } from "@/components/kiosk/KioskTimers";
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
 import { MusicTab, useQuickMusic, type QuickMusic } from "@/components/kiosk/KioskMusic";
@@ -927,9 +927,9 @@ function DayHeading({ children }: { children: React.ReactNode }) {
   return <p className={`w-full pt-2 text-muted-foreground ${KIOSK_TEXT.label}`}>{children}</p>;
 }
 
-function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh, music, thermostats, cameras, pending, answered }: {
+function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
-  timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onRefresh: () => void;
+  timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onOpenTimer: (id: string) => void; onRefresh: () => void;
   /** Home's feeds live in Kiosk, so coming back to Home doesn't start them over. */
   music: QuickMusic; thermostats: KioskThermostatsData; cameras: RingViewCamera[]; pending: HomePending;
   /** Both feeds really answered (not just waited out): only then is what Home shows worth remembering. */
@@ -1170,7 +1170,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
     </section>
   );
   const timerGrid = timerLayout && (
-    <TimerGrid timers={timers} onRemove={onRemoveTimer} cols={timerLayout.cols} size={timerLayout.size} shown={timerLayout.shown} glass={GLASS} />
+    <TimerGrid timers={timers} onRemove={onRemoveTimer} onOpen={onOpenTimer} cols={timerLayout.cols} size={timerLayout.size} shown={timerLayout.shown} glass={GLASS} />
   );
   const splitWide = wide && width >= HOME_WIDE_SPLIT_MIN_WIDTH;
   const leftWidth = !wide ? width : splitWide ? (width - HOME_GAP) * 5 / 11 : (width - HOME_GAP) / 2;
@@ -1767,7 +1767,12 @@ export default function Kiosk() {
   const loadedDay = useRef<string | null>(null);
   const lastTouch = useRef(Date.now());
   const timeZone = useMemo(() => getResolvedTimeZone(), []);
-  const { timers, start: startTimer, remove: removeTimer, addMinute } = useKioskTimers();
+  const { timers, start: startTimer, remove: removeTimer, adjust: adjustTimer } = useKioskTimers();
+  // The timer shown big (TimerFocus), by id; closes when that timer is gone.
+  const [openTimer, setOpenTimer] = useState<string | null>(null);
+  useEffect(() => {
+    if (openTimer && !timers.some(timer => timer.id === openTimer)) setOpenTimer(null);
+  }, [openTimer, timers]);
   const [pinPadOpen, setPinPadOpen] = useState(false);
   const closePinPad = useCallback(() => setPinPadOpen(false), []);
   // Reminders tapped Done here, hidden right away before the next refresh confirms it.
@@ -1961,13 +1966,13 @@ export default function Kiosk() {
         </p>
       )}
       <ReminderAlerts reminders={dueReminders} onDone={completeReminder} short={pinnedTight} wide={shape.wide} />
-      {tab !== "home" && <TimerStrip timers={timers} onRemove={removeTimer} glass={GLASS} />}
+      {tab !== "home" && <TimerStrip timers={timers} onRemove={removeTimer} onOpen={setOpenTimer} glass={GLASS} />}
       </div>
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
         {/* One tab's crash stays in that tab, never a white screen. */}
         <KioskTabBoundary key={tab} glass={GLASS}>
-        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} />}
+        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} />}
         {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
         {tab === "chores" && <ChoresTab summary={summary} shape={shape} onRefresh={() => void load()} />}
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} onCook={meal => setCooking({ id: meal.id, meal: meal.meal })} />}
@@ -2000,12 +2005,25 @@ export default function Kiosk() {
           timers={timers}
           onStartTimer={startTimer}
           onRemoveTimer={removeTimer}
+          onOpenTimer={setOpenTimer}
           onTalk={() => void voice.listen()}
           onClose={() => setCooking(null)}
         />
       )}
+      {/* A tapped timer, big, over the tab (and cooking); Talk's sheet still shows over it. */}
+      {openTimer && (
+        <TimerFocus
+          timers={timers}
+          id={openTimer}
+          onSelect={setOpenTimer}
+          onAdjust={adjustTimer}
+          onRemove={removeTimer}
+          onClose={() => setOpenTimer(null)}
+          compact={shape.compact}
+        />
+      )}
       {/* Timers are started by voice (or a cooking step); when one runs out it takes over whatever tab is showing. */}
-      <TimerAlarm timers={timers} onRemove={removeTimer} onAddMinute={addMinute} compact={shape.compact} />
+      <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
     </div>
