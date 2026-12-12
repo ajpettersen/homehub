@@ -61,6 +61,31 @@ assert.deepEqual(keys("cameras"), ["k-door", "k-court", "k-cabin1", "k-cabin2"])
 assert.equal(keys("ring"), null);
 assert.equal(keys("show me the ring calendar"), null);
 
+// The owner's words on 2026-12-12: "play the video on ring on the cabin lake side".
+for (const said of [
+  "play the video on ring on the cabin lake side", "play the ring video of the cabin lake side", "play the cabin lake side camera",
+  "play the video on the cabin lakeside", "show me the video on ring on the cabin lake side", "put on the ring video at the cabin lake side",
+  "play the live view of the cabin lake side", "watch the feed from the cabin lake side", "play the lake side video",
+]) assert.deepEqual(keys(said), ["k-cabin2"], said);
+// Ring's own name run together, or shorter than what was said.
+const lakeside: VoiceCamera[] = [{ key: "k-lake", name: "Lakeside", kind: "camera" }, { key: "k-court", name: "Sport Court", kind: "camera" }];
+assert.deepEqual(keys("play the video on ring on the cabin lake side", lakeside), ["k-lake"]);
+assert.deepEqual(keys("show me the lake side", lakeside), ["k-lake"]);
+assert.deepEqual(keys("play the video on ring at the cabin", cameras), ["k-cabin1", "k-cabin2"], "two at the cabin: the screen asks which");
+// "Play" stays music's word without video/ring/camera and an allowed camera's name.
+for (const said of [
+  "play taylor swift in the sport court", "play music at the cabin", "play music in the cabin lake side", "play video games by lana del rey",
+  "play ring of fire", "play the video", "play live music in the sport court", "play it again", "play the sport court again",
+  "play the garage video", "play some music on the cabin lake side speaker", "start the dishwasher video",
+]) {
+  assert.equal(keys(said), null, said);
+  assert.notEqual(parseVoiceCommand(said, { cameras, roomNames: ["Sport Court", "Kitchen"] }).type, "camera.show", said);
+}
+assert.equal(parseVoiceCommand("Play the video on Ring on the cabin lake side.", { cameras, roomNames: ["Sport Court", "Kitchen"] }).type, "camera.show");
+// A camera that exists but isn't allowed is never confirmed: the answer only names the allowed ones.
+assert.deepEqual(parseCameraPhrase("show me the cabin lake side camera", lakeside.slice(1))?.offer, ["Sport Court"]);
+assert.equal(keys("play the video on ring on the cabin lake side", lakeside.slice(1)), null);
+
 // "Show it again": the camera this screen showed in the last few minutes, if it's still allowed.
 const again = (text: string, last: string | null, list = cameras) => parseCameraPhrase(text, list, last)?.cameras.map(camera => camera.key) ?? null;
 for (const said of ["show it again", "show me again", "show me that again", "put it back up", "bring it back", "show it", "open it again", "show me the camera again", "can i see it again", "show that one again"]) {

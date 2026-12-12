@@ -1252,7 +1252,10 @@ record) on every route; connecting and disconnecting need a household admin
     tool; "show me the calendar" still reads the calendar. Also matched:
     asking again ("put the sport court back up", "sport court camera", "is
     anyone in the sport court"; weak cues like "put" or "turn on" need
-    "camera", "back" or "again"), "show me Ring" (all allowed), and "show it
+    "camera", "back" or "again"), "play the video on ring on the cabin lake
+    side" ("play" is music's word: a camera only with video/ring/camera/feed
+    AND an allowed camera's name, else it stays music; "lake side" fits a
+    camera called "Lakeside"), "show me Ring" (all allowed), and "show it
     again" for the camera the screen showed in the last 200 s
     (`lib/voiceCameraMemory.ts`, memory only). A camera phrase that names
     none that's allowed is answered with the allowed names ("I can show the

@@ -41,7 +41,10 @@ const STRONG = "show(?: me| us)?|pull up|bring up|put up|open(?: up)?|see|look a
   + "|is (?:there )?(?:anyone|anybody|someone|somebody) (?:out )?(?:in|at|on|by)";
 /** Cues that mean plenty of other things ("put on some music"): they also need "camera", "back" or "again". */
 const WEAK = "put on|put|bring|turn on|switch on|go back to|go to|back to|get";
-const CUE = new RegExp(`^${ASK}(?:(${STRONG})|(${WEAK}))\\b ?(.*)$`);
+/** "Play" is music's word: it's a camera only with "video", "ring", "camera" or "feed" AND an allowed camera's name ("play the video on ring on the cabin lake side"). */
+const PLAY = "play|start|run";
+const CUE = new RegExp(`^${ASK}(?:(${STRONG})|(${WEAK})|(${PLAY}))\\b ?(.*)$`);
+const SAID_VIDEO = /\b(?:ring|cameras?|cams?|video|feed|live view)\b/;
 /** Words that mean "a camera" without naming one. */
 const CAMERA_WORDS = /\b(?:ring|cameras?|cams?|video|feed|live view|live)\b/g;
 const SAID_CAMERA = /\b(?:cameras?|cams?)\b/;
@@ -61,12 +64,19 @@ const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
 /** A camera's name without the word "camera" ("Sport Court Cam" is the sport court). */
 const bare = (name: string) => tidy(name.toLowerCase().replace(CAMERA_WORDS, " ")) || name;
 
+const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+
 function fitOf(said: string, camera: VoiceCamera): "exact" | "partial" | null {
   let best: "exact" | "partial" | null = null;
   for (const name of [camera.name, ...(camera.otherNames ?? [])]) {
     const fit = placeFit(said, bare(name));
     if (fit === "exact") return "exact";
     if (fit) best = fit;
+    // "Lake side" is "Lakeside", and "the cabin lake side" still means a camera called "Lakeside".
+    const heard = squash(said);
+    const called = squash(bare(name));
+    if (heard && heard === called) return "exact";
+    if (called.length >= 4 && heard.length >= 4 && (heard.includes(called) || called.includes(heard))) best ??= "partial";
   }
   return best;
 }
@@ -87,15 +97,25 @@ export function parseCameraPhrase(text: string, cameras: VoiceCamera[], lastKey:
   const said = text.trim().replace(LEAD, "");
   const match = CUE.exec(said);
   // No cue: only "sport court camera", "the cameras", "sport court again".
-  const rest = match ? match[3] ?? "" : said;
+  const rest = match ? match[4] ?? "" : said;
   const saidCamera = SAID_CAMERA.test(rest);
   const saidAgain = SAID_AGAIN.test(rest) || /\bback\b/.test(match?.[2] ?? "");
   if (!match && !saidCamera && !saidAgain) return null;
   // "Put on…", "turn on…", "go to…" are about a camera only with one of those words.
-  if (match?.[2] && !saidCamera && !saidAgain) return null;
+  if (match?.[2] && !saidCamera && !saidAgain && !SAID_VIDEO.test(rest)) return null;
   const strong = Boolean(match?.[1]);
+  // "Play…" belongs to music unless it says video/ring/camera, and then only for a camera that's allowed.
+  const play = Boolean(match?.[3]);
+  if (play && !SAID_VIDEO.test(rest)) return null;
   const place = tidy(rest.replace(CAMERA_WORDS, " ").replace(SMALL_WORDS, " "));
 
+  if (play) {
+    if (place === "") return SAID_CAMERA.test(rest) && cameras.length ? shown(cameras) : null;
+    const named = cameras.map(camera => ({ camera, fit: fitOf(place, camera) })).filter(entry => entry.fit);
+    const whole = named.filter(entry => entry.fit === "exact");
+    if (whole.length) return shown(whole.map(entry => entry.camera));
+    return named.length ? shown(named.map(entry => entry.camera)) : null;
+  }
   if (IT.test(place)) {
     // "Show it again", "bring it back", "show me again": the one that was just up, if it's still allowed.
     const last = lastKey ? cameras.find(camera => camera.key === lastKey) : undefined;
