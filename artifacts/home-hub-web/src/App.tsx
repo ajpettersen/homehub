@@ -5,6 +5,8 @@ import { ActiveMemberProvider, useActiveMember } from '@/context/ActiveMemberCon
 import { PreferencesProvider } from '@/context/PreferencesContext';
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
 import { lazyPage, reloadForNewBuild } from '@/lib/lazyPage';
+import { themeBackdropStyle } from '@/lib/kioskBackgrounds';
+import { cachedThemeId, themeById } from '@/lib/themes';
 import { Route, Switch, Router as WouterRouter } from 'wouter';
 
 // Each entry point is its own chunk: the wall screen (/kiosk) downloads only
@@ -76,6 +78,19 @@ class ChunkErrorScreen extends Component<{ children: ReactNode }, { failed: bool
 
   render() {
     if (!this.state.failed) return this.props.children;
+    if (isWallScreenPath) {
+      // The wall screen's version: on its backdrop (like its splash), readable from across the room.
+      const hour = new Date().getHours();
+      return (
+        <div className="flex min-h-[100dvh] items-center justify-center bg-black px-8 text-white" style={themeBackdropStyle(themeById(cachedThemeId()), hour >= 7 && hour < 19)}>
+          <div className="max-w-xl text-center" role="alert">
+            <p className="font-serif text-4xl font-bold tracking-tight [text-shadow:0_1px_12px_rgba(0,0,0,.35)]">HomeHub didn't finish loading.</p>
+            <p className="mt-3 text-xl text-white/85 [text-shadow:0_1px_8px_rgba(0,0,0,.35)]">Check the connection. It tries again by itself every minute.</p>
+            <button type="button" onClick={() => { reloadForNewBuild(true); }} className="mt-8 min-h-14 rounded-2xl bg-white px-8 text-xl font-bold text-neutral-900 shadow-lg">Reload now</button>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="flex min-h-[100dvh] items-center justify-center bg-background px-6">
         <div className="max-w-sm text-center">
