@@ -27,6 +27,7 @@ import {
 import { EditableDraftWorkout } from "./EditableDraftWorkout";
 import { WorkoutWeekGrid } from "./WorkoutWeekGrid";
 import { WorkoutImportPanel } from "./WorkoutImportPanel";
+import { personStyle } from "@/lib/personColors";
 import { useGetWorkout, getGetWorkoutQueryKey } from "@workspace/api-client-react";
 import { formatDateOnly, isValidDateOnly } from "../../lib/dateOnly";
 
@@ -743,8 +744,8 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
                             const next = on ? current.participantIds.filter(id => id !== person.id) : [...current.participantIds, person.id];
                             return next.length ? { ...current, participantIds: next } : current;
                           }) : items)}
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition-colors ${on ? "border-transparent text-white" : "border-border bg-background text-muted-foreground"}`}
-                          style={on ? { backgroundColor: person.color || "var(--color-primary)" } : undefined}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition-colors ${on ? "border-transparent" : "border-border bg-background text-muted-foreground"}`}
+                          style={on ? personStyle(person.color) : undefined}
                         >
                           {person.name}
                         </button>

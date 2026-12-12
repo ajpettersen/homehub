@@ -1,13 +1,12 @@
 import { Check, Users } from "lucide-react";
 import { addDays, format } from "date-fns";
 import type { Workout, WorkoutParticipant } from "@workspace/api-client-react";
+import { personColor } from "@/lib/personColors";
 
 type Person = { id: string; name: string; color?: string | null };
 
-const FALLBACK_COLOR = "var(--color-primary)";
-
 function colorOf(person: { color?: string | null }) {
-  return person.color || FALLBACK_COLOR;
+  return personColor(person.color);
 }
 
 /** Who a workout is for: "Together" with everyone's colour, or one person's name. */
