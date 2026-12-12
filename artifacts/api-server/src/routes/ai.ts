@@ -14,6 +14,7 @@ import {
   contractorsTable,
   groceryListsTable,
   groceryItemsTable,
+  householdStoresTable,
   recipesTable,
   maintenanceTasksTable,
   choresTable,
@@ -54,6 +55,8 @@ import {
 } from "../lib/chatAttachmentStorage";
 import { upsertMealPlanSlot } from "../lib/mealPlanSlots";
 import { shortenRecipeSteps } from "../lib/recipeShortSteps";
+import { matchStoreByName } from "../lib/groceryItemKey";
+import { rememberStore, storeForNewItem } from "../lib/groceryStoreMemory";
 import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 
 // ── Authorization helper ──────────────────────────────────────────────────────
@@ -1839,7 +1842,7 @@ router.post("/ai/chat", async (req, res) => {
     // UTC date from this, which otherwise rolls to tomorrow on US evenings.
     const snapshotNow = new Date(`${dateInMaintenanceTimeZone(timeZone)}T12:00:00Z`);
 
-    const [members, properties, memoriesCtx, peopleCtx, existingRows, liveSnapshot, groceryLists] = await Promise.all([
+    const [members, properties, memoriesCtx, peopleCtx, existingRows, liveSnapshot, groceryLists, stores] = await Promise.all([
       db.select().from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId)),
       db.select().from(propertiesTable).where(inArray(propertiesTable.id, scope.propertyIds)),
       getMemoriesContext(scope.householdId, scope.linkedFamilyMemberId),
@@ -1852,9 +1855,14 @@ router.post("/ai/chat", async (req, res) => {
           id: groceryListsTable.id,
           name: groceryListsTable.name,
           propertyId: groceryListsTable.propertyId,
+          storeId: groceryListsTable.storeId,
         })
         .from(groceryListsTable)
         .where(inArray(groceryListsTable.propertyId, scope.propertyIds)),
+      db.select({ id: householdStoresTable.id, name: householdStoresTable.name })
+        .from(householdStoresTable)
+        .where(eq(householdStoresTable.householdId, scope.householdId))
+        .orderBy(householdStoresTable.id),
     ]);
     const existingMemories = existingRows.map(r => r.content);
     const memberLines = members.length > 0
@@ -1867,6 +1875,9 @@ router.post("/ai/chat", async (req, res) => {
     const groceryListLines = groceryLists.length > 0
       ? groceryLists.map(list => `- ${list.name} (id: ${list.id}; property id: ${list.propertyId})`).join("\n")
       : "- (no shopping list exists yet)";
+    const storeLines = stores.length > 0
+      ? stores.map(store => `- ${store.name}`).join("\n")
+      : "- (no stores set up yet)";
     const SYSTEM = `You are HomeHub Assistant — a warm, knowledgeable household AI for this family.
 
 Family members:
@@ -1889,6 +1900,9 @@ ${peopleCtx}
 Shopping lists:
 ${groceryListLines}
 
+Stores the family shops at (one shopping list covers all of them; each item is filed under a store):
+${storeLines}
+
 You can take household actions with the available tools, including adding AND removing meal-plan entries and shopping-list items, starting a new shopping list, and generating a full recipe straight into the cookbook:
 - Use a tool only when the user explicitly asks you to add, remove, create, save, or schedule something. Removing/deleting something needs the same explicit ask as adding it — never clear or delete on a vague or ambiguous request.
 - Never claim an action was completed unless its tool result says it succeeded. After every successful action, clearly confirm what you did.
@@ -1898,6 +1912,7 @@ You can take household actions with the available tools, including adding AND re
 - For dates such as "Thursday" or "in 3 months", calculate an exact YYYY-MM-DD date using today: ${snapshotNow.toISOString().slice(0, 10)}.
 - When asked to plan out several dinners (e.g. "plan this week" or "add these 7 dinners"), add each meal with its own add_meal_plan_entry call, one per date — do not skip dates that already have a meal unless the user asked to replace them.
 - When asked to also save recipes for planned meals, call save_recipe_to_cookbook separately for each meal the user wants saved; it already writes a complete recipe, so don't also try to describe the recipe yourself in add_meal_plan_entry's notes.
+- Shopping items go to the store the family usually buys them at by themselves. Pass storeName to add_grocery_item only when the user names one of the stores above for that item; never guess a store.
 - Before removing a meal, item, or list, or saving a recipe that might already exist, rely on the tool's own result rather than guessing whether it's there — the tools already check and will tell you if something doesn't exist or is a duplicate.
 - For a request with many independent actions (a whole week of meals, several grocery items, several recipes), call multiple tools in the same turn rather than one at a time — you have room for it, and it finishes faster.
 
@@ -1975,6 +1990,7 @@ Tone: Friendly, direct, practical. Use bullet points and short paragraphs. Be sp
       propertyIds: scope.propertyIds,
       members: members.map(({ id, name }) => ({ id, name })),
       groceryLists,
+      stores,
       now: snapshotNow,
     };
     const conversation: any[] = [{ role: "system", content: SYSTEM }, ...builtMessages];
@@ -2358,7 +2374,7 @@ function mondayForDate(date: string): string {
 
 const OPTIONAL_ACTION_FIELDS: Record<string, string[]> = {
   add_meal_plan_entry: ["notes"],
-  add_grocery_item: ["quantity", "listId", "listName", "propertyId"],
+  add_grocery_item: ["quantity", "listId", "listName", "propertyId", "storeName"],
   create_maintenance_task: ["description", "frequencyDays"],
   add_chore: ["dueDate", "assigneeId", "points"],
   remove_grocery_item: ["listId", "listName"],
@@ -2420,6 +2436,7 @@ const AI_ACTION_TOOLS = [
           listId: { type: ["integer", "null"], description: "Existing shopping list ID from the household context, when known" },
           listName: { type: ["string", "null"], description: "Shopping list name, when the user specified one" },
           propertyId: { type: ["integer", "null"], description: "Property ID when a new list must be created" },
+          storeName: { type: ["string", "null"], description: "One of the family's stores, only when the user said which store this item is from. Otherwise null: it goes to the store they usually buy it at." },
         },
         required: ["name", "quantity", "category"],
       },
@@ -2584,7 +2601,7 @@ function parseActionDate(value: unknown, field: string): string {
 function resolveGroceryList(
   args: Record<string, unknown>,
   context: AiActionContext,
-): { id: number; name: string; propertyId: number } | null {
+): AiActionContext["groceryLists"][number] | null {
   const rawListId = args.listId;
   if (rawListId !== undefined && rawListId !== null) {
     const listId = Number(rawListId);
@@ -2670,9 +2687,23 @@ async function executeAiAction(
         const [createdList] = await db
           .insert(groceryListsTable)
           .values({ name: "Shopping List", propertyId })
-          .returning({ id: groceryListsTable.id, name: groceryListsTable.name, propertyId: groceryListsTable.propertyId });
+          .returning({ id: groceryListsTable.id, name: groceryListsTable.name, propertyId: groceryListsTable.propertyId, storeId: groceryListsTable.storeId });
         list = createdList;
         context.groceryLists.push(createdList);
+      }
+      // A store the user named wins and is remembered; otherwise the store the
+      // household usually buys this at, else the list's own.
+      const storeName = optionalActionString(args.storeName, 120);
+      let storeId: number | null;
+      if (storeName) {
+        const store = matchStoreByName(context.stores, storeName);
+        if (!store) {
+          throw new Error(`No store named "${storeName}" is set up. The stores are: ${context.stores.map(s => s.name).join(", ") || "none yet"}`);
+        }
+        storeId = store.id;
+        await rememberStore(context.scope.householdId, itemName, store.id, category);
+      } else {
+        storeId = (await storeForNewItem(context.scope.householdId, itemName, list.storeId)).storeId;
       }
       await db.insert(groceryItemsTable).values({
         listId: list.id,
@@ -2680,9 +2711,12 @@ async function executeAiAction(
         quantity,
         category,
         addedBy: "HomeHub Assistant",
+        storeId,
       });
       await recordForAccount(context.scope, { kind: "grocery.added", target: itemName, detail: list.name, groupKey: `list:${list.id}` });
-      return { ok: true, confirmation: `Done — I added ${itemName}${quantity ? ` (${quantity})` : ""} to ${list.name}.` };
+      const placed = context.stores.find(store => store.id === storeId);
+      const where = placed && context.stores.length > 1 ? `${list.name}, under ${placed.name}` : list.name;
+      return { ok: true, confirmation: `Done — I added ${itemName}${quantity ? ` (${quantity})` : ""} to ${where}.` };
     }
 
     if (name === "create_maintenance_task") {
@@ -2796,7 +2830,7 @@ async function executeAiAction(
       const [createdList] = await db
         .insert(groceryListsTable)
         .values({ name: listName, propertyId })
-        .returning({ id: groceryListsTable.id, name: groceryListsTable.name, propertyId: groceryListsTable.propertyId });
+        .returning({ id: groceryListsTable.id, name: groceryListsTable.name, propertyId: groceryListsTable.propertyId, storeId: groceryListsTable.storeId });
       context.groceryLists.push(createdList);
       return { ok: true, confirmation: `Done — I created a new shopping list called "${listName}".` };
     }
@@ -2846,6 +2880,7 @@ type AiActionContext = {
   scope: PropertyAuthorizationScope;
   propertyIds: number[];
   members: { id: number; name: string }[];
-  groceryLists: { id: number; name: string; propertyId: number }[];
+  groceryLists: { id: number; name: string; propertyId: number; storeId: number | null }[];
+  stores: { id: number; name: string }[];
   now: Date;
 };

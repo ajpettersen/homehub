@@ -1185,6 +1185,29 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   `speakOnDevice` in `lib/kioskAudio.ts` on the wall screen), never the paid
   speech. `/api/ai/read-recipe-step` (paid, `tts-1`-era) is no longer used.
 
+## Grocery stores (Kitchen → Shopping)
+
+One shopping list covers every store: each item has a store
+(`grocery_items.store_id`), and each store has its own aisle order
+(`household_stores`, `store_departments`, Settings → Stores).
+
+- **Where an item is bought is remembered** per household
+  (`grocery_item_stores`, migration 0082, `lib/groceryStoreMemory.ts`):
+  picking or changing an item's store teaches it; an item added without a
+  store (the app, the assistant's `add_grocery_item`, a kid's approved
+  grocery ask) goes to the remembered store, else the list's own. Until 0082
+  is applied the memory is skipped and everything goes to the list's store.
+- Items match on `groceryItemKey` (`lib/groceryItemKey.ts`): lowercase, no
+  punctuation, plural folded. Exact only, on purpose: "chips" never becomes
+  "Takis". Migration 0082 seeds the memory with the same steps in SQL, and
+  `test:grocery-store-memory` checks the two agree. Change one, change both.
+- The assistant sets a store only when the user names one (`storeName`,
+  matched with `matchStoreByName`; two stores that fit means it asks).
+- 0082 also wrote the list's store onto items that had none (they meant "the
+  list's store"), so an empty store can come to mean "Any store". It does the
+  seed and that backfill only when it creates the table; a rerun changes
+  nothing.
+
 ## Workouts
 
 The page opens on the week's plan (`components/workouts/WorkoutWeekGrid.tsx`):

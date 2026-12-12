@@ -8,6 +8,7 @@ export * from "./groceryRequests";
 export * from "./groceryLists";
 export * from "./groceryItems";
 export * from "./groceryCatalogItems";
+export * from "./groceryItemStores";
 export * from "./kitchenInventoryItems";
 export * from "./householdStores";
 export * from "./mealPlans";

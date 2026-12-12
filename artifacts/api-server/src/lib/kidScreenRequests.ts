@@ -22,6 +22,7 @@ import { countLiveReminders } from "../routes/reminders";
 import { SCREEN_REQUEST_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot, type LimitRule } from "./voiceLimits";
 import { isFlagged, type VoiceAiClient } from "./voiceAi";
 import { REMINDER_DAYS_AHEAD } from "./voiceCommands";
+import { householdOfProperty, storeForNewItem } from "./groceryStoreMemory";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -201,17 +202,20 @@ export async function approveGroceryRequest(args: {
     if (!request) return { kind: "missing" } as const;
     if (request.status !== "pending") return { kind: "notPending", status: request.status } as const;
     if (!args.propertyIds.length) return { kind: "noList" } as const;
-    const [list] = await tx.select({ id: groceryListsTable.id, storeId: groceryListsTable.storeId }).from(groceryListsTable).where(and(
+    const [list] = await tx.select({ id: groceryListsTable.id, storeId: groceryListsTable.storeId, propertyId: groceryListsTable.propertyId }).from(groceryListsTable).where(and(
       eq(groceryListsTable.id, args.listId),
       inArray(groceryListsTable.propertyId, args.propertyIds),
     )).limit(1);
     if (!list) return { kind: "noList" } as const;
+    // Filed under the store the household usually buys it at, else the list's.
+    const usual = await storeForNewItem(await householdOfProperty(list.propertyId, tx), request.text, list.storeId ?? null, tx);
     await tx.insert(groceryItemsTable).values({
       listId: list.id,
       name: request.text,
+      category: usual.categoryKey,
       checked: false,
       addedBy: args.addedBy,
-      storeId: list.storeId ?? null,
+      storeId: usual.storeId,
     });
     const [updated] = await tx.update(groceryRequestsTable).set({
       status: "approved", listId: list.id, decidedAt: new Date(), decidedBy: args.decidedBy,
