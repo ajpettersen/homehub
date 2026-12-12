@@ -64,7 +64,7 @@ public class PairActivity extends Activity {
 
         TextView title = text("Play music on your Sonos rooms", 28, true);
         card.addView(title);
-        TextView help = text("In HomeHub on a phone or computer, open Settings → Music → Sonos speakers. Under "Sonos relay", tap \"Pair the wall screen app\". Type the code it shows:", 18, false);
+        TextView help = text("In HomeHub on a phone or computer, open Settings → Music → Sonos speakers. Under \"Sonos relay\", tap \"Pair the wall screen app\". Type the code it shows:", 18, false);
         card.addView(help, spaced(12));
 
         code = new EditText(this);
