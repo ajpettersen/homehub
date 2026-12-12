@@ -67,9 +67,6 @@ CREATE TABLE IF NOT EXISTS "kitchen_setup_progress" (
   "clerk_id" text PRIMARY KEY REFERENCES "user_profiles"("clerk_id") ON DELETE CASCADE,
   "prompts_shown" integer NOT NULL DEFAULT 0 CHECK ("prompts_shown" BETWEEN 0 AND 3),
   "last_prompted_at" timestamp with time zone,
-  -- Which sign-in the last prompt was shown in (a user_sessions id, kept as
-  -- text with no foreign key: sessions are deleted on sign-out).
-  "last_prompted_session" text,
   "never_at" timestamp with time zone,
   "completed_at" timestamp with time zone,
   "household_reviewed_at" timestamp with time zone,
