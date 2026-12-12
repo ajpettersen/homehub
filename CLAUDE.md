@@ -329,6 +329,19 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   system message. Everything the model says, and any reminder title it
   writes, passes OpenAI moderation first; if moderation fails, nothing it
   wrote is said or saved.
+- **Which model** (`VOICE_BRAIN`, `lib/voiceBrain.ts`): `openai` (default,
+  the above) or `claude`: Anthropic's Messages API through the official SDK,
+  `claude-haiku-5-5` unless `VOICE_CLAUDE_MODEL=claude-sonnet-5-5`, needs
+  `ANTHROPIC_API_KEY` (otherwise OpenAI, with a warning at start). Only the
+  model rounds differ: same `VOICE_AI_TOOLS` (strict; nullable types become
+  `anyOf`), cue words, quoted household data, OpenAI moderation, caps.
+  Claude can't be forced to call a tool on the newer models, so plain words
+  count as a general answer, and a refusal or a call cut off at
+  `max_tokens` never acts. Thinking is off and the tools + system prompt are
+  cached. The SDK needs `@opentelemetry/api` installed (a required peer the
+  bundle leaves external), or the server won't start. The log line's
+  `brain` says which answered. A Realtime speech-to-speech brain isn't
+  built: it only saves time with a streaming `/command`, a bigger change.
 - Follow-ups ("make it 15") use the last two exchanges, kept only in the
   server's memory for two minutes, never in the database or logs.
 - **Speed.** The household data the AI step reads (calendar, Spotify, Sonos,
