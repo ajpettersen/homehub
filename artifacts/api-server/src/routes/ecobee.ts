@@ -5,6 +5,8 @@ import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
 import {
   EcobeeError,
   ecobeeProblemMessage,
+  ECOBEE_CHANGE_SCOPE,
+  ECOBEE_SCOPE,
   extraEcobeeScopes,
   forgetEcobeeSession,
   startEcobeeLogin,
@@ -40,7 +42,7 @@ const MAX_PENDING = 50;
 
 const attempts = new Map<string, number[]>();
 /** Two-step challenges waiting for a code. The browser only ever holds the random id. */
-const pendingMfa = new Map<string, { householdId: number; clerkId: string; challenge: EcobeeMfaChallenge; expiresAt: number; tries: number }>();
+const pendingMfa = new Map<string, { householdId: number; clerkId: string; challenge: EcobeeMfaChallenge; allowChanges: boolean; expiresAt: number; tries: number }>();
 
 function allowAttempt(householdId: number, now = Date.now()): boolean {
   const fresh = (key: string) => (attempts.get(key) ?? []).filter(at => at > now - WINDOW_MS);
@@ -96,14 +98,14 @@ function sendProblem(res: Response, err: unknown): void {
   res.status(status).json({ problem, error: ecobeeProblemMessage(problem) });
 }
 
-async function finish(req: Request, res: Response, scope: PropertyAuthorizationScope, tokens: EcobeeTokens): Promise<void> {
-  await saveEcobeeConnection(scope.householdId, { refreshToken: tokens.refreshToken!, connectedBy: scope.clerkId });
+async function finish(req: Request, res: Response, scope: PropertyAuthorizationScope, tokens: EcobeeTokens, allowChanges: boolean): Promise<void> {
+  await saveEcobeeConnection(scope.householdId, { refreshToken: tokens.refreshToken!, connectedBy: scope.clerkId, allowChanges });
   forgetEcobeeSession(scope.householdId);
   forgetThermostatCache(scope.householdId, "ecobee");
   failures.delete(scope.householdId);
-  // HomeHub asks for read-only access, but ecobee's sign-in may grant its
-  // defaults anyway. HomeHub still only reads; say so rather than hide it.
-  const extra = extraEcobeeScopes(tokens.scope);
+  // ecobee's sign-in may grant its defaults on top of what HomeHub asked for.
+  // HomeHub still only uses what was asked; say so rather than hide it.
+  const extra = extraEcobeeScopes(tokens.scope, allowChanges ? ECOBEE_CHANGE_SCOPE : ECOBEE_SCOPE);
   if (extra.length > 0) req.log.warn({ extraScopes: extra }, "ecobee granted more access than asked for");
   res.json({ connected: true, broaderAccess: extra.length > 0 });
 }
@@ -116,6 +118,7 @@ router.get("/ecobee/connection", async (req, res) => {
       canManage: scope.role === "family" && scope.isAdmin,
       connected: connection !== null,
       needsReconnect: connection?.needsReconnect ?? false,
+      allowChanges: connection?.allowChanges ?? false,
     });
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to load ecobee connection");
@@ -129,6 +132,8 @@ router.post("/ecobee/connection", async (req, res) => {
   if (!scope) return;
   const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
   const password = typeof req.body?.password === "string" ? req.body.password : "";
+  // "Allow changing the temperature from HomeHub": asks ecobee for smartWrite too. Off unless ticked.
+  const allowChanges = req.body?.allowChanges === true;
   if (!email || email.length > 254 || !email.includes("@") || !password || password.length > 256) {
     res.status(400).json({ error: "Enter the email and password you use for ecobee.com." });
     return;
@@ -142,15 +147,15 @@ router.post("/ecobee/connection", async (req, res) => {
     return;
   }
   try {
-    const result = await startEcobeeLogin(email, password);
+    const result = await startEcobeeLogin(email, password, allowChanges ? ECOBEE_CHANGE_SCOPE : ECOBEE_SCOPE);
     if (result.kind === "mfa") {
       prunePending();
       const id = randomBytes(24).toString("base64url");
-      pendingMfa.set(id, { householdId: scope.householdId, clerkId: scope.clerkId, challenge: result.challenge, expiresAt: Date.now() + MFA_TTL_MS, tries: 0 });
+      pendingMfa.set(id, { householdId: scope.householdId, clerkId: scope.clerkId, challenge: result.challenge, allowChanges, expiresAt: Date.now() + MFA_TTL_MS, tries: 0 });
       res.json({ mfa: { id, type: result.challenge.mfaType } });
       return;
     }
-    await finish(req, res, scope, result.tokens);
+    await finish(req, res, scope, result.tokens, allowChanges);
   } catch (err) {
     noteFailure(scope.householdId, err);
     req.log.warn({ reason: reason(err) }, "ecobee sign-in failed");
@@ -184,7 +189,7 @@ router.post("/ecobee/connection/mfa", async (req, res) => {
   try {
     const tokens = await submitEcobeeMfa(entry.challenge, code);
     pendingMfa.delete(id);
-    await finish(req, res, scope, tokens);
+    await finish(req, res, scope, tokens, entry.allowChanges);
   } catch (err) {
     noteFailure(scope.householdId, err);
     if (!(err instanceof EcobeeError && err.problem === "wrong_code")) pendingMfa.delete(id);

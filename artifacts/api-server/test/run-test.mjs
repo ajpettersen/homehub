@@ -54,6 +54,7 @@ const allowedTests = new Set([
     "sonos-relay.test.ts",
     "honeywell-client.test.ts",
     "ecobee-client.test.ts",
+    "thermostat-control.test.ts",
     "simplisafe-client.test.ts",
     "chore-points.integration.ts",
     "kiosk-chores.integration.ts",

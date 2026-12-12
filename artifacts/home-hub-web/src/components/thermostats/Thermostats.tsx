@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { AlertTriangle, Droplets, Thermometer, WifiOff } from "lucide-react";
+import { AlertTriangle, CalendarClock, Droplets, Loader2, Minus, Plus, Thermometer, WifiOff } from "lucide-react";
 
-/** One thermostat as /api/thermostats returns it (read-only). */
+/** One thermostat as /api/thermostats returns it. */
 export interface ThermostatReading {
   provider: "honeywell" | "ecobee";
   place: string;
@@ -16,6 +16,11 @@ export interface ThermostatReading {
   coolSetpoint: number | null;
   hold: "schedule" | "temporary" | "permanent" | null;
   online: boolean;
+  /** Opaque handle for changes; only parents get one. */
+  key?: string;
+  /** A parent may change the setpoint (never the mode), within `limits`. */
+  canChange?: boolean;
+  limits?: { heat: [number, number] | null; cool: [number, number] | null; gap: number } | null;
 }
 
 export interface ThermostatProviderStatus {
@@ -55,7 +60,15 @@ export function useThermostats() {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  return { snapshot, failed, reload: load };
+  /** Puts a thermostat's new state (from a change) in place without waiting for the next read. */
+  const replaceReading = useCallback((reading: ThermostatReading) => {
+    setSnapshot(current => current && {
+      ...current,
+      thermostats: current.thermostats.map(existing => existing.key && existing.key === reading.key ? reading : existing),
+    });
+  }, []);
+
+  return { snapshot, failed, reload: load, replaceReading };
 }
 
 function degrees(value: number | null, unit: "F" | "C"): string {
@@ -89,7 +102,121 @@ export function ageLabel(iso: string | null, now = Date.now()): string | null {
   return `${Math.round(minutes / 60)} hr ago`;
 }
 
-export function ThermostatTile({ reading }: { reading: ThermostatReading }) {
+type Change = { heat?: number; cool?: number } | { resume: true };
+
+async function sendChange(key: string, change: Change): Promise<ThermostatReading> {
+  const response = await fetch("/api/thermostats/change", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ key, ...change }),
+  });
+  const body = await response.json().catch(() => null) as { thermostat?: ThermostatReading; error?: string } | null;
+  if (!response.ok || !body?.thermostat) throw new Error(body?.error ?? "Couldn't change the thermostat.");
+  return body.thermostat;
+}
+
+const SEND_AFTER_MS = 1_200;
+
+/**
+ * − / + for the setpoint(s) the current mode uses. Taps add up locally and
+ * are sent once, a moment after the last tap, so a few taps are one change.
+ * The server checks the limits again; these only keep the buttons honest.
+ */
+function SetpointControls({ reading, onChanged }: { reading: ThermostatReading; onChanged?: (reading: ThermostatReading) => void }) {
+  const step = reading.unit === "C" ? 0.5 : 1;
+  const [draft, setDraft] = useState<{ heat: number | null; cool: number | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const timer = useRef<number | null>(null);
+  const latest = useRef(draft);
+  latest.current = draft;
+
+  useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); }, []);
+
+  const limits = reading.limits;
+  if (!reading.key || !reading.canChange || !limits) return null;
+  const heat = draft?.heat ?? reading.heatSetpoint;
+  const cool = draft?.cool ?? reading.coolSetpoint;
+  const showHeat = (reading.mode === "heat" || reading.mode === "auto") && limits.heat && heat !== null;
+  const showCool = (reading.mode === "cool" || reading.mode === "auto") && limits.cool && cool !== null;
+
+  const submit = async (change: Change) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await sendChange(reading.key!, change);
+      setDraft(null);
+      onChanged?.(updated);
+    } catch (err) {
+      setDraft(null);
+      setError(err instanceof Error ? err.message : "Couldn't change the thermostat.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const nudge = (which: "heat" | "cool", direction: 1 | -1) => {
+    const range = which === "heat" ? limits.heat : limits.cool;
+    const current = which === "heat" ? heat : cool;
+    if (!range || current === null) return;
+    let next = Math.round((current + direction * step) / step) * step;
+    next = Math.min(range[1], Math.max(range[0], next));
+    const proposed = { heat: which === "heat" ? next : heat, cool: which === "cool" ? next : cool };
+    // In auto, heat and cool keep their gap.
+    if (reading.mode === "auto" && proposed.heat !== null && proposed.cool !== null && proposed.cool - proposed.heat < limits.gap) return;
+    setError(null);
+    setDraft({ heat: which === "heat" ? next : draft?.heat ?? null, cool: which === "cool" ? next : draft?.cool ?? null });
+    if (timer.current) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      const pending = latest.current;
+      if (!pending) return;
+      const change: { heat?: number; cool?: number } = {};
+      if (pending.heat !== null && pending.heat !== reading.heatSetpoint) change.heat = pending.heat;
+      if (pending.cool !== null && pending.cool !== reading.coolSetpoint) change.cool = pending.cool;
+      if (change.heat === undefined && change.cool === undefined) {
+        setDraft(null);
+        return;
+      }
+      void submit(change);
+    }, SEND_AFTER_MS);
+  };
+
+  const control = (which: "heat" | "cool", value: number, range: [number, number]) => (
+    <div className="flex items-center gap-2" data-testid={`thermostat-${which}`}>
+      <span className="w-10 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{which === "heat" ? "Heat" : "Cool"}</span>
+      <button type="button" aria-label={`${which === "heat" ? "Heat" : "Cool"} cooler`} onClick={() => nudge(which, -1)} disabled={busy || value <= range[0]}
+        className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-background text-foreground hover:bg-muted disabled:opacity-40">
+        <Minus className="h-4 w-4" />
+      </button>
+      <span className="w-12 text-center text-lg font-semibold tabular-nums text-foreground" aria-live="polite">{degrees(value, reading.unit)}</span>
+      <button type="button" aria-label={`${which === "heat" ? "Heat" : "Cool"} warmer`} onClick={() => nudge(which, 1)} disabled={busy || value >= range[1]}
+        className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-background text-foreground hover:bg-muted disabled:opacity-40">
+        <Plus className="h-4 w-4" />
+      </button>
+    </div>
+  );
+
+  const held = reading.hold === "temporary" || reading.hold === "permanent";
+  return (
+    <div className="mt-3 space-y-2 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {showHeat && control("heat", heat!, limits.heat!)}
+        {showCool && control("cool", cool!, limits.cool!)}
+        {busy && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Saving" />}
+      </div>
+      {held && !draft && (
+        <button type="button" onClick={() => void submit({ resume: true })} disabled={busy}
+          className="flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline disabled:opacity-50">
+          <CalendarClock className="h-4 w-4" /> Back to the schedule
+        </button>
+      )}
+      {draft && !busy && <p className="text-xs text-muted-foreground">Sending in a moment…</p>}
+      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+    </div>
+  );
+}
+
+export function ThermostatTile({ reading, onChanged }: { reading: ThermostatReading; onChanged?: (reading: ThermostatReading) => void }) {
   const hold = holdLabel(reading.hold);
   return (
     <div className="rounded-2xl border border-border bg-card p-4 shadow-sm" data-testid="thermostat-tile">
@@ -113,6 +240,7 @@ export function ThermostatTile({ reading }: { reading: ThermostatReading }) {
       <p className="mt-1 text-sm text-muted-foreground">
         {targetLabel(reading)}{hold ? ` · ${hold}` : ""}
       </p>
+      <SetpointControls reading={reading} onChanged={onChanged} />
     </div>
   );
 }
@@ -129,13 +257,13 @@ function ProblemNote({ status }: { status: ThermostatProviderStatus }) {
 }
 
 /** Every connected thermostat, with any problem above them. Used in Settings → Thermostats. */
-export function ThermostatList({ snapshot }: { snapshot: ThermostatsSnapshot }) {
+export function ThermostatList({ snapshot, onChanged }: { snapshot: ThermostatsSnapshot; onChanged?: (reading: ThermostatReading) => void }) {
   return (
     <div className="space-y-3">
       {snapshot.providers.map(status => <ProblemNote key={status.provider} status={status} />)}
       {snapshot.thermostats.length > 0 && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {snapshot.thermostats.map((reading, index) => <ThermostatTile key={`${reading.provider}-${index}`} reading={reading} />)}
+          {snapshot.thermostats.map((reading, index) => <ThermostatTile key={reading.key ?? `${reading.provider}-${index}`} reading={reading} onChanged={onChanged} />)}
         </div>
       )}
     </div>
@@ -147,7 +275,7 @@ export function ThermostatList({ snapshot }: { snapshot: ThermostatsSnapshot }) 
  * connected, so households without one never see it.
  */
 export function HomeThermostats({ className = "" }: { className?: string }) {
-  const { snapshot } = useThermostats();
+  const { snapshot, replaceReading } = useThermostats();
   if (!snapshot) return null;
   const connected = snapshot.providers.some(status => status.connected);
   if (!connected) return null;
@@ -161,7 +289,7 @@ export function HomeThermostats({ className = "" }: { className?: string }) {
         </h2>
         <Link href="/settings?section=thermostats" className="text-sm font-semibold text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
-      <ThermostatList snapshot={snapshot} />
+      <ThermostatList snapshot={snapshot} onChanged={replaceReading} />
     </section>
   );
 }

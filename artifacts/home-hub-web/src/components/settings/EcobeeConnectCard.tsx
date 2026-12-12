@@ -7,6 +7,8 @@ interface EcobeeConnection {
   canManage: boolean;
   connected: boolean;
   needsReconnect: boolean;
+  /** Connected with "Allow changing the temperature" (asked ecobee for write access). */
+  allowChanges?: boolean;
 }
 
 /**
@@ -25,6 +27,7 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [broader, setBroader] = useState(false);
+  const [allowChanges, setAllowChanges] = useState(true);
 
   const load = useCallback(async () => {
     try {
@@ -65,7 +68,7 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      const { ok, result } = await post("/api/ecobee/connection", { email, password });
+      const { ok, result } = await post("/api/ecobee/connection", { email, password, allowChanges });
       setPassword("");
       if (!ok) throw new Error(result?.error ?? "Couldn't connect ecobee.");
       if (result?.mfa) {
@@ -125,9 +128,11 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
 
       {connection && (
         <>
-          <p className="text-sm text-muted-foreground">{connection.connected ? "Connected." : "Not connected."}</p>
+          <p className="text-sm text-muted-foreground">
+            {!connection.connected ? "Not connected." : connection.allowChanges ? "Connected. Parents can change the temperature from HomeHub." : "Connected, read-only. To change the temperature from HomeHub, connect again with \"Allow changing the temperature\" ticked."}
+          </p>
           {done && <p role="status" className="rounded-xl bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">ecobee is connected. Its thermostats now show here and on Home.</p>}
-          {done && broader && <p className="text-xs text-muted-foreground">ecobee gave HomeHub more access than it asked for (it can change settings). HomeHub only reads the thermostat, and its sign-in token never leaves HomeHub's server.</p>}
+          {done && broader && <p className="text-xs text-muted-foreground">ecobee gave HomeHub more access than it asked for (it can change settings). HomeHub only uses what it asked for, and its sign-in token never leaves HomeHub's server.</p>}
           {connection.needsReconnect && (
             <p className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-800 dark:text-amber-300">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -156,9 +161,16 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
             <form className="space-y-3" onSubmit={event => void signIn(event)}>
               <p className="text-xs text-muted-foreground">
                 ecobee no longer gives out developer keys, so HomeHub signs in the way ecobee.com does. Your password is used once
-                and not saved; HomeHub keeps only ecobee's sign-in token, encrypted, and only asks to read the thermostat.
+                and not saved; HomeHub keeps only ecobee's sign-in token, encrypted. It never asks for your account or personal details.
                 This isn't an official ecobee connection, so an ecobee update could break it.
               </p>
+              <label className="flex items-start gap-2 text-sm text-foreground">
+                <input type="checkbox" className="mt-1 h-4 w-4" checked={allowChanges} onChange={event => setAllowChanges(event.target.checked)} />
+                <span>
+                  Allow changing the temperature from HomeHub
+                  <span className="block text-xs text-muted-foreground">Parents only, in the signed-in app, between 50° and 80° (heat) and never turning it off. The wall screen can't change it. Untick to keep ecobee read-only.</span>
+                </span>
+              </label>
               <Input type="email" autoComplete="username" placeholder="ecobee.com email" value={email} onChange={event => setEmail(event.target.value)} required maxLength={254} aria-label="ecobee email" />
               <Input type="password" autoComplete="current-password" placeholder="ecobee.com password" value={password} onChange={event => setPassword(event.target.value)} required maxLength={256} aria-label="ecobee password" />
               <div className="flex flex-wrap gap-2">

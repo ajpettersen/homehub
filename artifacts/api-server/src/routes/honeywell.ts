@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Router, type Response } from "express";
-import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
+import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
 import {
   HoneywellError,
@@ -11,7 +11,8 @@ import {
   honeywellRedirectUri,
 } from "../lib/honeywellClient";
 import { deleteHoneywellConnection, getHoneywellConnectionInfo, honeywellTokenStore, saveHoneywellConnection } from "../lib/honeywellConnection";
-import { forgetThermostatCache, getThermostats } from "../lib/thermostats";
+import { ThermostatChangeError, changeProblemMessage, changeThermostat, forgetThermostatCache, getThermostats } from "../lib/thermostats";
+import { parseSetpointRequest } from "../lib/thermostatLimits";
 import { ecobeeTokenStore } from "../lib/ecobeeConnection";
 
 // Connecting Honeywell Home (Resideo) from Settings → Thermostats, and reading
@@ -42,7 +43,32 @@ function requireAdmin(res: Response): PropertyAuthorizationScope | null {
 
 /** A short, safe description of a failure for the log: never the error object, which could carry provider text. */
 function reason(err: unknown): string {
-  return err instanceof HoneywellError ? err.problem : err instanceof Error ? err.name : "unknown";
+  return err instanceof HoneywellError || err instanceof ThermostatChangeError ? err.problem : err instanceof Error ? err.name : "unknown";
+}
+
+/** Parents only: household admins and adults linked to a family record. Never a cleaner, never an unlinked account. */
+function canChangeThermostats(scope: PropertyAuthorizationScope): boolean {
+  return scope.role === "family" && (scope.isAdmin || isApprovedLinkedAdultScope(scope));
+}
+
+// Changes are limited per household and across the server, so a stuck page
+// (or a stolen session) can't hammer the thermostat or the provider.
+const CHANGE_WINDOW_MS = 10 * 60_000;
+const CHANGES_PER_HOUSEHOLD = 20;
+const CHANGES_PER_SERVER = 200;
+const changeTimes = new Map<number, number[]>();
+let serverChangeTimes: number[] = [];
+
+function allowChange(householdId: number, now = Date.now()): boolean {
+  const recent = (changeTimes.get(householdId) ?? []).filter(at => at > now - CHANGE_WINDOW_MS);
+  serverChangeTimes = serverChangeTimes.filter(at => at > now - CHANGE_WINDOW_MS);
+  if (recent.length >= CHANGES_PER_HOUSEHOLD || serverChangeTimes.length >= CHANGES_PER_SERVER) {
+    changeTimes.set(householdId, recent);
+    return false;
+  }
+  changeTimes.set(householdId, [...recent, now]);
+  serverChangeTimes.push(now);
+  return true;
 }
 
 router.get("/thermostats", async (req, res) => {
@@ -55,11 +81,50 @@ router.get("/thermostats", async (req, res) => {
       res.json({ thermostats: [], providers: [] });
       return;
     }
-    const snapshot = await getThermostats(scope.householdId, { honeywellStore: honeywellTokenStore, ecobeeStore: ecobeeTokenStore });
+    const snapshot = await getThermostats(scope.householdId, {
+      honeywellStore: honeywellTokenStore,
+      ecobeeStore: ecobeeTokenStore,
+      viewerCanChange: canChangeThermostats(scope),
+    });
     res.json(snapshot);
   } catch (err) {
     req.log.error({ reason: reason(err) }, "Failed to load thermostats");
     res.status(500).json({ error: "Couldn't load the thermostats." });
+  }
+});
+
+// A parent changes a setpoint ({ key, heat?, cool? }) or returns a thermostat
+// to its schedule ({ key, resume: true }). Never the mode. Signed-in app only:
+// nothing under /api/kiosk or in voice reaches this.
+router.post("/thermostats/change", async (req, res) => {
+  const scope = getApprovedHouseholdScope(res);
+  res.setHeader("Cache-Control", "no-store");
+  if (!canChangeThermostats(scope)) {
+    res.status(403).json({ error: "Only a parent can change the temperature." });
+    return;
+  }
+  const key = typeof req.body?.key === "string" && /^[A-Za-z0-9_-]{22}$/.test(req.body.key) ? req.body.key : null;
+  const request = parseSetpointRequest(req.body);
+  if (!key || !request) {
+    res.status(400).json({ error: "Choose a thermostat and a temperature." });
+    return;
+  }
+  if (!allowChange(scope.householdId)) {
+    res.status(429).json({ problem: "rate_limited", error: changeProblemMessage("rate_limited") });
+    return;
+  }
+  try {
+    const thermostat = await changeThermostat(scope.householdId, key, request, { honeywellStore: honeywellTokenStore, ecobeeStore: ecobeeTokenStore });
+    req.log.info({ provider: thermostat.provider, resume: "resume" in request }, "Thermostat changed");
+    res.json({ thermostat });
+  } catch (err) {
+    const problem = err instanceof ThermostatChangeError ? err.problem : "unavailable";
+    req.log.warn({ reason: reason(err) }, "Thermostat change failed");
+    const status = problem === "not_found" ? 404
+      : problem === "not_allowed" || problem === "out_of_range" || problem === "mode_changed" || problem === "read_only" || problem === "refused" ? 422
+        : problem === "rate_limited" ? 429
+          : 502;
+    res.status(status).json({ problem, error: changeProblemMessage(problem) });
   }
 });
 
