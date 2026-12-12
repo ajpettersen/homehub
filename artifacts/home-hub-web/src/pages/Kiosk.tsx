@@ -6,7 +6,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
-import { openWallScreen, takePairAfterSignIn } from "@/lib/wallScreen";
+import { isWallScreenApp, openWallScreen, signOut, signedInToApp as checkSignedInToApp, takePairAfterSignIn } from "@/lib/wallScreen";
 import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
 import { presetFor, themeBackdropStyle, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
 import { applyTheme, themeById } from "@/lib/themes";
@@ -1365,8 +1365,14 @@ function PairingScreen({ initialMessage, onPaired }: { initialMessage?: string; 
     // On success openWallScreen reloads /kiosk, now paired (or goes to the sign-in page).
     if (problem) { setMessage(problem); setBusy(false); }
   }, []);
+  // Never leave a parent signed in at the wall: back from signing in (the flag), or signed in inside the
+  // wall screen app however that happened (the app was restarted mid sign-in and lost the flag, say).
   useEffect(() => {
-    if (takePairAfterSignIn()) void pairWithSignIn(true);
+    const fromSignIn = takePairAfterSignIn();
+    if (!fromSignIn && !isWallScreenApp()) return;
+    let cancelled = false;
+    void checkSignedInToApp().then(signedIn => { if (!cancelled && signedIn) void pairWithSignIn(true); });
+    return () => { cancelled = true; };
   }, [pairWithSignIn]);
 
   return (
@@ -1435,6 +1441,13 @@ export default function Kiosk() {
     return saved ? { kind: "ready", summary: saved } : { kind: "loading" };
   });
   const signedInToApp = useSignedInToApp();
+  // The wall screen app is always the wall tablet: a HomeHub sign-in there (left over from pairing, or a
+  // parent who signed in some other way) is signed out, so "Back to HomeHub" never shows to the kids.
+  useEffect(() => {
+    if (!signedInToApp || !isWallScreenApp()) return;
+    // Reload only once it's confirmed gone, so a failed sign-out can't loop.
+    void signOut().then(checkSignedInToApp).then(signedIn => { if (signedIn === false) window.location.reload(); });
+  }, [signedInToApp]);
   // Not on a parent's computer: full screen there would just get in the way.
   const goFullscreen = useKioskFullscreen(!signedInToApp);
   const shape = useScreenShape();

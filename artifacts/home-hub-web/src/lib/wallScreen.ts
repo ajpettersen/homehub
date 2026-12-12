@@ -46,7 +46,25 @@ export async function openWallScreen({ signOutAfter = false, signInIfNeeded = fa
     window.location.assign(wallScreenPath());
     return null;
   } catch {
+    // A blip right after signing in: still don't leave a parent signed in on the wall tablet.
+    if (signOutAfter) await signOut();
     return "Couldn't reach HomeHub. Check the connection and try again.";
+  }
+}
+
+/** True inside the wall screen app (Android), which opens /kiosk?app=wall: that's always the wall tablet. */
+export function isWallScreenApp(): boolean {
+  return new URLSearchParams(window.location.search).get("app") === "wall";
+}
+
+/** Whether this browser is signed in to HomeHub right now (null when that couldn't be checked). */
+export async function signedInToApp(): Promise<boolean | null> {
+  try {
+    const response = await fetch("/api/auth/session", { credentials: "include", cache: "no-store" });
+    if (!response.ok) return null;
+    return ((await response.json()) as { signedIn?: boolean }).signedIn === true;
+  } catch {
+    return null;
   }
 }
 
@@ -78,9 +96,9 @@ function goSignInThenPair(): void {
 
 /** /kiosk, keeping only the wall screen app's own marker (?app=wall). */
 function wallScreenPath(): string {
-  return new URLSearchParams(window.location.search).get("app") === "wall" ? "/kiosk?app=wall" : "/kiosk";
+  return isWallScreenApp() ? "/kiosk?app=wall" : "/kiosk";
 }
 
-async function signOut(): Promise<void> {
+export async function signOut(): Promise<void> {
   await fetch("/api/auth/sign-out", { method: "POST", credentials: "include" }).catch(() => undefined);
 }
