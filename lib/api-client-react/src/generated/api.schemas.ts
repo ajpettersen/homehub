@@ -1768,6 +1768,8 @@ export const RecipeMealType = {
 } as const;
 
 export interface Recipe {
+  /** One short, plain step per instruction (same order) for guided cooking; null until made. */
+  shortSteps?: string[] | null;
   id: string;
   propertyId: string;
   /** @maxLength 300 */
@@ -2429,6 +2431,23 @@ export type AutoTagRecipesBody = {
 export type AutoTagRecipes200 = {
   tagged: number;
   needsMigration: boolean;
+};
+
+export type ShortenRecipeStepsBody = {
+  propertyId: string;
+  /**
+     * @minItems 1
+     * @maxItems 8
+     */
+  recipeIds: string[];
+};
+
+export type ShortenRecipeSteps200ShortSteps = {[key: string]: string[]};
+
+export type ShortenRecipeSteps200 = {
+  shortSteps: ShortenRecipeSteps200ShortSteps;
+  needsMigration?: boolean;
+  limited?: boolean;
 };
 
 export type UpdateUserProfile200 = {

@@ -123,6 +123,8 @@ import type {
   SearchGroceryCatalogParams,
   SelfFamilyProfile,
   SelfFamilyProfileUpdate,
+  ShortenRecipeSteps200,
+  ShortenRecipeStepsBody,
   StoreInput,
   SuggestMealsResult,
   TakeBackResult,
@@ -5558,6 +5560,77 @@ export const useAutoTagRecipes = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getAutoTagRecipesMutationOptions(options));
+    }
+
+export const getShortenRecipeStepsUrl = () => {
+
+
+
+
+  return `/api/recipes/short-steps`
+}
+
+/**
+ * @summary Make the short, plain version of each step for guided cooking (once per recipe, up to 8 recipes)
+ */
+export const shortenRecipeSteps = async (shortenRecipeStepsBody: ShortenRecipeStepsBody, options?: RequestInit): Promise<ShortenRecipeSteps200> => {
+
+  return customFetch<ShortenRecipeSteps200>(getShortenRecipeStepsUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(shortenRecipeStepsBody)
+  }
+);}
+
+
+
+
+
+export const getShortenRecipeStepsMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof shortenRecipeSteps>>, TError,{data: BodyType<ShortenRecipeStepsBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof shortenRecipeSteps>>, TError,{data: BodyType<ShortenRecipeStepsBody>}, TContext> => {
+
+const mutationKey = ['shortenRecipeSteps'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof shortenRecipeSteps>>, {data: BodyType<ShortenRecipeStepsBody>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  shortenRecipeSteps(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ShortenRecipeStepsMutationResult = NonNullable<Awaited<ReturnType<typeof shortenRecipeSteps>>>
+    export type ShortenRecipeStepsMutationBody = BodyType<ShortenRecipeStepsBody>
+    export type ShortenRecipeStepsMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Make the short, plain version of each step for guided cooking (once per recipe, up to 8 recipes)
+ */
+export const useShortenRecipeSteps = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof shortenRecipeSteps>>, TError,{data: BodyType<ShortenRecipeStepsBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof shortenRecipeSteps>>,
+        TError,
+        {data: BodyType<ShortenRecipeStepsBody>},
+        TContext
+      > => {
+      return useMutation(getShortenRecipeStepsMutationOptions(options));
     }
 
 export const getUpdateRecipeUrl = (id: string,) => {

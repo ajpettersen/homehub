@@ -1583,6 +1583,47 @@ paths:
                   needsMigration:
                     type: boolean
 
+  /recipes/short-steps:
+    post:
+      operationId: shortenRecipeSteps
+      tags: [meals]
+      summary: Make the short, plain version of each step for guided cooking (once per recipe, up to 8 recipes)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [propertyId, recipeIds]
+              properties:
+                propertyId:
+                  type: string
+                recipeIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: Each asked recipe's short steps (by recipe id), when made
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [shortSteps]
+                properties:
+                  shortSteps:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items:
+                        type: string
+                  needsMigration:
+                    type: boolean
+                  limited:
+                    type: boolean
+
   /recipes/{id}:
     put:
       operationId: updateRecipe
@@ -4870,6 +4911,12 @@ components:
     Recipe:
       type: object
       properties:
+        shortSteps:
+          type: array
+          nullable: true
+          description: One short, plain step per instruction (same order) for guided cooking; null until made.
+          items:
+            type: string
         id:
           type: string
         propertyId:

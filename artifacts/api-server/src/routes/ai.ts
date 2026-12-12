@@ -51,6 +51,7 @@ import {
   type StoredChatAttachment,
 } from "../lib/chatAttachmentStorage";
 import { upsertMealPlanSlot } from "../lib/mealPlanSlots";
+import { shortenRecipeSteps } from "../lib/recipeShortSteps";
 import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 
 // ── Authorization helper ──────────────────────────────────────────────────────
@@ -2756,7 +2757,7 @@ async function executeAiAction(
         throw new Error(`"${meal}" is already in the cookbook.`);
       }
       const generated = await generateAiMealRecipe(meal, "");
-      await db.insert(recipesTable).values({
+      const [saved] = await db.insert(recipesTable).values({
         name: meal,
         propertyId,
         ingredients: generated.ingredients.map((item) => ({ name: item.trim(), category: "other" })),
@@ -2765,7 +2766,9 @@ async function executeAiAction(
         prepMinutes: Number.parseInt(generated.prepTime ?? "", 10) || null,
         cookMinutes: Number.parseInt(generated.cookTime ?? "", 10) || null,
         sourceType: "ai",
-      });
+      }).returning({ id: recipesTable.id });
+      // New AI recipes get their short guided-cooking steps right away; never waited on.
+      if (saved) void shortenRecipeSteps(context.scope.householdId, [propertyId], [saved.id]).catch(() => undefined);
       return { ok: true, confirmation: `Done — I generated and saved a full recipe for ${meal} to your cookbook.` };
     }
 

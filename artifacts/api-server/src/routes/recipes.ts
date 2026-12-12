@@ -14,6 +14,7 @@ import {
   type RecipeMealType,
   type RecipeTagInfo,
 } from "../lib/recipeTags";
+import { readShortSteps, shortenRecipeSteps } from "../lib/recipeShortSteps";
 
 const router = Router();
 const MAX_INGREDIENTS = 100;
@@ -92,8 +93,10 @@ export function validateStructuredRecipeContent(
   return { value };
 }
 
-function recipeToJson(r: typeof recipesTable.$inferSelect, tags?: RecipeTagInfo) {
+function recipeToJson(r: typeof recipesTable.$inferSelect, tags?: RecipeTagInfo, shortSteps?: string[]) {
   return {
+    // One short step per step, for guided cooking (lib/recipeShortSteps.ts); null until made.
+    shortSteps: shortSteps ?? null,
     // null = not sorted yet (the planner guesses); see lib/recipeTags.ts.
     mealTypes: tags && (tags.mealTypes.length > 0 || tags.mealTypesSource === "parent") ? tags.mealTypes : null,
     favorite: tags?.favorite ?? false,
@@ -145,8 +148,8 @@ router.get("/recipes", async (req, res): Promise<void> => {
       .from(recipesTable)
       .where(eq(recipesTable.propertyId, Number(propertyId)))
       .orderBy(desc(recipesTable.createdAt));
-    const tags = await readRecipeTags(rows.map(r => r.id));
-    res.json(rows.map(r => recipeToJson(r, tags.get(r.id))));
+    const [tags, short] = await Promise.all([readRecipeTags(rows.map(r => r.id)), readShortSteps(rows)]);
+    res.json(rows.map(r => recipeToJson(r, tags.get(r.id), short.get(r.id))));
   } catch (err) {
     req.log.error({ err }, "Failed to get recipes");
     res.status(500).json({ error: "Internal server error" });
@@ -309,8 +312,8 @@ router.put("/recipes/:id", async (req, res): Promise<void> => {
         throw err;
       }
     }
-    const tags = await readRecipeTags([row.id]);
-    res.json(recipeToJson(row, tags.get(row.id)));
+    const [tags, short] = await Promise.all([readRecipeTags([row.id]), readShortSteps([row])]);
+    res.json(recipeToJson(row, tags.get(row.id), short.get(row.id)));
   } catch (err) {
     req.log.error({ err }, "Failed to update recipe");
     res.status(500).json({ error: "Internal server error" });
@@ -385,6 +388,34 @@ async function classifyRecipeMealTypes(names: string[]): Promise<Map<string, Rec
   }
   return out;
 }
+
+// POST /recipes/short-steps { propertyId, recipeIds } — make the short,
+// plain version of each step for guided cooking, once per recipe (up to 8 per
+// call, capped per household), and return every asked recipe's short steps.
+router.post("/recipes/short-steps", async (req, res): Promise<void> => {
+  const scope = getApprovedHouseholdScope(res);
+  const propertyId = Number(req.body?.propertyId);
+  const recipeIds: number[] = Array.isArray(req.body?.recipeIds) ? req.body.recipeIds.slice(0, 8).map(Number) : [];
+  if (!Number.isInteger(propertyId) || !scope.propertyIds.includes(propertyId)) {
+    res.status(403).json({ error: "Forbidden" });
+    return;
+  }
+  if (recipeIds.length === 0 || recipeIds.some(id => !Number.isInteger(id) || id <= 0)) {
+    res.status(400).json({ error: "recipeIds must be 1 to 8 recipe ids" });
+    return;
+  }
+  try {
+    const result = await shortenRecipeSteps(scope.householdId, [propertyId], recipeIds);
+    if (result.status !== "ok") {
+      res.json({ shortSteps: {}, [result.status]: true });
+      return;
+    }
+    res.json({ shortSteps: Object.fromEntries([...result.shortSteps].map(([id, steps]) => [String(id), steps])) });
+  } catch (err) {
+    req.log.error({ err: (err as Error)?.name }, "Failed to shorten recipe steps");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
 
 // DELETE /recipes/:id
 router.delete("/recipes/:id", async (req, res): Promise<void> => {

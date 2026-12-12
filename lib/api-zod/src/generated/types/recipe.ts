@@ -11,6 +11,8 @@ import type { RecipeMealType } from './recipeMealType';
 import type { RecipeSourceType } from './recipeSourceType';
 
 export interface Recipe {
+  /** One short, plain step per instruction (same order) for guided cooking; null until made. */
+  shortSteps?: string[] | null;
   id: string;
   propertyId: string;
   /** @maxLength 300 */

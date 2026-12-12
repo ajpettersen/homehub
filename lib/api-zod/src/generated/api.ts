@@ -1652,6 +1652,7 @@ export const getRecipesResponseIngredientsItemCategoryMax = 80;
 
 
 export const GetRecipesResponseItem = zod.object({
+  "shortSteps": zod.array(zod.string()).nullish().describe('One short, plain step per instruction (same order) for guided cooking; null until made.'),
   "id": zod.string(),
   "propertyId": zod.string(),
   "name": zod.string().max(getRecipesResponseNameMax),
@@ -1739,6 +1740,7 @@ export const createRecipeResponseIngredientsItemCategoryMax = 80;
 
 
 export const CreateRecipeResponse = zod.object({
+  "shortSteps": zod.array(zod.string()).nullish().describe('One short, plain step per instruction (same order) for guided cooking; null until made.'),
   "id": zod.string(),
   "propertyId": zod.string(),
   "name": zod.string().max(createRecipeResponseNameMax),
@@ -1772,6 +1774,25 @@ export const AutoTagRecipesBody = zod.object({
 export const AutoTagRecipesResponse = zod.object({
   "tagged": zod.number(),
   "needsMigration": zod.boolean()
+})
+
+
+/**
+ * @summary Make the short, plain version of each step for guided cooking (once per recipe, up to 8 recipes)
+ */
+export const shortenRecipeStepsBodyRecipeIdsMax = 8;
+
+
+
+export const ShortenRecipeStepsBody = zod.object({
+  "propertyId": zod.string(),
+  "recipeIds": zod.array(zod.string()).min(1).max(shortenRecipeStepsBodyRecipeIdsMax)
+})
+
+export const ShortenRecipeStepsResponse = zod.object({
+  "shortSteps": zod.record(zod.string(), zod.array(zod.string())),
+  "needsMigration": zod.boolean().optional(),
+  "limited": zod.boolean().optional()
 })
 
 
@@ -1847,6 +1868,7 @@ export const updateRecipeResponseIngredientsItemCategoryMax = 80;
 
 
 export const UpdateRecipeResponse = zod.object({
+  "shortSteps": zod.array(zod.string()).nullish().describe('One short, plain step per instruction (same order) for guided cooking; null until made.'),
   "id": zod.string(),
   "propertyId": zod.string(),
   "name": zod.string().max(updateRecipeResponseNameMax),
