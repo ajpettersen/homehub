@@ -111,7 +111,19 @@ public class MainActivity extends Activity {
         Immersive.hide(this);
         web.onResume();
         RelayService.start(this);
+        handler.removeCallbacks(updateCheck);
+        handler.post(updateCheck);
     }
+
+    /** About once a day (the wall screen rarely leaves the front, so this runs on a timer, not just on resume). */
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable updateCheck = new Runnable() {
+        @Override
+        public void run() {
+            Updates.checkSoon(MainActivity.this);
+            handler.postDelayed(this, 60L * 60 * 1000);
+        }
+    };
 
     @Override
     protected void onPause() {

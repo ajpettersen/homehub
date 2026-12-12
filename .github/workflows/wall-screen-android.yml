@@ -59,6 +59,12 @@ jobs:
           cp artifacts/wall-screen-android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/homehub-wall-screen.apk"
           rm -f "$RUNNER_TEMP/release.p12"
           echo "apk=$RUNNER_TEMP/homehub-wall-screen.apk" >> "$GITHUB_OUTPUT"
+          # The app's update check reads this (versionCode is this run's number, as in app/build.gradle) and
+          # checks the downloaded APK against its SHA-256 before Android's installer sees it.
+          SHA=$(sha256sum "$RUNNER_TEMP/homehub-wall-screen.apk" | cut -d' ' -f1)
+          printf '{"versionCode":%d,"versionName":"1.0.%d","sha256":"%s"}\n' "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_NUMBER" "$SHA" > "$RUNNER_TEMP/homehub-wall-screen.json"
+          cat "$RUNNER_TEMP/homehub-wall-screen.json"
+          echo "version=$RUNNER_TEMP/homehub-wall-screen.json" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -69,10 +75,12 @@ jobs:
         if: ${{ steps.release.outputs.apk != '' }}
         with:
           name: homehub-wall-screen-release
-          path: ${{ steps.release.outputs.apk }}
+          path: |
+            ${{ steps.release.outputs.apk }}
+            ${{ steps.release.outputs.version }}
 
       - name: Publish the release
         if: ${{ startsWith(github.ref, 'refs/tags/wall-app-v') && steps.release.outputs.apk != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "${{ steps.release.outputs.apk }}" --title "Wall screen app $GITHUB_REF_NAME" --notes "Open Settings → Wall Screen → Sonos relay in HomeHub for how to install it."
+        run: gh release create "$GITHUB_REF_NAME" "${{ steps.release.outputs.apk }}" "${{ steps.release.outputs.version }}" --title "Wall screen app $GITHUB_REF_NAME" --notes "Open Settings → Wall Screen → Sonos relay in HomeHub for how to install it."
