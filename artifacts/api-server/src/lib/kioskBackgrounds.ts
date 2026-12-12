@@ -2,11 +2,15 @@
 // CSS, so no image files) or the household's own photo. Keep the names in
 // step with artifacts/home-hub-web/src/lib/kioskBackgrounds.ts.
 
-export const KIOSK_PRESET_BACKGROUNDS = ["sky", "sunset", "ocean", "forest", "aurora"] as const;
-export type KioskBackground = typeof KIOSK_PRESET_BACKGROUNDS[number] | "photo";
+export const KIOSK_PRESET_BACKGROUNDS = [
+  "sky", "sunset", "ocean", "forest", "aurora", "lake", "dusk",
+  "winter", "spring", "summer", "fall", "holidays",
+] as const;
+/** "seasonal": the screen picks winter, spring, summer, fall or holidays by its own date. */
+export type KioskBackground = typeof KIOSK_PRESET_BACKGROUNDS[number] | "seasonal" | "photo";
 
 export function isKioskBackground(value: unknown): value is KioskBackground {
-  return value === "photo" || (KIOSK_PRESET_BACKGROUNDS as readonly unknown[]).includes(value);
+  return value === "photo" || value === "seasonal" || (KIOSK_PRESET_BACKGROUNDS as readonly unknown[]).includes(value);
 }
 
 /**

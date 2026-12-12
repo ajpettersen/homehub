@@ -118,7 +118,7 @@ export default function MusicPage() {
               {music.canManageSpotify ? "Connect the household's Spotify in Settings → Wall screen." : "A household admin can connect Spotify in Settings."}
             </p>
             {music.canManageSpotify && (
-              <Link href="/settings?section=wall-screen" className="mt-4 inline-flex min-h-10 items-center rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90">Open Settings</Link>
+              <Link href="/settings?section=music" className="mt-4 inline-flex min-h-10 items-center rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90">Open Settings</Link>
             )}
           </div>
         ) : (
@@ -221,12 +221,12 @@ export default function MusicPage() {
               </button>
             )}
             {reconnect && music.canManageSpotify && (
-              <Link href="/settings?section=wall-screen" className="mt-4 block text-sm font-semibold text-primary hover:underline">Reconnect Spotify in Settings</Link>
+              <Link href="/settings?section=music" className="mt-4 block text-sm font-semibold text-primary hover:underline">Reconnect Spotify in Settings</Link>
             )}
             {canPlayHere && !state.playerReady && !reconnect && !outage && (
               <p className="mt-4 text-xs text-muted-foreground">
                 {music.canManageSpotify
-                  ? <><Link href="/settings?section=wall-screen" className="font-semibold text-primary hover:underline">Reconnect Spotify</Link> to play on this computer.</>
+                  ? <><Link href="/settings?section=music" className="font-semibold text-primary hover:underline">Reconnect Spotify</Link> to play on this computer.</>
                   : "Reconnect Spotify to play on this computer (a household admin can, in Settings)."}
               </p>
             )}

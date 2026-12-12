@@ -100,8 +100,19 @@ for a reward with points (spends nothing until a parent approves), tapping
 Done on today's reminder, controlling music playback, and, by voice only,
 adding a one-off reminder for today or tomorrow (at most 10 a day). Settings,
 including the wall screen's background photo (Settings → Wall Screen, stored in
-`kiosk_photos`), belong in the signed-in app. The screen is light by day and
-dark from sunset to sunrise. Railway env vars:
+`kiosk_photos`), belong in the signed-in app. Light and dark follow Settings →
+Wall screen → Light & dark (`kiosk_display_settings`, migration 0067,
+`lib/kioskDisplaySettings.ts`, `lib/kioskTheme.ts` on the screen): automatic
+(sunset to sunrise, the default and the behaviour before 0067 is applied),
+always light, always dark, or custom times. Backgrounds are CSS presets
+(`lib/kioskBackgrounds.ts`, the same names on both sides) including
+seasonal ones; "seasonal" lets the screen pick winter, spring, summer, fall
+or holidays from its own date. A slim "Kiosk mode" strip runs across the top
+(`components/kiosk/KioskModeBar.tsx`) and holds the small Exit icon. When the
+installed app doesn't open full screen (installed before the manifest said
+`display: fullscreen`; reinstalling fixes it), `useKioskFullscreen` asks for
+full screen on the first tap, and again after the screen was left; never on
+a browser signed in to the app. Railway env vars:
 
 - `KIOSK_PAIRING_KEY` (required, 16+ characters) — until it is set, nothing is
   shown to anyone. Pair a screen by typing it once, or by opening
@@ -128,7 +139,7 @@ dark from sunset to sunrise. Railway env vars:
   photo or preset covers the whole screen behind frosted-glass cards.
 - **Exit PIN** (Settings → Wall screen → Exit PIN, `kiosk_exit_pins`,
   migration 0049, `lib/kioskExitPin.ts`): with one set, the wall screen's Exit
-  button asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
+  icon (top right) asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
   minutes) before going to `/`. It only keeps kids on the wall screen; the app
   still needs its own sign-in. Without one, Exit shows only on browsers
   signed in to HomeHub.
@@ -446,7 +457,7 @@ fallback. Things that cost time to learn:
 ## Spotify (wall screen → Music)
 
 A remote for the household's speakers (Spotify Connect); nothing plays in the
-page. A household admin connects once in Settings → Wall Screen (OAuth
+page. A household admin connects once in Settings → Music (OAuth
 Authorization Code + PKCE, `routes/spotify.ts`); the refresh token is stored
 encrypted in `spotify_connections` (same AES-GCM helper as Hatch, its own key
 purpose). The screen uses `/api/kiosk/music*` (`lib/kioskMusic.ts`) and never
@@ -485,7 +496,7 @@ sees a token. Things to know:
   remembered for two minutes. Spotify's 2026 API caps search at 10 per type,
   dropped artists' top tracks, and shows songs only for the account's own
   playlists; the code is shaped around that.
-- **Explicit music is off by default** (Settings → Wall Screen, `kiosk_music_settings`,
+- **Explicit music is off by default** (Settings → Music, `kiosk_music_settings`,
   migration 0050; until it's applied it stays off). Off means explicit songs
   are left out of search, and albums, artists and playlists start as a list of
   their non-explicit songs, read fresh from Spotify at play time (the screen's
@@ -580,7 +591,7 @@ is picked, and Talk answers "how's Liam's team doing?". Things to know:
 Sonos decides *where* music plays (which rooms are grouped, each group's
 volume); Spotify still decides *what* plays. It uses the official cloud
 Sonos Control API, not the speakers' local network API, because the server
-is on Railway. A household admin connects once in Settings → Wall Screen →
+is on Railway. A household admin connects once in Settings → Music →
 Sonos speakers (OAuth authorization code; Sonos documents no PKCE;
 `routes/sonos.ts`). The refresh token is stored encrypted in
 `sonos_connections` (migration 0051, AES-GCM purpose `sonos-refresh-token-v1`)
@@ -870,6 +881,8 @@ Kids earn points for chores and spend them on rewards parents set up
 
 ## Known trade-offs, not yet resolved
 
-- The frontend ships as a single ~1MB JS bundle (no code-splitting) and two
-  page files (`Settings.tsx`, `Kitchen.tsx`) are each 2,500+ lines. Nothing
-  urgent, but worth splitting if either becomes a real pain point.
+- The frontend ships as a single ~1MB JS bundle (no code-splitting) and
+  `Kitchen.tsx` is 2,500+ lines. Nothing urgent, but worth splitting if it
+  becomes a real pain point. (`Settings.tsx` was split: it now only lists the
+  sections, grouped by `SETTINGS_GROUPS`; each group's pieces live in
+  `components/settings/`. Add a section as one entry in its group.)

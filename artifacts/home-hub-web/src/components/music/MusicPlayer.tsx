@@ -324,14 +324,14 @@ export function MusicPlayer({ compact = false, onVisibleChange }: {
               ) : (
                 <p className="mt-3 text-xs text-muted-foreground">
                   {canManageSpotify
-                    ? <><Link href="/settings?section=wall-screen" onClick={() => setOpen(false)} className="font-semibold text-primary hover:underline">Reconnect Spotify</Link> to play on this computer.</>
+                    ? <><Link href="/settings?section=music" onClick={() => setOpen(false)} className="font-semibold text-primary hover:underline">Reconnect Spotify</Link> to play on this computer.</>
                     : "Reconnect Spotify to play on this computer (a household admin can, in Settings)."}
                 </p>
               )
             )}
 
             {reconnect && canManageSpotify && (
-              <Link href="/settings?section=wall-screen" onClick={() => setOpen(false)} className="mt-3 block text-sm font-semibold text-primary hover:underline">Reconnect in Settings</Link>
+              <Link href="/settings?section=music" onClick={() => setOpen(false)} className="mt-3 block text-sm font-semibold text-primary hover:underline">Reconnect in Settings</Link>
             )}
 
             {alert && <p role="alert" className="mt-3 text-xs font-semibold text-destructive">{alert}</p>}

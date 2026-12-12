@@ -83,14 +83,12 @@ html[data-density="compact"] body {
   --foreground: 40 33% 96%;
   --border: 20 10% 25%;
   --input: 20 10% 25%;
-  --ring: 15 70% 50%;
+  /* --primary, --ring and --primary-foreground come from :root (or the chosen
+     accent, set on <html>), so the accent is the same in light and dark. */
   
   --card: 20 20% 18%;
   --card-foreground: 40 33% 96%;
   --card-border: 20 10% 25%;
-  
-  --primary: 15 70% 50%;
-  --primary-foreground: 0 0% 100%;
   
   --secondary: 110 20% 40%;
   --secondary-foreground: 0 0% 100%;
@@ -103,6 +101,50 @@ html[data-density="compact"] body {
   
   --destructive: 0 70% 50%;
   --destructive-foreground: 0 0% 100%;
+}
+
+/* Settings → Look & feel → Background tint. Warm is the :root/.dark default above. */
+html[data-surface="neutral"] {
+  --background: 0 0% 98%;
+  --border: 0 0% 87%;
+  --input: 0 0% 87%;
+  --card-border: 0 0% 87%;
+  --muted: 0 0% 92%;
+  --muted-foreground: 0 0% 38%;
+  --foreground: 0 0% 15%;
+  --card-foreground: 0 0% 15%;
+}
+html[data-surface="neutral"].dark, html[data-surface="neutral"] .dark {
+  --background: 0 0% 11%;
+  --card: 0 0% 15%;
+  --border: 0 0% 24%;
+  --input: 0 0% 24%;
+  --card-border: 0 0% 24%;
+  --muted: 0 0% 22%;
+  --muted-foreground: 0 0% 70%;
+  --foreground: 0 0% 96%;
+  --card-foreground: 0 0% 96%;
+}
+html[data-surface="cool"] {
+  --background: 214 33% 98%;
+  --border: 214 22% 86%;
+  --input: 214 22% 86%;
+  --card-border: 214 22% 86%;
+  --muted: 214 25% 92%;
+  --muted-foreground: 215 14% 38%;
+  --foreground: 218 25% 16%;
+  --card-foreground: 218 25% 16%;
+}
+html[data-surface="cool"].dark, html[data-surface="cool"] .dark {
+  --background: 220 24% 12%;
+  --card: 220 22% 16%;
+  --border: 218 16% 25%;
+  --input: 218 16% 25%;
+  --card-border: 218 16% 25%;
+  --muted: 218 16% 22%;
+  --muted-foreground: 215 18% 72%;
+  --foreground: 214 30% 96%;
+  --card-foreground: 214 30% 96%;
 }
 
 @layer base {

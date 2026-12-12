@@ -10,7 +10,7 @@ import {
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Sparkles, ArrowRight } from "lucide-react";
-import { COLORS, ColorPicker } from "./Settings";
+import { COLORS, ColorPicker } from "@/components/settings/SettingsShared";
 
 export default function PersonalSetup() {
   const [, setLocation] = useLocation();
