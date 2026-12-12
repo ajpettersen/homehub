@@ -46,6 +46,7 @@
     "test:music-places": "node ./test/run-test.mjs music-places.test.ts",
     "test:sonos-favorites": "node ./test/run-test.mjs sonos-favorites.test.ts",
     "test:sonos-ready": "node ./test/run-test.mjs sonos-ready.test.ts",
+    "test:sonos-relay": "node ./test/run-test.mjs sonos-relay.test.ts",
     "test:honeywell-client": "node ./test/run-test.mjs honeywell-client.test.ts",
     "test:ecobee-client": "node ./test/run-test.mjs ecobee-client.test.ts",
     "test:simplisafe-client": "node ./test/run-test.mjs simplisafe-client.test.ts",

@@ -812,6 +812,24 @@ Things to know:
 - **Grouped rooms**: Spotify lists a Sonos group only under the room leading
   it ("Kitchen + 1"). A room grouped under another is reached through that
   leader, which leaves the group once the music plays (`how: "group"`).
+- **The Sonos relay (wall screen app)** is the dependable route: the cloud
+  can't start Spotify on an idle Sonos room, but a speaker on the home network
+  plays a Spotify link itself (UPnP `AddURIToQueue`, as SoCo/Home Assistant do),
+  as the Spotify account added in the Sonos app (UPnP 800 = not added).
+  `artifacts/wall-screen-android` is the tablet app: the kiosk WebView plus
+  `RelayService`, which long-polls `POST /api/relay/poll` with a relay token
+  (`routes/sonosRelayDevice.ts`, mounted before the household check) and runs
+  only play (spotify: links) / pause / resume / next / previous / volume for
+  rooms it found itself. A parent pairs it with an 8-character code from
+  Settings → Wall Screen → Sonos relay (`sonos_relays`, migration 0079; code
+  and token stored as SHA-256 only). `playIn` prefers it when it's connected
+  and found the rooms (`how: "relay"`); it falls back to the cloud only when
+  the play never reached the relay (`relay_offline` / `relay_not_sent`),
+  never after a timeout (no double play). Room names said on screen come from
+  the Sonos account, not the relay. The APK's release key lives outside git
+  (`~/.homehub-keys/` on the owner's Mac, GitHub secrets
+  `WALL_APP_KEYSTORE_B64` / `_PASSWORD`): this repo is public. Tests:
+  `test:sonos-relay`, `test:sonos-ready`.
 - **Helper rooms**: a room Spotify doesn't list at all is reached through any
   Sonos room it does list that is idle (never playing or paused; never one
   lent to another play at the same moment) (`how: "helper"`): the helper is

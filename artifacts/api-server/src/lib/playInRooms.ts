@@ -1,5 +1,6 @@
 import { SpotifyError, problemMessage, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
-import { precheckMusicCommand, runMusicCommand, type MusicCommand } from "./kioskMusic";
+import { precheckMusicCommand, runMusicCommand, spotifyLinksFor, type MusicCommand } from "./kioskMusic";
+import { relayProblemReply, relayRooms, sendToRelay } from "./sonosRelay";
 import { SonosError, sonosProblemMessage, type SonosAppConfig, type SonosTokenStore } from "./sonosClient";
 import { getSonosState, notePlayedIn, readyRoomsForSpotify, reportSpeakerEvent, spotifyWakeFailed } from "./kioskSonos";
 import { roomUnreachableReply } from "./favoriteMatch";
@@ -28,14 +29,14 @@ export interface PlayLinks {
 }
 
 export type PlayInResult =
-  | { ok: true; roomNames: string[]; how: "ready" | "group" | "helper" | "transfer" | "wake"; ms: number }
+  | { ok: true; roomNames: string[]; how: "relay" | "ready" | "group" | "helper" | "transfer" | "wake"; ms: number }
   /** `reply` is one plain sentence for the screen or to speak. */
   | { ok: false; problem: string; reply: string; from: "spotify" | "sonos"; ms: number };
 
 export async function playIn(links: PlayLinks, roomIds: string[], command: RoomPlay): Promise<PlayInResult> {
   const { householdId, spotify, sonos, allowExplicit } = links;
   const started = Date.now();
-  type Result = { ok: true; roomNames: string[]; how: "ready" | "group" | "helper" | "transfer" | "wake" } | { ok: false; problem: string; reply: string; from: "spotify" | "sonos" };
+  type Result = { ok: true; roomNames: string[]; how: "relay" | "ready" | "group" | "helper" | "transfer" | "wake" } | { ok: false; problem: string; reply: string; from: "spotify" | "sonos" };
   const done = (result: Result): PlayInResult => {
     const ms = Date.now() - started;
     reportSpeakerEvent({ event: "play_in_rooms", householdId, rooms: roomIds.length, ms, outcome: result.ok ? `played_${result.how}` : result.problem });
@@ -45,6 +46,38 @@ export async function playIn(links: PlayLinks, roomIds: string[], command: RoomP
   // 1. The checks, alongside the reads; a refusal is kept rather than thrown, so it's never unhandled.
   const checked = precheckMusicCommand(householdId, command, spotify.config, spotify.store, allowExplicit).then(() => null, (error: unknown) => error);
   const beforeChange = checked.then(error => { if (error) throw error; });
+  // Awaited by the Sonos route only; a refusal is handled through `checked` everywhere else.
+  beforeChange.catch(() => undefined);
+
+  // 0. The wall screen app's Sonos relay, when it's connected and found these rooms: the speakers play the
+  //    Spotify links themselves over the home network, so an idle room needs no Spotify Connect step.
+  const relay = relayRooms(householdId);
+  const named = roomIds.map(id => relay.find(room => room.uuid === id));
+  const resume = command.kind === "play" && !command.playlistId;
+  if (!resume && named.length > 0 && named.every(room => room !== undefined)) {
+    const refused = await checked;
+    if (refused) return done(spotifyProblem(refused));
+    let links: string[];
+    try {
+      links = await spotifyLinksFor(householdId, command, spotify.config, spotify.store, allowExplicit);
+    } catch (error) {
+      return done(spotifyProblem(error));
+    }
+    // Said on the screen and out loud: the Sonos account's own room names, never what the relay reported.
+    const state = await getSonosState(householdId, sonos.config, sonos.store).catch(() => null);
+    const names = roomIds.map(id => state?.rooms.find(room => room.id === id)?.name ?? "the speaker");
+    const result = await sendToRelay(householdId, { kind: "play", rooms: roomIds, links });
+    if (result.ok) {
+      notePlayedIn(householdId, roomIds);
+      return done({ ok: true, roomNames: names, how: "relay" });
+    }
+    // Only a play the relay never got falls back to the cloud; one that was slow may still have started, so
+    // the music isn't started a second time.
+    if (result.problem !== "relay_offline" && result.problem !== "relay_not_sent") {
+      const place = spokenPlace(names);
+      return done({ ok: false, problem: result.problem ?? "failed", from: "sonos", reply: relayProblemReply(result.problem, place.charAt(0).toUpperCase() + place.slice(1)) });
+    }
+  }
 
   let ready;
   try {

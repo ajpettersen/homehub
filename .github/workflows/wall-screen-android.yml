@@ -1,0 +1,78 @@
+name: Wall screen app (Android)
+
+# Builds artifacts/wall-screen-android. Every change gets a debug APK as a
+# workflow artifact. With the release keystore in the repository's secrets
+# (WALL_APP_KEYSTORE_B64, WALL_APP_KEYSTORE_PASSWORD) it also builds the signed
+# release APK. Pushing a tag like wall-app-v1 publishes that signed APK as a
+# GitHub release asset named homehub-wall-screen.apk (Settings links to it).
+# The keystore is never in git: this repository is public. Actions are pinned to
+# commit SHAs because this job holds the signing key.
+
+on:
+  push:
+    # Listing tags alone would skip branch pushes; both are wanted (paths don't apply to tags).
+    branches: ["**"]
+    paths:
+      - "artifacts/wall-screen-android/**"
+      - ".github/workflows/wall-screen-android.yml"
+    tags:
+      - "wall-app-v*"
+  pull_request:
+    paths:
+      - "artifacts/wall-screen-android/**"
+      - ".github/workflows/wall-screen-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      HAS_KEYSTORE: ${{ secrets.WALL_APP_KEYSTORE_B64 != '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: "8.10.2"
+
+      # GitHub's Ubuntu runners come with the Android SDK (ANDROID_HOME); Gradle fetches platform 35 if missing.
+      - name: Debug build
+        run: gradle -p artifacts/wall-screen-android assembleDebug --no-daemon
+
+      - name: Release build (signed)
+        id: release
+        env:
+          KEYSTORE_B64: ${{ secrets.WALL_APP_KEYSTORE_B64 }}
+          HOMEHUB_KEYSTORE_PASSWORD: ${{ secrets.WALL_APP_KEYSTORE_PASSWORD }}
+        if: ${{ env.HAS_KEYSTORE == 'true' }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          HOMEHUB_KEYSTORE="$RUNNER_TEMP/release.p12" gradle -p artifacts/wall-screen-android assembleRelease --no-daemon
+          cp artifacts/wall-screen-android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/homehub-wall-screen.apk"
+          rm -f "$RUNNER_TEMP/release.p12"
+          echo "apk=$RUNNER_TEMP/homehub-wall-screen.apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: homehub-wall-screen-debug
+          path: artifacts/wall-screen-android/app/build/outputs/apk/debug/app-debug.apk
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ steps.release.outputs.apk != '' }}
+        with:
+          name: homehub-wall-screen-release
+          path: ${{ steps.release.outputs.apk }}
+
+      - name: Publish the release
+        if: ${{ startsWith(github.ref, 'refs/tags/wall-app-v') && steps.release.outputs.apk != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "${{ steps.release.outputs.apk }}" --title "Wall screen app $GITHUB_REF_NAME" --notes "Open Settings → Wall Screen → Sonos relay in HomeHub for how to install it."

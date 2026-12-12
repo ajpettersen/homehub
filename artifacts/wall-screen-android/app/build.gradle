@@ -1,0 +1,57 @@
+plugins {
+    id "com.android.application"
+}
+
+// Signing: the release key is never in git (this repo is public). CI or a local
+// build passes it in through these environment variables; without them only a
+// debug build is made. See README.md.
+def keystorePath = System.getenv("HOMEHUB_KEYSTORE")
+def keystorePassword = System.getenv("HOMEHUB_KEYSTORE_PASSWORD")
+def keyAliasName = System.getenv("HOMEHUB_KEY_ALIAS") ?: "homehub-wall"
+
+android {
+    namespace "com.homehub.wall"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.homehub.wall"
+        minSdk 29
+        targetSdk 35
+        versionCode((System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger())
+        versionName "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        // The only server this app talks to, and the only site its screen shows.
+        buildConfigField "String", "HOMEHUB_HOST", '"homehub-production-5db0.up.railway.app"'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        if (keystorePath) {
+            release {
+                storeFile file(keystorePath)
+                storeType "pkcs12"
+                storePassword keystorePassword
+                keyAlias keyAliasName
+                keyPassword keystorePassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystorePath) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+    }
+}
