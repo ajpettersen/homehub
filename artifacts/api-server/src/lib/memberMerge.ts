@@ -20,6 +20,8 @@ export interface MergeSignIn {
   isAdmin: boolean;
   /** When this account last signed in (newest session), if ever since HomeHub's own sign-in. */
   lastSignIn: string | null;
+  /** Signed in somewhere right now (a session that hasn't expired; they last 180 days). */
+  hasLiveSession: boolean;
   /** The admin doing the merge. */
   isYou: boolean;
 }
@@ -41,10 +43,15 @@ export interface MergePlan {
   unlinks: MergeSignIn | null;
 }
 
-/** A sign-in with a password used in the last `ACTIVE_DAYS` days: never unlinked by a merge. */
+/**
+ * A sign-in someone uses: it has a password and is signed in somewhere (an
+ * unexpired session) or signed in within `ACTIVE_DAYS` days. Never unlinked
+ * by a merge; only accounts that can't sign in, or are signed out, can be.
+ */
 export const ACTIVE_DAYS = 30;
-export function isActiveSignIn(signIn: Pick<MergeSignIn, "hasPassword" | "lastSignIn">, now = Date.now()): boolean {
-  return signIn.hasPassword && !!signIn.lastSignIn && now - new Date(signIn.lastSignIn).getTime() < ACTIVE_DAYS * 24 * 60 * 60_000;
+export function isActiveSignIn(signIn: Pick<MergeSignIn, "hasPassword" | "lastSignIn" | "hasLiveSession">, now = Date.now()): boolean {
+  if (!signIn.hasPassword) return false;
+  return signIn.hasLiveSession || (!!signIn.lastSignIn && now - new Date(signIn.lastSignIn).getTime() < ACTIVE_DAYS * 24 * 60 * 60_000);
 }
 
 /** Whose sign-in stays on the kept member when both copies have one. */
@@ -128,19 +135,21 @@ async function loadMembers(tx: any, householdId: number, keepId: number, dropId:
   // The household's sign-ins on either copy (one at most each: a unique index).
   const signIns = await tx.execute(sql`
     SELECT p.clerk_id, p.is_admin, p.linked_family_member_id AS member_id, c.email, c.password_hash IS NOT NULL AS has_password,
-      (SELECT max(s.created_at) FROM user_sessions s WHERE s.clerk_id = p.clerk_id) AS last_sign_in
+      (SELECT max(s.created_at) FROM user_sessions s WHERE s.clerk_id = p.clerk_id) AS last_sign_in,
+      EXISTS (SELECT 1 FROM user_sessions s WHERE s.clerk_id = p.clerk_id AND s.expires_at > now()) AS has_live_session
     FROM user_profiles p LEFT JOIN user_credentials c ON c.clerk_id = p.clerk_id
     WHERE p.linked_family_member_id IN (${keepId}, ${dropId}) AND p.household_id = ${householdId}
     ${lock ? sql`FOR UPDATE OF p` : sql``}
   `);
   const byMember = new Map<number, MergeSignIn>();
-  for (const row of signIns.rows as Array<{ clerk_id: string; is_admin: boolean; member_id: number; email: string | null; has_password: boolean; last_sign_in: Date | string | null }>) {
+  for (const row of signIns.rows as Array<{ clerk_id: string; is_admin: boolean; member_id: number; email: string | null; has_password: boolean; last_sign_in: Date | string | null; has_live_session: boolean }>) {
     byMember.set(Number(row.member_id), {
       clerkId: row.clerk_id,
       email: row.email ?? null,
       hasPassword: !!row.has_password,
       isAdmin: !!row.is_admin,
       lastSignIn: row.last_sign_in ? new Date(row.last_sign_in).toISOString() : null,
+      hasLiveSession: !!row.has_live_session,
       isYou: !!actorClerkId && row.clerk_id === actorClerkId,
     });
   }
@@ -180,7 +189,7 @@ async function plan(tx: any, householdId: number, keepId: number, dropId: number
     if (unlinks?.isYou) blockers.push(`That would unlink your own sign-in. Keep yours, or ask the other adult to do the merge.`);
     // A sign-in someone really uses is never unlinked by a merge.
     if (unlinks && !unlinks.isYou && isActiveSignIn(unlinks)) {
-      blockers.push(`The sign-in ${unlinks.email ?? "on that copy"} was used on ${new Date(unlinks.lastSignIn!).toLocaleDateString("en-US", { month: "short", day: "numeric" })}, so it isn't an old one. Keep that sign-in instead, or sign out of it everywhere and wait ${ACTIVE_DAYS} days.`);
+      blockers.push(`The sign-in ${unlinks.email ?? "on that copy"} is still in use (signed in somewhere), so it isn't an old one. Keep that sign-in instead, or sign out of it on every device first.`);
     }
   }
   const fantasy = await count(tx, sql`

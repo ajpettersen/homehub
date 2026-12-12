@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
-import { explainMergeError, mergeMembers, previewMemberMerge, likelyDuplicates } from "../src/lib/memberMerge";
+import { explainMergeError, isActiveSignIn, mergeMembers, previewMemberMerge, likelyDuplicates } from "../src/lib/memberMerge";
 import { findParentToLink, hasParentNamedLike, matchParent, parentHeldByDeadSignIn } from "../src/lib/memberLinking";
 
 class Rollback extends Error {}
@@ -171,6 +171,16 @@ try {
     await tx.execute(sql`INSERT INTO user_credentials (clerk_id, email, password_hash) VALUES (${deadSignIn}, ${`joe-${tag}@example.test`}, 'x')`);
     await tx.execute(sql`INSERT INTO user_sessions (token_hash, clerk_id, expires_at) VALUES (${`tj-${tag}`}, ${deadSignIn}, now() + interval '1 day')`);
     assert.equal(await parentHeldByDeadSignIn(tx, household, "Joe Smith"), null, "an account someone uses keeps its parent");
+    // Signed in long ago but still signed in (sessions last 180 days): still in use.
+    await tx.execute(sql`UPDATE user_sessions SET created_at = now() - interval '120 days' WHERE clerk_id = ${deadSignIn}`);
+    assert.equal(await parentHeldByDeadSignIn(tx, household, "Joe Smith"), null, "a live old session still counts");
+    await tx.execute(sql`UPDATE user_sessions SET expires_at = now() - interval '1 day' WHERE clerk_id = ${deadSignIn}`);
+    assert.deepEqual(await parentHeldByDeadSignIn(tx, household, "Joe Smith"), { memberId: joe, clerkId: deadSignIn }, "signed out everywhere and quiet for 90 days");
+
+    const longAgo = new Date(Date.now() - 60 * 86_400_000).toISOString();
+    assert.equal(isActiveSignIn({ hasPassword: true, lastSignIn: longAgo, hasLiveSession: true }), true, "signed in 60 days ago, still signed in: in use");
+    assert.equal(isActiveSignIn({ hasPassword: true, lastSignIn: longAgo, hasLiveSession: false }), false);
+    assert.equal(isActiveSignIn({ hasPassword: false, lastSignIn: new Date().toISOString(), hasLiveSession: true }), false, "no password: can't sign in");
 
     // Failures say what blocked, never "something went wrong".
     assert.match(explainMergeError(Object.assign(new Error("dup"), { code: "23505", table: "meal_ratings" }), "AJ", "AJ P"), /same meal ratings entry/);

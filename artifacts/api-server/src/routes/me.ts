@@ -152,7 +152,10 @@ async function ensureBootstrapAdult(
   if (existingId === null) {
     const held = await parentHeldByDeadSignIn(tx, profile.householdId, displayName);
     if (held && held.clerkId !== profile.clerkId) {
-      await tx.update(userProfilesTable).set({ linkedFamilyMemberId: null }).where(eq(userProfilesTable.clerkId, held.clerkId));
+      await tx.update(userProfilesTable).set({ linkedFamilyMemberId: null }).where(and(
+        eq(userProfilesTable.clerkId, held.clerkId),
+        eq(userProfilesTable.householdId, profile.householdId),
+      ));
       existingId = held.memberId;
     }
   }
