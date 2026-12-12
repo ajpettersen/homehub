@@ -27,6 +27,8 @@ import AccountSetup from '@/pages/AccountSetup';
 import Invite from '@/pages/Invite';
 import Kiosk from '@/pages/Kiosk';
 import PersonalSetup from '@/pages/PersonalSetup';
+import KitchenSetup from '@/pages/KitchenSetup';
+import { KitchenSetupPrompt } from '@/components/kitchen-setup/KitchenSetupPrompt';
 import { SetPasswordPage, SignInPage, SignUpPage } from '@/pages/AuthPages';
 import { Redirect, Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
 
@@ -164,6 +166,7 @@ function AuthenticatedApp() {
   if (previewMode) {
     return (
       <Shell>
+        <KitchenSetupPrompt />
         <Switch>
           <Route path="/" component={Dashboard} />
           <Route path="/chores" component={Chores} />
@@ -179,6 +182,7 @@ function AuthenticatedApp() {
             <Redirect to="/tasks?view=maintenance&preview=1" />
           </Route>
           <Route path="/settings" component={Settings} />
+          <Route path="/kitchen-setup" component={KitchenSetup} />
           <Route path="/people" component={People} />
           <Route component={NotFound} />
         </Switch>
@@ -189,6 +193,7 @@ function AuthenticatedApp() {
   return (
     <OnboardingGate>
       <Shell>
+        <KitchenSetupPrompt />
         <Switch>
           <Route path="/" component={Dashboard} />
           <Route path="/chores" component={Chores} />
@@ -205,6 +210,7 @@ function AuthenticatedApp() {
           </Route>
           <Route path="/settings" component={Settings} />
           <Route path="/setup" component={SetupRerun} />
+          <Route path="/kitchen-setup" component={KitchenSetup} />
           <Route path="/people" component={People} />
           <Route component={NotFound} />
         </Switch>

@@ -1208,6 +1208,34 @@ One shopping list covers every store: each item has a store
   seed and that backfill only when it creates the table; a rerun changes
   nothing.
 
+## Meal & shopping setup (`/kitchen-setup`)
+
+A few questions each parent answers once (`pages/KitchenSetup.tsx`,
+`components/kitchen-setup/`, `routes/kitchenSetup.ts`, `lib/kitchenSetup.ts`,
+`lib/kitchenSetupRules.ts`; tables `kitchen_setup_progress` and
+`household_meal_profile`, migration 0082). Parents only: an approved adult
+account linked to a parent record.
+
+- **Household parts** (stores, each store's aisle order, what's bought where,
+  how the family plans, kids' tastes, favourite recipes by photo or link) are
+  done once by whoever gets there first. The other parent gets a short review
+  of them, then only their own questions (cooking nights, usual store, likes).
+- **The prompt** is a card over the page (`KitchenSetupPrompt`), never a wall.
+  Tracked per account, on the server: at most 3, then never again. After the
+  first it comes back on a new sign-in (a session started since the last
+  prompt) or 3 days later, whichever is first, because phones stay signed in
+  for months. Showing it is what counts, so "Not now" and closing the app are
+  the same; "Never ask again" stops it at once on every device. Existing
+  accounts are asked too (no row = never asked). The rule is `shouldPrompt`;
+  `test:kitchen-setup` covers it. Always reachable from Settings → Kitchen.
+- Answers reach the assistant and the meal planner through
+  `mealProfileContext` (appended to the family's memories in `routes/ai.ts`).
+  Kids' tastes live in the household's answers, not `ai_memories`: a memory
+  about a kid is only shown to that kid's own account.
+- "What do you buy where" writes the grocery store memory (above).
+- Until 0082 is applied nobody is prompted and the page says it isn't
+  switched on yet.
+
 ## Workouts
 
 The page opens on the week's plan (`components/workouts/WorkoutWeekGrid.tsx`):
