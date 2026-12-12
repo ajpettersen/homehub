@@ -2,7 +2,7 @@ import { Router, type Response } from "express";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { WALL_SCREEN, recordActivity } from "../lib/householdActivity";
 import { RingError, fetchRingStill } from "../lib/ringClient";
-import { cameraLabel, findRingCamera, getDailyViews, isMissingRingCameras, type RingCameraTarget } from "../lib/ringCameras";
+import { cameraLabel, findRingCamera, getDailyViews, isMissingRingCameras, kioskCameraList, wallScreenCameras, type RingCameraTarget } from "../lib/ringCameras";
 import { ringTokenStore } from "../lib/ringConnection";
 import { RingViewError, checkViewOffer, ringViewProblemMessage, startRingView, stopRingView } from "../lib/ringLiveView";
 import { allowView, viewLimitMessage } from "../lib/ringViewLimits";
@@ -11,9 +11,11 @@ import { allowView, viewLimitMessage } from "../lib/ringViewLimits";
 // kids use it, so this is as narrow as it can be:
 //
 //  - Only a camera a household admin switched on for the wall screen
-//    (Settings → Ring), named by its random key. There is no route that
-//    lists cameras: the screen learns a key only from the voice answer to
-//    "show me the sport court", which is made from the same allowed list.
+//    (Settings → Ring), named by its random key. The screen learns keys from
+//    the voice answer to "show me the sport court" or from the list below
+//    (its Cameras tile); both are made from the same allowed list, and
+//    carry a key and a name, nothing more. Cameras that aren't switched on
+//    are never mentioned, not even as a count.
 //  - Video only, one way. The offer must be receive-only video (no sound, no
 //    talking back), the view ends by itself (RING_VIEW_MS), one at a time,
 //    and nothing is recorded or saved.
@@ -52,6 +54,20 @@ async function allowedCamera(householdId: number, key: unknown): Promise<RingCam
 function noteLook(householdId: number, camera: RingCameraTarget): void {
   void recordActivity({ householdId, kind: "camera.viewed", actor: WALL_SCREEN, target: cameraLabel(camera), groupKey: `camera:${camera.key}` });
 }
+
+// The Cameras tile: which cameras this screen may show. Read from HomeHub's
+// own table only; it never asks Ring anything, so a screen polling it costs
+// nothing there. Empty when Ring isn't connected or nothing is switched on.
+router.get("/kiosk/ring/cameras", requireKioskPairing, async (req, res) => {
+  // Briefly cacheable by this browser only; a camera switched off is gone within half a minute (and can't be opened meanwhile).
+  res.set("Cache-Control", "private, max-age=30");
+  try {
+    res.json({ cameras: kioskCameraList(await wallScreenCameras(getKioskScope(res).householdId)) });
+  } catch (err) {
+    req.log.warn({ reason: reason(err) }, "Couldn't list the wall screen's cameras");
+    res.set("Cache-Control", "no-store").json({ cameras: [] });
+  }
+});
 
 router.post("/kiosk/ring/view", requireKioskPairing, async (req, res) => {
   res.set("Cache-Control", "no-store");

@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { RingError, fetchRingCameraRefs, fetchRingLiveTicket, fetchRingStill, rememberRingSession, ringHosts, ringSignIn, type RingTokenStore } from "../src/lib/ringClient";
 import { RingViewError, answerIsVideoOnly, checkViewOffer, fixViewAnswer, openRingViewCount, startRingView, stopAllRingViews, stopRingView } from "../src/lib/ringLiveView";
+import { kioskCameraList } from "../src/lib/ringCameraNames";
 import { VIEWS_PER_MINUTE, allowView, resetViewLimits } from "../src/lib/ringViewLimits";
 // @ts-expect-error a plain .mjs helper shared with scripts/fake-ring.mjs
 import { FAKE_RING_ANSWER, FAKE_RING_CODE, FAKE_RING_LOGIN, startFakeRing } from "./fakeRing.mjs";
@@ -16,10 +17,23 @@ const viewProblem = (problem: string) => (error: unknown) => error instanceof Ri
 const kiosk = read("routes/kioskRing.ts");
 const kioskRoutes = [...kiosk.matchAll(/^router\.(\w+)\("([^"]+)", (\w+)/gm)].map(match => `${match[1]} ${match[2]} ${match[3]}`);
 assert.deepEqual(kioskRoutes, [
+  "get /kiosk/ring/cameras requireKioskPairing",
   "post /kiosk/ring/view requireKioskPairing",
   "delete /kiosk/ring/view/:id requireKioskPairing",
   "post /kiosk/ring/still requireKioskPairing",
-], "the wall screen can open a view, close it, and get a still: nothing else, and no list of cameras");
+], "the wall screen can list the cameras it is allowed, open a view, close it, and get a still: nothing else");
+// The list: allowed cameras only, a key and a name each, never Ring's id or anything about the others.
+assert.ok(/res\.json\(\{ cameras: kioskCameraList\(await wallScreenCameras\(getKioskScope\(res\)\.householdId\)\) \}\)/.test(kiosk), "the list is the allowed cameras of the screen's own household, from HomeHub's table");
+const listRoute = kiosk.slice(kiosk.indexOf('router.get("/kiosk/ring/cameras"'), kiosk.indexOf('router.post("/kiosk/ring/view"'));
+assert.ok(!/fetchRing|startRingView|ringTokenStore|listRingCameras/.test(listRoute), "listing never calls Ring");
+const listed = kioskCameraList([
+  { key: "k-off", name: "Garage", kind: "camera", spokenName: null, onWallScreen: false, ringDeviceId: "9001" },
+  { key: "k-court", name: "Stickup Cam 2", kind: "camera", spokenName: "Sport Court", onWallScreen: true, ringDeviceId: "9002" },
+  { key: "k-door", name: "Front Door", kind: "doorbell", spokenName: null, onWallScreen: true, ringDeviceId: "9003" },
+] as Parameters<typeof kioskCameraList>[0]);
+assert.deepEqual(listed, [{ key: "k-door", name: "Front Door" }, { key: "k-court", name: "Sport Court" }], "allowed only, the family's name first, by name");
+assert.ok(!/900\d|Garage|Stickup|doorbell|k-off/.test(JSON.stringify(listed)), "no Ring ids, kinds, Ring's own name once renamed, or cameras that aren't allowed");
+assert.deepEqual(kioskCameraList([]), []);
 assert.equal((kiosk.match(/await allowedCamera\(scope\.householdId, req\.body\?\.camera\)/g) ?? []).length, 2, "both ways of looking check the camera is allowed on the wall screen");
 assert.ok(/findRingCamera\(householdId, key, true\)/.test(kiosk), "allowed means switched on for the wall screen");
 assert.equal((kiosk.match(/allowView\("wall"/g) ?? []).length, 2, "both are limited");
@@ -27,6 +41,7 @@ assert.equal((kiosk.match(/noteLook\(scope\.householdId, camera\)/g) ?? []).leng
 const answers = [...kiosk.matchAll(/\.json\((\{.*\})\);/g)].map(match => match[1]);
 assert.ok(answers.length >= 5);
 for (const answer of answers) {
+  if (answer === "{ cameras: kioskCameraList(await wallScreenCameras(getKioskScope(res).householdId)) }" || answer === "{ cameras: [] }") continue;
   assert.ok(!/ringDeviceId|ticket|token|camera\b/i.test(answer), "Ring's id, ticket and tokens are never put in an answer");
 }
 assert.equal((kiosk.match(/ringDeviceId/g) ?? []).length, 2, "Ring's id is used only to start the view and fetch the still");

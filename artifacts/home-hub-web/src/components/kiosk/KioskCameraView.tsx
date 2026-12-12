@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Cctv, X } from "lucide-react";
 import { RingLiveView, type RingViewCamera } from "@/components/ring/RingLiveView";
@@ -9,7 +9,9 @@ import { KIOSK_TEXT } from "./kioskSizes";
 //
 // Self-contained on purpose: <KioskCameraHost /> is mounted once, next to
 // the Talk sheet (KioskVoice.tsx), and Talk opens it with showKioskCamera()
-// from the voice answer's "camera.show" action. The screen only ever knows the cameras a parent
+// from the voice answer's "camera.show" action. The Home tab's Cameras tile
+// uses useKioskCameras() (hide the tile when the list is empty) and
+// openKioskCamera() below; the view itself stays mounted here. The screen only ever knows the cameras a parent
 // allowed for it (Settings → Ring), and the server checks again on opening.
 // Two cameras in the answer ("the cabin") shows a quick "Which camera?".
 
@@ -20,6 +22,82 @@ const IDLE_CLOSE_MS = 30_000;
 export function showKioskCamera(cameras: RingViewCamera[]): void {
   const clean = cameras.filter(camera => camera && typeof camera.key === "string" && typeof camera.name === "string").slice(0, 8);
   if (clean.length > 0) window.dispatchEvent(new CustomEvent(EVENT, { detail: clean }));
+}
+
+// ── the Cameras tile's list ──────────────────────────────────────────────────
+// The cameras a parent allowed on this screen (key and name only), kept in
+// one place for every tile that asks. Read from HomeHub alone: it never
+// makes a call to Ring.
+
+const LIST_REFRESH_MS = 60_000;
+let known: { cameras: RingViewCamera[]; loading: boolean } = { cameras: [], loading: true };
+let lastLoad = 0;
+let loadingNow: Promise<RingViewCamera[]> | null = null;
+const listeners = new Set<() => void>();
+
+function setKnown(cameras: RingViewCamera[]): void {
+  const same = !known.loading && known.cameras.length === cameras.length
+    && known.cameras.every((camera, index) => camera.key === cameras[index].key && camera.name === cameras[index].name);
+  if (same) return;
+  known = { cameras, loading: false };
+  for (const listener of listeners) listener();
+}
+
+function loadKioskCameras(force = false): Promise<RingViewCamera[]> {
+  if (loadingNow) return loadingNow;
+  if (!force && !known.loading && Date.now() - lastLoad < LIST_REFRESH_MS / 2) return Promise.resolve(known.cameras);
+  loadingNow = (async () => {
+    try {
+      const response = await fetch("/api/kiosk/ring/cameras");
+      // Not paired, or an older server: no cameras.
+      const body = response.ok ? await response.json().catch(() => null) as { cameras?: unknown } | null : null;
+      const cameras = Array.isArray(body?.cameras)
+        ? (body.cameras as RingViewCamera[]).filter(camera => camera && typeof camera.key === "string" && typeof camera.name === "string")
+          .slice(0, 8).map(({ key, name }) => ({ key, name }))
+        : response.ok ? [] : known.cameras;
+      setKnown(cameras);
+    } catch {
+      // Offline for a moment: keep what was shown.
+      setKnown(known.cameras);
+    } finally {
+      lastLoad = Date.now();
+      loadingNow = null;
+    }
+    return known.cameras;
+  })();
+  return loadingNow;
+}
+
+/**
+ * The cameras this wall screen may show, for a Cameras tile: hide the tile
+ * while `cameras` is empty. Refreshed every minute and when the screen
+ * comes back into view.
+ */
+export function useKioskCameras(): { cameras: RingViewCamera[]; loading: boolean } {
+  const state = useSyncExternalStore(
+    listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    () => known,
+  );
+  useEffect(() => {
+    void loadKioskCameras();
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void loadKioskCameras(); }, LIST_REFRESH_MS);
+    const onVisible = () => { if (document.visibilityState === "visible") void loadKioskCameras(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+  }, []);
+  return state;
+}
+
+/**
+ * Opens the camera view from a tap. With a key: that camera. Without: the
+ * only allowed camera, or the "Which camera?" picker when there are several.
+ * Does nothing when no camera is allowed (or the key isn't one of them);
+ * the server checks again when the view opens.
+ */
+export function openKioskCamera(key?: string): void {
+  const open = (cameras: RingViewCamera[]) => showKioskCamera(key === undefined ? cameras : cameras.filter(camera => camera.key === key));
+  if (!known.loading && (key === undefined ? known.cameras.length > 0 : known.cameras.some(camera => camera.key === key))) open(known.cameras);
+  else void loadKioskCameras(true).then(open);
 }
 
 /** From a voice answer's actions: opens the camera view if one of them asks for it. */
