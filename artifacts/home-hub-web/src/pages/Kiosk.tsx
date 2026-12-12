@@ -25,8 +25,8 @@ import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/Kiosk
 import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
 import { MusicTab, useQuickMusic, type QuickMusic } from "@/components/kiosk/KioskMusic";
 import { CamerasTile, GroceryTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, TemperatureTile, TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
-// Swap for the Ring work's own file when its PR lands (one import line), then delete the stub.
-import { openKioskCamera, useKioskCameras, type KioskCamera } from "@/components/kiosk/KioskCamerasStub";
+import { openKioskCamera, useKioskCameras } from "@/components/kiosk/KioskCameraView";
+import type { RingViewCamera } from "@/components/ring/RingLiveView";
 import { KioskThermostatAlertBanner, KioskThermostatsView, useKioskThermostats, type KioskThermostatsData } from "@/components/kiosk/KioskThermostats";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { BabysitterTab, useKioskBabysitter } from "@/components/kiosk/KioskBabysitter";
@@ -717,7 +717,7 @@ interface HomeTileItem { key: string; node: (size: TileSize, width: number) => R
 function homeTileItems({ summary, compact, onOpen, music, readings, cameras, onGroceryAsk, onThermostats, calendarNote, portrait }: {
   summary: KioskSummary; compact: boolean; onOpen: (tab: Tab) => void; music: QuickMusic; readings: KioskThermostatsData | null;
   /** The cameras a parent allowed for this screen (none: no tile). */
-  cameras: KioskCamera[];
+  cameras: RingViewCamera[];
   onGroceryAsk: (() => void) | null; onThermostats: () => void;
   /** Landscape with nothing coming up: "Coming up" as a tile, not a wide card holding one line. */
   calendarNote?: string;
