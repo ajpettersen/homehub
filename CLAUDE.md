@@ -1556,8 +1556,11 @@ the family's request; the `workout_follow_up_time` column and
 `/workout-sessions/overdue` remain but nothing uses them). "Paste a plan"
 (`POST /api/ai/workout-import`, `WorkoutImportPanel.tsx`) turns text or a
 screenshot from anywhere (the owner's Grok chat) into the same editable plan
-the AI planner makes; nothing is saved until it's reviewed. There's no live
-sync with Grok yet.
+the AI planner makes; nothing is saved until it's reviewed. "Copy for Grok"
+(`CopyForGrokButton.tsx`, text from `lib/workoutExport.ts`, test
+`test:workout-export`) goes the other way: the week on screen (plan, what was
+checked off, extra logged workouts, exercises) as plain text on the clipboard,
+nothing sent anywhere. There's no live sync with Grok yet.
 
 ## Colour themes (Settings → Look & feel)
 
