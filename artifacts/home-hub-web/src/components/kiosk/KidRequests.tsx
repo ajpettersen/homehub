@@ -89,7 +89,7 @@ function FailedNote({ item, iconOnly }: { item: OutboxItem; iconOnly: boolean })
 
 function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-bold text-white ${size}`} style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold text-white ${size}`} style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
       {kid.initials ?? kid.name.charAt(0)}
     </span>
   );
@@ -159,7 +159,7 @@ export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs =
   const [lineRef, level] = useWordsLevel(inline, `${waiting}|${showGrabs ? grabs : 0}|${failed?.id ?? ""}`);
   // Buttons keep their size: when room runs out the words go, never half a word.
   const words = level >= 2;
-  const button = "flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 text-lg font-bold";
+  const button = "flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 text-base font-semibold";
   const badge = "shrink-0 rounded-full px-2.5 text-base tabular-nums";
   return (
     <div
@@ -233,10 +233,10 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
         <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-3" : "mb-5"}`}>
           {step.kind === "write" && kids.length > 1 && (
             <button type="button" onClick={() => setStep({ kind: "who" })} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Back to who it's for">
-              <ChevronLeft className="h-8 w-8" />
+              <ChevronLeft className="h-6 w-6" />
             </button>
           )}
-          <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}>
+          <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
             <Icon className={`h-9 w-9 shrink-0 ${mode === "reminder" ? "text-sky-600" : "text-emerald-600"}`} />
             {/* A long name gives way, never the words after it. */}
             {step.kind === "write"
@@ -244,7 +244,7 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
               : <span className="truncate">{title}</span>}
           </h2>
           <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
-            <X className="h-8 w-8" />
+            <X className="h-6 w-6" />
           </button>
         </div>
 
@@ -255,8 +255,8 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
           >
             {kids.slice(0, 9).map(kid => (
               <button key={kid.id} type="button" onClick={() => setStep({ kind: "write", kid })} className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10">
-                <KidDot kid={kid} size="h-16 w-16 text-2xl" />
-                <span className="max-w-full truncate text-2xl font-bold">{kid.name}</span>
+                <KidDot kid={kid} size="h-14 w-14 text-xl" />
+                <span className="max-w-full truncate text-xl font-semibold">{kid.name}</span>
               </button>
             ))}
           </div>
@@ -275,13 +275,13 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
         {step.kind === "done" && (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 py-4 text-center">
             <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-12 w-12" /></span>
-            <p className="line-clamp-2 max-w-2xl text-3xl font-bold">{step.text}</p>
-            <p className="max-w-2xl text-2xl text-muted-foreground">
+            <p className="line-clamp-2 max-w-2xl text-xl">{step.text}</p>
+            <p className="max-w-2xl text-xl text-muted-foreground">
               {mode === "reminder"
                 ? `The screen will remind ${step.kid.name} ${step.when ?? ""}.`
                 : "A parent will add it to the list, or say no, in the HomeHub app."}
             </p>
-            <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-xl font-bold text-primary-foreground">OK</button>
+            <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-lg font-semibold text-primary-foreground">OK</button>
           </div>
         )}
       </div>
@@ -412,7 +412,7 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
     onSaved(trimmed, mode === "reminder" ? whenLabel(day, time) : null);
   };
 
-  const segment = (active: boolean) => `min-h-14 min-w-0 rounded-2xl px-2 text-lg font-bold ${active ? "bg-foreground text-background" : "bg-muted text-foreground active:bg-muted-foreground/20"}`;
+  const segment = (active: boolean) => `min-h-14 min-w-0 rounded-2xl px-2 text-base font-semibold ${active ? "bg-foreground text-background" : "bg-muted text-foreground active:bg-muted-foreground/20"}`;
 
   return (
     <form className="flex min-h-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); save(); }}>
@@ -425,7 +425,7 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
           enterKeyHint="done"
           onChange={event => setText(event.target.value)}
           placeholder={mode === "reminder" ? "Pack my swim bag" : "Goldfish crackers"}
-          className="min-h-16 min-w-0 flex-1 rounded-2xl border-2 border-border bg-background px-5 text-2xl font-semibold focus:border-primary focus:outline-none"
+          className="min-h-14 min-w-0 flex-1 rounded-2xl border-2 border-border bg-background px-5 text-xl focus:border-primary focus:outline-none"
         />
         <button
           type="button"
@@ -434,7 +434,7 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
           aria-label={speak.state === "recording" ? "Stop" : "Say it"}
           className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-full ${speak.state === "recording" ? "animate-pulse bg-red-500 text-white" : "bg-muted text-foreground active:bg-muted-foreground/20"}`}
         >
-          {speak.state === "working" ? <Loader2 className="h-8 w-8 animate-spin" /> : speak.state === "recording" ? <Square className="h-7 w-7" /> : <Mic className="h-8 w-8" />}
+          {speak.state === "working" ? <Loader2 className="h-6 w-6 animate-spin" /> : speak.state === "recording" ? <Square className="h-6 w-6" /> : <Mic className="h-6 w-6" />}
         </button>
       </div>
       {speak.state === "recording" && <p className="text-xl text-muted-foreground">Listening… tap the square when you're done.</p>}
@@ -461,19 +461,19 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
       {/* The time shares the last row with the button: a shorter sheet stays clear of the on-screen keyboard. */}
       <div className="flex items-center gap-3">
         {mode === "reminder" && (
-          <label className="flex shrink-0 items-center gap-3 text-xl font-bold">
+          <label className="flex shrink-0 items-center gap-3 text-lg font-semibold">
             at
             <input
               type="time"
               value={time}
               required
               onChange={event => setTime(event.target.value)}
-              className="min-h-16 rounded-2xl border-2 border-border bg-background px-4 text-xl font-bold focus:border-primary focus:outline-none"
+              className="min-h-14 rounded-2xl border-2 border-border bg-background px-4 text-lg font-semibold focus:border-primary focus:outline-none"
             />
           </label>
         )}
-        <button type="submit" disabled={!trimmed || speak.state !== "idle"} className="flex min-h-16 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-2xl font-bold text-primary-foreground disabled:opacity-50">
-          <Check className="h-7 w-7 shrink-0" />
+        <button type="submit" disabled={!trimmed || speak.state !== "idle"} className="flex min-h-14 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-xl font-semibold text-primary-foreground disabled:opacity-50">
+          <Check className="h-6 w-6 shrink-0" />
           <span className="truncate">{mode === "reminder" ? "Add reminder" : "Ask a parent"}</span>
         </button>
       </div>

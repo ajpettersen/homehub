@@ -75,8 +75,8 @@ function timerName(timer: KioskTimer): string {
 
 /** Fixed heights and the narrowest a card may get, for fitting timers on Home. */
 export const TIMER_CARD = {
-  big: { height: 112, minWidth: 240 },
-  small: { height: 76, minWidth: 180 },
+  big: { height: 96, minWidth: 240 },
+  small: { height: 72, minWidth: 180 },
 };
 export type TimerCardSize = keyof typeof TIMER_CARD;
 
@@ -122,14 +122,14 @@ export function TimerGrid({ timers, onRemove, cols, size, shown, glass }: {
             className={`relative flex min-w-0 items-center gap-3 overflow-hidden rounded-[1.75rem] ${big ? "pl-5 pr-3" : "pl-4 pr-2"} ${glass}`}
           >
             <div className="min-w-0 flex-1">
-              <p className={`flex items-center gap-2 font-bold uppercase tracking-[0.12em] text-muted-foreground ${big ? "text-base" : "text-xs"}`}>
+              <p className={`flex items-center gap-2 font-semibold uppercase tracking-[0.12em] text-muted-foreground ${big ? "text-sm" : "text-xs"}`}>
                 <Timer className={`shrink-0 text-primary ${big ? "h-5 w-5" : "h-4 w-4"}`} />
                 <span className="truncate">{timer.label}</span>
               </p>
               {/* As big as the card's width allows beside the cancel button, so "1:05:00" fits too. */}
               <p
-                className={`whitespace-nowrap font-serif font-semibold leading-none tabular-nums ${big ? "mt-1" : "mt-0.5"} ${done ? "text-primary" : ""}`}
-                style={{ fontSize: `min(${big ? "3.75rem" : "2.25rem"}, calc((100cqw - ${big ? 7 : 5.5}rem) / ${((done ? 4 : countdown(left).length) * 0.6).toFixed(1)}))` }}
+                className={`whitespace-nowrap font-serif font-medium leading-none tabular-nums ${big ? "mt-1" : "mt-0.5"} ${done ? "text-primary" : ""}`}
+                style={{ fontSize: `min(${big ? "3rem" : "2rem"}, calc((100cqw - ${big ? 6.5 : 5.5}rem) / ${((done ? 4 : countdown(left).length) * 0.6).toFixed(1)}))` }}
               >
                 {done ? "Done" : countdown(left)}
               </p>
@@ -137,10 +137,10 @@ export function TimerGrid({ timers, onRemove, cols, size, shown, glass }: {
             <button
               type="button"
               onClick={() => onRemove(timer.id)}
-              className={`flex shrink-0 items-center justify-center rounded-full bg-muted/70 text-muted-foreground active:bg-muted ${big ? "h-16 w-16" : "h-12 w-12"}`}
+              className={`flex shrink-0 items-center justify-center rounded-full bg-muted/70 text-muted-foreground active:bg-muted ${big ? "h-14 w-14" : "h-12 w-12"}`}
               aria-label={`Cancel ${timer.label} timer`}
             >
-              <X className={big ? "h-8 w-8" : "h-6 w-6"} />
+              <X className={big ? "h-7 w-7" : "h-6 w-6"} />
             </button>
             <span className="absolute inset-x-0 bottom-0 h-1.5 bg-primary/15" aria-hidden="true">
               <span className="block h-full bg-primary transition-[width] duration-300" style={{ width: `${progress * 100}%` }} />
@@ -149,7 +149,7 @@ export function TimerGrid({ timers, onRemove, cols, size, shown, glass }: {
         );
       })}
       {hidden > 0 && (
-        <li style={{ height: TIMER_CARD[size].height }} className={`flex items-center justify-center rounded-[1.75rem] text-xl font-bold text-muted-foreground ${glass}`}>
+        <li style={{ height: TIMER_CARD[size].height }} className={`flex items-center justify-center rounded-[1.75rem] text-lg font-semibold text-muted-foreground ${glass}`}>
           + {hidden} more
         </li>
       )}
@@ -167,8 +167,8 @@ export function TimerStrip({ timers, onRemove, glass }: { timers: KioskTimer[]; 
       {sorted.map(timer => (
         <li key={timer.id} className={`flex h-14 min-w-0 max-w-xs flex-1 items-center gap-2 rounded-full pl-4 pr-1 ${glass}`}>
           <Timer className="h-5 w-5 shrink-0 text-primary" />
-          <span className="min-w-0 flex-1 truncate text-base font-bold">{timer.label}</span>
-          <span className="shrink-0 font-serif text-2xl font-semibold tabular-nums">{timer.endsAt <= now ? "Done" : countdown(timer.endsAt - now)}</span>
+          <span className="min-w-0 flex-1 truncate text-base">{timer.label}</span>
+          <span className="shrink-0 font-serif text-xl font-medium tabular-nums">{timer.endsAt <= now ? "Done" : countdown(timer.endsAt - now)}</span>
           <button type="button" onClick={() => onRemove(timer.id)} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted" aria-label={`Cancel ${timer.label} timer`}>
             <X className="h-6 w-6" />
           </button>
@@ -235,20 +235,20 @@ export function TimerAlarm({ timers, onRemove, onAddMinute, compact = false }: {
   };
   return (
     <div
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-primary px-8 text-center text-primary-foreground ${compact ? "gap-4" : "gap-10"}`}
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-primary px-8 text-center text-primary-foreground ${compact ? "gap-4" : "gap-8"}`}
       role="alertdialog"
       aria-label="Timer done"
     >
       <span className="absolute inset-0 bg-black/25 motion-safe:animate-pulse" aria-hidden="true" />
-      <Timer className={`relative motion-safe:animate-bounce ${compact ? "h-12 w-12" : "h-28 w-28"}`} />
+      <Timer className={`relative motion-safe:animate-bounce ${compact ? "h-12 w-12" : "h-20 w-20"}`} />
       <div className="relative">
-        <p className={`font-bold uppercase tracking-[0.2em] opacity-85 ${compact ? "text-lg" : "text-3xl"}`}>Timer done</p>
-        <p className={`font-serif font-bold leading-tight ${compact ? "text-5xl" : "text-8xl"}`}>
+        <p className={`font-semibold uppercase tracking-[0.2em] opacity-85 ${compact ? "text-base" : "text-xl"}`}>Timer done</p>
+        <p className={`font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>
           {ringing.length === 1 ? ringing[0].label : `${ringing.length} timers`}
         </p>
-        <p className={`font-semibold opacity-80 ${compact ? "mt-1 text-xl" : "mt-4 text-3xl"}`}>{ringing.map(timer => minutesLabel(timer.durationMs)).join(" · ")}</p>
+        <p className={`font-medium opacity-80 ${compact ? "mt-1 text-lg" : "mt-3 text-2xl"}`}>{ringing.map(timer => minutesLabel(timer.durationMs)).join(" · ")}</p>
         {kioskAudioLocked() && (
-          <p className={`mt-3 flex items-center justify-center gap-2 font-semibold ${compact ? "text-base" : "text-xl"}`}><Volume2 className="h-5 w-5" /> Tap the screen to hear the alarm</p>
+          <p className={`mt-3 flex items-center justify-center gap-2 font-medium ${compact ? "text-base" : "text-lg"}`}><Volume2 className="h-5 w-5" /> Tap the screen to hear the alarm</p>
         )}
       </div>
       <div className="relative flex flex-wrap items-center justify-center gap-4">
@@ -256,17 +256,17 @@ export function TimerAlarm({ timers, onRemove, onAddMinute, compact = false }: {
         <button
           type="button"
           onClick={stop}
-          className={`flex items-center gap-4 rounded-full bg-primary-foreground font-bold text-primary shadow-2xl active:scale-95 ${compact ? "min-h-20 px-14 text-4xl" : "min-h-32 px-20 text-6xl"}`}
+          className={`flex items-center gap-4 rounded-full bg-primary-foreground font-semibold text-primary shadow-2xl active:scale-95 ${compact ? "min-h-16 px-12 text-3xl" : "min-h-24 px-16 text-4xl"}`}
         >
-          <BellOff className={compact ? "h-9 w-9" : "h-14 w-14"} /> Stop
+          <BellOff className={compact ? "h-8 w-8" : "h-10 w-10"} /> Stop
         </button>
         {ringing.length === 1 && (
           <button
             type="button"
             onClick={oneMore}
-            className={`flex items-center gap-2 rounded-full border-4 border-primary-foreground/70 font-bold active:bg-primary-foreground/15 ${compact ? "min-h-16 px-6 text-2xl" : "min-h-24 px-10 text-3xl"}`}
+            className={`flex items-center gap-2 rounded-full border-4 border-primary-foreground/70 font-semibold active:bg-primary-foreground/15 ${compact ? "min-h-14 px-6 text-xl" : "min-h-16 px-8 text-2xl"}`}
           >
-            <Plus className="h-8 w-8" /> 1 minute
+            <Plus className="h-6 w-6" /> 1 minute
           </button>
         )}
       </div>

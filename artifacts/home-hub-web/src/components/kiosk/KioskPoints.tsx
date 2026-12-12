@@ -34,7 +34,7 @@ function pts(n: number) {
 
 function KidDot({ kid, size = "h-10 w-10 text-sm" }: { kid: KioskPointsKid; size?: string }) {
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-bold ${size}`} style={personStyle(kid.color)} aria-hidden="true">
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size}`} style={personStyle(kid.color)} aria-hidden="true">
       {kid.initials ?? kid.name.charAt(0)}
     </span>
   );
@@ -118,7 +118,7 @@ export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: () 
     <div className="flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: POINTS_BAR_HEIGHT }}>
       <div ref={rowRef} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 overflow-hidden" style={{ height: POINTS_BAR_HEIGHT }}>
         {points.kids.map(kid => (
-          <span key={kid.memberId} className="flex shrink-0 items-center gap-1.5 text-xl font-bold tabular-nums" style={{ height: POINTS_BAR_HEIGHT }} aria-label={`${kid.name}: ${pts(kid.balance)}`}>
+          <span key={kid.memberId} className="flex shrink-0 items-center gap-1.5 text-lg font-semibold tabular-nums" style={{ height: POINTS_BAR_HEIGHT }} aria-label={`${kid.name}: ${pts(kid.balance)}`}>
             <KidDot kid={kid} size="h-9 w-9 text-sm" />
             <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />
             {kid.balance.toLocaleString()}
@@ -127,13 +127,13 @@ export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: () 
       </div>
       {hidden > 0 && (
         <button ref={moreRef} type="button" onClick={onOpen} aria-label={`${hidden} more ${hidden === 1 ? "kid" : "kids"}' stars`}
-          className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-full bg-muted px-3 text-lg font-bold tabular-nums active:bg-muted/70">
+          className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-full bg-muted px-3 text-base font-semibold tabular-nums active:bg-muted/70">
           +{hidden}
         </button>
       )}
       {points.rewards.length > 0 && (
         <button ref={rewardsRef} type="button" onClick={onOpen} aria-label="Rewards" data-word={rewardsWord ? "1" : undefined}
-          className={`flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full bg-amber-100 text-lg font-bold text-amber-900 active:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-200 ${rewardsWord ? "px-5" : "px-3"}`}>
+          className={`flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full bg-amber-100 text-base font-semibold text-amber-900 active:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-200 ${rewardsWord ? "px-5" : "px-3"}`}>
           <Gift className="h-6 w-6 shrink-0" aria-hidden="true" />{rewardsWord && <span className="whitespace-nowrap">Rewards</span>}
         </button>
       )}
@@ -195,14 +195,14 @@ export function RewardsSheet({ points, compact, onClose, onRequested }: {
         <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-3" : "mb-5"}`}>
           {step.kind === "pick" && points.kids.length > 1 && (
             <button type="button" onClick={() => setStep({ kind: "who" })} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Back to who's asking">
-              <ChevronLeft className="h-8 w-8" />
+              <ChevronLeft className="h-6 w-6" />
             </button>
           )}
-          <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-bold ${compact ? "text-3xl" : "text-4xl"}`}>
+          <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
             <Gift className="h-9 w-9 shrink-0 text-amber-500" /> <span className="truncate">{title}</span>
           </h2>
           <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
-            <X className="h-8 w-8" />
+            <X className="h-6 w-6" />
           </button>
         </div>
 
@@ -218,11 +218,11 @@ export function RewardsSheet({ points, compact, onClose, onRequested }: {
         {step.kind === "done" && (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-center">
             <span className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-14 w-14" /></span>
-            <p className="line-clamp-2 max-w-2xl text-3xl font-bold">{step.title}</p>
-            <p className="max-w-2xl text-2xl text-muted-foreground">
+            <p className="line-clamp-2 max-w-2xl text-xl">{step.title}</p>
+            <p className="max-w-2xl text-xl text-muted-foreground">
               {step.already ? "Already asked. " : ""}A parent will say yes or no in the HomeHub app. No points are spent until then.
             </p>
-            <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-xl font-bold text-primary-foreground">OK</button>
+            <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-lg font-semibold text-primary-foreground">OK</button>
           </div>
         )}
       </div>
@@ -239,8 +239,8 @@ function WhoStep({ kids, onPick }: { kids: KioskPointsKid[]; onPick: (kid: Kiosk
     <div className="grid min-h-0 gap-3 overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: "minmax(0,12rem)" }}>
       {shown.map(kid => (
         <button key={kid.memberId} type="button" onClick={() => onPick(kid)} className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10">
-          <KidDot kid={kid} size="h-16 w-16 text-2xl" />
-          <span className="max-w-full truncate text-2xl font-bold">{kid.name}</span>
+          <KidDot kid={kid} size="h-14 w-14 text-xl" />
+          <span className="max-w-full truncate text-xl font-semibold">{kid.name}</span>
           <span className="flex items-center gap-1.5 text-xl font-semibold tabular-nums text-muted-foreground">
             <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" /> {pts(kid.balance)}
           </span>
@@ -298,7 +298,7 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
     <>
       <p className="mb-3 flex shrink-0 items-center gap-2 text-xl text-muted-foreground">
         <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />
-        <span className="font-bold tabular-nums text-foreground">{pts(kid.available)}</span> to spend
+        <span className="font-medium tabular-nums text-foreground">{pts(kid.available)}</span> to spend
         {kid.waiting ? <span className="truncate">· some already asked for</span> : null}
       </p>
       {error && <p role="alert" className="mb-2 shrink-0 truncate text-lg font-semibold text-destructive">{error}</p>}
@@ -312,7 +312,7 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
             return (
               <li key={reward.id} className={`flex min-w-0 items-center gap-4 ${lastRow ? "" : "border-b border-border/60"}`}>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-2xl font-semibold">{reward.title}</p>
+                  <p className="truncate text-xl">{reward.title}</p>
                   <p className="text-lg tabular-nums text-muted-foreground">{pts(reward.cost)}</p>
                 </div>
                 {canAsk ? (
@@ -321,7 +321,7 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
                     disabled={saving}
                     onClick={() => void ask(reward)}
                     aria-label={isConfirming ? `Confirm asking for ${reward.title}` : `Ask for ${reward.title}`}
-                    className={`flex min-h-14 shrink-0 items-center gap-2 rounded-full px-5 text-lg font-bold transition-colors ${isConfirming
+                    className={`flex min-h-14 shrink-0 items-center gap-2 rounded-full px-5 text-base font-semibold transition-colors ${isConfirming
                       ? "bg-amber-500 text-white shadow-md shadow-amber-500/30"
                       : "border-2 border-amber-500/50 text-amber-800 active:bg-amber-500/10 dark:text-amber-300"}`}
                   >
@@ -336,16 +336,16 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
               </li>
             );
           })}
-          {rewards.length === 0 && <li className="col-span-full py-6 text-2xl text-muted-foreground">No rewards yet. A parent can add some in the app.</li>}
+          {rewards.length === 0 && <li className="col-span-full py-6 text-xl text-muted-foreground">No rewards yet. A parent can add some in the app.</li>}
         </ul>
         {pages > 1 && (
           <div style={{ height: PAGER }} className="flex shrink-0 items-center gap-3 pt-2">
-            <button type="button" disabled={shown === 0} onClick={() => { setPage(shown - 1); setConfirming(null); }} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-muted/70 text-xl font-bold active:bg-muted disabled:opacity-35">
-              <ChevronLeft className="h-7 w-7" /> Back
+            <button type="button" disabled={shown === 0} onClick={() => { setPage(shown - 1); setConfirming(null); }} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-muted/70 text-lg font-semibold active:bg-muted disabled:opacity-35">
+              <ChevronLeft className="h-6 w-6" /> Back
             </button>
             <span className="w-24 text-center text-lg font-semibold tabular-nums text-muted-foreground">{shown + 1} of {pages}</span>
-            <button type="button" disabled={shown >= pages - 1} onClick={() => { setPage(shown + 1); setConfirming(null); }} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-xl font-bold text-primary-foreground active:bg-primary/90 disabled:opacity-35">
-              Next <ChevronRight className="h-7 w-7" />
+            <button type="button" disabled={shown >= pages - 1} onClick={() => { setPage(shown + 1); setConfirming(null); }} className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-primary text-lg font-semibold text-primary-foreground active:bg-primary/90 disabled:opacity-35">
+              Next <ChevronRight className="h-6 w-6" />
             </button>
           </div>
         )}

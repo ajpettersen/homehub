@@ -1,20 +1,63 @@
-import type React from "react";
+import { useEffect, useRef, useState } from "react";
+
+/** How long the label stays after the screen opens or is tapped. */
+const SHOW_MS = 5_000;
 
 /**
- * A quiet line across the very top of the wall screen: "Kiosk mode" on the
- * left, so it's clear this is the wall screen and not the app, and the small
- * Exit icon on the right (if this screen offers one). Slim and dim on
- * purpose: it's for grown-ups who know to look for it.
+ * A small "Kiosk mode" label at the top centre of the wall screen. It shows
+ * for a few seconds when the screen opens and whenever someone taps, then
+ * fades away, so the screen is full-bleed the rest of the time. Taps go
+ * straight through it. When this screen offers Exit, it says how: hold the
+ * clock (useLongPress in Kiosk.tsx), which keeps Exit away from small fingers
+ * and from the buttons under the label.
  */
-export function KioskModeBar({ exit, compact }: { exit: React.ReactNode; compact: boolean }) {
+export function KioskModeBar({ exitHint, inHero = false }: {
+  exitHint: boolean;
+  /**
+   * Landscape Home: the top centre is where the right column's first card
+   * starts (its icon and title), so Home draws the label inside the clock's
+   * box instead, on its empty right side, in two short lines.
+   */
+  inHero?: boolean;
+}) {
+  const [shown, setShown] = useState(true);
+  const hideTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const show = () => {
+      setShown(true);
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = window.setTimeout(() => setShown(false), SHOW_MS);
+    };
+    show();
+    window.addEventListener("pointerdown", show, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", show, { capture: true });
+      window.clearTimeout(hideTimer.current);
+    };
+  }, []);
+
+  const fade = `pointer-events-none transition-opacity duration-500 ${shown ? "opacity-100" : "opacity-0"}`;
+  if (inHero) {
+    return (
+      <div className={`absolute right-2 top-1/2 z-10 -translate-y-1/2 ${fade}`} aria-hidden={!shown}>
+        <span className="flex flex-col items-end gap-0.5 rounded-2xl bg-black/45 px-3 py-1.5 text-right text-xs font-medium text-white/85 backdrop-blur-md">
+          <span className="flex items-center gap-2 uppercase tracking-[0.14em]"><span className="h-1.5 w-1.5 rounded-full bg-white/70" aria-hidden="true" />Kiosk mode</span>
+          {exitHint && <span className="text-white/75">Hold the clock to exit</span>}
+        </span>
+      </div>
+    );
+  }
   return (
-    // box-content: a status bar or notch (safe-area inset) adds to the strip's height instead of squeezing it.
-    <div className={`box-content flex shrink-0 items-center justify-between px-5 pt-[max(0.25rem,env(safe-area-inset-top))] ${compact ? "h-6" : "h-8"}`}>
-      <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-white/55 [text-shadow:0_1px_2px_rgb(0_0_0/0.35)]">
-        <span className="h-1.5 w-1.5 rounded-full bg-white/45" aria-hidden="true" />
+    <div
+      className={`absolute inset-x-0 top-0 z-40 flex justify-center pt-[max(0.375rem,env(safe-area-inset-top))] ${fade}`}
+      aria-hidden={!shown}
+    >
+      <span className="flex items-center gap-2 rounded-full bg-black/45 px-3 py-1 text-xs font-medium uppercase tracking-[0.14em] text-white/85 backdrop-blur-md">
+        <span className="h-1.5 w-1.5 rounded-full bg-white/70" aria-hidden="true" />
         Kiosk mode
+        {exitHint && <span className="normal-case tracking-normal text-white/75">· hold the clock to exit</span>}
       </span>
-      {exit}
     </div>
   );
 }

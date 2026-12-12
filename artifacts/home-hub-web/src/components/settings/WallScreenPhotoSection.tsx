@@ -189,7 +189,7 @@ export function WallScreenPhotoSection() {
           Seasonal changes on its own: winter until March 19, then spring, summer and fall, and holidays through December.
           It's {KIOSK_PRESETS[seasonFor(new Date())].label.toLowerCase()} now.
         </p>
-        <h3 className="pt-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">Scenes and your photo</h3>
+        <h3 className="pt-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">Your theme, scenes and your photo</h3>
         <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
           <button
             type="button"
@@ -200,7 +200,7 @@ export function WallScreenPhotoSection() {
           >
             <span className="absolute inset-0" style={themeBackdropStyle(theme, true)} />
             <span className="absolute inset-x-0 bottom-0 top-1/2" style={{ ...themeBackdropStyle(theme, false), clipPath: "polygon(0 35%, 100% 0, 100% 100%, 0 100%)" }} />
-            <span className="absolute left-2 top-2 rounded-full bg-black/45 px-2 py-0.5 text-[11px] font-bold text-white">Theme</span>
+            <span className="absolute left-2 top-2 rounded-full bg-black/45 px-2 py-0.5 text-[11px] font-bold text-white">Theme · default</span>
             {label(theme.name, selected === "theme", busy === "theme")}
           </button>
           {SCENES.map(preset => presetTile(preset))}

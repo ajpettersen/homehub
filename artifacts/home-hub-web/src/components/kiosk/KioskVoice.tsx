@@ -738,13 +738,13 @@ export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wa
         type="button"
         onClick={onStop}
         aria-label={talking ? "Listening. Tap when you're done." : "Listening for anything else. Tap to stop."}
-        className={`relative flex items-center justify-center rounded-[1.5rem] font-bold text-white ${compact
+        className={`relative flex items-center justify-center rounded-[1.5rem] font-semibold text-white ${compact
           ? "min-h-14 flex-col gap-0.5 text-sm min-[900px]:flex-row min-[900px]:gap-2 min-[900px]:text-base"
-          : "min-h-20 flex-col gap-1 text-base sm:text-lg"} bg-gradient-to-br from-violet-600 to-primary shadow-lg dark:to-violet-800 shadow-primary/50 transition-transform active:scale-95`}
+          : "min-h-[3.75rem] flex-col gap-0.5 text-base"} bg-gradient-to-br from-violet-600 to-primary shadow-lg dark:to-violet-800 shadow-primary/50 transition-transform active:scale-95`}
       >
         {/* The ring draws 4px outside the button: clear of the bar's edge and the next tab. */}
         <span className={`absolute inset-0 rounded-[1.5rem] ring-4 ${talking ? "ring-rose-400/80" : "ring-primary/50"} motion-safe:animate-pulse`} />
-        <Mic className={compact ? "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" : "h-8 w-8"} />
+        <Mic className={compact ? "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" : "h-6 w-6"} />
         {/* Longer than "Talk": kept off the button's edges, a size smaller on narrow screens. */}
         <span className={`max-w-full px-2 text-center leading-tight ${compact ? "" : "text-[clamp(0.875rem,2.5vw,1.125rem)]"}`}>{talking ? "Listening…" : "Anything else?"}</span>
         {wake}
@@ -757,16 +757,16 @@ export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wa
       onClick={listening ? onStop : onListen}
       aria-label={listening ? "Stop listening" : wakeLabel ? `Talk to the screen. ${wakeLabel}` : "Talk to the screen"}
       aria-pressed={listening}
-      className={`relative flex items-center justify-center rounded-[1.5rem] font-bold text-white ${compact
+      className={`relative flex items-center justify-center rounded-[1.5rem] font-semibold text-white ${compact
         ? "min-h-14 flex-col gap-0.5 text-sm min-[900px]:flex-row min-[900px]:gap-2 min-[900px]:text-base"
-        : "min-h-20 flex-col gap-1 text-base sm:text-lg"} shadow-md transition-transform active:scale-95 ${listening
+        : "min-h-[3.75rem] flex-col gap-0.5 text-base"} shadow-md transition-transform active:scale-95 ${listening
         ? "bg-rose-600 shadow-rose-600/40"
         : "bg-gradient-to-br from-violet-600 to-primary shadow-primary/30 dark:to-violet-800"}`}
     >
       {listening && <span className="absolute inset-0 rounded-[1.5rem] ring-4 ring-rose-400/70 motion-safe:animate-pulse" />}
       {listening
         ? <Square className={compact ? "h-5 w-5 fill-current min-[900px]:h-6 min-[900px]:w-6" : "h-7 w-7 fill-current"} />
-        : <Mic className={compact ? "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" : "h-8 w-8"} />}
+        : <Mic className={compact ? "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" : "h-6 w-6"} />}
       {listening ? "Stop" : "Talk"}
       {wake}
     </button>
@@ -796,7 +796,7 @@ function ThinkingNote({ since }: { since: number }) {
   }, []);
   const waited = now - since;
   if (waited < 1_200) return <p className="h-9" aria-hidden />;
-  return <p className="h-9 text-2xl font-semibold text-muted-foreground">{waited < 4_000 ? "Thinking…" : "Still thinking, one moment…"}</p>;
+  return <p className="h-9 text-xl text-muted-foreground">{waited < 4_000 ? "Thinking…" : "Still thinking, one moment…"}</p>;
 }
 
 const EXAMPLES = ["“Set a timer for 10 minutes”", "“Pause the music”", "“What's on today?”", "“Do I need a jacket?”"];
@@ -822,7 +822,7 @@ function FollowUpAnswer({ text, hide, compact }: { text: string; hide: boolean; 
     // for the Talk button's ring. The clamp is on the text, not the padded card, so a
     // fourth line can't show through the padding.
     <div className={`pointer-events-none fixed inset-x-0 ${compact ? "bottom-32" : "bottom-36"} z-40 flex justify-center px-6`} aria-hidden="true">
-      <div className={`max-w-3xl rounded-[1.75rem] bg-card/95 text-center font-serif font-semibold leading-tight text-foreground shadow-2xl ${compact ? "px-6 py-3 text-xl" : "px-8 py-5 text-3xl"}`}>
+      <div className={`max-w-3xl rounded-[1.75rem] bg-card/95 text-center font-serif font-medium leading-tight text-foreground shadow-2xl ${compact ? "px-6 py-3 text-xl" : "px-8 py-4 text-2xl"}`}>
         <p className="line-clamp-3">{text}</p>
       </div>
     </div>
@@ -841,7 +841,7 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
   if (listening && phase.followUp !== undefined) {
     return <FollowUpAnswer key={phase.followUp} text={phase.followUp} hide={phase.kind === "listening" && phase.heardSound} compact={compact} />;
   }
-  const action = compact ? "min-h-14 px-8 text-xl" : "min-h-20 px-10 text-2xl";
+  const action = compact ? "min-h-12 px-7 text-lg" : "min-h-14 px-8 text-xl";
   const gap = compact ? "gap-3" : "gap-5";
   return (
     <div className="fixed inset-0 z-40 flex items-end bg-black/50 backdrop-blur-sm" onClick={onClose}>
@@ -851,30 +851,30 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
         aria-live="polite"
         // A problem goes away with a tap anywhere (its buttons still work).
         onClick={event => { if (phase.kind !== "error") event.stopPropagation(); }}
-        className={`relative w-full rounded-t-[2.25rem] text-center ${compact ? "px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6" : "px-10 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-10"} shadow-2xl ${listening
+        className={`relative w-full rounded-t-[2.25rem] text-center ${compact ? "px-8 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6" : "px-10 pb-[max(2rem,env(safe-area-inset-bottom))] pt-8"} shadow-2xl ${listening
           ? "bg-gradient-to-b from-rose-600 to-rose-700 text-white"
           : "bg-card text-foreground"}`}
       >
-        <button type="button" onClick={onClose} aria-label="Close" className={`absolute flex items-center ${compact ? "right-4 top-4 h-12 w-12" : "right-6 top-6 h-16 w-16"} justify-center rounded-full ${listening ? "active:bg-white/15" : "active:bg-muted"}`}>
-          <X className="h-8 w-8" />
+        <button type="button" onClick={onClose} aria-label="Close" className={`absolute flex items-center ${compact ? "right-4 top-4 h-12 w-12" : "right-6 top-6 h-14 w-14"} justify-center rounded-full ${listening ? "active:bg-white/15" : "active:bg-muted"}`}>
+          <X className="h-7 w-7" />
         </button>
 
         {listening && (
-          <div className={`flex flex-col items-center ${compact ? "gap-3" : "gap-6"}`}>
-            <button type="button" onClick={onStop} aria-label="Done talking" className={`relative flex items-center justify-center ${compact ? "h-28 w-28" : "h-44 w-44"}`}>
+          <div className={`flex flex-col items-center ${compact ? "gap-3" : "gap-5"}`}>
+            <button type="button" onClick={onStop} aria-label="Done talking" className={`relative flex items-center justify-center ${compact ? "h-28 w-28" : "h-36 w-36"}`}>
               <span className="absolute inset-0 rounded-full bg-white/20 motion-safe:animate-ping" />
               <span className="absolute inset-3 rounded-full bg-white/25" />
-              <span className={`relative flex items-center justify-center rounded-full bg-white text-rose-600 shadow-2xl ${compact ? "h-20 w-20" : "h-32 w-32"}`}>
-                <Mic className={compact ? "h-10 w-10" : "h-16 w-16"} />
+              <span className={`relative flex items-center justify-center rounded-full bg-white text-rose-600 shadow-2xl ${compact ? "h-20 w-20" : "h-24 w-24"}`}>
+                <Mic className={compact ? "h-10 w-10" : "h-12 w-12"} />
               </span>
             </button>
-            <p className={`font-serif font-bold ${compact ? "text-4xl" : "text-6xl"}`}>{phase.kind === "starting" ? "Getting ready…" : "Listening…"}</p>
-            <p className={`font-semibold text-white/85 ${compact ? "text-xl" : "text-2xl"}`}>
+            <p className={`font-serif font-medium ${compact ? "text-2xl" : "text-3xl"}`}>{phase.kind === "starting" ? "Getting ready…" : "Listening…"}</p>
+            <p className={`font-medium text-white/85 ${compact ? "text-lg" : "text-xl"}`}>
               {phase.kind === "listening" && phase.heardSound ? "Tap when you're done, or just stop talking." : "Say what you'd like."}
             </p>
             {phase.kind === "listening" && <Countdown startedAt={phase.startedAt} />}
             {!(phase.kind === "listening" && phase.heardSound) && (
-              <ul className={`flex flex-wrap justify-center gap-2 font-semibold text-white/80 ${compact ? "text-base" : "text-lg"}`}>
+              <ul className={`flex flex-wrap justify-center gap-2 text-white/85 ${compact ? "text-base" : "text-lg"}`}>
                 {EXAMPLES.map(example => <li key={example} className={`rounded-full bg-white/15 px-4 ${compact ? "py-1" : "py-2"}`}>{example}</li>)}
               </ul>
             )}
@@ -882,35 +882,35 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
         )}
 
         {phase.kind === "thinking" && (
-          <div className={`flex flex-col items-center ${compact ? "gap-3 py-2" : "gap-6 py-4"}`}>
-            <Loader2 className={`animate-spin text-primary ${compact ? "h-12 w-12" : "h-20 w-20"}`} />
+          <div className={`flex flex-col items-center ${compact ? "gap-3 py-2" : "gap-5 py-3"}`}>
+            <Loader2 className={`animate-spin text-primary ${compact ? "h-12 w-12" : "h-16 w-16"}`} />
             {phase.heard ? (
               <>
-                <p className="text-xl font-bold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
-                <p className={`font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-5xl"}`}>“{phase.heard}”</p>
+                <p className="text-sm font-semibold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
+                <p className={`line-clamp-2 font-serif font-medium leading-tight ${compact ? "text-2xl" : "text-3xl"}`}>“{phase.heard}”</p>
                 <ThinkingNote since={phase.since} />
               </>
             ) : (
-              <p className={`font-serif font-semibold ${compact ? "text-4xl" : "text-5xl"}`}>One moment…</p>
+              <p className={`font-serif font-medium ${compact ? "text-2xl" : "text-3xl"}`}>One moment…</p>
             )}
           </div>
         )}
 
         {phase.kind === "result" && (
           <div className={`flex flex-col items-center py-2 ${gap}`}>
-            <p className="text-xl font-bold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
+            <p className="text-sm font-semibold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
             {/* Sized by the narrower of width and height, so a long heard line plus a long reply
                 still fits on a small portrait screen (it overflowed the top at 600×960). What was
                 heard is capped at four lines: the reply is what matters. */}
-            <p className={`line-clamp-4 font-serif font-semibold leading-tight text-muted-foreground ${compact ? "text-3xl" : "text-[clamp(1.5rem,min(5vw,4.5vh),2.25rem)]"}`}>“{phase.heard}”</p>
-            <p className={`max-w-3xl font-serif font-bold leading-tight ${phase.reply.length > 140
-              ? (compact ? "text-2xl" : "text-[clamp(1.25rem,min(4.5vw,3.8vh),1.875rem)]")
-              : (compact ? "text-4xl" : "text-[clamp(2rem,min(7vw,6vh),3rem)]")} ${phase.ok ? "" : "text-amber-700 dark:text-amber-400"}`}>{phase.reply}</p>
+            <p className={`line-clamp-4 font-serif font-normal leading-tight text-muted-foreground ${compact ? "text-xl" : "text-[clamp(1.25rem,min(4vw,3.6vh),1.75rem)]"}`}>“{phase.heard}”</p>
+            <p className={`max-w-3xl font-serif font-medium leading-tight ${phase.reply.length > 140
+              ? (compact ? "text-xl" : "text-[clamp(1.25rem,min(4vw,3.4vh),1.5rem)]")
+              : (compact ? "text-2xl" : "text-[clamp(1.5rem,min(5.5vw,4.8vh),1.875rem)]")} ${phase.ok ? "" : "text-amber-700 dark:text-amber-400"}`}>{phase.reply}</p>
             <div className={`flex gap-4 ${compact ? "mt-1" : "mt-4"}`}>
-              <button type="button" onClick={onRetry} className={`flex items-center gap-3 rounded-full bg-primary ${action} font-bold text-primary-foreground shadow-lg shadow-primary/30`}>
-                <Mic className="h-8 w-8" /> Ask again
+              <button type="button" onClick={onRetry} className={`flex items-center gap-3 rounded-full bg-primary ${action} font-semibold text-primary-foreground shadow-lg shadow-primary/30`}>
+                <Mic className="h-6 w-6" /> Ask again
               </button>
-              <button type="button" onClick={onClose} className={`rounded-full border-2 border-border ${action} font-bold active:bg-muted`}>Done</button>
+              <button type="button" onClick={onClose} className={`rounded-full border-2 border-border ${action} font-semibold active:bg-muted`}>Done</button>
             </div>
           </div>
         )}
@@ -918,15 +918,15 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
         {phase.kind === "error" && (
           <div className={`flex flex-col items-center py-2 ${gap}`}>
             {phase.micProblem
-              ? <MicOff className={`text-destructive ${compact ? "h-12 w-12" : "h-20 w-20"}`} />
-              : <AlertCircle className={`text-amber-600 ${compact ? "h-12 w-12" : "h-20 w-20"}`} />}
-            <p className={`font-serif font-bold ${compact ? "text-4xl" : "text-5xl"}`}>{phase.title}</p>
-            <p className={`max-w-2xl text-muted-foreground ${compact ? "text-xl" : "text-2xl"}`}>{phase.message}</p>
+              ? <MicOff className={`text-destructive ${compact ? "h-12 w-12" : "h-16 w-16"}`} />
+              : <AlertCircle className={`text-amber-600 ${compact ? "h-12 w-12" : "h-16 w-16"}`} />}
+            <p className={`font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>{phase.title}</p>
+            <p className={`max-w-2xl text-muted-foreground ${compact ? "text-lg" : "text-xl"}`}>{phase.message}</p>
             <div className={`flex gap-4 ${compact ? "mt-1" : "mt-4"}`}>
-              <button type="button" onClick={event => { event.stopPropagation(); onRetry(); }} className={`flex items-center gap-3 rounded-full bg-primary ${action} font-bold text-primary-foreground shadow-lg shadow-primary/30`}>
-                <RotateCcw className="h-8 w-8" /> Try again
+              <button type="button" onClick={event => { event.stopPropagation(); onRetry(); }} className={`flex items-center gap-3 rounded-full bg-primary ${action} font-semibold text-primary-foreground shadow-lg shadow-primary/30`}>
+                <RotateCcw className="h-6 w-6" /> Try again
               </button>
-              <button type="button" onClick={event => { event.stopPropagation(); onClose(); }} className={`rounded-full border-2 border-border ${action} font-bold active:bg-muted`}>Close</button>
+              <button type="button" onClick={event => { event.stopPropagation(); onClose(); }} className={`rounded-full border-2 border-border ${action} font-semibold active:bg-muted`}>Close</button>
             </div>
           </div>
         )}

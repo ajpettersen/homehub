@@ -1,4 +1,5 @@
 import { Sandwich } from "lucide-react";
+import { KIOSK_TEXT } from "./kioskSizes";
 
 /**
  * School lunch on the wall screen's Home, on school-day mornings: what each
@@ -53,8 +54,8 @@ export function lunchesToShow(school: KioskSchool | null | undefined, today: str
 }
 
 const CHROME = { normal: 64, compact: 56 };
-const ONE_MENU = { normal: 84, compact: 72 };
-const MENU_ROW = { normal: 52, compact: 46 };
+const ONE_MENU = { normal: 64, compact: 56 };
+const MENU_ROW = { normal: 44, compact: 40 };
 
 export function lunchCardHeight(count: number, compact: boolean): number {
   if (count === 0) return 0;
@@ -68,21 +69,21 @@ export function LunchCard({ lunches, glass, compact, height }: { lunches: Array<
   const one = lunches.length === 1 ? lunches[0] : null;
   return (
     <section className={`flex shrink-0 flex-col overflow-hidden rounded-[1.75rem] ${compact ? "px-4 py-2" : "px-5 py-3"} ${glass}`} style={{ height }} aria-label="School lunch today">
-      <h2 className="flex h-10 shrink-0 items-center gap-3 text-sm font-bold text-muted-foreground">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-500/15 text-orange-700 dark:text-orange-300"><Sandwich className="h-5 w-5" /></span>
-        <span className="min-w-0 flex-1 truncate uppercase tracking-[0.14em]">{one ? `${one.label}'s lunch today` : "School lunch today"}</span>
+      <h2 className={`flex h-10 shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label}`}>
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-orange-500/15 text-orange-700 dark:text-orange-300"><Sandwich className="h-[1.1rem] w-[1.1rem]" /></span>
+        <span className="min-w-0 flex-1 truncate">{one ? `${one.label}'s lunch today` : "School lunch today"}</span>
       </h2>
       {one ? (
         <div className="flex min-h-0 flex-1 flex-col justify-center">
-          <p className={`truncate font-semibold leading-tight ${compact ? "text-2xl" : "text-3xl"}`}>{or(one.day.entrees)}</p>
-          {one.day.sides.length > 0 && <p className={`mt-1 truncate text-muted-foreground ${compact ? "text-base" : "text-lg"}`}>with {one.day.sides.join(" · ")}</p>}
+          <p className={`truncate leading-tight ${compact ? "text-lg" : "text-xl"}`}>{or(one.day.entrees)}</p>
+          {one.day.sides.length > 0 && <p className={`mt-0.5 truncate text-muted-foreground ${compact ? "text-sm" : "text-base"}`}>with {one.day.sides.join(" · ")}</p>}
         </div>
       ) : (
         <ul className="flex min-h-0 flex-1 flex-col justify-center">
           {lunches.map(lunch => (
-            <li key={lunch.label} className="flex min-w-0 items-baseline gap-3" style={{ height: MENU_ROW[compact ? "compact" : "normal"] }}>
-              <span className="w-24 shrink-0 truncate text-lg font-bold text-orange-700 dark:text-orange-300">{lunch.label}</span>
-              <span className={`min-w-0 flex-1 truncate font-semibold ${compact ? "text-xl" : "text-2xl"}`}>{or(lunch.day.entrees)}</span>
+            <li key={lunch.label} className="flex min-w-0 items-center gap-3" style={{ height: MENU_ROW[compact ? "compact" : "normal"] }}>
+              <span className="w-24 shrink-0 truncate text-base font-medium text-orange-700 dark:text-orange-300">{lunch.label}</span>
+              <span className={`min-w-0 flex-1 truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row}`}>{or(lunch.day.entrees)}</span>
             </li>
           ))}
         </ul>

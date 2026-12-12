@@ -44,7 +44,7 @@ export function WallScreenExitPinSection() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        With a PIN, the wall screen's small Exit icon (top right corner) asks for it before going to HomeHub's home page, so
+        To leave the wall screen, hold the clock for a second. With a PIN set, it asks for the PIN before going to HomeHub's home page, so
         the kids can't leave the wall screen. HomeHub still asks for a password after that. To lock the tablet itself, also
         set Fully Kiosk's own Kiosk Mode PIN on the tablet.
       </p>

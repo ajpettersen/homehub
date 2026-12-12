@@ -83,11 +83,11 @@ function kickoffLabel(kickoff: number | null): string {
 
 function GameBadge({ player }: { player: FantasyPlayer }) {
   if (player.game === "playing") {
-    return <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-base font-bold text-emerald-700 dark:text-emerald-400"><span className="h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" />Playing</span>;
+    return <span className="flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-sm font-medium text-emerald-700 dark:text-emerald-400"><span className="h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" />Playing</span>;
   }
-  if (player.game === "to_play") return <span className="rounded-full bg-sky-500/12 px-3 py-1 text-base font-semibold text-sky-700 dark:text-sky-400">{kickoffLabel(player.kickoff)}</span>;
-  if (player.game === "bye") return <span className="rounded-full bg-muted px-3 py-1 text-base font-semibold text-muted-foreground">Bye</span>;
-  if (player.game === "done") return <span className="px-3 py-1 text-base font-semibold text-muted-foreground">Done</span>;
+  if (player.game === "to_play") return <span className="rounded-full bg-sky-500/12 px-3 py-1 text-sm font-medium text-sky-700 dark:text-sky-400">{kickoffLabel(player.kickoff)}</span>;
+  if (player.game === "bye") return <span className="rounded-full bg-muted px-3 py-1 text-sm font-medium text-muted-foreground">Bye</span>;
+  if (player.game === "done") return <span className="px-3 py-1 text-sm font-medium text-muted-foreground">Done</span>;
   return null;
 }
 
@@ -118,13 +118,13 @@ function useMedia(query: string): boolean {
 function PlayerRow({ player }: { player: FantasyPlayer }) {
   return (
     <div className="flex w-full items-center gap-3 border-b border-border/40 px-1">
-      <span className="w-14 shrink-0 rounded-lg bg-muted/70 py-1 text-center text-sm font-bold text-muted-foreground">{player.slot}</span>
-      <span className="min-w-0 flex-1 truncate text-xl font-semibold">
+      <span className="w-14 shrink-0 rounded-lg bg-muted/70 py-1 text-center text-sm font-medium text-muted-foreground">{player.slot}</span>
+      <span className="min-w-0 flex-1 truncate text-xl">
         {player.name}
-        {player.injury && <span className="ml-2 rounded bg-red-500/15 px-1.5 text-sm font-bold text-red-700 dark:text-red-400">{player.injury}</span>}
+        {player.injury && <span className="ml-2 rounded bg-red-500/15 px-1.5 text-sm font-medium text-red-700 dark:text-red-400">{player.injury}</span>}
       </span>
       <GameBadge player={player} />
-      <span className={`w-16 shrink-0 text-right text-2xl font-black tabular-nums ${player.game === "to_play" || player.game === "bye" ? "text-muted-foreground/60" : ""}`}>
+      <span className={`w-16 shrink-0 text-right text-xl font-medium tabular-nums ${player.game === "to_play" || player.game === "bye" ? "text-muted-foreground/60" : ""}`}>
         {pts(player.points)}
       </span>
     </div>
@@ -144,16 +144,16 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
               : `${matchup.leftToPlay} still to play${matchup.playingNow ? ` · ${matchup.playingNow} playing now` : ""}`;
   return (
     <section className={`shrink-0 rounded-[1.75rem] px-6 py-4 ${glass}`} aria-label={`${entry.memberName}'s matchup`}>
-      <p className="flex items-center gap-2 truncate text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">
+      <p className="flex items-center gap-2 truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
         <Trophy className="h-4 w-4 shrink-0" />
         <span className="truncate">{entry.leagueName}{matchup ? ` · Week ${matchup.week}${matchup.playoff ? " · Playoffs" : ""}` : ""}</span>
       </p>
       <div className="mt-2 flex items-center gap-4">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-2xl font-black">{team.name}</p>
-          <p className="text-lg font-semibold text-muted-foreground">{record(team)} · {ordinal(team.standing)} of {team.teamCount}</p>
+          <p className="truncate text-xl font-semibold">{team.name}</p>
+          <p className="text-base text-muted-foreground">{record(team)} · {ordinal(team.standing)} of {team.teamCount}</p>
           {matchup && (
-            <p className={`text-6xl font-black tabular-nums leading-tight ${matchup.opponent && leading > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
+            <p className={`text-5xl font-medium tabular-nums leading-tight ${matchup.opponent && leading > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
               {pts(matchup.myPoints)}
             </p>
           )}
@@ -161,17 +161,17 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
         </div>
         {matchup?.opponent && (
           <>
-            <span className="shrink-0 text-2xl font-bold text-muted-foreground">vs</span>
+            <span className="shrink-0 text-xl font-medium text-muted-foreground">vs</span>
             <div className="min-w-0 flex-1 text-right">
-              <p className="truncate text-2xl font-black">{matchup.opponent.name}</p>
-              <p className="text-lg font-semibold text-muted-foreground">{matchup.opponent.record}</p>
-              <p className={`text-6xl font-black tabular-nums leading-tight ${leading < 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>{pts(matchup.opponent.points)}</p>
+              <p className="truncate text-xl font-semibold">{matchup.opponent.name}</p>
+              <p className="text-base text-muted-foreground">{matchup.opponent.record}</p>
+              <p className={`text-5xl font-medium tabular-nums leading-tight ${leading < 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>{pts(matchup.opponent.points)}</p>
               {matchup.opponent.projected != null && <p className="text-base text-muted-foreground">Projected {pts(matchup.opponent.projected)}</p>}
             </div>
           </>
         )}
       </div>
-      <p className="mt-2 truncate text-xl font-bold">
+      <p className="mt-2 truncate text-lg font-medium">
         {status ?? (entry.seasonOver ? `Season over: finished ${ordinal(team.standing)} of ${team.teamCount}` : "No game this week")}
       </p>
     </section>
@@ -181,9 +181,9 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
 function Notice({ entry, glass }: { entry: KioskFantasyEntry; glass: string }) {
   return (
     <section className={`flex shrink-0 items-start gap-3 rounded-[1.75rem] px-6 py-5 ${glass}`}>
-      <AlertTriangle className="mt-1 h-7 w-7 shrink-0 text-amber-600" />
+      <AlertTriangle className="mt-1 h-6 w-6 shrink-0 text-amber-600" />
       <div className="min-w-0">
-        <p className="truncate text-2xl font-bold">{entry.memberName}'s team</p>
+        <p className="truncate text-xl font-semibold">{entry.memberName}'s team</p>
         <p className="line-clamp-3 text-lg text-muted-foreground">{entry.problem ?? "No scores yet."}</p>
       </div>
     </section>
@@ -207,7 +207,7 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
   })), [entry, rowHeight]);
 
   if (!entry) {
-    return <section className={`rounded-[1.75rem] px-6 py-5 text-xl text-muted-foreground ${GLASS}`}>No teams yet. A parent can add them in HomeHub Settings → Fantasy teams.</section>;
+    return <section className={`rounded-[1.75rem] px-6 py-5 text-lg text-muted-foreground ${GLASS}`}>No teams yet. A parent can add them in HomeHub Settings → Fantasy teams.</section>;
   }
 
   // Portrait: picker, scoreboard, then starters below. Landscape: picker and
@@ -227,12 +227,12 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
                   role="tab"
                   aria-selected={chosen}
                   onClick={() => setSelected(candidate.key)}
-                  className={`relative flex min-h-14 min-w-0 flex-[1_1_8rem] items-center justify-center gap-2 rounded-[1.25rem] px-3 py-1 ${chosen ? "bg-primary text-primary-foreground" : "active:bg-muted"}`}
+                  className={`relative flex min-h-12 min-w-0 flex-[1_1_8rem] items-center justify-center gap-2 rounded-[1.25rem] px-3 py-1 ${chosen ? "bg-primary text-primary-foreground" : "active:bg-muted"}`}
                 >
                   <span className="h-3.5 w-3.5 shrink-0 rounded-full ring-2 ring-white/70" style={{ backgroundColor: candidate.color }} />
                   <span className="min-w-0 text-left">
-                    <span className={`block truncate font-bold leading-tight ${entries.length > 4 ? "text-lg" : "text-xl"}`}>{candidate.memberName}</span>
-                    {twice && <span className={`block truncate text-sm font-semibold leading-tight ${chosen ? "text-primary-foreground/85" : "text-muted-foreground"}`}>{candidate.leagueName}</span>}
+                    <span className={`block truncate font-semibold leading-tight ${entries.length > 4 ? "text-base" : "text-lg"}`}>{candidate.memberName}</span>
+                    {twice && <span className={`block truncate text-sm leading-tight ${chosen ? "text-primary-foreground/85" : "text-muted-foreground"}`}>{candidate.leagueName}</span>}
                   </span>
                   {candidate.matchup && candidate.matchup.playingNow > 0 && <span className="absolute right-2.5 top-2.5 h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" aria-label="playing now" />}
                 </button>
@@ -242,7 +242,7 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
         )}
         {entry.team ? <Scoreboard entry={entry} glass={GLASS} /> : <Notice entry={entry} glass={GLASS} />}
         {entry.team && entry.problem && (
-          <p className={`shrink-0 truncate rounded-2xl px-4 py-2 text-base font-semibold text-amber-800 dark:text-amber-300 ${GLASS}`}>{entry.problem}</p>
+          <p className={`shrink-0 truncate rounded-2xl px-4 py-2 text-base font-medium text-amber-800 dark:text-amber-300 ${GLASS}`}>{entry.problem}</p>
         )}
       </div>
       {rows.length > 0 && (
@@ -251,7 +251,7 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
           style={{ maxHeight: STARTERS_CHROME + rows.length * rowHeight }}
           aria-label="Starters"
         >
-          <h2 className="mb-1 shrink-0 truncate text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">{entry.memberName}'s starters</h2>
+          <h2 className="mb-1 shrink-0 truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{entry.memberName}'s starters</h2>
           <PagedList rows={rows} resetKey={entry.key} />
         </section>
       )}

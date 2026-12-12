@@ -85,9 +85,9 @@ function untilLabel(iso: string | null): string | null {
 }
 
 function phoneSize(phone: string): string {
-  if (phone.length > 22) return "text-lg";
-  if (phone.length > 16) return "text-xl";
-  return "text-2xl";
+  if (phone.length > 22) return "text-base";
+  if (phone.length > 16) return "text-lg";
+  return "text-xl";
 }
 
 function ContactRow({ contact, height }: { contact: KioskBabysitterContact; height: number }) {
@@ -100,14 +100,14 @@ function ContactRow({ contact, height }: { contact: KioskBabysitterContact; heig
       aria-label={`Call ${contact.name}${contact.label ? `, ${contact.label}` : ""}: ${contact.phone}`}
     >
       <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${urgent ? "bg-white/20" : contact.kind === "poison" ? "bg-amber-500/15 text-amber-700 dark:text-amber-400" : "bg-primary/12 text-primary"}`}>
-        {urgent ? <ShieldAlert className="h-7 w-7" /> : <Phone className="h-6 w-6" />}
+        {urgent ? <ShieldAlert className="h-6 w-6" /> : <Phone className="h-5 w-5" />}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-2xl font-bold leading-tight">{contact.name}</span>
-        {contact.label && <span className={`block truncate text-lg font-semibold leading-tight ${urgent ? "text-white/85" : "text-muted-foreground"}`}>{contact.label}</span>}
+        <span className="block truncate text-xl font-semibold leading-tight">{contact.name}</span>
+        {contact.label && <span className={`block truncate text-base leading-tight ${urgent ? "text-white/85" : "text-muted-foreground"}`}>{contact.label}</span>}
       </span>
       {/* The number is the point (the tablet can't call), so it never gives way to the name; only an absurdly long one shrinks. */}
-      <span className={`max-w-[62%] shrink-0 truncate text-right font-bold tabular-nums tracking-tight ${phoneSize(contact.phone)} ${urgent ? "" : "text-foreground"}`}>{contact.phone}</span>
+      <span className={`max-w-[62%] shrink-0 truncate text-right font-medium tabular-nums tracking-tight ${phoneSize(contact.phone)} ${urgent ? "" : "text-foreground"}`}>{contact.phone}</span>
     </a>
   );
 }
@@ -117,10 +117,10 @@ function SectionRow({ section, height, onOpen }: { section: KioskBabysitter["sec
   return (
     <button type="button" onClick={onOpen} style={{ height: height - 8 }} className="flex w-full min-w-0 items-center gap-4 rounded-2xl bg-white/55 px-4 text-left active:bg-primary/10 dark:bg-white/5">
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-2xl font-bold leading-tight">{section.title}</span>
-        <span className="block truncate text-lg leading-tight text-muted-foreground">{preview}</span>
+        <span className="block truncate text-xl font-semibold leading-tight">{section.title}</span>
+        <span className="block truncate text-base leading-tight text-muted-foreground">{preview}</span>
       </span>
-      <ChevronRight className="h-7 w-7 shrink-0 text-primary" />
+      <ChevronRight className="h-6 w-6 shrink-0 text-primary" />
     </button>
   );
 }
@@ -133,7 +133,7 @@ function SectionReader({ section, onClose }: { section: KioskBabysitter["section
     const box = boxRef.current;
     if (!box) return;
     const fit = () => {
-      let next = 56;
+      let next = 44;
       box.style.fontSize = `${next}px`;
       while (next > 16 && box.scrollHeight > box.clientHeight) {
         next -= 2;
@@ -151,13 +151,13 @@ function SectionReader({ section, onClose }: { section: KioskBabysitter["section
       {/* Solid, not glass: long text is read here, and the tab's red and orange rows showed through. */}
       <div className="flex w-full max-w-6xl flex-col rounded-[2rem] border border-white/40 bg-white p-6 text-foreground shadow-2xl dark:border-white/10 dark:bg-neutral-900" onClick={event => event.stopPropagation()}>
         <div className="mb-4 flex shrink-0 items-center gap-3">
-          <BookOpen className="h-8 w-8 shrink-0 text-primary" />
-          <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-4xl font-bold leading-tight">{section.title}</h2>
-          <button type="button" onClick={onClose} className="flex h-16 items-center gap-2 rounded-2xl bg-primary px-6 text-2xl font-bold text-primary-foreground active:opacity-90">
-            <X className="h-7 w-7" /> Close
+          <BookOpen className="h-7 w-7 shrink-0 text-primary" />
+          <h2 className="line-clamp-2 min-w-0 flex-1 break-words text-3xl font-semibold leading-tight">{section.title}</h2>
+          <button type="button" onClick={onClose} className="flex h-14 items-center gap-2 rounded-2xl bg-primary px-6 text-xl font-semibold text-primary-foreground active:opacity-90">
+            <X className="h-6 w-6" /> Close
           </button>
         </div>
-        <div ref={boxRef} style={{ fontSize: size }} className="min-h-0 flex-1 overflow-hidden whitespace-pre-line break-words font-semibold leading-snug">
+        <div ref={boxRef} style={{ fontSize: size }} className="min-h-0 flex-1 overflow-hidden whitespace-pre-line break-words font-normal leading-snug">
           {section.text}
         </div>
       </div>
@@ -246,8 +246,8 @@ export function BabysitterTab({ babysitter, kit }: { babysitter: KioskBabysitter
 
   const heading = (title: string, extra?: string | null) => (
     <h2 className="mb-2 flex min-h-7 shrink-0 items-center gap-3">
-      <span className="truncate text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">{title}</span>
-      {extra && <span className="ml-auto shrink-0 text-base font-semibold text-foreground/80">{extra}</span>}
+      <span className="truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{title}</span>
+      {extra && <span className="ml-auto shrink-0 text-base font-medium text-foreground/80">{extra}</span>}
     </h2>
   );
 
@@ -286,7 +286,7 @@ export function BabysitterTab({ babysitter, kit }: { babysitter: KioskBabysitter
         </section>
       )}
       {contacts.length === 0 && sections.length === 0 && (
-        <section className={`self-start rounded-[1.75rem] px-6 py-5 text-xl text-muted-foreground ${GLASS}`}>
+        <section className={`self-start rounded-[1.75rem] px-6 py-5 text-lg text-muted-foreground ${GLASS}`}>
           Nothing here yet. A parent can add instructions and phone numbers in HomeHub → People → Babysitter info.
         </section>
       )}

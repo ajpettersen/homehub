@@ -217,8 +217,8 @@ export function recessWeather(
 // Home's weather card
 // ---------------------------------------------------------------------------
 
-const PARTS_HEIGHT = 164;
-const RECESS_HEIGHT = 70;
+const PARTS_HEIGHT = 128;
+const RECESS_HEIGHT = 60;
 const CHROME = 20;
 
 export function todayWeatherHeight(withRecess: boolean): number {
@@ -233,23 +233,23 @@ export function TodayWeather({ parts, recess, glass, height }: { parts: DayPart[
         {parts.map(part => (
           <li key={part.key} className="flex min-w-0 flex-col items-center justify-center rounded-2xl">
             {/* Plain case, not spaced capitals: "Tomorrow morning" has to fit a third of a landscape column. */}
-            <p className="w-full truncate text-lg font-bold leading-tight text-muted-foreground">{part.label}</p>
-            <WeatherPicture code={part.code} isDay={part.isDay} className="my-1 h-14 w-14" />
-            <p className="font-serif text-3xl font-semibold leading-none tabular-nums">{part.tempF}°</p>
-            <p className="mt-1 w-full truncate text-lg font-semibold">{weatherWord(part.code, part.isDay)}</p>
+            <p className="w-full truncate text-base font-medium leading-tight text-muted-foreground">{part.label}</p>
+            <WeatherPicture code={part.code} isDay={part.isDay} className="my-0.5 h-11 w-11" />
+            <p className="font-serif text-2xl font-medium leading-none tabular-nums">{part.tempF}°</p>
+            <p className="mt-1 w-full truncate text-base">{weatherWord(part.code, part.isDay)}</p>
           </li>
         ))}
       </ul>
       {recess && (
         <div className="flex shrink-0 items-center gap-3 border-t border-border/60 px-2" style={{ height: RECESS_HEIGHT }}>
-          <WeatherPicture code={recess.hour.code} isDay={recess.hour.isDay} className="h-11 w-11" />
+          <WeatherPicture code={recess.hour.code} isDay={recess.hour.isDay} className="h-10 w-10" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-lg">
-              <span className="font-bold">{recess.label}{recess.tomorrow ? " tomorrow" : ""} ({recess.time}):</span>{" "}
-              <span className="font-semibold tabular-nums">{recess.hour.tempF}°, {weatherWord(recess.hour.code, recess.hour.isDay)}</span>
+            <p className="truncate text-base">
+              <span className="font-medium">{recess.label}{recess.tomorrow ? " tomorrow" : ""} ({recess.time}):</span>{" "}
+              <span className="tabular-nums">{recess.hour.tempF}°, {weatherWord(recess.hour.code, recess.hour.isDay)}</span>
             </p>
             {/* What to wear gets its own line: it's the point. */}
-            <p className="truncate text-xl font-bold text-sky-800 dark:text-sky-300">{recess.advice.charAt(0).toUpperCase() + recess.advice.slice(1)}</p>
+            <p className="truncate text-lg font-medium text-sky-800 dark:text-sky-300">{recess.advice.charAt(0).toUpperCase() + recess.advice.slice(1)}</p>
           </div>
         </div>
       )}

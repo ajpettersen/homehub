@@ -116,8 +116,14 @@ Wall screen → Light & dark (`kiosk_display_settings`, migration 0067,
 always light, always dark, or custom times. Backgrounds are CSS presets
 (`lib/kioskBackgrounds.ts`, the same names on both sides) including
 seasonal ones; "seasonal" lets the screen pick winter, spring, summer, fall
-or holidays from its own date. A slim "Kiosk mode" strip runs across the top
-(`components/kiosk/KioskModeBar.tsx`) and holds the small Exit icon. When the
+or holidays from its own date. With no photo or preset chosen, the background
+is the household theme's own gradient ("theme"), and the cards are tinted
+from it. The screen is full-bleed: a small "Kiosk mode" label
+(`components/kiosk/KioskModeBar.tsx`) fades in for a few seconds after a tap
+and lets taps through. Exit is holding the clock for about a second
+(`HoldToExit` in `Kiosk.tsx`), with the same PIN and signed-in rules as
+before. Wall-screen sizes and weights are shared in
+`components/kiosk/kioskSizes.ts`; use them rather than picking new ones. When the
 installed app doesn't open full screen (installed before the manifest said
 `display: fullscreen`; reinstalling fixes it), `useKioskFullscreen` asks for
 full screen on the first tap, and again after the screen was left; never on
@@ -147,10 +153,10 @@ a browser signed in to the app. Railway env vars:
   that, so keep them fixed (truncate text rather than wrap). The background
   photo or preset covers the whole screen behind frosted-glass cards.
 - **Exit PIN** (Settings → Wall screen → Exit PIN, `kiosk_exit_pins`,
-  migration 0049, `lib/kioskExitPin.ts`): with one set, the wall screen's Exit
-  icon (top right) asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
+  migration 0049, `lib/kioskExitPin.ts`): with one set, holding the wall screen's clock
+  asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
   minutes) before going to `/`. It only keeps kids on the wall screen; the app
-  still needs its own sign-in. Without one, Exit shows only on browsers
+  still needs its own sign-in. Without one, holding the clock exits only on browsers
   signed in to HomeHub.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
 - Calendars and weather are set in Settings → Calendar & weather
