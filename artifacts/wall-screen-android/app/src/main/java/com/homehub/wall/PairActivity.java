@@ -109,12 +109,14 @@ public class PairActivity extends Activity {
         scroll.setBackgroundColor(Color.rgb(20, 28, 26));
         scroll.addView(root, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(scroll);
+        Immersive.setUp(this);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         handler.post(refresh);
+        Immersive.hide(this);
     }
 
     @Override
@@ -220,6 +222,12 @@ public class PairActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(topDp);
         return params;
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) Immersive.hide(this);
     }
 
     private boolean isLandscape() {

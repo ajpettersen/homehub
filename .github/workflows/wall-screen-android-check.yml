@@ -1,0 +1,69 @@
+name: Wall screen app (emulator check)
+
+# Installs the debug wall screen app on a landscape tablet emulator and takes
+# screenshots: the pairing screen, the wall screen, and the wall screen after
+# a swipe from the top edge (the bars must hide again). No secrets in this job.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    paths:
+      - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/Immersive.java"
+      - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/MainActivity.java"
+      - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/PairActivity.java"
+      - ".github/workflows/wall-screen-android-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          gradle-version: "8.10.2"
+      - name: Debug build
+        run: gradle -p artifacts/wall-screen-android assembleDebug --no-daemon
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Screenshots on a tablet emulator
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_tablet
+          disable-animations: true
+          script: |
+            mkdir -p shots
+            adb install -r -g artifacts/wall-screen-android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -n com.homehub.wall/.MainActivity
+            sleep 12
+            adb exec-out screencap -p > shots/1-pairing-screen.png
+            adb shell dumpsys window windows | grep -iE "mCurrentFocus|InsetsSource.*(statusBar|navigationBar)|visible=" | head -20 > shots/1-insets.txt || true
+            adb shell input keyevent KEYCODE_BACK
+            sleep 20
+            adb exec-out screencap -p > shots/2-wall-screen.png
+            adb shell dumpsys window windows | grep -iE "mCurrentFocus|InsetsSource.*(statusBar|navigationBar)|visible=" | head -20 > shots/2-insets.txt || true
+            adb shell input swipe 1280 2 1280 300 300
+            sleep 1
+            adb exec-out screencap -p > shots/3-just-after-swipe.png
+            sleep 6
+            adb exec-out screencap -p > shots/4-after-swipe-settled.png
+            adb shell dumpsys window windows | grep -iE "mCurrentFocus|InsetsSource.*(statusBar|navigationBar)|visible=" | head -20 > shots/4-insets.txt || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: wall-screen-emulator-shots
+          path: shots/
