@@ -89,7 +89,14 @@ const SLOW_MS = 5_000;
 /** The label for picking the music up where it was (moving it, or Play with nothing on). */
 const MOVED = "the music";
 /** The library's filter for Sonos Favorites (people are filtered by first name). */
+/** The server's name for a playlist a parent marked as the whole family's. */
+const FAMILY_PERSON = "Family";
 const SONOS_FILTER = "\u0000sonos";
+/** "Emily's", "Holden & Daphne's", "Family", "Emily's · Family". */
+function whose(people: string[]): string {
+  const named = people.filter(name => name !== FAMILY_PERSON);
+  return [named.length ? `${named.join(" & ")}'s` : "", people.includes(FAMILY_PERSON) ? FAMILY_PERSON : ""].filter(Boolean).join(" · ");
+}
 
 /**
  * Somewhere music can play: the Sonos rooms playing together now, every
@@ -1101,7 +1108,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const showLibrary = (value: string | null) => { setFilter(value); goTo("library"); };
 
   const disabledNow = busy !== null || playingKey !== null;
-  const people = [...new Set(state.playlists.flatMap(item => item.people ?? []))].sort((a, b) => a.localeCompare(b));
+  // "Family" (a parent's "for the whole family", Settings → Music → Playlists) goes after the people.
+  const people = [...new Set(state.playlists.flatMap(item => item.people ?? []))]
+    .sort((a, b) => (a === FAMILY_PERSON ? 1 : b === FAMILY_PERSON ? -1 : a.localeCompare(b)));
   const favorites = sonos.available ? sonos.state?.favorites ?? [] : [];
 
   const playlistCover = (playlist: MusicPlaylist, px: number, showPeople = true) => (
@@ -1111,7 +1120,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       Icon={ListMusic}
       image={playlist.imageUrl}
       title={playlist.name}
-      detail={showPeople && playlist.people?.length ? `${playlist.people.join(" & ")}'s` : playlist.trackCount !== null ? `${playlist.trackCount} songs` : "Playlist"}
+      detail={showPeople && playlist.people?.length ? whose(playlist.people) : playlist.trackCount !== null ? `${playlist.trackCount} songs` : "Playlist"}
       busy={playingKey === `playlist:${playlist.id}`}
       disabled={outage || disabledNow}
       onClick={() => void playPlaylist(playlist)}
@@ -1165,13 +1174,13 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const who = filter === SONOS_FILTER ? (favorites.length ? SONOS_FILTER : null) : filter && people.includes(filter) ? filter : null;
   const filterOptions = [
     { value: null, label: "Everyone" },
-    ...people.map(name => ({ value: name, label: `${name}'s` })),
+    ...people.map(name => ({ value: name, label: name === FAMILY_PERSON ? FAMILY_PERSON : `${name}'s` })),
     ...(favorites.length ? [{ value: SONOS_FILTER, label: "Sonos Favorites" }] : []),
   ];
   const filterChips = filterOptions.length > 1 && <FilterChips options={filterOptions} value={who} onPick={setFilter} label="Whose playlists" />;
   const tagHint = people.length === 0 && state.playlists.length > 0 && (
     <p className="truncate text-sm text-foreground/70">
-      To sort playlists by person, a parent tags them in the HomeHub app: Settings → Music → Whose playlists.
+      To sort playlists by person, a parent tags them in the HomeHub app: Settings → Music → Playlists.
     </p>
   );
 
@@ -1412,7 +1421,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             Icon={ListMusic}
             image={item.spotify.imageUrl}
             title={item.spotify.name}
-            detail={["Playlist", item.spotify.trackCount !== null ? `${item.spotify.trackCount} songs` : "", !who && item.spotify.people?.length ? `${item.spotify.people.join(" & ")}'s` : ""].filter(Boolean).join(" · ")}
+            detail={["Playlist", !who && item.spotify.people?.length ? whose(item.spotify.people) : "", item.spotify.trackCount !== null ? `${item.spotify.trackCount} songs` : ""].filter(Boolean).join(" · ")}
             busy={playingKey === `playlist:${item.spotify.id}`}
             disabled={outage || disabledNow}
             onClick={() => void playPlaylist(item.spotify)}
@@ -1429,7 +1438,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     }
     for (const name of who && who !== SONOS_FILTER ? [who] : who ? [] : people) {
       shelves.push({
-        key: `person:${name}`, title: `${name}'s playlists`,
+        key: `person:${name}`, title: name === FAMILY_PERSON ? "Family playlists" : `${name}'s playlists`,
         items: state.playlists.filter(item => item.people?.includes(name)), keyOf: item => item.id,
         cover: (item, px) => playlistCover(item as MusicPlaylist, px, false), onShowAll: who ? undefined : () => showLibrary(name),
       });

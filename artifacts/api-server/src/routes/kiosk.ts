@@ -579,7 +579,7 @@ router.get("/kiosk/music", requireKioskPairing, async (req, res) => {
     message: error ? problemMessage(error.problem) : null,
     ...state,
     // Whose each playlist is (first names only), for the screen's "Holden's", "Daphne's"… filter.
-    playlists: state.playlists.map(playlist => ({ ...playlist, people: people.get(playlist.id) ?? [] })),
+    playlists: state.playlists.map(playlist => ({ ...playlist, people: playlist.people ?? people.get(playlist.id) ?? [] })),
     // Where music goes when nothing is playing and the screen hasn't picked a place (Settings → Voice).
     defaultPlace,
   });

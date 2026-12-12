@@ -346,7 +346,7 @@ export default function Settings() {
           <WallScreenVoiceSection />
         </AccordionSection>
       </> },
-    { id: "music", group: "Voice & music", title: "Music", description: "Spotify, Sonos speakers, explicit songs and whose playlists",
+    { id: "music", group: "Voice & music", title: "Music", description: "Spotify, Sonos speakers, explicit songs and playlists",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Music className="h-6 w-6" />, tone: TILE_TONES.primary, content: <>
         <AccordionSection icon={<Music className="w-4 h-4" />} title="Spotify">
@@ -355,7 +355,7 @@ export default function Settings() {
         <AccordionSection icon={<Music className="w-4 h-4" />} title="Music search & explicit songs">
           <WallScreenMusicSettings />
         </AccordionSection>
-        <AccordionSection icon={<ListMusic className="w-4 h-4" />} title="Whose playlists">
+        <AccordionSection icon={<ListMusic className="w-4 h-4" />} title="Playlists">
           <WallScreenPlaylistTags />
         </AccordionSection>
         <AccordionSection icon={<Speaker className="w-4 h-4" />} title="Sonos speakers">

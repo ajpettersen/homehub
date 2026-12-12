@@ -49,6 +49,7 @@ const allowedTests = new Set([
     "voice-sonos.test.ts",
     "music-places.test.ts",
     "music-control.test.ts",
+    "household-playlists.test.ts",
     "sonos-favorites.test.ts",
     "sonos-ready.test.ts",
     "sonos-relay.test.ts",

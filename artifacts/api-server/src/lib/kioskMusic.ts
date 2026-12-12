@@ -16,6 +16,8 @@ import {
   type SpotifyTokenStore,
 } from "./spotifyClient";
 import { noteVoiceNames } from "./voiceVocabulary";
+import { getHouseholdPlaylists, mergeHouseholdPlaylists } from "./householdPlaylists";
+import { getPlaylistPeople } from "./playlistTags";
 import { ITEM_ID, MUSIC_ITEM_TYPES, playBodyFor, type MusicItemRef, type MusicItemType, type PlayBody } from "./musicSearch";
 
 const PLAYER_FRESH_MS = 2_500;
@@ -123,7 +125,18 @@ async function cachedPlayBody(householdId: number, item: MusicItemRef, allowExpl
   return body;
 }
 
+/** Bumped whenever the list is forgotten, so a read already under way can't put the old list back. */
+const playlistGeneration = new Map<number, number>();
+const bumpPlaylists = (householdId: number) => playlistGeneration.set(householdId, (playlistGeneration.get(householdId) ?? 0) + 1);
+
+/** Settings changed the household's playlists (added, named, tagged): the next look reads them again. */
+export function forgetPlaylistList(householdId: number): void {
+  bumpPlaylists(householdId);
+  playlistCache.delete(householdId);
+}
+
 export function forgetMusicCache(householdId: number): void {
+  bumpPlaylists(householdId);
   playerCache.delete(householdId);
   playlistCache.delete(householdId);
   commandTimes.delete(householdId);
@@ -133,10 +146,13 @@ export function forgetMusicCache(householdId: number): void {
 async function loadPlaylists(householdId: number, config: SpotifyAppConfig, store: SpotifyTokenStore): Promise<MusicPlaylist[]> {
   const cached = playlistCache.get(householdId);
   if (cached && Date.now() - cached.at < PLAYLISTS_FRESH_MS) return cached.playlists;
+  const generation = playlistGeneration.get(householdId) ?? 0;
   try {
     const body = await spotifySession(householdId, config, store).request("GET", `/me/playlists?limit=${PLAYLIST_LIMIT * 2}`);
-    const playlists = parsePlaylists(body, PLAYLIST_LIMIT);
-    playlistCache.set(householdId, { at: Date.now(), playlists });
+    // Plus the ones a parent added by link, with spoken names and whose each is (Settings → Music → Playlists).
+    const [rows, people] = await Promise.all([getHouseholdPlaylists(householdId), getPlaylistPeople(householdId)]);
+    const playlists = mergeHouseholdPlaylists(parsePlaylists(body, PLAYLIST_LIMIT), rows, people);
+    if ((playlistGeneration.get(householdId) ?? 0) === generation) playlistCache.set(householdId, { at: Date.now(), playlists });
     return playlists;
   } catch (error) {
     // Playlists are a nice-to-have; keep showing the last list we had.
@@ -170,7 +186,7 @@ export async function getMusicState(householdId: number, config: SpotifyAppConfi
     const playlists = await loadPlaylists(householdId, config, store).catch(() => []);
     // Words for the next voice transcription to expect (lib/voiceVocabulary.ts).
     noteVoiceNames(householdId, "speakers", speakers.map(speaker => speaker.name));
-    if (playlists.length) noteVoiceNames(householdId, "playlists", playlists.map(playlist => playlist.name));
+    if (playlists.length) noteVoiceNames(householdId, "playlists", playlists.flatMap(playlist => [playlist.name, ...(playlist.aliases ?? [])]));
     return { nowPlaying, speakers, playlists, error: null };
   } catch (err) {
     const error = err instanceof SpotifyError ? err : new SpotifyError("unavailable", err instanceof Error ? err.message : "Spotify request failed");

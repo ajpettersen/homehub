@@ -712,6 +712,22 @@ sees a token. Things to know:
   has "Holden's", "Daphne's"… chips on Home and Your Library. Stored only in HomeHub, never written
   to Spotify; the wall screen gets first names only. Before the migration
   runs there are simply no tags.
+- **Playlists from other accounts** (Settings → Music → Playlists,
+  `household_playlists`, migration 0086, `lib/householdPlaylists.ts`): an admin
+  adds a playlist by pasting its link (or searching) from any Spotify account
+  that shows it (public or collaborative; a private one answers "hidden" with
+  how to share it), marks it Family, gives it up to 5 spoken names ("Emily's
+  workout", "dinner music") and orders the list. Added ones join the kiosk's
+  allow-list in `loadPlaylists`; nothing is written to Spotify. Voice matches
+  spoken names and whose it is before searching ("play Emily's workout
+  playlist", "play my dinner music"; two matches ask which). **With explicit
+  music off, another account's playlist plays only if Spotify shows HomeHub
+  its songs** (`songs_visible`, e.g. HomeHub's account is a collaborator);
+  otherwise `cant_filter`, and Settings says so. The relay plays such
+  playlists as track links, so the Sonos-linked account needn't own them. The
+  owner's Spotify name is shown in Settings only, never on the screen. Until
+  0086 is applied, the list is just the account's own playlists. The 40 cap
+  counts added ones only; playlist names are cut to 60 characters when spoken.
 - Voice: "play X" plays a household playlist if the name matches one,
   otherwise the best search result ("the album…", "songs by…", "the song…"
   pick the kind). The AI's `play_music` tool becomes the same action. Test:
