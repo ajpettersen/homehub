@@ -812,6 +812,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     ?? (sonos.state?.groups ?? []).find(group => group.playback === "paused" && group.nowPlaying?.progressMs != null) ?? null;
   const groupProgress = useGroupProgress(clockGroup?.id ?? null, clockGroup?.nowPlaying?.progressMs ?? null, clockGroup?.nowPlaying?.durationMs ?? null, clockGroup?.playback === "playing");
 
+  // Whether music is on anywhere in the house, for the anonymous wake numbers in the voice log.
+  // A hook, so it stays above the early returns below: one after them crashed the tab on load.
+  const anythingPlaying = state === null ? null : (spotifyNow?.isPlaying ?? false) || (sonos.available ? sonos.state?.groups ?? [] : []).some(group => group.playback === "playing");
+  useEffect(() => { if (anythingPlaying !== null) noteMusicPlaying(anythingPlaying); }, [anythingPlaying]);
+
   if (state === null) {
     return offline
       ? <Panel><p className="py-2 text-lg text-foreground/75">Spotify isn't available right now.</p></Panel>
@@ -900,9 +905,6 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       ? { title: spotifyNow.title, subtitle: spotifyNow.subtitle, imageUrl: spotifyNow.imageUrl, isPlaying: spotifyOnSource ? sourceGroup!.playback === "playing" : spotifyNow.isPlaying }
       : null;
 
-  // Whether music is on anywhere in the house, for the anonymous wake numbers in the voice log.
-  const anythingPlaying = state === null ? null : (spotifyNow?.isPlaying ?? false) || groups.some(group => group.playback === "playing");
-  useEffect(() => { if (anythingPlaying !== null) noteMusicPlaying(anythingPlaying); }, [anythingPlaying]);
 
   // Volume for where it's playing: the Sonos group's own volume (Spotify often
   // can't set a Sonos speaker's), else the Spotify speaker's.

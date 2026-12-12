@@ -153,6 +153,12 @@ a browser signed in to the app. Railway env vars:
   splits longer lists into pages with Back/Next. Rows have fixed heights for
   that, so keep them fixed (truncate text rather than wrap). The background
   photo or preset covers the whole screen behind frosted-glass cards.
+- **A tab that crashes stays in its tab** (`KioskTabBoundary`, around the
+  tab content in `Kiosk.tsx`): a fixed-height "This didn't load. Tap to try
+  again" card instead of a white screen. The one that happened (2026-12-12)
+  was a `useEffect` below the Music tab's "still loading" return: hooks must
+  stay above every early return. `test:kiosk-hooks` (web) checks the wall
+  screen's files for that shape, since the repo has no ESLint.
 - **Exit PIN** (Settings → Wall screen → Exit PIN, `kiosk_exit_pins`,
   migration 0049, `lib/kioskExitPin.ts`): with one set, holding the wall screen's clock
   asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
