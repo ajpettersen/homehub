@@ -30,10 +30,17 @@ const RESULT_CLOSE_MS = 8_000;
 const ACTION_CLOSE_MS = 1_500;
 /** After an answer is spoken: a moment to read it. */
 const ANSWER_LINGER_MS = 2_000;
-/** After an answer, keep listening this long for a follow-up, without the wake name. */
-const FOLLOW_UP_MS = 4_000;
+// A conversation: after every reply it keeps listening a few seconds for the
+// next thing, no wake name needed, and goes quiet (sheet gone) when nobody
+// speaks, on "thanks", or after MAX_FOLLOW_UPS turns.
+/** After an answer (or a reply that asks something): how long to wait for someone to speak. */
+const FOLLOW_UP_MS = 5_000;
+/** After an action (a timer, a reminder, a chore): a shorter wait, in case there's more. */
+const FOLLOW_UP_ACTION_MS = 3_000;
 /** Follow-ups in a row before it goes quiet and waits for the name again. */
-const MAX_FOLLOW_UPS = 3;
+const MAX_FOLLOW_UPS = 5;
+/** Starting or moving music: don't hold it down waiting for more, just let it play. */
+const STARTS_MUSIC = /^(music\.(playlist|more)|rooms\.)/;
 /** In a follow-up, this much loud sound counts as someone talking (a door bang doesn't). */
 const FOLLOW_UP_SPEECH_MS = 250;
 /** "Turn it off in 20 minutes": when the screen pauses the music (ms since the epoch). */
@@ -84,7 +91,7 @@ interface CommandResponse {
 type Phase =
   | { kind: "idle" }
   // followUp: the answer it's listening after ("Anything else?"), no wake name needed.
-  | { kind: "starting"; followUp?: string }
+  | { kind: "starting"; followUp?: string; windowMs?: number }
   | { kind: "listening"; startedAt: number; heardSound: boolean; followUp?: string }
   | { kind: "thinking"; heard: string | null; since: number }
   // doing: it did something (music, a timer…) rather than answering a question.
@@ -221,7 +228,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   /** Everything done in this conversation, so a paused song isn't restarted over a new one. */
   const conversationActions = useRef<VoiceAction[]>([]);
   const followUps = useRef(0);
-  const listenRef = useRef<(options?: { followUp?: string }) => Promise<void>>(async () => undefined);
+  const listenRef = useRef<(options?: { followUp?: string; windowMs?: number }) => Promise<void>>(async () => undefined);
   const closeRef = useRef<() => void>(() => undefined);
   const timers = useRef(timerControls);
   timers.current = timerControls;
@@ -279,15 +286,17 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
     void said.then(async () => {
       // Started over (the name again, a tap) or closed meanwhile: that takes over.
       if (cancelled.current || run.current !== myRun) return;
-      // An answer that worked (or an action whose reply asks something): listen a few
-      // seconds more for a follow-up, no name needed. Plain actions just finish.
+      // A conversation: after any reply, listen a few seconds more, no name needed.
+      // Not after music starts (unless it asks something): that's the point, let it play.
       const asks = next.kind === "result" && /\?["”']?\s*$/.test(next.reply);
-      if (next.kind === "result" && next.ok && (!next.doing || asks) && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
+      const startedMusic = actions.some(item => STARTS_MUSIC.test(item.type)
+        || (item.type === "music.control" && (item.command === "play" || item.command === "resume")));
+      if (next.kind === "result" && (!startedMusic || asks) && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
         // Let the room's echo of the last word die down first.
         while (kioskMakingSound()) await new Promise(resolve => window.setTimeout(resolve, 100));
         if (cancelled.current || run.current !== myRun) return;
         followUps.current += 1;
-        await listenRef.current({ followUp: next.reply });
+        await listenRef.current({ followUp: next.reply, windowMs: next.doing && next.ok && !asks ? FOLLOW_UP_ACTION_MS : FOLLOW_UP_MS });
         return;
       }
       if (next.kind === "result") {
@@ -455,8 +464,9 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
   const stopRef = useRef<() => void>(() => undefined);
   const stop = useCallback(() => stopRef.current(), []);
 
-  const listen = useCallback(async (options: { followUp?: string } = {}) => {
+  const listen = useCallback(async (options: { followUp?: string; windowMs?: number } = {}) => {
     const followUp = options.followUp;
+    const followUpWindow = options.windowMs ?? FOLLOW_UP_MS;
     if (!followUp && (phase.kind === "starting" || phase.kind === "listening" || phase.kind === "thinking")) return;
     // A new conversation (the name or a tap, not a follow-up) gets its own follow-ups.
     if (!followUp) followUps.current = 0;
@@ -533,7 +543,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged }: {
       }
       if (speechSeen) tryEarly(now);
       const quietFor = quietOverride || (lastLoud - firstLoud < EARLY_SPEECH_MS ? EARLY_SILENCE_STOP_MS : SILENCE_STOP_MS);
-      if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > (followUp ? FOLLOW_UP_MS : NO_SPEECH_MS))) {
+      if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > (followUp ? followUpWindow : NO_SPEECH_MS))) {
         gaveUp.current = !speechSeen;
         if (speechSeen) timing.current.speechEndMs = now - lastLoud;
         return true;
