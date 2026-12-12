@@ -5,12 +5,15 @@
  * HomeHub household management API
  * OpenAPI spec version: 0.1.0
  */
+import type { PersonCategory } from './personCategory';
 
 export interface Person {
   id: string;
   propertyId?: string | null;
   name: string;
   groups: string[];
+  category: PersonCategory;
+  address?: string | null;
   photoUrl?: string | null;
   phone?: string | null;
   email?: string | null;

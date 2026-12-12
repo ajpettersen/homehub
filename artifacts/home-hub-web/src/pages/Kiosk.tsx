@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { personStyle } from "@/lib/personColors";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
-  BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Trophy, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
+  Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Trophy, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -21,6 +21,7 @@ import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/Kiosk
 import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
 import { MusicTab } from "@/components/kiosk/KioskMusic";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
+import { BabysitterTab, useKioskBabysitter } from "@/components/kiosk/KioskBabysitter";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
 import { KidRequestSheet, KidRequestsBar, type KioskGroceryRequest, type KioskKid } from "@/components/kiosk/KidRequests";
 import {
@@ -74,7 +75,7 @@ interface KioskSummary {
   groceryRequests?: KioskGroceryRequest[];
 }
 
-type Tab = "home" | "calendar" | "chores" | "meals" | "teams" | "music";
+type Tab = "home" | "sitter" | "calendar" | "chores" | "meals" | "teams" | "music";
 type LoadState =
   | { kind: "loading" }
   | { kind: "needsPairing"; message?: string }
@@ -101,6 +102,8 @@ const NAV_ICON = { normal: "h-7 w-7", compact: "h-5 w-5 min-[900px]:h-6 min-[900
 
 const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: "home", label: "Home", Icon: Home },
+  // Only while a parent has the Babysitter tab switched on (People → Babysitter info).
+  { id: "sitter", label: "Sitter", Icon: Baby },
   { id: "calendar", label: "Calendar", Icon: CalendarDays },
   { id: "chores", label: "Chores", Icon: ListChecks },
   { id: "meals", label: "Meals", Icon: UtensilsCrossed },
@@ -1385,7 +1388,10 @@ export default function Kiosk() {
   // Guided cooking for one of this week's meals (read-only; its timers are the screen's own).
   const [cooking, setCooking] = useState<{ id: string; meal: string } | null>(null);
   const fantasy = useKioskFantasy(tab === "teams");
-  const tabs = fantasy.configured ? TABS : TABS.filter(t => t.id !== "teams");
+  const babysitter = useKioskBabysitter(tab === "sitter");
+  const tabs = TABS.filter(t => (t.id !== "teams" || fantasy.configured) && (t.id !== "sitter" || babysitter.on));
+  // Switched off (or its time ran out) while open: back to Home.
+  useEffect(() => { if (tab === "sitter" && !babysitter.on) setTab("home"); }, [tab, babysitter.on]);
   const [offline, setOffline] = useState(false);
   const [peekUntil, setPeekUntil] = useState(0);
   const now = useNow(15_000);
@@ -1582,6 +1588,7 @@ export default function Kiosk() {
         {tab === "chores" && <ChoresTab summary={summary} shape={shape} onRefresh={() => void load()} />}
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} onCook={meal => setCooking({ id: meal.id, meal: meal.meal })} />}
         {tab === "teams" && <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />}
+        {tab === "sitter" && babysitter.on && <BabysitterTab babysitter={babysitter} kit={{ GLASS, PagedList }} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
       </main>
       <nav className={`mx-4 ${shape.compact ? "mb-[max(0.75rem,env(safe-area-inset-bottom))]" : "mb-[max(1rem,env(safe-area-inset-bottom))]"} grid shrink-0 gap-1.5 rounded-[2rem] p-2 ${GLASS}`} style={{ gridTemplateColumns: `repeat(${tabs.length},minmax(0,1fr)) minmax(0,1.35fr)` }} aria-label="Screens">

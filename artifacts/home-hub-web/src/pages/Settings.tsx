@@ -47,6 +47,7 @@ import {
   SunMoon,
   ListChecks,
   AlarmClock,
+  Baby,
 } from "lucide-react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -63,6 +64,7 @@ import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemi
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
 import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
+import { WallScreenBabysitterSection } from "@/components/settings/WallScreenBabysitterSection";
 import { WallScreenDisplaySection } from "@/components/settings/WallScreenDisplaySection";
 import { AccountsAndAccessSection, FamilyLinkingSection, MergeDuplicateAdultsSection, PasswordSection } from "@/components/settings/AccountsSettings";
 import { AiMemorySection, Memory } from "@/components/settings/AiMemorySection";
@@ -290,14 +292,14 @@ export default function Settings() {
       </AccordionSection>
 
       </> },
-    { id: "people", group: "Family & people", title: "People", description: "Friends, neighbors and contractors",
+    { id: "people", group: "Family & people", title: "People", description: "Family, neighbors, babysitters and babysitter info",
       show: !me?.visibleTabs || me.visibleTabs.includes("people"), href: "/people",
       icon: <Contact className="h-6 w-6" />, tone: TILE_TONES.green, content: null },
     { id: "family-colors", group: "Family & people", title: "Family colours", description: "Each person's colour for their events, chores and points",
       show: me?.role === "family",
       icon: <Palette className="h-6 w-6" />, tone: TILE_TONES.violet, content:
         <FamilyColorsSection members={familyMembers ?? []} canEdit={canManageMembers} /> },
-    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, background, light & dark, and the exit PIN",
+    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, background, light & dark, exit PIN and the babysitter tab",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
         <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen">
@@ -311,6 +313,9 @@ export default function Settings() {
         </AccordionSection>
         <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN">
           <WallScreenExitPinSection />
+        </AccordionSection>
+        <AccordionSection icon={<Baby className="w-4 h-4" />} title="Babysitter tab">
+          <WallScreenBabysitterSection />
         </AccordionSection>
       </> },
     { id: "reminders", group: "Wall screen", title: "Reminders", description: "Routines the wall screen says out loud",

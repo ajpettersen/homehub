@@ -35,6 +35,7 @@ const allowedTests = new Set([
     "kiosk-feeds.test.ts",
     "kiosk-calendar-wait.test.ts",
     "kiosk-exit-pin.test.ts",
+    "babysitter-info.test.ts",
     "spotify-client.test.ts",
     "spotify-player.test.ts",
     "espn-fantasy.test.ts",
