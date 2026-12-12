@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Bone, PageSkeleton } from "@/components/brand/PageSkeleton";
 import { Link } from "wouter";
 import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { useGetMe, getGetMeQueryKey } from "@workspace/api-client-react";
@@ -50,9 +51,7 @@ export default function CalendarPage() {
       </div>
 
       {calendar === null && !failed && (
-        <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground" role="status">
-          <Loader2 className="h-5 w-5 animate-spin" /> Loading calendar…
-        </div>
+        <CalendarBones />
       )}
 
       {calendar === null && failed && (
@@ -107,10 +106,9 @@ export default function CalendarPage() {
           )}
 
           {nothingYet ? (
-            <div className="flex flex-col items-center gap-2 py-16 text-center" role="status">
-              <Loader2 className="h-8 w-8 animate-spin text-primary" />
-              <p className="font-bold text-foreground">Loading calendar…</p>
-              <p className="text-sm text-muted-foreground">Getting {pending.join(" and ")}. This takes a few seconds after HomeHub updates.</p>
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground" role="status">Getting {pending.join(" and ")}. This takes a few seconds after HomeHub updates.</p>
+              <CalendarBones />
             </div>
           ) : (
             <>
@@ -121,5 +119,26 @@ export default function CalendarPage() {
         </>
       )}
     </div>
+  );
+}
+
+
+/** The week while it loads: a day heading and a few event rows for each of the first days. */
+function CalendarBones() {
+  return (
+    <PageSkeleton label="Loading calendar…" className="!space-y-5">
+      {[3, 2, 2].map((events, day) => (
+        <div key={day} className="space-y-2">
+          <Bone className="h-4 w-28" />
+          {Array.from({ length: events }, (_, index) => (
+            <div key={index} className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3 shadow-sm">
+              <Bone className="h-10 w-1.5 shrink-0 rounded-full" />
+              <Bone className="h-3.5 w-16 shrink-0" />
+              <Bone className={`h-3.5 ${index % 2 ? "w-1/2" : "w-2/3"}`} />
+            </div>
+          ))}
+        </div>
+      ))}
+    </PageSkeleton>
   );
 }

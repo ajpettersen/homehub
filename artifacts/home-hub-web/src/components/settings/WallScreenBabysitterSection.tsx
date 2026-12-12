@@ -5,7 +5,7 @@ import { BabysitterShowSwitch, useBabysitterInfo } from "@/components/people/Bab
 export function WallScreenBabysitterSection() {
   const { data, loadError, setShown } = useBabysitterInfo();
   if (loadError) return <p role="alert" className="text-sm text-destructive">{loadError}</p>;
-  if (!data) return <div className="h-28 animate-pulse rounded-2xl bg-muted" />;
+  if (!data) return <div className="h-28 hh-bone rounded-2xl" />;
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">

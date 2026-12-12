@@ -1,5 +1,6 @@
 import React, { useState, useRef } from "react";
-import { Loader2, Plus, Trash2, Box } from "lucide-react";
+import { PageSkeleton, RowBones } from "@/components/brand/PageSkeleton";
+import { Plus, Trash2, Box } from "lucide-react";
 import { useGetInventory, useAddInventoryItem, useDeleteInventoryItem, type KitchenInventoryItem } from "@/hooks/useKitchenInventory";
 
 const ALL_CATEGORIES: Record<string, { label: string }> = {
@@ -83,9 +84,7 @@ export function InventorySection({ propertyId }: { propertyId: string }) {
 
   if (isLoading) {
     return (
-      <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
-        <Loader2 className="w-5 h-5 animate-spin" /> Loading inventory...
-      </div>
+      <PageSkeleton label="Loading inventory…"><RowBones rows={4} /></PageSkeleton>
     );
   }
 

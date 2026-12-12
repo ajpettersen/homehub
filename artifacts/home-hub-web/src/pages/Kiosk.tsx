@@ -11,6 +11,7 @@ import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
 import { presetFor, themeBackdropStyle, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
 import { applyTheme, themeById } from "@/lib/themes";
 import { kioskIsDark, type KioskDisplay } from "@/lib/kioskTheme";
+import { BrandedSplash } from "@/components/brand/BrandedSplash";
 import { KioskModeBar } from "@/components/kiosk/KioskModeBar";
 import { KIOSK_NAV, KIOSK_ROW, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
@@ -1664,7 +1665,7 @@ export default function Kiosk() {
   const themeId = state.kind === "ready" ? state.summary.theme : undefined;
   useEffect(() => { applyTheme(themeId); }, [themeId]);
 
-  if (state.kind === "loading") return <Notice title="Loading…"><p>Getting the house ready.</p></Notice>;
+  if (state.kind === "loading") return <BrandedSplash wall label="Getting the house ready…" />;
   if (state.kind === "needsPairing") return <PairingScreen initialMessage={state.message} onPaired={() => void load()} />;
   if (state.kind === "notConfigured") {
     return (

@@ -267,7 +267,7 @@ export function PropertyTasksSection({ property, onGoToTasks }: { property: any;
   };
 
   if (isLoading) {
-    return <div className="py-4 flex gap-2 flex-col">{[1,2,3].map(i => <div key={i} className="h-9 bg-muted animate-pulse rounded-lg" />)}</div>;
+    return <div className="py-4 flex gap-2 flex-col">{[1,2,3].map(i => <div key={i} className="h-9 hh-bone rounded-lg" />)}</div>;
   }
 
   return (

@@ -143,6 +143,23 @@ html[data-density="compact"] body {
 .app-plain.theme-wash { background-image: none; }
 :root:not(.dark) .app-solid { --background: var(--app-background); }
 
+/* Branded loading (components/brand/): the splash's glow and bar, and the
+   skeletons' shine, all in the theme's colours. Still for reduced motion. */
+@keyframes hh-splash-breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.04); opacity: 0.9; } }
+@keyframes hh-splash-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(300%); } }
+@keyframes hh-bone-shine { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+.hh-splash-mark { animation: hh-splash-breathe 2.4s ease-in-out infinite; }
+.hh-splash-bar > span { animation: hh-splash-slide 1.6s ease-in-out infinite; }
+.hh-bone {
+  background-color: hsl(var(--primary) / 0.08);
+  background-image: linear-gradient(90deg, transparent 0%, hsl(var(--primary) / 0.10) 50%, transparent 100%);
+  background-size: 200% 100%;
+  animation: hh-bone-shine 1.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hh-splash-mark, .hh-splash-bar > span, .hh-bone { animation: none; }
+}
+
 /* Wall screen (/kiosk): a slow drift on the house photo so it feels alive. */
 @keyframes kiosk-drift {
   from { transform: scale(1.04) translate3d(0, 0, 0); }

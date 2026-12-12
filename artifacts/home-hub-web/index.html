@@ -35,7 +35,45 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   </head>
   <body>
-    <div id="root"></div>
+    <!-- HomeHub's splash before any script runs (React replaces it; components/brand/BrandedSplash.tsx
+         draws the same). Colours: the theme this browser last showed, saved by lib/themes.ts applyTheme. -->
+    <div id="root"><div id="hh-boot" role="status" aria-label="Loading HomeHub" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;background:#FFF4FA;color:#3B1F35;font-family:Fraunces,Georgia,serif">
+      <div style="display:flex;align-items:center;gap:12px">
+        <span id="hh-boot-mark" style="display:flex;width:64px;height:64px;border-radius:16px;align-items:center;justify-content:center;transform:rotate(-3deg);background:#B0225A;color:#fff;font-weight:700;font-size:30px;box-shadow:0 10px 24px -8px rgba(0,0,0,.25)">H</span>
+        <span id="hh-boot-word" style="font-weight:700;font-size:36px;letter-spacing:-0.01em">HomeHub</span>
+      </div>
+      <span id="hh-boot-bar" style="display:block;width:112px;height:4px;border-radius:9999px;overflow:hidden;opacity:.25;background:currentColor"></span>
+    </div></div>
+    <script>
+      (function () {
+        var boot = document.getElementById("hh-boot");
+        if (!boot) return;
+        try {
+          var saved = JSON.parse(localStorage.getItem("homehub-splash") || "null");
+          var prefs = JSON.parse(localStorage.getItem("homehub-preferences") || "null");
+          var mode = prefs && prefs.appearance && prefs.appearance.colorMode;
+          var wall = /\/kiosk\/?$/.test(location.pathname);
+          var hour = new Date().getHours();
+          var dark = wall ? (hour < 7 || hour >= 19) : mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+          var mark = document.getElementById("hh-boot-mark");
+          if (wall) { // the wall screen's splash is larger (BrandedSplash wall)
+            mark.style.width = mark.style.height = "80px"; mark.style.fontSize = "36px"; mark.style.borderRadius = "22px";
+            document.getElementById("hh-boot-word").style.fontSize = "48px";
+          }
+          if (!saved) return;
+          var c = dark ? saved.dark : saved.light; // [background, foreground, primary, primaryForeground, glowA, glowB]
+          if (wall && !dark) {
+            boot.style.background = "linear-gradient(140deg," + c[2] + " 0%," + c[2] + " 40%," + c[4] + " 74%," + c[5] + " 100%)";
+            boot.style.color = "#fff";
+          } else {
+            boot.style.background = "radial-gradient(70rem 26rem at 0% -6rem," + c[4] + "8c,transparent 70%),radial-gradient(60rem 24rem at 100% -6rem," + c[5] + "80,transparent 70%)," + c[0];
+            boot.style.color = wall ? "#fff" : c[1];
+          }
+          mark.style.background = wall && !dark ? "#fff" : c[2];
+          mark.style.color = wall && !dark ? c[2] : c[3];
+        } catch (e) { /* the default colours above */ }
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

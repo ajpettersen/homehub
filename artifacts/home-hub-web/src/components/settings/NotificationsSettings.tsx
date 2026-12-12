@@ -174,8 +174,8 @@ export function NotificationScheduleSection({ canManageSchedule }: { canManageSc
   if (isLoading) {
     return (
       <div className="space-y-3" role="status" aria-label="Loading household notification schedule">
-        <div className="h-16 animate-pulse rounded-xl bg-muted" />
-        <div className="h-12 animate-pulse rounded-xl bg-muted" />
+        <div className="h-16 hh-bone rounded-xl" />
+        <div className="h-12 hh-bone rounded-xl" />
       </div>
     );
   }

@@ -1,3 +1,4 @@
+import { Bone, CardBones, HeadingBones, PageSkeleton, RowBones } from "@/components/brand/PageSkeleton";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetDashboard,
@@ -45,12 +46,27 @@ export default function Dashboard() {
     refetch: retryDashboard,
   } = useGetDashboard(dashboardParams, { query: { queryKey: getGetDashboardQueryKey(dashboardParams), retry: false } });
   if (isLoading) {
-    return <div className="p-8 animate-pulse flex flex-col gap-6">
-      <div className="h-12 bg-muted rounded-xl w-1/3"></div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {[1,2,3,4].map(i => <div key={i} className="h-32 bg-muted rounded-2xl"></div>)}
-      </div>
-    </div>;
+    // Home's own shape: the greeting, the three summary cards (side by side on a phone too), then the sections.
+    return (
+      <PageSkeleton label="Loading Home…">
+        <HeadingBones />
+        <div className="grid grid-cols-3 gap-3 sm:gap-4">
+          {[0, 1, 2].map(index => (
+            <div key={index} className="rounded-2xl border border-border bg-card p-3 shadow-sm sm:p-4 lg:p-6">
+              <Bone className="mb-3 h-3 w-2/3" />
+              <Bone className="h-9 w-10 sm:h-11 sm:w-12" />
+            </div>
+          ))}
+        </div>
+        <CardBones lines={1} className="hidden md:block" />
+        {/* Activity (who did what lately) */}
+        <div className="space-y-3"><Bone className="h-6 w-28" /><RowBones rows={3} /></div>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="space-y-3"><Bone className="h-6 w-36" /><CardBones lines={1} /><CardBones lines={1} /></div>
+          <div className="space-y-3"><Bone className="h-6 w-44" /><RowBones rows={3} /></div>
+        </div>
+      </PageSkeleton>
+    );
   }
 
   if (isError || !dashboard) {

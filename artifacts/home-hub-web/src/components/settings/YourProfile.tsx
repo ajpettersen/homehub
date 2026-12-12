@@ -115,11 +115,11 @@ export function YourProfile() {
 
   if (isLoading || !profile) {
     return (
-      <div className="animate-pulse flex items-center gap-4 p-5 border border-border rounded-2xl bg-card">
-        <div className="w-14 h-14 rounded-full bg-muted"></div>
+      <div className="flex items-center gap-4 p-5 border border-border rounded-2xl bg-card">
+        <div className="hh-bone w-14 h-14 rounded-full"></div>
         <div className="space-y-2 flex-1">
-          <div className="h-4 w-32 bg-muted rounded"></div>
-          <div className="h-3 w-48 bg-muted rounded"></div>
+          <div className="hh-bone h-4 w-32 rounded"></div>
+          <div className="hh-bone h-3 w-48 rounded"></div>
         </div>
       </div>
     );

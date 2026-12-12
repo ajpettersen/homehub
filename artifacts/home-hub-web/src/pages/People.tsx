@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { CardBones, HeadingBones, PageSkeleton } from "@/components/brand/PageSkeleton";
 import { useAuth } from "@/context/AuthContext";
 import { usePreferences } from "@/context/PreferencesContext";
 import { useQueryClient } from "@tanstack/react-query";
@@ -717,7 +718,7 @@ export default function People() {
   };
 
   if (!authLoaded) {
-    return <div className="mx-auto max-w-5xl space-y-6 animate-pulse"><div className="h-12 w-48 rounded-xl bg-muted" /><div className="h-64 rounded-2xl bg-muted" /></div>;
+    return <PageSkeleton label="Loading people…" className="mx-auto max-w-5xl"><HeadingBones /><div className="grid gap-4 sm:grid-cols-2">{[0, 1, 2, 3].map(index => <CardBones key={index} lines={2} />)}</div></PageSkeleton>;
   }
   if (!isSignedIn) {
     return (
@@ -728,7 +729,7 @@ export default function People() {
     );
   }
   if (loadingPeople) {
-    return <div className="mx-auto max-w-5xl space-y-6 animate-pulse"><div className="h-12 w-48 rounded-xl bg-muted" /><div className="h-64 rounded-2xl bg-muted" /></div>;
+    return <PageSkeleton label="Loading people…" className="mx-auto max-w-5xl"><HeadingBones /><div className="grid gap-4 sm:grid-cols-2">{[0, 1, 2, 3].map(index => <CardBones key={index} lines={2} />)}</div></PageSkeleton>;
   }
   if (isPeopleError) {
     return (

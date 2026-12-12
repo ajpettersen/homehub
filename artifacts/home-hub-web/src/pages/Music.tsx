@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Bone, PageSkeleton, RowBones } from "@/components/brand/PageSkeleton";
 import { Link } from "wouter";
 import { Check, Laptop, ListMusic, Loader2, Music as MusicIcon, Pause, Play, SkipBack, SkipForward, Speaker, Volume2 } from "lucide-react";
 import { useMusic, NOTHING_PLAYING, type Playlist, type SpeakerInfo } from "@/components/music/MusicContext";
@@ -122,9 +123,13 @@ export default function MusicPage() {
             )}
           </div>
         ) : (
-          <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground" role="status">
-            <Loader2 className="h-5 w-5 animate-spin" /> Loading music…
-          </div>
+          <PageSkeleton label="Loading music…">
+            <div className="flex items-center gap-4 rounded-2xl border border-border bg-card p-4 shadow-sm">
+              <Bone className="h-20 w-20 shrink-0 rounded-xl" />
+              <div className="min-w-0 flex-1 space-y-2"><Bone className="h-4 w-2/3" /><Bone className="h-3 w-1/3" /></div>
+            </div>
+            <RowBones rows={4} />
+          </PageSkeleton>
         )}
       </div>
     );

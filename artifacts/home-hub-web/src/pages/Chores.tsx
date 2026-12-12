@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import { Bone, CardBones, PageSkeleton, RowBones } from "@/components/brand/PageSkeleton";
 import { personStyle } from "@/lib/personColors";
 import {
   useGetChores, getGetChoresQueryKey,
@@ -1089,7 +1090,7 @@ export default function Chores() {
         // Three kids read across from tablet width up (more wrap onto the next row); one per row on phones.
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:gap-4 items-start">
           {walletsLoading ? (
-            <div className="h-32 bg-muted/50 rounded-3xl animate-pulse" />
+            <>{[0, 1, 2].map(index => <CardBones key={index} lines={2} className="rounded-3xl" />)}</>
           ) : walletsError ? (
             <div className="rounded-3xl border-2 border-destructive/20 bg-destructive/5 p-4 flex items-center gap-3 col-span-full">
               <AlertTriangle className="text-destructive w-5 h-5 shrink-0" />
@@ -1187,10 +1188,14 @@ export default function Chores() {
 
       {/* Chores, a column per kid */}
       {isLoading ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-          <div className="h-48 bg-muted/30 rounded-3xl animate-pulse" />
-          <div className="h-48 bg-muted/30 rounded-3xl animate-pulse" />
-        </div>
+        <PageSkeleton label="Loading chores…" className="grid grid-cols-1 gap-4 !space-y-0 sm:gap-6 lg:grid-cols-2">
+          {[0, 1].map(index => (
+            <div key={index} className="rounded-3xl border border-border bg-card p-4 shadow-sm">
+              <div className="mb-3 flex items-center gap-3"><Bone className="h-10 w-10 rounded-full" /><Bone className="h-4 w-28" /></div>
+              <RowBones rows={3} className="border-0 shadow-none" />
+            </div>
+          ))}
+        </PageSkeleton>
       ) : isChoresError ? (
         <div className="py-16 flex flex-col items-center justify-center bg-destructive/5 rounded-[2rem] border-2 border-dashed border-destructive/20 text-center px-4">
           <AlertCircle className="w-12 h-12 text-destructive mb-3" />

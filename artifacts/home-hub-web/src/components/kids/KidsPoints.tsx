@@ -239,7 +239,7 @@ function PointValue({ centsPerPoint, onSaved }: { centsPerPoint: number | null; 
 function History({ memberId, isParent, onTakeBack }: { memberId: string; isParent: boolean; onTakeBack: (id: string, description: string, points: number) => void }) {
   const { data, isLoading, isError } = useGetPointHistory(memberId, { query: { queryKey: getGetPointHistoryQueryKey(memberId) } });
   const [showAll, setShowAll] = useState(false);
-  if (isLoading) return <div className="mt-4 h-16 rounded-xl bg-muted/40 animate-pulse" />;
+  if (isLoading) return <div className="mt-4 h-16 rounded-xl hh-bone" />;
   if (isError) return <p className="mt-4 border-t border-border pt-3 text-sm text-destructive">Couldn't load history.</p>;
   if (!data?.length) return <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">No points yet. Checking off chores earns them.</p>;
   const rows = showAll ? data : data.slice(0, 5);
@@ -407,8 +407,8 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
   if (isLoading) {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        <div className="h-40 bg-muted/50 rounded-3xl animate-pulse" />
-        <div className="h-40 bg-muted/50 rounded-3xl animate-pulse" />
+        <div className="h-40 rounded-3xl hh-bone" />
+        <div className="h-40 rounded-3xl hh-bone" />
       </div>
     );
   }
