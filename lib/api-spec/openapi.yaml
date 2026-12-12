@@ -4114,6 +4114,20 @@ components:
         status:
           type: string
           enum: [open, pending, approved]
+        upForGrabs:
+          type: boolean
+          description: A bonus chore any kid can take on the wall screen (no one assigned until then).
+        grabLimit:
+          type: integer
+          nullable: true
+          description: How many kids may take it (postings only).
+        grabsTaken:
+          type: integer
+          description: How many kids have taken it so far (postings only).
+        grabbedFromId:
+          type: string
+          nullable: true
+          description: On a kid's copy, the posting it was taken from.
       required:
         - id
         - title
@@ -4156,6 +4170,15 @@ components:
         assignToAllKids:
           type: boolean
           description: Everyone has to do it. Makes one chore per kid (assigneeId is ignored).
+        upForGrabs:
+          type: boolean
+          description: Parent only. A bonus chore any kid can take on the wall screen; assigneeId is ignored.
+        grabLimit:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
+          description: How many kids may take it (default 1).
       required:
         - title
         - propertyId
@@ -4190,6 +4213,15 @@ components:
         assignToAllKids:
           type: boolean
           description: Everyone has to do it. This chore stays with its kid (or goes to the oldest) and every other kid gets a copy.
+        upForGrabs:
+          type: boolean
+          description: Parent only. A bonus chore any kid can take on the wall screen; assigneeId is ignored.
+        grabLimit:
+          type: integer
+          minimum: 1
+          maximum: 10
+          nullable: true
+          description: How many kids may take it (default 1).
 
     CompleteChoreInput:
       type: object

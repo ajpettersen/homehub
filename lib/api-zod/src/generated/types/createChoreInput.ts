@@ -19,4 +19,12 @@ export interface CreateChoreInput {
   bundleItems?: string[];
   /** Everyone has to do it. Makes one chore per kid (assigneeId is ignored). */
   assignToAllKids?: boolean;
+  /** Parent only. A bonus chore any kid can take on the wall screen; assigneeId is ignored. */
+  upForGrabs?: boolean;
+  /**
+     * How many kids may take it (default 1).
+     * @minimum 1
+     * @maximum 10
+     */
+  grabLimit?: number | null;
 }

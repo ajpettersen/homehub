@@ -46,6 +46,11 @@ const migration0064 = await readFile(
   path.resolve(process.cwd(), "../../lib/db/migrations/0064_kids_requests_and_points_cash.sql"),
   "utf8",
 );
+// 0077 adds the up-for-grabs columns to chores.
+const migration0077 = await readFile(
+  path.resolve(process.cwd(), "../../lib/db/migrations/0077_chores_up_for_grabs.sql"),
+  "utf8",
+);
 
 try {
   await db.transaction(async tx => {
@@ -94,6 +99,7 @@ try {
     `));
     await tx.execute(sql.raw(migration));
     await tx.execute(sql.raw(migration0064));
+    await tx.execute(sql.raw(migration0077));
 
     const H = 1;
     const SAM = 1;

@@ -36,6 +36,8 @@ import { markChoreComplete, reopenDueChoresIn } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
 import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
+import { grabChore, openPostings } from "../lib/choreGrabs";
+import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { reminderIsOn } from "../lib/reminders";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
@@ -156,6 +158,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         lunches: settings.lunchMenus.length ? await getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1)) : [],
       }))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
+    // Bonus chores a kid can take (lib/choreGrabs.ts).
+    const upForGrabs = openPostings(scope.propertyIds)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load up-for-grabs chores"); return []; });
     await reopened;
     const [members, chores, maintenance, meals, calendar, weather, photo, hatch, reminders] = await Promise.all([
       db.select({
@@ -241,6 +246,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       kids: members.filter(member => member.role === "child").map(member => ({
         id: String(member.id), name: member.name, color: member.color, initials: member.initials,
       })),
+      upForGrabs: await upForGrabs,
       groceryRequests: (await groceryRequests).map(request => ({
         id: String(request.id),
         text: request.text,
@@ -421,6 +427,41 @@ router.post("/kiosk/kid-reminders", requireKioskPairing, async (req, res) => {
     res.status(201).json({ ok: true, id: String(result.id), onDate: result.onDate, title: result.title });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to add a kid's reminder from the wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// A kid takes an "up for grabs" bonus chore: they get their own copy, due
+// today, to check off like any chore. Taking a spot moves no points; checking
+// the copy off earns them as usual (paid ones wait for a parent).
+router.post("/kiosk/chores/:id/grab", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const postingId = Number(req.params.id);
+    const memberId = Number(req.body?.memberId);
+    const timeZone = resolveMaintenanceTimeZone(req.body?.timezone);
+    if (!Number.isInteger(postingId) || postingId <= 0 || !Number.isInteger(memberId) || memberId <= 0 || !timeZone) {
+      res.status(400).json({ error: "Invalid request" });
+      return;
+    }
+    if (!takeVoiceSlot(SCREEN_REQUEST_LIMITS, scope.householdId)) {
+      res.status(429).json({ error: "Slow down a little and try again in a minute." });
+      return;
+    }
+    const result = await grabChore({
+      householdId: scope.householdId,
+      propertyIds: scope.propertyIds,
+      postingId,
+      memberId,
+      today: dateInMaintenanceTimeZone(timeZone),
+    });
+    if (result.kind === "missing") { res.status(404).json({ error: "That one's gone." }); return; }
+    if (result.kind === "notKid") { res.status(404).json({ error: "Pick your name again." }); return; }
+    if (result.kind === "already") { res.status(409).json({ error: "You already took this one." }); return; }
+    if (result.kind === "full") { res.status(409).json({ error: "Someone beat you to it." }); return; }
+    res.status(201).json({ ok: true, choreId: String(result.choreId), title: result.title });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to grab a chore from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });

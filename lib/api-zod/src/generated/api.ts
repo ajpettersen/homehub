@@ -570,7 +570,11 @@ export const GetChoresResponseItem = zod.object({
   "points": zod.number(),
   "rewardCents": zod.number().min(getChoresResponseRewardCentsMin),
   "bundleItems": zod.array(zod.string()),
-  "status": zod.enum(['open', 'pending', 'approved'])
+  "status": zod.enum(['open', 'pending', 'approved']),
+  "upForGrabs": zod.boolean().optional().describe('A bonus chore any kid can take on the wall screen (no one assigned until then).'),
+  "grabLimit": zod.number().nullish().describe('How many kids may take it (postings only).'),
+  "grabsTaken": zod.number().optional().describe('How many kids have taken it so far (postings only).'),
+  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.')
 })
 export const GetChoresResponse = zod.array(GetChoresResponseItem)
 
@@ -580,6 +584,8 @@ export const GetChoresResponse = zod.array(GetChoresResponseItem)
  */
 export const createChoreBodyRewardCentsDefault = 0;
 export const createChoreBodyRewardCentsMin = 0;
+
+export const createChoreBodyGrabLimitMax = 10;
 
 
 
@@ -592,7 +598,9 @@ export const CreateChoreBody = zod.object({
   "points": zod.number().optional(),
   "rewardCents": zod.number().min(createChoreBodyRewardCentsMin).default(createChoreBodyRewardCentsDefault),
   "bundleItems": zod.array(zod.string()).optional(),
-  "assignToAllKids": zod.boolean().optional().describe('Everyone has to do it. Makes one chore per kid (assigneeId is ignored).')
+  "assignToAllKids": zod.boolean().optional().describe('Everyone has to do it. Makes one chore per kid (assigneeId is ignored).'),
+  "upForGrabs": zod.boolean().optional().describe('Parent only. A bonus chore any kid can take on the wall screen; assigneeId is ignored.'),
+  "grabLimit": zod.number().min(1).max(createChoreBodyGrabLimitMax).nullish().describe('How many kids may take it (default 1).')
 })
 
 export const createChoreResponseRewardCentsMin = 0;
@@ -615,7 +623,11 @@ export const CreateChoreResponse = zod.object({
   "points": zod.number(),
   "rewardCents": zod.number().min(createChoreResponseRewardCentsMin),
   "bundleItems": zod.array(zod.string()),
-  "status": zod.enum(['open', 'pending', 'approved'])
+  "status": zod.enum(['open', 'pending', 'approved']),
+  "upForGrabs": zod.boolean().optional().describe('A bonus chore any kid can take on the wall screen (no one assigned until then).'),
+  "grabLimit": zod.number().nullish().describe('How many kids may take it (postings only).'),
+  "grabsTaken": zod.number().optional().describe('How many kids have taken it so far (postings only).'),
+  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.')
 })
 
 
@@ -628,6 +640,8 @@ export const UpdateChoreParams = zod.object({
 
 export const updateChoreBodyRewardCentsMin = 0;
 
+export const updateChoreBodyGrabLimitMax = 10;
+
 
 
 export const UpdateChoreBody = zod.object({
@@ -639,7 +653,9 @@ export const UpdateChoreBody = zod.object({
   "points": zod.number().optional(),
   "rewardCents": zod.number().min(updateChoreBodyRewardCentsMin).optional(),
   "bundleItems": zod.array(zod.string()).optional(),
-  "assignToAllKids": zod.boolean().optional().describe('Everyone has to do it. This chore stays with its kid (or goes to the oldest) and every other kid gets a copy.')
+  "assignToAllKids": zod.boolean().optional().describe('Everyone has to do it. This chore stays with its kid (or goes to the oldest) and every other kid gets a copy.'),
+  "upForGrabs": zod.boolean().optional().describe('Parent only. A bonus chore any kid can take on the wall screen; assigneeId is ignored.'),
+  "grabLimit": zod.number().min(1).max(updateChoreBodyGrabLimitMax).nullish().describe('How many kids may take it (default 1).')
 })
 
 export const updateChoreResponseRewardCentsMin = 0;
@@ -662,7 +678,11 @@ export const UpdateChoreResponse = zod.object({
   "points": zod.number(),
   "rewardCents": zod.number().min(updateChoreResponseRewardCentsMin),
   "bundleItems": zod.array(zod.string()),
-  "status": zod.enum(['open', 'pending', 'approved'])
+  "status": zod.enum(['open', 'pending', 'approved']),
+  "upForGrabs": zod.boolean().optional().describe('A bonus chore any kid can take on the wall screen (no one assigned until then).'),
+  "grabLimit": zod.number().nullish().describe('How many kids may take it (postings only).'),
+  "grabsTaken": zod.number().optional().describe('How many kids have taken it so far (postings only).'),
+  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.')
 })
 
 
@@ -708,7 +728,11 @@ export const CompleteChoreResponse = zod.object({
   "points": zod.number(),
   "rewardCents": zod.number().min(completeChoreResponseRewardCentsMin),
   "bundleItems": zod.array(zod.string()),
-  "status": zod.enum(['open', 'pending', 'approved'])
+  "status": zod.enum(['open', 'pending', 'approved']),
+  "upForGrabs": zod.boolean().optional().describe('A bonus chore any kid can take on the wall screen (no one assigned until then).'),
+  "grabLimit": zod.number().nullish().describe('How many kids may take it (postings only).'),
+  "grabsTaken": zod.number().optional().describe('How many kids have taken it so far (postings only).'),
+  "grabbedFromId": zod.string().nullish().describe('On a kid\'s copy, the posting it was taken from.')
 })
 
 

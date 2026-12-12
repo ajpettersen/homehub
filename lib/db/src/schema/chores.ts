@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, pgTable, serial, text, integer, timestamp, date, jsonb } from "drizzle-orm/pg-core";
+import { boolean, check, pgTable, serial, text, integer, timestamp, date, jsonb, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { familyMembersTable } from "./familyMembers";
@@ -21,12 +21,20 @@ export const choresTable = pgTable(
     bundleItems: jsonb("bundle_items").$type<string[]>().notNull().default([]),
     status: text("status").notNull().default("open"), // open | pending | approved
     completionNote: text("completion_note"),
+    // "Up for grabs" (migration 0077): a parent's bonus chore any kid can take.
+    upForGrabs: boolean("up_for_grabs").notNull().default(false),
+    /** How many kids may take it; null means 1. */
+    grabLimit: integer("grab_limit"),
+    /** On a kid's copy: the posting it was grabbed from. */
+    grabbedFromId: integer("grabbed_from_id").references((): AnyPgColumn => choresTable.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   table => [
     check("chores_reward_nonnegative", sql`${table.rewardCents} >= 0`),
     check("chores_bundle_items_array", sql`jsonb_typeof(${table.bundleItems}) = 'array'`),
     check("chores_status_check", sql`${table.status} IN ('open', 'pending', 'approved')`),
+    check("chores_grab_limit_check", sql`${table.grabLimit} IS NULL OR ${table.grabLimit} BETWEEN 1 AND 10`),
+    check("chores_up_for_grabs_check", sql`NOT ${table.upForGrabs} OR (${table.assigneeId} IS NULL AND ${table.grabbedFromId} IS NULL)`),
   ],
 );
 
