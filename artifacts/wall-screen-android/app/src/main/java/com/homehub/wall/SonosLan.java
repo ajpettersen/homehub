@@ -185,6 +185,61 @@ final class SonosLan {
         }
     }
 
+    /** Shuffle and repeat for a group (run on its leader): NORMAL, SHUFFLE_NOREPEAT, REPEAT_ALL… */
+    static void playMode(String ip, String mode) throws IOException {
+        if (!PLAY_MODE.matcher(mode).matches()) throw new IOException("unknown play mode");
+        avt(ip, "SetPlayMode", new String[] {"InstanceID", "0", "NewPlayMode", mode});
+    }
+
+    /** What a group leader is playing, read from the speaker for HomeHub's player. Plain values only. */
+    static final class State {
+        String transport = "";
+        String trackUri = "";
+        String title = "";
+        String artist = "";
+        String album = "";
+        long positionMs = -1;
+        long durationMs = -1;
+        String playMode = "";
+    }
+
+    static State state(String ip) throws IOException {
+        State state = new State();
+        state.transport = tag(avt(ip, "GetTransportInfo", new String[] {"InstanceID", "0"}), "CurrentTransportState");
+        String position = avt(ip, "GetPositionInfo", new String[] {"InstanceID", "0"});
+        state.trackUri = unescape(tag(position, "TrackURI"));
+        state.positionMs = clock(tag(position, "RelTime"));
+        state.durationMs = clock(tag(position, "TrackDuration"));
+        // TrackMetaData is DIDL-Lite, escaped inside the SOAP reply.
+        String didl = unescape(tag(position, "TrackMetaData"));
+        state.title = unescape(tag(didl, "dc:title"));
+        state.artist = unescape(tag(didl, "dc:creator"));
+        state.album = unescape(tag(didl, "upnp:album"));
+        try {
+            state.playMode = tag(avt(ip, "GetTransportSettings", new String[] {"InstanceID", "0"}), "PlayMode");
+        } catch (UpnpException ignored) {
+            // Some sources (a line-in) don't say.
+        }
+        return state;
+    }
+
+    private static final Pattern PLAY_MODE = Pattern.compile("^(NORMAL|REPEAT_ALL|REPEAT_ONE|SHUFFLE_NOREPEAT|SHUFFLE|SHUFFLE_REPEAT_ONE)$");
+
+    /** The text of the first <name>…</name>, cut to 2,000 characters; empty if missing. */
+    private static String tag(String text, String name) {
+        Matcher match = Pattern.compile("<" + Pattern.quote(name) + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + Pattern.quote(name) + ">").matcher(text);
+        if (!match.find()) return "";
+        String value = match.group(1).trim();
+        return value.length() > 2000 ? value.substring(0, 2000) : value;
+    }
+
+    /** "0:03:25" → ms; -1 when it isn't a time (NOT_IMPLEMENTED for radio). */
+    private static long clock(String text) {
+        Matcher match = Pattern.compile("^(\\d{1,2}):(\\d{2}):(\\d{2})").matcher(text);
+        if (!match.find()) return -1;
+        return ((Long.parseLong(match.group(1)) * 60 + Long.parseLong(match.group(2))) * 60 + Long.parseLong(match.group(3))) * 1000;
+    }
+
     static void groupVolume(String ip, int percent) throws IOException {
         soap(ip, "/MediaRenderer/GroupRenderingControl/Control", "GroupRenderingControl", "SetGroupVolume",
                 new String[] {"InstanceID", "0", "DesiredVolume", Integer.toString(percent)});

@@ -232,14 +232,16 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
 
     // Spotify Connect first: it plays anything Spotify has.
     if (spotify && (playlist || best)) {
+      const shuffle = action.shuffle === true && best?.type !== "track";
       const command = best
-        ? { kind: "play_item" as const, item: { type: best.type, id: best.id }, deviceId: null }
-        : { kind: "play" as const, playlistId: playlist!.id, deviceId: null };
+        ? { kind: "play_item" as const, item: { type: best.type, id: best.id }, deviceId: null, ...(shuffle ? { shuffle } : {}) }
+        : { kind: "play" as const, playlistId: playlist!.id, deviceId: null, ...(shuffle ? { shuffle } : {}) };
       // The same play as the screen's (lib/playInRooms.ts): a play Spotify would refuse is refused before any regrouping.
       const played = await playIn({ householdId, spotify, sonos, allowExplicit }, roomIds, command);
       if (played.ok) {
         const said = ` in ${spokenPlace(played.roomNames)}`;
-        return { done: true, reply: best ? searchPlayReply(best, allowExplicit, said) : `Playing ${playlist!.name}${said}.` };
+        const reply = best ? searchPlayReply(best, allowExplicit, said) : `Playing ${playlist!.name}${said}.`;
+        return { done: true, reply: shuffle ? reply.replace(/^Playing\b/, "Shuffling") : reply };
       }
       if (played.problem !== "spotify_not_found") return { done: false, reply: playProblemReply(played, rooms) };
     }

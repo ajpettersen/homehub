@@ -120,7 +120,8 @@ export async function playIn(links: PlayLinks, roomIds: string[], asked: RoomPla
     const links = got.found;
     timing.lookupMs = Date.now() - started;
     const sentAt = Date.now();
-    const result = await sendToRelay(householdId, { kind: "play", rooms: roomIds, links });
+    const shuffle = command.shuffle === true;
+    const result = await sendToRelay(householdId, shuffle ? { kind: "play", rooms: roomIds, links, shuffle } : { kind: "play", rooms: roomIds, links });
     timing.relayMs = Date.now() - sentAt;
     if (result.ok) {
       notePlayedIn(householdId, roomIds);

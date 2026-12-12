@@ -168,7 +168,7 @@ export async function searchMusic(householdId: number, query: string, allowExpli
 // ── playing a picked result ────────────────────────────────────────────────────
 
 export interface MusicItemRef { type: MusicItemType; id: string }
-export type PlayBody = { uris: string[] } | { context_uri: string };
+export type PlayBody = { uris: string[] } | { context_uri: string; offset?: { position: number } };
 
 type Requester = { request(method: string, path: string, body?: unknown): Promise<unknown> };
 

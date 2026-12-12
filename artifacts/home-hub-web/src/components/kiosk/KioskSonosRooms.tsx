@@ -10,10 +10,14 @@ import { Cast, ChevronLeft, ChevronRight, Loader2, Minus, Music, Pause, Play, Pl
 // a page at a time, sized to however much room the screen has.
 
 export interface SonosRoom { id: string; name: string; groupId: string }
-export interface SonosNowPlaying { title: string; subtitle: string; imageUrl: string | null; source: string | null }
+/** `progressMs` / `durationMs`: how far into the track, when Sonos or the wall screen app's relay says. */
+export interface SonosNowPlaying { title: string; subtitle: string; imageUrl: string | null; source: string | null; progressMs?: number | null; durationMs?: number | null }
+/** Shuffle and repeat for what plays (a Sonos group's, or Spotify's). */
+export interface PlayModes { shuffle: boolean; repeat: "off" | "all" | "one" }
 export interface SonosGroup {
   id: string; name: string; coordinatorId: string; roomIds: string[];
   playback: "playing" | "paused" | "idle"; volume: number | null; nowPlaying: SonosNowPlaying | null;
+  playModes?: PlayModes | null;
 }
 /** Saved in the Sonos app: a room plays these by itself, without Spotify Connect. */
 export interface SonosFavorite { id: string; name: string; kind: "favorite" | "playlist"; source: string | null; imageUrl: string | null }

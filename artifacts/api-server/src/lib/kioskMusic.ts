@@ -27,15 +27,17 @@ const COMMAND_WINDOW_MS = 60_000;
 const MAX_COMMANDS_PER_WINDOW = 40;
 
 export type MusicCommand =
-  | { kind: "play"; playlistId: string | null; deviceId: string | null }
+  // `shuffle`: "shuffle play", the songs in a random order and shuffle left on.
+  | { kind: "play"; playlistId: string | null; deviceId: string | null; shuffle?: boolean }
   // A search result: any song, album, artist or playlist (lib/musicSearch.ts).
-  | { kind: "play_item"; item: MusicItemRef; deviceId: string | null }
+  | { kind: "play_item"; item: MusicItemRef; deviceId: string | null; shuffle?: boolean }
   | { kind: "pause" }
   | { kind: "next" }
   | { kind: "previous" }
   | { kind: "volume"; percent: number }
-  // Voice only ("shuffle"): Spotify's shuffle for what's playing. Playback state, not the account.
+  // Spotify's shuffle and repeat for what's playing. Playback state, not the account.
   | { kind: "shuffle"; on: boolean }
+  | { kind: "repeat"; mode: "off" | "all" | "one" }
   | { kind: "transfer"; deviceId: string };
 
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -54,19 +56,24 @@ export function parseMusicCommand(action: string, body: unknown): MusicCommand |
       const playlistId = optionalId(input.playlistId, PLAYLIST_ID);
       const deviceId = optionalId(input.deviceId, ID);
       if (playlistId === undefined || deviceId === undefined) return null;
-      return { kind: "play", playlistId, deviceId };
+      return input.shuffle === true && playlistId ? { kind: "play", playlistId, deviceId, shuffle: true } : { kind: "play", playlistId, deviceId };
     }
     case "play-item": {
       const type = input.type;
       const itemId = input.id;
       const deviceId = optionalId(input.deviceId, ID);
       if (!MUSIC_ITEM_TYPES.includes(type as MusicItemType) || typeof itemId !== "string" || !ITEM_ID.test(itemId) || deviceId === undefined) return null;
-      return { kind: "play_item", item: { type: type as MusicItemType, id: itemId }, deviceId };
+      const item = { type: type as MusicItemType, id: itemId };
+      return input.shuffle === true && type !== "track" ? { kind: "play_item", item, deviceId, shuffle: true } : { kind: "play_item", item, deviceId };
     }
     case "pause":
     case "next":
     case "previous":
       return { kind: action };
+    case "shuffle":
+      return typeof input.on === "boolean" ? { kind: "shuffle", on: input.on } : null;
+    case "repeat":
+      return input.mode === "off" || input.mode === "all" || input.mode === "one" ? { kind: "repeat", mode: input.mode } : null;
     case "volume": {
       const percent = input.percent;
       if (typeof percent !== "number" || !Number.isFinite(percent)) return null;
@@ -245,10 +252,34 @@ export async function spotifyLinksFor(householdId: number, command: RoomPlay, co
     if (command.item.type === "artist") commandTimes.set(householdId, [...(commandTimes.get(householdId) ?? []), now, now, now]);
     body = await cachedPlayBody(householdId, command.item, allowExplicit, session, true);
   }
-  return "uris" in body ? body.uris : [body.context_uri];
+  return "uris" in body ? (command.shuffle ? shuffled(body.uris) : body.uris) : [body.context_uri];
+}
+
+/** A shuffled copy (Fisher–Yates); the cached play body itself is never reordered. */
+export function shuffled<T>(items: readonly T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+/** A play body for "shuffle play": a list in random order, or a playlist starting at a random song. */
+function shuffledBody(body: PlayBody | undefined, trackCount: number | null): PlayBody | undefined {
+  if (!body) return body;
+  if ("uris" in body) return { ...body, uris: shuffled(body.uris) };
+  if (trackCount && trackCount > 1) return { ...body, offset: { position: Math.floor(Math.random() * Math.min(trackCount, 10_000)) } };
+  return body;
 }
 
 type RoomPlay = Extract<MusicCommand, { kind: "play" | "play_item" }>;
+
+/** After a shuffle play: Spotify's shuffle on too, so what comes next stays random. Best effort: the music already plays. */
+async function shuffleOn(session: ReturnType<typeof spotifySession>, deviceId: string | null): Promise<void> {
+  const device = deviceId ? `&device_id=${encodeURIComponent(deviceId)}` : "";
+  await session.request("PUT", `/me/player/shuffle?state=true${device}`).catch(() => undefined);
+}
 
 /**
  * Sends one command to Spotify. Throws SpotifyError with a problem the screen
@@ -276,17 +307,21 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
         body = { context_uri: `spotify:playlist:${command.playlistId}` };
         // Explicit music off: the household's own playlists play without their explicit songs too.
         if (!allowExplicit) body = await cachedPlayBody(householdId, { type: "playlist", id: command.playlistId }, false, session);
+        if (command.shuffle) body = shuffledBody(body, playlists.find(playlist => playlist.id === command.playlistId)?.trackCount ?? null);
       }
       const query = command.deviceId ? `?device_id=${encodeURIComponent(command.deviceId)}` : "";
       await session.request("PUT", `/me/player/play${query}`, body);
+      if (command.shuffle) await shuffleOn(session, command.deviceId);
       break;
     }
     case "play_item": {
       // Filtering an artist reads several pages of their songs: count those too.
       if (!allowExplicit && command.item.type === "artist") commandTimes.set(householdId, [...(commandTimes.get(householdId) ?? []), now, now, now]);
-      const body = await cachedPlayBody(householdId, command.item, allowExplicit, session);
+      const cached = await cachedPlayBody(householdId, command.item, allowExplicit, session);
+      const body = command.shuffle ? shuffledBody(cached, null) ?? cached : cached;
       const query = command.deviceId ? `?device_id=${encodeURIComponent(command.deviceId)}` : "";
       await session.request("PUT", `/me/player/play${query}`, body);
+      if (command.shuffle) await shuffleOn(session, command.deviceId);
       break;
     }
     case "pause":
@@ -306,6 +341,9 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
       break;
     case "shuffle":
       await session.request("PUT", `/me/player/shuffle?state=${command.on ? "true" : "false"}`);
+      break;
+    case "repeat":
+      await session.request("PUT", `/me/player/repeat?state=${command.mode === "one" ? "track" : command.mode === "all" ? "context" : "off"}`);
       break;
   }
   // The next look at the player should show the change, not a cached copy.

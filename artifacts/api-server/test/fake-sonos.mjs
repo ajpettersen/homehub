@@ -193,8 +193,18 @@ export function handleFakeSonos(state) {
     if (req.method === "GET" && action === "playbackMetadata") {
       return send(200, group.track ? { container: { name: "Beatles Radio", type: "playlist", service: { name: "Spotify" } }, currentItem: { track: group.track } } : {});
     }
+    if (req.method === "GET" && action === "playback") {
+      const modes = group.playModes ?? { shuffle: false, repeat: false, repeatOne: false, crossfade: false };
+      return send(200, { playbackState: group.playback, playModes: modes, positionMillis: group.track ? 61_000 : 0 });
+    }
     if (req.method !== "POST") return send(404, { errorCode: "ERROR_UNSUPPORTED_NAMESPACE" });
     switch (action) {
+      case "playback/playMode": {
+        const modes = body.playModes;
+        if (!modes || typeof modes !== "object") return send(400, { errorCode: "ERROR_INVALID_PARAMETER" });
+        group.playModes = { shuffle: false, repeat: false, repeatOne: false, crossfade: false, ...(group.playModes ?? {}), ...modes };
+        return send(200, {});
+      }
       case "playback/play":
         if (!group.track) return send(499, { errorCode: "ERROR_PLAYBACK_NO_CONTENT" });
         group.playback = "PLAYBACK_STATE_PLAYING";

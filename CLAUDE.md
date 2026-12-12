@@ -427,7 +427,9 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     `kiosk_voice_places`, migration 0062; until it's applied there's no
     default), else it asks. `pickFallbackPlace` in `lib/musicPlaces.ts`.
   - Free: "play more like this" (the playing artist), "shuffle"/"stop
-    shuffling" (Spotify's shuffle, playback state only), "turn it off in 20
+    shuffling", "repeat this song" / "repeat the playlist" / "stop repeating"
+    (a bare "repeat" isn't, too easily said in passing), "shuffle Holden's
+    playlist in the Sport Court" (a shuffle play), "turn it off in 20
     minutes" (`music.sleep`, kept in the screen's localStorage like timers).
     Moods ("something for a party") still go to the AI, which picks a
     household playlist or searches.
@@ -897,6 +899,27 @@ Things to know:
   (`~/.homehub-keys/` on the owner's Mac, GitHub secrets
   `WALL_APP_KEYSTORE_B64` / `_PASSWORD`): this repo is public. Tests:
   `test:sonos-relay`, `test:sonos-ready`.
+- **What the relay is playing** (`lib/sonosRelayNowPlaying.ts`): music queued
+  over the home network has no title in the Sonos cloud's metadata (the queue
+  items carry none), so Now Playing used to stay empty. The relay reports each
+  group leader's state, track link, title/artist/album, position and play mode
+  (`POST /api/relay/state`, at most every 2 s, every 5 s while playing) and
+  `getSonosState` merges it in, so the Music tab, its controls and anything
+  using `useSonosRooms` see it. The report is untrusted text from a device on
+  the Wi-Fi: cleaned and capped, and its art link is never used; title and
+  cover come from Spotify's own `/tracks/{id}` for the track id in the link
+  (12 new lookups a minute per household, cover only from `i.scdn.co`).
+  Reports older than 40 s are ignored.
+- **Shuffle and repeat** (Music tab buttons, voice): through
+  `controlPlayback` like pause, so a Sonos group gets Sonos's `playMode`
+  and Spotify gets `/me/player/shuffle` / `repeat` (off / all / one). The
+  buttons show the real state (Sonos `/playback`, Spotify's
+  `shuffle_state` / `repeat_state`, the relay's play mode) and only change
+  when the command worked. A shuffle play (`shuffle: true` on play /
+  play-item, a Shuffle button on Your Library rows) shuffles the song list,
+  or starts a playlist at a random song and turns shuffle on; the relay gets
+  the flag and sets `SHUFFLE_NOREPEAT` on the group. Test:
+  `test:relay-now-playing`.
 - **Helper rooms**: a room Spotify doesn't list at all is reached through any
   Sonos room it does list that is idle (never playing or paused; never one
   lent to another play at the same moment) (`how: "helper"`): the helper is
