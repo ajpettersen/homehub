@@ -399,6 +399,12 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     work stays about 4 s. Errors close after 7 s (microphone fixes 30 s) or a
     tap anywhere. "Thanks", "that's all", "never mind" close everything with
     a soft chime and send nothing.
+  - **Then it shows what it did.** When the conversation is over and the
+    sheet has closed, the screen switches to the tab for the last thing that
+    worked (`lib/kioskVoiceTab.ts`): music and rooms → Music, timers and
+    reminders → Home, a chore or points → Chores, meals → Meals, the
+    calendar → Calendar, a fantasy team → Teams. Never during a follow-up,
+    and not for chit-chat, the time or the date.
   - The wake name works while the screen is talking and stops it (barge-in),
     except during a line that has the name in it. Alarms and chimes still
     pause listening.
@@ -514,6 +520,11 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
 - Six wakes within 10 minutes pause it for 15 (a TV saying something like
   the name), so false wakes can't spend the day's Talk budget; a tap still
   works. Browsers signed in to HomeHub (a parent's computer) never listen.
+- Its settings (`GET /api/kiosk/voice/wake`) are asked for once the screen
+  is paired (`paired` on `useWakeWord`), again the moment it pairs without a
+  reload (the Android app's first run got a 401 before pairing and then
+  never listened), and a failed check is retried from 10 s, backing off to
+  2 minutes; otherwise rechecked every 5 minutes.
 - It stops when the page is hidden and during the optional quiet hours,
   retries a lost microphone with back-off, and shows its state as a small dot
   on the Talk button (green listening, amber a problem, grey otherwise).

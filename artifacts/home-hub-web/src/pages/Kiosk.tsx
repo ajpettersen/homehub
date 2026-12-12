@@ -1590,12 +1590,18 @@ export default function Kiosk() {
     timeZone,
     timerControls: { timers, start: startTimer, remove: removeTimer, max: MAX_TIMERS },
     onChanged: () => void load(),
+    // After a voice command, show what it did (music, chores…), if this screen has that tab.
+    onShowTab: next => {
+      if (!tabs.some(item => item.id === next)) return;
+      lastTouch.current = Date.now();
+      setTab(next);
+    },
   });
   // Hearing its name opens Talk, like tapping it. Not while Talk, the PIN pad or a ringing timer is up.
   const ringing = timers.some(timer => timer.endsAt <= now.getTime());
   // While an answer is up (or being said) the name still works: it interrupts and starts over.
   const voiceBusy = voice.phase.kind === "starting" || voice.phase.kind === "listening" || voice.phase.kind === "thinking";
-  const wake = useWakeWord({ busy: voiceBusy || pinPadOpen || ringing, onWake: () => void voice.listen() });
+  const wake = useWakeWord({ busy: voiceBusy || pinPadOpen || ringing, onWake: () => void voice.listen(), paired: state.kind === "ready" });
 
   const serverReminders = state.kind === "ready" ? state.summary.reminders ?? NO_REMINDERS : NO_REMINDERS;
   const reminders = useMemo(
