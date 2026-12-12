@@ -9,7 +9,7 @@ import path from "node:path";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, pool, choresTable } from "@workspace/db";
 import { SCREEN_CHORE_ORDER, choreOnScreenBy } from "../src/lib/kioskChores";
-import { grabChore, grabsFor, parseGrabFields } from "../src/lib/choreGrabs";
+import { grabChore, grabsFor, openPostings, parseGrabFields } from "../src/lib/choreGrabs";
 
 // Reading what a parent sends to post a chore up for grabs.
 assert.deepEqual(parseGrabFields(undefined, undefined), { ok: true, value: { upForGrabs: false, grabLimit: null } });
@@ -69,11 +69,14 @@ try {
     assert.equal((await grab(4)).kind, "notKid");
     assert.equal((await grab(5)).kind, "notKid");
     assert.equal((await grab(1, [2])).kind, "missing"); // another household's property
+    assert.deepEqual((await openPostings([1], tx)).map(p => [p.title, p.spotsLeft]), [["Wash the car (bonus)", 2]]);
     const first = await grab(1);
     assert.equal(first.kind, "ok");
     assert.equal((await grab(1)).kind, "already");
     assert.equal((await grab(2)).kind, "ok");
     assert.equal((await grab(3)).kind, "full");
+    // A full posting is left off the screen (filtered before the limit).
+    assert.deepEqual(await openPostings([1], tx), []);
     const [copy] = await tx.select().from(choresTable).where(eq(choresTable.id, first.kind === "ok" ? first.choreId : -1));
     assert.equal(copy.assigneeId, 1);
     assert.equal(copy.points, 25);

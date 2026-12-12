@@ -323,7 +323,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         : { configured: true, events: calendar.events, failedCalendars: calendar.errors, pending: calendar.pending },
     });
   } catch (err) {
-    req.log.error({ err }, "Failed to build kiosk summary");
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to build kiosk summary");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -358,7 +358,7 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
     }
     res.json({ ok: true, status: result.status, pointsEarned: result.pointsEarned });
   } catch (err) {
-    req.log.error({ err }, "Failed to complete chore from the wall screen");
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to complete chore from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });

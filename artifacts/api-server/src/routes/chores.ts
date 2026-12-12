@@ -696,6 +696,25 @@ router.delete("/chores/:id", async (req, res) => {
       return;
     }
 
+    // "Up for grabs": the copies a kid took are the record of who took a spot
+    // (lib/choreGrabs.ts counts them). Only a parent removes a posting or an
+    // untouched copy, and a copy that was checked off is never removed, or
+    // the same kid could take the spot again and earn its points twice.
+    const [target] = await db.select({
+      upForGrabs: choresTable.upForGrabs, grabbedFromId: choresTable.grabbedFromId,
+      completedAt: choresTable.completedAt, status: choresTable.status,
+    }).from(choresTable).where(and(eq(choresTable.id, id), inArray(choresTable.propertyId, scope.propertyIds))).limit(1);
+    if (target && (target.upForGrabs || target.grabbedFromId !== null)) {
+      if (!isApprovedLinkedAdultScope(scope)) {
+        res.status(403).json({ error: "Only a parent can remove an up-for-grabs chore" });
+        return;
+      }
+      if (target.grabbedFromId !== null && (target.completedAt || target.status !== "open")) {
+        res.status(409).json({ error: "A finished bonus chore stays on record" });
+        return;
+      }
+    }
+
     const [rewardTransaction] = await db
       .select({ id: walletTransactionsTable.id })
       .from(walletTransactionsTable)

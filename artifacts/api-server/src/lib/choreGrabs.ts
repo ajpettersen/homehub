@@ -9,7 +9,7 @@
  * The screen can only take a spot: it can't post, change or remove a
  * posting, choose points, or take a spot for a grown-up. Migration 0077.
  */
-import { and, count, eq, inArray, isNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { choresTable, db, familyMembersTable } from "@workspace/db";
 
 type Db = typeof db;
@@ -49,20 +49,25 @@ export async function grabsFor(ex: Executor, postingIds: number[]): Promise<Map<
 export interface ScreenPosting { id: string; title: string; points: number; paid: boolean; spotsLeft: number; takenBy: string[] }
 
 /** Postings with a spot left, for the wall screen. Newest last. */
-export async function openPostings(propertyIds: number[]): Promise<ScreenPosting[]> {
+export async function openPostings(propertyIds: number[], ex: Executor = db): Promise<ScreenPosting[]> {
   if (!propertyIds.length) return [];
-  const postings = await db.select({
+  // Full postings are left out in SQL, before the limit, so old full ones
+  // can never crowd new ones off the screen. Every copy counts, the same as
+  // in grabChore (a copy whose kid was removed still used a spot).
+  const copies = sql<number>`(SELECT count(*)::int FROM chores AS copy WHERE copy.grabbed_from_id = ${choresTable.id})`;
+  const postings = await ex.select({
     id: choresTable.id, title: choresTable.title, points: choresTable.points,
-    rewardCents: choresTable.rewardCents, grabLimit: choresTable.grabLimit,
+    rewardCents: choresTable.rewardCents, grabLimit: choresTable.grabLimit, copies,
   }).from(choresTable).where(and(
     inArray(choresTable.propertyId, propertyIds),
     eq(choresTable.upForGrabs, true),
     isNull(choresTable.completedAt),
+    sql`${copies} < coalesce(${choresTable.grabLimit}, 1)`,
   )).orderBy(choresTable.createdAt, choresTable.id).limit(30);
-  const taken = await grabsFor(db, postings.map(posting => posting.id));
+  const taken = await grabsFor(ex, postings.map(posting => posting.id));
   return postings.flatMap(posting => {
     const kids = taken.get(posting.id) ?? [];
-    const spotsLeft = (posting.grabLimit ?? 1) - kids.length;
+    const spotsLeft = (posting.grabLimit ?? 1) - Number(posting.copies);
     return spotsLeft > 0 ? [{
       id: String(posting.id), title: posting.title, points: posting.points,
       paid: posting.rewardCents > 0, spotsLeft, takenBy: kids.map(String),
