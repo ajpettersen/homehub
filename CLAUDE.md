@@ -761,17 +761,23 @@ is picked, and Talk answers "how's Liam's team doing?". Things to know:
   (Disney answered a made-up account with `AUTHORIZATION_CREDENTIALS`, not a
   captcha, on 2026-12-11). `ESPN_SIGN_IN_URL` points at the fake outside
   production.
-- **Sports:** football (`ffl`), basketball (`fba`) and hockey (`fhl`,
-  migration 0091). Basketball and hockey score day by day inside a weekly
-  matchup: the scoring period is today, the matchup period the week, and
-  "still to play" means today's games. Their lineup-slot ids follow the
-  community espn-api library and are unverified against a real league.
-  Baseball parses but isn't shown yet.
-- **Playoffs:** ESPN's `playoffTierType` tells the bracket
+- **Sports:** football (`ffl`) and baseball (`flb`), what the kids play.
+  Baseball scores day by day inside a weekly matchup (the scoring period is
+  today, the matchup period the week; "still to play" means today's games),
+  and a league can be head-to-head points, head-to-head categories (the score
+  is categories won, `cumulativeScore`) or rotisserie (no matchups, just
+  standings), from `settings.scoringSettings.scoringType`. Baseball's season
+  is the calendar year, but January and February still show last year's, and
+  until a league renews for spring this year's 404 falls back to last
+  season's final standings ("Baseball starts again in the spring"). Its
+  lineup-slot ids follow the community espn-api library and are unverified
+  against a real league. Basketball parses but isn't shown.
+- **Playoffs and season over:** ESPN's `playoffTierType` tells the bracket
   (`WINNERS_BRACKET`) from consolation games; a team with no game after the
   regular season (`scheduleSettings.matchupPeriodCount`) is out, not on a
   bye. Football's label uses the NFL week (`scoringPeriodId`), which stays
-  right through two-week playoff rounds.
+  right through two-week playoff rounds. Once ESPN marks a season inactive,
+  the screen shows the final standing, not the last matchup's result.
 - ESPN has no official API. Leagues come from
   `lm-api-reads.fantasy.espn.com/apps/fantasy/{sport}/seasons/{year}/segments/0/leagues/{id}`
   (views `mSettings`+`mTeam`+`mStatus`, then `mMatchupScore`+`mBoxscore` for

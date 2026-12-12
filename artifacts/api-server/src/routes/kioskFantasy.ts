@@ -27,6 +27,9 @@ router.get("/kiosk/fantasy", requireKioskPairing, async (req, res) => {
         stale: entry.stale,
         seasonOver: entry.seasonOver,
         out: entry.view?.out ?? false,
+        // "points", "categories" or "roto", and which season the standings are from (last season's in the off-season).
+        scoring: entry.view?.scoring ?? "points",
+        season: entry.view?.season ?? null,
         updatedAt: entry.updatedAt,
         team: entry.view ? {
           name: entry.view.team.name,

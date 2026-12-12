@@ -444,7 +444,7 @@ export function WallScreenFantasySection() {
         Shows each kid's ESPN fantasy team on the wall screen's Teams tab: this week's score against their opponent,
         their record and place in the league, and which players still have to play. Kids can also ask Talk
         "how's my team doing?". It only reads from ESPN; nothing on the wall screen can change a lineup or the league.
-        Football, basketball and hockey leagues work; baseball can come later.
+        Football and baseball leagues work. In baseball's off-season it shows how each team finished last season.
       </p>
 
       {data === null && !error && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
@@ -464,7 +464,7 @@ export function WallScreenFantasySection() {
             <Input
               value={link}
               inputMode="url"
-              placeholder="https://fantasy.espn.com/basketball/league?leagueId=…"
+              placeholder="https://fantasy.espn.com/football/league?leagueId=…"
               onChange={event => setLink(event.target.value)}
             />
             <span className="block text-xs text-muted-foreground">
