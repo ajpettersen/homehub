@@ -19,7 +19,7 @@ assert.equal(new Set(ids).size, ids.length, "ids are unique");
 for (const entry of CONNECTION_CHECKS) {
   assert.match(settingsHref(entry.settingsSection), /^\/settings\?section=[a-z-]+$/, entry.id);
 }
-for (const id of ["spotify", "sonos", "sonos-relay", "ecobee", "honeywell", "simplisafe", "hatch", "calendars", "espn"]) {
+for (const id of ["spotify", "sonos", "sonos-relay", "ecobee", "honeywell", "simplisafe", "ring", "hatch", "calendars", "espn"]) {
   assert.ok(ids.includes(id), `${id} is checked`);
 }
 

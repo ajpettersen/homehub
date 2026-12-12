@@ -1613,7 +1613,10 @@ wallet money, reward approvals and kids' requests. Things to know:
 
 `lib/connectionHealth.ts` reports which linked services need a parent:
 Spotify, Sonos, the wall screen app's relay, ecobee, Honeywell, SimpliSafe,
-Hatch, calendar links and ESPN fantasy. Things to know:
+Ring, Hatch, calendar links and ESPN fantasy. A lost ecobee or Honeywell
+sign-in is reported only here; the thermostat alert check (every 10 minutes)
+runs this registry so it's reported even with nobody in the app, and it
+never takes a temperature alert down. Things to know:
 
 - **It never calls a provider.** Each check reads what HomeHub already
   stored: a `needs_reconnect` flag, Spotify's granted scopes, the relay's

@@ -22,6 +22,7 @@ import {
   householdActivityTable,
   simplisafeConnectionsTable,
   sonosConnectionsTable,
+  ringConnectionsTable,
   sonosRelaysTable,
   spotifyConnectionsTable,
 } from "@workspace/db";
@@ -82,7 +83,8 @@ export function failingCalendarCount(urls: string[], now = Date.now()): number {
 
 async function needsReconnect(
   table: typeof spotifyConnectionsTable | typeof sonosConnectionsTable | typeof ecobeeConnectionsTable
-    | typeof honeywellConnectionsTable | typeof simplisafeConnectionsTable | typeof espnAccountsTable,
+    | typeof honeywellConnectionsTable | typeof simplisafeConnectionsTable | typeof espnAccountsTable
+    | typeof ringConnectionsTable,
   householdId: number,
   ex: Reader,
 ): Promise<CheckResult | null> {
@@ -133,6 +135,11 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
   {
     id: "simplisafe", label: "SimpliSafe", settingsSection: "security", screenFeature: "security",
     check: (householdId, _now, ex) => needsReconnect(simplisafeConnectionsTable, householdId, ex),
+  },
+  {
+    // Not on the wall screen (yet), so it breaks nothing there.
+    id: "ring", label: "Ring", settingsSection: "ring", screenFeature: null,
+    check: (householdId, _now, ex) => needsReconnect(ringConnectionsTable, householdId, ex),
   },
   {
     id: "hatch", label: "Hatch", settingsSection: "kids-alarms", screenFeature: "alarms",
