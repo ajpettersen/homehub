@@ -44,6 +44,11 @@ import { normalizeSignIn, noteWrongPassword, pauseSignIn, signInPausedFor, signI
 const router = Router();
 
 /** Calls that skip the ESPN cache (checking a login, adding or finding leagues). */
+/** Saving picks reads the league from ESPN each time: roomier than ESPN_CHECK_LIMITS, since setting up a family takes several saves. */
+const PICK_SAVE_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(30, 10 * 60_000), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(120, 10 * 60_000), perHousehold: false },
+];
 const ESPN_CHECK_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(10, 10 * 60_000), perHousehold: true },
   { limiter: new SlidingWindowLimiter(60, 10 * 60_000), perHousehold: false },
@@ -390,6 +395,7 @@ type Pick = { familyMemberId: number; teamId: number };
 
 /** Checks every pick against the family and the league's teams on ESPN, then saves them as the league's whole list. */
 async function checkAndSavePicks(req: Request, res: Response, householdId: number, league: StoredLeague, picks: Pick[]) {
+  if (!takeVoiceSlot(PICK_SAVE_LIMITS, householdId)) return tooMany(res);
   if (new Set(picks.map(pick => pick.familyMemberId)).size !== picks.length) {
     res.status(400).json({ error: "Each person can have one team per league." });
     return;
