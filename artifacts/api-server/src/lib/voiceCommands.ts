@@ -34,6 +34,10 @@ export type VoiceAction =
   // day: how many days from today (0 today, 1 tomorrow … REMINDER_DAYS_AHEAD).
   | { type: "reminder.add"; title: string; day: number; time: string }
   | { type: "chore.complete"; choreName: string; person: string | null }
+  // "Add Takis to the grocery list for Holden": an ask that waits for a parent
+  // in the app, exactly like a kid's typed Grocery ask. Never touches a list.
+  // person: the first name said, or null when nobody was named.
+  | { type: "grocery.ask"; item: string; person: string | null }
   // person: whose fantasy team was asked about ("Liam" in "how's Liam's team doing"), for topic "fantasy",
   // or whose chore points ("how many points does Emma have"), for topic "points".
   | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null; day?: "today" | "tomorrow" }
@@ -276,10 +280,67 @@ function resolveClockTime(clock: ClockTime, day: "today" | "tomorrow", nowMinute
 }
 
 // ---------------------------------------------------------------------------
+// Grocery asks. The wall screen never changes a grocery list: saying "add
+// Takis to the grocery list for Holden" files an ask that a parent approves
+// or declines in the app (lib/kidScreenRequests.ts), the same as typing one.
+// The words "grocery list" or "shopping list" have to be said.
+
+export const GROCERY_ASK_MAX = 60;
+export const GROCERY_HELP_REPLY = "I can't change the grocery list from here, but I can ask a parent. Say it like \"add milk to the grocery list for\" and your name.";
+export const GROCERY_WHO_REPLY = "Who's asking? Say it again with your name, like \"add milk to the grocery list for Sam\".";
+
+const GROCERY_LIST = String.raw`(?:the |our |my |a )?(?:grocery|groceries|shopping) list`;
+const GROCERY_PATTERNS: Array<[RegExp, (m: RegExpExecArray) => { item: string; person: string | null }]> = [
+  // "add takis to the grocery list (for holden)", "put milk on the shopping list"
+  [new RegExp(`^(?:add|put) (.+?) (?:to|on|onto) ${GROCERY_LIST}(?: for ([a-z']+))?$`), m => ({ item: m[1], person: m[2] ?? null })],
+  // "holden wants takis on the grocery list"
+  [new RegExp(`^([a-z']+) (?:wants|needs|would like|asked for) (.+?) (?:on|from|added to) ${GROCERY_LIST}$`), m => ({ item: m[2], person: m[1] })],
+];
+
+function parseGroceryAsk(text: string): VoiceAction | null {
+  for (const [pattern, pick] of GROCERY_PATTERNS) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const found = pick(match);
+    const item = found.item.replace(/^(?:some|more|a|an|the) /, "").trim();
+    if (!item || /^(it|that|this|them|those|these|something|stuff|things?|everything)$/.test(item)) {
+      return { type: "not_understood", reply: "What should I ask for? Say it like \"add milk to the grocery list for Sam\"." };
+    }
+    if (item.length > GROCERY_ASK_MAX) {
+      return { type: "refused", reply: "That's a lot for one ask. Ask for one thing at a time, in a few words." };
+    }
+    const person = found.person?.replace(/'s$/, "") ?? null;
+    return { type: "grocery.ask", item, person: person && !SELF_WORDS.has(person) && person !== "everyone" ? person : null };
+  }
+  return null;
+}
+
+/**
+ * Who a spoken first name means, among the household's own family members.
+ * Exact first name (or whole name) only, never a guess: an ask is shown to a
+ * parent under this person's name. The same first name twice (a duplicate
+ * parent record) is the lowest id.
+ */
+export function pickAsker<T extends { id: number; name: string }>(members: T[], person: string | null): T | null {
+  const said = (person ?? "").toLowerCase().replace(/[^a-z' ]/g, "").trim();
+  if (!said) return null;
+  const plain = (name: string) => name.toLowerCase().replace(/[^a-z' ]/g, " ").replace(/\s+/g, " ").trim();
+  const matches = members.filter(member => {
+    const name = plain(member.name);
+    return name === said || name.split(" ")[0] === said;
+  });
+  return matches.sort((a, b) => a.id - b.id)[0] ?? null;
+}
+
+export function groceryAskReply(item: string, name: string): string {
+  return `Okay, I asked a parent to add ${item} for ${name}.`;
+}
+
+// ---------------------------------------------------------------------------
 // Refusals: things the signed-in app can do but the wall screen must not.
 
 const REFUSALS: Array<[RegExp, string]> = [
-  [/\b(grocer(y|ies)|shopping|pantry|inventory)\b/, "I can't change the grocery list from the wall screen. You can do that in the HomeHub app."],
+  [/\b(grocer(y|ies)|shopping|pantry|inventory)\b/, GROCERY_HELP_REPLY],
   [/\b(recipes?|cookbook)\b/, "I can't change recipes from the wall screen. You can do that in the HomeHub app."],
   [/\b(meal plan|meals?|dinner|lunch|breakfast)\b.*\b(add|change|swap|move|remove|delete|replace|make it)\b|\b(add|plan|change|swap|move|remove|delete|replace)\b.*\b(meal plan|meals?|dinner|lunch|breakfast)\b/,
     "I can only read out the meal plan from the wall screen. You can change it in the HomeHub app."],
@@ -758,6 +819,11 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   if (/\b(and|then|also)\s+(?:then\s+|also\s+)?(set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|what|what's|whats|play|pause|skip)\b/.test(text)) {
     return { type: "refused", reply: ONE_AT_A_TIME_REPLY };
   }
+
+  // Before everything that reads "add …" or a name some other way; only the
+  // exact "… to the grocery list" shapes count.
+  const groceryAsk = parseGroceryAsk(text);
+  if (groceryAsk) return groceryAsk;
 
   // Before timers: "sleep timer for 30 minutes" turns the music off, it doesn't ring.
   const sleep = parseSleep(text);

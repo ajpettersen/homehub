@@ -71,13 +71,15 @@ export const moderateScreenText: Moderator = async texts => {
   }
 };
 
-async function findKid(ex: Executor, householdId: number, memberId: number) {
+async function findKid(ex: Executor, householdId: number, memberId: number, anyRole = false) {
+  // anyRole: a parent or a child (voice asks); otherwise children only.
   const [kid] = await ex.select({ id: familyMembersTable.id, name: familyMembersTable.name })
     .from(familyMembersTable)
     .where(and(
       eq(familyMembersTable.id, memberId),
       eq(familyMembersTable.householdId, householdId),
-      eq(familyMembersTable.role, "child"),
+      // People only: never a pet, even by voice.
+      anyRole ? inArray(familyMembersTable.role, ["parent", "child"]) : eq(familyMembersTable.role, "child"),
     )).limit(1);
   return kid ?? null;
 }
@@ -147,7 +149,8 @@ export type GroceryRequestResult =
 
 /** A kid asks for something on the grocery list. Nothing joins a list until a parent approves it. */
 export async function requestGroceryItem(
-  args: { householdId: number; memberId: number; text: unknown },
+  // anyMember: by voice a parent may ask too (typed asks stay kids only).
+  args: { householdId: number; memberId: number; text: unknown; anyMember?: boolean },
   moderate: Moderator = moderateScreenText,
   ex: Executor = db,
   limits: LimitRule[] = SCREEN_REQUEST_LIMITS,
@@ -158,7 +161,7 @@ export async function requestGroceryItem(
     return { ok: false, status: 429, error: "Slow down a little and try again in a minute." };
   }
   // The kid lookup runs alongside moderation (the slow, paid call).
-  const [flagged, kid] = await Promise.all([moderate([text]), findKid(ex, args.householdId, args.memberId)]);
+  const [flagged, kid] = await Promise.all([moderate([text]), findKid(ex, args.householdId, args.memberId, args.anyMember === true)]);
   if (!kid) return { ok: false, status: 404, error: "Pick your name again." };
   if (flagged) return { ok: false, status: 422, error: "That one can't go on the list. Try different words." };
   // Count and insert under a per-household lock, so requests sent at once

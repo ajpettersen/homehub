@@ -24,7 +24,8 @@ function tabFor(action: Action): VoiceTab | null {
   if (type.startsWith("music.") || type.startsWith("rooms.")) return "music";
   // Timers and reminders show on Home (big countdowns, today's reminders).
   if (type.startsWith("timer.") || type === "reminder.add") return "home";
-  if (type === "chore.complete") return "chores";
+  // A grocery ask waits on the Chores tab ("Grocery ask") until a parent decides.
+  if (type === "chore.complete" || type === "grocery.ask") return "chores";
   if (type === "read" && typeof action.topic === "string") return READ_TABS[action.topic] ?? null;
   return null;
 }

@@ -68,6 +68,13 @@ export const VOICE_REMINDER_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(10, DAY), perHousehold: true },
 ];
 
+// Grocery asks made by voice ("add Takis to the grocery list for Holden").
+// They only wait for a parent, but anyone in the room can say one, so voice
+// gets its own small daily allowance inside the 15 a day all asks share.
+export const VOICE_GROCERY_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(10, DAY), perHousehold: true },
+];
+
 // Kids' reminders and grocery requests typed at the wall screen: every
 // attempt, flagged or not, before the moderation call.
 export const SCREEN_REQUEST_LIMITS: LimitRule[] = [

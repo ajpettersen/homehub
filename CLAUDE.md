@@ -96,7 +96,7 @@ browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 *before* `requireApprovedHousehold`, so it must stay limited to showing things
 plus actions that genuinely happen at the screen: today that's a kid adding
 their own reminder for a day in the coming week or asking for something on the
-grocery list (see "Kids at the wall screen" below), taking an "up for grabs"
+grocery list, typed or by voice (see "Kids at the wall screen" below), taking an "up for grabs"
 bonus chore (see "Chores" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), tapping
@@ -297,6 +297,18 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
   never touch a list from the screen. At most 15 a day and 30 waiting per
   household. A parent adds or declines each one in Kitchen above the shopping
   list (`/api/grocery-requests/*`, adults only).
+- **Grocery asks by voice** ("add Takis to the grocery list for Holden",
+  "Holden wants Takis on the grocery list"; `parseGroceryAsk` in
+  `lib/voiceCommands.ts`, `askForGrocery` in `routes/kioskVoice.ts`) file the
+  same `grocery_requests` row through `requestGroceryItem`: same plain-text
+  check, moderation (fails closed), 15-a-day and 30-waiting caps, plus voice's
+  own 10 a day (`VOICE_GROCERY_LIMITS`). It never touches a list. The words
+  "grocery list" or "shopping list" must be said (that's its cue), matched
+  by pattern only: there is no AI tool for it, so don't add one. A name is
+  required and must be one of the household's family members (exact first
+  name, `pickAsker`; never a pet); by voice that may be a parent (`anyMember`), since
+  adults talk to the screen too. With no name it asks "Who's asking?".
+  Anything else about groceries is still refused.
 - **Sending doesn't wait.** Moderation is a call to OpenAI and takes a second
   or two, so the screen says "Sent!" at once and finishes the request in the
   background (a grocery ask counts as waiting straight away). Only a
