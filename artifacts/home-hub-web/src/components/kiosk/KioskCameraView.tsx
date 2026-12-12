@@ -71,7 +71,8 @@ function setKnown(cameras: RingViewCamera[]): void {
   for (const listener of listeners) listener();
 }
 
-function loadKioskCameras(force = false): Promise<RingViewCamera[]> {
+/** Asks for the list now (`force`: even if it was just asked, e.g. right after the screen was paired). */
+export function loadKioskCameras(force = false): Promise<RingViewCamera[]> {
   if (loadingNow) return loadingNow;
   if (!force && !known.loading && Date.now() - lastLoad < LIST_REFRESH_MS / 2) return Promise.resolve(known.cameras);
   loadingNow = (async () => {

@@ -24,8 +24,8 @@ import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerGrid, TimerStrip, fitTimers, u
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
 import { MusicTab, useQuickMusic, type QuickMusic } from "@/components/kiosk/KioskMusic";
-import { CamerasTile, GroceryTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, TemperatureTile, TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
-import { openKioskCamera, useKioskCameras } from "@/components/kiosk/KioskCameraView";
+import { CamerasTile, GroceryTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, TemperatureTile, TilePlaceholder, TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
+import { loadKioskCameras, openKioskCamera, useKioskCameras } from "@/components/kiosk/KioskCameraView";
 import type { RingViewCamera } from "@/components/ring/RingLiveView";
 import { KioskThermostatAlertBanner, KioskThermostatsView, useKioskThermostats, type KioskThermostatsData } from "@/components/kiosk/KioskThermostats";
 import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
@@ -708,16 +708,55 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false }: {
 
 interface HomeTileItem { key: string; node: (size: TileSize, width: number) => React.ReactNode }
 
+/** Home's own feeds (music, thermostats): true until their first answer comes back. */
+interface HomePending { music: boolean; thermostats: boolean; cameras: boolean }
+
+/**
+ * What Home looked like last time: which tiles and whether the alert line
+ * showed. On the next start (or a slow answer) those slots are kept, so Home
+ * paints once in its final layout instead of drawing a short row and then
+ * jumping when the music and thermostats answer.
+ */
+const HOME_LAYOUT_KEY = "homehub-kiosk-home-layout";
+interface HomeLayoutMemory { tiles: string[]; alert: boolean }
+function readHomeLayout(): HomeLayoutMemory {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HOME_LAYOUT_KEY) ?? "null") as Partial<HomeLayoutMemory> | null;
+    return { tiles: Array.isArray(saved?.tiles) ? saved!.tiles.filter((key): key is string => typeof key === "string") : [], alert: saved?.alert === true };
+  } catch {
+    return { tiles: [], alert: false };
+  }
+}
+function saveHomeLayout(memory: HomeLayoutMemory): void {
+  try { localStorage.setItem(HOME_LAYOUT_KEY, JSON.stringify(memory)); } catch { /* blocked: the next start just isn't as steady */ }
+}
+
+/**
+ * Home holds its first paint until its size stops changing (Android's
+ * full-screen hides the system bars a moment after start, which changes the
+ * height), at most HOME_SETTLE_MAX_MS. Once per page: switching tabs doesn't
+ * wait again.
+ */
+const HOME_SETTLE_QUIET_MS = 600;
+const HOME_SETTLE_MAX_MS = 1500;
+let homeSettledOnce = false;
+/** How long a remembered tile's slot waits for its feed's first answer. */
+const HOME_FEEDS_WAIT_MS = 10_000;
+
 /**
  * Home's tiles (components/kiosk/KioskHomeTiles.tsx), most useful first. Each
  * answers a question at a glance or does something in one tap: tonight's
  * dinner, a grocery ask, music, the main floor's temperature, and who still
  * has chores. `max` is how many fit; who has chores fills a gap first.
  */
-function homeTileItems({ summary, compact, onOpen, music, readings, cameras, onGroceryAsk, onThermostats, calendarNote, portrait }: {
+function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pending, remembered, onGroceryAsk, onThermostats, calendarNote, portrait }: {
   summary: KioskSummary; compact: boolean; onOpen: (tab: Tab) => void; music: QuickMusic; readings: KioskThermostatsData | null;
   /** The cameras a parent allowed for this screen (none: no tile). */
   cameras: RingViewCamera[];
+  /** Feeds whose first answer hasn't come back yet. */
+  pending: HomePending;
+  /** The tiles Home showed last time (localStorage): a pending one keeps its slot with a placeholder. */
+  remembered: ReadonlySet<string>;
   onGroceryAsk: (() => void) | null; onThermostats: () => void;
   /** Landscape with nothing coming up: "Coming up" as a tile, not a wide card holding one line. */
   calendarNote?: string;
@@ -790,7 +829,11 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, onG
     key: "grocery",
     node: (size, width) => <GroceryTile size={size} glass={GLASS} tone={TONES.green} waiting={summary.groceryRequests ?? []} onAsk={onGroceryAsk} narrow={width < NARROW_ROW_TILE} />,
   } : null;
-  const musicTile: HomeTileItem | null = music.unavailable ? null : {
+  // Still on the way, and it was there last time: the same slot, empty, so the row doesn't redraw.
+  // A slot is kept until every feed has answered, so the row changes at most once, not once per feed.
+  const waiting = pending.music || pending.thermostats || pending.cameras;
+  const placeholder = (key: string): HomeTileItem => ({ key, node: size => <TilePlaceholder size={size} glass={GLASS} /> });
+  const musicTile: HomeTileItem | null = music.unavailable ? (waiting && remembered.has("music") ? placeholder("music") : null) : {
     key: "music",
     // Playlist buttons: about 100 px each across the tile, none on a short window (one line of content there).
     node: (size, width) => <MusicTile size={size} glass={GLASS} tone={TONES.violet} music={music} onOpenMusic={() => onOpen("music")} chipRoom={compact ? 0 : Math.floor((width - 32) / 100)} narrow={width < NARROW_ROW_TILE} />,
@@ -800,12 +843,12 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, onG
   const temperatureTile: HomeTileItem | null = main ? {
     key: "temperature",
     node: size => <TemperatureTile size={size} glass={GLASS} tone={TONES.amber} data={main} onOpen={onThermostats} />,
-  } : null;
+  } : waiting && remembered.has("temperature") ? placeholder("temperature") : null;
   // "Who's out there?": one tap opens the live view (the picker, or the only camera). Never a picture here.
   const camerasTile: HomeTileItem | null = cameras.length ? {
     key: "cameras",
     node: (size, width) => <CamerasTile size={size} glass={GLASS} tone={TONES.sky} cameras={cameras} onOpen={() => openKioskCamera()} narrow={width < NARROW_ROW_TILE} />,
-  } : null;
+  } : waiting && remembered.has("cameras") ? placeholder("cameras") : null;
   // Cameras come before the temperature: when room runs out, the temperature goes first, since the
   // alert line still says when a thermostat needs a look (and voice still opens a camera).
   const items = (portrait
@@ -883,19 +926,25 @@ function DayHeading({ children }: { children: React.ReactNode }) {
   return <p className={`w-full pt-2 text-muted-foreground ${KIOSK_TEXT.label}`}>{children}</p>;
 }
 
-function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh }: {
+function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh, music, thermostats, cameras, pending, answered }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
   timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onRefresh: () => void;
+  /** Home's feeds live in Kiosk, so coming back to Home doesn't start them over. */
+  music: QuickMusic; thermostats: KioskThermostatsData; cameras: RingViewCamera[]; pending: HomePending;
+  /** Both feeds really answered (not just waited out): only then is what Home shows worth remembering. */
+  answered: boolean;
 }) {
-  const music = useQuickMusic();
-  const { data: thermostats } = useKioskThermostats();
-  const { cameras } = useKioskCameras();
+  const [memory] = useState(readHomeLayout);
+  const remembered = useMemo(() => new Set(memory.tiles), [memory]);
   const [sheet, setSheet] = useState<"grocery" | "thermostats" | null>(null);
   const kids = summary.kids ?? [];
   const alerts = thermostats.alerts;
   // A thermostat sign-in a parent must fix (a yes/no; the line never names the service).
   const thermostatsNeedParent = thermostats.needsParent === true;
   const showAlertLine = alerts.length > 0 || thermostatsNeedParent;
+  // It was there last time and the thermostats haven't answered yet: keep its room (empty) so nothing jumps.
+  // Held until every feed answers, with the tile slots, so Home changes at most once.
+  const reserveAlertLine = !showAlertLine && (pending.thermostats || pending.music || pending.cameras) && memory.alert;
   const today = summary.today;
   const tomorrow = addDays(today, 1);
   const colors = useMemo(() => calendarColors(summary.calendar), [summary.calendar]);
@@ -954,7 +1003,24 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   const hasForecast = parts.length > 0;
 
   const [ref, { width, height }] = useSize<HTMLDivElement>();
-  const measured = height > 0;
+  const [settled, setSettled] = useState(homeSettledOnce);
+  useEffect(() => {
+    if (settled) return;
+    const timer = window.setTimeout(() => { homeSettledOnce = true; setSettled(true); }, HOME_SETTLE_MAX_MS);
+    return () => window.clearTimeout(timer);
+  }, [settled]);
+  useEffect(() => {
+    if (settled || height === 0) return;
+    const timer = window.setTimeout(() => {
+      // The live size, not just the last one reported: a resize the observer hasn't delivered yet still counts.
+      const element = ref.current;
+      if (element && (element.clientWidth !== width || element.clientHeight !== height)) return;
+      homeSettledOnce = true;
+      setSettled(true);
+    }, HOME_SETTLE_QUIET_MS);
+    return () => window.clearTimeout(timer);
+  }, [settled, width, height, ref]);
+  const measured = height > 0 && settled;
   // Nothing coming up: no point in a column for it, so the one-column layout (clock and weather across the top).
   const wide = shape.wide && rows.length > 0;
   // The stacked clock, date and weather (wide) need a little more than the one slim line.
@@ -965,10 +1031,10 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   // timers, dinner and chores, what's coming up, the forecast. Whatever's
   // left grows the clock and weather.
   // A thin line for something that needs a look (a cold cabin) comes first, above everything.
-  const alertHeight = showAlertLine ? KIOSK_TAP + HOME_GAP : 0;
+  const alertHeight = showAlertLine || reserveAlertLine ? KIOSK_TAP + HOME_GAP : 0;
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - alertHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileSet = homeTileItems({
-    summary, compact, onOpen, music, readings: thermostats, cameras,
+    summary, compact, onOpen, music, readings: thermostats, cameras, pending, remembered,
     onGroceryAsk: kids.length ? () => setSheet("grocery") : null,
     onThermostats: () => setSheet("thermostats"),
     calendarNote: shape.wide && rows.length === 0 ? (calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today" : "No calendar yet (Settings)") : undefined,
@@ -977,7 +1043,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   // Landscape: one row of tiles across the bottom, under both columns (four, or five on a wide screen when "Coming up" is one).
   // Five across with cameras when Home is 1200 px wide or more (or "Coming up" as a tile on a wide one); else four.
   // Without cameras the row is exactly as before.
-  const fiveAcross = (cameras.length > 0 && width >= HOME_FIVE_TILES_MIN_WIDTH) || (width >= HOME_WIDE_SPLIT_MIN_WIDTH && tileSet.items[0]?.key === "calendar");
+  const fiveAcross = (tileSet.items.some(item => item.key === "cameras") && width >= HOME_FIVE_TILES_MIN_WIDTH) || (width >= HOME_WIDE_SPLIT_MIN_WIDTH && tileSet.items[0]?.key === "calendar");
   const rowCols = !shape.wide ? 0 : Math.min(tileSet.items.length, fiveAcross ? 5 : 4);
   const showRow = shape.wide && rowCols > 0 && height - alertHeight >= heroMin + rowTileHeight + HOME_GAP * 2 + comingUpMin;
   const contentHeight = height - alertHeight - (timerLayout ? timerLayout.height + HOME_GAP : 0) - (showRow ? rowTileHeight + HOME_GAP : 0);
@@ -1110,7 +1176,13 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onRefresh
   const tiles = showTiles && <HomeTileGrid items={portraitTiles} size="slim" cols={2} height={portraitTilesHeight} width={width} />;
   const rowTiles = showRow ? rowTilesFor(tileSet, rowCols, homeChoresHeight !== undefined) : [];
   const tileRow = showRow && <HomeTileGrid items={rowTiles} size="row" cols={rowTiles.length} height={rowTileHeight} width={width} />;
-  const alertLine = showAlertLine && <KioskThermostatAlertBanner alerts={alerts} needsParent={thermostatsNeedParent} onOpen={() => setSheet("thermostats")} />;
+  const alertLine = reserveAlertLine ? <div aria-hidden className="shrink-0" style={{ height: KIOSK_TAP }} /> : showAlertLine && <KioskThermostatAlertBanner alerts={alerts} needsParent={thermostatsNeedParent} onOpen={() => setSheet("thermostats")} />;
+  // Remember what Home settled on, once its feeds have really answered (not while a slot is only kept).
+  const tileKeys = tileSet.items.map(item => item.key).join(",");
+  useEffect(() => {
+    if (pending.music || pending.thermostats || pending.cameras || !answered) return;
+    saveHomeLayout({ tiles: tileKeys.split(",").filter(Boolean), alert: showAlertLine });
+  }, [tileKeys, pending.music, pending.thermostats, pending.cameras, answered, showAlertLine]);
   const sheetNode = sheet === "grocery" && kids.length ? (
     <KidRequestSheet mode="grocery" kids={kids} waiting={summary.groceryRequests ?? []} compact={compact} onClose={() => setSheet(null)} onDone={onRefresh} />
   ) : null;
@@ -1424,7 +1496,13 @@ function ExitPinPad({ onClose, compact = false }: { onClose: () => void; compact
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pin }),
       });
-      if (response.ok) { window.location.href = "/"; return; }
+      if (response.ok) {
+        // The PIN only lets someone leave the wall screen: on the wall app the app must still ask for its
+        // own sign-in, even if a sign-out from earlier didn't go through.
+        if (isWallScreenApp()) await signOut();
+        window.location.href = "/";
+        return;
+      }
       const body = await response.json().catch(() => null) as { error?: string } | null;
       setMessage(body?.error ?? "That didn't work. Try again.");
       setPin("");
@@ -1597,19 +1675,25 @@ function PairingScreen({ initialMessage, onPaired }: { initialMessage?: string; 
  * the screen offer a way back to the app: on the tablet, "Exit" would just
  * strand the kids on a sign-in page.
  */
-function useSignedInToApp(): boolean {
+function useSignedInToApp(): { signedIn: boolean; checks: number } {
   const [signedIn, setSignedIn] = useState(false);
+  // Counts answers that said "signed in", so the wall app's sign-out runs again after one that failed.
+  const [checks, setChecks] = useState(0);
   useEffect(() => {
     let cancelled = false;
     const check = () => fetch("/api/auth/session", { credentials: "include", cache: "no-store" })
       .then(response => response.ok ? response.json() as Promise<{ signedIn?: boolean }> : { signedIn: false })
-      .then(body => { if (!cancelled) setSignedIn(body.signedIn === true); })
+      .then(body => {
+        if (cancelled) return;
+        setSignedIn(body.signedIn === true);
+        if (body.signedIn === true) setChecks(count => count + 1);
+      })
       .catch(() => undefined);
     void check();
     const timer = window.setInterval(() => void check(), 5 * 60_000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, []);
-  return signedIn;
+  return { signedIn, checks };
 }
 
 export default function Kiosk() {
@@ -1617,17 +1701,20 @@ export default function Kiosk() {
     const saved = readSavedSummary();
     return saved ? { kind: "ready", summary: saved } : { kind: "loading" };
   });
-  const signedInToApp = useSignedInToApp();
+  const { signedIn: sessionInThisBrowser, checks: sessionChecks } = useSignedInToApp();
   // The wall screen app is always the wall tablet: a HomeHub sign-in there (left over from pairing, or a
-  // parent who signed in some other way) is signed out, so "Back to HomeHub" never shows to the kids.
+  // parent who signed in some other way) is signed out, and "Back to HomeHub" never shows to the kids,
+  // not even for the moment before that sign-out lands. Nothing on the screen changes, so no reload
+  // either (that reload made the screen draw twice on start).
   // Only once the screen is paired: the pairing screen does its own pair-then-sign-out, and signing out
   // underneath it would make that pairing fail.
+  const signedInToApp = sessionInThisBrowser && !isWallScreenApp();
   const pairedScreen = state.kind === "ready";
   useEffect(() => {
-    if (!pairedScreen || !signedInToApp || !isWallScreenApp()) return;
-    // Reload only once it's confirmed gone, so a failed sign-out can't loop.
-    void signOut().then(checkSignedInToApp).then(signedIn => { if (signedIn === false) window.location.reload(); });
-  }, [pairedScreen, signedInToApp]);
+    if (!pairedScreen || !sessionInThisBrowser || !isWallScreenApp()) return;
+    // Again on every check that still finds the session (every 5 minutes), so a failed sign-out doesn't stick.
+    void signOut();
+  }, [pairedScreen, sessionInThisBrowser, sessionChecks]);
   // Not on a parent's computer: full screen there would just get in the way.
   const goFullscreen = useKioskFullscreen(!signedInToApp);
   const shape = useScreenShape();
@@ -1636,6 +1723,29 @@ export default function Kiosk() {
   const webPlayback = useWebPlayback(() => undefined);
   const canPlayHere = signedInToApp && canPlayInThisBrowser();
   const [tab, setTab] = useState<Tab>("home");
+  // Home's own feeds live here, so going back to Home shows what's known at once (polling music only on Home).
+  const homeMusic = useQuickMusic(state.kind === "ready" && tab === "home");
+  const { data: homeThermostats, reload: reloadThermostats } = useKioskThermostats();
+  const { cameras: homeCameras, loading: camerasLoading } = useKioskCameras();
+  const firstThermostats = useRef(homeThermostats);
+  // Paired just now (it mounted before pairing, when it couldn't load): ask again at once.
+  const wasReady = useRef(state.kind === "ready");
+  useEffect(() => {
+    if (state.kind === "ready" && !wasReady.current) { reloadThermostats(); void loadKioskCameras(true); }
+    wasReady.current = state.kind === "ready";
+  }, [state.kind, reloadThermostats]);
+  // A feed that doesn't answer (offline, not set up) stops holding its slot after a while.
+  const [homeFeedsWaited, setHomeFeedsWaited] = useState(false);
+  useEffect(() => {
+    if (state.kind !== "ready" || homeFeedsWaited) return;
+    const timer = window.setTimeout(() => setHomeFeedsWaited(true), HOME_FEEDS_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [state.kind, homeFeedsWaited]);
+  const homePending: HomePending = {
+    music: !homeMusic.loaded && !homeFeedsWaited,
+    thermostats: homeThermostats === firstThermostats.current && !homeFeedsWaited,
+    cameras: camerasLoading && !homeFeedsWaited,
+  };
   // For the anonymous wake numbers in the voice log (which tab the name was said on).
   useEffect(() => noteScreenTab(tab), [tab]);
   // Guided cooking for one of this week's meals (read-only; its timers are the screen's own).
@@ -1851,7 +1961,7 @@ export default function Kiosk() {
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
         {/* One tab's crash stays in that tab, never a white screen. */}
         <KioskTabBoundary key={tab} glass={GLASS}>
-        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} onRefresh={() => void load()} />}
+        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} />}
         {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
         {tab === "chores" && <ChoresTab summary={summary} shape={shape} onRefresh={() => void load()} />}
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} onCook={meal => setCooking({ id: meal.id, meal: meal.meal })} />}
