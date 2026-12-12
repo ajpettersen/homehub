@@ -1010,9 +1010,12 @@ know:
   active row per thermostat and kind) and clears only 2° back inside the
   limit. "Not reporting" is tracked in memory, so a restart restarts that
   4-hour clock. Alerts show as a banner on Home (`GET /api/thermostats/alerts`,
-  family), in Home → Activity (`thermostat.*` kinds, adults only), and on the
+  parents only), in Home → Activity (`thermostat.*` kinds, adults only), and on the
   wall screen as temperature plus thermostat name. HomeHub sends no email or
-  push, so nothing reaches a phone. Test: `test:thermostat-alerts`.
+  push, so nothing reaches a phone. A provider that stops accepting
+  HomeHub's sign-in raises a "sign-in" offline alert at once and keeps its
+  thermostats' alerts up until a parent reconnects, so watching the cabin
+  never stops silently. Test: `test:thermostat-alerts`.
 
 ## Cabin security (SimpliSafe, read-only)
 
