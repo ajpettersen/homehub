@@ -12,13 +12,16 @@ export const kioskCalendarFilterTable = pgTable("kiosk_calendar_filter", {
 
 // How each calendar event was sorted, family or work: by the AI, or by a
 // parent's correction (which always wins). `eventKey` is a hash of the
-// calendar link and the event's title (lib/calendarSorting.ts); titles and
-// links are never stored here.
+// calendar link and the event's title (lib/calendarSorting.ts). Links are
+// never stored here; titles only for a parent's corrections, encrypted in
+// `example` (migration 0090) so the AI can learn from them.
 export const calendarEventSortsTable = pgTable("calendar_event_sorts", {
   householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
   eventKey: text("event_key").notNull(),
   kind: text("kind").notNull(),
   sortedBy: text("sorted_by").notNull(),
+  /** Parent rows only: the encrypted {title, calendar} shown to the AI as an example. */
+  example: text("example"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, table => [primaryKey({ columns: [table.householdId, table.eventKey] })]);
 

@@ -37,7 +37,7 @@ import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgroun
 import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
 import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
-import { calendarSorter, getFamilyOnly, isCurrentEventKey, isCurrentSeriesKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
+import { calendarSorter, getFamilyOnly, findCurrentEvent, isCurrentSeriesKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
 import { FAMILY_ID, PEOPLE_KEY_PATTERN } from "../lib/calendarPeople";
 import { FamilyColorNeedsMigration, HEX_COLOR, clearFamilyColor, getFamilyColor, getFamilyColorSetting, saveFamilyColor } from "../lib/familyColor";
 import { explainMergeError, likelyDuplicates, mergeMembers, previewMemberMerge, type MergeOptions, type MergePlan, type MergeSignIn } from "../lib/memberMerge";
@@ -1094,11 +1094,13 @@ router.put("/household/kiosk-calendar-sorting/events/:key", async (req, res) => 
       return;
     }
     const config = await getKioskFeedConfig(scope.householdId);
-    if (!(await isCurrentEventKey(config.calendars, key))) {
+    const event = await findCurrentEvent(config.calendars, key);
+    if (!event) {
       res.status(404).json({ error: "That event isn't on the calendar anymore." });
       return;
     }
-    await calendarSorter.correct(scope.householdId, key, kind);
+    // A correction keeps the event's title so future sorting learns from it; undoing it forgets the title.
+    await calendarSorter.correct(scope.householdId, key, kind, kind === null ? null : event);
     res.json({ kind });
   } catch (err) {
     // Never log `err` itself: it could carry the event's key in a query, and nothing more is needed.
