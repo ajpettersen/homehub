@@ -71,19 +71,58 @@ function build(keywords) {
   }
 }
 
-/** Plain linear resampling to 16 kHz, which is all keyword spotting needs. */
+// Down to 16 kHz. The microphone usually runs at 48 kHz (44.1 on some
+// devices). Sound above 8 kHz has to be filtered out first, or it folds back
+// into the speech band as noise (plain linear resampling did that), and the
+// position between pieces is carried over so 20 ms pieces join up smoothly.
+const LOWPASS_HZ = 7200;
+let rs = null;
+
+function resampler(rate) {
+  const ratio = rate / TARGET_RATE;
+  const half = Math.ceil(8 * ratio);
+  const taps = new Float32Array(2 * half + 1);
+  const fc = LOWPASS_HZ / rate;
+  let sum = 0;
+  for (let i = 0; i < taps.length; i++) {
+    const n = i - half;
+    const sinc = n === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * n) / (Math.PI * n);
+    const blackman = 0.42 - 0.5 * Math.cos((2 * Math.PI * i) / (taps.length - 1)) + 0.08 * Math.cos((4 * Math.PI * i) / (taps.length - 1));
+    taps[i] = sinc * blackman;
+    sum += taps[i];
+  }
+  for (let i = 0; i < taps.length; i++) taps[i] /= sum;
+  return { rate, ratio, taps, history: new Float32Array(taps.length - 1), phase: 0, last: 0 };
+}
+
 function resample(samples, rate) {
   if (rate === TARGET_RATE) return samples;
-  const ratio = rate / TARGET_RATE;
-  const out = new Float32Array(Math.floor(samples.length / ratio));
-  for (let i = 0; i < out.length; i++) {
-    const at = i * ratio;
-    const left = Math.floor(at);
-    const right = Math.min(left + 1, samples.length - 1);
-    const frac = at - left;
-    out[i] = samples[left] * (1 - frac) + samples[right] * frac;
+  if (!rs || rs.rate !== rate) rs = resampler(rate);
+  const { taps, history, ratio } = rs;
+  const n = samples.length;
+  const joined = new Float32Array(history.length + n);
+  joined.set(history);
+  joined.set(samples, history.length);
+  const filtered = new Float32Array(n);
+  for (let j = 0; j < n; j++) {
+    let acc = 0;
+    for (let k = 0; k < taps.length; k++) acc += taps[k] * joined[j + k];
+    filtered[j] = acc;
   }
-  return out;
+  rs.history = joined.slice(n);
+  // Positions in `filtered`; -1 is the last filtered sample of the piece before.
+  const out = new Float32Array(Math.ceil((n - rs.phase) / ratio) + 1);
+  let count = 0;
+  let t = rs.phase;
+  while (t < n - 1) {
+    const i = Math.floor(t);
+    const a = i < 0 ? rs.last : filtered[i];
+    out[count++] = a + (filtered[i + 1] - a) * (t - i);
+    t += ratio;
+  }
+  rs.phase = t - n;
+  rs.last = filtered[n - 1];
+  return out.subarray(0, count);
 }
 
 function listen(samples, rate, at) {
