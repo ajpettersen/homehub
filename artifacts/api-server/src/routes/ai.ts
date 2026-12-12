@@ -1,3 +1,4 @@
+import { recordForAccount } from "../lib/householdActivity";
 import { Router } from "express";
 import { recipeProgress } from "../lib/recipePhotoProgress";
 import { openai } from "@workspace/integrations-openai-ai-server";
@@ -2647,6 +2648,11 @@ async function executeAiAction(
           propertyId,
         ),
       );
+      await recordForAccount(context.scope, {
+        kind: "meal.planned", target: meal,
+        detail: `${new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })} ${mealType}`,
+        groupKey: `week:${mondayForDate(date)}`,
+      });
       return { ok: true, confirmation: `Done — I added ${meal} to ${date}'s ${mealType} slot.` };
     }
 
@@ -2675,6 +2681,7 @@ async function executeAiAction(
         category,
         addedBy: "HomeHub Assistant",
       });
+      await recordForAccount(context.scope, { kind: "grocery.added", target: itemName, detail: list.name, groupKey: `list:${list.id}` });
       return { ok: true, confirmation: `Done — I added ${itemName}${quantity ? ` (${quantity})` : ""} to ${list.name}.` };
     }
 
@@ -2817,6 +2824,7 @@ async function executeAiAction(
       }).returning({ id: recipesTable.id });
       // New AI recipes get their short guided-cooking steps right away; never waited on.
       if (saved) void shortenRecipeSteps(context.scope.householdId, [propertyId], [saved.id]).catch(() => undefined);
+      await recordForAccount(context.scope, { kind: "recipe.saved", target: meal, groupKey: "cookbook" });
       return { ok: true, confirmation: `Done — I generated and saved a full recipe for ${meal} to your cookbook.` };
     }
 

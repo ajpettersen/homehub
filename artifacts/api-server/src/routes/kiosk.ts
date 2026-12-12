@@ -1,3 +1,4 @@
+import { recordActivity } from "../lib/householdActivity";
 import { Router } from "express";
 import { MEAL_TYPE_ORDER } from "../lib/mealPlanSlots";
 import { forgetDuck } from "../lib/voiceDuck";
@@ -381,6 +382,9 @@ router.post("/kiosk/rewards/:id/request", requireKioskPairing, async (req, res) 
     const result = await requestReward(db, { householdId: scope.householdId, memberId, rewardId, source: "screen" });
     switch (result.kind) {
       case "ok":
+        if (!result.already) {
+          await recordActivity({ householdId: scope.householdId, kind: "request.reward", actor: { memberId, label: null }, target: result.request.title });
+        }
         res.json({ ok: true, already: result.already, title: result.request.title, cost: result.request.cost });
         return;
       case "missing":
@@ -426,6 +430,7 @@ router.post("/kiosk/kid-reminders", requireKioskPairing, async (req, res) => {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    await recordActivity({ householdId: scope.householdId, kind: "reminder.kid", actor: { memberId, label: null }, target: result.title, detail: result.onDate });
     res.status(201).json({ ok: true, id: String(result.id), onDate: result.onDate, title: result.title });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to add a kid's reminder from the wall screen");
@@ -461,6 +466,7 @@ router.post("/kiosk/chores/:id/grab", requireKioskPairing, async (req, res) => {
     if (result.kind === "notKid") { res.status(404).json({ error: "Pick your name again." }); return; }
     if (result.kind === "already") { res.status(409).json({ error: "You already took this one." }); return; }
     if (result.kind === "full") { res.status(409).json({ error: "Someone beat you to it." }); return; }
+    await recordActivity({ householdId: scope.householdId, kind: "chore.grabbed", actor: { memberId, label: null }, target: result.title });
     res.status(201).json({ ok: true, choreId: String(result.choreId), title: result.title });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to grab a chore from the wall screen");
@@ -483,6 +489,7 @@ router.post("/kiosk/grocery-requests", requireKioskPairing, async (req, res) => 
       res.status(result.status).json({ error: result.error });
       return;
     }
+    await recordActivity({ householdId: scope.householdId, kind: "request.grocery", actor: { memberId, label: null }, target: result.text, groupKey: "asks" });
     res.status(201).json({ ok: true, id: String(result.id), text: result.text });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to add a grocery request from the wall screen");

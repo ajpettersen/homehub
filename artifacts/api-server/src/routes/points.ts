@@ -1,3 +1,4 @@
+import { recordForAccount } from "../lib/householdActivity";
 import { Router, type Response } from "express";
 import { and, asc, eq } from "drizzle-orm";
 import {
@@ -172,6 +173,12 @@ router.post("/points/:memberId/adjust", async (req, res) => {
       res.status(404).json({ error: "Child not found" });
       return;
     }
+    await recordForAccount(scope, {
+      kind: points > 0 ? "points.given" : "points.taken",
+      subjectMemberId: memberId,
+      count: Math.abs(points),
+      target: note,
+    });
     res.status(201).json(formatTransaction(result.transaction, new Set()));
   } catch (err) {
     req.log.error({ err }, "Failed to adjust points");
@@ -227,6 +234,7 @@ router.post("/points/:memberId/to-wallet", async (req, res) => {
         res.status(409).json({ error: `Only ${result.available} points can move right now` });
         return;
       default:
+        await recordForAccount(scope, { kind: "wallet.added", subjectMemberId: memberId, count: result.cents, target: `${result.points} points` });
         res.status(201).json({ points: result.points, amountCents: result.cents });
     }
   } catch (err) {
@@ -367,9 +375,13 @@ router.post("/reward-requests/:id/approve", async (req, res) => {
     return;
   }
   try {
-    sendDecision(res, await approveRewardRequest(db, {
+    const decided = await approveRewardRequest(db, {
       householdId: scope.householdId, requestId, decidedBy: scope.clerkId,
-    }));
+    });
+    if (decided.kind === "ok" && decided.request.status === "approved") {
+      await recordForAccount(scope, { kind: "reward.approved", subjectMemberId: decided.request.memberId, target: decided.request.title });
+    }
+    sendDecision(res, decided);
   } catch (err) {
     req.log.error({ err }, "Failed to approve reward request");
     res.status(500).json({ error: "Internal server error" });

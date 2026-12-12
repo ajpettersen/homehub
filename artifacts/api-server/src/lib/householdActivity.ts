@@ -1,0 +1,234 @@
+/**
+ * Home → Activity: a household's recent "who did what" (migration 0080).
+ *
+ * Every write goes through `recordActivity`, which never throws: a feed
+ * problem must never stop the chore, list or plan it describes. Rows are
+ * short structured facts (a kind, a count, a title the household already
+ * stored elsewhere), never transcripts or anything a kid typed that wasn't
+ * saved anyway. Money, points and kids' requests are for adults only.
+ *
+ * The feed is read only through the signed-in /api/activity routes, never
+ * from /api/kiosk (the wall screen has no sign-in).
+ */
+import { and, eq, lt, sql } from "drizzle-orm";
+import { db, householdActivityTable, userCredentialsTable, userProfilesTable } from "@workspace/db";
+
+// Failures are reported by error name only, through the app's logger
+// (routes/activity.ts connects it); this module stays free of it so tests
+// can load it.
+let reportError: (what: string, name: string | undefined) => void = () => {};
+export function onActivityError(report: (what: string, name: string | undefined) => void) {
+  reportError = report;
+}
+
+type Db = typeof db;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type Executor = Db | Tx;
+
+export const ACTIVITY_KINDS = [
+  "chore.done", "chore.approved", "chore.grabbed",
+  "points.given", "points.taken", "reward.approved",
+  "wallet.added", "wallet.taken",
+  "grocery.added", "meal.planned", "recipe.saved",
+  "reminder.voice", "reminder.kid",
+  "request.grocery", "request.reward",
+] as const;
+export type ActivityKind = typeof ACTIVITY_KINDS[number];
+
+/** Money, points and kids' asks: shown to parents only. */
+const ADULTS_ONLY = new Set<ActivityKind>([
+  "chore.approved", "points.given", "points.taken", "reward.approved",
+  "wallet.added", "wallet.taken", "request.grocery", "request.reward",
+]);
+
+/** Where a tap on the item goes in the app. */
+export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
+  "chore.done": "/chores",
+  "chore.approved": "/chores",
+  "chore.grabbed": "/chores",
+  "points.given": "/kids?view=points",
+  "points.taken": "/kids?view=points",
+  "reward.approved": "/kids?view=points",
+  "wallet.added": "/kids?view=wallet",
+  "wallet.taken": "/kids?view=wallet",
+  "grocery.added": "/meals?view=shopping",
+  "meal.planned": "/meals?view=meal-plan",
+  "recipe.saved": "/meals?view=cookbook",
+  "reminder.voice": "/settings",
+  "reminder.kid": "/settings",
+  "request.grocery": "/meals?view=shopping",
+  "request.reward": "/kids?view=points",
+};
+
+/** Repeats by the same person with the same key within this window become one item. */
+export const GROUP_WINDOW_MINUTES = 30;
+export const KEEP_DAYS = 30;
+
+/** Who did it: a family member when known, else a short label ("Wall screen"). */
+export interface ActivityActor { memberId: number | null; label: string | null }
+export const WALL_SCREEN: ActivityActor = { memberId: null, label: "Wall screen" };
+
+export interface ActivityInput {
+  householdId: number;
+  kind: ActivityKind;
+  actor: ActivityActor;
+  /** Whom it was about, when that's someone else (a parent gave Brody points). */
+  subjectMemberId?: number | null;
+  count?: number;
+  target?: string | null;
+  detail?: string | null;
+  /** Same key within the window → one row with a bigger count. */
+  groupKey?: string | null;
+}
+
+function clip(text: string | null | undefined, max: number): string | null {
+  if (!text) return null;
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return null;
+  return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
+}
+
+/**
+ * Records one thing someone did. Never throws; a failure is logged by name
+ * only. Call it after the action has committed, with the default `db`. Given
+ * a transaction, it writes inside a savepoint so a feed error can't abort
+ * the caller's transaction.
+ */
+export async function recordActivity(input: ActivityInput, ex: Executor = db): Promise<void> {
+  if (ex !== db) {
+    try {
+      await (ex as Tx).transaction(savepoint => writeActivity(input, savepoint));
+    } catch (err) {
+      reportError("Couldn't record household activity", (err as Error)?.name);
+    }
+    return;
+  }
+  await writeActivity(input, ex);
+}
+
+async function writeActivity(input: ActivityInput, ex: Executor): Promise<void> {
+  try {
+    const count = Math.max(1, Math.floor(input.count ?? 1));
+    if (input.groupKey) {
+      const key = `${input.kind}:${input.actor.memberId ?? input.actor.label ?? "?"}:${input.groupKey}`.slice(0, 200);
+      const merged = await ex.update(householdActivityTable).set({
+        count: sql`${householdActivityTable.count} + ${count}`,
+        updatedAt: new Date(),
+      }).where(sql`${householdActivityTable.id} = (
+        SELECT id FROM household_activity
+        WHERE household_id = ${input.householdId} AND group_key = ${key}
+          AND updated_at > now() - make_interval(mins => ${GROUP_WINDOW_MINUTES})
+        ORDER BY updated_at DESC LIMIT 1
+      )`).returning({ id: householdActivityTable.id });
+      if (merged.length) return;
+      await insert(input, count, key, ex);
+      return;
+    }
+    await insert(input, count, null, ex);
+  } catch (err) {
+    reportError("Couldn't record household activity", (err as Error)?.name);
+  }
+}
+
+async function insert(input: ActivityInput, count: number, groupKey: string | null, ex: Executor) {
+  await ex.insert(householdActivityTable).values({
+    householdId: input.householdId,
+    kind: input.kind,
+    actorMemberId: input.actor.memberId,
+    actorLabel: input.actor.memberId ? null : clip(input.actor.label, 40),
+    subjectMemberId: input.subjectMemberId ?? null,
+    count,
+    target: clip(input.target, 120),
+    detail: clip(input.detail, 120),
+    link: ACTIVITY_LINKS[input.kind],
+    audience: ADULTS_ONLY.has(input.kind) ? "adults" : "everyone",
+    groupKey,
+  });
+}
+
+/**
+ * Who a signed-in account is in the feed: the family member it's linked to
+ * (any role, so a kid's own account shows as that kid), else its display
+ * name, else "Someone".
+ */
+export async function actorForAccount(householdId: number, clerkId: string): Promise<ActivityActor> {
+  try {
+    const [row] = await db.select({
+      memberId: userProfilesTable.linkedFamilyMemberId,
+      name: userCredentialsTable.displayName,
+    }).from(userProfilesTable)
+      .leftJoin(userCredentialsTable, eq(userCredentialsTable.clerkId, userProfilesTable.clerkId))
+      .where(and(eq(userProfilesTable.clerkId, clerkId), eq(userProfilesTable.householdId, householdId)))
+      .limit(1);
+    if (row?.memberId) return { memberId: row.memberId, label: null };
+    const first = row?.name?.trim().split(/\s+/)[0];
+    return { memberId: null, label: first || "Someone" };
+  } catch {
+    return { memberId: null, label: "Someone" };
+  }
+}
+
+/** Records for a signed-in account (looks up who they are first). Never throws. */
+export async function recordForAccount(
+  scope: { householdId: number; clerkId: string },
+  input: Omit<ActivityInput, "householdId" | "actor">,
+): Promise<void> {
+  const actor = await actorForAccount(scope.householdId, scope.clerkId);
+  await recordActivity({ ...input, householdId: scope.householdId, actor });
+}
+
+/** "2026-12-14" → "Mon, Dec 14"; anything else as it is. */
+function dayLabel(value: string | null): string | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  return new Date(`${value}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+function money(cents: number): string {
+  return `$${(Math.abs(cents) / 100).toFixed(Math.abs(cents) % 100 === 0 ? 0 : 2)}`;
+}
+
+/**
+ * The words after the person's name: "added 3 items to Groceries". The
+ * screen shows the name (in their colour) first.
+ */
+export function activityText(item: {
+  kind: string; count: number; target: string | null; detail: string | null; subjectName: string | null;
+}): string {
+  const n = item.count;
+  const t = item.target ? `“${item.target}”` : null;
+  const who = item.subjectName ?? "a kid";
+  switch (item.kind) {
+    case "chore.done": return (n > 1 ? `did ${n} chores` : `did ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
+    case "chore.approved": return n > 1 ? `approved ${n} chores` : `approved ${t ?? "a chore"} for ${who}${item.detail ? ` · ${item.detail}` : ""}`;
+    case "chore.grabbed": return `took the bonus chore ${t ?? ""}`.trim();
+    case "points.given": return `gave ${who} ${n} ${n === 1 ? "point" : "points"}${t ? ` for ${t}` : ""}`;
+    case "points.taken": return `took ${n} ${n === 1 ? "point" : "points"} from ${who}${t ? ` for ${t}` : ""}`;
+    case "reward.approved": return `approved ${who}'s reward ${t ?? ""}`.trim();
+    case "wallet.added": return `added ${money(n)} to ${who}'s wallet${t ? ` · ${item.target}` : ""}`;
+    case "wallet.taken": return `took ${money(n)} from ${who}'s wallet${t ? ` · ${item.target}` : ""}`;
+    case "grocery.added": return `added ${n === 1 && t ? t : `${n} ${n === 1 ? "item" : "items"}`} to ${item.detail ?? "the grocery list"}`;
+    case "meal.planned": return n > 1 ? `made ${n} changes to the meal plan` : `put ${t ?? "a meal"} on the meal plan${item.detail ? ` for ${item.detail}` : ""}`;
+    case "recipe.saved": return n > 1 ? `saved ${n} recipes to the cookbook` : `saved ${t ?? "a recipe"} to the cookbook`;
+    case "reminder.voice":
+    case "reminder.kid": return `added a reminder: ${t ?? "(untitled)"}${item.detail ? ` for ${dayLabel(item.detail)}` : ""}`;
+    case "request.grocery": return n > 1 ? `asked for ${n} things from the store` : `asked for ${t ?? "something"} from the store`;
+    case "request.reward": return `asked for the reward ${t ?? ""}`.trim();
+    default: return "did something";
+  }
+}
+
+const lastPrune = new Map<number, number>();
+/** Drops items older than KEEP_DAYS, at most hourly per household. Never throws. */
+export async function pruneActivity(householdId: number, now = Date.now()): Promise<void> {
+  if ((lastPrune.get(householdId) ?? 0) > now - 60 * 60 * 1000) return;
+  lastPrune.set(householdId, now);
+  try {
+    await db.delete(householdActivityTable).where(and(
+      eq(householdActivityTable.householdId, householdId),
+      lt(householdActivityTable.updatedAt, new Date(now - KEEP_DAYS * 24 * 60 * 60 * 1000)),
+    ));
+  } catch (err) {
+    reportError("Couldn't prune household activity", (err as Error)?.name);
+  }
+}
+

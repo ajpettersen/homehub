@@ -1,3 +1,4 @@
+import { recordForAccount } from "../lib/householdActivity";
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { mealPlansTable, mealRatingsTable, familyMembersTable } from "@workspace/db";
@@ -8,6 +9,20 @@ import { extractAndSaveMealMemories } from "../lib/mealMemory";
 import { MEAL_TYPE_ORDER, upsertMealPlanSlot } from "../lib/mealPlanSlots";
 
 const router = Router();
+
+const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** Home → Activity: changes to the same week's plan within half an hour become one item. */
+async function recordMealChange(scope: { householdId: number; clerkId: string }, entry: any, count = 1) {
+  if (!entry) return;
+  await recordForAccount(scope, {
+    kind: "meal.planned",
+    count,
+    target: count === 1 ? entry.meal : null,
+    detail: count === 1 ? `${DAY_NAMES[entry.dayOfWeek] ?? ""} ${entry.mealType}`.trim() : null,
+    groupKey: `week:${entry.weekStart}`,
+  });
+}
 
 function entryToJson(e: any) {
   return {
@@ -80,6 +95,7 @@ router.post("/meal-plans", async (req, res) => {
     if (parsed.data.rating === "love" || parsed.data.rating === "skip") {
       await extractAndSaveMealMemories(scope.householdId, Number(entry.id));
     }
+    await recordMealChange(scope, entry);
     res.status(201).json(entryToJson(entry));
   } catch (err) {
     req.log.error({ err }, "Failed to create meal plan entry");
@@ -131,6 +147,7 @@ router.post("/meal-plans/bulk-upsert", async (req, res) => {
           extractAndSaveMealMemories(scope.householdId, Number(entry.id))
         ),
     );
+    if (entries.length) await recordMealChange(scope, entries[0], entries.length);
     res.json(entries.map(entryToJson));
   } catch (err) {
     req.log.error({ err }, "Failed to save meal plan entries");
@@ -268,6 +285,7 @@ router.patch("/meal-plans/:id", async (req, res) => {
     if (rating !== undefined) {
       await extractAndSaveMealMemories(scope.householdId, id);
     }
+    if (meal !== undefined || dayOfWeek !== undefined || mealType !== undefined) await recordMealChange(scope, result.entry);
     res.json(entryToJson(result.entry));
   } catch (err) {
     req.log.error({ err }, "Failed to update meal plan entry");

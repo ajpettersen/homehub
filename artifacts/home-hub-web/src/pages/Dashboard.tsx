@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { HomeThermostats } from "@/components/thermostats/Thermostats";
 import { HomeWeek } from "@/components/calendar/HomeWeek";
+import { HomeActivity } from "@/components/activity/HomeActivity";
 import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
 import {
   CheckCircle2, Clock, Utensils, AlertTriangle, CheckSquare,
@@ -657,6 +658,9 @@ export default function Dashboard() {
       <div className={preferences.tabs.home.focus === "assistant" ? "order-1" : "order-2"}>
         <HouseholdChat defaultExpanded={preferences.tabs.home.focus === "assistant"} />
       </div>
+
+      {/* Who did what lately (chores, groceries, meals…); family accounts only. */}
+      {me?.role === "family" && <HomeActivity className="order-3" />}
 
       {me?.role === "family" && <HomeWeek className="order-3" />}
 

@@ -55,3 +55,4 @@ export * from "./spotifySpeakers";
 export * from "./kioskDisplaySettings";
 export * from "./householdThemes";
 export * from "./sonosRelays";
+export * from "./householdActivity";

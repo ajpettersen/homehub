@@ -1,3 +1,4 @@
+import { recordForAccount } from "../lib/householdActivity";
 import { Router } from "express";
 import { db } from "@workspace/db";
 import {
@@ -368,7 +369,7 @@ router.post("/grocery-lists/:id/items", async (req, res) => {
         ))
         .limit(1);
       if (existing) {
-        if (!existing.checked) return { item: existing, created: false };
+        if (!existing.checked) return { item: existing, created: false, added: false };
         const [reactivated] = await tx
           .update(groceryItemsTable)
           .set({
@@ -379,16 +380,21 @@ router.post("/grocery-lists/:id/items", async (req, res) => {
           })
           .where(eq(groceryItemsTable.id, existing.id))
           .returning();
-        return { item: reactivated, created: false };
+        return { item: reactivated, created: false, added: true };
       }
 
       const [item] = await tx
         .insert(groceryItemsTable)
         .values({ listId, name: trimmedName, quantity: quantity ?? null, category: category ?? null, addedBy: addedBy ?? null, storeId: storeIdNum })
         .returning();
-      return { item, created: true };
+      return { item, created: true, added: true };
     });
     const { item } = result;
+    // Home → Activity: "Holden added 3 items to Groceries" (adds to the same
+    // list within half an hour become one item).
+    if (result.added) {
+      await recordForAccount(scope, { kind: "grocery.added", target: item.name, detail: list.name, groupKey: `list:${listId}` });
+    }
 
     res.status(result.created ? 201 : 200).json({
       id: String(item.id),

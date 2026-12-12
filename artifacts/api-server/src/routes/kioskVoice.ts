@@ -1,3 +1,4 @@
+import { WALL_SCREEN, recordActivity } from "../lib/householdActivity";
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import { MEAL_TYPE_ORDER, mealTypeRank } from "../lib/mealPlanSlots";
 import { cleanPlaceName } from "../lib/musicPlaces";
@@ -344,6 +345,8 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
   const [created] = await db.insert(kioskRemindersTable)
     .values({ ...parsed.value, householdId: scope.householdId, source: "voice" })
     .returning({ id: kioskRemindersTable.id });
+  // Home → Activity: the reminder's title, never what was said.
+  await recordActivity({ householdId: scope.householdId, kind: "reminder.voice", actor: WALL_SCREEN, target: parsed.value.title, detail: onDate });
   return { ok: true as const, id: String(created.id), onDate, reply: reminderReply(parsed.value.title, action.day, parsed.value.time, onDate) };
 }
 
