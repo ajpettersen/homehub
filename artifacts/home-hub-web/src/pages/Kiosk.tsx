@@ -31,7 +31,7 @@ import { KioskThermostatAlertBanner, KioskThermostatsView, useKioskThermostats, 
 import { FantasyTab, useKioskFantasy, type KioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { BabysitterTab, useKioskBabysitter } from "@/components/kiosk/KioskBabysitter";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
-import { GroceryAskLine, KidRequestSheet, KidRequestsBar, useGroceryOnTheWay, type KioskGroceryRequest, type KioskKid } from "@/components/kiosk/KidRequests";
+import { GroceryAskLine, KID_BAR_HEIGHT, KidRequestSheet, KidRequestsBar, useGroceryOnTheWay, type KioskGroceryRequest, type KioskKid } from "@/components/kiosk/KidRequests";
 import { UpForGrabsSheet, type KioskPosting } from "@/components/kiosk/UpForGrabs";
 import {
   CalendarTab, PeopleDots, WORK_TITLE, WorkMark, calendarColors, colorOf, isWorkEvent, type CalendarColor, type KioskCalendar, type KioskEvent,
@@ -1326,10 +1326,13 @@ function KidsTab({ sections, section, onSection, summary, shape, onRefresh, fant
       ? <GrocerySection summary={summary} shape={shape} onRefresh={onRefresh} onTheWay={onTheWay} />
       : <ChoresTab summary={summary} shape={shape} onRefresh={onRefresh} />;
   if (sections.length < 2) return body;
+  // A short, wide window has width to spare and no height: the switch becomes a
+  // column on the left, so Teams' starters and the lists keep the whole height.
+  const rail = shape.short && shape.wide;
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      <KidsSectionSwitch sections={sections} current={section} onSelect={onSection} glass={GLASS} live={live} waiting={waiting} compact={shape.compact} />
-      <div className="min-h-0 flex-1">{body}</div>
+    <div className={`flex h-full min-h-0 gap-3 ${rail ? "flex-row" : "flex-col"}`}>
+      <KidsSectionSwitch sections={sections} current={section} onSelect={onSection} glass={GLASS} live={live} waiting={waiting} compact={shape.compact} vertical={rail} />
+      <div className="min-h-0 min-w-0 flex-1">{body}</div>
     </div>
   );
 }
@@ -1352,9 +1355,12 @@ function GrocerySection({ summary, shape, onRefresh, onTheWay }: {
       </div>
     ),
   })), [saved, onTheWay]);
+  // Never taller than its rows need, so a couple of asks don't sit in a screen-high
+  // card (padding and border, the ask line, the heading, the rows).
+  const maxHeight = rows.length ? 26 + KID_BAR_HEIGHT + 8 + 48 + rows.length * GROCERY_ROW : undefined;
   return (
     <>
-      <section className={`flex flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${rows.length === 0 ? "" : "h-full"} ${GLASS}`}>
+      <section className={`flex flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${rows.length === 0 ? "" : "h-full"} ${GLASS}`} style={{ maxHeight }}>
         <GroceryAskLine onAsk={() => setAsking(true)} />
         {rows.length === 0
           ? <div className={`flex h-20 shrink-0 items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing waiting for a parent.</div>
