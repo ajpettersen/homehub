@@ -7,8 +7,8 @@ import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 
 /** Archives kept per home and kind; older ones are pruned when a new one is saved. */
 export const ARCHIVES_KEPT = 100;
-/** The most items one archive keeps, and one reuse adds. */
-export const ARCHIVE_MAX_ITEMS = 300;
+/** The most items one archive keeps, and one reuse adds (well above any real list, so a clear never loses items). */
+export const ARCHIVE_MAX_ITEMS = 1000;
 
 export function isMissingTable(err: unknown): boolean {
   const e = err as { code?: string; cause?: { code?: string } } | null;
@@ -52,7 +52,7 @@ export function toArchivedMeals(meals: Array<{ dayOfWeek: number; mealType: stri
 
 /**
  * Saves a snapshot inside the caller's transaction, in a savepoint, so a
- * missing table (migration 0080 not applied yet) skips the copy instead of
+ * missing table (migration 0081 not applied yet) skips the copy instead of
  * failing the clear. Returns the archive id, or null when it couldn't be kept.
  */
 export async function saveArchive(tx: any, input: {

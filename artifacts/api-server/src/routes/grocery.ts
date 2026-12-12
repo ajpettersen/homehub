@@ -254,7 +254,7 @@ router.delete("/grocery-lists/:id", async (req, res) => {
       return;
     }
 
-    // Keep a copy in Kitchen history first (skipped until migration 0080 runs).
+    // Keep a copy in Kitchen history first (skipped until migration 0081 runs).
     await db.transaction(async tx => {
       const items = await tx.select().from(groceryItemsTable).where(eq(groceryItemsTable.listId, listId)).orderBy(groceryItemsTable.createdAt);
       await saveArchive(tx, {

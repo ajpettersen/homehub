@@ -16,7 +16,7 @@ export type ArchivedMeal = {
   notes: string | null;
 };
 
-// Cleared grocery lists and cleared meal-plan weeks (migration 0080).
+// Cleared grocery lists and cleared meal-plan weeks (migration 0081).
 export const kitchenArchivesTable = pgTable("kitchen_archives", {
   id: serial("id").primaryKey(),
   propertyId: integer("property_id").notNull().references(() => propertiesTable.id, { onDelete: "cascade" }),

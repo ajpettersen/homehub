@@ -26,7 +26,7 @@ import {
 import { upsertMealPlanSlot } from "../lib/mealPlanSlots";
 
 /**
- * Kitchen history (migration 0080): clearing a grocery list or a week keeps a
+ * Kitchen history (migration 0081): clearing a grocery list or a week keeps a
  * copy, and any copy (or any past week still in the plan) can be used again.
  * Every route checks the home is one the signed-in account can see.
  */
@@ -57,7 +57,7 @@ router.post("/grocery-lists/:id/clear", async (req, res) => {
     // The screen sends the ids it showed (and hid behind Undo), so an item
     // added meanwhile is never cleared with them.
     const rawIds = req.body?.itemIds;
-    if (rawIds !== undefined && (!Array.isArray(rawIds) || rawIds.length > 500)) { res.status(400).json({ error: "itemIds must be a list" }); return; }
+    if (rawIds !== undefined && (!Array.isArray(rawIds) || rawIds.length > ARCHIVE_MAX_ITEMS)) { res.status(400).json({ error: "itemIds must be a list" }); return; }
     const itemIds = Array.isArray(rawIds) ? rawIds.map(Number).filter(Number.isInteger) : null;
     if (itemIds && itemIds.length === 0) { res.json({ cleared: 0, archiveId: null }); return; }
     const result = await db.transaction(async tx => {

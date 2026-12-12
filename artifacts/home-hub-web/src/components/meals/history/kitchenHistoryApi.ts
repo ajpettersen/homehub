@@ -1,6 +1,6 @@
 /**
  * Kitchen history (server: routes/kitchenHistory.ts, table kitchen_archives,
- * migration 0080). Clearing a list or a week keeps a copy; any copy, or any
+ * migration 0081). Clearing a list or a week keeps a copy; any copy, or any
  * past week still in the plan, can be used again.
  */
 

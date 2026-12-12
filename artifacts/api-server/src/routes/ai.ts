@@ -909,6 +909,11 @@ router.post("/ai/extract-recipe-image", async (req, res) => {
   } as any;
 
   const send = (line: Record<string, unknown>) => res.write(`${JSON.stringify(line)}\n`);
+  // Stop paying for tokens once the phone has gone, and never hold a request
+  // open on a stalled stream.
+  const abort = new AbortController();
+  res.on("close", () => { if (!res.writableEnded) abort.abort(); });
+  const requestOptions = { signal: abort.signal, timeout: 90_000 };
   try {
     let content = "";
     const modelStarted = Date.now();
@@ -919,7 +924,9 @@ router.post("/ai/extract-recipe-image", async (req, res) => {
       res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders?.();
       send({ stage: "reading" });
-      const stream = await openai.chat.completions.create({ ...params, stream: true }) as any;
+      const stream = await openai.chat.completions.create({ ...params, stream: true }, requestOptions) as any;
+      const deadline = setTimeout(() => abort.abort(), 90_000);
+      try {
       let lastSent = 0;
       for await (const chunk of stream) {
         const piece = chunk?.choices?.[0]?.delta?.content;
@@ -928,8 +935,9 @@ router.post("/ai/extract-recipe-image", async (req, res) => {
         content += piece;
         if (Date.now() - lastSent > 250) { lastSent = Date.now(); send({ stage: "writing", ...recipeProgress(content) }); }
       }
+      } finally { clearTimeout(deadline); }
     } else {
-      const response = await openai.chat.completions.create(params) as any;
+      const response = await openai.chat.completions.create(params, requestOptions) as any;
       content = response.choices[0]?.message?.content ?? "";
     }
     timings.modelMs = Date.now() - modelStarted;
@@ -939,6 +947,7 @@ router.post("/ai/extract-recipe-image", async (req, res) => {
     res.status(result.status).json(result.body);
   } catch (err) {
     req.log.error({ errName: (err as Error)?.name, ...timings, totalMs: Date.now() - started }, "Recipe image extraction failed");
+    if (res.writableEnded || abort.signal.aborted && res.destroyed) return;
     if (streamed) { send({ error: "Recipe extraction provider failed" }); res.end(); return; }
     res.status(502).json({ error: "Recipe extraction provider failed" });
   }

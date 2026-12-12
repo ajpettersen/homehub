@@ -1134,7 +1134,7 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
 - **Meal order is breakfast, lunch, dinner, snack** everywhere. `meal_type`
   is text, so a plain `ORDER BY meal_type` puts dinner before lunch: use
   `MEAL_TYPE_ORDER` (SQL) or `mealTypeRank` from `lib/mealPlanSlots.ts`.
-- **Kitchen history** (`kitchen_archives`, migration 0080,
+- **Kitchen history** (`kitchen_archives`, migration 0081,
   `lib/kitchenHistory.ts`, `routes/kitchenHistory.ts`,
   `components/meals/history/`): "Clear list", "Done shopping: clear cart",
   deleting a list and "Clear week" each save a copy first (in a savepoint, so
