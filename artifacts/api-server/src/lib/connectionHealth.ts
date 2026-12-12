@@ -53,6 +53,9 @@ export interface ConnectionProblem {
   screenFeature: ScreenFeature | null;
 }
 
+/** Something to read the database with: `db`, or a transaction in tests. */
+export type Reader = Pick<typeof db, "select">;
+
 interface CheckResult { problem: ConnectionProblemKind; message?: string; affectsScreen?: boolean }
 
 export interface ConnectionCheck {
@@ -60,8 +63,8 @@ export interface ConnectionCheck {
   label: string;
   settingsSection: string;
   screenFeature: ScreenFeature | null;
-  /** null = fine or not connected. Reads stored state only. */
-  check(householdId: number, now: number): Promise<CheckResult | null>;
+  /** null = fine or not connected. Reads stored state only (through `ex`, so tests can use a transaction). */
+  check(householdId: number, now: number, ex: Reader): Promise<CheckResult | null>;
 }
 
 /** The wall screen app's relay counts as missing after this long without a check-in. */
@@ -81,8 +84,9 @@ async function needsReconnect(
   table: typeof spotifyConnectionsTable | typeof sonosConnectionsTable | typeof ecobeeConnectionsTable
     | typeof honeywellConnectionsTable | typeof simplisafeConnectionsTable | typeof espnAccountsTable,
   householdId: number,
+  ex: Reader,
 ): Promise<CheckResult | null> {
-  const [row] = await db.select({ needsReconnect: table.needsReconnect }).from(table)
+  const [row] = await ex.select({ needsReconnect: table.needsReconnect }).from(table)
     .where(eq(table.householdId, householdId)).limit(1);
   return row?.needsReconnect ? { problem: "reconnect" } : null;
 }
@@ -90,8 +94,8 @@ async function needsReconnect(
 export const CONNECTION_CHECKS: ConnectionCheck[] = [
   {
     id: "spotify", label: "Spotify", settingsSection: "music", screenFeature: "music",
-    async check(householdId) {
-      const [row] = await db.select({ needsReconnect: spotifyConnectionsTable.needsReconnect, scopes: spotifyConnectionsTable.scopes })
+    async check(householdId, _now, ex) {
+      const [row] = await ex.select({ needsReconnect: spotifyConnectionsTable.needsReconnect, scopes: spotifyConnectionsTable.scopes })
         .from(spotifyConnectionsTable).where(eq(spotifyConnectionsTable.householdId, householdId)).limit(1);
       if (!row) return null;
       if (row.needsReconnect) return { problem: "reconnect" };
@@ -104,12 +108,12 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
   },
   {
     id: "sonos", label: "Sonos", settingsSection: "music", screenFeature: "music",
-    check: householdId => needsReconnect(sonosConnectionsTable, householdId),
+    check: (householdId, _now, ex) => needsReconnect(sonosConnectionsTable, householdId, ex),
   },
   {
     id: "sonos-relay", label: "Wall screen app", settingsSection: "music", screenFeature: null,
-    async check(householdId, now) {
-      const relays = await db.select({ lastSeenAt: sonosRelaysTable.lastSeenAt, pairedAt: sonosRelaysTable.pairedAt })
+    async check(householdId, now, ex) {
+      const relays = await ex.select({ lastSeenAt: sonosRelaysTable.lastSeenAt, pairedAt: sonosRelaysTable.pairedAt })
         .from(sonosRelaysTable)
         .where(and(eq(sonosRelaysTable.householdId, householdId), isNotNull(sonosRelaysTable.tokenHash), isNull(sonosRelaysTable.revokedAt)));
       if (relays.length === 0) return null;
@@ -120,20 +124,20 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
   },
   {
     id: "ecobee", label: "ecobee", settingsSection: "thermostats", screenFeature: "thermostats",
-    check: householdId => needsReconnect(ecobeeConnectionsTable, householdId),
+    check: (householdId, _now, ex) => needsReconnect(ecobeeConnectionsTable, householdId, ex),
   },
   {
     id: "honeywell", label: "Honeywell", settingsSection: "thermostats", screenFeature: "thermostats",
-    check: householdId => needsReconnect(honeywellConnectionsTable, householdId),
+    check: (householdId, _now, ex) => needsReconnect(honeywellConnectionsTable, householdId, ex),
   },
   {
     id: "simplisafe", label: "SimpliSafe", settingsSection: "security", screenFeature: "security",
-    check: householdId => needsReconnect(simplisafeConnectionsTable, householdId),
+    check: (householdId, _now, ex) => needsReconnect(simplisafeConnectionsTable, householdId, ex),
   },
   {
     id: "hatch", label: "Hatch", settingsSection: "kids-alarms", screenFeature: "alarms",
-    async check(householdId) {
-      const [row] = await db.select({ householdId: hatchConnectionsTable.householdId }).from(hatchConnectionsTable)
+    async check(householdId, _now, ex) {
+      const [row] = await ex.select({ householdId: hatchConnectionsTable.householdId }).from(hatchConnectionsTable)
         .where(eq(hatchConnectionsTable.householdId, householdId)).limit(1);
       // Same key lib/hatchCredentials.ts gives a login saved in the app.
       if (!row || !hatchSignInRejected(`household:${householdId}`)) return null;
@@ -155,7 +159,7 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
   },
   {
     id: "espn", label: "ESPN fantasy", settingsSection: "fantasy", screenFeature: "fantasy",
-    check: householdId => needsReconnect(espnAccountsTable, householdId),
+    check: (householdId, _now, ex) => needsReconnect(espnAccountsTable, householdId, ex),
   },
 ];
 
@@ -168,11 +172,11 @@ export function onConnectionCheckError(report: (id: string, name: string | undef
 /** Every connection that needs a parent right now. One failing check never hides the rest. */
 export async function connectionProblems(
   householdId: number,
-  { now = Date.now(), checks = CONNECTION_CHECKS }: { now?: number; checks?: ConnectionCheck[] } = {},
+  { now = Date.now(), checks = CONNECTION_CHECKS, ex = db }: { now?: number; checks?: ConnectionCheck[]; ex?: Reader } = {},
 ): Promise<ConnectionProblem[]> {
   const results = await Promise.all(checks.map(async entry => {
     try {
-      const result = await entry.check(householdId, now);
+      const result = await entry.check(householdId, now, ex);
       if (!result) return null;
       return {
         id: entry.id,
@@ -197,6 +201,15 @@ function defaultMessage(label: string, problem: ConnectionProblemKind): string {
     case "offline": return `${label} hasn't checked in for a while`;
     case "failing": return `${label} keeps failing to load`;
   }
+}
+
+/**
+ * For the wall screen: whether one feature it shows needs a parent. Runs only
+ * that feature's checks. A yes/no; never which service or why.
+ */
+export async function featureNeedsParent(householdId: number, feature: ScreenFeature, ex: Reader = db): Promise<boolean> {
+  const problems = await connectionProblems(householdId, { checks: CONNECTION_CHECKS.filter(entry => entry.screenFeature === feature), ex });
+  return screenNeedsParent(problems, feature);
 }
 
 /** For the wall screen: true where a feature it shows needs a parent. No names, no reasons. */

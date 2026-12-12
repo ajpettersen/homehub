@@ -89,7 +89,7 @@ const picked = shapeKioskThermostats(entries, new Map([[KEY_CABIN, settingsOrDef
 assert.deepEqual(picked.thermostats.map(t => t.main), [false, true], "Settings' pick wins");
 assert.equal(shapeKioskThermostats(Array.from({ length: 12 }, (_, i) => ({ ...entries[0], key: String(i).padStart(22, "x") })), new Map(), []).thermostats.length, 8, "at most 8, so the screen never has to scroll");
 
-// A lost sign-in becomes an alert with a key the database accepts, one per household and provider.
+// The key the old sign-in alerts used (still cleared by the check; lib/connectionHealth.ts reports sign-ins now).
 assert.match(signInAlertKey(1, "honeywell"), /^[A-Za-z0-9_-]{22}$/);
 assert.notEqual(signInAlertKey(1, "honeywell"), signInAlertKey(1, "ecobee"));
 assert.notEqual(signInAlertKey(1, "honeywell"), signInAlertKey(2, "honeywell"));

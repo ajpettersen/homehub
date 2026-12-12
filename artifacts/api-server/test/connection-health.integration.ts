@@ -8,7 +8,7 @@ import path from "node:path";
 import { eq, sql } from "drizzle-orm";
 import { db, pool, householdActivityTable } from "@workspace/db";
 import {
-  CONNECTION_CHECKS, connectionProblems, screenNeedsParent, settingsHref, syncConnectionActivity,
+  CONNECTION_CHECKS, connectionProblems, featureNeedsParent, screenNeedsParent, settingsHref, syncConnectionActivity,
   type ConnectionCheck, type ConnectionProblem,
 } from "../src/lib/connectionHealth";
 import { activityText } from "../src/lib/householdActivity";
@@ -112,6 +112,41 @@ try {
     // Everything fixed: nothing left.
     await syncConnectionActivity(1, [], tx);
     assert.equal((await rows()).length, 0);
+
+    // Thermostats (PR #91 handed its sign-in alert to this registry): a lost
+    // ecobee or Honeywell sign-in is exactly one alert, gone once reconnected.
+    await tx.execute(sql.raw(`
+      CREATE TABLE ecobee_connections (household_id integer PRIMARY KEY, needs_reconnect boolean NOT NULL DEFAULT false);
+      CREATE TABLE honeywell_connections (household_id integer PRIMARY KEY, needs_reconnect boolean NOT NULL DEFAULT false);
+      INSERT INTO ecobee_connections VALUES (1, false), (2, true);
+      INSERT INTO honeywell_connections VALUES (1, false);
+    `));
+    const thermostatChecks = CONNECTION_CHECKS.filter(entry => entry.screenFeature === "thermostats");
+    const thermostatRun = async () => {
+      const found = await connectionProblems(1, { checks: thermostatChecks, ex: tx });
+      await syncConnectionActivity(1, found, tx);
+      return found;
+    };
+    assert.deepEqual(await thermostatRun(), [], "signed in: nothing");
+    assert.equal(await featureNeedsParent(1, "thermostats", tx), false);
+    await tx.execute(sql.raw("UPDATE ecobee_connections SET needs_reconnect = true WHERE household_id = 1"));
+    for (let i = 0; i < 3; i++) {
+      const found = await thermostatRun();
+      assert.deepEqual(found.map(p => [p.id, p.problem, p.message, p.settingsSection]), [["ecobee", "reconnect", "ecobee needs you to sign in again", "thermostats"]]);
+    }
+    let thermostatRows = await rows();
+    assert.equal(thermostatRows.length, 1, "a lost ecobee sign-in is exactly one alert, however often the check runs");
+    assert.equal(thermostatRows[0].link, "/settings?section=thermostats");
+    assert.equal(await featureNeedsParent(1, "thermostats", tx), true, "the wall screen hears a yes/no");
+    await tx.execute(sql.raw("UPDATE honeywell_connections SET needs_reconnect = true"));
+    await thermostatRun();
+    assert.deepEqual((await rows()).map(row => row.actorLabel).sort(), ["Honeywell", "ecobee"], "one per provider");
+    await tx.execute(sql.raw("UPDATE ecobee_connections SET needs_reconnect = false WHERE household_id = 1; UPDATE honeywell_connections SET needs_reconnect = false"));
+    await thermostatRun();
+    assert.equal((await rows()).length, 0, "reconnected: the alerts go");
+    assert.equal(await featureNeedsParent(1, "thermostats", tx), false);
+    thermostatRows = await rows(2);
+    assert.equal(thermostatRows.length, 1, "household 2's own Spotify item from above is untouched");
 
     // A database problem never throws out of the sync.
     await tx.execute(sql.raw("SAVEPOINT broken; DROP TABLE household_activity CASCADE;"));

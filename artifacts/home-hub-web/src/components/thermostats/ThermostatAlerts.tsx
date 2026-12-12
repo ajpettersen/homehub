@@ -51,9 +51,8 @@ export function alertLine(alert: ThermostatAlert): string {
   const temp = alert.temperatureF === null ? null : `${Math.round(alert.temperatureF)}°F`;
   const limit = alert.limitF === null ? null : `${Math.round(alert.limitF)}°F`;
   if (alert.kind === "offline") {
-    return alert.name.endsWith(" sign-in")
-      ? `${alert.name.replace(/ sign-in$/, "")} stopped accepting HomeHub's sign-in, so these thermostats aren't being watched. Reconnect it in Settings → Thermostats`
-      : `${where} hasn't reported for hours`;
+    // A lost sign-in is the connections banner's job (components/connections/ConnectionsBanner.tsx).
+    return `${where} hasn't reported for hours`;
   }
   if (alert.kind === "low") return `${where} dropped to ${temp ?? "a low temperature"}${limit ? ` (below ${limit})` : ""}`;
   return `${where} rose to ${temp ?? "a high temperature"}${limit ? ` (above ${limit})` : ""}`;

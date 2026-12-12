@@ -15,7 +15,8 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db, ecobeeConnectionsTable, honeywellConnectionsTable, thermostatAlertsTable, thermostatSettingsTable } from "@workspace/db";
 import { recordActivity, type ActivityKind } from "./householdActivity";
-import { cachedThermostatEntries, refreshThermostatEntries, signInAlertKey, type ThermostatEntry, type ThermostatProvider } from "./thermostats";
+import { connectionProblems, featureNeedsParent, syncConnectionActivity } from "./connectionHealth";
+import { cachedThermostatEntries, refreshThermostatEntries, signInAlertKey, type ThermostatEntry } from "./thermostats";
 import { honeywellTokenStore } from "./honeywellConnection";
 import { ecobeeTokenStore } from "./ecobeeConnection";
 
@@ -113,33 +114,25 @@ function degreesF(value: number | null): string | null {
 }
 
 /** Runs the check for one household and saves what changed. Returns whether a provider failed (for backing off). */
-const PROVIDER_LABEL: Record<ThermostatProvider, string> = { ecobee: "ecobee", honeywell: "Honeywell" };
 
 export async function checkHousehold(householdId: number, now = Date.now()): Promise<{ failed: boolean }> {
   const { entries, failed, needsReconnect } = await refreshThermostatEntries(householdId, { honeywellStore: honeywellTokenStore, ecobeeStore: ecobeeTokenStore });
   const [settings, active] = await Promise.all([loadThermostatSettings(householdId), activeThermostatAlerts(householdId)]);
   const seen = new Set<string>();
 
-  // A provider that stopped accepting HomeHub's sign-in can't be watched at all:
-  // say so as an "offline" alert right away (monitoring a cold cabin must never
-  // stop silently), and clear it once a parent reconnects.
-  for (const provider of ["ecobee", "honeywell"] as const) {
-    const key = signInAlertKey(householdId, provider);
-    seen.add(key);
-    const raised = active.some(alert => alert.thermostatKey === key);
-    if (needsReconnect.includes(provider) && !raised) {
-      const inserted = await db.insert(thermostatAlertsTable).values({
-        householdId, thermostatKey: key, kind: "offline",
-        name: `${PROVIDER_LABEL[provider]} sign-in`, place: "Thermostats",
-        temperatureF: null, limitF: null, startedAt: new Date(now),
-      }).onConflictDoNothing().returning({ id: thermostatAlertsTable.id });
-      if (inserted.length > 0) {
-        await recordActivity({ householdId, kind: "thermostat.offline", actor: THERMOSTAT_ACTOR, target: `${PROVIDER_LABEL[provider]} thermostats`, detail: "sign-in" });
-      }
-    } else if (!needsReconnect.includes(provider) && raised) {
-      await db.update(thermostatAlertsTable).set({ clearedAt: new Date(now) })
-        .where(and(eq(thermostatAlertsTable.householdId, householdId), eq(thermostatAlertsTable.thermostatKey, key), isNull(thermostatAlertsTable.clearedAt)));
-    }
+  // A provider that stopped accepting HomeHub's sign-in can't be watched at
+  // all. That's reported by lib/connectionHealth.ts (its banner, one Activity
+  // item per break, the wall screen's plain line), and running it here, on the
+  // timer, keeps a lost sign-in reported even when nobody has the app open.
+  // Alert rows this check used to raise for it are cleared after that, so
+  // there's never a moment with neither. Temperature alerts stay up meanwhile
+  // (see "gone" below).
+  await syncConnectionActivity(householdId, await connectionProblems(householdId));
+  const signInKeys = (["ecobee", "honeywell"] as const).map(provider => signInAlertKey(householdId, provider));
+  for (const key of signInKeys) seen.add(key);
+  if (active.some(alert => signInKeys.includes(alert.thermostatKey))) {
+    await db.update(thermostatAlertsTable).set({ clearedAt: new Date(now) })
+      .where(and(eq(thermostatAlertsTable.householdId, householdId), inArray(thermostatAlertsTable.thermostatKey, signInKeys), isNull(thermostatAlertsTable.clearedAt)));
   }
   for (const entry of entries) {
     seen.add(entry.key);
@@ -267,13 +260,15 @@ const ALERT_ORDER: AlertKind[] = ["low", "high", "offline"];
  * Every thermostat, from the cache only (never a provider call), shaped for
  * the paired wall screen: no keys, ids, tokens or limits. Home first.
  */
-export async function kioskThermostats(householdId: number): Promise<{ thermostats: KioskThermostat[]; alerts: KioskAlert[] }> {
+export async function kioskThermostats(householdId: number): Promise<{ thermostats: KioskThermostat[]; alerts: KioskAlert[]; needsParent: boolean }> {
   const entries = cachedThermostatEntries(householdId);
-  const [settings, active] = await Promise.all([
+  const [settings, active, needsParent] = await Promise.all([
     entries.length > 0 ? loadThermostatSettings(householdId) : Promise.resolve(new Map<string, AlertSettings>()),
     activeThermostatAlerts(householdId),
+    // A yes/no only: "Thermostats need a parent…", never which service (lib/connectionHealth.ts).
+    featureNeedsParent(householdId, "thermostats").catch(() => false),
   ]);
-  return shapeKioskThermostats(entries, settings, active);
+  return { ...shapeKioskThermostats(entries, settings, active), needsParent };
 }
 
 /** Text that renders in a fixed-height row: one line, at most this long. */

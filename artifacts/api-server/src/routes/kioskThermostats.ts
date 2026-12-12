@@ -18,7 +18,7 @@ router.get("/kiosk/thermostats", requireKioskPairing, async (req, res) => {
     res.json(await kioskThermostats(scope.householdId));
   } catch (err) {
     req.log.warn({ reason: err instanceof Error ? err.name : "unknown" }, "Kiosk thermostats failed");
-    res.json({ thermostats: [], alerts: [] });
+    res.json({ thermostats: [], alerts: [], needsParent: false });
   }
 });
 
