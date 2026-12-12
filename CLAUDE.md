@@ -836,8 +836,9 @@ is picked, and Talk answers "how's Liam's team doing?". Things to know:
   later. A finished season (`status.isActive === false`) doesn't ask for
   matchups at all.
 - ESPN has no official API. Leagues come from
-  `lm-api-reads.fantasy.espn.com/apps/fantasy/{sport}/seasons/{year}/segments/0/leagues/{id}`
-  (views `mSettings`+`mTeam`+`mStatus`, then `mMatchupScore`+`mBoxscore` for
+  `lm-api-reads.fantasy.espn.com/apis/v3/games/{sport}/seasons/{year}/segments/0/leagues/{id}`
+  (not `/apps/fantasy/…`, which answers with an HTML 403 that looks like a
+  block) (views `mSettings`+`mTeam`+`mStatus`, then `mMatchupScore`+`mScoreboard` for
   this week with an `X-Fantasy-Filter` header), kickoff times from the pro
   schedule (`/seasons/{year}?view=proTeamSchedules_wl`), and "Find my
   leagues" from the fan profile (`fan.api.espn.com/apis/v2/fans/{SWID}`,

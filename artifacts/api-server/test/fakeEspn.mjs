@@ -222,7 +222,12 @@ export function startFakeEspn(options = {}) {
       res.end(`{"pad":"${"x".repeat(11 * 1024 * 1024)}"}`);
       return;
     }
-    const sportMatch = /^\/apps\/fantasy\/(ffl|flb)\/seasons\/(\d{4})(?:\/segments\/0\/leagues\/(\d+))?$/.exec(url.pathname);
+    // Real ESPN answers its old /apps/fantasy/ path (which HomeHub used by mistake until December 2026) with an HTML 403.
+    if (url.pathname.startsWith("/apps/fantasy/")) {
+      res.writeHead(403, { "content-type": "text/html" }).end("<html><head><title>403 Forbidden</title></head></html>");
+      return;
+    }
+    const sportMatch = /^\/apis\/v3\/games\/(ffl|flb)\/seasons\/(\d{4})(?:\/segments\/0\/leagues\/(\d+))?$/.exec(url.pathname);
     const data = fakeEspnData({ ...options, sport: sportMatch?.[1] ?? "ffl", season: Number(sportMatch?.[2] ?? 2026), leagueId: sportMatch?.[3] });
     const cookie = req.headers.cookie ?? "";
     const loggedIn = cookie.includes(`espn_s2=${FAKE_LOGIN.espnS2}`) && cookie.includes(`SWID=${FAKE_LOGIN.swid}`);
@@ -255,9 +260,9 @@ export function startFakeEspn(options = {}) {
       });
       return;
     }
-    let match = /^\/apps\/fantasy\/(?:ffl|flb)\/seasons\/(\d{4})$/.exec(url.pathname);
+    let match = /^\/apis\/v3\/games\/(?:ffl|flb)\/seasons\/(\d{4})$/.exec(url.pathname);
     if (match) { send(data.proSchedule); return; }
-    match = /^\/apps\/fantasy\/(?:ffl|flb)\/seasons\/(\d{4})\/segments\/0\/leagues\/(\d+)$/.exec(url.pathname);
+    match = /^\/apis\/v3\/games\/(?:ffl|flb)\/seasons\/(\d{4})\/segments\/0\/leagues\/(\d+)$/.exec(url.pathname);
     if (match?.[2] === "555555") {
       res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ messages: ["You are not authorized to view this League."] }));
       return;

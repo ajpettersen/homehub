@@ -26,6 +26,12 @@ const SPORT_BY_PATH: Record<string, FantasySport> = { football: "ffl", basketbal
 export const SPORT_NAMES: Record<FantasySport, string> = { ffl: "football", fba: "basketball", flb: "baseball" };
 
 const DEFAULT_API_URL = "https://lm-api-reads.fantasy.espn.com";
+/**
+ * ESPN's read path for leagues and seasons, as the community espn-api library
+ * uses it. Not /apps/fantasy/…: that answers every request with an HTML 403,
+ * which looked like ESPN blocking HomeHub.
+ */
+const LEAGUE_PATH = "/apis/v3/games";
 const REQUEST_TIMEOUT_MS = 12_000;
 /** A real league's matchup with box scores can run a few MB (baseball's stat lines are long); anything bigger is refused, not parsed. */
 export const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
@@ -654,7 +660,7 @@ async function getProSchedule(sport: FantasySport, season: number, env: NodeJS.P
   const cached = proCache.get(key);
   if (cached && now - cached.at < PRO_SCHEDULE_TTL_MS) return cached.schedule;
   try {
-    const raw = await espnGet(`/apps/fantasy/${sport}/seasons/${season}`, [["view", "proTeamSchedules_wl"]], { env, step: "pro schedule" });
+    const raw = await espnGet(`${LEAGUE_PATH}/${sport}/seasons/${season}`, [["view", "proTeamSchedules_wl"]], { env, step: "pro schedule" });
     const schedule = parseProSchedule(raw);
     proCache.set(key, { at: now, schedule });
     return schedule;
@@ -665,7 +671,7 @@ async function getProSchedule(sport: FantasySport, season: number, env: NodeJS.P
 }
 
 async function fetchSnapshot(sport: FantasySport, season: number, leagueId: string, login: EspnLogin | null, env: NodeJS.ProcessEnv | undefined, now: number): Promise<LeagueSnapshot> {
-  const path = `/apps/fantasy/${sport}/seasons/${season}/segments/0/leagues/${leagueId}`;
+  const path = `${LEAGUE_PATH}/${sport}/seasons/${season}/segments/0/leagues/${leagueId}`;
   const leagueRaw = await espnGet(path, [["view", "mSettings"], ["view", "mTeam"], ["view", "mStatus"]], { login, env, step: "league" });
   const league = obj(leagueRaw);
   // ESPN sometimes answers an expired login with an empty league instead of a 401.
