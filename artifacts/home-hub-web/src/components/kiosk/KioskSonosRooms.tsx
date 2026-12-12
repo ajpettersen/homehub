@@ -386,7 +386,7 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
                         </span>
                         {busy === room.id ? <Loader2 className="h-7 w-7 shrink-0 animate-spin text-primary" /> : (
                           <span aria-hidden className={`relative h-8 w-14 shrink-0 rounded-full transition-colors ${on ? "bg-primary" : "bg-foreground/25"}`}>
-                            <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${on ? "left-7" : "left-1"}`} />
+                            <span className={`absolute top-1 h-6 w-6 rounded-full shadow transition-all ${on ? "left-7 bg-primary-foreground" : "left-1 bg-white"}`} />
                           </span>
                         )}
                       </button>
