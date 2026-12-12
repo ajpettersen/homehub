@@ -100,6 +100,11 @@ try {
         family_member_id integer, time text NOT NULL, days integer NOT NULL DEFAULT 0, on_date date,
         enabled boolean NOT NULL DEFAULT true, last_done_on date, created_at timestamptz NOT NULL DEFAULT now()
       );
+      CREATE TABLE household_stores (
+        id serial PRIMARY KEY, household_id integer NOT NULL, name text NOT NULL, address text, notes text,
+        is_default boolean NOT NULL DEFAULT false,
+        created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+      );
       CREATE TABLE grocery_lists (id serial PRIMARY KEY, name text NOT NULL, property_id integer NOT NULL, store_id integer);
       CREATE TABLE grocery_items (
         id serial PRIMARY KEY, list_id integer NOT NULL REFERENCES grocery_lists(id), name text NOT NULL,
