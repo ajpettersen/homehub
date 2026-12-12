@@ -346,7 +346,16 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   error be the reply (`musicBlockedBy`, `planMusic`'s `unknownPlayer`). The `/command` log
   line has `contextMs`, `modelMs` (per round), `moderationMs`, `actionMs`:
   numbers only. Recording stops 0.8 s after speech (1.2 s in the first
-  moments of talking).
+  moments of talking). **End of turn** (`lib/kioskTurn.ts`, shared microphone
+  only): after 0.35 s of quiet the clip so far is transcribed early. If
+  nothing more is said, that transcription is used (so the answer starts
+  about half a second sooner), finished words end the turn as soon as it's
+  back, and words that trail off ("remind me to", "…and") wait up to 1.6 s.
+  At most two early tries a turn (each is a short paid transcription).
+  `/voice/warm` also opens up to two Realtime connections ahead of the reply
+  when the screen's sound works (free until used, closed after 20 s). The
+  screen sends the last turn's end-of-speech → first-sound time as
+  `lastFirstAudioMs`, plus `earlyEnd` / `earlyTranscribe` flags.
 - **Like a smart speaker** (`lib/voiceDuck.ts`, `KioskVoice.tsx`):
   - Talking lowers the music to about a third (`POST /api/kiosk/voice/duck`,
     volume commands only, through the Music tab's limits) instead of pausing
@@ -357,11 +366,12 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     turned, regrouped or moved meanwhile; a volume or move from the Music tab
     forgets it (`forgetDuck`). A failed put-back is tried once more.
     A speaker whose volume can't be set is paused, as before.
-  - After an answer that worked it listens 4 s more for a follow-up without
-    the name (at most 3 in a row; a follow-up needs 0.25 s of unbroken talking
-    before anything is sent). Nobody speaks: it goes quiet. Plain actions
-    (music, timers, chores, reminders) don't listen again unless the reply
-    asks a question.
+  - **A conversation**: after every reply it listens for the next thing
+    without the name, 5 s after an answer (or a reply that asks something),
+    3 s after an action (timer, reminder, chore), up to 5 turns; a follow-up
+    needs 0.25 s of unbroken talking before anything is sent. Nobody speaks:
+    it goes quiet and the sheet is gone. Starting or moving music doesn't
+    listen again (the music would stay lowered), unless the reply asks.
   - **The sheet gets out of the way.** An action's sheet closes when its
     confirmation has been said (1.5 s with sound off); an answer's goes into
     the follow-up listen, shown only as the Talk button glowing "Anything
@@ -394,12 +404,19 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   only if the model's own transcript matches the text. Longer lines go in two
   parts (first sentence, then the rest; `speechParts`, with a copy in
   `lib/kioskAudio.ts` that a test keeps identical), made at the same time,
-  so the first plays while the rest is made. `/command` starts making the
+  so the first plays while the rest is made. The screen asks
+  `/voice/speak-stream`, which sends raw 24 kHz PCM as it's made, let out
+  only as far as the model's transcript so far matches the line
+  (`stillOnTheLine`, at most 0.6 s ahead of the words); `/voice/speak` still
+  sends whole WAVs (Settings' samples). `/command` starts making the
   reply's audio as soon as it's written (only when the screen says its sound
-  works, `speakAhead`); the screen's ask joins it. The shared call stops when
-  every screen waiting on it gives up, or after 6 s if none asked. Lines the server
-  didn't just write are moderated first. On any failure the tablet's own
-  voice says it. Its WebSocket must always have an `error` listener: an
+  works, `speakAhead`), alongside moderation: a `gate` keeps any of it from
+  being heard, shared or cached unless the line passes. The screen's ask
+  joins it. The shared call stops when every screen waiting on it gives up,
+  or after 6 s if none asked. Lines the server didn't write are moderated
+  before anything is made. On any failure the tablet's own voice says it.
+  The voice is asked to sound warm and conversational, at speed 1.1
+  (`SPEECH_SPEED`). Its WebSocket must always have an `error` listener: an
   unhandled one crashes the whole server. The SDK always connects with
   `wss`, so a local fake needs TLS (and `NODE_TLS_REJECT_UNAUTHORIZED=0`
   locally only).
@@ -417,7 +434,14 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   for the microphone (`openMicrophone` in `lib/kioskMic.ts`), so browser-pane
   tests never show the permission prompt. Production builds drop it. To test the screen
   flow, override `getUserMedia` in the page with an oscillator stream and stub
-  the `/transcribe` response; `/command` works for real.
+  the `/transcribe` response; `/command` works for real. Or run
+  `node artifacts/api-server/test/fake-openai.mjs` (port 5074) and start the
+  API with `AI_INTEGRATIONS_OPENAI_BASE_URL=https://127.0.0.1:5074/v1
+  NODE_TLS_REJECT_UNAUTHORIZED=0`: Realtime speech, moderation (anything
+  with "flagme" is flagged), transcription and the Responses API, with
+  roughly real timings (env vars in the file). Test the wall screen on
+  `localhost`, not `127.0.0.1`, if another session runs a HomeHub there
+  (pairing cookies are per host).
 - On the tablet, Fully Kiosk Browser needs Web Content Settings → Enable
   Microphone Access, and Android's microphone permission for the app.
 
