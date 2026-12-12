@@ -26,4 +26,12 @@ export interface Chore {
   rewardCents: number;
   bundleItems: string[];
   status: ChoreStatus;
+  /** A bonus chore any kid can take on the wall screen (no one assigned until then). */
+  upForGrabs?: boolean;
+  /** How many kids may take it (postings only). */
+  grabLimit?: number | null;
+  /** How many kids have taken it so far (postings only). */
+  grabsTaken?: number;
+  /** On a kid's copy, the posting it was taken from. */
+  grabbedFromId?: string | null;
 }

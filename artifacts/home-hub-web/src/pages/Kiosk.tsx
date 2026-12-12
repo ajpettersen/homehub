@@ -25,6 +25,7 @@ import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { BabysitterTab, useKioskBabysitter } from "@/components/kiosk/KioskBabysitter";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
 import { KidRequestSheet, KidRequestsBar, type KioskGroceryRequest, type KioskKid } from "@/components/kiosk/KidRequests";
+import { UpForGrabsSheet, type KioskPosting } from "@/components/kiosk/UpForGrabs";
 import {
   CalendarTab, PeopleDots, WORK_TITLE, WorkMark, calendarColors, colorOf, isWorkEvent, type CalendarColor, type KioskCalendar, type KioskEvent,
 } from "@/components/kiosk/KioskCalendar";
@@ -66,6 +67,8 @@ interface KioskSummary {
   kids?: KioskKid[];
   /** Kids' grocery requests waiting for a parent. */
   groceryRequests?: KioskGroceryRequest[];
+  /** Bonus chores a kid can take (migration 0077). */
+  upForGrabs?: KioskPosting[];
 }
 
 type Tab = "home" | "sitter" | "calendar" | "chores" | "meals" | "teams" | "music";
@@ -920,7 +923,8 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer }: {
 
 function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape: ScreenShape; onRefresh: () => void }) {
   const [rewardsOpen, setRewardsOpen] = useState(false);
-  const [kidSheet, setKidSheet] = useState<"reminder" | "grocery" | null>(null);
+  const [kidSheet, setKidSheet] = useState<"reminder" | "grocery" | "grab" | null>(null);
+  const postings = summary.upForGrabs ?? [];
   const points = summary.points?.kids.length ? summary.points : null;
   const kids = summary.kids ?? [];
   const rows = useMemo<PagedRow[]>(() => {
@@ -955,7 +959,9 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
 
   const sheet = rewardsOpen && points ? (
     <RewardsSheet points={points} compact={shape.compact} onClose={() => setRewardsOpen(false)} onRequested={onRefresh} />
-  ) : kidSheet && kids.length ? (
+  ) : kidSheet === "grab" && kids.length && postings.length ? (
+    <UpForGrabsSheet postings={postings} kids={kids} compact={shape.compact} onClose={() => setKidSheet(null)} onDone={onRefresh} />
+  ) : (kidSheet === "reminder" || kidSheet === "grocery") && kids.length ? (
     <KidRequestSheet mode={kidSheet} kids={kids} waiting={summary.groceryRequests ?? []} compact={shape.compact} onClose={() => setKidSheet(null)} onDone={onRefresh} />
   ) : null;
   if (rows.length === 0 && !points && !kids.length) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
@@ -969,12 +975,12 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
         {points && kids.length > 0 && shape.wide ? (
           <div className="flex shrink-0 items-center gap-4 border-b border-border/60">
             <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={() => setRewardsOpen(true)} /></div>
-            <KidRequestsBar inline waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} />
+            <KidRequestsBar inline waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />
           </div>
         ) : (
           <>
             {points && <PointsBar points={points} onOpen={() => setRewardsOpen(true)} />}
-            {kids.length > 0 && <KidRequestsBar waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} />}
+            {kids.length > 0 && <KidRequestsBar waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />}
           </>
         )}
         {rows.length === 0

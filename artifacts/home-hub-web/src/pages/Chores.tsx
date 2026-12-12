@@ -21,7 +21,7 @@ import { useActiveMember } from "@/context/ActiveMemberContext";
 import { usePreferences } from "@/context/PreferencesContext";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users } from "lucide-react";
+import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users, Gift } from "lucide-react";
 import { useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
 import { KidsPoints } from "@/components/kids/KidsPoints";
@@ -130,7 +130,13 @@ function ChoreCard({
 
         {/* Action Button / Status Icon */}
         <div className="pt-0.5 shrink-0">
-          {!isDone && !isPending && (
+          {chore.upForGrabs && (
+            // A posting is taken on the wall screen, never checked off itself.
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300 flex items-center justify-center" title="Up for grabs">
+              <Gift className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
+            </div>
+          )}
+          {!chore.upForGrabs && !isDone && !isPending && (
             <button
               onClick={onComplete}
               disabled={updating}
@@ -159,9 +165,16 @@ function ChoreCard({
         {/* Content */}
         <div className="flex-1 min-w-0">
           <div className="flex items-start justify-between gap-2 pointer-fine:gap-3">
-            <h3 className={`font-bold text-lg leading-snug break-words min-w-0 ${isDone ? "line-through text-muted-foreground" : "text-foreground"}`}>
-              {chore.title}
-            </h3>
+            <div className="min-w-0">
+              <h3 className={`font-bold text-lg leading-snug break-words min-w-0 ${isDone ? "line-through text-muted-foreground" : "text-foreground"}`}>
+                {chore.title}
+              </h3>
+              {chore.upForGrabs && (
+                <p className="mt-0.5 text-xs font-bold text-amber-700 dark:text-amber-300">
+                  Up for grabs · {chore.grabsTaken ?? 0} of {chore.grabLimit ?? 1} taken
+                </p>
+              )}
+            </div>
             {/* Right side badges / Delete */}
             <div className="flex items-center shrink-0 -my-2.5 -mr-2 pointer-fine:my-0 pointer-fine:mr-0 pointer-fine:gap-2">
               {assignee && showAssignee && (
@@ -360,6 +373,8 @@ function ChoreCard({
 // ── chore form (new and edit) ─────────────────────────────────────────────────
 
 const EVERY_KID = "__every_kid__";
+/** "Up for grabs": no one assigned; any kid takes it on the wall screen. */
+const UP_FOR_GRABS = "__up_for_grabs__";
 
 function ChoreForm({
   properties,
@@ -388,7 +403,8 @@ function ChoreForm({
   const [title, setTitle] = useState(initial?.title ?? "");
   const [propertyId, setPropertyId] = useState(initial?.propertyId ?? properties[0]?.id ?? "");
   const [frequency, setFrequency] = useState<Frequency>((initial?.frequency as Frequency) ?? "weekly");
-  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId ?? presetAssigneeId ?? "");
+  const [assigneeId, setAssigneeId] = useState(initial?.upForGrabs ? UP_FOR_GRABS : initial?.assigneeId ?? presetAssigneeId ?? "");
+  const [grabLimit, setGrabLimit] = useState(initial?.grabLimit ?? 1);
   const [dueDate, setDueDate] = useState(initial?.dueDate ?? "");
   const [rewardAmount, setRewardAmount] = useState(initial && initial.rewardCents > 0 ? (initial.rewardCents / 100).toFixed(2) : "");
   const [pointsAmount, setPointsAmount] = useState(String(initial?.points ?? 10));
@@ -398,14 +414,20 @@ function ChoreForm({
   const titleRef = useRef<HTMLInputElement>(null);
   const isPaid = Number(rewardAmount) > 0;
   const everyKid = assigneeId === EVERY_KID;
+  const upForGrabs = assigneeId === UP_FOR_GRABS;
+  // Editing, only a parent changes who it's for, how often it repeats, its
+  // points, reward or up-for-grabs settings (the server enforces the same).
+  const parentOnly = editing && !isParent;
+  // Only a parent posts one, and a kid's copy of a posting can't become one.
+  const canPost = isParent && !initial?.grabbedFromId;
   const kids = members.filter(member => member.role === "child");
   const eligibleAssignees = isPaid ? kids : members.filter(member => member.role !== "pet");
 
   React.useEffect(() => {
-    if (isPaid && !everyKid && !eligibleAssignees.some(member => String(member.id) === String(assigneeId))) {
+    if (isPaid && !everyKid && !upForGrabs && !eligibleAssignees.some(member => String(member.id) === String(assigneeId))) {
       setAssigneeId("");
     }
-  }, [isPaid, everyKid, assigneeId, eligibleAssignees]);
+  }, [isPaid, everyKid, upForGrabs, assigneeId, eligibleAssignees]);
 
   const handle = (e: React.FormEvent) => {
     e.preventDefault();
@@ -423,7 +445,7 @@ function ChoreForm({
       setFormError("Choose which child can earn this reward.");
       return;
     }
-    if (frequency === "once" && !dueDate) {
+    if (frequency === "once" && !dueDate && !upForGrabs) {
       setFormError("Pick the day it's due.");
       return;
     }
@@ -432,7 +454,11 @@ function ChoreForm({
       title: title.trim(),
       propertyId,
       frequency,
-      ...(everyKid ? { assignToAllKids: true } : { assigneeId: assigneeId || null }),
+      ...(upForGrabs
+        ? { upForGrabs: true, grabLimit }
+        : everyKid
+          ? { assignToAllKids: true }
+          : { assigneeId: assigneeId || null, ...(initial?.upForGrabs ? { upForGrabs: false } : {}) }),
       dueDate: dueDate || null,
       // Only a parent sets what a chore is worth; others leave it as it was.
       ...(isParent || !editing ? { points: Math.min(1000, Math.max(0, Math.round(Number(pointsAmount) || 0))) } : {}),
@@ -493,6 +519,19 @@ function ChoreForm({
               >
                 <CalendarClock className="w-4 h-4" aria-hidden="true" /> One-time task
               </button>
+              {canPost && kids.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFrequency("once");
+                    setAssigneeId(UP_FOR_GRABS);
+                    titleRef.current?.focus();
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-11 px-3 rounded-xl border-2 border-border bg-background text-sm font-bold text-foreground hover:border-foreground/40 transition-colors"
+                >
+                  <Gift className="w-4 h-4 text-amber-500" aria-hidden="true" /> Bonus up for grabs
+                </button>
+              )}
             </div>
           )}
 
@@ -523,15 +562,31 @@ function ChoreForm({
             {/* Assignee */}
             <div>
               <label htmlFor="chore-assignee" className={fieldLabel}>Assign to</label>
-              <select id="chore-assignee" value={assigneeId} onChange={e => setAssigneeId(e.target.value)} className={fieldInput} required={isPaid}>
+              <select id="chore-assignee" value={assigneeId} onChange={e => setAssigneeId(e.target.value)} className={`${fieldInput} disabled:opacity-60`} required={isPaid} disabled={parentOnly}>
                 <option value="">{isPaid ? "Choose a child" : "Anyone"}</option>
                 {kids.length > 1 && <option value={EVERY_KID}>Everyone (each kid does it)</option>}
+                {(canPost || upForGrabs) && kids.length > 0 && <option value={UP_FOR_GRABS}>Up for grabs (a kid takes it)</option>}
                 {eligibleAssignees.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
+              {parentOnly && (
+                <p className="mt-1.5 text-xs text-muted-foreground">Only a parent changes who it's for, how often it repeats, or its reward.</p>
+              )}
               {everyKid && (
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   {editing ? "Each kid who doesn't have it yet gets their own copy." : `Makes ${kids.length} chores, one for each kid.`}
                 </p>
+              )}
+              {upForGrabs && (
+                <div className="mt-2 space-y-1.5">
+                  <label htmlFor="chore-grab-limit" className="flex items-center justify-between gap-2 text-sm font-semibold text-foreground">
+                    How many kids can take it
+                    <select id="chore-grab-limit" value={grabLimit} disabled={parentOnly} onChange={e => setGrabLimit(Number(e.target.value))}
+                      className="min-h-11 rounded-xl border-2 border-border bg-background px-3 text-sm font-bold focus:outline-none focus:border-primary">
+                      {Array.from({ length: Math.min(10, Math.max(kids.length, grabLimit)) }, (_, i) => i + 1).map(n => <option key={n} value={n}>{n}</option>)}
+                    </select>
+                  </label>
+                  <p className="text-xs text-muted-foreground">Shows on the wall screen. A kid taps it, picks their name, and it becomes theirs for today.</p>
+                </div>
               )}
             </div>
           </div>
@@ -547,6 +602,7 @@ function ChoreForm({
                   role="radio"
                   aria-checked={frequency === f.value}
                   onClick={() => setFrequency(f.value)}
+                  disabled={parentOnly && frequency !== f.value}
                   className={`px-4 py-2 min-h-[44px] rounded-xl text-sm font-bold transition-all border-2 ${
                     frequency === f.value
                       ? "bg-foreground text-background border-foreground shadow-md"
@@ -617,8 +673,9 @@ function ChoreForm({
                 min="0"
                 step="0.01"
                 value={rewardAmount}
+                disabled={parentOnly}
                 onChange={e => setRewardAmount(e.target.value)}
-                className="w-full bg-background border-2 border-border rounded-xl pl-8 pr-4 py-3 min-h-11 font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all"
+                className="w-full bg-background border-2 border-border rounded-xl pl-8 pr-4 py-3 min-h-11 font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all disabled:opacity-60"
                 placeholder="0.00"
               />
             </div>
@@ -633,7 +690,7 @@ function ChoreForm({
                 <div key={i} className="flex items-center gap-2 bg-muted/50 px-3 py-2 min-h-11 rounded-xl border border-border/50">
                   <div className="w-1.5 h-1.5 rounded-full bg-primary/60 shrink-0" />
                   <span className="flex-1 text-sm font-medium text-foreground break-words min-w-0">{item}</span>
-                  <button type="button" onClick={() => removeBundleItem(i)} aria-label={`Remove ${item}`} className="p-2 min-h-11 min-w-[44px] flex items-center justify-center text-muted-foreground hover:text-destructive transition-colors rounded-lg shrink-0">
+                  <button type="button" onClick={() => removeBundleItem(i)} disabled={parentOnly && isPaid} aria-label={`Remove ${item}`} className="p-2 min-h-11 min-w-[44px] flex items-center justify-center text-muted-foreground hover:text-destructive transition-colors rounded-lg shrink-0">
                     <X className="w-4 h-4" />
                   </button>
                 </div>
@@ -643,6 +700,7 @@ function ChoreForm({
                   type="text"
                   value={newItem}
                   aria-label="New checklist item"
+                  disabled={parentOnly && isPaid}
                   onChange={e => setNewItem(e.target.value)}
                   onKeyDown={e => { if(e.key === 'Enter') { e.preventDefault(); addBundleItem(); } }}
                   placeholder="Add an item to the bundle..."
@@ -651,7 +709,7 @@ function ChoreForm({
                 <button
                   type="button"
                   onClick={addBundleItem}
-                  disabled={!newItem.trim()}
+                  disabled={!newItem.trim() || (parentOnly && isPaid)}
                   className="px-4 py-2 min-h-11 rounded-xl bg-muted text-foreground font-bold text-sm hover:bg-foreground hover:text-background transition-colors disabled:opacity-50 shrink-0"
                 >
                   Add
@@ -938,11 +996,15 @@ export default function Chores() {
       member: member as typeof member | null,
       chores: filteredChores.filter(chore => chore.assigneeId === member.id),
     }));
-    const unassigned = filteredChores.filter(chore => !chore.assigneeId || !people.some(member => member.id === chore.assigneeId));
-    // Under All Open every kid gets a column, so it's clear they have nothing; otherwise only columns with chores.
+    const postings = filteredChores.filter(chore => chore.upForGrabs);
+    const unassigned = filteredChores.filter(chore => !chore.upForGrabs && (!chore.assigneeId || !people.some(member => member.id === chore.assigneeId)));
+    // Every kid always gets a column (empty ones say so), whatever the filter:
+    // a kid with nothing due today used to drop off the page and looked deleted.
+    // "Mine" is the one exception: it's about the person using the app.
     return [
-      ...columns.filter(column => (filter === "all" && column.member?.role === "child") || column.chores.length > 0),
+      ...columns.filter(column => (filter !== "mine" && column.member?.role === "child") || column.chores.length > 0),
       ...(unassigned.length ? [{ key: "anyone", member: null, chores: unassigned }] : []),
+      ...(postings.length ? [{ key: "grabs", member: null, chores: postings }] : []),
     ];
   }, [members, filteredChores, filter]);
 
@@ -1147,7 +1209,7 @@ export default function Chores() {
       ) : (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-[repeat(auto-fit,minmax(20rem,1fr))] items-start">
           {choreColumns.map(column => (
-            <section key={column.key} aria-label={column.member ? `${column.member.name}'s chores` : "Chores for anyone"} className="min-w-0 space-y-3">
+            <section key={column.key} aria-label={column.member ? `${column.member.name}'s chores` : column.key === "grabs" ? "Up for grabs" : "Chores for anyone"} className="min-w-0 space-y-3">
               <h2 className="flex items-center gap-3 px-1">
                 {column.member ? (
                   <span
@@ -1157,12 +1219,16 @@ export default function Chores() {
                   >
                     {column.member.name.charAt(0)}
                   </span>
+                ) : column.key === "grabs" ? (
+                  <span className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300" aria-hidden="true">
+                    <Gift className="w-4 h-4" />
+                  </span>
                 ) : (
                   <span className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center bg-muted text-muted-foreground" aria-hidden="true">
                     <Users className="w-4 h-4" />
                   </span>
                 )}
-                <span className="font-serif text-xl font-bold text-foreground truncate" title={column.member?.name}>{column.member?.name ?? "Anyone"}</span>
+                <span className="font-serif text-xl font-bold text-foreground truncate" title={column.member?.name}>{column.member?.name ?? (column.key === "grabs" ? "Up for grabs" : "Anyone")}</span>
                 <span className="ml-auto rounded-lg bg-muted px-2 py-0.5 text-xs font-bold tabular-nums text-muted-foreground">{column.chores.length}</span>
               </h2>
               {column.member && (

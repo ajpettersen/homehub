@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { personStyle } from "@/lib/personColors";
 import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
 
@@ -40,12 +40,83 @@ function KidDot({ kid, size = "h-10 w-10 text-sm" }: { kid: KioskPointsKid; size
   );
 }
 
+// ── Room on the points line ────────────────────────────────────────────────
+// On a wide screen the kids' request buttons share the points line
+// (KidRequestsBar inline). They read `need`, the width every kid's stars and
+// the Rewards gift take, to drop their words when sharing would hide a kid.
+// It doesn't change with the buttons' words, so the two never chase each other.
+
+export interface PointsLineRoom {
+  /** Width for every kid's stars plus the Rewards gift (without its word or "+N"). */
+  need: number;
+}
+const NO_POINTS_LINE: PointsLineRoom = { need: 0 };
+let pointsLineRoom = NO_POINTS_LINE;
+const roomListeners = new Set<() => void>();
+function setPointsLineRoom(next: PointsLineRoom) {
+  if (next.need === pointsLineRoom.need) return;
+  pointsLineRoom = next;
+  roomListeners.forEach(listener => listener());
+}
+export function usePointsLineRoom(): PointsLineRoom {
+  return useSyncExternalStore(
+    listener => { roomListeners.add(listener); return () => { roomListeners.delete(listener); }; },
+    () => pointsLineRoom,
+  );
+}
+
+const KID_GAP = 16;
+const BUTTON_GAP = 12;
+/** What the word "Rewards" adds to its button, until it's been measured. */
+const REWARDS_WORD_GUESS = 100;
+
 /** One line above the Chores tab's list: each kid's stars and a Rewards button. */
 export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: () => void }) {
+  // Kids that don't fit wrap onto a hidden second line (never one cut in
+  // half), and a "+N" button says so and opens the sheet that lists everyone.
+  // Without it a kid just vanished from the screen. The word "Rewards" goes
+  // first, and shows only when every kid's stars fit with room to spare.
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLButtonElement | null>(null);
+  const rewardsRef = useRef<HTMLButtonElement | null>(null);
+  const wordWidth = useRef(REWARDS_WORD_GUESS);
+  const [hidden, setHidden] = useState(0);
+  const [rewardsWord, setRewardsWord] = useState(false);
+  const kidsKey = points.kids.map(kid => `${kid.memberId}:${kid.balance}`).join();
+
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const measure = () => {
+      const items = [...row.children] as HTMLElement[];
+      const top = items[0]?.offsetTop ?? 0;
+      const wrapped = items.filter(item => item.offsetTop > top).length;
+      const kidsWidth = items.reduce((sum, item) => sum + item.offsetWidth, 0) + Math.max(0, items.length - 1) * KID_GAP;
+      const more = moreRef.current;
+      const rewards = rewardsRef.current;
+      const wordShown = !!rewards?.dataset.word;
+      if (rewards && wordShown) wordWidth.current = rewards.offsetWidth - 48;
+      // The row's width without "+N" and without the word: what the kids can have.
+      const base = row.clientWidth + (more ? more.offsetWidth + BUTTON_GAP : 0) + (wordShown ? wordWidth.current : 0);
+      const spare = Math.floor(base - kidsWidth);
+      // Everyone fits once "+N" itself is gone: a kid it pushed off isn't hidden.
+      const nextHidden = spare >= 0 ? 0 : wrapped;
+      setHidden(current => (current === nextHidden ? current : nextHidden));
+      setRewardsWord(current => {
+        const next = current ? spare >= wordWidth.current - 4 : spare >= wordWidth.current + 4;
+        return current === next ? current : next;
+      });
+      setPointsLineRoom({ need: kidsWidth + (rewards ? 48 + BUTTON_GAP : 0) });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => { observer.disconnect(); setPointsLineRoom(NO_POINTS_LINE); };
+  }, [kidsKey, hidden, rewardsWord]);
+
   return (
-    <div className="@container flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: POINTS_BAR_HEIGHT }}>
-      {/* Kids that don't fit wrap onto a hidden second line: never one cut in half. */}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 overflow-hidden" style={{ height: POINTS_BAR_HEIGHT }}>
+    <div className="flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: POINTS_BAR_HEIGHT }}>
+      <div ref={rowRef} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 overflow-hidden" style={{ height: POINTS_BAR_HEIGHT }}>
         {points.kids.map(kid => (
           <span key={kid.memberId} className="flex shrink-0 items-center gap-1.5 text-xl font-bold tabular-nums" style={{ height: POINTS_BAR_HEIGHT }} aria-label={`${kid.name}: ${pts(kid.balance)}`}>
             <KidDot kid={kid} size="h-9 w-9 text-sm" />
@@ -54,10 +125,16 @@ export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: () 
           </span>
         ))}
       </div>
+      {hidden > 0 && (
+        <button ref={moreRef} type="button" onClick={onOpen} aria-label={`${hidden} more ${hidden === 1 ? "kid" : "kids"}' stars`}
+          className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-full bg-muted px-3 text-lg font-bold tabular-nums active:bg-muted/70">
+          +{hidden}
+        </button>
+      )}
       {points.rewards.length > 0 && (
-        <button type="button" onClick={onOpen} aria-label="Rewards" className="flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full bg-amber-100 px-3 text-lg font-bold text-amber-900 active:bg-amber-200 @[36rem]:px-5 dark:bg-amber-500/20 dark:text-amber-200">
-          {/* A narrow screen keeps the kids' stars and shows just the gift. */}
-          <Gift className="h-6 w-6" /> <span className="hidden @[36rem]:inline">Rewards</span>
+        <button ref={rewardsRef} type="button" onClick={onOpen} aria-label="Rewards" data-word={rewardsWord ? "1" : undefined}
+          className={`flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full bg-amber-100 text-lg font-bold text-amber-900 active:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-200 ${rewardsWord ? "px-5" : "px-3"}`}>
+          <Gift className="h-6 w-6 shrink-0" aria-hidden="true" />{rewardsWord && <span className="whitespace-nowrap">Rewards</span>}
         </button>
       )}
     </div>

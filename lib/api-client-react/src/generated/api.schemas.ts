@@ -1193,6 +1193,14 @@ export interface Chore {
   rewardCents: number;
   bundleItems: string[];
   status: ChoreStatus;
+  /** A bonus chore any kid can take on the wall screen (no one assigned until then). */
+  upForGrabs?: boolean;
+  /** How many kids may take it (postings only). */
+  grabLimit?: number | null;
+  /** How many kids have taken it so far (postings only). */
+  grabsTaken?: number;
+  /** On a kid's copy, the posting it was taken from. */
+  grabbedFromId?: string | null;
 }
 
 export type CreateChoreInputFrequency = typeof CreateChoreInputFrequency[keyof typeof CreateChoreInputFrequency];
@@ -1219,6 +1227,14 @@ export interface CreateChoreInput {
   bundleItems?: string[];
   /** Everyone has to do it. Makes one chore per kid (assigneeId is ignored). */
   assignToAllKids?: boolean;
+  /** Parent only. A bonus chore any kid can take on the wall screen; assigneeId is ignored. */
+  upForGrabs?: boolean;
+  /**
+     * How many kids may take it (default 1).
+     * @minimum 1
+     * @maximum 10
+     */
+  grabLimit?: number | null;
 }
 
 export type UpdateChoreInputFrequency = typeof UpdateChoreInputFrequency[keyof typeof UpdateChoreInputFrequency];
@@ -1245,6 +1261,14 @@ export interface UpdateChoreInput {
   bundleItems?: string[];
   /** Everyone has to do it. This chore stays with its kid (or goes to the oldest) and every other kid gets a copy. */
   assignToAllKids?: boolean;
+  /** Parent only. A bonus chore any kid can take on the wall screen; assigneeId is ignored. */
+  upForGrabs?: boolean;
+  /**
+     * How many kids may take it (default 1).
+     * @minimum 1
+     * @maximum 10
+     */
+  grabLimit?: number | null;
 }
 
 export interface CompleteChoreInput {

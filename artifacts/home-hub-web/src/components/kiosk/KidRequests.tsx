@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { BellPlus, Check, ChevronLeft, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { AlertCircle, BellPlus, Check, ChevronLeft, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { usePointsLineRoom } from "./KioskPoints";
 
-// Things a kid adds at the wall screen: their own reminder for today or
-// tomorrow, and a grocery request a parent approves in the app before it joins
+// Things a kid adds at the wall screen: their own reminder for a day in the
+// coming week, and a grocery request a parent approves in the app before it joins
 // the list. The kid picks their name; the server checks it's a child of the
 // household, that the words are short and plain, moderates them, and caps
 // how many a day. Speaking uses the same transcription (and limits) as Talk.
@@ -18,6 +19,74 @@ const RECORD_MS = 6_000;
 
 type Mode = "reminder" | "grocery";
 
+/** Days ahead a kid can pick for a reminder (server: KID_REMINDER_DAYS_AHEAD). */
+const DAYS_AHEAD = 6;
+const FAILED_SHOWN_MS = 60_000;
+
+// ── Sending without waiting ────────────────────────────────────────────────
+// The server moderates every request (a call to OpenAI) before saving it,
+// which takes a second or two. The kid shouldn't wait for that: the sheet
+// says "Sent!" at once, a grocery ask counts as waiting straight away, and
+// the request finishes in the background. Only if the server says no does a
+// quiet note appear on the Chores tab's request line.
+
+interface OutboxItem { id: number; mode: Mode; kidName: string; text: string; failed: string | null }
+let outbox: OutboxItem[] = [];
+let nextOutboxId = 1;
+const outboxListeners = new Set<() => void>();
+function setOutbox(next: OutboxItem[]) {
+  outbox = next;
+  outboxListeners.forEach(listener => listener());
+}
+function useOutbox(): OutboxItem[] {
+  return useSyncExternalStore(
+    listener => { outboxListeners.add(listener); return () => { outboxListeners.delete(listener); }; },
+    () => outbox,
+  );
+}
+function dropFromOutbox(id: number) {
+  setOutbox(outbox.filter(item => item.id !== id));
+}
+
+function sendKidRequest(mode: Mode, kid: KioskKid, text: string, body: Record<string, unknown>, onSent: () => void) {
+  const id = nextOutboxId++;
+  setOutbox([...outbox, { id, mode, kidName: kid.name, text, failed: null }]);
+  const fail = (message: string) => {
+    setOutbox(outbox.map(item => (item.id === id ? { ...item, failed: message } : item)));
+    window.setTimeout(() => dropFromOutbox(id), FAILED_SHOWN_MS);
+  };
+  fetch(mode === "reminder" ? "/api/kiosk/kid-reminders" : "/api/kiosk/grocery-requests", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).then(async response => {
+    if (response.ok) {
+      dropFromOutbox(id);
+      onSent();
+      return;
+    }
+    const answer = await response.json().catch(() => null) as { error?: string } | null;
+    fail(answer?.error ?? "Couldn't save. Try again.");
+  }).catch(() => fail("No connection. Try again in a moment."));
+}
+
+/** A request the server turned down, as one quiet line a kid can tap away. */
+function FailedNote({ item, iconOnly }: { item: OutboxItem; iconOnly: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={() => dropFromOutbox(item.id)}
+      aria-label={`"${item.text}" wasn't sent: ${item.failed}. Tap to dismiss.`}
+      title={item.failed ?? undefined}
+      className="flex min-h-12 min-w-12 max-w-[22rem] shrink items-center gap-2 rounded-full bg-red-100 px-3 text-base font-semibold text-red-900 active:bg-red-200 dark:bg-red-500/20 dark:text-red-100"
+    >
+      <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
+      {/* A long ask gives way, never "wasn't sent". */}
+      {!iconOnly && <span className="flex min-w-0"><span className="truncate">“{item.text}</span><span className="shrink-0 whitespace-pre">” wasn't sent</span></span>}
+    </button>
+  );
+}
+
 function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
   return (
     <span className={`flex shrink-0 items-center justify-center rounded-full font-bold text-white ${size}`} style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
@@ -27,24 +96,92 @@ function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
 }
 
 /**
- * One line on the Chores tab: kids add their own reminder or ask for groceries.
- * `inline` drops the line's own border and height so it can share the points
- * bar's line on a wide screen; the waiting count then rides on the grocery button.
+ * How much a line of buttons says, as room allows: 3 = everything
+ * ("2 waiting"), 2 = the buttons' words with bare counts, 1 = icons and
+ * counts, 0 = also just the icon on a "wasn't sent" note (inline only: the
+ * note says what failed, so it keeps its words longer than the buttons do).
+ * The width each level needs is measured while it shows; it steps down when
+ * that's more than the room, and back up only to a level known to fit.
+ * - On its own line: the room is the line.
+ * - Inline (sharing the points line): the room is what's left of the shared
+ *   line after every kid's stars, since every kid showing matters more than
+ *   the words.
  */
-export function KidRequestsBar({ waiting, onOpen, inline = false }: { waiting: number; onOpen: (mode: Mode) => void; inline?: boolean }) {
-  const button = "flex min-h-12 min-w-0 shrink items-center justify-center gap-2 rounded-full px-4 text-lg font-bold";
+const TOP_LEVEL = 3;
+
+function useWordsLevel(inline: boolean, content: string): [React.RefObject<HTMLDivElement | null>, number] {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [level, setLevel] = useState(TOP_LEVEL);
+  const needed = useRef([0, 0, 0, 0]);
+  const { need: pointsNeed } = usePointsLineRoom();
+
+  // New content (a count, a note): start from everything and measure again.
+  useLayoutEffect(() => { needed.current = [0, 0, 0, 0]; setLevel(TOP_LEVEL); }, [content]);
+
+  useLayoutEffect(() => {
+    const line = ref.current;
+    const shared = inline ? line?.parentElement : null;
+    if (!line) return;
+    const check = () => {
+      needed.current[level] = inline ? line.offsetWidth : line.scrollWidth;
+      const room = shared
+        ? shared.clientWidth - pointsNeed - (parseFloat(getComputedStyle(shared).columnGap) || 0)
+        : line.clientWidth;
+      if (needed.current[level] > room + 1) {
+        if (level > 0) setLevel(level - 1);
+      } else if (level < TOP_LEVEL && needed.current[level + 1] > 0 && needed.current[level + 1] <= room + 1) {
+        setLevel(level + 1);
+      }
+    };
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(shared ?? line);
+    return () => observer.disconnect();
+  }, [inline, level, pointsNeed, content]);
+  return [ref, level];
+}
+
+/**
+ * One line on the Chores tab: kids add their own reminder, ask for groceries,
+ * or take a chore that's up for grabs. `inline` drops the line's own border
+ * and height so it can share the points bar's line on a wide screen.
+ */
+export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs = 0, onGrab }: {
+  waiting: number; onOpen: (mode: Mode) => void; inline?: boolean;
+  /** Bonus chores up for grabs (components/kiosk/UpForGrabs.tsx); the button shows only when there are some. */
+  grabs?: number; onGrab?: () => void;
+}) {
+  const items = useOutbox();
+  // Asks still on their way count as waiting already.
+  const waiting = saved + items.filter(item => item.mode === "grocery" && !item.failed).length;
+  const failed = items.filter(item => item.failed).slice(-1)[0];
+  const showGrabs = grabs > 0 && !!onGrab;
+  const [lineRef, level] = useWordsLevel(inline, `${waiting}|${showGrabs ? grabs : 0}|${failed?.id ?? ""}`);
+  // Buttons keep their size: when room runs out the words go, never half a word.
+  const words = level >= 2;
+  const button = "flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full px-4 text-lg font-bold";
+  const badge = "shrink-0 rounded-full px-2.5 text-base tabular-nums";
   return (
-    <div className={`flex shrink-0 items-center gap-3 ${inline ? "" : "@container border-b border-border/60"}`} style={inline ? undefined : { height: KID_BAR_HEIGHT }}>
-      <button type="button" onClick={() => onOpen("reminder")} className={`${button} bg-sky-100 text-sky-900 active:bg-sky-200 dark:bg-sky-500/20 dark:text-sky-100`}>
-        <BellPlus className="h-6 w-6 shrink-0" /> <span className="truncate">My reminder</span>
+    <div
+      ref={lineRef}
+      className={`flex min-w-0 items-center gap-3 overflow-hidden ${inline ? "shrink-0" : "shrink-0 border-b border-border/60"}`}
+      style={inline ? undefined : { height: KID_BAR_HEIGHT }}
+    >
+      <button type="button" onClick={() => onOpen("reminder")} aria-label="My reminder" className={`${button} bg-sky-100 text-sky-900 active:bg-sky-200 dark:bg-sky-500/20 dark:text-sky-100`}>
+        <BellPlus className="h-6 w-6 shrink-0" aria-hidden="true" />{words && <span>My reminder</span>}
       </button>
-      <button type="button" onClick={() => onOpen("grocery")} className={`${button} bg-emerald-100 text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100`} aria-label={waiting > 0 ? `Grocery ask, ${waiting} waiting` : undefined}>
-        <ShoppingCart className="h-6 w-6 shrink-0" /> <span className="truncate">Grocery ask</span>
-        {inline && waiting > 0 && <span className="shrink-0 rounded-full bg-emerald-700/15 px-2.5 text-base tabular-nums dark:bg-emerald-300/20">{waiting} waiting</span>}
+      <button type="button" onClick={() => onOpen("grocery")} className={`${button} bg-emerald-100 text-emerald-900 active:bg-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-100`} aria-label={waiting > 0 ? `Grocery ask, ${waiting} waiting` : "Grocery ask"}>
+        <ShoppingCart className="h-6 w-6 shrink-0" aria-hidden="true" />{words && <span>Grocery ask</span>}
+        {waiting > 0 && <span className={`${badge} bg-emerald-700/15 dark:bg-emerald-300/20`}>{waiting}{level === 3 && " waiting"}</span>}
       </button>
-      {!inline && waiting > 0 && (
-        <span className="ml-auto hidden shrink-0 truncate text-lg text-muted-foreground @[34rem]:inline">{waiting} grocery {waiting === 1 ? "ask" : "asks"} waiting</span>
+      {showGrabs && (
+        <button type="button" onClick={onGrab} aria-label={`Up for grabs, ${grabs}`} className={`${button} bg-amber-100 text-amber-900 active:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-100`}>
+          <Hand className="h-6 w-6 shrink-0" aria-hidden="true" />{words && <span>Up for grabs</span>}
+          <span className={`${badge} bg-amber-700/15 dark:bg-amber-300/20`}>{grabs}</span>
+        </button>
       )}
+      {/* The ask in the note gives way first, then the buttons' words; sharing the points line, its words go last of all. */}
+      {failed && <FailedNote item={failed} iconOnly={inline && level === 0} />}
     </div>
   );
 }
@@ -81,7 +218,7 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
   const title = step.kind === "who"
     ? "Who is it for?"
     : step.kind === "done"
-      ? (mode === "reminder" ? "Reminder added" : "Asked!")
+      ? (mode === "reminder" ? "Reminder sent!" : "Asked!")
       : mode === "reminder" ? `${step.kid.name}'s reminder` : `${step.kid.name} wants…`;
 
   return (
@@ -130,7 +267,8 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
             mode={mode}
             kid={step.kid}
             waiting={waiting.filter(request => request.personName === step.kid.name)}
-            onSaved={(text, when) => { setStep({ kind: "done", kid: step.kid, text, when }); onDone(); }}
+            onDone={onDone}
+            onSaved={(text, when) => setStep({ kind: "done", kid: step.kid, text, when })}
           />
         )}
 
@@ -235,49 +373,49 @@ function useSpeakToText(onText: (text: string) => void) {
   return { state, error, start, stop };
 }
 
-function WriteStep({ mode, kid, waiting, onSaved }: {
-  mode: Mode; kid: KioskKid; waiting: KioskGroceryRequest[]; onSaved: (text: string, when: string | null) => void;
+/** "Today", "Tomorrow", then the weekday ("Sat"), for `offset` days from now on the screen's clock. */
+function dayLabel(offset: number, long = false): string {
+  if (offset === 0) return "Today";
+  if (offset === 1) return "Tomorrow";
+  const date = new Date();
+  date.setDate(date.getDate() + offset);
+  return date.toLocaleDateString(undefined, { weekday: long ? "long" : "short" });
+}
+
+/** How the done step says when: "today at 4:30 PM", "on Saturday at 9:00 AM". */
+function whenLabel(offset: number, time: string): string {
+  const day = offset <= 1 ? dayLabel(offset).toLowerCase() : `on ${dayLabel(offset, true)}`;
+  return `${day} at ${timeLabel(time)}`;
+}
+
+function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
+  mode: Mode; kid: KioskKid; waiting: KioskGroceryRequest[]; onSaved: (text: string, when: string | null) => void; onDone: () => void;
 }) {
   const [text, setText] = useState("");
   // Late in the evening, today is nearly over: start on tomorrow morning.
   const late = new Date().getHours() >= 22;
-  const [day, setDay] = useState<"today" | "tomorrow">(late ? "tomorrow" : "today");
+  const [day, setDay] = useState(late ? 1 : 0);
   const [time, setTime] = useState(() => (late ? "07:30" : nextHalfHour()));
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const speak = useSpeakToText(words => { setText(words); setError(null); });
+  const speak = useSpeakToText(words => setText(words));
+  const items = useOutbox();
   const trimmed = text.trim();
+  // Asks of this kid's still on their way show as waiting too.
+  const waitingNow = [...waiting.map(request => request.text), ...items.filter(item => item.mode === "grocery" && !item.failed && item.kidName === kid.name).map(item => item.text)];
 
-  const save = async () => {
-    if (!trimmed || saving) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const response = mode === "reminder"
-        ? await fetch("/api/kiosk/kid-reminders", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ memberId: kid.id, title: trimmed, day, time, timezone: getResolvedTimeZone() }),
-        })
-        : await fetch("/api/kiosk/grocery-requests", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ memberId: kid.id, text: trimmed }),
-        });
-      const body = await response.json().catch(() => null) as { error?: string; title?: string; text?: string } | null;
-      if (!response.ok) { setError(body?.error ?? "Couldn't save. Try again."); return; }
-      onSaved(body?.title ?? body?.text ?? trimmed, mode === "reminder" ? `${day} at ${timeLabel(time)}` : null);
-    } catch {
-      setError("No connection. Try again in a moment.");
-    } finally {
-      setSaving(false);
-    }
+  // Says "Sent!" straight away; the server's checks finish in the background.
+  const save = () => {
+    if (!trimmed) return;
+    const body = mode === "reminder"
+      ? { memberId: kid.id, title: trimmed, day, time, timezone: getResolvedTimeZone() }
+      : { memberId: kid.id, text: trimmed };
+    sendKidRequest(mode, kid, trimmed, body, onDone);
+    onSaved(trimmed, mode === "reminder" ? whenLabel(day, time) : null);
   };
 
-  const segment = (active: boolean) => `min-h-14 flex-1 rounded-2xl px-4 text-xl font-bold ${active ? "bg-foreground text-background" : "bg-muted text-foreground active:bg-muted-foreground/20"}`;
+  const segment = (active: boolean) => `min-h-14 min-w-0 rounded-2xl px-2 text-lg font-bold ${active ? "bg-foreground text-background" : "bg-muted text-foreground active:bg-muted-foreground/20"}`;
 
   return (
-    <form className="flex min-h-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); void save(); }}>
+    <form className="flex min-h-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); save(); }}>
       <div className="flex items-center gap-3">
         <input
           autoFocus
@@ -302,34 +440,43 @@ function WriteStep({ mode, kid, waiting, onSaved }: {
       {speak.state === "recording" && <p className="text-xl text-muted-foreground">Listening… tap the square when you're done.</p>}
 
       {mode === "reminder" && (
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex min-w-[16rem] flex-1 gap-2" role="radiogroup" aria-label="Which day">
-            <button type="button" role="radio" aria-checked={day === "today"} onClick={() => setDay("today")} className={segment(day === "today")}>Today</button>
-            <button type="button" role="radio" aria-checked={day === "tomorrow"} onClick={() => setDay("tomorrow")} className={segment(day === "tomorrow")}>Tomorrow</button>
-          </div>
-          <label className="flex items-center gap-3 text-xl font-bold">
+        // Today, tomorrow and the five days after: one row of seven. Each
+        // column is at least as wide as its word, so "Tomorrow" is never cut.
+        <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${DAYS_AHEAD + 1},minmax(max-content,1fr))` }} role="radiogroup" aria-label="Which day">
+          {Array.from({ length: DAYS_AHEAD + 1 }, (_, offset) => (
+            <button key={offset} type="button" role="radio" aria-checked={day === offset} aria-label={dayLabel(offset, true)}
+              onClick={() => setDay(offset)} className={segment(day === offset)}>
+              <span className="block whitespace-nowrap">{dayLabel(offset)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {mode === "grocery" && waitingNow.length > 0 && (
+        <p className="truncate text-xl text-muted-foreground">Already waiting: {waitingNow.join(", ")}</p>
+      )}
+
+      {speak.error && <p role="alert" className="truncate text-lg font-semibold text-destructive">{speak.error}</p>}
+
+      {/* The time shares the last row with the button: a shorter sheet stays clear of the on-screen keyboard. */}
+      <div className="flex items-center gap-3">
+        {mode === "reminder" && (
+          <label className="flex shrink-0 items-center gap-3 text-xl font-bold">
             at
             <input
               type="time"
               value={time}
               required
               onChange={event => setTime(event.target.value)}
-              className="min-h-14 rounded-2xl border-2 border-border bg-background px-4 text-xl font-bold focus:border-primary focus:outline-none"
+              className="min-h-16 rounded-2xl border-2 border-border bg-background px-4 text-xl font-bold focus:border-primary focus:outline-none"
             />
           </label>
-        </div>
-      )}
-
-      {mode === "grocery" && waiting.length > 0 && (
-        <p className="truncate text-xl text-muted-foreground">Already waiting: {waiting.map(request => request.text).join(", ")}</p>
-      )}
-
-      {(error || speak.error) && <p role="alert" className="truncate text-lg font-semibold text-destructive">{error ?? speak.error}</p>}
-
-      <button type="submit" disabled={!trimmed || saving || speak.state !== "idle"} className="flex min-h-16 items-center justify-center gap-3 rounded-full bg-primary px-10 text-2xl font-bold text-primary-foreground disabled:opacity-50">
-        {saving ? <Loader2 className="h-7 w-7 animate-spin" /> : <Check className="h-7 w-7" />}
-        {mode === "reminder" ? "Add reminder" : "Ask a parent"}
-      </button>
+        )}
+        <button type="submit" disabled={!trimmed || speak.state !== "idle"} className="flex min-h-16 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-2xl font-bold text-primary-foreground disabled:opacity-50">
+          <Check className="h-7 w-7 shrink-0" />
+          <span className="truncate">{mode === "reminder" ? "Add reminder" : "Ask a parent"}</span>
+        </button>
+      </div>
     </form>
   );
 }

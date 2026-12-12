@@ -1,3 +1,5 @@
+import { PARENT_ONLY_MESSAGE, parentOnlyChange } from "../lib/choreEditRules";
+import { grabsFor, parseGrabFields } from "../lib/choreGrabs";
 import { Router } from "express";
 import { db } from "@workspace/db";
 import {
@@ -33,6 +35,8 @@ function formatChore(
   assigneeColor: string | null,
   propertyName: string,
   today: string,
+  /** For an "up for grabs" posting: how many kids have taken it. */
+  grabsTaken = 0,
 ) {
   const isOverdue =
     !chore.completedAt &&
@@ -57,6 +61,10 @@ function formatChore(
     rewardCents: chore.rewardCents,
     bundleItems: chore.bundleItems,
     status: chore.status,
+    upForGrabs: chore.upForGrabs,
+    grabLimit: chore.upForGrabs ? chore.grabLimit ?? 1 : null,
+    grabsTaken: chore.upForGrabs ? grabsTaken : 0,
+    grabbedFromId: chore.grabbedFromId ? String(chore.grabbedFromId) : null,
   };
 }
 
@@ -265,9 +273,10 @@ router.get("/chores", async (req, res) => {
       return !r.chore.completedAt;
     });
 
+    const grabs = await grabsFor(db, filtered.filter(r => r.chore.upForGrabs).map(r => r.chore.id));
     res.json(
       filtered.map((r) =>
-        formatChore(r.chore, r.assigneeName ?? null, r.assigneeColor ?? null, r.propertyName ?? "", choreToday),
+        formatChore(r.chore, r.assigneeName ?? null, r.assigneeColor ?? null, r.propertyName ?? "", choreToday, grabs.get(r.chore.id)?.length ?? 0),
       ),
     );
   } catch (err) {
@@ -280,7 +289,24 @@ router.post("/chores", async (req, res) => {
   try {
     const choreToday = requestToday(req.query.timezone) ?? dateInMaintenanceTimeZone("UTC");
     const scope = getApprovedHouseholdScope(res);
-    const { title, assigneeId, propertyId, frequency, dueDate, points, rewardCents, bundleItems, assignToAllKids } = req.body;
+    const { title, assigneeId, propertyId, frequency, dueDate, points, rewardCents, bundleItems, assignToAllKids, upForGrabs, grabLimit } = req.body;
+
+    // "Up for grabs": a bonus chore any kid can take at the wall screen. A
+    // parent's call, like points: it has no one assigned until a kid takes it.
+    const grab = parseGrabFields(upForGrabs, grabLimit);
+    if (!grab.ok) {
+      res.status(400).json({ error: grab.error });
+      return;
+    }
+    const posting = grab.value.upForGrabs;
+    if (posting && !isApprovedLinkedAdultScope(scope)) {
+      res.status(403).json({ error: "Only a parent can put a chore up for grabs" });
+      return;
+    }
+    if (posting && assignToAllKids === true) {
+      res.status(400).json({ error: "A chore is either up for grabs or for everyone, not both" });
+      return;
+    }
 
     if (!title || !propertyId || !frequency) {
       res.status(400).json({ error: "title, propertyId, frequency required" });
@@ -311,7 +337,7 @@ router.post("/chores", async (req, res) => {
       return;
     }
 
-    const assignee = await resolveAssigneeId(assigneeId, scope.householdId);
+    const assignee = posting ? { ok: true as const, value: null } : await resolveAssigneeId(assigneeId, scope.householdId);
     if (!assignee.ok) {
       res.status(assignee.status).json({
         error: assignee.status === 400 ? "Invalid assigneeId" : "Unauthorized assignee",
@@ -328,7 +354,8 @@ router.post("/chores", async (req, res) => {
       res.status(400).json({ error: parsedPoints.error });
       return;
     }
-    if ((paidFields.reward ?? 0) > 0 && !everyKid) {
+    // A paid posting gets its kid when one takes it.
+    if ((paidFields.reward ?? 0) > 0 && !everyKid && !posting) {
       if (assignee.value === null) {
         res.status(400).json({ error: "Paid chores require a child assignee" });
         return;
@@ -360,6 +387,8 @@ router.post("/chores", async (req, res) => {
         rewardCents: paidFields.reward ?? 0,
         bundleItems: paidFields.bundleItems ?? [],
         status: "open",
+        upForGrabs: posting,
+        grabLimit: grab.value.grabLimit,
       })))
       .returning();
 
@@ -398,7 +427,12 @@ router.put("/chores/:id", async (req, res) => {
       res.status(404).json({ error: "Not found" });
       return;
     }
-    const { title, assigneeId, propertyId, frequency, dueDate, points, rewardCents, bundleItems, assignToAllKids } = req.body;
+    const { title, assigneeId, propertyId, frequency, dueDate, points, rewardCents, bundleItems, assignToAllKids, upForGrabs, grabLimit } = req.body;
+    const grab = upForGrabs === undefined ? null : parseGrabFields(upForGrabs, grabLimit);
+    if (grab && !grab.ok) {
+      res.status(400).json({ error: grab.error });
+      return;
+    }
     if (frequency !== undefined && !parseFrequency(frequency)) {
       res.status(400).json({ error: `frequency must be one of ${CHORE_FREQUENCIES.join(", ")}` });
       return;
@@ -430,15 +464,21 @@ router.put("/chores/:id", async (req, res) => {
       res.status(409).json({ error: "A submitted or approved paid chore cannot be edited" });
       return;
     }
-    // Only a parent changes what a chore is worth, or who earns its points.
+    const posting = grab?.ok ? grab.value.upForGrabs : existing.upForGrabs;
+    // Only a parent changes what a chore is worth, how often it comes back,
+    // who earns it, or whether it's up for grabs (lib/choreEditRules.ts).
     if (!isApprovedLinkedAdultScope(scope)) {
-      const pointsChange = points !== undefined && Number(points) !== existing.points;
-      const assigneeChange = existing.points > 0 && (assignToAllKids === true
-        || (assigneeId !== undefined && String(assigneeId ?? "") !== String(existing.assigneeId ?? "")));
-      if (pointsChange || assigneeChange) {
-        res.status(403).json({ error: "Only a parent can change a chore's points or who earns them" });
+      const forbidden = parentOnlyChange(existing, req.body ?? {});
+      if (forbidden) {
+        res.status(403).json({ error: PARENT_ONLY_MESSAGE[forbidden] });
         return;
       }
+    }
+    if (posting && (existing.grabbedFromId !== null || assignToAllKids === true)) {
+      res.status(400).json({ error: existing.grabbedFromId !== null
+        ? "This one was already taken from the up-for-grabs list"
+        : "A chore is either up for grabs or for everyone, not both" });
+      return;
     }
     const paidFields = parsePaidChoreFields(rewardCents, bundleItems);
     if ("error" in paidFields) {
@@ -465,7 +505,7 @@ router.put("/chores/:id", async (req, res) => {
     }
 
     let resolvedAssigneeId: number | null | undefined;
-    if (assigneeId !== undefined) {
+    if (assigneeId !== undefined && !posting) {
       const assignee = await resolveAssigneeId(assigneeId, scope.householdId);
       if (!assignee.ok) {
         res.status(assignee.status).json({
@@ -487,10 +527,12 @@ router.put("/chores/:id", async (req, res) => {
       const current = assigneeId !== undefined ? resolvedAssigneeId : existing.assigneeId;
       resolvedAssigneeId = current != null && everyKid.includes(current) ? current : everyKid[0];
     }
-    const resultingAssignee = assigneeId !== undefined || everyKid
+    // A posting has no one assigned until a kid takes it.
+    if (posting) resolvedAssigneeId = null;
+    const resultingAssignee = assigneeId !== undefined || everyKid || posting
       ? resolvedAssigneeId
       : existing.assigneeId;
-    if (resultingReward > 0) {
+    if (resultingReward > 0 && !posting) {
       if (resultingAssignee == null) {
         res.status(400).json({ error: "Paid chores require a child assignee" });
         return;
@@ -511,7 +553,8 @@ router.put("/chores/:id", async (req, res) => {
       .update(choresTable)
       .set({
         ...(title !== undefined && { title }),
-        ...((assigneeId !== undefined || everyKid) && { assigneeId: resolvedAssigneeId }),
+        ...((assigneeId !== undefined || everyKid || posting) && { assigneeId: resolvedAssigneeId }),
+        ...(grab?.ok && { upForGrabs: grab.value.upForGrabs, grabLimit: grab.value.grabLimit }),
         ...(propertyIdNum !== undefined && { propertyId: propertyIdNum }),
         ...(frequency !== undefined && { frequency }),
         ...(parsedDue.value !== undefined && { dueDate: parsedDue.value }),
@@ -570,7 +613,8 @@ router.put("/chores/:id", async (req, res) => {
       return;
     }
     const row = rows[0];
-    res.json(formatChore(row.chore, row.assigneeName ?? null, row.assigneeColor ?? null, row.propertyName ?? "", choreToday));
+    const taken = row.chore.upForGrabs ? (await grabsFor(db, [row.chore.id])).get(row.chore.id)?.length ?? 0 : 0;
+    res.json(formatChore(row.chore, row.assigneeName ?? null, row.assigneeColor ?? null, row.propertyName ?? "", choreToday, taken));
   } catch (err) {
     req.log.error({ err }, "Failed to update chore");
     res.status(500).json({ error: "Internal server error" });
@@ -646,6 +690,25 @@ router.delete("/chores/:id", async (req, res) => {
       return;
     }
 
+    // "Up for grabs": the copies a kid took are the record of who took a spot
+    // (lib/choreGrabs.ts counts them). Only a parent removes a posting or an
+    // untouched copy, and a copy that was checked off is never removed, or
+    // the same kid could take the spot again and earn its points twice.
+    const [target] = await db.select({
+      upForGrabs: choresTable.upForGrabs, grabbedFromId: choresTable.grabbedFromId,
+      completedAt: choresTable.completedAt, status: choresTable.status,
+    }).from(choresTable).where(and(eq(choresTable.id, id), inArray(choresTable.propertyId, scope.propertyIds))).limit(1);
+    if (target && (target.upForGrabs || target.grabbedFromId !== null)) {
+      if (!isApprovedLinkedAdultScope(scope)) {
+        res.status(403).json({ error: "Only a parent can remove an up-for-grabs chore" });
+        return;
+      }
+      if (target.grabbedFromId !== null && (target.completedAt || target.status !== "open")) {
+        res.status(409).json({ error: "A finished bonus chore stays on record" });
+        return;
+      }
+    }
+
     const [rewardTransaction] = await db
       .select({ id: walletTransactionsTable.id })
       .from(walletTransactionsTable)
@@ -698,6 +761,11 @@ export async function markChoreComplete(
       inArray(choresTable.propertyId, scope.propertyIds),
     )).limit(1).for("update");
     if (!existing) return { kind: "missing" } as const;
+    // An "up for grabs" posting is never checked off itself: a kid takes it
+    // first and checks off their own copy (lib/choreGrabs.ts).
+    if (existing.upForGrabs) {
+      return { kind: "conflict", error: "That one's up for grabs: take it on the wall screen first" } as const;
+    }
     if (existing.rewardCents > 0 && existing.status === "approved") {
       return { kind: "conflict", error: "Paid chore reward has already been approved" } as const;
     }
@@ -769,7 +837,8 @@ router.post("/chores/:id/complete", async (req, res) => {
       return;
     }
     const row = rows[0];
-    res.json(formatChore(row.chore, row.assigneeName ?? null, row.assigneeColor ?? null, row.propertyName ?? "", choreToday));
+    const taken = row.chore.upForGrabs ? (await grabsFor(db, [row.chore.id])).get(row.chore.id)?.length ?? 0 : 0;
+    res.json(formatChore(row.chore, row.assigneeName ?? null, row.assigneeColor ?? null, row.propertyName ?? "", choreToday, taken));
   } catch (err) {
     req.log.error({ err }, "Failed to complete chore");
     res.status(500).json({ error: "Internal server error" });

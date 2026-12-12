@@ -36,6 +36,8 @@ import { markChoreComplete, reopenDueChoresIn } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
 import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
+import { grabChore, openPostings } from "../lib/choreGrabs";
+import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { reminderIsOn } from "../lib/reminders";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
@@ -121,10 +123,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const weekEnd = addMaintenanceDays(weekStart, 6);
     const inThirtyDays = addMaintenanceDays(today, 30);
 
+    const noProperties = scope.propertyIds.length === 0;
+    // A daily chore checked off yesterday is today's chore again, even if
+    // nobody has opened the app's chore list since. Started first and awaited
+    // just before chores are read, so it overlaps the other lookups.
+    const reopened = noProperties ? Promise.resolve() : reopenDueChoresIn(scope.propertyIds)
+      .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"); });
+
     const feeds = await getKioskFeedConfig(scope.householdId);
     const calendarSources = feeds.calendars;
 
-    const noProperties = scope.propertyIds.length === 0;
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
     const display = getDisplaySettings(scope.householdId);
     const theme = getHouseholdTheme(scope.householdId);
@@ -142,12 +150,6 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       eq(groceryRequestsTable.status, "pending"),
     )).orderBy(groceryRequestsTable.createdAt).limit(30)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load grocery requests"); return []; });
-    // A daily chore checked off yesterday is today's chore again, even if
-    // nobody has opened the app's chore list since.
-    if (!noProperties) {
-      await reopenDueChoresIn(scope.propertyIds)
-        .catch(err => req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"));
-    }
     // Recess time and school lunch menus (Settings → Calendar & weather). Like
     // the photo, a problem here never takes the screen down.
     const school = getSchoolSettings(scope.householdId)
@@ -156,6 +158,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         lunches: settings.lunchMenus.length ? await getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1)) : [],
       }))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
+    // Bonus chores a kid can take (lib/choreGrabs.ts).
+    const upForGrabs = openPostings(scope.propertyIds)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load up-for-grabs chores"); return []; });
+    await reopened;
     const [members, chores, maintenance, meals, calendar, weather, photo, hatch, reminders] = await Promise.all([
       db.select({
         id: familyMembersTable.id,
@@ -240,6 +246,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       kids: members.filter(member => member.role === "child").map(member => ({
         id: String(member.id), name: member.name, color: member.color, initials: member.initials,
       })),
+      upForGrabs: await upForGrabs,
       groceryRequests: (await groceryRequests).map(request => ({
         id: String(request.id),
         text: request.text,
@@ -316,7 +323,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         : { configured: true, events: calendar.events, failedCalendars: calendar.errors, pending: calendar.pending },
     });
   } catch (err) {
-    req.log.error({ err }, "Failed to build kiosk summary");
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to build kiosk summary");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -351,7 +358,7 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
     }
     res.json({ ok: true, status: result.status, pointsEarned: result.pointsEarned });
   } catch (err) {
-    req.log.error({ err }, "Failed to complete chore from the wall screen");
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to complete chore from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -420,6 +427,41 @@ router.post("/kiosk/kid-reminders", requireKioskPairing, async (req, res) => {
     res.status(201).json({ ok: true, id: String(result.id), onDate: result.onDate, title: result.title });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to add a kid's reminder from the wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// A kid takes an "up for grabs" bonus chore: they get their own copy, due
+// today, to check off like any chore. Taking a spot moves no points; checking
+// the copy off earns them as usual (paid ones wait for a parent).
+router.post("/kiosk/chores/:id/grab", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const postingId = Number(req.params.id);
+    const memberId = Number(req.body?.memberId);
+    const timeZone = resolveMaintenanceTimeZone(req.body?.timezone);
+    if (!Number.isInteger(postingId) || postingId <= 0 || !Number.isInteger(memberId) || memberId <= 0 || !timeZone) {
+      res.status(400).json({ error: "Invalid request" });
+      return;
+    }
+    if (!takeVoiceSlot(SCREEN_REQUEST_LIMITS, scope.householdId)) {
+      res.status(429).json({ error: "Slow down a little and try again in a minute." });
+      return;
+    }
+    const result = await grabChore({
+      householdId: scope.householdId,
+      propertyIds: scope.propertyIds,
+      postingId,
+      memberId,
+      today: dateInMaintenanceTimeZone(timeZone),
+    });
+    if (result.kind === "missing") { res.status(404).json({ error: "That one's gone." }); return; }
+    if (result.kind === "notKid") { res.status(404).json({ error: "Pick your name again." }); return; }
+    if (result.kind === "already") { res.status(409).json({ error: "You already took this one." }); return; }
+    if (result.kind === "full") { res.status(409).json({ error: "Someone beat you to it." }); return; }
+    res.status(201).json({ ok: true, choreId: String(result.choreId), title: result.title });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to grab a chore from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });

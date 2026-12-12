@@ -1,4 +1,4 @@
-import { asc, eq, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { choresTable } from "@workspace/db";
 
 /**
@@ -11,12 +11,18 @@ import { choresTable } from "@workspace/db";
  * The app's New Chore form used to send no due date, and the screen asked
  * only for `due_date <= today`, which is never true of a missing date: every
  * chore made in the app silently never showed. Keep missing dates in.
+ *
+ * "Up for grabs" postings are never ordinary chores here: the screen lists
+ * them separately (lib/choreGrabs.ts), and nobody checks one off directly.
  */
 export function choreOnScreenBy(today: string): SQL {
-  return or(
-    isNull(choresTable.dueDate),
-    lte(choresTable.dueDate, today),
-    eq(choresTable.frequency, "once"),
+  return and(
+    eq(choresTable.upForGrabs, false),
+    or(
+      isNull(choresTable.dueDate),
+      lte(choresTable.dueDate, today),
+      eq(choresTable.frequency, "once"),
+    ),
   )!;
 }
 
