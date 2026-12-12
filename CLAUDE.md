@@ -760,16 +760,15 @@ sees a token. Things to know:
 The kids' ESPN fantasy teams, read-only (`lib/espnFantasy.ts`,
 `lib/espnFantasyLeagues.ts`, `routes/fantasy.ts`, `routes/kioskFantasy.ts`,
 `components/kiosk/KioskFantasy.tsx`, `components/settings/WallScreenFantasySection.tsx`).
-In Settings → Fantasy teams a household admin connects the household's ESPN
-account, presses "Find my leagues" (or pastes a league's link), and picks
+In Settings → Fantasy teams a household admin signs in with the household's
+ESPN account, presses "Find my leagues" (or pastes a league's link), and picks
 which team is whose (`espn_accounts`, `espn_fantasy_leagues`,
 `espn_fantasy_teams`, migration 0052). The Teams tab appears only once a team
 is picked, and Talk answers "how's Liam's team doing?". Things to know:
 
 - **One ESPN account per household.** The kids' leagues are private and all
   their teams sit under one ESPN account, so HomeHub stores that account's
-  `espn_s2` and `SWID` cookies (copied once from a signed-in browser's
-  developer tools; Settings walks through it) and uses them for every league.
+  `espn_s2` and `SWID` cookies and uses them for every league.
   They are a full ESPN login: encrypted (`ESPN_LOGIN_PURPOSE` in
   `hatchCrypto`), write-only (no response includes them, even masked; Settings
   shows only Connected / needs reconnect), never logged (routes log only an
@@ -779,10 +778,44 @@ is picked, and Talk answers "how's Liam's team doing?". Things to know:
 - **Expiry.** `espn_s2` lasts about a year, or until the ESPN password
   changes. When a league refuses it (401, a JSON 403, or a league with no
   teams) and ESPN's fan profile refuses it too, `needs_reconnect` is set and
-  the login is never sent again until a parent pastes new values. A league
+  the login is never sent again until a parent signs in again. A league
   alone saying no just means the account isn't in that league, and an HTML
   403 is ESPN's edge filtering (an outage), so neither locks the account. The wall screen then says "Ask a parent to reconnect
   ESPN" (public leagues keep working); Settings says what to do.
+- **Sign in with ESPN** (`lib/espnSignIn.ts`, `POST /api/fantasy/account/sign-in`).
+  The parent types the ESPN email and password; the server calls Disney's
+  sign-in once (`registerdisney.go.com/jgc/v8/client/ESPN-ONESITE.WEB-PROD/`
+  `api-key`, then `guest/login`) and keeps only the `s2` and `profile.swid`
+  it returns. The password is never stored or logged; only the outcome and
+  Disney's error code names are logged. Disney guards this with bot checks:
+  when it wants a captcha, a one-time code, or answers with a web page,
+  HomeHub does **not** try to get around it. It says so, opens the
+  copy-from-browser steps (still in Settings as the fallback), and pauses that
+  household's sign-ins for an hour. Three wrong passwords in an hour pause it
+  too, and there are 5 tries per household and 30 server-wide per hour, so
+  HomeHub can never get the family's account locked. The sign-in form has no
+  `<form>` and uses `autocomplete="new-password"`, so a browser never fills
+  in the parent's HomeHub login there. Unverified against a real account
+  (Disney answered a made-up account with `AUTHORIZATION_CREDENTIALS`, not a
+  captcha, on 2026-12-11). `ESPN_SIGN_IN_URL` points at the fake outside
+  production.
+- **Sports:** football (`ffl`) and baseball (`flb`), what the kids play.
+  Baseball scores day by day inside a weekly matchup (the scoring period is
+  today, the matchup period the week; "still to play" means today's games),
+  and a league can be head-to-head points, head-to-head categories (the score
+  is categories won, `cumulativeScore`) or rotisserie (no matchups, just
+  standings), from `settings.scoringSettings.scoringType`. Baseball's season
+  is the calendar year, but January and February still show last year's, and
+  until a league renews for spring this year's 404 falls back to last
+  season's final standings ("Baseball starts again in the spring"). Its
+  lineup-slot ids follow the community espn-api library and are unverified
+  against a real league. Basketball parses but isn't shown.
+- **Playoffs and season over:** ESPN's `playoffTierType` tells the bracket
+  (`WINNERS_BRACKET`) from consolation games; a team with no game after the
+  regular season (`scheduleSettings.matchupPeriodCount`) is out, not on a
+  bye. Football's label uses the NFL week (`scoringPeriodId`), which stays
+  right through two-week playoff rounds. Once ESPN marks a season inactive,
+  the screen shows the final standing, not the last matchup's result.
 - ESPN has no official API. Leagues come from
   `lm-api-reads.fantasy.espn.com/apps/fantasy/{sport}/seasons/{year}/segments/0/leagues/{id}`
   (views `mSettings`+`mTeam`+`mStatus`, then `mMatchupScore`+`mBoxscore` for

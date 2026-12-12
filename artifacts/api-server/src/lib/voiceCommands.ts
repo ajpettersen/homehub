@@ -720,7 +720,7 @@ function parseChoreComplete(text: string): VoiceAction | null {
 export const REWARD_BY_TAP_REPLY = "To ask for a reward, tap Rewards on the Chores tab. A parent says yes or no in the HomeHub app.";
 export const POINTS_CHANGE_REPLY = "Only a parent can change points, in the HomeHub app.";
 /** Words that make "points" about the kids' fantasy teams, not chores. */
-const FANTASY_POINT_CUES = /\b(team|teams|matchup|fantasy|football|game|league|winning|losing|score|scored|scoring|playing|player|players|week)\b/;
+const FANTASY_POINT_CUES = /\b(team|teams|matchup|fantasy|football|game|league|baseball|winning|losing|score|scored|scoring|playing|player|players|week)\b/;
 const SELF_WORDS = new Set(["i", "me", "my", "mine", "we", "our", "us"]);
 
 function parsePoints(text: string): VoiceAction | null {
@@ -775,7 +775,7 @@ function parseRead(text: string): VoiceAction | null {
 
   // The kids' ESPN fantasy teams: "how's Liam's team doing", "who's winning Emma's game", "how many points does my team have".
   // "game" alone is too often a real game ("when is Emma's game"), so it needs a score word.
-  const team = /\b([a-z]+'s|my|our) (?:fantasy )?(?:football )?(?:team|matchup)\b/.exec(text)
+  const team = /\b([a-z]+'s|my|our) (?:fantasy )?(?:football |baseball )?(?:team|matchup)\b/.exec(text)
     ?? (/\b(winning|losing|score|points|fantasy)\b/.test(text) && !/\b(when|what time)\b/.test(text)
       ? /\b([a-z]+'s|my|our) (?:fantasy )?(?:football )?game\b/.exec(text) : null);
   if (team || /\bfantasy\b/.test(text)) {
