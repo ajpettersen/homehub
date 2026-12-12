@@ -899,8 +899,13 @@ export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }:
         {phase.kind === "result" && (
           <div className={`flex flex-col items-center py-2 ${gap}`}>
             <p className="text-xl font-bold uppercase tracking-[0.14em] text-muted-foreground">I heard</p>
-            <p className={`font-serif font-semibold leading-tight text-muted-foreground ${compact ? "text-3xl" : "text-4xl"}`}>“{phase.heard}”</p>
-            <p className={`max-w-3xl font-serif font-bold leading-tight ${phase.reply.length > 140 ? (compact ? "text-2xl" : "text-3xl") : (compact ? "text-4xl" : "text-5xl")} ${phase.ok ? "" : "text-amber-700 dark:text-amber-400"}`}>{phase.reply}</p>
+            {/* Sized by the narrower of width and height, so a long heard line plus a long reply
+                still fits on a small portrait screen (it overflowed the top at 600×960). What was
+                heard is capped at four lines: the reply is what matters. */}
+            <p className={`line-clamp-4 font-serif font-semibold leading-tight text-muted-foreground ${compact ? "text-3xl" : "text-[clamp(1.5rem,min(5vw,4.5vh),2.25rem)]"}`}>“{phase.heard}”</p>
+            <p className={`max-w-3xl font-serif font-bold leading-tight ${phase.reply.length > 140
+              ? (compact ? "text-2xl" : "text-[clamp(1.25rem,min(4.5vw,3.8vh),1.875rem)]")
+              : (compact ? "text-4xl" : "text-[clamp(2rem,min(7vw,6vh),3rem)]")} ${phase.ok ? "" : "text-amber-700 dark:text-amber-400"}`}>{phase.reply}</p>
             <div className={`flex gap-4 ${compact ? "mt-1" : "mt-4"}`}>
               <button type="button" onClick={onRetry} className={`flex items-center gap-3 rounded-full bg-primary ${action} font-bold text-primary-foreground shadow-lg shadow-primary/30`}>
                 <Mic className="h-8 w-8" /> Ask again
