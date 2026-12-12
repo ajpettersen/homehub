@@ -173,6 +173,8 @@ export function handleFakeSonos(state) {
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/favorites`) return send(200, { version: "v1", items: state.favorites });
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/playlists`) return send(200, { version: "v1", playlists: state.sonosPlaylists });
 
+    const volume = /^\/players\/([^/]+)\/playerVolume$/.exec(path);
+    if (volume && req.method === "GET") return send(200, { volume: 20, muted: state.muted.has(decodeURIComponent(volume[1])), fixed: false });
     const player = /^\/players\/([^/]+)\/playerVolume\/mute$/.exec(path);
     if (player && req.method === "POST") {
       const id = decodeURIComponent(player[1]);

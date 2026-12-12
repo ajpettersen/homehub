@@ -382,6 +382,16 @@ export const HELPER_HANDOFF = { checkMs: 2_000 };
 /** Helper rooms lent to a play right now, per household: never lent to a second play at the same time. */
 const lentHelpers = new Map<number, Set<string>>();
 
+/** Whether a player is muted now; null when Sonos didn't say. */
+async function isMuted(session: SonosSession, playerId: string): Promise<boolean | null> {
+  try {
+    const body = await session.request("GET", `/players/${encodeURIComponent(playerId)}/playerVolume`) as { muted?: unknown } | null;
+    return typeof body?.muted === "boolean" ? body.muted : null;
+  } catch {
+    return null;
+  }
+}
+
 async function setMuted(session: SonosSession, playerId: string, muted: boolean): Promise<void> {
   await session.request("POST", `/players/${encodeURIComponent(playerId)}/playerVolume/mute`, { muted });
 }
@@ -407,7 +417,9 @@ async function releaseHelper(householdId: number, session: SonosSession, helperI
   } catch {
     reportSpeakerEvent({ event: "helper_handoff", householdId, how, outcome: "failed" });
   } finally {
-    if (muted) await setMuted(session, helperId, false).catch(() => undefined);
+    if (muted) {
+      await setMuted(session, helperId, false).catch(() => reportSpeakerEvent({ event: "helper_handoff", householdId, how, outcome: "unmute_failed" }));
+    }
     lentHelpers.get(householdId)?.delete(helperId);
     stateCache.delete(householdId);
   }
@@ -460,10 +472,21 @@ async function readyOnce(roomIds: string[], session: SonosSession, spotify: Spot
       if (!device) continue;
       const extra = !named.some(item => item.id === helper.id);
       await beforeChange;
+      // Checked and taken with no await in between, so two plays at once never borrow the same room.
+      if (extra && lent.has(helper.id)) continue;
       if (extra) lent.add(helper.id);
-      // A borrowed room is muted first, so the room nobody asked for stays silent while it hands over.
-      const muted = extra && candidate.how === "helper" ? await setMuted(session, helper.id, true).then(() => true, () => false) : false;
-      if (extra && candidate.how === "helper" && !muted) { lent.delete(helper.id); continue; }
+      let muted = false;
+      if (extra && candidate.how === "helper") {
+        // A room the family muted on purpose isn't borrowed (unmuting it afterwards would surprise them).
+        const already = await isMuted(session, helper.id);
+        // A borrowed room is muted first, so the room nobody asked for stays silent while it hands over.
+        muted = already === false && await setMuted(session, helper.id, true).then(() => true, () => false);
+        if (!muted) {
+          if (already === false) await setMuted(session, helper.id, false).catch(() => undefined);
+          lent.delete(helper.id);
+          continue;
+        }
+      }
       const release = extra ? () => releaseHelper(householdId, session, helper.id, named[0].id, candidate.how, muted) : undefined;
       try {
         await groupExactly(session, helper, new Set([helper.id, ...named.map(item => item.id)]), groups);
@@ -641,7 +664,8 @@ async function wakeForSpotify(
     }
     if (!woken) noteWakeFailed(householdId, "not_listed", { name: waker.name, spotify: isSpotify(waker), stillPlaying: !stopped }, favorites.length);
     if (!woken) throw notFound;
-    return { ...woken, undoWake: stop, how: "wake" };
+    // A room reached through a borrowed helper while waking also lets the helper go if the play fails.
+    return { ...woken, undoWake: async () => { await stop(); await woken.undoWake?.(); }, how: "wake" };
   } finally {
     wakeRunning.delete(householdId);
   }

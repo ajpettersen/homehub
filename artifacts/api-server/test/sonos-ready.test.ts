@@ -302,6 +302,26 @@ try {
   assert.equal(fakeState.muted.size, 0);
   assert.deepEqual(events.filter(e => e.event === "helper_handoff").map(e => e.outcome), ["paused"]);
   fakeState.musicStopsWithCoordinator = false;
+  // A room the family muted on purpose isn't borrowed, and stays muted.
+  fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+  await runSonosCommand(H, { kind: "remove", roomId: KITCHEN }, sonosConfig, sonosStore).catch(() => undefined);
+  fakeState.muted.add(KITCHEN);
+  forgetSonosCache(H);
+  spot.listed = new Set(["Kitchen"]);
+  forgetSpotifyWake(H);
+  spot.plays.length = 0;
+  const savedFavs2 = fakeState.favorites, savedLists2 = fakeState.sonosPlaylists;
+  fakeState.favorites = [];
+  fakeState.sonosPlaylists = [];
+  forgetSonosFavorites(H);
+  played = await playIn(links(), [SPORT], track("clean1"));
+  assert.equal(played.ok, false, JSON.stringify(played));
+  assert.equal(spot.plays.length, 0, "nothing played through the muted Kitchen");
+  assert.ok(fakeState.muted.has(KITCHEN), "still muted");
+  fakeState.muted.delete(KITCHEN);
+  fakeState.favorites = savedFavs2;
+  fakeState.sonosPlaylists = savedLists2;
+
   // A helper room that's paused (someone may come back to it) or playing something of its own is never borrowed.
   fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
   await runSonosCommand(H, { kind: "remove", roomId: KITCHEN }, sonosConfig, sonosStore).catch(() => undefined);
