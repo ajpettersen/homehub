@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { personStyle } from "@/lib/personColors";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetPoints, getGetPointsQueryKey,
@@ -486,7 +487,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
             <section key={kid.memberId} className="bg-card border-2 border-border p-5 rounded-3xl shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1 basis-36">
-                  <div className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center text-white font-bold text-lg shadow-sm" style={{ backgroundColor: kid.color || "var(--color-primary)" }}>
+                  <div className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center font-bold text-lg shadow-sm" style={personStyle(kid.color)}>
                     {kid.name.charAt(0)}
                   </div>
                   <h3 className="font-bold text-foreground truncate">{isParent ? kid.name : "My Points"}</h3>

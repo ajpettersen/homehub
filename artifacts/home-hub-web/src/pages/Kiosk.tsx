@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { personStyle } from "@/lib/personColors";
 import {
   CalendarDays, Check, Cloud, CloudFog, CloudLightning, CloudRain, CloudSnow, CloudSun,
   BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, LogOut, X, Droplets, Home, ListChecks, Loader2, Moon, Music, Sun, Sunrise, Sunset, Trophy, UtensilsCrossed, Volume2, Wind, Wrench, WifiOff,
@@ -23,7 +24,7 @@ import { FantasyTab, useKioskFantasy } from "@/components/kiosk/KioskFantasy";
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
 import { KidRequestSheet, KidRequestsBar, type KioskGroceryRequest, type KioskKid } from "@/components/kiosk/KidRequests";
 import {
-  CalendarTab, WORK_TITLE, WorkMark, calendarColors, colorOf, isWorkEvent, type CalendarColor, type KioskCalendar, type KioskEvent,
+  CalendarTab, PeopleDots, WORK_TITLE, WorkMark, calendarColors, colorOf, isWorkEvent, type CalendarColor, type KioskCalendar, type KioskEvent,
 } from "@/components/kiosk/KioskCalendar";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 
@@ -429,7 +430,7 @@ function DoneButton({ chore }: { chore: KioskChore }) {
 
 function Avatar({ name, initials, color, size = "h-11 w-11 text-base" }: { name: string | null; initials: string | null; color: string | null; size?: string }) {
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-bold text-white ${size}`} style={{ backgroundColor: color ?? "#9ca3af" }} aria-label={name ?? "Anyone"}>
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-bold ${size}`} style={personStyle(color)} aria-label={name ?? "Anyone"}>
       {initials ?? "·"}
     </span>
   );
@@ -541,13 +542,14 @@ type TodayItem =
 function TodayRow({ item, now, today, colors, compact = false }: { item: TodayItem; now: Date; today: string; colors: Map<string, CalendarColor>; compact?: boolean }) {
   if (item.kind === "event") {
     const isPast = !item.event.allDay && new Date(item.event.end ?? item.event.start) <= now;
-    const color = colorOf(colors, item.event.calendar);
+    const color = colorOf(colors, item.event);
     const work = isWorkEvent(item.event);
     return (
-      <div className={`flex w-full items-center ${compact ? "gap-3" : "gap-4"} ${isPast ? "opacity-45" : ""}`}>
+      <div style={color.vars} className={`flex w-full items-center ${compact ? "gap-3" : "gap-4"} ${isPast ? "opacity-45" : ""}`}>
         <span className={`h-9 w-1.5 shrink-0 rounded-full ${color.dot} ${work ? "opacity-60" : ""}`} />
         <span className={`shrink-0 font-bold tabular-nums ${compact ? "w-[5.5rem] text-base" : "w-28 text-lg"} ${color.text}`}>{eventTime(item.event)}</span>
         {work && <WorkMark className="h-5 w-5" />}
+        <PeopleDots event={item.event} className="h-3.5 w-3.5" />
         <span className={`min-w-0 flex-1 truncate ${compact ? "text-xl" : "text-2xl"} ${work ? WORK_TITLE : "font-semibold"}`}>{item.event.title}</span>
       </div>
     );

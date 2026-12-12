@@ -3,6 +3,7 @@ import { request } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import ical, { type VEvent } from "node-ical";
 import { eventSortKey } from "./calendarSorting";
+import { attendeeName, contentKey, seriesKey, type EventDetails } from "./calendarPeople";
 
 export interface KioskCalendarEvent {
   id: string;
@@ -18,6 +19,26 @@ export interface KioskCalendarEvent {
    * summary drops it.
    */
   sortKey: string;
+  /** Hashes for who the event is for (lib/calendarPeople.ts). Server-side only. */
+  seriesKey: string;
+  contentKey: string;
+  /** Description and attendee names, for working out who it's for. Server-side only, never logged. */
+  details: EventDetails;
+}
+
+function textOf(value: unknown): string {
+  if (typeof value === "string") return value;
+  const val = (value as { val?: unknown } | null)?.val;
+  return typeof val === "string" ? val : "";
+}
+
+/** Description (cut to 2,000 characters here; the AI gets less) and up to 20 attendee/organizer names. */
+function detailsOf(event: VEvent): EventDetails {
+  const raw = (event as unknown as { attendee?: unknown }).attendee;
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const organizer = (event as unknown as { organizer?: unknown }).organizer;
+  const names = [...list, ...(organizer ? [organizer] : [])].slice(0, 40).map(attendeeName).filter((name): name is string => !!name);
+  return { description: textOf(event.description).slice(0, 2_000), attendees: [...new Set(names)].slice(0, 20) };
 }
 
 export interface KioskWeather {
@@ -256,6 +277,8 @@ async function readCalendarEvents(label: string, url: string, from: Date, to: Da
     const event = item as VEvent;
     if (events.length >= MAX_EVENTS_PER_CALENDAR) break;
     if (tooFrequent(event)) continue;
+    const details = detailsOf(event);
+    const uid = typeof event.uid === "string" && event.uid ? event.uid : textOf(event.summary);
     const instances = event.rrule
       ? ical.expandRecurringEvent(event, { from, to })
       : [{ start: event.start, end: event.end, summary: event.summary, isFullDay: event.datetype === "date" }];
@@ -276,6 +299,9 @@ async function readCalendarEvents(label: string, url: string, from: Date, to: Da
         allDay,
         calendar: label,
         sortKey: eventSortKey(url, title),
+        seriesKey: seriesKey(url, uid),
+        contentKey: contentKey(url, uid, title, details),
+        details,
       });
     }
   }

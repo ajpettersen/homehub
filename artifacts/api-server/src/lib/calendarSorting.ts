@@ -340,7 +340,7 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
 export type CalendarSorter = ReturnType<typeof createCalendarSorter>;
 
 /** An event as the wall screen gets it: its kind attached, never its sort key. */
-export type ScreenEvent<E extends SortableEvent> = Omit<E, "sortKey"> & { kind: EventKind };
+export type ScreenEvent<E extends SortableEvent> = Omit<E, "sortKey" | "seriesKey" | "contentKey" | "details"> & { kind: EventKind };
 
 /**
  * The wall screen's events, each marked family or work so the screen can
@@ -362,7 +362,8 @@ export async function eventsForScreen<E extends SortableEvent>(
   return sorted
     .filter(result => !familyOnly || result.kind === "family")
     .map(({ event, kind }) => {
-      const { sortKey: _sortKey, ...rest } = event;
-      return { ...rest, kind };
+      // Server-only fields never reach the screen (calendar feeds carry more: see kioskFeeds.ts).
+      const { sortKey: _sortKey, seriesKey: _series, contentKey: _content, details: _details, ...rest } = event as E & { seriesKey?: unknown; contentKey?: unknown; details?: unknown };
+      return { ...rest, kind } as unknown as ScreenEvent<E>;
     });
 }

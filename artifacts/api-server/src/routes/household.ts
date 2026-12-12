@@ -31,7 +31,9 @@ import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
-import { calendarSorter, getFamilyOnly, isCurrentEventKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
+import { calendarSorter, getFamilyOnly, isCurrentEventKey, isCurrentSeriesKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
+import { PEOPLE_KEY_PATTERN } from "../lib/calendarPeople";
+import { householdPeople, peopleAssigner } from "../lib/calendarPeopleService";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
 import {
   MAX_CALENDARS,
@@ -725,9 +727,12 @@ router.get("/household/kiosk-calendar-sorting", async (req, res) => {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
     const [familyOnly, config] = await Promise.all([getFamilyOnly(scope.householdId), getKioskFeedConfig(scope.householdId)]);
-    const sorted = await listSortedEvents(scope.householdId, config.calendars);
+    const [sorted, people] = await Promise.all([
+      listSortedEvents(scope.householdId, config.calendars),
+      householdPeople(scope.householdId).catch(() => []),
+    ]);
     res.setHeader("Cache-Control", "no-store");
-    res.json({ familyOnly, ...sorted });
+    res.json({ familyOnly, ...sorted, people: people.map(person => ({ id: person.id, name: person.name, color: person.color, initials: person.initials })) });
   } catch (err) {
     req.log.error({ code: (err as { code?: string })?.code ?? (err as Error)?.name }, "Failed to load calendar sorting");
     res.status(500).json({ error: "Internal server error" });
@@ -778,6 +783,44 @@ router.put("/household/kiosk-calendar-sorting/events/:key", async (req, res) => 
     // Never log `err` itself: it could carry the event's key in a query, and nothing more is needed.
     req.log.error({ code: (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? (err as Error)?.name },
       "Failed to save a calendar correction");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * PUT /api/household/kiosk-calendar-people/:key {memberIds} — a parent's
+ * choice of who an event series is for, which always wins; null lets the AI
+ * decide again. Only current events' series and the household's own people.
+ */
+router.put("/household/kiosk-calendar-people/:key", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const key = String(req.params.key);
+    const raw = req.body?.memberIds;
+    const valid = raw === null || (Array.isArray(raw) && raw.length <= 8 && raw.every((id: unknown) => typeof id === "number" && Number.isInteger(id) && id > 0));
+    if (!PEOPLE_KEY_PATTERN.test(key) || !valid) {
+      res.status(400).json({ error: "Choose up to 8 people." });
+      return;
+    }
+    const memberIds = raw as number[] | null;
+    if (memberIds) {
+      const people = new Set((await householdPeople(scope.householdId)).map(person => person.id));
+      if (!memberIds.every(id => people.has(id))) {
+        res.status(400).json({ error: "Someone you picked isn't in this household." });
+        return;
+      }
+    }
+    const config = await getKioskFeedConfig(scope.householdId);
+    if (!(await isCurrentSeriesKey(config.calendars, key))) {
+      res.status(404).json({ error: "That event isn't on the calendar anymore." });
+      return;
+    }
+    await peopleAssigner.correct(scope.householdId, key, memberIds);
+    res.json({ memberIds });
+  } catch (err) {
+    req.log.error({ code: (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? (err as Error)?.name },
+      "Failed to save who a calendar event is for");
     res.status(500).json({ error: "Internal server error" });
   }
 });

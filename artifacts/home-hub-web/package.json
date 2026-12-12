@@ -9,7 +9,8 @@
     "serve": "vite preview --config vite.config.ts --host 0.0.0.0",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:notification-navigation": "node ./test/sw-notification-navigation.test.mjs",
-    "test:ingredients": "node ./test/ingredients.test.mjs"
+    "test:ingredients": "node ./test/ingredients.test.mjs",
+    "test:person-colors": "node ./test/person-colors.test.mjs"
   },
   "devDependencies": {
     "@hookform/resolvers": "^3.10.0",

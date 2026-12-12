@@ -11,11 +11,9 @@ import {
 } from "@workspace/api-client-react";
 import { Check, Image as ImageIcon } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { PersonColorPicker } from "@/components/PersonColorPicker";
+import { personStyle } from "@/lib/personColors";
 
-const COLORS = [
-  "#C1440E","#2D6A4F","#E07B39","#4A90D9","#9B59B6",
-  "#E74C3C","#2ECC71","#F39C12","#1ABC9C","#E91E8C","#607D8B","#795548",
-];
 
 export function YourProfile() {
   const queryClient = useQueryClient();
@@ -132,7 +130,7 @@ export function YourProfile() {
       <div className="flex-1 flex flex-col sm:flex-row items-start sm:items-center gap-4 min-w-0 w-full">
         <Avatar className="w-16 h-16 border-2 shadow-sm shrink-0" style={{ borderColor: isEditing ? color : profile.color }}>
           <AvatarImage src={(isEditing ? photoUrl : profile.photoUrl) || undefined} className="object-cover" />
-          <AvatarFallback className="text-white font-bold text-xl" style={{ backgroundColor: isEditing ? color : profile.color }}>
+          <AvatarFallback className="font-bold text-xl" style={personStyle(isEditing ? color : profile.color)}>
             {(isEditing ? name : profile.name).charAt(0).toUpperCase()}
           </AvatarFallback>
         </Avatar>
@@ -178,18 +176,7 @@ export function YourProfile() {
           
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-muted-foreground mb-1.5">Color</label>
-            <div className="flex flex-wrap gap-2">
-              {COLORS.map(c => (
-                <button 
-                  key={c} 
-                  type="button" 
-                  onClick={() => setColor(c)}
-                  className={`w-7 h-7 rounded-full border-2 transition-transform ${color === c ? "border-foreground scale-110 shadow-md" : "border-transparent hover:scale-105"}`}
-                  style={{ backgroundColor: c }}
-                  aria-label={`Select color ${c}`}
-                />
-              ))}
-            </div>
+            <PersonColorPicker value={color} onChange={setColor} name={name || undefined} />
           </div>
 
           <div>

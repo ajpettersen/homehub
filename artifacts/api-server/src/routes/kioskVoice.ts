@@ -228,7 +228,7 @@ async function loadReminders(scope: KioskScope, today: string) {
   }));
 }
 
-interface DayEvent { date: string; title: string; allDay: boolean; start: string | null; end: string | null; calendar: string; work: boolean }
+interface DayEvent { date: string; title: string; allDay: boolean; start: string | null; end: string | null; calendar: string; work: boolean; people: string[] }
 
 /**
  * Events from today through `days - 1` days ahead, from the calendars set in
@@ -247,14 +247,14 @@ async function loadCalendar(scope: KioskScope, today: string, timeZone: string, 
       // All-day ends are exclusive dates.
       return dates
         .filter(day => event.start <= day && (event.end ? event.end > day : event.start === day))
-        .map(date => ({ date, title: event.title, allDay: true, start: null, end: null, calendar: event.calendar, work: event.kind === "work" }));
+        .map(date => ({ date, title: event.title, allDay: true, start: null, end: null, calendar: event.calendar, work: event.kind === "work", people: event.people.map(person => person.name) }));
     }
     const start = new Date(event.start);
     if (Number.isNaN(start.getTime())) return [];
     const date = dateInMaintenanceTimeZone(timeZone, start);
     if (!dates.includes(date)) return [];
     const end = event.end ? new Date(event.end) : null;
-    return [{ date, title: event.title, allDay: false, start: speak(start), end: end && !Number.isNaN(end.getTime()) ? speak(end) : null, calendar: event.calendar, work: event.kind === "work" }];
+    return [{ date, title: event.title, allDay: false, start: speak(start), end: end && !Number.isNaN(end.getTime()) ? speak(end) : null, calendar: event.calendar, work: event.kind === "work", people: event.people.map(person => person.name) }];
   });
 }
 
@@ -631,6 +631,7 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
       allDay: event.allDay,
       calendar: event.calendar || null,
       work: event.work,
+      people: event.people,
     })) ?? null,
     meals: meals.map(meal => ({ dayLabel: dayLabel(meal.date, today), mealType: meal.mealType, meal: meal.meal })),
     chores: chores.map(chore => ({ title: chore.title, person: chore.assigneeName, waitingForApproval: chore.status === "pending" })),

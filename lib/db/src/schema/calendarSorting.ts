@@ -21,3 +21,15 @@ export const calendarEventSortsTable = pgTable("calendar_event_sorts", {
   sortedBy: text("sorted_by").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, table => [primaryKey({ columns: [table.householdId, table.eventKey] })]);
+
+// Who each calendar event is for (lib/calendarPeople.ts): the AI's answer
+// keyed by a hash of the event's content, or a parent's choice keyed by a
+// hash of its calendar and series (which always wins). Migration 0065.
+// Member ids aren't foreign keys (an array); removed members are ignored on read.
+export const calendarEventPeopleTable = pgTable("calendar_event_people", {
+  householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+  eventKey: text("event_key").notNull(),
+  memberIds: integer("member_ids").array().notNull().default([]),
+  assignedBy: text("assigned_by").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [primaryKey({ columns: [table.householdId, table.eventKey] })]);

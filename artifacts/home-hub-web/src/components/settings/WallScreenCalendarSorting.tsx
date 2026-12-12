@@ -2,11 +2,25 @@ import { useCallback, useEffect, useState } from "react";
 import { Briefcase, Home, Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { personColor, personStyle } from "@/lib/personColors";
 
 type EventKind = "family" | "work";
 type SortedBy = "parent" | "calendar" | "ai" | "unsorted";
-interface SortedEvent { key: string; title: string; start: string; allDay: boolean; calendar: string; kind: EventKind; by: SortedBy }
-interface Sorting { familyOnly: boolean; events: SortedEvent[]; pending: string[]; errors: string[] }
+type PeopleBy = "parent" | "ai" | "name" | "none";
+interface SortedEvent {
+  key: string; title: string; start: string; allDay: boolean; calendar: string; kind: EventKind; by: SortedBy;
+  /** Who it's for (missing from older servers). */
+  seriesKey?: string; people?: number[]; peopleBy?: PeopleBy;
+}
+interface Person { id: number; name: string; color: string; initials: string }
+interface Sorting { familyOnly: boolean; events: SortedEvent[]; pending: string[]; errors: string[]; people?: Person[] }
+
+const PEOPLE_BY_TEXT: Record<PeopleBy, string> = {
+  parent: "you chose",
+  ai: "picked by AI",
+  name: "from the name in it",
+  none: "nobody in particular",
+};
 
 const BY_TEXT: Record<SortedBy, string> = {
   parent: "you said so",
@@ -67,6 +81,12 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
 
   const setFamilyOnly = (familyOnly: boolean) =>
     save("switch", "/api/household/kiosk-calendar-sorting", { familyOnly }, "Couldn't change that setting.");
+  const setPeople = (event: SortedEvent, memberIds: number[] | null) =>
+    save(`people-${event.seriesKey}`, `/api/household/kiosk-calendar-people/${encodeURIComponent(event.seriesKey ?? "")}`, { memberIds }, "Couldn't save who that's for.");
+  const togglePerson = (event: SortedEvent, id: number) => {
+    const current = event.people ?? [];
+    return setPeople(event, current.includes(id) ? current.filter(other => other !== id) : [...current, id]);
+  };
   const correct = (event: SortedEvent, kind: EventKind | null) =>
     save(event.key, `/api/household/kiosk-calendar-sorting/events/${encodeURIComponent(event.key)}`, { kind }, "Couldn't save that.");
 
@@ -106,7 +126,7 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
             {sorting.events.map(event => {
               const other: EventKind = event.kind === "work" ? "family" : "work";
               return (
-                <li key={event.key} className="flex items-center gap-3 px-4 py-2.5">
+                <li key={event.key} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
                   {event.kind === "work"
                     ? <Briefcase className="h-4 w-4 shrink-0 text-muted-foreground" aria-label="Work" />
                     : <Home className="h-4 w-4 shrink-0 text-primary" aria-label="Family" />}
@@ -125,13 +145,43 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
                   <Button type="button" variant="outline" className="h-10 shrink-0" onClick={() => void correct(event, other)} disabled={busy !== null}>
                     {busy === event.key ? <Loader2 className="h-4 w-4 animate-spin" /> : other === "family" ? "This is family" : "This is work"}
                   </Button>
+                  {event.kind === "family" && event.seriesKey && (sorting.people?.length ?? 0) > 0 && (
+                    <div className="flex basis-full flex-wrap items-center gap-1.5 pl-7" role="group" aria-label={`Who "${event.title}" is for`}>
+                      <span className="mr-1 text-xs text-muted-foreground">For:</span>
+                      {sorting.people!.map(person => {
+                        const on = (event.people ?? []).includes(person.id);
+                        return (
+                          <button
+                            key={person.id}
+                            type="button"
+                            aria-pressed={on}
+                            disabled={busy !== null}
+                            onClick={() => void togglePerson(event, person.id)}
+                            className={`h-8 rounded-full border-2 px-3 text-xs font-bold transition-opacity ${on ? "border-transparent" : "bg-transparent text-muted-foreground opacity-80 hover:opacity-100"}`}
+                            style={on ? personStyle(person.color) : { borderColor: personColor(person.color) }}
+                          >
+                            {person.name}
+                          </button>
+                        );
+                      })}
+                      <span className="ml-1 text-xs text-muted-foreground">{PEOPLE_BY_TEXT[event.peopleBy ?? "none"]}</span>
+                      {event.peopleBy === "parent" && (
+                        <Button type="button" variant="ghost" size="icon" className="h-8 w-8" aria-label={`Let AI pick who "${event.title}" is for`} title="Let AI pick again"
+                          onClick={() => void setPeople(event, null)} disabled={busy !== null}>
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {busy === `people-${event.seriesKey}` && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
           <p className="text-xs text-muted-foreground">
-            A correction covers every event with that name on that calendar, and always wins. The AI sees only titles and times,
-            never the calendar links.
+            A correction covers every event with that name on that calendar, and always wins. Who an event is for covers every
+            time it repeats, and sticks when it's edited. The AI sees titles, times, a short piece of the description and
+            attendees' names, never the calendar links or email addresses.
           </p>
         </div>
       )}

@@ -194,6 +194,23 @@ a browser signed in to the app. Railway env vars:
   fixed and handed out by priority in that order; whatever is left grows the
   clock. Wide screens put the clock column beside "Coming up"; timers then
   run along the bottom. Other tabs keep the slim `TopBar`.
+- **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
+  migration 0065): a second AI pass (same model, batches of 40 from one
+  calendar, 12 calls a day per household, 100 server-wide) reads the title,
+  300 characters of description (links and email addresses removed) and
+  attendee names (never email domains) and picks household members. Cached
+  per event content plus the people list, so it re-runs only when one
+  changes; work events aren't sent. A parent's choice (Settings → Calendar &
+  weather list) is keyed by calendar + event UID, so it sticks through edits,
+  and wins. Fallback without AI: names in the title. The same title and start
+  on several calendars shows once (`mergeDuplicates`), with everyone's people.
+  `getWallScreenCalendar` returns a whitelist of fields: never let
+  `details` (description, attendees) or the hashes reach the kiosk.
+- **Person colours** (`home-hub-web/src/lib/personColors.ts`): `color` is the
+  background; `personStyle()` adds dark or white text, whichever reads better,
+  and `test:person-colors` checks the 24-colour palette at 4.5:1. Use
+  `personStyle(member.color)` for any person chip, never `text-white`. The
+  OpenAPI colour enums must list the same colours.
 - `KIOSK_CALENDAR_ICS_URLS` / `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional,
   older) — used only until a parent sets calendars or a place in Settings.
 

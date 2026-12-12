@@ -48,8 +48,20 @@
     add("Emily", "Liam's birthday", day(monday + 10), day(monday + 11), true);
     add("AJ", "Christmas break", day(monday + 11), day(monday + 21), true);
     add("Emily", "Trash & recycling", day(monday + 3), null, true);
+    const people = [["Emma", "#C2185B", "E"], ["Liam", "#1D4ED8", "L"], ["Noah", "#BEF264", "N"]];
+    // Who each event is for (the server's AI, lib/calendarPeople.ts), and one
+    // event that was on both calendars, shown once with both kids' colours.
+    const person = (name) => { const p = people.find(entry => entry[0] === name); return { id: name, name: p[0], color: p[1], initials: p[2] }; };
+    for (const e of events) {
+      const names = people.map(p => p[0]).filter(name => e.title.includes(name));
+      e.people = names.map(person);
+      e.calendars = [e.calendar];
+    }
+    add("Emily", "Rudolph show – Emma & Noah", at(1, 18), at(1, 19, 30));
+    Object.assign(events[events.length - 1], { people: [person("Emma"), person("Noah")], calendars: ["Emily", "AJ"] });
+    add("Emily", "Hockey practice", at(2, 16), at(2, 17));
+    Object.assign(events[events.length - 1], { people: [person("Liam")], calendars: ["Emily"] });
     events.sort((a, b) => a.start.localeCompare(b.start));
-    const people = [["Emma", "#e11d48", "E"], ["Liam", "#2563eb", "L"], ["Noah", "#16a34a", "N"]];
     const choreTitles = ["Feed the dog", "Empty dishwasher", "Make bed", "Take out recycling", "Practice reading 20 min", "Clean up toys"];
     const chores = Array.from({ length: 13 }, (_, i) => { const p = people[i % 3]; return { id: `c${i}`, title: choreTitles[i % 6], assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: s.today, isOverdue: i === 2, points: 1, awaitingApproval: i === 4 }; });
     const meals = [];

@@ -29,6 +29,7 @@ import {
 import { MaintenanceSuggestions } from "@/pages/Maintenance";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { CATEGORIES, NewPropertyFormState, PropertyFormState, TaskFormState, dateFromToday, defaultTaskForm, getCat } from "@/components/settings/SettingsShared";
+import { personStyle } from "@/lib/personColors";
 
 // Settings → Home → Properties: each home and its recurring maintenance.
 
@@ -324,8 +325,8 @@ export function PropertyTasksSection({ property, onGoToTasks }: { property: any;
             {task.assigneeName && (
               <span
                 title={`Assigned to ${task.assigneeName}`}
-                className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold text-white shrink-0"
-                style={{ backgroundColor: task.assigneeColor ?? "#C1440E" }}
+                className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0"
+                style={personStyle(task.assigneeColor)}
               >
                 {task.assigneeName.charAt(0).toUpperCase()}
               </span>

@@ -5,7 +5,9 @@
 import { db, calendarEventSortsTable, kioskCalendarFilterTable } from "@workspace/db";
 import { and, eq, sql } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { createCalendarSorter, eventsForScreen, type EventKind, type ScreenEvent, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
+import { createCalendarSorter, type EventKind, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
+import { mergeDuplicates, type AssignedBy } from "./calendarPeople";
+import { householdPeople, peopleAssigner, type HouseholdPerson } from "./calendarPeopleService";
 import { CALENDAR_WAIT_MS, getKioskCalendar, type KioskCalendarEvent } from "./kioskFeeds";
 import type { CalendarSource } from "./kioskFeedSettings";
 
@@ -97,13 +99,35 @@ export async function saveFamilyOnly(householdId: number, familyOnly: boolean): 
     .onConflictDoUpdate({ target: kioskCalendarFilterTable.householdId, set: { familyOnly, updatedAt } });
 }
 
-export type ScreenCalendarEvent = ScreenEvent<KioskCalendarEvent>;
+/** A person an event is for, as the screen and app draw them. */
+export interface EventPerson { id: string; name: string; color: string; initials: string }
+
+/**
+ * An event as the wall screen, the app and voice get it: only these fields
+ * (never the description, attendees or hashes the server read).
+ */
+export interface ScreenCalendarEvent {
+  id: string;
+  title: string;
+  start: string;
+  end: string | null;
+  allDay: boolean;
+  /** The first calendar it came from. */
+  calendar: string;
+  /** Every calendar it came from, when the same event was on more than one. */
+  calendars: string[];
+  kind: EventKind;
+  /** Who it's for, in their colours; empty for everyone or unknown. */
+  people: EventPerson[];
+}
 
 /**
  * The calendar the wall screen shows and the voice talks about, each event
- * marked family or work (the screen shows work ones quieter). With the switch
- * on, only family ones. Anything not sorted yet counts as family. The sort
- * runs either way, bounded by its cache and daily caps.
+ * marked family or work (the screen shows work ones quieter) and with the
+ * people it's for. With the switch on, only family ones. The same event on
+ * several calendars shows once, with everyone's people. Anything not sorted
+ * yet counts as family; anything not read yet falls back to names in its
+ * title. Both AI steps are bounded by their caches and daily caps.
  */
 export async function getWallScreenCalendar(
   householdId: number,
@@ -112,11 +136,51 @@ export async function getWallScreenCalendar(
   waitMs = CALENDAR_WAIT_MS,
 ): Promise<{ events: ScreenCalendarEvent[]; errors: string[]; pending: string[] }> {
   const started = Date.now();
-  const [calendar, familyOnly] = await Promise.all([getKioskCalendar(sources, days, waitMs), getFamilyOnly(householdId)]);
+  const [calendar, familyOnly, people] = await Promise.all([
+    getKioskCalendar(sources, days, waitMs),
+    getFamilyOnly(householdId),
+    householdPeople(householdId).catch(() => [] as HouseholdPerson[]),
+  ]);
+  const remaining = () => waitMs - (Date.now() - started);
   // Stay inside the screen's overall wait where possible (PR #19: never sit on Loading).
-  const sortWait = Math.max(250, Math.min(SCREEN_SORT_WAIT_MS, waitMs - (Date.now() - started)));
-  const events = await eventsForScreen(calendarSorter, householdId, sources, calendar.events, familyOnly, sortWait);
-  return { ...calendar, events };
+  const sortWait = Math.max(250, Math.min(SCREEN_SORT_WAIT_MS, remaining()));
+  const sorted = await calendarSorter.sort(householdId, sources, calendar.events, sortWait)
+    .catch(() => calendar.events.map(event => ({ event, kind: "family" as EventKind, by: "unsorted" as SortedBy })));
+  const shown = sorted.filter(result => !familyOnly || result.kind === "family");
+
+  // Who each is for. Work events aren't sent to the AI (they fall back to names).
+  const peopleWait = Math.max(250, Math.min(SCREEN_SORT_WAIT_MS, remaining()));
+  const kindOf = new Map(shown.map(result => [result.event, result.kind]));
+  const assigned = await peopleAssigner.assign(householdId, people, shown.map(result => result.event), peopleWait, event => kindOf.get(event) === "family")
+    .catch(() => shown.map(() => ({ memberIds: [] as number[], by: "none" as AssignedBy })));
+
+  const byId = new Map(people.map(person => [person.id, person]));
+  const merged = mergeDuplicates(shown.map((result, index) => ({
+    id: result.event.id,
+    title: result.event.title,
+    start: result.event.start,
+    end: result.event.end,
+    allDay: result.event.allDay,
+    calendar: result.event.calendar,
+    kind: result.kind,
+    people: assigned[index]?.memberIds ?? [],
+    peopleBy: assigned[index]?.by,
+  })));
+  const events: ScreenCalendarEvent[] = merged.map(event => ({
+    id: event.id,
+    title: event.title,
+    start: event.start,
+    end: event.end,
+    allDay: event.allDay,
+    calendar: event.calendar,
+    calendars: event.calendars,
+    kind: event.kind,
+    people: event.people.flatMap(id => {
+      const person = byId.get(id);
+      return person ? [{ id: String(person.id), name: person.name, color: person.color, initials: person.initials }] : [];
+    }),
+  }));
+  return { events, errors: calendar.errors, pending: calendar.pending };
 }
 
 export interface SortedEventSummary {
@@ -127,6 +191,10 @@ export interface SortedEventSummary {
   calendar: string;
   kind: EventKind;
   by: SortedBy;
+  /** For choosing who it's for: the event series' key, its people and how they were picked. */
+  seriesKey: string;
+  people: number[];
+  peopleBy: AssignedBy;
 }
 
 /** For Settings: how the next two weeks' events were sorted, one row per title and calendar. */
@@ -142,14 +210,27 @@ export async function listSortedEvents(householdId: number, sources: CalendarSou
   const unique = upcoming.filter(event => !seen.has(event.sortKey) && seen.add(event.sortKey));
   const sorted = await calendarSorter.sort(householdId, sources, unique, SETTINGS_WAIT_MS);
   // Everything hidden comes first, so a parent can always see and correct it.
-  const hiddenFirst = [...sorted.filter(result => result.kind === "work"), ...sorted.filter(result => result.kind !== "work")];
+  const hiddenFirst = [...sorted.filter(result => result.kind === "work"), ...sorted.filter(result => result.kind !== "work")]
+    .slice(0, SETTINGS_LIST_MAX);
+  const people = await householdPeople(householdId).catch(() => [] as HouseholdPerson[]);
+  const kindOf = new Map(hiddenFirst.map(result => [result.event, result.kind]));
+  const assigned = await peopleAssigner.assign(householdId, people, hiddenFirst.map(result => result.event), SETTINGS_WAIT_MS, event => kindOf.get(event) === "family")
+    .catch(() => hiddenFirst.map(() => ({ memberIds: [] as number[], by: "none" as AssignedBy })));
   return {
-    events: hiddenFirst.slice(0, SETTINGS_LIST_MAX).map(({ event, kind, by }) => ({
+    events: hiddenFirst.map(({ event, kind, by }, index) => ({
       key: event.sortKey, title: event.title, start: event.start, allDay: event.allDay, calendar: event.calendar, kind, by,
+      seriesKey: event.seriesKey, people: assigned[index]?.memberIds ?? [], peopleBy: assigned[index]?.by ?? "none",
     })),
     pending: calendar.pending,
     errors: calendar.errors,
   };
+}
+
+/** Whether `key` is the series key of one of the household's current events (so choices can't fill the table with junk). */
+export async function isCurrentSeriesKey(sources: CalendarSource[], key: string): Promise<boolean> {
+  if (sources.length === 0) return false;
+  const calendar = await getKioskCalendar(sources, 14, SETTINGS_WAIT_MS);
+  return calendar.events.some(event => event.seriesKey === key);
 }
 
 /** Whether `key` belongs to one of the household's current events (so corrections can't fill the table with junk). */

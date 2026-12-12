@@ -86,7 +86,7 @@ router.post("/onboarding", async (req, res) => {
     for (const member of members) {
       if (!isNonEmptyString(member?.name) ||
           typeof member?.role !== "string" || !VALID_MEMBER_ROLES.includes(member.role) ||
-          !isNonEmptyString(member?.color)) {
+          typeof member?.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(member.color)) {
         res.status(400).json({ error: "Each family member needs a name, a valid role, and a color" });
         return;
       }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { personStyle } from "@/lib/personColors";
 import { BellRing, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -137,8 +138,8 @@ export function WallScreenRemindersSection({ members, canEdit }: { members: Memb
             return (
               <li key={reminder.id} className={`flex items-center gap-2 sm:gap-3 px-3 sm:px-4 py-3 ${reminder.enabled ? "" : "opacity-55"}`}>
                 <span
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
-                  style={{ backgroundColor: person?.color ?? "#9ca3af" }}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold "
+                  style={personStyle(person?.color)}
                 >
                   {person ? person.name.charAt(0) : <BellRing className="h-4 w-4" />}
                 </span>

@@ -1,13 +1,13 @@
 import React, { useState } from "react";
 import { Home, CalendarDays, Wrench, Droplets, Filter, Leaf, ChevronDown } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
+import { PERSON_COLORS } from "@/lib/personColors";
+import { PersonColorPicker } from "@/components/PersonColorPicker";
 
 // Pieces shared by the Settings sections: the accordion card, colours, form shapes.
 
-export const COLORS = [
-  "#C1440E","#2D6A4F","#E07B39","#4A90D9","#9B59B6",
-  "#E74C3C","#2ECC71","#F39C12","#1ABC9C","#E91E8C","#607D8B","#795548",
-];
+/** HomeHub's person colours (lib/personColors.ts: 24, each checked to read at 4.5:1). */
+export const COLORS = PERSON_COLORS.map(color => color.hex);
 export const ROLES = ["parent", "child", "pet"] as const;
 export const MANUAL_MEMBER_ROLES = ["child", "pet"] as const;
 export type Role = typeof ROLES[number];
@@ -115,14 +115,6 @@ export function AccordionSection({
 }
 
 // ── ColorPicker ───────────────────────────────────────────────────────────────
-export function ColorPicker({ value, onChange }: { value: string; onChange: (c: string) => void }) {
-  return (
-    <div className="flex flex-wrap gap-2">
-      {COLORS.map(c => (
-        <button key={c} type="button" onClick={() => onChange(c)}
-          className={`w-7 h-7 rounded-full border-2 transition-transform ${value === c ? "border-foreground scale-110 shadow-md" : "border-transparent hover:scale-105"}`}
-          style={{ backgroundColor: c }} />
-      ))}
-    </div>
-  );
+export function ColorPicker({ value, onChange, name }: { value: string; onChange: (c: string) => void; name?: string }) {
+  return <PersonColorPicker value={value} onChange={onChange} name={name} />;
 }

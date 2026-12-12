@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { personStyle } from "@/lib/personColors";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import {
   useGetMaintenanceTasks, getGetMaintenanceTasksQueryKey,
@@ -109,8 +110,8 @@ function TaskCard({
           {task.assigneeName && (
             <span
               title={`Assigned to ${task.assigneeName}`}
-              className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white shadow-sm"
-              style={{ backgroundColor: task.assigneeColor ?? "hsl(15 70% 50%)" }}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shadow-sm"
+              style={personStyle(task.assigneeColor)}
               data-testid={`avatar-assignee-${task.id}`}
             >
               {task.assigneeName.charAt(0).toUpperCase()}
@@ -193,9 +194,9 @@ function TaskCard({
                     disabled={busy}
                     data-testid={`button-assign-${task.id}-${m.id}`}
                     className={`px-2.5 py-1 rounded-full text-xs font-bold border transition-all ${
-                      active ? "text-white border-transparent shadow-sm" : "border-border text-muted-foreground hover:border-foreground/40"
+                      active ? "border-transparent shadow-sm" : "border-border text-muted-foreground hover:border-foreground/40"
                     }`}
-                    style={active ? { backgroundColor: m.color } : undefined}
+                    style={active ? personStyle(m.color) : undefined}
                   >
                     {m.name}
                   </button>
@@ -373,9 +374,9 @@ function AddTaskForm({
                 onClick={() => setAssigneeId(m.id)}
                 data-testid={`button-form-assign-${m.id}`}
                 className={`px-3 py-1.5 rounded-full text-xs font-bold border-2 transition-all ${
-                  active ? "text-white border-transparent shadow-sm" : "border-border text-muted-foreground hover:border-foreground/40"
+                  active ? "border-transparent shadow-sm" : "border-border text-muted-foreground hover:border-foreground/40"
                 }`}
-                style={active ? { backgroundColor: m.color } : undefined}
+                style={active ? personStyle(m.color) : undefined}
               >
                 {m.name}
               </button>

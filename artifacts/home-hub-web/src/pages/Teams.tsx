@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { personStyle } from "@/lib/personColors";
 import { Link } from "wouter";
 import { AlertTriangle, Loader2, Settings as SettingsIcon, Trophy } from "lucide-react";
 import { useGetMe, getGetMeQueryKey } from "@workspace/api-client-react";
@@ -51,7 +52,7 @@ function TeamCard({ entry }: { entry: KioskFantasyEntry }) {
   return (
     <section className="flex flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm" aria-label={`${entry.memberName}'s team`}>
       <header className="flex items-center gap-3 border-b border-border bg-muted/20 px-4 py-3">
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white" style={{ backgroundColor: entry.color || "var(--color-primary)" }}>
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold" style={personStyle(entry.color)}>
           {entry.initials || entry.memberName.charAt(0)}
         </span>
         <div className="min-w-0 flex-1">

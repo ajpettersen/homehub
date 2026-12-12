@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
+import { PersonColorPicker } from "@/components/PersonColorPicker";
+import { PERSON_COLORS, personStyle } from "@/lib/personColors";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   useGetMe, getGetMeQueryKey,
@@ -35,10 +37,7 @@ interface OnboardingState {
 }
 
 // --- Constants ---
-const COLORS = [
-  "#ef4444", "#f97316", "#eab308", "#22c55e", 
-  "#3b82f6", "#8b5cf6", "#ec4899", "#14b8a6"
-];
+const COLORS = PERSON_COLORS.map(color => color.hex);
 
 const STARTER_CHORES = [
   { title: "Take out the trash", frequency: "weekly" as const },
@@ -245,8 +244,8 @@ function StepFamily({ state, update, onNext, onBack }: any) {
             >
               <div className="flex items-center gap-3">
                 <div 
-                  className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold"
-                  style={{ backgroundColor: member.color }}
+                  className="w-10 h-10 rounded-full flex items-center justify-center font-bold"
+                  style={personStyle(member.color)}
                 >
                   {member.name.charAt(0).toUpperCase()}
                 </div>
@@ -298,20 +297,7 @@ function StepFamily({ state, update, onNext, onBack }: any) {
 
         <div>
           <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Color</label>
-          <div className="flex flex-wrap gap-3">
-            {COLORS.map(color => (
-              <button
-                key={color}
-                onClick={() => setNewMemberColor(color)}
-                className="w-8 h-8 rounded-full transition-transform focus:outline-none focus-visible:ring-2 ring-offset-2 ring-offset-background ring-primary relative"
-                style={{ backgroundColor: color, transform: newMemberColor === color ? 'scale(1.2)' : 'scale(1)' }}
-              >
-                {newMemberColor === color && (
-                  <div className="absolute inset-0 border-2 border-white rounded-full opacity-50" />
-                )}
-              </button>
-            ))}
-          </div>
+          <PersonColorPicker value={newMemberColor} onChange={setNewMemberColor} name={newMemberName || undefined} />
         </div>
 
         <PrimaryButton 
@@ -510,7 +496,7 @@ function StepReview({ state, onBack, onFinish, isSubmitting, submitError, progre
           <div className="flex flex-wrap gap-2">
             {state.familyMembers.map((m: any) => (
               <div key={m.id} className="flex items-center gap-2 bg-muted rounded-full pr-3 pl-1 py-1">
-                <div className="w-6 h-6 rounded-full flex items-center justify-center text-white text-xs font-bold" style={{ backgroundColor: m.color }}>
+                <div className="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold" style={personStyle(m.color)}>
                   {m.name.charAt(0).toUpperCase()}
                 </div>
                 <span className="text-sm font-medium">{m.name}</span>
