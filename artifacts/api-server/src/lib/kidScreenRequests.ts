@@ -21,6 +21,7 @@ import { MAX_REMINDERS, parseReminderInput } from "./reminders";
 import { countLiveReminders } from "../routes/reminders";
 import { SCREEN_REQUEST_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot, type LimitRule } from "./voiceLimits";
 import { isFlagged, type VoiceAiClient } from "./voiceAi";
+import { REMINDER_DAYS_AHEAD } from "./voiceCommands";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -84,8 +85,8 @@ export type KidReminderResult =
   | { ok: true; id: number; onDate: string; title: string }
   | { ok: false; status: number; error: string };
 
-/** How far ahead a kid can set a reminder: today and the next six days. */
-export const KID_REMINDER_DAYS_AHEAD = 6;
+/** How far ahead a kid can set a reminder: today and the next six days, the same as voice. */
+export const KID_REMINDER_DAYS_AHEAD = REMINDER_DAYS_AHEAD;
 
 /**
  * Which day a kid picked, as days from today: 0 = today, 1 = tomorrow, up to

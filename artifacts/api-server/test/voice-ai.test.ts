@@ -345,6 +345,7 @@ check("anything outside the tools or their limits is not done", () => {
   assert.deepEqual(aiCallToAction({ name: "start_timer", args: { seconds: 86_401, label: null } }, said("timer")), nope);
   assert.deepEqual(aiCallToAction({ name: "start_timer", args: { seconds: 12.5, label: null } }, said("timer")), nope);
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 9, time: "18:00" } }, said("remind me")), nope);
+  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 7, time: "18:00" } }, said("remind me")), nope, "same limit as the kids' reminders");
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 1.5, time: "18:00" } }, said("remind me")), nope);
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "call the dentist", days_ahead: 5, time: "09:00" } }, said("remind me monday to call the dentist")),
     { type: "reminder.add", title: "Call the dentist", day: 5, time: "09:00" });

@@ -477,19 +477,24 @@ function parseMusic(text: string): VoiceAction | null {
 // ---------------------------------------------------------------------------
 // Reminders ("remind me to take out the trash at 7 pm", "remind me tomorrow at 8 to call grandma")
 
-/** Voice reminders are one-off and at most this many days ahead (a week: "next Tuesday" said on Tuesday). */
-export const REMINDER_DAYS_AHEAD = 7;
+/**
+ * Wall-screen reminders (voice, and a kid's "My reminder") are one-off and at
+ * most this many days ahead: today and the next six days, the week the kids'
+ * day buttons show.
+ */
+export const REMINDER_DAYS_AHEAD = 6;
 export const WEEKDAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const WEEKDAY = "(sunday|monday|tuesday|wednesday|thursday|friday|saturday)";
 // Things voice can't do: repeating reminders, or dates further away than a week.
 const OTHER_DAY = /\b(next month|every ?day|every|each|weekly|daily|weekdays|weekends|on the \d+(st|nd|rd|th)?|in (\d+|two|three) weeks|(january|february|march|april|june|july|august|september|october|november|december) \d+)\b/;
-const FAR_REPLY = "From the wall screen I can set one-off reminders for the next week. You can set others, and repeating ones, in the HomeHub app.";
+const FAR_REPLY = "From the wall screen I can set one-off reminders for today and the next six days. You can set others, and repeating ones, in the HomeHub app.";
 
 /**
  * Which day was said, as days from today: "tomorrow", "the day after
  * tomorrow", "in 3 days", "Friday", "on Friday", "this Friday", "next Friday"
- * (the coming one), "next week" (a week today). Null: nothing said (today);
- * "far": more than a week away or a weekday without knowing today's.
+ * (the coming one). Null: nothing said (today); "far": past
+ * REMINDER_DAYS_AHEAD ("next week", today's own weekday, which means a week
+ * from today) or a weekday without knowing today's.
  */
 function saidDay(rest: string, weekday: number | null | undefined): { days: number; matched: string } | "far" | null {
   const after = /\b(the )?day after tomorrow\b/.exec(rest);
@@ -502,14 +507,14 @@ function saidDay(rest: string, weekday: number | null | undefined): { days: numb
     return days > REMINDER_DAYS_AHEAD ? "far" : { days, matched: inDays[0] };
   }
   const nextWeek = /\b(a week from (today|now)|next week|in a week|a week today)\b/.exec(rest);
-  if (nextWeek) return { days: 7, matched: nextWeek[0] };
+  if (nextWeek) return "far";
   const named = new RegExp(`\\b(?:on |this |next |this coming |coming )?${WEEKDAY}('?s)?\\b`).exec(rest);
   if (named) {
     if (weekday === null || weekday === undefined) return "far";
     const target = WEEKDAY_NAMES.indexOf(named[1]);
-    // The coming one; said on that day, it means a week from today.
-    let days = (target - weekday + 7) % 7;
-    if (days === 0) days = 7;
+    // The coming one; said on that day, it means a week from today, which is too far.
+    const days = (target - weekday + 7) % 7;
+    if (days === 0) return "far";
     return { days, matched: named[0] };
   }
   return null;

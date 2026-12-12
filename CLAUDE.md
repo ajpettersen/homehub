@@ -101,8 +101,9 @@ bonus chore (see "Chores" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), tapping
 Done on today's reminder, controlling music playback, and, by voice only,
-adding a one-off reminder for any day from today to a week ahead
-("Friday at 3", "next Tuesday"; at most 10 new a day).
+adding a one-off reminder for today or any of the next six days
+("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
+"My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`).
 Reading this week's recipes for guided cooking is showing, not changing:
 `GET /api/kiosk/meals/:id/recipe` (`lib/kioskRecipes.ts`) returns only the
 meal's ingredients and steps (never notes or the source link), and the
@@ -283,7 +284,7 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
   nothing is saved.
 - **Reminders** (`POST /api/kiosk/kid-reminders`) are one-off, for that kid
   (`kiosk_reminders.source = 'screen'`), on today or any of the next six days
-  (`day` is 0–6; "today"/"tomorrow" still accepted), and share voice's 10-a-day allowance
+  (`day` is 0–6, the same limit as voice; "today"/"tomorrow" still accepted), and share voice's 10-a-day allowance
   and the 100-reminder cap. Parents see who added each one in Settings → Wall
   Screen Reminders and remove them there.
 - **Grocery requests** (`POST /api/kiosk/grocery-requests`, `grocery_requests`)

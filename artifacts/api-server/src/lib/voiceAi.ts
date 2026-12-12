@@ -238,9 +238,9 @@ export const VOICE_AI_TOOLS = [
     timer: { type: ["integer", "null"], description: "The timer's number (#1, #2…) from the household data; null only with all." },
     all: { type: "boolean" },
   }),
-  tool("add_reminder", "Add a one-off reminder the screen says out loud, any day from today to a week from today.", {
+  tool("add_reminder", "Add a one-off reminder the screen says out loud, today or any of the next six days.", {
     title: { type: "string", description: "What to remind about, a few words." },
-    days_ahead: { type: "integer", description: "0 today, 1 tomorrow … 7 a week from today. Work it out from today's date (\"Friday\" is the coming Friday)." },
+    days_ahead: { type: "integer", description: "0 today, 1 tomorrow … 6 at most. Work it out from today's date (\"Friday\" is the coming Friday)." },
     time: { type: "string", description: "24-hour HH:MM." },
   }),
   tool("complete_chore", "Check off one of today's chores after someone says they did it.", {

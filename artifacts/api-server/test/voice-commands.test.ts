@@ -128,17 +128,19 @@ expectAction("remind me in 2 hours to turn off the heater", { type: "reminder.ad
 expectType("remind me at 9 am to water the plants", "not_understood"); // already past today
 expectType("remind me to buy milk", "not_understood"); // no time
 expectType("remind me at 5", "not_understood"); // nothing to remind
-// Any day in the next week (it's a Wednesday here: weekday 3).
+// Today or any of the next six days (it's a Wednesday here: weekday 3).
 const wed = { localTime: "14:05", weekday: 3 };
 expectAction("remind me on Friday at 5 to call the plumber", { type: "reminder.add", day: 2, time: "17:00", title: "Call the plumber" }, wed);
 expectAction("Remind me Friday at 3 to pick up the cake", { type: "reminder.add", day: 2, time: "15:00", title: "Pick up the cake" }, wed);
 expectAction("remind me next Tuesday at 9 to call the dentist", { type: "reminder.add", day: 6, time: "09:00", title: "Call the dentist" }, wed);
 expectAction("remind me this saturday morning at 8 to mow the lawn", { type: "reminder.add", day: 3, time: "08:00", title: "Mow the lawn" }, wed);
 expectAction("remind me on monday to take out the recycling at 7 pm", { type: "reminder.add", day: 5, time: "19:00", title: "Take out the recycling" }, wed);
-expectAction("remind me wednesday at 4 to water the plants", { type: "reminder.add", day: 7, time: "16:00" }, wed); // said on a Wednesday: next week's
+expectType("remind me wednesday at 4 to water the plants", "refused", wed); // said on a Wednesday: a week away, one day past the limit
 expectAction("remind me the day after tomorrow at 6 to pack", { type: "reminder.add", day: 2, time: "18:00", title: "Pack" }, wed);
 expectAction("remind me in 3 days at 10 am to renew the passport", { type: "reminder.add", day: 3, time: "10:00", title: "Renew the passport" }, wed);
-expectAction("remind me next week at 5 to renew the passport", { type: "reminder.add", day: 7, time: "17:00" }, wed);
+expectType("remind me next week at 5 to renew the passport", "refused", wed);
+expectAction("remind me in six days at 5 to renew the passport", { type: "reminder.add", day: 6, time: "17:00" }, wed);
+expectType("remind me in 7 days at 5 to renew the passport", "refused", wed);
 expectAction("remind Ella on Thursday at 4 to practice piano", { type: "reminder.add", day: 1, title: "Ella, practice piano" }, wed);
 expectType("remind me on Friday at 5 to call the plumber", "refused", { localTime: "14:05" }); // no day of the week to go by
 expectType("remind me every day at 7 to take vitamins", "refused", wed);
