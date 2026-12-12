@@ -200,8 +200,9 @@ function fakeDisney(req, res, url, mode) {
  * Starts the fake server. `requests` records every request (path, query, and
  * headers) so tests can check what was sent.
  * @param {{ port?: number, now?: () => number, week?: number, mode?: () => string }} [options]
- *   mode(): "ok" (default), "down" (503), "slow" (never answers), "huge" (a 4 MB body), "garbage" (not JSON), "redirect",
- *   "expired" (every login refused with 401), "empty" (a logged-in league comes back with no teams), "fan_down" (only the fan API is 503)
+ *   mode(): "ok" (default), "down" (503), "slow" (never answers), "huge" (an 11 MB body), "garbage" (not JSON), "redirect",
+ *   "expired" (every login refused with 401), "empty" (a logged-in league comes back with no teams), "fan_down" (only the fan API is 503),
+ *   "league_400" (ESPN turns the league request down), "matchups_400" (only the matchups request)
  */
 export function startFakeEspn(options = {}) {
   const requests = [];
@@ -218,7 +219,7 @@ export function startFakeEspn(options = {}) {
     if (mode === "redirect") { res.writeHead(302, { location: "http://127.0.0.1:1/steal" }).end(); return; }
     if (mode === "huge") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(`{"pad":"${"x".repeat(4 * 1024 * 1024)}"}`);
+      res.end(`{"pad":"${"x".repeat(11 * 1024 * 1024)}"}`);
       return;
     }
     const sportMatch = /^\/apps\/fantasy\/(ffl|flb)\/seasons\/(\d{4})(?:\/segments\/0\/leagues\/(\d+))?$/.exec(url.pathname);
@@ -276,6 +277,11 @@ export function startFakeEspn(options = {}) {
       }
     }
     const views = url.searchParams.getAll("view");
+    // A real league ESPN turns down: the league itself, or only its matchups.
+    if (mode === "league_400" || (mode === "matchups_400" && views.includes("mMatchupScore"))) {
+      res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ messages: ["Bad request"] }));
+      return;
+    }
     if (views.includes("mMatchupScore")) {
       let filterIds = null;
       try { filterIds = JSON.parse(String(req.headers["x-fantasy-filter"] ?? "null"))?.schedule?.filterMatchupPeriodIds?.value ?? null; } catch { /* ignore */ }

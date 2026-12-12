@@ -107,7 +107,7 @@ try {
   const leagueRequests = fake.requests.filter((r: { path: string }) => r.path.includes("/leagues/"));
   assert.equal(leagueRequests.length, 2);
   for (const request of leagueRequests) assert.equal(request.headers.cookie, undefined);
-  const matchupRequest = leagueRequests.find((r: { views: string[] }) => r.views.includes("mBoxscore"));
+  const matchupRequest = leagueRequests.find((r: { views: string[] }) => r.views.includes("mScoreboard"));
   assert.equal(matchupRequest.query.scoringPeriodId, "14");
   assert.deepEqual(JSON.parse(matchupRequest.headers["x-fantasy-filter"]), { schedule: { filterMatchupPeriodIds: { value: [14] } } });
 
@@ -166,23 +166,59 @@ try {
   assert.equal(back.problem, null);
   assert.equal(back.stale, false);
 
-  // Too big, not JSON, a redirect, or the edge's HTML 403: an outage, never followed, never "refused".
-  for (const bad of ["huge", "garbage", "redirect", "html403"]) {
+  // Each failure says what ESPN answered (for the log), and only a redirect or a 4xx is "refused".
+  for (const [bad, problem, reason, status] of [
+    ["down", "unavailable", "http_error", 503],
+    ["garbage", "unavailable", "blocked_page", 200],
+    ["html403", "unavailable", "blocked_page", 403],
+    ["redirect", "refused", "redirect", 302],
+    ["league_400", "refused", "http_error", 400],
+  ] as const) {
     forgetEspnCache();
     mode = bad;
     const before = fake.requests.length;
     const outcome = await getLeagueSnapshot({ sport: "ffl", leagueId: "111111", env, now: clock });
-    assert.equal(outcome.problem, "unavailable", bad);
+    assert.equal(outcome.problem, problem, bad);
+    assert.deepEqual(outcome.failure, { reason, status, step: "league" }, bad);
     assert.equal(outcome.snapshot, null);
     assert.equal(fake.requests.length, before + 1, `${bad}: one request, no redirect followed`);
   }
-  assert.ok(MAX_RESPONSE_BYTES < 4 * 1024 * 1024);
+  assert.ok(MAX_RESPONSE_BYTES < 12 * 1024 * 1024);
+  // A body over the cap is refused as "too large", not parsed.
+  forgetEspnCache();
+  mode = "huge";
+  const huge = await getLeagueSnapshot({ sport: "ffl", leagueId: "111111", env, now: clock });
+  assert.equal(huge.problem, "unavailable");
+  assert.equal(huge.failure?.reason, "too_large");
   mode = "ok";
+  // Settings tells "ESPN said no" apart from "ESPN is down", with ESPN's status code.
+  assert.match(settingsProblemMessage("refused", { reason: "http_error", status: 400, step: "league" }), /turned down the request for this league \(it answered 400\)/);
+  assert.match(settingsProblemMessage("unavailable", { reason: "http_error", status: 503, step: "league" }), /isn't answering right now \(it answered 503\)/);
+  assert.match(settingsProblemMessage("unavailable", { reason: "timeout", status: null, step: "matchups" }), /took too long/);
+  assert.equal(problemMessage("refused"), "ESPN won't send this league right now.");
+
+  // Only the matchups refused: the league still loads (teams, standings), marked, and nobody is "out".
+  forgetEspnCache();
+  mode = "matchups_400";
+  const partial = await getLeagueSnapshot({ sport: "ffl", leagueId: "111111", env, now: clock });
+  assert.equal(partial.problem, null);
+  assert.equal(partial.snapshot!.teams.length, 10);
+  assert.equal(partial.snapshot!.matchups.length, 0);
+  assert.deepEqual(partial.snapshot!.matchupsMissing, { reason: "http_error", status: 400, step: "matchups" });
+  assert.deepEqual(partial.failure, { reason: "http_error", status: 400, step: "matchups" });
+  assert.equal(teamView(partial.snapshot!, 9)!.out, false, "unknown games don't make a team 'out'");
+  const partialCount = fake.requests.length;
+  await getLeagueSnapshot({ sport: "ffl", leagueId: "111111", env, now: clock + 61_000 });
+  assert.ok(fake.requests.length > partialCount, "a league missing its matchups is tried again after a minute");
+  mode = "ok";
+  // The matchups request uses the community library's views.
+  const viewsSent = fake.requests.filter((r: { views: string[] }) => r.views.includes("mMatchupScore")).at(-1);
+  assert.deepEqual(viewsSent.views, ["mMatchupScore", "mScoreboard"]);
 
   // Nothing at all from ESPN, no old data: a problem and no snapshot, no throw.
   forgetEspnCache();
   const missing = await getLeagueSnapshot({ sport: "ffl", leagueId: "999", env, now: clock });
-  assert.deepEqual(missing, { snapshot: null, problem: "not_found", stale: false });
+  assert.deepEqual(missing, { snapshot: null, problem: "not_found", stale: false, failure: { reason: "not_found", status: 404, step: "league" } });
 
   // Private leagues: no login → "private"; the right login works; a wrong one is "login_rejected".
   forgetEspnCache();
@@ -241,6 +277,8 @@ try {
   assert.equal(finalView.matchup, null, "the final matchup's 'won' isn't news in December");
   assert.equal(finalView.out, false);
   assert.equal(finalView.season, 2026);
+  assert.ok(!fake.requests.some((r: { path: string; views: string[] }) => r.path.endsWith(`/${FAKE_BASEBALL.points}`) && r.views.includes("mMatchupScore") && r.path.includes("/2026/")),
+    "a finished season doesn't ask for matchups (a whole baseball week of box scores is big)");
 
   // March, before the league renews: this year's 404 falls back to last season.
   forgetEspnCache();
@@ -262,7 +300,7 @@ try {
   assert.equal(live.season, 2027);
   assert.equal(live.scoring, "points");
   assert.equal(live.scoringPeriod, 45);
-  const liveRequest = fake.requests.filter((r: { path: string; views: string[] }) => r.path.endsWith(`/${FAKE_BASEBALL.points}`) && r.views.includes("mBoxscore")).at(-1);
+  const liveRequest = fake.requests.filter((r: { path: string; views: string[] }) => r.path.endsWith(`/${FAKE_BASEBALL.points}`) && r.views.includes("mScoreboard")).at(-1);
   assert.equal(liveRequest.query.scoringPeriodId, "45", "today's scoring period");
   assert.deepEqual(JSON.parse(liveRequest.headers["x-fantasy-filter"]), { schedule: { filterMatchupPeriodIds: { value: [7] } } }, "this week's matchup");
   const liveView = teamView(live, 1)!;
@@ -291,6 +329,7 @@ try {
   forgetEspnCache();
   const unreachable = await getLeagueSnapshot({ sport: "ffl", leagueId: "111111", env: { ESPN_FANTASY_API_URL: "http://127.0.0.1:9" }, now: clock });
   assert.equal(unreachable.problem, "unavailable");
+  assert.equal(unreachable.failure?.reason, "network");
 } finally {
   await fake.close();
 }
