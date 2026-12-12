@@ -365,6 +365,7 @@ function ChoreForm({
   properties,
   members,
   initial,
+  presetAssigneeId,
   isParent,
   onSubmit,
   onCancel,
@@ -375,6 +376,8 @@ function ChoreForm({
   members: any[];
   /** The chore being edited; absent for a new one. */
   initial?: Chore;
+  /** A new chore started from a kid's column: that kid is already picked. */
+  presetAssigneeId?: string;
   isParent: boolean;
   onSubmit: (data: any) => void;
   onCancel: () => void;
@@ -385,7 +388,7 @@ function ChoreForm({
   const [title, setTitle] = useState(initial?.title ?? "");
   const [propertyId, setPropertyId] = useState(initial?.propertyId ?? properties[0]?.id ?? "");
   const [frequency, setFrequency] = useState<Frequency>((initial?.frequency as Frequency) ?? "weekly");
-  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId ?? "");
+  const [assigneeId, setAssigneeId] = useState(initial?.assigneeId ?? presetAssigneeId ?? "");
   const [dueDate, setDueDate] = useState(initial?.dueDate ?? "");
   const [rewardAmount, setRewardAmount] = useState(initial && initial.rewardCents > 0 ? (initial.rewardCents / 100).toFixed(2) : "");
   const [pointsAmount, setPointsAmount] = useState(String(initial?.points ?? 10));
@@ -799,6 +802,8 @@ export default function Chores() {
   const createWalletTx = useCreateWalletTransaction();
 
   const [adding, setAdding] = useState(false);
+  // Who a new chore is for when it's started from a kid's column.
+  const [addingFor, setAddingFor] = useState<string | undefined>(undefined);
   const [editingChore, setEditingChore] = useState<Chore | null>(null);
   const [filter, setFilter] = useState<"all" | "mine" | "today" | "pending" | "done">(() => preferences.tabs.chores.defaultFilter);
   const [transactWallet, setTransactWallet] = useState<ChildWallet | null>(null);
@@ -987,6 +992,7 @@ export default function Chores() {
           <button
             onClick={() => {
               clearError("createChore");
+              setAddingFor(undefined);
               setAdding(true);
             }}
             className="flex shrink-0 items-center justify-center gap-2 whitespace-nowrap px-5 py-3 min-h-11 rounded-xl bg-primary text-primary-foreground font-bold shadow-md shadow-primary/20 hover:bg-primary/90 transition-all hover:-translate-y-0.5"
@@ -1018,11 +1024,12 @@ export default function Chores() {
 
       {/* Wallet */}
       {view === "wallet" && members && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        // Three kids read across from tablet width up (more wrap onto the next row); one per row on phones.
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:gap-4 items-start">
           {walletsLoading ? (
             <div className="h-32 bg-muted/50 rounded-3xl animate-pulse" />
           ) : walletsError ? (
-            <div className="rounded-3xl border-2 border-destructive/20 bg-destructive/5 p-4 flex items-center gap-3 md:col-span-2">
+            <div className="rounded-3xl border-2 border-destructive/20 bg-destructive/5 p-4 flex items-center gap-3 col-span-full">
               <AlertTriangle className="text-destructive w-5 h-5 shrink-0" />
               <p className="text-sm font-medium text-destructive flex-1">Failed to load allowances.</p>
               <button onClick={() => void refetchWallets()} className="text-xs min-h-11 px-3 font-bold border border-destructive/30 rounded-lg hover:bg-destructive/10">Retry</button>
@@ -1031,27 +1038,34 @@ export default function Chores() {
             const visibleWallets = isParent ? wallets : wallets?.filter(w => w.memberId === activeMember?.id);
             if (!visibleWallets?.length) {
               return (
-                <div className="md:col-span-2 py-16 flex flex-col items-center justify-center bg-card rounded-[2rem] border-2 border-dashed border-border text-center px-4">
+                <div className="col-span-full py-16 flex flex-col items-center justify-center bg-card rounded-[2rem] border-2 border-dashed border-border text-center px-4">
                   <Wallet className="w-12 h-12 text-muted-foreground/30 mb-3" />
                   <h3 className="font-serif text-2xl font-bold text-foreground mb-2">No wallets yet</h3>
                   <p className="text-muted-foreground">Allowance wallets will show up here.</p>
                 </div>
               );
             }
-            return visibleWallets.map(wallet => {
+            // Oldest first, like the Chores columns.
+            const order = (id: string) => {
+              const member = members.find(m => m.id === id);
+              return member?.birthDate ?? "9999";
+            };
+            const sortedWallets = [...visibleWallets].sort((a, b) => order(a.memberId).localeCompare(order(b.memberId)) || a.memberName.localeCompare(b.memberName));
+            return sortedWallets.map(wallet => {
               const member = members.find(m => m.id === wallet.memberId);
               if (!member) return null;
               return (
-                <section key={wallet.memberId} className="bg-card border-2 border-border p-5 rounded-3xl shadow-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
+                // A narrow card (three across on a tablet) puts the name on its own line and stacks each entry.
+                <section key={wallet.memberId} className="@container bg-card border-2 border-border p-3 lg:p-4 rounded-3xl shadow-sm min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-1 items-center gap-2.5 min-w-0 @max-[11rem]:contents">
                       <div
-                        className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center font-bold text-lg shadow-sm"
+                        className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center font-bold text-base shadow-sm"
                         style={personStyle(member.color)}
                       >
                         {member.name.charAt(0)}
                       </div>
-                      <h3 className="font-bold text-foreground truncate">{isParent ? member.name : "My Wallet"}</h3>
+                      <h3 className="font-bold text-foreground truncate @max-[11rem]:order-last @max-[11rem]:basis-full" title={member.name}>{isParent ? member.name : "My Wallet"}</h3>
                     </div>
                     {isParent && (
                       <button
@@ -1059,22 +1073,22 @@ export default function Chores() {
                           clearError("walletModal");
                           setTransactWallet(wallet);
                         }}
-                        className="flex items-center gap-2 min-h-11 px-4 rounded-xl bg-muted text-foreground font-bold text-sm hover:bg-foreground hover:text-background transition-colors"
+                        className="flex shrink-0 items-center justify-center gap-1.5 min-h-11 min-w-11 px-3 rounded-xl bg-muted text-foreground font-bold text-sm hover:bg-foreground hover:text-background transition-colors"
                         aria-label={`Adjust allowance for ${member.name}`}
                       >
-                        <Plus className="w-4 h-4" /> Adjust
+                        <Plus className="w-4 h-4" /> <span className="hidden @[16rem]:inline">Adjust</span>
                       </button>
                     )}
                   </div>
-                  <p className={`mt-3 font-serif text-4xl font-bold tabular-nums ${wallet.balanceCents < 0 ? "text-destructive" : "text-green-600 dark:text-green-500"}`}>
+                  <p className={`mt-2 font-serif text-2xl @[11rem]:text-3xl font-bold tabular-nums truncate ${wallet.balanceCents < 0 ? "text-destructive" : "text-green-600 dark:text-green-500"}`}>
                     {wallet.balanceCents < 0 ? "-" : ""}{formatMoney(wallet.balanceCents)}
                   </p>
                   {wallet.recentTransactions.length > 0 ? (
-                    <ul className="mt-4 divide-y divide-border border-t border-border">
-                      {wallet.recentTransactions.slice(0, 5).map(tx => (
-                        <li key={tx.id} className="flex items-center justify-between gap-3 py-2.5">
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-foreground truncate">{tx.description}</p>
+                    <ul className="mt-3 divide-y divide-border border-t border-border">
+                      {wallet.recentTransactions.slice(0, 4).map(tx => (
+                        <li key={tx.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2">
+                          <div className="min-w-0 @max-[11rem]:contents">
+                            <p className="text-sm font-semibold text-foreground truncate @max-[11rem]:col-span-2" title={tx.description}>{tx.description}</p>
                             <p className="text-xs text-muted-foreground">{new Date(tx.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</p>
                           </div>
                           <span className={`shrink-0 text-sm font-bold tabular-nums ${tx.amountCents < 0 ? "text-destructive" : "text-green-600 dark:text-green-500"}`}>
@@ -1084,7 +1098,7 @@ export default function Chores() {
                       ))}
                     </ul>
                   ) : (
-                    <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">No activity yet.</p>
+                    <p className="mt-3 border-t border-border pt-2.5 text-sm text-muted-foreground">No activity yet.</p>
                   )}
                 </section>
               );
@@ -1124,7 +1138,7 @@ export default function Chores() {
             Try again
           </button>
         </div>
-      ) : filteredChores.length === 0 ? (
+      ) : choreColumns.length === 0 ? (
         <div className="py-16 flex flex-col items-center justify-center bg-card rounded-[2rem] border-2 border-dashed border-border text-center px-4">
           <CheckCircle className="w-12 h-12 text-muted-foreground/30 mb-3" />
           <h3 className="font-serif text-2xl font-bold text-foreground mb-2">All caught up!</h3>
@@ -1151,8 +1165,22 @@ export default function Chores() {
                 <span className="font-serif text-xl font-bold text-foreground truncate" title={column.member?.name}>{column.member?.name ?? "Anyone"}</span>
                 <span className="ml-auto rounded-lg bg-muted px-2 py-0.5 text-xs font-bold tabular-nums text-muted-foreground">{column.chores.length}</span>
               </h2>
+              {column.member && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearError("createChore");
+                    setAddingFor(column.member!.id);
+                    setAdding(true);
+                  }}
+                  className="flex w-full min-h-11 items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border px-4 text-sm font-bold text-muted-foreground hover:border-primary/50 hover:bg-primary/5 hover:text-primary transition-colors"
+                  aria-label={`Add a chore for ${column.member.name}`}
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" /> Add chore
+                </button>
+              )}
               {column.chores.length === 0 ? (
-                <p className="rounded-3xl border-2 border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">Nothing here.</p>
+                <p className="px-1 py-2 text-center text-sm text-muted-foreground">Nothing to do right now.</p>
               ) : column.chores.map(chore => (
                 <ChoreCard
                   key={chore.id}
@@ -1216,6 +1244,8 @@ export default function Chores() {
 
       {adding && (
         <ChoreForm
+          key={addingFor ?? "new"}
+          presetAssigneeId={addingFor}
           isParent={isParent}
           properties={properties ?? []}
           members={members ?? []}
