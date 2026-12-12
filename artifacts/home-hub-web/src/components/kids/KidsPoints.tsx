@@ -42,8 +42,8 @@ function dollars(cents: number) {
 const inputClass = "w-full bg-background border-2 border-border rounded-xl px-3 py-2 min-h-11 text-sm font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all";
 const primaryButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-primary text-primary-foreground font-bold text-sm shadow-sm hover:bg-primary/90 transition-colors disabled:opacity-50";
 const quietButton = "inline-flex items-center justify-center gap-2 min-h-11 px-4 rounded-xl bg-muted text-foreground font-bold text-sm hover:bg-foreground hover:text-background transition-colors disabled:opacity-50";
-// Kid-card actions show only an icon on phones: keep them square there.
-const kidActionButton = `${quietButton} max-sm:w-11 max-sm:px-0`;
+// Kid-card actions show only an icon when the card is too narrow for all three labels: keep them square then.
+const kidActionButton = `${quietButton.replace("px-4", "px-3")} @max-[19.5rem]:w-11 @max-[19.5rem]:px-0`;
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
@@ -482,9 +482,10 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
           <p className="text-muted-foreground">Kids in the family earn points by checking off their chores.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        // Like the wallets: three across on wide screens (more wrap onto the next row), two on a tablet, one on phones.
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-4 items-start">
           {kids.map(kid => (
-            <section key={kid.memberId} className="bg-card border-2 border-border p-5 rounded-3xl shadow-sm">
+            <section key={kid.memberId} className="@container min-w-0 bg-card border-2 border-border p-4 lg:p-5 rounded-3xl shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1 basis-36">
                   <div className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center font-bold text-lg shadow-sm" style={personStyle(kid.color)}>
@@ -495,10 +496,10 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
                 {isParent && (
                   <div className="flex gap-2 shrink-0">
                     <button onClick={() => setGiving(kid)} className={kidActionButton} aria-label={`Give ${kid.name} a reward`}>
-                      <Gift className="w-4 h-4" /> <span className="hidden sm:inline">Reward</span>
+                      <Gift className="w-4 h-4" /> <span className="hidden @[19.5rem]:inline">Reward</span>
                     </button>
                     <button onClick={() => setAdjusting(kid)} className={kidActionButton} aria-label={`Adjust points for ${kid.name}`}>
-                      <Plus className="w-4 h-4" /> <span className="hidden sm:inline">Adjust</span>
+                      <Plus className="w-4 h-4" /> <span className="hidden @[19.5rem]:inline">Adjust</span>
                     </button>
                     {data.centsPerPoint !== null && (
                       <button
@@ -507,13 +508,13 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
                         className={kidActionButton}
                         aria-label={`Move ${kid.name}'s points to their wallet`}
                       >
-                        <Wallet className="w-4 h-4" /> <span className="hidden sm:inline">To wallet</span>
+                        <Wallet className="w-4 h-4" /> <span className="hidden @[19.5rem]:inline">To wallet</span>
                       </button>
                     )}
                   </div>
                 )}
               </div>
-              <p className={`mt-3 font-serif text-4xl font-bold tabular-nums flex items-center gap-2 ${kid.balance < 0 ? "text-destructive" : "text-foreground"}`}>
+              <p className={`mt-3 font-serif text-3xl @[17rem]:text-4xl font-bold tabular-nums flex items-center gap-2 ${kid.balance < 0 ? "text-destructive" : "text-foreground"}`}>
                 <Star className="w-7 h-7 text-amber-500 fill-amber-400 shrink-0" aria-hidden="true" />
                 {pts(kid.balance)}
               </p>
