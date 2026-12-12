@@ -95,8 +95,9 @@ It has no sign-in. It is "paired" once with a secret key, which hands the
 browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 *before* `requireApprovedHousehold`, so it must stay limited to showing things
 plus actions that genuinely happen at the screen: today that's a kid adding
-their own reminder for today or tomorrow or asking for something on the
-grocery list (see "Kids at the wall screen" below), checking off
+their own reminder for a day in the coming week or asking for something on the
+grocery list (see "Kids at the wall screen" below), taking an "up for grabs"
+bonus chore (see "Chores" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), tapping
 Done on today's reminder, controlling music playback, and, by voice only,
@@ -268,13 +269,24 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
   emoji). It runs OpenAI moderation, which fails closed: if moderation is down,
   nothing is saved.
 - **Reminders** (`POST /api/kiosk/kid-reminders`) are one-off, for that kid
-  (`kiosk_reminders.source = 'screen'`), and share voice's 10-a-day allowance
+  (`kiosk_reminders.source = 'screen'`), on today or any of the next six days
+  (`day` is 0–6; "today"/"tomorrow" still accepted), and share voice's 10-a-day allowance
   and the 100-reminder cap. Parents see who added each one in Settings → Wall
   Screen Reminders and remove them there.
 - **Grocery requests** (`POST /api/kiosk/grocery-requests`, `grocery_requests`)
   never touch a list from the screen. At most 15 a day and 30 waiting per
   household. A parent adds or declines each one in Kitchen above the shopping
   list (`/api/grocery-requests/*`, adults only).
+- **Sending doesn't wait.** Moderation is a call to OpenAI and takes a second
+  or two, so the screen says "Sent!" at once and finishes the request in the
+  background (a grocery ask counts as waiting straight away). Only a
+  rejection shows, as a quiet tap-to-dismiss note on the request line. The
+  server still saves nothing until moderation passes; it just runs the
+  database checks alongside it.
+- **The points line never drops a kid.** Kids that don't fit wrap onto a
+  hidden line; a "+N" button then says so and opens the list of everyone.
+  (Before that, sharing the line with these buttons silently hid the last kid
+  by age, and a parent thought he'd been deleted.)
 
 ## Voice (wall screen → Talk)
 
@@ -981,7 +993,18 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
 - **Age order.** `family_members.birth_date` (optional, Settings → Family)
   puts kids oldest first, then those without one by name (`KIDS_BY_AGE` in
   `lib/chorePoints.ts`): the Chores page's columns, the wall screen's chore
-  groups and points bar.
+  groups and points bar. Every kid keeps a column on the Chores page under
+  every filter but "Mine", so one with nothing due doesn't look deleted.
+- **"Up for grabs"** (migration 0077, `lib/choreGrabs.ts`,
+  `components/kiosk/UpForGrabs.tsx`): a parent posts a bonus chore with no one
+  assigned (`up_for_grabs`, `grab_limit` 1–10, default 1). The wall screen
+  lists postings with a spot left; a kid picks one and their name
+  (`POST /api/kiosk/chores/:id/grab`, screen request limits) and gets their
+  own copy (`grabbed_from_id`), due today, which they check off like any
+  chore: points as usual, paid ones wait for a parent. The posting itself is
+  never checked off (`markChoreComplete` refuses it) and never shows as an
+  ordinary chore on the screen or to voice. The database keeps postings
+  unassigned and one copy per kid. Only a parent posts or changes one.
 
 ## Meals (Kitchen → Meal Plan, Cookbook)
 
