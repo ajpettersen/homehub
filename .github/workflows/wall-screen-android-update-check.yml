@@ -5,7 +5,7 @@ name: Wall screen app (update check)
 # one re-signed with a different key. On Android it then checks what
 # Updates.verify accepts and refuses, hands the newer APK to Android's own
 # installer, taps Android's Update, and checks the app was updated with its
-# pairing kept. Screenshots and logs are uploaded.
+# data (where pairing lives) kept. Screenshots and logs are uploaded.
 
 on:
   workflow_dispatch:
@@ -82,7 +82,7 @@ jobs:
           adb shell dumpsys package com.homehub.wall | grep -m1 versionCode | tee shots/after.txt
           grep -q "versionCode=101" shots/after.txt || { echo "the app wasn't updated"; exit 1; }
           adb shell run-as com.homehub.wall cat shared_prefs/relay.xml | tee shots/prefs-after.txt
-          grep -q "hhr_survives_update_check" shots/prefs-after.txt || { echo "pairing didn't survive"; exit 1; }
+          grep -q "survives_update_check" shots/prefs-after.txt || { echo "the app's data didn't survive"; exit 1; }
           echo "UPDATE CHECK PASSED"
           SCRIPT
       - name: Enable KVM

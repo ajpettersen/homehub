@@ -48,8 +48,9 @@ public class UpdateCheck extends Instrumentation {
             log("RESULT failures=" + failures);
             results.putInt("failures", failures);
             if (failures == 0 && "true".equals(args.getString("install"))) {
-                // A relay token as if paired, to see it survive the update.
-                RelayService.prefs(app).edit().putString(RelayService.KEY_TOKEN, "hhr_survives_update_check").commit();
+                // A marker in the relay's own settings file, to see the app's data survive the update.
+                // (Not a fake token: the relay would send it to HomeHub, which would refuse it and clear it.)
+                RelayService.prefs(app).edit().putString("update_check_marker", "survives_update_check").commit();
                 Updates.install(app, newer);
                 log("INSTALL handed to Android");
                 Thread.sleep(60_000); // The update replaces this process when it's approved.
