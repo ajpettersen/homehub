@@ -142,13 +142,14 @@ router.post("/thermostats/change", async (req, res) => {
   }
 });
 
-// Active thermostat alerts, for the signed-in app's banner. Same audience as
-// the readings: family accounts. Names, places and temperatures only.
+// Active thermostat alerts, for the signed-in app's banner: parents (admins and
+// linked adults), the same people who see them in Home → Activity.
 router.get("/thermostats/alerts", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
     res.setHeader("Cache-Control", "no-store");
-    if (scope.role !== "family") {
+    // Parents only, like the Activity items: a cold or unwatched cabin says it's empty.
+    if (!canChangeThermostats(scope)) {
       res.json({ alerts: [] });
       return;
     }

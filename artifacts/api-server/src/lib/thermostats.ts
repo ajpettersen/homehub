@@ -429,10 +429,20 @@ function entriesOf(householdId: number, entries: (CacheEntry | undefined)[]): Th
 }
 
 /** Reads (through the cache, so at most every 5 minutes per provider) and lists every thermostat. For the alert check. */
-export async function refreshThermostatEntries(householdId: number, deps: ThermostatDeps): Promise<{ entries: ThermostatEntry[]; failed: boolean }> {
+export async function refreshThermostatEntries(
+  householdId: number,
+  deps: ThermostatDeps,
+): Promise<{ entries: ThermostatEntry[]; failed: boolean; needsReconnect: ThermostatProvider[] }> {
   const { ecobee, honeywell } = await readAll(householdId, deps);
   const failed = [ecobee, honeywell].some(entry => entry.status.problem !== null && entry.status.problem !== "reconnect");
-  return { entries: entriesOf(householdId, [ecobee, honeywell]), failed };
+  const needsReconnect = [ecobee, honeywell].filter(entry => entry.status.problem === "reconnect").map(entry => entry.status.provider);
+  return { entries: entriesOf(householdId, [ecobee, honeywell]), failed, needsReconnect };
+}
+
+/** A stable 22-character key for "this provider's sign-in", so a lost login can be an alert like any thermostat. */
+export function signInAlertKey(householdId: number, provider: ThermostatProvider): string {
+  const secret = process.env.SESSION_SECRET?.trim() || fallbackKeySecret;
+  return createHmac("sha256", secret).update(`thermostat-signin-v1:${householdId}:${provider}`).digest("base64url").slice(0, 22);
 }
 
 /**

@@ -10,7 +10,7 @@ process.env.DATABASE_URL ??= "postgres://test:test@127.0.0.1:1/none";
 const {
   DEFAULT_HIGH_F, DEFAULT_LOW_F, OFFLINE_AFTER_MS, alertView, evaluateThermostat, settingsOrDefaults, shapeKioskThermostats,
 } = await import("../src/lib/thermostatAlerts");
-const { cachedThermostatEntries } = await import("../src/lib/thermostats");
+const { cachedThermostatEntries, signInAlertKey } = await import("../src/lib/thermostats");
 
 // ── the wall screen can only read, and only from the cache ────────────────────
 const src = path.resolve("src");
@@ -88,5 +88,12 @@ for (const secret of [KEY_HOME, KEY_CABIN, "limit", "key"]) assert.ok(!text.incl
 const picked = shapeKioskThermostats(entries, new Map([[KEY_CABIN, settingsOrDefaults({ alertsEnabled: true, lowLimitF: null, highLimitF: null, showOnWall: true })]]), []);
 assert.deepEqual(picked.thermostats.map(t => t.main), [false, true], "Settings' pick wins");
 assert.equal(shapeKioskThermostats(Array.from({ length: 12 }, (_, i) => ({ ...entries[0], key: String(i).padStart(22, "x") })), new Map(), []).thermostats.length, 8, "at most 8, so the screen never has to scroll");
+
+// A lost sign-in becomes an alert with a key the database accepts, one per household and provider.
+assert.match(signInAlertKey(1, "honeywell"), /^[A-Za-z0-9_-]{22}$/);
+assert.notEqual(signInAlertKey(1, "honeywell"), signInAlertKey(1, "ecobee"));
+assert.notEqual(signInAlertKey(1, "honeywell"), signInAlertKey(2, "honeywell"));
+const checker = readFileSync(path.join(src, "lib/thermostatAlerts.ts"), "utf8");
+assert.match(checker, /!failed && needsReconnect\.length === 0/, "a signed-out provider never clears its thermostats' alerts");
 
 console.log("thermostat-alerts tests passed");

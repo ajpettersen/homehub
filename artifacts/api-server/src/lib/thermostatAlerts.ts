@@ -15,7 +15,7 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { db, ecobeeConnectionsTable, honeywellConnectionsTable, thermostatAlertsTable, thermostatSettingsTable } from "@workspace/db";
 import { recordActivity, type ActivityKind } from "./householdActivity";
-import { cachedThermostatEntries, refreshThermostatEntries, type ThermostatEntry } from "./thermostats";
+import { cachedThermostatEntries, refreshThermostatEntries, signInAlertKey, type ThermostatEntry, type ThermostatProvider } from "./thermostats";
 import { honeywellTokenStore } from "./honeywellConnection";
 import { ecobeeTokenStore } from "./ecobeeConnection";
 
@@ -113,10 +113,34 @@ function degreesF(value: number | null): string | null {
 }
 
 /** Runs the check for one household and saves what changed. Returns whether a provider failed (for backing off). */
+const PROVIDER_LABEL: Record<ThermostatProvider, string> = { ecobee: "ecobee", honeywell: "Honeywell" };
+
 export async function checkHousehold(householdId: number, now = Date.now()): Promise<{ failed: boolean }> {
-  const { entries, failed } = await refreshThermostatEntries(householdId, { honeywellStore: honeywellTokenStore, ecobeeStore: ecobeeTokenStore });
+  const { entries, failed, needsReconnect } = await refreshThermostatEntries(householdId, { honeywellStore: honeywellTokenStore, ecobeeStore: ecobeeTokenStore });
   const [settings, active] = await Promise.all([loadThermostatSettings(householdId), activeThermostatAlerts(householdId)]);
   const seen = new Set<string>();
+
+  // A provider that stopped accepting HomeHub's sign-in can't be watched at all:
+  // say so as an "offline" alert right away (monitoring a cold cabin must never
+  // stop silently), and clear it once a parent reconnects.
+  for (const provider of ["ecobee", "honeywell"] as const) {
+    const key = signInAlertKey(householdId, provider);
+    seen.add(key);
+    const raised = active.some(alert => alert.thermostatKey === key);
+    if (needsReconnect.includes(provider) && !raised) {
+      const inserted = await db.insert(thermostatAlertsTable).values({
+        householdId, thermostatKey: key, kind: "offline",
+        name: `${PROVIDER_LABEL[provider]} sign-in`, place: "Thermostats",
+        temperatureF: null, limitF: null, startedAt: new Date(now),
+      }).onConflictDoNothing().returning({ id: thermostatAlertsTable.id });
+      if (inserted.length > 0) {
+        await recordActivity({ householdId, kind: "thermostat.offline", actor: THERMOSTAT_ACTOR, target: `${PROVIDER_LABEL[provider]} thermostats`, detail: "sign-in" });
+      }
+    } else if (!needsReconnect.includes(provider) && raised) {
+      await db.update(thermostatAlertsTable).set({ clearedAt: new Date(now) })
+        .where(and(eq(thermostatAlertsTable.householdId, householdId), eq(thermostatAlertsTable.thermostatKey, key), isNull(thermostatAlertsTable.clearedAt)));
+    }
+  }
   for (const entry of entries) {
     seen.add(entry.key);
     const mine = active.filter(alert => alert.thermostatKey === entry.key);
@@ -153,7 +177,12 @@ export async function checkHousehold(householdId: number, now = Date.now()): Pro
   }
   // A thermostat that is gone (disconnected, removed) can't be watched: drop its alerts quietly.
   const gone = active.filter(alert => !seen.has(alert.thermostatKey));
-  if (gone.length > 0 && !failed) {
+  // Forget "not reporting since" for thermostats this household no longer has.
+  for (const memoryKey of offlineSince.keys()) {
+    if (memoryKey.startsWith(`${householdId}:`) && !seen.has(memoryKey.slice(String(householdId).length + 1))) offlineSince.delete(memoryKey);
+  }
+  // Not while a provider is failing or signed out: its thermostats are only out of sight, and their alerts stay up.
+  if (gone.length > 0 && !failed && needsReconnect.length === 0) {
     await db.update(thermostatAlertsTable).set({ clearedAt: new Date(now) })
       .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt), inArray(thermostatAlertsTable.thermostatKey, gone.map(alert => alert.thermostatKey))));
   }
@@ -170,8 +199,10 @@ let running = false;
 
 async function connectedHouseholds(): Promise<number[]> {
   const [honeywell, ecobee] = await Promise.all([
-    db.select({ id: honeywellConnectionsTable.householdId }).from(honeywellConnectionsTable).where(eq(honeywellConnectionsTable.needsReconnect, false)),
-    db.select({ id: ecobeeConnectionsTable.householdId }).from(ecobeeConnectionsTable).where(eq(ecobeeConnectionsTable.needsReconnect, false)),
+    // Signed-out ones too: they cost no provider call (the stored login says
+    // "reconnect" before anything is sent) and they need the sign-in alert.
+    db.select({ id: honeywellConnectionsTable.householdId }).from(honeywellConnectionsTable),
+    db.select({ id: ecobeeConnectionsTable.householdId }).from(ecobeeConnectionsTable),
   ]);
   return [...new Set([...honeywell, ...ecobee].map(row => row.id))];
 }
@@ -272,7 +303,8 @@ export function shapeKioskThermostats(
 ): { thermostats: KioskThermostat[]; alerts: KioskAlert[] } {
   const entries = allEntries.slice(0, KIOSK_MAX);
   const picked = entries.findIndex(entry => settings.get(entry.key)?.showOnWall);
-  const fallback = Math.max(0, entries.findIndex(entry => entry.reading.provider === "ecobee"));
+  const home = entries.findIndex(entry => entry.reading.place.toLowerCase() === "home");
+  const fallback = home >= 0 ? home : Math.max(0, entries.findIndex(entry => entry.reading.provider === "ecobee"));
   const main = picked >= 0 ? picked : fallback;
   // The same active alert rows the signed-in banner (GET /api/thermostats/alerts)
   // shows and Home → Activity recorded when they were raised, so the three agree.

@@ -164,7 +164,7 @@ export default function Dashboard() {
       </div>
 
       {/* Who did what lately (chores, groceries, meals…); family accounts only. */}
-      {me?.role === "family" && <ThermostatAlertBanner className="order-first" />}
+      {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <ThermostatAlertBanner className="order-first" />}
       {me?.role === "family" && <HomeActivity className="order-3" />}
 
       {me?.role === "family" && <HomeWeek className="order-3" />}
