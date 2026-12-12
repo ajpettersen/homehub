@@ -424,6 +424,7 @@ function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; showPerson?
 /** The house photo or a preset, covering the whole screen behind everything. */
 function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary; isDay: boolean; calm: boolean; now: Date }) {
   const usePhoto = (summary.background ?? (summary.photoVersion ? "photo" : "sky")) === "photo" && !!summary.photoVersion;
+  const themed = !usePhoto && summary.background === "theme";
   return (
     <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">
       {usePhoto ? (
@@ -436,7 +437,8 @@ function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary; isDay:
         <div className="h-full w-full" style={summary.background === "theme" ? themeBackdropStyle(themeById(summary.theme), isDay) : presetStyle(presetFor(summary.background, now), isDay)} />
       )}
       {/* Shade the top for the clock and, on the busier tabs, everything a little more. */}
-      <div className={`absolute inset-0 bg-gradient-to-b transition-colors duration-700 ${isDay ? "from-black/50 via-black/10 to-black/35" : "from-black/65 via-black/30 to-black/60"}`} />
+      {/* The theme background keeps its clock side deep already, so it needs only a little, or the pastels go murky. */}
+      <div className={`absolute inset-0 bg-gradient-to-b transition-colors duration-700 ${isDay ? (themed ? "from-black/25 via-transparent to-black/5" : "from-black/50 via-black/10 to-black/35") : "from-black/65 via-black/30 to-black/60"}`} />
       <div className={`absolute inset-0 bg-black transition-opacity duration-700 ${calm ? "opacity-25" : "opacity-0"}`} />
     </div>
   );

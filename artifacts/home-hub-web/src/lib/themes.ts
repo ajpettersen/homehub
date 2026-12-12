@@ -60,7 +60,7 @@ export const THEMES: AppTheme[] = [
     },
     dark: {
       background: "#1E1322", card: "#291A2F", foreground: "#FCEFF7", muted: "#3A2741", mutedForeground: "#DABBD1", border: "#4B3352",
-      primary: "#F9A8D4", primaryForeground: "#3B0A24", secondary: "#93C5FD", secondaryForeground: "#0C2440", accent: "#C4B5FD", accentForeground: "#2E1065",
+      primary: "#F9A8D4", primaryForeground: "#3B0A24", secondary: "#1E3A5F", secondaryForeground: "#DBEAFE", accent: "#3B2466", accentForeground: "#EDE4FF",
       glowA: "#831843", glowB: "#0C4A6E",
     },
     people: [
@@ -81,7 +81,7 @@ export const THEMES: AppTheme[] = [
     },
     dark: {
       background: "#22140F", card: "#2E1C15", foreground: "#FFF1E6", muted: "#3F281E", mutedForeground: "#E6C2AB", border: "#553628",
-      primary: "#FDA4AF", primaryForeground: "#4C0519", secondary: "#FDBA74", secondaryForeground: "#431407", accent: "#FDE68A", accentForeground: "#422006",
+      primary: "#FDA4AF", primaryForeground: "#4C0519", secondary: "#5A2A12", secondaryForeground: "#FFE4CC", accent: "#4A3A0C", accentForeground: "#FEF3C7",
       glowA: "#9A3412", glowB: "#9F1239",
     },
     people: [
@@ -102,7 +102,7 @@ export const THEMES: AppTheme[] = [
     },
     dark: {
       background: "#11201B", card: "#192B25", foreground: "#EAFBF3", muted: "#223A31", mutedForeground: "#A9D0C1", border: "#2F4B41",
-      primary: "#C4B5FD", primaryForeground: "#2E1065", secondary: "#6EE7B7", secondaryForeground: "#022C22", accent: "#DDD6FE", accentForeground: "#2E1065",
+      primary: "#C4B5FD", primaryForeground: "#2E1065", secondary: "#0F4636", secondaryForeground: "#D1FAE5", accent: "#3A2766", accentForeground: "#EDE4FF",
       glowA: "#065F46", glowB: "#4C1D95",
     },
     people: [
@@ -123,7 +123,7 @@ export const THEMES: AppTheme[] = [
     },
     dark: {
       background: "#1F1A09", card: "#2A2410", foreground: "#FFF9E0", muted: "#3B3317", mutedForeground: "#E2D39C", border: "#4F4422",
-      primary: "#FCD34D", primaryForeground: "#3A2A00", secondary: "#7DD3FC", secondaryForeground: "#082F49", accent: "#FDE68A", accentForeground: "#422006",
+      primary: "#FCD34D", primaryForeground: "#3A2A00", secondary: "#0C3A57", secondaryForeground: "#E0F2FE", accent: "#4A3A0C", accentForeground: "#FEF3C7",
       glowA: "#854D0E", glowB: "#075985",
     },
     people: [
@@ -144,7 +144,7 @@ export const THEMES: AppTheme[] = [
     },
     dark: {
       background: "#0C1A25", card: "#122533", foreground: "#E6F6FF", muted: "#1B3346", mutedForeground: "#A0C5DA", border: "#25435A",
-      primary: "#67E8F9", primaryForeground: "#083344", secondary: "#A5B4FC", secondaryForeground: "#1E1B4B", accent: "#99F6E4", accentForeground: "#042F2E",
+      primary: "#67E8F9", primaryForeground: "#083344", secondary: "#2A2A6B", secondaryForeground: "#E0E7FF", accent: "#0F4650", accentForeground: "#CFFAFE",
       glowA: "#155E75", glowB: "#3730A3",
     },
     people: [
@@ -165,7 +165,7 @@ export const THEMES: AppTheme[] = [
     },
     dark: {
       background: "#151A15", card: "#1D241D", foreground: "#EEF3EA", muted: "#283126", mutedForeground: "#B3C0AC", border: "#35412F",
-      primary: "#9FD4B2", primaryForeground: "#0E2A1A", secondary: "#C9DDBE", secondaryForeground: "#1F331F", accent: "#E6D7B0", accentForeground: "#3A2E10",
+      primary: "#9FD4B2", primaryForeground: "#0E2A1A", secondary: "#2C3E2A", secondaryForeground: "#E3EEDD", accent: "#4A3D22", accentForeground: "#F3E9D2",
       glowA: "#2F4A2F", glowB: "#4A3A1A",
     },
     people: [
@@ -186,7 +186,7 @@ export const THEMES: AppTheme[] = [
     },
     dark: {
       background: "#13171F", card: "#1A202A", foreground: "#EEF1F6", muted: "#252C38", mutedForeground: "#AAB5C5", border: "#303847",
-      primary: "#A8C1E8", primaryForeground: "#0F1D33", secondary: "#C9D5E8", secondaryForeground: "#1A2640", accent: "#C9BFE6", accentForeground: "#1E1838",
+      primary: "#A8C1E8", primaryForeground: "#0F1D33", secondary: "#2B3950", secondaryForeground: "#E2E8F2", accent: "#352D4F", accentForeground: "#ECE6F7",
       glowA: "#1E3A5F", glowB: "#3B2F5C",
     },
     people: [
@@ -207,7 +207,7 @@ export const THEMES: AppTheme[] = [
     },
     dark: {
       background: "#2E2620", card: "#382E27", foreground: "#F8F5EF", muted: "#463A33", mutedForeground: "#CDBFAE", border: "#4A3D35",
-      primary: "#F5A688", primaryForeground: "#2E1206", secondary: "#B9CFB2", secondaryForeground: "#1E2E1A", accent: "#EBC95A", accentForeground: "#2E2620",
+      primary: "#F5A688", primaryForeground: "#2E1206", secondary: "#2F4229", secondaryForeground: "#E2EEDC", accent: "#5A4A1A", accentForeground: "#FBF0CC",
       glowA: "#5A3A28", glowB: "#3A4A30",
     },
     people: [

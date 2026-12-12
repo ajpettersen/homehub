@@ -652,7 +652,7 @@ export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wa
         aria-label={talking ? "Listening. Tap when you're done." : "Listening for anything else. Tap to stop."}
         className={`relative flex items-center justify-center rounded-[1.5rem] font-bold text-white ${compact
           ? "min-h-14 flex-col gap-0.5 text-sm min-[900px]:flex-row min-[900px]:gap-2 min-[900px]:text-base"
-          : "min-h-20 flex-col gap-1 text-base sm:text-lg"} bg-gradient-to-br from-violet-600 to-primary shadow-lg shadow-primary/50 transition-transform active:scale-95`}
+          : "min-h-20 flex-col gap-1 text-base sm:text-lg"} bg-gradient-to-br from-violet-600 to-primary shadow-lg dark:to-violet-800 shadow-primary/50 transition-transform active:scale-95`}
       >
         {/* The ring draws 4px outside the button: clear of the bar's edge and the next tab. */}
         <span className={`absolute inset-0 rounded-[1.5rem] ring-4 ${talking ? "ring-rose-400/80" : "ring-primary/50"} motion-safe:animate-pulse`} />
@@ -673,7 +673,7 @@ export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wa
         ? "min-h-14 flex-col gap-0.5 text-sm min-[900px]:flex-row min-[900px]:gap-2 min-[900px]:text-base"
         : "min-h-20 flex-col gap-1 text-base sm:text-lg"} shadow-md transition-transform active:scale-95 ${listening
         ? "bg-rose-600 shadow-rose-600/40"
-        : "bg-gradient-to-br from-violet-600 to-primary shadow-primary/30"}`}
+        : "bg-gradient-to-br from-violet-600 to-primary shadow-primary/30 dark:to-violet-800"}`}
     >
       {listening && <span className="absolute inset-0 rounded-[1.5rem] ring-4 ring-rose-400/70 motion-safe:animate-pulse" />}
       {listening
