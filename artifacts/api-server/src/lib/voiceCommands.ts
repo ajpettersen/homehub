@@ -45,10 +45,13 @@ export type VoiceAction =
   | { type: "music.control"; command: MusicControl; speaker: string | null }
   | { type: "music.volume"; change: "up" | "down" | "set"; percent: number | null; speaker: string | null }
   // One of the household's playlists if the name matches one, otherwise the best Spotify search result.
-  | { type: "music.playlist"; name: string; speaker: string | null; prefer: MusicKind | null }
+  // `shuffle`: "shuffle Holden's playlist": the songs in a random order, with shuffle left on.
+  | { type: "music.playlist"; name: string; speaker: string | null; prefer: MusicKind | null; shuffle?: boolean }
   | { type: "music.status" }
   // "Shuffle" / "stop shuffling": Spotify's shuffle for what's playing (playback state only).
   | { type: "music.shuffle"; on: boolean }
+  // "Repeat this song" / "repeat all" / "stop repeating": repeat for what's playing (playback state only).
+  | { type: "music.repeat"; mode: "off" | "all" | "one" }
   // "Play more like this": more by whoever is playing now.
   | { type: "music.more" }
   // "Turn it off in 20 minutes": the screen pauses the music then (a sleep timer; it runs on the screen, like timers).
@@ -457,6 +460,10 @@ function parseMusic(text: string): VoiceAction | null {
   }
   if (/^(?:shuffle|shuffle (?:it|this|the music|this playlist|these|the songs|songs|on)|turn on shuffle|turn shuffle on|mix it up)$/.test(text)) return { type: "music.shuffle", on: true };
   if (/^(?:stop shuffling|unshuffle|turn off shuffle|turn shuffle off|shuffle off|no shuffle|play (?:it )?in order)$/.test(text)) return { type: "music.shuffle", on: false };
+  // Not a bare "repeat" (that's "say it again"): it has to say what.
+  if (/^(?:repeat|loop) (?:this|the|that) (?:song|track|one)(?: on repeat)?$|^(?:put|keep|play) (?:this|the|that) (?:song|track) on (?:repeat|loop)$|^repeat one$|^(?:turn on|set) repeat (?:one|song)$|^play (?:this|that|it) again and again$/.test(text)) return { type: "music.repeat", mode: "one" };
+  if (/^(?:repeat|loop) (?:all|everything|the playlist|this playlist|the album|this album|the queue)$|^(?:put|keep) (?:it|this|the music|the playlist|this playlist) on (?:repeat|loop)$|^turn (?:on repeat|repeat on)$|^repeat on$/.test(text)) return { type: "music.repeat", mode: "all" };
+  if (/^(?:stop repeating|stop looping|turn off repeat|turn repeat off|repeat off|no repeat|no more repeat|don't repeat|dont repeat)(?: (?:this|the|that) (?:song|track|playlist))?$/.test(text)) return { type: "music.repeat", mode: "off" };
   if (/^(what's|what is|whats) (playing|this song|that song|the song|this track)\b|^what song is (this|that|playing)|^(who|what band) (sings|is singing|is this|is playing)\b|^what (are we|am i) listening to/.test(text)) {
     return { type: "music.status" };
   }
@@ -502,8 +509,11 @@ function parseMusic(text: string): VoiceAction | null {
   }
 
   // "play the dinner playlist", "put on chill vibes", "play my road trip playlist on spotify"
-  const play = /^(?:play|put on|shuffle|play me|i want to hear|let's hear|lets hear|listen to)\s+(.+)$/.exec(rest);
+  const play = /^(?:play|put on|shuffle|shuffle play|play me|i want to hear|let's hear|lets hear|listen to)\s+(.+)$/.exec(rest);
   if (play) {
+    // "shuffle Holden's playlist", "play the dinner playlist on shuffle", "shuffle play road trip".
+    const shuffle = /^shuffle\b/.test(rest) || /\s+(?:on|in) shuffle$|\s+shuffled$/.test(play[1]);
+    if (shuffle) play[1] = play[1].replace(/\s+(?:on|in) shuffle$|\s+shuffled$/, "");
     let said = play[1].replace(/\s+(?:on|from) spotify$/, "").trim();
     let prefer: MusicKind | null = null;
     // "songs by Taylor Swift", "some music from Queen"
@@ -530,7 +540,7 @@ function parseMusic(text: string): VoiceAction | null {
     if (!name || (!named && NOT_A_SPEAKER.test(name)) || /^(music|some music|a song|something|anything|songs)$/.test(name)) {
       return { type: "music.control", command: "play", speaker };
     }
-    return { type: "music.playlist", name, speaker, prefer };
+    return shuffle && prefer !== "track" ? { type: "music.playlist", name, speaker, prefer, shuffle: true } : { type: "music.playlist", name, speaker, prefer };
   }
   return null;
 }

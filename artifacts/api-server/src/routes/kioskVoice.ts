@@ -62,12 +62,12 @@ import { countLiveReminders } from "./reminders";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
-import { pickPlaybackSource, type PlaybackControl } from "../lib/musicControl";
+import { controlPlayback, controlProblem, pickPlaybackSource, type PlaybackControl } from "../lib/musicControl";
 import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/espnFantasyLeagues";
 import { kioskPoints } from "../lib/chorePoints";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { pickBestResult, searchMusic } from "../lib/musicSearch";
-import { sonosConfig } from "../lib/sonosClient";
+import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState, runSonosCommand } from "../lib/kioskSonos";
 import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
@@ -534,22 +534,30 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
             : `I couldn't find ${plan.query} on Spotify.`,
         };
       }
-      await runMusicCommand(scope.householdId, { kind: "play_item", item: { type: best.type, id: best.id }, deviceId: plan.deviceId }, config, spotifyTokenStore, allowExplicit);
-      return { done: true, reply: searchPlayReply(best, allowExplicit, plan.where) };
+      const shuffle = action.type === "music.playlist" && action.shuffle === true && best.type !== "track";
+      await runMusicCommand(scope.householdId, { kind: "play_item", item: { type: best.type, id: best.id }, deviceId: plan.deviceId, ...(shuffle ? { shuffle } : {}) }, config, spotifyTokenStore, allowExplicit);
+      return { done: true, reply: shuffledReply(searchPlayReply(best, allowExplicit, plan.where), shuffle) };
     } catch (err) {
       return { done: false, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
     }
   }
   try {
     const allowExplicit = plan.command.kind === "play" ? await getAllowExplicit(scope.householdId) : false;
-    await runMusicCommand(scope.householdId, plan.command, config, spotifyTokenStore, allowExplicit);
-    return { done: true, reply: plan.reply };
+    const shuffle = action.type === "music.playlist" && action.shuffle === true && plan.command.kind === "play" && !!plan.command.playlistId;
+    const command = shuffle && plan.command.kind === "play" ? { ...plan.command, shuffle } : plan.command;
+    await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
+    return { done: true, reply: shuffledReply(plan.reply, shuffle) };
   } catch (err) {
     return { done: false, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
   }
 }
 
 /** The household's Sonos rooms, when Sonos is connected and answering (cached a few seconds). */
+/** "Playing X…" said as "Shuffling X…" for a shuffle play. */
+function shuffledReply(reply: string, shuffle: boolean): string {
+  return shuffle ? reply.replace(/^Playing\b/, "Shuffling") : reply;
+}
+
 async function loadSonos(scope: KioskScope) {
   const config = sonosConfig();
   if (!config) return null;
@@ -901,15 +909,27 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
     case "music.sleep":
       // Runs on the screen, like a timer: it pauses the music when the time is up.
       return { action, reply: `Okay, I'll turn the music off in ${describeDuration(action.seconds)}.`, ok: true };
-    case "music.shuffle": {
+    case "music.shuffle":
+    case "music.repeat": {
+      // Like the Music tab's buttons: to what's really playing, a Sonos group or Spotify (lib/musicControl.ts).
       await restoreMusic(scope.householdId);
       const config = spotifyConfig();
-      if (!config) return { action: { ...action, done: false }, reply: "Spotify isn't set up for this screen yet.", ok: false };
+      const sonos = sonosConfig();
+      if (!config && !sonos) return { action: { ...action, done: false }, reply: "Music isn't set up for this screen yet.", ok: false };
+      const control: PlaybackControl = action.type === "music.shuffle" ? { kind: "shuffle", on: action.on } : { kind: "repeat", mode: action.mode };
       try {
-        await runMusicCommand(scope.householdId, { kind: "shuffle", on: action.on }, config, spotifyTokenStore);
-        return { action: { ...action, done: true }, reply: action.on ? "Shuffling." : "Okay, playing in order.", ok: true };
+        await controlPlayback(scope.householdId, control, {
+          spotify: config ? { config, store: spotifyTokenStore } : null,
+          sonos: sonos ? { config: sonos, store: sonosTokenStore } : null,
+        });
+        const reply = action.type === "music.shuffle"
+          ? (action.on ? "Shuffling." : "Okay, playing in order.")
+          : action.mode === "one" ? "Okay, repeating this song." : action.mode === "all" ? "Okay, repeat is on." : "Okay, no more repeating.";
+        return { action: { ...action, done: true }, reply, ok: true };
       } catch (err) {
-        return { action: { ...action, done: false }, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable"), ok: false };
+        logger.warn({ action: control.kind, problem: controlProblem(err) }, "Voice music control failed");
+        const reply = err instanceof SonosError ? sonosProblemMessage(err.problem) : voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable");
+        return { action: { ...action, done: false }, reply, ok: false };
       }
     }
     case "music.more": {

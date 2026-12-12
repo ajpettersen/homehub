@@ -252,6 +252,8 @@ export interface MusicNowPlaying {
   progressMs: number | null;
   speaker: MusicSpeaker | null;
   canSkip: boolean;
+  /** Spotify's shuffle and repeat for this session (playback state, not the account). */
+  playModes?: { shuffle: boolean; repeat: "off" | "all" | "one" };
 }
 
 export interface MusicPlaylist {
@@ -341,7 +343,25 @@ export function parsePlayer(body: unknown): MusicNowPlaying | null {
     progressMs: finiteNumber(player.progress_ms),
     speaker,
     canSkip: disallows.skipping_next !== true && player.currently_playing_type !== "ad",
+    playModes: {
+      shuffle: player.shuffle_state === true,
+      repeat: player.repeat_state === "track" ? "one" : player.repeat_state === "context" ? "all" : "off",
+    },
   };
+}
+
+/** GET /tracks/{id} → title, artists and cover, for a track the Sonos relay reports by id. */
+export function parseTrackInfo(body: unknown): { title: string; subtitle: string; imageUrl: string | null } | null {
+  const item = body as Record<string, unknown> | null;
+  if (!item || typeof item !== "object" || item.type !== "track") return null;
+  const title = text(item.name);
+  if (!title) return null;
+  const subtitle = Array.isArray(item.artists)
+    ? item.artists.map(artist => text((artist as { name?: unknown } | null)?.name)).filter(Boolean).join(", ")
+    : "";
+  const image = pickImage((item.album as { images?: unknown } | undefined)?.images);
+  // Only Spotify's own image host: this ends up as an <img> on the wall screen.
+  return { title, subtitle, imageUrl: image && /^https:\/\/i\.scdn\.co\//.test(image) ? image : null };
 }
 
 export function parsePlaylists(body: unknown, limit = 12): MusicPlaylist[] {

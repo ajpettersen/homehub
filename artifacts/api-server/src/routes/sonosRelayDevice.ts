@@ -2,11 +2,15 @@ import { Router } from "express";
 import { cleanRelayRooms, relayPoll, relayRepaired } from "../lib/sonosRelay";
 import { normalizePairCode } from "../lib/sonosRelayCodes";
 import { pairRelay, relayForToken } from "../lib/sonosRelayStore";
+import { cleanRelayGroups, noteRelayGroups, type TrackResolver } from "../lib/sonosRelayNowPlaying";
+import { parseTrackInfo, spotifyConfig, spotifySession } from "../lib/spotifyClient";
+import { spotifyTokenStore } from "../lib/spotifyConnection";
 
 // The wall screen app's own endpoints (artifacts/wall-screen-android). Mounted
 // before requireApprovedHousehold: the app holds a relay token, not a sign-in.
-// It can only trade a pairing code for a token and long-poll for commands;
-// nothing here reads or changes anything else in HomeHub.
+// It can only trade a pairing code for a token, long-poll for commands and
+// report what its Sonos groups are playing; nothing here reads or changes
+// anything else in HomeHub.
 
 const router = Router();
 
@@ -48,6 +52,30 @@ router.post("/relay/poll", async (req, res) => {
   res.on("close", () => abort.abort());
   const commands = await relayPoll(relay.householdId, relay.relayId, rooms, req.body?.results, { abort: abort.signal });
   if (!res.writableEnded && !abort.signal.aborted) res.json({ commands });
+});
+
+// What the relay's Sonos groups are playing (lib/sonosRelayNowPlaying.ts), so the wall screen's player shows
+// music the relay started over the home network. At most one report every 2 s per relay; extra ones are dropped.
+const REPORT_GAP_MS = 2_000;
+const lastReport = new Map<number, number>();
+
+router.post("/relay/state", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const header = req.get("authorization") ?? "";
+  const relay = await relayForToken(header.startsWith("Bearer ") ? header.slice(7) : null).catch(() => null);
+  if (!relay) { res.status(401).json({ error: "unpaired" }); return; }
+  const now = Date.now();
+  if (now - (lastReport.get(relay.relayId) ?? 0) < REPORT_GAP_MS) { res.status(429).json({ error: "too soon" }); return; }
+  lastReport.set(relay.relayId, now);
+  const groups = cleanRelayGroups(req.body?.groups);
+  if (!groups) { res.status(400).json({ error: "bad groups" }); return; }
+  const config = spotifyConfig();
+  // Only Spotify's own catalogue answer for a track id: never the relay's art or links.
+  const resolve: TrackResolver | null = config
+    ? async id => parseTrackInfo(await spotifySession(relay.householdId, config, spotifyTokenStore).request("GET", `/tracks/${id}`))
+    : null;
+  await noteRelayGroups(relay.householdId, groups, resolve);
+  res.json({ ok: true });
 });
 
 export default router;

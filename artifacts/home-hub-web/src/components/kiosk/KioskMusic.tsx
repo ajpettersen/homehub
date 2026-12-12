@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
 import { KioskSonosFix } from "@/components/kiosk/KioskSonosFix";
-import { SonosRooms, useSonosRooms, type SonosFavorite, type SonosGroup, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
+import { SonosRooms, useSonosRooms, type PlayModes, type SonosFavorite, type SonosGroup, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
 import {
   AlertCircle, Cast, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Disc3, House, Laptop, Library, ListMusic, Loader2, Mic2,
-  Music, Pause, Play, Search, SkipBack, SkipForward, Smartphone, Speaker, SlidersHorizontal, Tv, Volume1, Volume2, Waves, X, type LucideIcon,
+  Music, Pause, Play, Repeat, Repeat1, Search, Shuffle, SkipBack, SkipForward, Smartphone, Speaker, SlidersHorizontal, Tv, Volume1, Volume2, Waves, X, type LucideIcon,
 } from "lucide-react";
 
 // The wall screen's Music tab, laid out like Spotify's tablet app: a column
@@ -23,6 +23,7 @@ interface MusicSpeaker { id: string; name: string; type: string; isActive: boole
 interface MusicNowPlaying {
   isPlaying: boolean; title: string; subtitle: string; imageUrl: string | null;
   durationMs: number | null; progressMs: number | null; speaker: MusicSpeaker | null; canSkip: boolean;
+  playModes?: PlayModes;
 }
 /** `people`: first names a parent tagged the playlist with in Settings ("Holden's"). */
 interface MusicPlaylist { id: string; name: string; imageUrl: string | null; trackCount: number | null; people?: string[] }
@@ -68,6 +69,10 @@ const NOTICE_PX = 56;
 const SIDE_NAV_MIN_H = 3 * 48 + 2 * 4 + 16;
 /** A landscape tab shorter than this gets the compact now-playing view (controls, volume and place on one row). */
 const NOW_COMPACT_MAX_H = 440;
+/** The compact view's one row: shuffle, back, play, next, repeat (264), the volume's least (128), the place (~170), gaps. */
+const NOW_COMPACT_ROW_PX = 590;
+/** Between columns of rows that end in their own button (a playlist's Shuffle), so it reads as its row's, not the next one's. */
+const TRAILING_COL_GAP_PX = 24;
 /** At least this wide: the Home / Search / Library column sits on the left; narrower, a row across the top. */
 const SIDE_NAV_MIN_W = 900;
 /** Shorter than this (the tablet's keyboard up): the now-playing bar steps aside while the search box has focus. */
@@ -78,6 +83,8 @@ const SHORT_TAB_MAX_H = 320;
 const NARROW_BAR_MAX_W = 1000;
 /** The bar shows a volume slider when it's at least this wide. */
 const BAR_VOLUME_MIN_W = 820;
+/** Shuffle and repeat join the bar from this wide: narrower, they'd squeeze the volume and cut the place's name ("Sport C…"). */
+const BAR_MODES_MIN_W = 1000;
 /** How long a "Playing on…" or a problem stays up. */
 const OK_MS = 4_000;
 const PROBLEM_MS = 12_000;
@@ -238,6 +245,21 @@ function clockOf(ms: number): string {
 }
 
 /** Spotify's progress, moved along locally between checks so the bar doesn't jump every few seconds. */
+/** A Sonos group's position, ticking while it plays (the same as useProgress, from plain values). */
+function useGroupProgress(key: string | null, progressMs: number | null, durationMs: number | null, playing: boolean): number | null {
+  const base = useRef({ at: Date.now(), progress: progressMs });
+  const [, tick] = useState(0);
+  useEffect(() => { base.current = { at: Date.now(), progress: progressMs }; }, [key, progressMs]);
+  useEffect(() => {
+    if (!playing || progressMs === null) return;
+    const timer = window.setInterval(() => tick(n => n + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [playing, progressMs]);
+  if (base.current.progress === null || progressMs === null) return null;
+  const moved = playing ? Date.now() - base.current.at : 0;
+  return Math.min(base.current.progress + moved, durationMs ?? Infinity);
+}
+
 function useProgress(nowPlaying: MusicNowPlaying | null): number | null {
   const [, tick] = useState(0);
   const base = useRef<{ at: number; progress: number | null }>({ at: Date.now(), progress: null });
@@ -292,8 +314,8 @@ function usePaging<T>(items: T[], perPage: number, resetKey: string) {
 }
 
 /** How many columns and rows of a fixed-height item fit in a box. */
-function gridFit(width: number, height: number, rowPx: number, minColPx: number, maxCols: number) {
-  const cols = Math.max(1, Math.min(maxCols, Math.floor((width + GAP_PX) / (minColPx + GAP_PX))));
+function gridFit(width: number, height: number, rowPx: number, minColPx: number, maxCols: number, colGapPx = GAP_PX) {
+  const cols = Math.max(1, Math.min(maxCols, Math.floor((width + colGapPx) / (minColPx + colGapPx))));
   const rows = Math.max(0, Math.floor((height + GAP_PX) / (rowPx + GAP_PX)));
   return { cols, rows };
 }
@@ -325,10 +347,20 @@ function Heading({ children, right }: { children: React.ReactNode; right?: React
 }
 
 /** A 64 px list row: a picture or icon, a name, a line under it. Songs, places, the library. */
-function Row({ label, onClick, disabled, selected, busy, image, round, Icon, title, detail, badge }: {
+function Row({ label, onClick, disabled, selected, busy, image, round, Icon, title, detail, badge, trailing }: {
   label: string; onClick: () => void; disabled?: boolean; selected?: boolean; busy?: boolean;
   image?: string | null; round?: boolean; Icon: LucideIcon; title: string; detail?: string; badge?: string;
+  /** A second button at the row's end (a playlist's Shuffle), beside the row's own. */
+  trailing?: React.ReactNode;
 }) {
+  if (trailing) {
+    return (
+      <div className="flex w-full items-center gap-1" style={{ height: ROW_PX }}>
+        <div className="min-w-0 flex-1"><Row {...{ label, onClick, disabled, selected, busy, image, round, Icon, title, detail, badge }} /></div>
+        {trailing}
+      </div>
+    );
+  }
   return (
     <button
       type="button"
@@ -477,14 +509,16 @@ function Shelves({ shelves, empty }: { shelves: ShelfSpec<any>[]; empty: React.R
  * A paged grid of 64 px rows filling the space it has: as many columns as fit
  * (at least `minColPx` wide each), as many rows as fit.
  */
-function RowGrid<T>({ items, keyOf, render, minColPx = 300, maxCols = 3, resetKey, empty, head }: {
+function RowGrid<T>({ items, keyOf, render, minColPx = 300, maxCols = 3, colGapPx = GAP_PX, resetKey, empty, head }: {
   items: T[]; keyOf: (item: T) => string; render: (item: T) => React.ReactNode;
   minColPx?: number; maxCols?: number; resetKey: string; empty?: React.ReactNode;
+  /** Space between columns (rows ending in their own button want more). */
+  colGapPx?: number;
   /** What goes above the grid, given the Previous / Next arrows to put in it. */
   head?: (arrows: React.ReactNode) => React.ReactNode;
 }) {
   const box = useBoxSize<HTMLDivElement>();
-  const { cols, rows } = gridFit(box.width, box.height, ROW_PX, minColPx, maxCols);
+  const { cols, rows } = gridFit(box.width, box.height, ROW_PX, minColPx, maxCols, colGapPx);
   const { page, pages, setPage, shown } = usePaging(items, cols * rows, `${resetKey}|${cols}x${rows}`);
   const arrows = <Pager page={page} pages={pages} onPage={setPage} />;
   return (
@@ -492,7 +526,7 @@ function RowGrid<T>({ items, keyOf, render, minColPx = 300, maxCols = 3, resetKe
       {head ? head(arrows) : null}
       <div ref={box.ref} className="min-h-0 flex-1 overflow-hidden">
         {items.length === 0 ? empty : (
-          <ul className="grid" style={{ gap: GAP_PX, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: ROW_PX }}>
+          <ul className="grid" style={{ rowGap: GAP_PX, columnGap: colGapPx, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: ROW_PX }}>
             {shown.map(item => <li key={keyOf(item)} className="min-w-0">{render(item)}</li>)}
           </ul>
         )}
@@ -645,7 +679,8 @@ const SECTIONS: Array<{ id: Section; label: string; Icon: LucideIcon }> = [
 type Picker = "places" | "rooms";
 /** What to start, through the one play endpoint (it switches to a shared play-in-rooms later without the screen changing). */
 type PlayWhat =
-  | { action: "play"; playlistId?: string; label: string }
+  /** `shuffle`: "shuffle play", the songs in a random order and shuffle left on. */
+  | { action: "play"; playlistId?: string; label: string; shuffle?: boolean }
   | { action: "play-item"; type: MusicSearchResult["type"]; id: string; name: string; label: string };
 /** The one line in the now-playing bar: connecting to a room, what happened, or what went wrong and how to fix it. */
 type Status = {
@@ -692,6 +727,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const [filter, setFilter] = useState<string | null>(null);
   const [, setFailedTick] = useState(0);
   const lastProblem = useRef<string | null>(null);
+  /** Shuffle/repeat as the server says they now are, after a control that worked. */
+  const lastModes = useRef<PlayModes | null>(null);
+  /** Shown until the next look at Spotify or Sonos catches up (they take a moment to report it). */
+  const [modesShown, setModesShown] = useState<{ modes: PlayModes; at: number } | null>(null);
   const draggingVolume = useRef(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const focusSearch = useRef(false);
@@ -751,8 +790,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string; problem?: string } | null;
+      const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string; problem?: string; playModes?: PlayModes } | null;
       lastProblem.current = answer?.problem ?? null;
+      lastModes.current = answer?.playModes ?? null;
       return response.ok && answer?.ok === true ? null : answer?.error ?? "Spotify isn't available right now. Try again in a moment.";
     } catch {
       lastProblem.current = "offline";
@@ -766,6 +806,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   const spotifyNow = state?.nowPlaying ?? null;
   const progress = useProgress(spotifyNow);
+  // A Sonos group's own track (music started from the Sonos app, or by the wall screen app's relay): its position.
+  const clockGroup = (sonos.state?.groups ?? []).find(group => group.playback === "playing" && group.nowPlaying?.progressMs != null)
+    ?? (sonos.state?.groups ?? []).find(group => group.playback === "paused" && group.nowPlaying?.progressMs != null) ?? null;
+  const groupProgress = useGroupProgress(clockGroup?.id ?? null, clockGroup?.nowPlaying?.progressMs ?? null, clockGroup?.nowPlaying?.durationMs ?? null, clockGroup?.playback === "playing");
 
   if (state === null) {
     return offline
@@ -845,9 +889,12 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   // What the player shows: what the Sonos group plays by itself, else Spotify's
   // view. Playing or paused comes from the group the buttons control, if any.
   const spotifyOnSource = !!sourceGroup && !!spotifyNow && spotifyGroup?.id === sourceGroup.id;
-  const sonosOwn = sourceGroup?.nowPlaying && !spotifyOnSource ? sourceGroup : null;
+  // A group playing with no title yet (Sonos hasn't said what) still shows, by where it plays.
+  const sonosOwn = sourceGroup && !spotifyOnSource && (sourceGroup.nowPlaying || sourceGroup.playback === "playing") ? sourceGroup : null;
   const shown = sonosOwn?.nowPlaying
     ? { title: sonosOwn.nowPlaying.title, subtitle: sonosOwn.nowPlaying.subtitle, imageUrl: sonosOwn.nowPlaying.imageUrl, isPlaying: sonosOwn.playback === "playing" }
+    : sonosOwn
+      ? { title: "Playing", subtitle: groupPlace(sonosOwn, rooms).name, imageUrl: null, isPlaying: true }
     : spotifyNow
       ? { title: spotifyNow.title, subtitle: spotifyNow.subtitle, imageUrl: spotifyNow.imageUrl, isPlaying: spotifyOnSource ? sourceGroup!.playback === "playing" : spotifyNow.isPlaying }
       : null;
@@ -948,9 +995,13 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     }
   };
 
-  const playPlaylist = async (playlist: MusicPlaylist) => {
-    setPlayingKey(`playlist:${playlist.id}`);
-    try { await playSomewhere({ action: "play", playlistId: playlist.id, label: playlist.name }); } finally { setPlayingKey(null); }
+  const playPlaylist = async (playlist: MusicPlaylist, shuffle = false) => {
+    setPlayingKey(`${shuffle ? "shuffle" : "playlist"}:${playlist.id}`);
+    try {
+      await playSomewhere(shuffle
+        ? { action: "play", playlistId: playlist.id, label: playlist.name, shuffle: true }
+        : { action: "play", playlistId: playlist.id, label: playlist.name });
+    } finally { setPlayingKey(null); }
   };
 
   /** A Sonos Favorite plays on Sonos rooms only: where Sonos is now or was last, else ask for a room. */
@@ -1065,6 +1116,21 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   };
 
   const skip = () => { void control("next"); };
+
+  /**
+   * Shuffle on/off, and repeat off → all → this song → off, for what's playing. The button changes only
+   * once the server says it worked (like play/pause's reason on failure), to the modes it reports.
+   */
+  const changeModes = async (action: "shuffle" | "repeat") => {
+    const current = modes ?? { shuffle: false, repeat: "off" as const };
+    const body = action === "shuffle"
+      ? { on: !current.shuffle }
+      : { mode: current.repeat === "off" ? "all" : current.repeat === "all" ? "one" : "off" };
+    const problem = await send(action, body);
+    window.setTimeout(() => void sonos.reload(), 600);
+    if (problem) { setStatus({ kind: "problem", text: problem }); return; }
+    if (lastModes.current) setModesShown({ modes: lastModes.current, at: Date.now() });
+  };
 
   const setVolumeTo = (percent: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(percent)));
@@ -1396,6 +1462,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
         keyOf={item => ("sonos" in item ? `sonos:${item.sonos.kind}:${item.sonos.id}` : item.spotify.id)}
         resetKey={`library|${who ?? ""}`}
         maxCols={3}
+        colGapPx={TRAILING_COL_GAP_PX}
         head={arrows => (
           <div className="flex shrink-0 flex-col" style={{ gap: GAP_PX }}>
             <Heading right={arrows}>Your Library</Heading>
@@ -1425,6 +1492,12 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             busy={playingKey === `playlist:${item.spotify.id}`}
             disabled={outage || disabledNow}
             onClick={() => void playPlaylist(item.spotify)}
+            trailing={
+              <button type="button" aria-label={`Shuffle ${item.spotify.name}`} onClick={() => void playPlaylist(item.spotify, true)}
+                disabled={outage || disabledNow} className={`${ICON_BUTTON} text-foreground/75`}>
+                {playingKey === `shuffle:${item.spotify.id}` ? <Loader2 className="h-5 w-5 animate-spin text-primary" /> : <Shuffle className="h-5 w-5" />}
+              </button>
+            }
           />
         )}
       />
@@ -1472,7 +1545,15 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const nextDisabled = (outage && !sonosOwn) || !shown || !canSkip;
   const title = shown ? shown.title : outage ? "Can't see what's playing" : "Nothing playing";
   const subtitle = shown ? shown.subtitle : outage ? "Try again in a moment." : noPlaces ? "Open Spotify on a speaker or phone first." : "Pick a playlist or search.";
-  const percent = !sonosOwn && spotifyNow?.durationMs && progress !== null ? Math.min(100, (progress / spotifyNow.durationMs) * 100) : null;
+  // How far in: Spotify's clock, or the Sonos group's own when it plays something of its own.
+  const ownClock = sonosOwn && clockGroup?.id === sonosOwn.id && groupProgress !== null && sonosOwn.nowPlaying?.durationMs
+    ? { at: groupProgress, of: sonosOwn.nowPlaying.durationMs } : null;
+  const clock = ownClock ?? (!sonosOwn && spotifyNow?.durationMs && progress !== null ? { at: progress, of: spotifyNow.durationMs } : null);
+  const percent = clock ? Math.min(100, (clock.at / clock.of) * 100) : null;
+  // Shuffle and repeat for what the buttons control: the Sonos group's, else Spotify's.
+  const serverModes = sourceGroup ? sourceGroup.playModes ?? null : spotifyNow?.playModes ?? null;
+  const modes = modesShown && Date.now() - modesShown.at < 8_000 ? modesShown.modes : serverModes;
+  const modesDisabled = !shown || busy !== null || (outage && !sourceGroup);
   const dragVolume = (value: number) => {
     if (volumeGroup) sonos.setState(prev => prev && { ...prev, groups: prev.groups.map(g => (g.id === volumeGroup.id ? { ...g, volume: value } : g)) });
     else setVolume(value);
@@ -1482,6 +1563,21 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     ? <Loader2 className={`${px} animate-spin`} />
     : shown?.isPlaying ? <Pause className={px} fill="currentColor" /> : <Play className={`${px} translate-x-[6%]`} fill="currentColor" />;
 
+  const RepeatIcon = modes?.repeat === "one" ? Repeat1 : Repeat;
+  const modeButton = (action: "shuffle" | "repeat", big: boolean) => {
+    const on = action === "shuffle" ? !!modes?.shuffle : !!modes && modes.repeat !== "off";
+    const label = action === "shuffle"
+      ? (on ? "Shuffle is on. Turn it off" : "Shuffle")
+      : modes?.repeat === "one" ? "Repeating this song. Stop repeating" : modes?.repeat === "all" ? "Repeating all. Repeat this song" : "Repeat";
+    const Icon = action === "shuffle" ? Shuffle : RepeatIcon;
+    return (
+      <button type="button" aria-label={label} aria-pressed={on} onClick={() => void changeModes(action)} disabled={modesDisabled}
+        className={`${ICON_BUTTON} ${big ? "h-14 w-14" : ""} relative ${on ? "text-primary" : "text-foreground/70"}`}>
+        <Icon className={big ? "h-6 w-6" : "h-5 w-5"} strokeWidth={on ? 2.6 : 2} />
+        {on && <span className="absolute bottom-1.5 h-1 w-1 rounded-full bg-primary" aria-hidden />}
+      </button>
+    );
+  };
   const whereButton = (wide: boolean) => (
     <button
       type="button"
@@ -1551,6 +1647,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   const sideNav = tabWidth >= SIDE_NAV_MIN_W || tabWidth === 0;
   const hideBar = searchFocused && section === "search" && !picker && tabHeight > 0 && tabHeight < BAR_HIDES_FOCUSED_MAX_H;
   const barVolume = volumeNow !== null && tabWidth >= BAR_VOLUME_MIN_W;
+  const barModes = barVolume && tabWidth >= BAR_MODES_MIN_W;
   // The height left over the bar; too little for the column's three 48 px rows, they sit side by side as icons.
   const areaHeight = tabHeight - (hideBar ? 0 : BAR_PX + GAP_PX + 4 + (notice ? NOTICE_PX : 0));
   const tinyNav = sideNav && tabHeight > 0 && areaHeight < SIDE_NAV_MIN_H;
@@ -1571,6 +1668,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-1">
+          {barModes && modeButton("shuffle", false)}
           <button type="button" aria-label="Previous song" onClick={() => void control("previous")} disabled={prevDisabled} className={ICON_BUTTON}>
             <SkipBack className="h-6 w-6" fill="currentColor" />
           </button>
@@ -1581,6 +1679,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
           <button type="button" aria-label="Next song" onClick={skip} disabled={nextDisabled} className={ICON_BUTTON}>
             <SkipForward className="h-6 w-6" fill="currentColor" />
           </button>
+          {barModes && modeButton("repeat", false)}
         </div>
         <div className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-2">
           {barVolume && volumeNow !== null && (
@@ -1597,10 +1696,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   // A short landscape screen: one line of title, and back / play / next, the volume and the place on one row.
   const compactNow = landscapeNow && tabHeight > 0 && tabHeight < NOW_COMPACT_MAX_H;
   const nowArt = compactNow
-    ? Math.max(72, Math.min(280, tabHeight - 48 - 24, tabWidth * 0.3))
+    ? Math.max(72, Math.min(280, tabHeight - 48 - 24, tabWidth * 0.3, tabWidth - 48 - 24 - NOW_COMPACT_ROW_PX))
     : Math.max(96, Math.min(landscapeNow ? 340 : 420, landscapeNow ? tabHeight - 140 : tabWidth - 96, landscapeNow ? tabWidth * 0.38 : tabHeight - 420));
   const nowControls = (
     <div className={`flex items-center ${compactNow ? "gap-1" : "justify-center gap-6"}`}>
+      {modeButton("shuffle", !compactNow)}
       <button type="button" aria-label="Previous song" onClick={() => void control("previous")} disabled={prevDisabled} className={compactNow ? ICON_BUTTON : `${ICON_BUTTON} h-14 w-14`}>
         <SkipBack className={compactNow ? "h-6 w-6" : "h-7 w-7"} fill="currentColor" />
       </button>
@@ -1611,6 +1711,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       <button type="button" aria-label="Next song" onClick={skip} disabled={nextDisabled} className={compactNow ? ICON_BUTTON : `${ICON_BUTTON} h-14 w-14`}>
         <SkipForward className={compactNow ? "h-6 w-6" : "h-7 w-7"} fill="currentColor" />
       </button>
+      {modeButton("repeat", !compactNow)}
     </div>
   );
   const nowView = nowOpen && (
@@ -1628,10 +1729,10 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
             <p className={compactNow ? "truncate text-xl font-semibold leading-tight text-foreground" : "line-clamp-2 text-2xl font-semibold leading-tight text-foreground"}>{title}</p>
             <p className={`truncate text-foreground/70 ${compactNow ? "text-base" : "text-lg"}`}>{subtitle}</p>
           </div>
-          {percent !== null && progress !== null && spotifyNow?.durationMs ? (
+          {percent !== null && clock ? (
             <div>
               <div className="h-1.5 overflow-hidden rounded-full bg-foreground/15"><div className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} /></div>
-              <div className="mt-1 flex justify-between text-sm tabular-nums text-foreground/70"><span>{clockOf(progress)}</span><span>{clockOf(spotifyNow.durationMs)}</span></div>
+              <div className="mt-1 flex justify-between text-sm tabular-nums text-foreground/70"><span>{clockOf(clock.at)}</span><span>{clockOf(clock.of)}</span></div>
             </div>
           ) : null}
           {compactNow ? (

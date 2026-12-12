@@ -13,7 +13,8 @@ import { randomBytes } from "node:crypto";
 export interface RelayRoom { uuid: string; name: string }
 
 export type RelayCommand =
-  | { kind: "play"; rooms: string[]; links: string[] }
+  /** `shuffle`: the speaker turns its shuffle on once it plays (an older relay ignores it; the links are already shuffled). */
+  | { kind: "play"; rooms: string[]; links: string[]; shuffle?: boolean }
   | { kind: "pause" | "resume" | "next" | "previous"; room: string }
   | { kind: "volume"; rooms: string[]; percent: number };
 
@@ -73,7 +74,8 @@ export function validRelayCommand(command: RelayCommand, rooms: RelayRoom[]): bo
   switch (command.kind) {
     case "play":
       return command.rooms.length > 0 && command.rooms.length <= MAX_ROOMS && command.rooms.every(known)
-        && command.links.length > 0 && command.links.length <= MAX_LINKS && command.links.every(link => SPOTIFY_LINK.test(link));
+        && command.links.length > 0 && command.links.length <= MAX_LINKS && command.links.every(link => SPOTIFY_LINK.test(link))
+        && (command.shuffle === undefined || typeof command.shuffle === "boolean");
     case "volume":
       return command.rooms.length > 0 && command.rooms.every(known) && Number.isInteger(command.percent) && command.percent >= 0 && command.percent <= 100;
     case "pause": case "resume": case "next": case "previous":

@@ -285,6 +285,32 @@ export interface SonosNowPlaying {
   imageUrl: string | null;
   /** e.g. "Spotify", from the music service Sonos reports. */
   source: string | null;
+  /** How far into the track, and how long it is, when known (for the progress line). */
+  progressMs?: number | null;
+  durationMs?: number | null;
+}
+
+/** Shuffle and repeat for what a group (or Spotify) plays. Playback state, never the account. */
+export interface PlayModes {
+  shuffle: boolean;
+  repeat: "off" | "all" | "one";
+}
+
+/** A duration in ms from Sonos or the relay: whole, 0 to a day, else null. */
+export function cleanMs(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 86_400_000 ? Math.round(value) : null;
+}
+
+/** GET /groups/{id}/playback → play modes and how far into the track. */
+export function parseSonosPlayback(body: unknown): { playModes: PlayModes | null; positionMs: number | null } {
+  const data = (body && typeof body === "object" ? body : {}) as { playModes?: unknown; positionMillis?: unknown };
+  const modes = (data.playModes && typeof data.playModes === "object" ? data.playModes : null) as Record<string, unknown> | null;
+  return {
+    playModes: modes
+      ? { shuffle: modes.shuffle === true, repeat: modes.repeatOne === true ? "one" : modes.repeat === true ? "all" : "off" }
+      : null,
+    positionMs: cleanMs(data.positionMillis),
+  };
 }
 
 function httpsUrl(value: unknown): string | null {
@@ -365,6 +391,7 @@ export function parseSonosMetadata(body: unknown): SonosNowPlaying | null {
     subtitle: artist || album || (text(track.name) ? text(container.name) : ""),
     imageUrl: httpsUrl(track.imageUrl) ?? firstImage(track.images) ?? httpsUrl(container.imageUrl) ?? firstImage(container.images),
     source: service || null,
+    ...(cleanMs(track.durationMillis) !== null ? { durationMs: cleanMs(track.durationMillis) } : {}),
   };
 }
 

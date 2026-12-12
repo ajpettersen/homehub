@@ -28,15 +28,23 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The Sonos relay: keeps one outbound HTTPS long-poll open to HomeHub
  * (POST /api/relay/poll with this app's relay token), and runs the few
  * commands HomeHub sends on the Sonos rooms it found on this Wi-Fi.
  *
- * It accepts only play (Spotify links), pause, resume, next, previous and
- * volume, only for rooms it discovered itself. It never takes an address,
- * URL or raw request from the server. No ports are opened on the tablet.
+ * It accepts only play (Spotify links, optionally shuffled), pause, resume,
+ * next, previous and volume, only for rooms it discovered itself. It never
+ * takes an address, URL or raw request from the server. No ports are opened
+ * on the tablet.
+ *
+ * It also tells HomeHub what each group is playing (POST /api/relay/state):
+ * music started over the home network isn't Spotify Connect, so this is how
+ * the wall screen's player knows about it. Every 5 s while something plays,
+ * every 30 s otherwise, and only when something changed (or once a minute).
  */
 public class RelayService extends Service {
     static final String PREFS = "relay";
@@ -48,6 +56,7 @@ public class RelayService extends Service {
 
     private volatile boolean running;
     private Thread loop;
+    private Thread reporter;
     private WifiManager.WifiLock wifiLock;
     private WifiManager.MulticastLock multicastLock;
     /** Bumped by each play, so a list still being added for an earlier play stops. */
@@ -102,6 +111,9 @@ public class RelayService extends Service {
             running = true;
             loop = new Thread(this::run, "sonos-relay");
             loop.start();
+            reporter = new Thread(this::report, "sonos-state");
+            reporter.setDaemon(true);
+            reporter.start();
         }
         return START_STICKY;
     }
@@ -110,6 +122,7 @@ public class RelayService extends Service {
     public void onDestroy() {
         running = false;
         if (loop != null) loop.interrupt();
+        if (reporter != null) reporter.interrupt();
         background.shutdownNow();
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         if (multicastLock != null && multicastLock.isHeld()) multicastLock.release();
@@ -236,6 +249,14 @@ public class RelayService extends Service {
                     final int generation = playGeneration.incrementAndGet();
                     SonosLan.playFirst(known, targets, links.get(0));
                     final String leadIp = targets.get(0).ip;
+                    if (command.optBoolean("shuffle", false)) {
+                        try {
+                            SonosLan.playMode(leadIp, "SHUFFLE_NOREPEAT");
+                        } catch (IOException ignored) {
+                            // The music plays anyway; the list was already shuffled by HomeHub.
+                        }
+                    }
+                    reportSoon();
                     final List<String> rest = links.subList(1, links.size());
                     if (!rest.isEmpty()) {
                         background.execute(() -> {
@@ -259,6 +280,7 @@ public class RelayService extends Service {
                     if (room == null) return result.put("problem", "unknown_room");
                     SonosLan.Room lead = SonosLan.find(known, room.coordinatorUuid);
                     SonosLan.transport(lead != null ? lead.ip : room.ip, kind);
+                    reportSoon();
                     break;
                 }
                 case "volume": {
@@ -282,6 +304,104 @@ public class RelayService extends Service {
             return result.put("problem", "speaker_unreachable");
         }
         return result.put("ok", true);
+    }
+
+    private final Object reportLock = new Object();
+
+    /** Wakes the reporter now (a play or other command just changed something). */
+    private void reportSoon() {
+        synchronized (reportLock) {
+            reportLock.notifyAll();
+        }
+    }
+
+    /** Reports what each group leader plays, until the service stops. Never throws. */
+    private void report() {
+        String last = "";
+        long lastSent = 0;
+        while (running) {
+            boolean active = false;
+            try {
+                String token = token(this);
+                if (token == null) break;
+                JSONArray groups = new JSONArray();
+                List<SonosLan.Room> known = rooms;
+                for (SonosLan.Room room : known) {
+                    if (!room.uuid.equals(room.coordinatorUuid) || groups.length() >= 16) continue;
+                    SonosLan.State state;
+                    try {
+                        state = SonosLan.state(room.ip);
+                    } catch (IOException unreachable) {
+                        continue;
+                    }
+                    if ("PLAYING".equals(state.transport) || "TRANSITIONING".equals(state.transport)) active = true;
+                    JSONObject item = new JSONObject();
+                    item.put("uuid", room.uuid);
+                    item.put("state", state.transport);
+                    // Only a Spotify track id leaves the tablet: a Sonos link also carries the
+                    // service account number (sn=) and, for radio, signed stream links.
+                    String trackId = spotifyTrackId(state.trackUri);
+                    if (trackId != null) item.put("trackUri", "spotify:track:" + trackId);
+                    item.put("title", cut(state.title, 200));
+                    item.put("artist", cut(state.artist, 200));
+                    item.put("album", cut(state.album, 200));
+                    if (state.positionMs >= 0) item.put("positionMs", state.positionMs);
+                    if (state.durationMs > 0) item.put("durationMs", state.durationMs);
+                    item.put("playMode", state.playMode);
+                    groups.put(item);
+                }
+                // Position moves every second; compare without it so a steady song isn't re-sent each time.
+                String shape = withoutPositions(groups);
+                long now = System.currentTimeMillis();
+                if (!known.isEmpty() && (!shape.equals(last) || now - lastSent > 60_000 || (active && now - lastSent > 15_000))) {
+                    JSONObject body = new JSONObject();
+                    body.put("groups", groups);
+                    try {
+                        post("/api/relay/state", body, token, 15_000);
+                        last = shape;
+                        lastSent = now;
+                    } catch (HttpError tooSoon) {
+                        // 429 (too soon) or an older HomeHub without this endpoint: try again next round.
+                    }
+                }
+            } catch (Unpaired unpaired) {
+                break;
+            } catch (Exception ignored) {
+                // Offline for now: the next round tries again.
+            }
+            synchronized (reportLock) {
+                try {
+                    reportLock.wait(active ? 5_000 : 30_000);
+                } catch (InterruptedException interrupted) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private static final Pattern SPOTIFY_TRACK =
+            Pattern.compile("spotify(?::|%3a|%253a)track(?::|%3a|%253a)([A-Za-z0-9]{22})(?![A-Za-z0-9])", Pattern.CASE_INSENSITIVE);
+
+    /** The Spotify track id in a Sonos track link, or null. */
+    static String spotifyTrackId(String uri) {
+        if (uri == null) return null;
+        Matcher match = SPOTIFY_TRACK.matcher(uri.length() > 600 ? uri.substring(0, 600) : uri);
+        return match.find() ? match.group(1) : null;
+    }
+
+    private static String cut(String text, int max) {
+        if (text == null) return "";
+        return text.length() > max ? text.substring(0, max) : text;
+    }
+
+    private static String withoutPositions(JSONArray groups) throws JSONException {
+        JSONArray copy = new JSONArray();
+        for (int i = 0; i < groups.length(); i++) {
+            JSONObject item = new JSONObject(groups.getJSONObject(i).toString());
+            item.remove("positionMs");
+            copy.put(item);
+        }
+        return copy.toString();
     }
 
     /** Rooms named by uuid, all of which this relay found itself; null if any isn't. */

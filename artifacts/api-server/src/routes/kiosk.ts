@@ -630,6 +630,8 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
   // playing by itself (started from the Sonos app) gets them through Sonos (lib/musicControl.ts).
   const control: PlaybackControl | null = command.kind === "pause" || command.kind === "next" || command.kind === "previous" ? { kind: command.kind }
     : command.kind === "volume" ? { kind: "volume", percent: command.percent }
+    : command.kind === "shuffle" ? { kind: "shuffle", on: command.on }
+    : command.kind === "repeat" ? { kind: "repeat", mode: command.mode }
     : command.kind === "play" && !command.playlistId && !command.deviceId && !roomIds ? { kind: "play" }
     : null;
   const sonosForControl = control ? sonosConfig() : null;
@@ -641,7 +643,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
         sonos: sonos ? { config: sonos, store: sonosTokenStore } : null,
       });
       if (control.kind === "volume") forgetDuck(scope.householdId);
-      res.json({ ok: true, via: source.via });
+      res.json({ ok: true, via: source.via, ...(source.playModes ? { playModes: source.playModes } : {}) });
     } catch (err) {
       // The problem code only (which side, and why): never names or tokens.
       req.log.warn({ action: control.kind, problem: controlProblem(err) }, "Music control failed");

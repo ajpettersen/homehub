@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import { db, sonosRelaysTable } from "@workspace/db";
+import { forgetRelayGroups } from "./sonosRelayNowPlaying";
 import { RELAY_TOKEN, newPairCode, newRelayToken, normalizePairCode, sha256 } from "./sonosRelayCodes";
 
 // Pairing codes and tokens for the wall screen app's Sonos relay
@@ -42,6 +43,8 @@ export async function pairRelay(code: string): Promise<{ token: string; househol
     .set({ tokenHash: sha256(token), pairCodeHash: null, pairExpiresAt: null, pairedAt: new Date(), lastSeenAt: new Date() })
     .where(and(eq(sonosRelaysTable.pairCodeHash, sha256(code)), gt(sonosRelaysTable.pairExpiresAt, new Date()), isNull(sonosRelaysTable.revokedAt)))
     .returning({ id: sonosRelaysTable.id, householdId: sonosRelaysTable.householdId });
+  // A re-paired relay starts over: what the old pairing said it was playing is dropped.
+  if (row) forgetRelayGroups(row.householdId);
   return row ? { token, householdId: row.householdId, relayId: row.id } : null;
 }
 
@@ -67,5 +70,7 @@ export async function revokeRelay(householdId: number, relayId: number): Promise
   const rows = await db.update(sonosRelaysTable).set({ revokedAt: new Date(), tokenHash: null, pairCodeHash: null })
     .where(and(eq(sonosRelaysTable.id, relayId), eq(sonosRelaysTable.householdId, householdId), isNull(sonosRelaysTable.revokedAt)))
     .returning({ id: sonosRelaysTable.id });
+  // Its last report about what's playing goes with it, rather than lingering until it ages out.
+  if (rows.length > 0) forgetRelayGroups(householdId);
   return rows.length > 0;
 }

@@ -14,7 +14,9 @@ import {
   type SonosFavorite,
   parseSonosGroups,
   parseSonosMetadata,
+  parseSonosPlayback,
   parseSonosVolume,
+  type PlayModes,
   sonosSession,
   type SonosAppConfig,
   type SonosGroup,
@@ -27,6 +29,7 @@ import { SpotifyError, parseSpeakers, spotifySession, type SpotifyAppConfig, typ
 import { spotifySpeakerForRoom } from "./musicPlaces";
 import { forgetSpotifySpeakers, rememberSpotifySpeakers, rememberedSpeakerFor } from "./spotifySpeakerMemory";
 import { noteVoiceNames } from "./voiceVocabulary";
+import { mergeRelayGroups, noteRelayPlayModes, relayGroups } from "./sonosRelayNowPlaying";
 
 const STATE_FRESH_MS = 3_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
@@ -52,7 +55,9 @@ export type SonosCommand =
   /** What's playing (in `fromRoomId`'s group, or wherever) moves to `toRoomId` only. */
   | { kind: "move"; toRoomId: string; fromRoomId: string | null }
   /** Start the household's Spotify on `roomId`'s group (Spotify Connect). */
-  | { kind: "spotify"; roomId: string };
+  | { kind: "spotify"; roomId: string }
+  /** Shuffle and repeat for what `roomId`'s group plays (playback state only). */
+  | { kind: "playMode"; roomId: string; playModes: PlayModes };
 
 export type SonosCommandKind = SonosCommand["kind"];
 
@@ -105,6 +110,8 @@ export interface SonosGroupState extends SonosGroup {
   /** 0–100, or null when the group's volume is fixed or unknown. */
   volume: number | null;
   nowPlaying: SonosNowPlaying | null;
+  /** Shuffle and repeat, when Sonos (or the relay) says. */
+  playModes: PlayModes | null;
 }
 
 export interface SonosState {
@@ -132,14 +139,17 @@ async function loadState(session: SonosSession): Promise<SonosState> {
   // The groups call goes first: it may refresh the token, which the rest then reuse.
   const { rooms, groups } = await loadGroups(session);
   const detailed = await Promise.all(groups.map(async (group, index): Promise<SonosGroupState> => {
-    if (index >= MAX_GROUP_DETAILS) return { ...group, volume: null, nowPlaying: null };
+    if (index >= MAX_GROUP_DETAILS) return { ...group, volume: null, nowPlaying: null, playModes: null };
     const path = `/groups/${encodeURIComponent(group.id)}`;
     // A failed detail (group changed mid-poll) only blanks that detail.
-    const [volume, nowPlaying] = await Promise.all([
+    const idle = group.playback === "idle";
+    const [volume, metadata, playback] = await Promise.all([
       session.request("GET", `${path}/groupVolume`).then(parseSonosVolume, () => null),
-      group.playback === "idle" ? null : session.request("GET", `${path}/playbackMetadata`).then(parseSonosMetadata, () => null),
+      idle ? null : session.request("GET", `${path}/playbackMetadata`).then(parseSonosMetadata, () => null),
+      idle ? null : session.request("GET", `${path}/playback`).then(parseSonosPlayback, () => null),
     ]);
-    return { ...group, volume, nowPlaying };
+    const nowPlaying = metadata && playback?.positionMs != null ? { ...metadata, progressMs: playback.positionMs } : metadata;
+    return { ...group, volume, nowPlaying, playModes: playback?.playModes ?? null };
   }));
   return { rooms, groups: detailed };
 }
@@ -168,11 +178,12 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
     const state = await cached!.value;
     lastGood.set(householdId, state);
     noteVoiceNames(householdId, "rooms", state.rooms.map(room => room.name));
-    return { ...state, error: null };
+    // What the wall screen app's relay sees on the speakers: music it started over the home network included.
+    return { ...state, groups: mergeRelayGroups(state.groups, relayGroups(householdId)), error: null };
   } catch (err) {
     const error = err instanceof SonosError ? err : new SonosError("unavailable", err instanceof Error ? err.message : "Sonos request failed");
     const keep = error.problem === "unavailable" || error.problem === "rate_limited" ? lastGood.get(householdId) : undefined;
-    return { rooms: keep?.rooms ?? [], groups: keep?.groups ?? [], error };
+    return { rooms: keep?.rooms ?? [], groups: mergeRelayGroups(keep?.groups ?? [], relayGroups(householdId)), error };
   }
 }
 
@@ -252,6 +263,14 @@ async function runOnce(householdId: number, command: SonosCommand, session: Sono
       known(command.roomId);
       await session.request("POST", at(groupOf(groups, command.roomId), "groupVolume"), { volume: command.percent });
       return;
+    case "playMode": {
+      known(command.roomId);
+      const group = groupOf(groups, command.roomId);
+      const { shuffle, repeat } = command.playModes;
+      await session.request("POST", at(group, "playback/playMode"), { playModes: { shuffle, repeat: repeat !== "off", repeatOne: repeat === "one" } });
+      noteRelayPlayModes(householdId, group.coordinatorId, command.playModes);
+      return;
+    }
     case "volumeBy":
       known(command.roomId);
       await session.request("POST", at(groupOf(groups, command.roomId), "groupVolume/relative"), { volumeDelta: command.delta });

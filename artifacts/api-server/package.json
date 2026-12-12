@@ -46,6 +46,7 @@
     "test:music-places": "node ./test/run-test.mjs music-places.test.ts",
     "test:music-control": "node ./test/run-test.mjs music-control.test.ts",
     "test:household-playlists": "node ./test/run-test.mjs household-playlists.test.ts",
+    "test:relay-now-playing": "node ./test/run-test.mjs relay-now-playing.test.ts",
     "test:sonos-favorites": "node ./test/run-test.mjs sonos-favorites.test.ts",
     "test:sonos-ready": "node ./test/run-test.mjs sonos-ready.test.ts",
     "test:sonos-relay": "node ./test/run-test.mjs sonos-relay.test.ts",
