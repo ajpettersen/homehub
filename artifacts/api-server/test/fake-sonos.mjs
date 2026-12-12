@@ -43,6 +43,7 @@ export function createFakeSonosState(rooms = DEFAULT_ROOMS) {
     refusePause: false,
     delayMs: 0,
     musicStopsWithCoordinator: false,
+    muted: new Set(),
     /** Sonos Favorites (saved in the Sonos app) and Sonos playlists. */
     favorites: [
       { id: "fav-1", name: "Hailey's Mix", description: "Spotify playlist", service: { name: "Spotify", id: "9" } },
@@ -172,6 +173,13 @@ export function handleFakeSonos(state) {
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/favorites`) return send(200, { version: "v1", items: state.favorites });
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/playlists`) return send(200, { version: "v1", playlists: state.sonosPlaylists });
 
+    const player = /^\/players\/([^/]+)\/playerVolume\/mute$/.exec(path);
+    if (player && req.method === "POST") {
+      const id = decodeURIComponent(player[1]);
+      if (!state.players.some(p => p.id === id)) return send(404, { errorCode: "ERROR_INVALID_OBJECT_ID" });
+      if (body.muted) state.muted.add(id); else state.muted.delete(id);
+      return send(200, {});
+    }
     const match = /^\/groups\/([^/]+)\/(.+)$/.exec(path);
     if (!match) return send(404, { errorCode: "ERROR_UNSUPPORTED_NAMESPACE" });
     const groupId = decodeURIComponent(match[1]);

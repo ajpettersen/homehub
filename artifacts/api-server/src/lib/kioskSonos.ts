@@ -379,33 +379,36 @@ async function groupExactly(session: SonosSession, lead: SonosRoom, want: Set<st
 /** How long after the helper room leaves to look whether the music stayed. Tests shorten it. */
 export const HELPER_HANDOFF = { checkMs: 2_000 };
 
+/** Helper rooms lent to a play right now, per household: never lent to a second play at the same time. */
+const lentHelpers = new Map<number, Set<string>>();
+
+async function setMuted(session: SonosSession, playerId: string, muted: boolean): Promise<void> {
+  await session.request("POST", `/players/${encodeURIComponent(playerId)}/playerVolume/mute`, { muted });
+}
+
 /**
- * The helper room leaves the group once the music plays; Sonos hands the group to a room that stays. If the
- * music stopped with it (not confirmed on real speakers yet), the helper joins again and the music resumes,
- * so the rooms asked for keep playing. Either way the outcome is reported (no names).
+ * The helper room leaves the group once the music plays (Sonos hands the group to a room that stays) and is
+ * unmuted only after it has left, so it never makes a sound. If the music didn't stay, it's left alone (never
+ * restarted: someone may have paused it) and reported. No names are logged.
  */
-async function releaseHelper(householdId: number, session: SonosSession, helperId: string, roomId: string, how: "group" | "helper"): Promise<void> {
-  const at = (group: SonosGroup, action: string) => `/groups/${encodeURIComponent(group.id)}/${action}`;
+async function releaseHelper(householdId: number, session: SonosSession, helperId: string, roomId: string, how: "group" | "helper", muted: boolean): Promise<void> {
   try {
     const before = await loadGroups(session);
     const current = before.groups.find(item => item.roomIds.includes(helperId));
-    if (!current || current.roomIds.length < 2) return;
-    await session.request("POST", at(current, "groups/modifyGroupMembers"), { playerIdsToAdd: [], playerIdsToRemove: [helperId] });
-    await new Promise(resolve => setTimeout(resolve, HELPER_HANDOFF.checkMs));
-    const after = await loadGroups(session);
-    const target = after.groups.find(item => item.roomIds.includes(roomId));
-    if (!target || target.playback === "playing") {
-      reportSpeakerEvent({ event: "helper_handoff", householdId, how, outcome: "kept_playing" });
-      return;
+    if (current && current.roomIds.length > 1) {
+      await session.request("POST", `/groups/${encodeURIComponent(current.id)}/groups/modifyGroupMembers`, { playerIdsToAdd: [], playerIdsToRemove: [helperId] });
     }
-    await session.request("POST", at(target, "groups/modifyGroupMembers"), { playerIdsToAdd: [helperId], playerIdsToRemove: [] });
-    // Regrouping can give the group a new id: look it up again before resuming.
-    const rejoined = (await loadGroups(session)).groups.find(item => item.roomIds.includes(roomId));
-    if (rejoined) await session.request("POST", at(rejoined, "playback/play")).catch(() => undefined);
-    reportSpeakerEvent({ event: "helper_handoff", householdId, how, outcome: "helper_rejoined" });
+    if (how === "helper") {
+      await new Promise(resolve => setTimeout(resolve, HELPER_HANDOFF.checkMs));
+      const after = await loadGroups(session);
+      const target = after.groups.find(item => item.roomIds.includes(roomId));
+      reportSpeakerEvent({ event: "helper_handoff", householdId, how, outcome: !target || target.playback === "playing" ? "kept_playing" : target.playback === "paused" ? "paused" : "stopped" });
+    }
   } catch {
     reportSpeakerEvent({ event: "helper_handoff", householdId, how, outcome: "failed" });
   } finally {
+    if (muted) await setMuted(session, helperId, false).catch(() => undefined);
+    lentHelpers.get(householdId)?.delete(helperId);
     stateCache.delete(householdId);
   }
 }
@@ -439,27 +442,41 @@ async function readyOnce(roomIds: string[], session: SonosSession, spotify: Spot
     // often not at all. A room Spotify can't see is reached through one it can: the leader of the room's
     // group, else any other Sonos room Spotify lists that isn't playing something. Spotify plays there, the
     // rooms asked for join its group, and the helper room leaves once the music plays.
+    const lent = lentHelpers.get(householdId) ?? new Set<string>();
+    lentHelpers.set(householdId, lent);
     const candidates: Array<{ room: SonosRoom; how: "group" | "helper" }> = [];
     for (const room of named) {
       const leader = rooms.find(item => item.id === groupOf(groups, room.id).coordinatorId);
-      if (leader && leader.id !== room.id) candidates.push({ room: leader, how: "group" });
+      if (leader && leader.id !== room.id && !lent.has(leader.id)) candidates.push({ room: leader, how: "group" });
     }
+    // Only a room that's idle: never one playing or paused (someone may come back to what's paused there).
     for (const room of rooms) {
-      if (named.some(item => item.id === room.id) || groupOf(groups, room.id).playback === "playing") continue;
+      if (named.some(item => item.id === room.id) || lent.has(room.id) || groupOf(groups, room.id).playback !== "idle") continue;
       candidates.push({ room, how: "helper" });
     }
     for (const candidate of candidates) {
       const helper = candidate.room;
       const device = spotifySpeakerForRoom(helper.name, speakers);
       if (!device) continue;
-      await beforeChange;
-      await groupExactly(session, helper, new Set([helper.id, ...named.map(item => item.id)]), groups);
       const extra = !named.some(item => item.id === helper.id);
+      await beforeChange;
+      if (extra) lent.add(helper.id);
+      // A borrowed room is muted first, so the room nobody asked for stays silent while it hands over.
+      const muted = extra && candidate.how === "helper" ? await setMuted(session, helper.id, true).then(() => true, () => false) : false;
+      if (extra && candidate.how === "helper" && !muted) { lent.delete(helper.id); continue; }
+      const release = extra ? () => releaseHelper(householdId, session, helper.id, named[0].id, candidate.how, muted) : undefined;
+      try {
+        await groupExactly(session, helper, new Set([helper.id, ...named.map(item => item.id)]), groups);
+      } catch (error) {
+        await release?.();
+        throw error;
+      }
       return {
         deviceId: device.id,
         roomNames: named.map(item => item.name),
         how: candidate.how,
-        afterPlay: extra ? () => releaseHelper(householdId, session, helper.id, named[0].id, candidate.how) : undefined,
+        afterPlay: release,
+        undoWake: release,
       };
     }
     throw new SonosError("spotify_not_found", `Spotify can't see a speaker named ${named[0].name}`);

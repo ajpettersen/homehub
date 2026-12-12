@@ -727,11 +727,13 @@ Things to know:
   it ("Kitchen + 1"). A room grouped under another is reached through that
   leader, which leaves the group once the music plays (`how: "group"`).
 - **Helper rooms**: a room Spotify doesn't list at all is reached through any
-  Sonos room it does list that isn't playing something (`how: "helper"`):
-  Spotify plays there, the room asked for joins, the helper leaves
-  (`releaseHelper`). If the music stopped when it left, the helper rejoins and
-  playback resumes (logged as `helper_handoff`, outcome `kept_playing` or
-  `helper_rejoined`). There is no Sonos or Spotify cloud API that loads a
+  Sonos room it does list that is idle (never playing or paused; never one
+  lent to another play at the same moment) (`how: "helper"`): the helper is
+  muted, Spotify plays there, the room asked for joins, the helper leaves and
+  only then is unmuted (`releaseHelper`, also run if the play fails). If the
+  music didn't stay, nothing is restarted; it's logged as `helper_handoff`
+  (`kept_playing` / `paused` / `stopped` / `failed`), so check Railway for
+  which happens on real speakers. There is no Sonos or Spotify cloud API that loads a
   Spotify link onto a room Spotify can't see; only Sonos Favorites and Sonos
   playlists start music on any room (researched 2026-12-11).
 - **Idle rooms drop out of Spotify Connect.** Every Spotify device list the

@@ -138,7 +138,7 @@ export async function checkSonosAndSpotify(
 
   // Each room in one word, and the likely cause.
   const listed = (name: string) => matches.find(match => match.room === name)?.spotifyListsIt ?? false;
-  const helper = state.rooms.find(room => listed(room.name) && rooms.find(item => item.name === room.name)?.playback !== "playing")?.name ?? null;
+  const helper = state.rooms.find(room => listed(room.name) && rooms.find(item => item.name === room.name)?.playback === "idle")?.name ?? null;
   const reach = state.rooms.map(room => {
     if (listed(room.name)) return { room: room.name, reach: "ready" as const, through: null };
     const leader = state.rooms.find(item => item.id === state.groups.find(group => group.roomIds.includes(room.id))?.coordinatorId);

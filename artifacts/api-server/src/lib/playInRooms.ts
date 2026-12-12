@@ -72,7 +72,7 @@ export async function playIn(links: PlayLinks, roomIds: string[], command: RoomP
   try {
     await runMusicCommand(householdId, { ...command, deviceId: ready.deviceId }, spotify.config, spotify.store, allowExplicit);
   } catch (error) {
-    // A room woken for this play doesn't keep playing the waking favorite.
+    // A room woken for this play doesn't keep playing the waking favorite; a borrowed room leaves and is unmuted.
     await ready.undoWake?.().catch(() => undefined);
     return done(spotifyProblem(error));
   }
