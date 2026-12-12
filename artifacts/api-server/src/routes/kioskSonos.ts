@@ -83,6 +83,7 @@ router.post("/kiosk/sonos/:action", requireKioskPairing, async (req, res) => {
   } catch (err) {
     const known = err instanceof SonosError ? err.problem : "unavailable";
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Sonos command failed");
+    else req.log.warn({ action: command.kind, problem: `sonos:${known}` }, "Sonos command failed");
     res.json({ ok: false, problem: known, error: sonosProblemMessage(known) });
   }
 });

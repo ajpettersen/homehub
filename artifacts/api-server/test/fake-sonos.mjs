@@ -204,6 +204,10 @@ export function handleFakeSonos(state) {
         if (state.refusePause) return send(499, { errorCode: "ERROR_DISALLOWED_BY_POLICY" });
         group.playback = group.track ? "PLAYBACK_STATE_PAUSED" : "PLAYBACK_STATE_IDLE";
         return send(200, {});
+      case "playback/skipToPreviousTrack":
+        if (!group.track) return send(499, { errorCode: "ERROR_PLAYBACK_NO_CONTENT" });
+        group.track = { ...group.track, name: `${group.track.name} (previous)` };
+        return send(200, {});
       case "playback/skipToNextTrack":
         if (!group.track) return send(499, { errorCode: "ERROR_PLAYBACK_NO_CONTENT" });
         group.track = { ...group.track, name: `${group.track.name} (next)` };

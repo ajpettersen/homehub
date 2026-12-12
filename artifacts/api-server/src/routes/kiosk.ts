@@ -47,6 +47,7 @@ import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, pickBestResult, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
+import { controlPlayback, controlProblem, type PlaybackControl } from "../lib/musicControl";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosFavorites, playSonosFavorite, reportSpeakerEventsTo } from "../lib/kioskSonos";
@@ -612,13 +613,41 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     return;
   }
   const config = spotifyConfig();
-  if (!config) {
-    res.json({ ok: false, problem: "not_set_up", error: "Spotify isn't set up for this screen yet." });
-    return;
-  }
   const roomIds = parsePlaceRooms(req.body);
   if (roomIds === undefined || (roomIds && command.kind !== "play" && command.kind !== "play_item")) {
     res.status(400).json({ error: "Invalid request" });
+    return;
+  }
+  // Pause, resume, skip and volume go to what's really playing: a Sonos group
+  // playing by itself (started from the Sonos app) gets them through Sonos (lib/musicControl.ts).
+  const control: PlaybackControl | null = command.kind === "pause" || command.kind === "next" || command.kind === "previous" ? { kind: command.kind }
+    : command.kind === "volume" ? { kind: "volume", percent: command.percent }
+    : command.kind === "play" && !command.playlistId && !command.deviceId && !roomIds ? { kind: "play" }
+    : null;
+  const sonosForControl = control ? sonosConfig() : null;
+  if (control && (config || sonosForControl)) {
+    const sonos = sonosForControl;
+    try {
+      const source = await controlPlayback(scope.householdId, control, {
+        spotify: config ? { config, store: spotifyTokenStore } : null,
+        sonos: sonos ? { config: sonos, store: sonosTokenStore } : null,
+      });
+      if (control.kind === "volume") forgetDuck(scope.householdId);
+      res.json({ ok: true, via: source.via });
+    } catch (err) {
+      // The problem code only (which side, and why): never names or tokens.
+      req.log.warn({ action: control.kind, problem: controlProblem(err) }, "Music control failed");
+      if (err instanceof SonosError) {
+        res.json({ ok: false, problem: err.problem, error: sonosProblemMessage(err.problem) });
+        return;
+      }
+      const known = err instanceof SpotifyError ? err.problem : "unavailable";
+      res.json({ ok: false, problem: known, error: problemMessage(known) });
+    }
+    return;
+  }
+  if (!config) {
+    res.json({ ok: false, problem: "not_set_up", error: "Spotify isn't set up for this screen yet." });
     return;
   }
   if (roomIds && (command.kind === "play" || command.kind === "play_item")) {
@@ -673,6 +702,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
+    else req.log.warn({ action: command.kind, problem: `spotify:${known}` }, "Music command failed");
     res.json({ ok: false, problem: known, error: problemMessage(known) });
   }
 });
