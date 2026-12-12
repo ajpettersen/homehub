@@ -71,6 +71,8 @@ export function useKioskFantasy(active: boolean): KioskFantasy {
   return data;
 }
 
+const SPORT_NAMES: Record<string, string> = { ffl: "Football", fba: "Basketball", fhl: "Hockey" };
+
 const pts = (value: number): string => value.toFixed(1);
 const record = (team: { wins: number; losses: number; ties: number }) =>
   team.ties > 0 ? `${team.wins}-${team.losses}-${team.ties}` : `${team.wins}-${team.losses}`;
@@ -153,9 +155,11 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
               : `${matchup.leftToPlay} still to play${today}${matchup.playingNow ? ` · ${matchup.playingNow} playing now` : ""}`;
   return (
     <section className={`shrink-0 rounded-[1.75rem] px-6 py-4 ${glass}`} aria-label={`${entry.memberName}'s matchup`}>
-      <p className="flex items-center gap-2 truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+      <p className="flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
         <Trophy className="h-4 w-4 shrink-0" />
-        <span className="truncate">{entry.leagueName}{matchup ? ` · ${matchup.label}` : ""}</span>
+        <span className="min-w-0 truncate">{entry.leagueName}</span>
+        {/* The matchup label is what changes week to week, so a long league name gives way first. */}
+        {matchup && <span className="max-w-[60%] shrink-0 truncate">· {matchup.label}</span>}
       </p>
       <div className="mt-2 flex items-center gap-4">
         <div className="min-w-0 flex-1">
@@ -207,6 +211,14 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
   const entries = fantasy.teams;
   const entry = entries.find(candidate => candidate.key === selected) ?? entries[0];
   const sameNameTwice = (name: string) => entries.filter(other => other.memberName === name).length > 1;
+  // Under a repeated name, the sport tells the buttons apart in a word (league
+  // names tend to share a long prefix and truncate to the same text); two
+  // leagues of the same sport fall back to the league name.
+  const subtitle = (candidate: KioskFantasyEntry) => {
+    const sport = SPORT_NAMES[candidate.sport];
+    const sameSport = entries.filter(other => other.memberName === candidate.memberName && other.sport === candidate.sport).length > 1;
+    return sport && !sameSport ? sport : candidate.leagueName;
+  };
 
   const tight = useMedia("(orientation: landscape), (max-height: 1000px)");
   const rowHeight = tight ? PLAYER_ROW_TIGHT : PLAYER_ROW;
@@ -237,14 +249,16 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
                   role="tab"
                   aria-selected={chosen}
                   onClick={() => setSelected(candidate.key)}
-                  className={`relative flex min-h-12 min-w-0 flex-[1_1_8rem] items-center justify-center gap-2 rounded-[1.25rem] px-3 py-1 ${chosen ? "bg-primary text-primary-foreground" : "active:bg-muted"}`}
+                  className={`flex min-h-12 min-w-0 flex-[1_1_8rem] items-center justify-center gap-2 rounded-[1.25rem] px-2 py-1 ${chosen ? "bg-primary text-primary-foreground" : "active:bg-muted"}`}
                 >
-                  <span className="h-3.5 w-3.5 shrink-0 rounded-full ring-2 ring-white/70" style={{ backgroundColor: candidate.color }} />
-                  <span className="min-w-0 text-left">
-                    <span className={`block truncate font-semibold leading-tight ${entries.length > 4 ? "text-base" : "text-lg"}`}>{candidate.memberName}</span>
-                    {twice && <span className={`block truncate text-sm leading-tight ${chosen ? "text-primary-foreground/85" : "text-muted-foreground"}`}>{candidate.leagueName}</span>}
+                  {/* A live game shows as a pulsing dot on the colour swatch's corner, so it never takes room from (or sits on) the name. */}
+                  <span className="relative h-3.5 w-3.5 shrink-0 rounded-full ring-2 ring-white/70" style={{ backgroundColor: candidate.color }}>
+                    {candidate.matchup && candidate.matchup.playingNow > 0 && <span className="absolute -left-1.5 -top-1.5 h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500 ring-2 ring-white dark:ring-black/60" aria-label="playing now" />}
                   </span>
-                  {candidate.matchup && candidate.matchup.playingNow > 0 && <span className="absolute right-2.5 top-2.5 h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" aria-label="playing now" />}
+                  <span className="min-w-0 text-left">
+                    <span className={`block truncate font-semibold leading-tight ${entries.length > 4 ? "text-base" : entries.length === 4 ? "text-lg landscape:max-[1400px]:text-base" : "text-lg"}`}>{candidate.memberName}</span>
+                    {twice && <span className={`block truncate text-sm leading-tight ${chosen ? "text-primary-foreground/85" : "text-muted-foreground"}`}>{subtitle(candidate)}</span>}
+                  </span>
                 </button>
               );
             })}
