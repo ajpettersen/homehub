@@ -46,6 +46,8 @@ function rms(samples: Float32Array): number {
 export interface SharedRecording {
   /** Stops listening and returns the clip (WAV), or null if there was nothing. */
   stop(): Blob | null;
+  /** The clip so far (WAV), while it keeps recording; null if there's nothing yet. */
+  peek(): Blob | null;
   /** Throws it away. */
   cancel(): void;
 }
@@ -77,6 +79,9 @@ export function recordSharedMic(options: { preRollMs: number; maxMs: number; onL
       finish();
       if (!chunks.length) return null;
       return encodeWav(chunks);
+    },
+    peek() {
+      return chunks.length ? encodeWav(chunks.slice()) : null;
     },
     cancel: finish,
   };
@@ -145,4 +150,38 @@ export interface WakeTiming { spotMs: number; chimeMs: number; recordingMs: numb
 export function noteWakeTiming(timing: WakeTiming): void {
   const w = window as unknown as { __homehubWakeTimings?: WakeTiming[] };
   w.__homehubWakeTimings = [...(w.__homehubWakeTimings ?? []), timing].slice(-20);
+}
+
+// ---- Dev only: keep a test browser off the real microphone ----
+// Open /kiosk?mic=off once (remembered for the tab; ?mic=on undoes it) and the
+// wake listener and Talk get a quiet made-up tone instead of asking for the
+// microphone, so browser-pane tests never see the permission prompt. Talk then
+// runs as usual (stub /transcribe). Production builds ignore all of this.
+const DEV_MIC_KEY = "homehub.dev.micOff";
+
+function devMicOff(): boolean {
+  if (!import.meta.env.DEV) return false;
+  try {
+    const wanted = new URLSearchParams(window.location.search).get("mic");
+    if (wanted === "off") window.sessionStorage.setItem(DEV_MIC_KEY, "1");
+    if (wanted === "on") window.sessionStorage.removeItem(DEV_MIC_KEY);
+    return window.sessionStorage.getItem(DEV_MIC_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** The microphone, or in a dev tab opened with ?mic=off, a quiet tone that never asks for it. */
+export function openMicrophone(): Promise<MediaStream> {
+  if (devMicOff()) {
+    const context = new AudioContext();
+    const tone = context.createOscillator();
+    const level = context.createGain();
+    level.gain.value = 0.002;
+    const out = context.createMediaStreamDestination();
+    tone.connect(level).connect(out);
+    tone.start();
+    return Promise.resolve(out.stream);
+  }
+  return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
 }

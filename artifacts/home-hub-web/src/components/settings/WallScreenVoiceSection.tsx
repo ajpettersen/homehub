@@ -8,6 +8,19 @@ type VoiceSettings = { generalQuestions: boolean; speechVoice: string; voices: s
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
+// A word or two on how each of OpenAI's voices sounds, so parents know which to try first.
+const VOICE_NOTES: Record<string, string> = {
+  marin: "Warm and natural",
+  cedar: "Calm and natural, deeper",
+  coral: "Friendly and bright",
+  sage: "Gentle and calm",
+  alloy: "Neutral and clear",
+  ash: "Soft and clear",
+  ballad: "Expressive",
+  echo: "Calm and steady",
+  shimmer: "Bright and upbeat",
+  verse: "Lively",
+};
 
 /** Settings → Voice (Wall screen group): the screen's speaking voice, and whether Talk answers general questions with AI. */
 export function WallScreenVoiceSection() {
@@ -166,8 +179,9 @@ export function WallScreenVoiceSection() {
         <div className="space-y-1">
           <h4 className="text-sm font-semibold">Speaking voice</h4>
           <p className="text-xs text-muted-foreground">
-            The voice the wall screen uses for answers, reminders and timers. It's an AI voice from OpenAI (a small cost per
-            new line, with a daily limit). If it isn't available, the tablet's own voice speaks instead.
+            The voice the wall screen uses for answers, reminders and timers. It's an AI voice from OpenAI, spoken a little
+            quicker than its usual pace (a small cost per new line, with a daily limit). If it isn't available, the tablet's
+            own voice speaks instead. Press Sample to hear one.
           </p>
         </div>
         {speechVoice === null && !error && (
@@ -197,8 +211,13 @@ export function WallScreenVoiceSection() {
                     <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${chosen ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40"}`}>
                       {voiceSaving === voice ? <Loader2 className="h-3 w-3 animate-spin" /> : chosen && <Check className="h-3 w-3" />}
                     </span>
-                    <span className="font-medium">{capitalize(voice)}</span>
-                    {index === 0 && <span className="text-xs text-muted-foreground">Recommended</span>}
+                    <span className="flex min-w-0 flex-col">
+                      <span className="font-medium">
+                        {capitalize(voice)}
+                        {index === 0 && <span className="ml-2 text-xs font-normal text-muted-foreground">Recommended</span>}
+                      </span>
+                      {VOICE_NOTES[voice] && <span className="text-xs text-muted-foreground">{VOICE_NOTES[voice]}</span>}
+                    </span>
                   </button>
                   <button
                     type="button"

@@ -10,13 +10,15 @@ import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
 import { noteIssuedLine } from "../lib/voiceSpeech";
-import { prepareSpeech } from "./kioskSpeech";
+import { prepareSpeech, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { cleanLastPlace, pickFallbackPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { MAX_SCREEN_TIMERS, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
+import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
 import {
@@ -32,6 +34,7 @@ import {
   stripWakeName,
   parseVoiceCommand,
   reminderReply,
+  REMINDER_DAYS_AHEAD,
   remindersReply,
   timerReply,
   todayReply,
@@ -65,7 +68,7 @@ import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type V
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
-// the screen), one-off reminders for today or tomorrow, checking off a chore,
+// the screen), one-off reminders up to a week ahead, checking off a chore,
 // and reading out today's information. It never touches routes/ai.ts.
 //
 // The screen sends a clip to /transcribe, shows what it heard, then sends the
@@ -320,7 +323,11 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
 }
 
 async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }>, scope: KioskScope, today: string) {
-  const onDate = action.day === "tomorrow" ? addMaintenanceDays(today, 1) : today;
+  // One-off, today up to a week ahead; anything else never reaches the database.
+  if (!Number.isInteger(action.day) || action.day < 0 || action.day > REMINDER_DAYS_AHEAD) {
+    return { ok: false as const, reply: "From the wall screen I can set one-off reminders for the next week." };
+  }
+  const onDate = addMaintenanceDays(today, action.day);
   // Same checks as a reminder added in Settings, always one-off and for everyone.
   const parsed = parseReminderInput({ title: action.title, time: action.time, onDate, days: 0, familyMemberId: null }, null);
   if (!parsed.ok) return { ok: false as const, reply: `Sorry, I couldn't add that reminder. ${parsed.error}` };
@@ -335,7 +342,7 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
   const [created] = await db.insert(kioskRemindersTable)
     .values({ ...parsed.value, householdId: scope.householdId, source: "voice" })
     .returning({ id: kioskRemindersTable.id });
-  return { ok: true as const, id: String(created.id), onDate, reply: reminderReply(parsed.value.title, action.day, parsed.value.time) };
+  return { ok: true as const, id: String(created.id), onDate, reply: reminderReply(parsed.value.title, action.day, parsed.value.time, onDate) };
 }
 
 async function completeChore(action: Extract<VoiceAction, { type: "chore.complete" }>, scope: KioskScope, today: string) {
@@ -694,6 +701,15 @@ const voiceAiClient: VoiceAiClient = {
   moderations: { create: (body, options) => openai.moderations.create(body, options) },
 };
 
+// The AI step's model (VOICE_BRAIN, lib/voiceBrain.ts): OpenAI's unless set
+// to "claude" with an Anthropic key. Decided once at start.
+const brainChoice = chooseBrain(process.env);
+const voiceBrain: VoiceBrain | undefined = brainChoice.name === "claude"
+  ? claudeBrain(anthropicClient(), { model: brainChoice.model, tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_AI_MAX_OUTPUT_TOKENS, timeoutMs: VOICE_AI_TIMEOUT_MS })
+  : undefined;
+const brainName = voiceBrain ? `claude:${voiceBrain.model}` : "openai";
+if ("reason" in brainChoice && brainChoice.reason) logger.warn({ reason: brainChoice.reason }, "VOICE_BRAIN not used; the voice AI step uses OpenAI");
+
 // The last couple of exchanges per household, for follow-ups like "make it
 // 15" or "what about Saturday?". Only in this server's memory, for two
 // minutes; never in the database or the logs.
@@ -891,7 +907,7 @@ router.post("/kiosk/voice/duck", requireKioskPairing, async (req, res) => {
 function screenTimings(value: unknown): Record<string, number> | undefined {
   if (!value || typeof value !== "object") return undefined;
   const out: Record<string, number> = {};
-  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "load"] as const) {
+  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "earlyEnd", "earlyTranscribe", "load"] as const) {
     const number = (value as Record<string, unknown>)[key];
     if (typeof number === "number" && Number.isFinite(number) && number >= 0 && number <= 600_000) out[key] = Math.round(number * 100) / 100;
   }
@@ -918,6 +934,8 @@ router.post("/kiosk/voice/warm", requireKioskPairing, (req, res) => {
   if (now - (lastWarm.get(scope.householdId) ?? 0) >= WARM_EVERY_MS) {
     lastWarm.set(scope.householdId, now);
     aiDataFor(scope, dateInMaintenanceTimeZone(timeZone, new Date()), timeZone).catch(() => undefined);
+    // Only when the screen's sound works: otherwise the tablet's own voice speaks and these would go unused.
+    if (req.body?.speech === true) warmSpeechLinks();
   }
   res.status(204).end();
 });
@@ -954,7 +972,9 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const wakeName = await getWakeSettings(scope.householdId).then(settings => settings.wakeName).catch(() => null);
     const plain = stripWakeName(heard, wakeName);
     const sonos = mightBeAboutRooms(plain) ? await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope)) : null;
-    const matched = parseVoiceCommand(plain, { localTime: nowTime, roomNames: sonos?.state.rooms.map(room => room.name) });
+    // The household's day of the week (today is its local date), for "remind me Friday".
+    const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
+    const matched = parseVoiceCommand(plain, { localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name) });
 
     if (voiceNeedsAi(matched, plain) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
       const started = Date.now();
@@ -973,17 +993,23 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           if (action.type === "timer.cancel") screenTimers = action.all ? 0 : Math.max(0, screenTimers - 1);
           done.push(outcome);
           return { ok: outcome.ok, result: outcome.reply };
+        }, {
+          brain: voiceBrain,
+          onDraft: (draft, passes) => {
+            // Start the answer's audio while moderation checks it; none of it is heard or kept unless it passes.
+            if (speakAhead) void prepareSpeech(scope.householdId, draft, true, passes);
+          },
         });
         // Timing only: no transcript or reply in the log.
         req.log.info({
           ms: Date.now() - started, screen, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
-          actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type,
+          actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
         }, "Wall screen voice AI");
         if (done.some(item => item.ok)) forgetAiData(scope.householdId);
         remember(scope.householdId, { heard, reply: result.reply });
         // Already moderated by the AI step, so speaking it needn't check again.
         noteIssuedLine(scope.householdId, result.reply);
-        // Start making the audio now; the screen asks for it right after this answer arrives.
+        // Start making the audio now (if it wasn't started alongside moderation); the screen asks for it right after this answer arrives.
         if (speakAhead) void prepareSpeech(scope.householdId, result.reply, true);
         res.json({
           heard,

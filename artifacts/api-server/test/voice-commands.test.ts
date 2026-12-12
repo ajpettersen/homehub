@@ -15,6 +15,7 @@ import {
   searchPlayReply,
   voiceNeedsAi,
   remindersReply,
+  reminderReply,
   speakTime,
   timerReply,
   todayReply,
@@ -105,31 +106,50 @@ expectAction("how much time is left on the timer", { type: "timer.check", label:
 expectAction("check the timer", { type: "timer.check" });
 
 // --- Reminders ---------------------------------------------------------------
-expectAction("Remind me to take out the trash at 7 pm", { type: "reminder.add", title: "Take out the trash", day: "today", time: "19:00" });
-expectAction("Remind me at 4 p.m. to start dinner", { type: "reminder.add", title: "Start dinner", time: "16:00", day: "today" });
-expectAction("remind me tomorrow at 8 to call grandma", { type: "reminder.add", title: "Call grandma", day: "tomorrow", time: "08:00" });
-expectAction("Remind me tomorrow morning at 7:30 to bring the library books", { type: "reminder.add", day: "tomorrow", time: "07:30", title: "Bring the library books" });
+expectAction("Remind me to take out the trash at 7 pm", { type: "reminder.add", title: "Take out the trash", day: 0, time: "19:00" });
+expectAction("Remind me at 4 p.m. to start dinner", { type: "reminder.add", title: "Start dinner", time: "16:00", day: 0 });
+expectAction("remind me tomorrow at 8 to call grandma", { type: "reminder.add", title: "Call grandma", day: 1, time: "08:00" });
+expectAction("Remind me tomorrow morning at 7:30 to bring the library books", { type: "reminder.add", day: 1, time: "07:30", title: "Bring the library books" });
 expectAction("remind me at three thirty to pick up Sam", { type: "reminder.add", time: "15:30", title: "Pick up sam" });
 expectAction("Set a reminder for 5 pm to feed the dog", { type: "reminder.add", time: "17:00", title: "Feed the dog" });
 expectAction("remind me to feed the dog and check the mail at 6", { type: "reminder.add", time: "18:00", title: "Feed the dog and check the mail" });
-expectAction("Remind me in 20 minutes to check the laundry", { type: "reminder.add", time: "14:25", day: "today", title: "Check the laundry" });
+expectAction("Remind me in 20 minutes to check the laundry", { type: "reminder.add", time: "14:25", day: 0, title: "Check the laundry" });
 expectAction("remind me in an hour to move the car", { type: "reminder.add", time: "15:05" });
-expectAction("remind me tonight at 8 to lock up", { type: "reminder.add", time: "20:00", day: "today" });
+expectAction("remind me tonight at 8 to lock up", { type: "reminder.add", time: "20:00", day: 0 });
 expectAction("Remind Ella to practice piano at 4", { type: "reminder.add", title: "Ella, practice piano", time: "16:00" });
 expectAction("remind me at noon to eat lunch", { type: "reminder.add", time: "12:00" }, { localTime: "09:00" });
 expectAction("remind me about the dentist at 3:15 pm", { type: "reminder.add", title: "The dentist", time: "15:15" });
 // No am/pm: the next time it'll be that o'clock (it's 2:05 PM here).
-expectAction("remind me at 9 to take my medicine", { type: "reminder.add", time: "21:00", day: "today" });
+expectAction("remind me at 9 to take my medicine", { type: "reminder.add", time: "21:00", day: 0 });
 expectAction("remind me at 9 to take my medicine", { type: "reminder.add", time: "09:00" }, { localTime: "07:00" });
-expectAction("remind me at 11 to stretch", { type: "reminder.add", time: "11:00", day: "today" }, { localTime: "08:00" });
+expectAction("remind me at 11 to stretch", { type: "reminder.add", time: "11:00", day: 0 }, { localTime: "08:00" });
 // Late evening: "in 2 hours" rolls over to tomorrow.
-expectAction("remind me in 2 hours to turn off the heater", { type: "reminder.add", time: "00:30", day: "tomorrow" }, { localTime: "22:30" });
+expectAction("remind me in 2 hours to turn off the heater", { type: "reminder.add", time: "00:30", day: 1 }, { localTime: "22:30" });
 expectType("remind me at 9 am to water the plants", "not_understood"); // already past today
 expectType("remind me to buy milk", "not_understood"); // no time
 expectType("remind me at 5", "not_understood"); // nothing to remind
-expectType("remind me on Friday at 5 to call the plumber", "refused");
-expectType("remind me every day at 7 to take vitamins", "refused");
-expectType("remind me next week to renew the passport", "refused");
+// Today or any of the next six days (it's a Wednesday here: weekday 3).
+const wed = { localTime: "14:05", weekday: 3 };
+expectAction("remind me on Friday at 5 to call the plumber", { type: "reminder.add", day: 2, time: "17:00", title: "Call the plumber" }, wed);
+expectAction("Remind me Friday at 3 to pick up the cake", { type: "reminder.add", day: 2, time: "15:00", title: "Pick up the cake" }, wed);
+expectAction("remind me next Tuesday at 9 to call the dentist", { type: "reminder.add", day: 6, time: "09:00", title: "Call the dentist" }, wed);
+expectAction("remind me this saturday morning at 8 to mow the lawn", { type: "reminder.add", day: 3, time: "08:00", title: "Mow the lawn" }, wed);
+expectAction("remind me on monday to take out the recycling at 7 pm", { type: "reminder.add", day: 5, time: "19:00", title: "Take out the recycling" }, wed);
+expectType("remind me wednesday at 4 to water the plants", "refused", wed); // said on a Wednesday: a week away, one day past the limit
+expectAction("remind me the day after tomorrow at 6 to pack", { type: "reminder.add", day: 2, time: "18:00", title: "Pack" }, wed);
+expectAction("remind me in 3 days at 10 am to renew the passport", { type: "reminder.add", day: 3, time: "10:00", title: "Renew the passport" }, wed);
+expectType("remind me next week at 5 to renew the passport", "refused", wed);
+expectAction("remind me in six days at 5 to renew the passport", { type: "reminder.add", day: 6, time: "17:00" }, wed);
+expectType("remind me in 7 days at 5 to renew the passport", "refused", wed);
+expectAction("remind Ella on Thursday at 4 to practice piano", { type: "reminder.add", day: 1, title: "Ella, practice piano" }, wed);
+expectType("remind me on Friday at 5 to call the plumber", "refused", { localTime: "14:05" }); // no day of the week to go by
+expectType("remind me every day at 7 to take vitamins", "refused", wed);
+expectType("remind me in 10 days at 7 to call mom", "refused", wed);
+expectType("remind me on the 20th at 7 to call mom", "refused", wed);
+expectType("remind me friday to call mom", "not_understood", wed); // no time
+assert.equal(reminderReply("Call the dentist", 5, "09:00", "2026-12-14"), "Okay, I'll remind you on Monday at 9 AM: Call the dentist.");
+assert.equal(reminderReply("Pack", 1, "18:00", "2026-12-10"), "Okay, I'll remind you tomorrow at 6 PM: Pack.");
+assert.equal(reminderReply("Pack", 0, "18:00", "2026-12-09"), "Okay, I'll remind you at 6 PM: Pack.");
 expectType("remind me in 20 minutes to check the oven", "not_understood", {}); // no clock to go by
 
 // --- Chores ------------------------------------------------------------------

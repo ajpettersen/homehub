@@ -61,6 +61,8 @@
     "test:school-lunch": "node ./test/run-test.mjs school-lunch.test.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@opentelemetry/api": "1.10.0",
     "@workspace/api-zod": "workspace:*",
     "@workspace/db": "workspace:*",
     "@workspace/integrations-openai-ai-server": "workspace:*",

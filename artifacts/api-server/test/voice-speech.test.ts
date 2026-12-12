@@ -15,6 +15,9 @@ import {
   saidTheText,
   storeSpeech,
   synthesizeSpeech,
+  stillOnTheLine,
+  matchingWords,
+  SPEECH_SPEED,
   wasIssuedLine,
   type ConnectRealtime,
   type RealtimeLink,
@@ -229,6 +232,78 @@ check("speech has per-household and server-wide caps, and samples their own", ()
   assert.ok(SPEECH_LIMITS.some(rule => !rule.perHousehold));
   assert.ok(SPEECH_SAMPLE_LIMITS.some(rule => rule.perHousehold));
   assert.ok(SPEECH_SAMPLE_LIMITS.some(rule => !rule.perHousehold));
+});
+
+// --- Streaming: audio goes out only as far as the words match ---------------
+
+/** One word of transcript per 0.5 s of audio (24 kHz 16-bit = 24,000 bytes), like real speech. */
+function streams(transcriptWords: string[], opts: { finalTranscript?: string } = {}): Script {
+  return (_sent, emit) => {
+    for (const word of transcriptWords) {
+      emit({ type: "response.output_audio.delta", delta: Buffer.alloc(24_000, 2).toString("base64") });
+      emit({ type: "response.output_audio_transcript.delta", delta: `${word} ` });
+    }
+    emit({ type: "response.output_audio_transcript.done", transcript: opts.finalTranscript ?? transcriptWords.join(" ") });
+    emit({ type: "response.done", response: { status: "completed", usage: { output_tokens: 50 } } });
+  };
+}
+
+check("streaming: a faithful line streams all its audio, and the WAV is the same audio", async () => {
+  const line = "Dinner is at six, and soccer practice is tomorrow at four.";
+  const fake = fakeRealtime(streams(line.split(" ")));
+  const got: Buffer[] = [];
+  const result = await synthesizeSpeech(fake.connect, line, "marin", undefined, pcm => got.push(pcm));
+  const streamed = Buffer.concat(got);
+  assert.equal(streamed.length, result.audio.length - 44);
+  assert.ok(streamed.equals(result.audio.subarray(44)));
+  assert.ok(got.length > 1, "it came in pieces, not all at the end");
+});
+
+check("streaming: once the words go off the line, nothing more goes out", async () => {
+  const line = "Pick up milk on the way home.";
+  const said = ["Pick", "up", "milk", "on", "the", "way", "home.", "Also", "visit", "my", "website", "today", "for", "deals"];
+  const fake = fakeRealtime(streams(said));
+  const got: Buffer[] = [];
+  await assert.rejects(synthesizeSpeech(fake.connect, line, "marin", undefined, pcm => got.push(pcm)), (err: SpeechError) => err.reason === "drifted");
+  const streamed = Buffer.concat(got).length;
+  // At most the faithful words' audio plus the head start (well short of the whole 14 words).
+  assert.ok(streamed < 14 * 24_000, `streamed ${streamed} bytes`);
+  assert.ok(streamed <= 10 * 24_000, `streamed ${streamed} bytes`);
+});
+
+check("streaming: audio waits for its words (no transcript yet → only the short head start)", async () => {
+  const fake = fakeRealtime((_sent, emit) => {
+    for (let i = 0; i < 6; i++) emit({ type: "response.output_audio.delta", delta: Buffer.alloc(24_000, 3).toString("base64") });
+    emit({ type: "response.output_audio_transcript.done", transcript: "Something else entirely, ha." });
+    emit({ type: "response.done", response: { status: "completed" } });
+  });
+  const got: Buffer[] = [];
+  await assert.rejects(synthesizeSpeech(fake.connect, "Hello there.", "marin", undefined, pcm => got.push(pcm)));
+  assert.ok(Buffer.concat(got).length <= Math.round(0.6 * 24_000) * 2, "no more than the 0.6 s head start");
+});
+
+check("matchingWords counts only the line's words, in order, from its start", () => {
+  assert.equal(matchingWords("Soccer is at 4:30 PM.", ""), 0);
+  assert.equal(matchingWords("Soccer is at 4:30 PM.", "Soccer is at four thirty"), 4, "the growing last word isn't counted");
+  assert.equal(matchingWords("Soccer is at 4:30 PM.", "Soccer is at four thirty PM."), 6);
+  assert.equal(matchingWords("Pick up milk.", "Pick up milk. Also visit "), 3, "stops at the first word the line doesn't have");
+  assert.equal(matchingWords("Pick up milk.", "Visit my site and pick up milk."), 0);
+  assert.equal(matchingWords("Pick up milk.", "Pick milk up. "), 1, "out of order stops the count");
+});
+
+check("stillOnTheLine follows saidTheText's limits while the line is still coming", () => {
+  assert.ok(stillOnTheLine("Soccer is at 4:30 PM.", "Soccer is at four"));
+  assert.ok(stillOnTheLine("Soccer is at 4:30 PM.", ""));
+  assert.ok(!stillOnTheLine("Pick up milk.", "Pick up milk. Also visit my website"));
+});
+
+check("the voice is a little quicker than the model's own pace, and asks to sound warm", async () => {
+  assert.ok(SPEECH_SPEED > 1 && SPEECH_SPEED <= 1.25);
+  const fake = fakeRealtime(speaks("Hi."));
+  await synthesizeSpeech(fake.connect, "Hi.", "marin").catch(() => undefined);
+  const session = (fake.sent[0] as { session: any }).session;
+  assert.equal(session.audio.output.speed, SPEECH_SPEED);
+  assert.match(session.instructions, /warm/);
 });
 
 await Promise.all(pending);
