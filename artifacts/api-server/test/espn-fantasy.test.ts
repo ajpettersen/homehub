@@ -23,7 +23,7 @@ import { parseVoiceCommand, voiceNeedsAi } from "../src/lib/voiceCommands";
 import { describeHousehold } from "../src/lib/voiceAi";
 // @ts-expect-error plain JS test helper
 import { FAKE_LOGIN, FAKE_SIGN_IN, startFakeEspn } from "./fakeEspn.mjs";
-import { classifyErrors, espnSignInBase, forgetSignInPauses, normalizeSignIn, pauseSignIn, signInPausedFor, signInToEspn } from "../src/lib/espnSignIn";
+import { classifyErrors, espnSignInBase, forgetSignInPauses, normalizeSignIn, noteWrongPassword, pauseSignIn, signInPausedFor, signInToEspn } from "../src/lib/espnSignIn";
 
 // ── league links ──────────────────────────────────────────────────────────────
 assert.deepEqual(parseLeagueLink("https://fantasy.espn.com/football/league?leagueId=123456&seasonId=2026"),
@@ -365,6 +365,8 @@ try {
   assert.equal(disney.requests.length, before + 2, "one key call and one sign-in: no retries");
   disneyMode = "down";
   assert.equal((await signInToEspn(FAKE_SIGN_IN.email, FAKE_SIGN_IN.password, { env: signInEnv })).kind, "unavailable");
+  disneyMode = "html403";
+  assert.deepEqual(await signInToEspn(FAKE_SIGN_IN.email, FAKE_SIGN_IN.password, { env: signInEnv }), { kind: "needs_browser", reason: "other", codes: [] }, "a bot wall's web page is a refusal, not an outage");
   disneyMode = "redirect";
   assert.equal((await signInToEspn(FAKE_SIGN_IN.email, FAKE_SIGN_IN.password, { env: signInEnv })).kind, "unavailable", "a redirect is never followed");
   assert.equal((await signInToEspn(FAKE_SIGN_IN.email, FAKE_SIGN_IN.password, { env: { ESPN_SIGN_IN_URL: "http://127.0.0.1:9" } })).kind, "unavailable");
@@ -377,5 +379,13 @@ pauseSignIn(1, 0);
 assert.equal(signInPausedFor(1, 1_000), 60);
 assert.equal(signInPausedFor(2, 1_000), 0);
 assert.equal(signInPausedFor(1, 61 * 60_000), 0);
+// Three wrong passwords in an hour pause that household too, so Disney never locks the family's account.
+forgetSignInPauses();
+assert.equal(noteWrongPassword(3, 0), false);
+assert.equal(noteWrongPassword(3, 61 * 60_000), false, "an old miss has aged out");
+assert.equal(noteWrongPassword(3, 62 * 60_000), false);
+assert.equal(signInPausedFor(3, 62 * 60_000), 0);
+assert.equal(noteWrongPassword(3, 63 * 60_000), true);
+assert.ok(signInPausedFor(3, 63 * 60_000) > 0);
 
 console.log("espn-fantasy tests passed");

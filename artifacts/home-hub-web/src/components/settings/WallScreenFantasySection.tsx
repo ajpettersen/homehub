@@ -186,15 +186,23 @@ function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onCha
 
       {showForm && (
         <div className="space-y-3">
-          <form className="space-y-2" onSubmit={event => { event.preventDefault(); void signIn(); }}>
+          {/* No <form>, and "new-password": so the browser never fills in (or offers to save) the parent's HomeHub login here. */}
+          <div className="space-y-2">
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="space-y-1">
                 <span className="text-xs font-semibold">ESPN email</span>
-                <Input type="email" value={email} autoComplete="off" spellCheck={false} placeholder="you@example.com" onChange={event => setEmail(event.target.value)} />
+                <Input type="text" inputMode="email" name="espn-account-email" value={email} autoComplete="off" spellCheck={false} placeholder="you@example.com" onChange={event => setEmail(event.target.value)} />
               </label>
               <label className="space-y-1">
                 <span className="text-xs font-semibold">ESPN password</span>
-                <Input type="password" value={password} autoComplete="off" onChange={event => setPassword(event.target.value)} />
+                <Input
+                  type="password"
+                  name="espn-account-password"
+                  value={password}
+                  autoComplete="new-password"
+                  onChange={event => setPassword(event.target.value)}
+                  onKeyDown={event => { if (event.key === "Enter" && email.trim() && password && busy === null) void signIn(); }}
+                />
               </label>
             </div>
             <p className="text-xs text-muted-foreground">
@@ -202,12 +210,12 @@ function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onCha
               The sign-in lasts about a year; changing the ESPN password ends it.
             </p>
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={busy !== null || !email.trim() || !password}>
+              <Button type="button" onClick={() => void signIn()} disabled={busy !== null || !email.trim() || !password}>
                 {busy === "sign-in" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />} Sign in with ESPN
               </Button>
               {editing && <Button type="button" variant="ghost" onClick={() => { setEditing(false); setEmail(""); setPassword(""); setShowCopy(false); }}>Cancel</Button>}
             </div>
-          </form>
+          </div>
 
           {message && (
             <p role="status" className={`text-sm font-semibold ${message.ok ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}`}>{message.text}</p>

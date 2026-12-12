@@ -107,6 +107,13 @@ export function classifyErrors(codes: string[], status: number): SignInOutcome {
   return { kind: "needs_browser", reason: "other" };
 }
 
+/** A non-JSON or key refusal: 429 is a lock, other 4xx is Disney turning HomeHub away, the rest is an outage. */
+function refusal(status: number): SignInOutcome {
+  if (status === 429) return { kind: "locked" };
+  if (status >= 400 && status < 500) return { kind: "needs_browser", reason: "other" };
+  return { kind: "unavailable" };
+}
+
 async function post(url: string, init: { headers: Record<string, string>; body?: string }): Promise<Response> {
   try {
     return await fetch(url, { method: "POST", headers: init.headers, body: init.body, redirect: "manual", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
@@ -127,7 +134,7 @@ export async function signInToEspn(email: string, password: string, options: { e
     await keyResponse.body?.cancel().catch(() => {});
     const apiKey = keyResponse.headers.get("api-key");
     if (!keyResponse.ok || !apiKey || apiKey.length > 2000 || /[\r\n]/.test(apiKey)) {
-      return { kind: keyResponse.status === 429 ? "locked" : "unavailable", codes: [] };
+      return { ...refusal(keyResponse.status), codes: [] };
     }
     const response = await post(`${base}/guest/login?langPref=en-US`, {
       headers: {
@@ -146,7 +153,8 @@ export async function signInToEspn(email: string, password: string, options: { e
     try {
       body = JSON.parse(await readCapped(response));
     } catch {
-      return { kind: response.status === 429 ? "locked" : "unavailable", codes: [] };
+      // Disney's bot wall answers with a web page, not JSON.
+      return { ...refusal(response.status), codes: [] };
     }
     const codes = errorCodes(body);
     if (!response.ok || codes.length > 0) return { ...classifyErrors(codes, response.status), codes };
@@ -182,6 +190,28 @@ export function signInPausedFor(householdId: number, now = Date.now()): number {
   return until > now ? Math.ceil((until - now) / 60_000) : 0;
 }
 
+const wrongPasswords = new Map<number, number[]>();
+const WRONG_PASSWORD_LIMIT = 3;
+
+/**
+ * Counts a wrong password. After three in an hour that household waits an
+ * hour, so typos (or guessing) can't get Disney to lock the family's account.
+ * Returns true when this one started the pause.
+ */
+export function noteWrongPassword(householdId: number, now = Date.now()): boolean {
+  const recent = (wrongPasswords.get(householdId) ?? []).filter(at => now - at < PAUSE_MS);
+  recent.push(now);
+  wrongPasswords.set(householdId, recent);
+  if (wrongPasswords.size > 500) {
+    for (const [id, times] of wrongPasswords) if (times.every(at => now - at >= PAUSE_MS)) wrongPasswords.delete(id);
+  }
+  if (recent.length < WRONG_PASSWORD_LIMIT) return false;
+  wrongPasswords.delete(householdId);
+  pauseSignIn(householdId, now);
+  return true;
+}
+
 export function forgetSignInPauses(): void {
   pausedUntil.clear();
+  wrongPasswords.clear();
 }

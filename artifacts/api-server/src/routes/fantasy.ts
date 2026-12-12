@@ -28,7 +28,7 @@ import {
   savePicks,
 } from "../lib/espnFantasyLeagues";
 import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
-import { normalizeSignIn, pauseSignIn, signInPausedFor, signInToEspn } from "../lib/espnSignIn";
+import { normalizeSignIn, noteWrongPassword, pauseSignIn, signInPausedFor, signInToEspn } from "../lib/espnSignIn";
 
 // Settings → Fantasy teams (Wall screen group). Mounted after
 // requireApprovedHousehold, and every route is household-admin only: it shows
@@ -161,9 +161,16 @@ router.post("/fantasy/account/sign-in", async (req, res) => {
     // Only the outcome and Disney's error code names: never the email, password or anything Disney sent back.
     req.log.info({ espnSignIn: outcome.kind, codes: outcome.codes }, "ESPN sign-in");
     switch (outcome.kind) {
-      case "wrong_password":
-        res.status(422).json({ error: "ESPN says that email or password is wrong. Check them by signing in on espn.com, then try again.", kind: outcome.kind });
+      case "wrong_password": {
+        const pausedNow = noteWrongPassword(scope.householdId);
+        res.status(422).json({
+          error: pausedNow
+            ? "ESPN says that email or password is wrong. HomeHub will wait an hour before trying again, so ESPN doesn't lock the account. Check the password by signing in on espn.com."
+            : "ESPN says that email or password is wrong. Check them by signing in on espn.com, then try again.",
+          kind: outcome.kind,
+        });
         return;
+      }
       case "needs_browser": {
         pauseSignIn(scope.householdId);
         const why = outcome.reason === "code"

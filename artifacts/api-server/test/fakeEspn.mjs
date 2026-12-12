@@ -164,6 +164,7 @@ function fakeDisney(req, res, url, mode) {
   if (req.method !== "POST" || !url.pathname.startsWith("/jgc/v8/client/ESPN-ONESITE.WEB-PROD/")) { fail(404, "CLIENT_NOT_FOUND"); return; }
   if (mode === "down") { res.writeHead(503).end("{}"); return; }
   if (mode === "redirect") { res.writeHead(302, { location: "http://127.0.0.1:1/steal" }).end(); return; }
+  if (mode === "html403" && url.pathname.endsWith("/guest/login")) { res.writeHead(403, { "content-type": "text/html" }).end("<html>Access Denied</html>"); return; }
   if (url.pathname.endsWith("/api-key")) { json(200, { data: null, error: null }, { "api-key": "fake-api-key-123" }); return; }
   if (!url.pathname.endsWith("/guest/login")) { fail(404, "NOT_FOUND"); return; }
   let raw = "";

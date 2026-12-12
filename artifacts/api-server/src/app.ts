@@ -60,6 +60,15 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '15mb' }));
 app.use(express.urlencoded({ extended: true }));
+// A body that isn't valid JSON: answer 400 without logging anything. The
+// parser's message quotes the start of the body, which can be a password.
+app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if ((err as { type?: string } | null)?.type === "entity.parse.failed") {
+    res.status(400).json({ error: "That request wasn't valid JSON." });
+    return;
+  }
+  next(err);
+});
 
 // Works out who is signed in (HomeHub's own session cookie) for every route.
 app.use(loadSignedInUser);
