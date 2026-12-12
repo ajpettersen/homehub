@@ -18,7 +18,8 @@ export function setCrashReportTab(tab: string): void {
 
 function topLines(value: unknown, lines: number): string | undefined {
   if (typeof value !== "string" || !value) return undefined;
-  return value.split("\n").filter(line => line.trim()).slice(0, lines).join("\n").slice(0, 1200);
+  // What the server keeps anyway (8 lines of 160), so the body stays well under its 4 KB.
+  return value.split("\n").filter(line => line.trim()).slice(0, lines).map(line => line.slice(0, 160)).join("\n");
 }
 
 export function reportKioskError(source: "tab" | "error" | "rejection", error: unknown, componentStack?: string | null): void {
@@ -31,7 +32,7 @@ export function reportKioskError(source: "tab" | "error" | "rejection", error: u
     if (sent.has(key) || sent.size >= MAX_REPORTS_PER_LOAD) return;
     sent.add(key);
     const build = import.meta.env.VITE_BUILD_ID;
-    const body = JSON.stringify({
+    let report: Record<string, unknown> = {
       source,
       tab: currentTab,
       name: name.slice(0, 60),
@@ -41,7 +42,13 @@ export function reportKioskError(source: "tab" | "error" | "rejection", error: u
       build: typeof build === "string" && build ? build : undefined,
       viewport: { width: Math.round(window.innerWidth), height: Math.round(window.innerHeight) },
       wallApp: isWallScreenApp(),
-    });
+    };
+    let body = JSON.stringify(report);
+    // Long non-English text can pass the server's 4 KB in UTF-8: drop the stacks then.
+    if (new Blob([body]).size > 3500) {
+      report = { ...report, stack: undefined, componentStack: undefined };
+      body = JSON.stringify(report);
+    }
     void fetch("/api/kiosk/client-error", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

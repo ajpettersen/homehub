@@ -30,15 +30,19 @@ export interface ClientErrorReport {
 
 /**
  * One line of plain text: control characters (newlines included, and the
- * Unicode line and paragraph separators) become spaces, a URL loses its query
- * and fragment (a fragment can hold the pairing key), and it's cut to `max`.
+ * Unicode line and paragraph separators) become spaces, a URL or path loses its
+ * query and fragment (a fragment can hold the pairing key), key=… values are
+ * blanked, and it's cut to `max`.
  */
 export function cleanText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
   return value
     .slice(0, max * 4)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
-    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/[^\s?#()]*)[?#][^\s()]*/gi, "$1")
+    // Any URL or path loses its query and fragment, absolute or not.
+    .replace(/((?:\b[a-z][a-z0-9+.-]*:\/\/|\/)[^\s?#()'"]*)[?#][^\s()'"]*/gi, "$1")
+    // And anything shaped like a secret is blanked wherever it appears.
+    .replace(/\b(key|token|code|secret|sig|password)=[^\s&]*/gi, "$1=…")
     .replace(/ {2,}/g, " ")
     .trim()
     .slice(0, max);

@@ -9,6 +9,8 @@ assert.equal(cleanText("a\nb\r\u0000c d\u001b[31m", 100), "a b c d [31m");
 assert.equal(cleanText("at https://x.test/assets/a.js?v=1#key=secret:1:2", 200), "at https://x.test/assets/a.js");
 assert.equal(cleanText("see http://h/kiosk#key=abc) next", 200), "see http://h/kiosk) next");
 assert.equal(cleanText("x".repeat(500), 10), "xxxxxxxxxx");
+assert.equal(cleanText("went to /kiosk#key=abc123 then /api/x?token=t", 200), "went to /kiosk then /api/x");
+assert.equal(cleanText("bad key=abc123 and Token=xyz&y=1", 200), "bad key=… and Token=…&y=1");
 assert.equal(cleanText(42, 10), "");
 
 assert.equal(parseClientErrorReport(null), null);
