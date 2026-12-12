@@ -8,8 +8,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
-import { mergeMembers, previewMemberMerge, likelyDuplicates } from "../src/lib/memberMerge";
-import { findParentToLink, matchParent } from "../src/lib/memberLinking";
+import { explainMergeError, mergeMembers, previewMemberMerge, likelyDuplicates } from "../src/lib/memberMerge";
+import { findParentToLink, hasParentNamedLike, matchParent } from "../src/lib/memberLinking";
 
 class Rollback extends Error {}
 
@@ -82,8 +82,7 @@ try {
     assert.match((await previewMemberMerge(household, aj, kid, tx))!.blockers.join(" "), /aren't the same kind/);
     await tx.execute(sql`INSERT INTO user_profiles (clerk_id, role, household_id, linked_family_member_id) VALUES (${`hh_test2_${tag}`}, 'family', ${household}, ${emily})`);
     const both = await mergeMembers(household, emily, ajCopy, tx);
-    assert.equal(both.status, "blocked");
-    assert.match((both as { plan: { blockers: string[] } }).plan.blockers.join(" "), /own sign-in/);
+    assert.equal(both.status, "choose_sign_in", "two sign-ins: the admin must say whose stays");
     assert.equal(await previewMemberMerge(household, aj, aj, tx), null);
     assert.equal(await previewMemberMerge(household + 1_000_000, aj, ajCopy, tx), null, "another household's ids");
 
@@ -111,6 +110,58 @@ try {
     assert.equal((await one(tx, sql`SELECT member_id AS id FROM workouts WHERE id = ${workout}`)).id, aj);
     const calendar = (await tx.execute(sql`SELECT event_key, member_ids FROM calendar_event_people WHERE household_id = ${household} ORDER BY event_key`)).rows as Array<{ member_ids: number[] }>;
     assert.deepEqual(calendar.map(row => row.member_ids), [[aj, kid].sort((a, b) => a - b), [aj]]);
+
+    // Production's shape: both copies of Emily have a sign-in (hers, and an old
+    // one), and history on both. The admin (AJ) keeps Emily with her own sign-in.
+    const emilyCopy = await member("Emily Pettersen", "parent");
+    const herSignIn = `hh_test2_${tag}`;
+    const oldSignIn = `user_test_old_${tag}`;
+    await tx.execute(sql`INSERT INTO user_credentials (clerk_id, email, password_hash) VALUES (${herSignIn}, ${`emily-${tag}@example.test`}, 'x')`);
+    await tx.execute(sql`INSERT INTO user_sessions (token_hash, clerk_id, expires_at) VALUES (${`t-${tag}`}, ${herSignIn}, now() + interval '1 day')`);
+    await tx.execute(sql`INSERT INTO user_profiles (clerk_id, role, household_id, linked_family_member_id) VALUES (${oldSignIn}, 'family', ${household}, ${emilyCopy})`);
+    const { id: mealPlan } = await one(tx, sql`INSERT INTO meal_plans (property_id, week_start, day_of_week, meal_type, meal) VALUES (${property}, '2026-12-07', 1, 'dinner', 'Tacos') RETURNING id`);
+    await tx.execute(sql`INSERT INTO meal_ratings (meal_plan_id, member_id, rating) VALUES (${mealPlan}, ${emily}, 'love'), (${mealPlan}, ${emilyCopy}, 'ok')`);
+    await tx.execute(sql`INSERT INTO chores (title, property_id, assignee_id) VALUES ('Dishes', ${property}, ${emily}), ('Laundry', ${property}, ${emilyCopy})`);
+    await tx.execute(sql`INSERT INTO calendar_event_people (household_id, event_key, member_ids, assigned_by) VALUES (${household}, ${`k3${tag}`}, ARRAY[${emily}, ${emilyCopy}, ${kid}]::int[], 'ai')`);
+
+    const asAdmin = { actorClerkId: `hh_test_${tag}` };
+    const unchosen = (await previewMemberMerge(household, emily, emilyCopy, tx, asAdmin))!;
+    assert.equal(unchosen.needsSignInChoice, true);
+    assert.deepEqual(unchosen.blockers, [], "two sign-ins no longer block");
+    assert.equal(unchosen.keep.signIn?.email, `emily-${tag}@example.test`);
+    assert.ok(unchosen.keep.signIn?.lastSignIn, "when her sign-in was last used");
+    assert.equal(unchosen.drop.signIn?.hasPassword, false);
+    assert.equal((await mergeMembers(household, emily, emilyCopy, tx, asAdmin)).status, "choose_sign_in");
+    // Emily herself can't unlink her own sign-in by keeping the old one.
+    const own = (await previewMemberMerge(household, emily, emilyCopy, tx, { actorClerkId: herSignIn, signIn: "drop" }))!;
+    assert.match(own.blockers.join(" "), /your own sign-in/);
+
+    const chosen = await mergeMembers(household, emily, emilyCopy, tx, { ...asAdmin, signIn: "keep" });
+    assert.equal(chosen.status, "ok");
+    assert.equal(await n(tx, sql`SELECT count(*) AS n FROM family_members WHERE id = ${emilyCopy}`), 0, "the copy is gone");
+    assert.equal((await one(tx, sql`SELECT linked_family_member_id AS id FROM user_profiles WHERE clerk_id = ${herSignIn}`)).id, emily, "her sign-in stays");
+    assert.equal((await one(tx, sql`SELECT linked_family_member_id AS id FROM user_profiles WHERE clerk_id = ${oldSignIn}`)).id, null, "the old sign-in is unlinked, not deleted");
+    assert.equal(await n(tx, sql`SELECT count(*) AS n FROM chores WHERE assignee_id = ${emily}`), 2);
+    assert.equal(await n(tx, sql`SELECT count(*) AS n FROM meal_ratings WHERE meal_plan_id = ${mealPlan}`), 1, "one rating per meal: hers kept");
+    assert.deepEqual((await one(tx, sql`SELECT member_ids FROM calendar_event_people WHERE event_key = ${`k3${tag}`}`)).member_ids, [emily, kid].sort((a, b) => a - b));
+
+    // Signing in again with the unlinked account never makes a third Emily.
+    assert.equal(await findParentToLink(tx, household, "Emily Pettersen"), null);
+    assert.equal(await hasParentNamedLike(tx, household, "Emily Pettersen"), true, "ensureBootstrapAdult stays unlinked instead of creating");
+    assert.equal(await hasParentNamedLike(tx, household, "Grandma Jo"), false);
+
+    // The other way round: keep the copy's sign-in on the person kept.
+    const ajAgain = await member("AJ P", "parent");
+    const newer = `hh_test3_${tag}`;
+    await tx.execute(sql`INSERT INTO user_profiles (clerk_id, role, household_id, linked_family_member_id) VALUES (${newer}, 'family', ${household}, ${ajAgain})`);
+    const flipped = await mergeMembers(household, aj, ajAgain, tx, { actorClerkId: newer, signIn: "drop" });
+    assert.equal(flipped.status, "ok");
+    assert.equal((await one(tx, sql`SELECT linked_family_member_id AS id FROM user_profiles WHERE clerk_id = ${newer}`)).id, aj);
+    assert.equal((await one(tx, sql`SELECT linked_family_member_id AS id FROM user_profiles WHERE clerk_id = ${`hh_test_${tag}`}`)).id, null);
+
+    // Failures say what blocked, never "something went wrong".
+    assert.match(explainMergeError(Object.assign(new Error("dup"), { code: "23505", table: "meal_ratings" }), "AJ", "AJ P"), /same meal ratings entry/);
+    assert.match(explainMergeError(new Error("MEMBER_MERGE_LEFTOVER:some_table"), "AJ", "AJ P"), /still has some table/);
 
     throw new Rollback();
   });

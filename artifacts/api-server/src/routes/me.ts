@@ -31,7 +31,7 @@ import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { isConfiguredBootstrapIdentity } from "../lib/bootstrapIdentity";
 import { accountDisplayName, getAccount, getAccountByEmail } from "../lib/accounts";
 import { getEffectiveClerkId } from "../lib/effectiveClerkId";
-import { findParentToLink } from "../lib/memberLinking";
+import { findParentToLink, hasParentNamedLike } from "../lib/memberLinking";
 import { mergeMembers, previewMemberMerge } from "../lib/memberMerge";
 
 const router = Router();
@@ -148,6 +148,10 @@ async function ensureBootstrapAdult(
   // Only here, for the configured owner; invite and join paths never match by
   // a self-chosen name.
   const existingId = await findParentToLink(tx, profile.householdId, displayName);
+  // Never a second copy of someone already there (even one linked to another
+  // sign-in, e.g. after Merge duplicates unlinked this one): stay unlinked,
+  // and a household admin links this sign-in in Household Roles & Access.
+  if (existingId === null && await hasParentNamedLike(tx, profile.householdId, displayName)) return profile;
   const memberId = existingId ?? (await tx.insert(familyMembersTable).values({
     householdId: profile.householdId,
     name: displayName,
@@ -1305,8 +1309,8 @@ router.post("/admin/family-members/merge-adults", async (req, res) => {
       res.status(404).json({ error: "Both adults must exist in this household" });
       return;
     }
-    if (result.status === "blocked") {
-      res.status(409).json({ error: result.plan.blockers[0] });
+    if (result.status !== "ok") {
+      res.status(409).json({ error: result.status === "blocked" ? result.plan.blockers[0] : "Both adults now have a sign-in; use Settings → Merge duplicates" });
       return;
     }
     res.json({

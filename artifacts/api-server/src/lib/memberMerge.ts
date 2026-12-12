@@ -12,7 +12,18 @@
 import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
 
-export interface MergeMember { id: number; name: string; role: string; color: string; linked: boolean }
+/** A sign-in (HomeHub account) linked to a member, as the admin sees it in the preview. */
+export interface MergeSignIn {
+  clerkId: string;
+  email: string | null;
+  hasPassword: boolean;
+  isAdmin: boolean;
+  /** When this account last signed in (newest session), if ever since HomeHub's own sign-in. */
+  lastSignIn: string | null;
+  /** The admin doing the merge. */
+  isYou: boolean;
+}
+export interface MergeMember { id: number; name: string; role: string; color: string; linked: boolean; signIn: MergeSignIn | null }
 export interface MergeMove { key: string; label: string; count: number }
 export interface MergePlan {
   keep: MergeMember;
@@ -20,7 +31,19 @@ export interface MergePlan {
   moves: MergeMove[];
   /** Why the merge can't run yet, in words for a parent. Empty when it can. */
   blockers: string[];
+  /**
+   * Both copies have their own sign-in: a member can only have one, so the
+   * admin picks whose stays ("keep" or "drop"). The other sign-in is unlinked
+   * (not deleted): it can still sign in, but isn't a family member any more.
+   */
+  needsSignInChoice: boolean;
+  /** The sign-in that will be unlinked, with the choice made. */
+  unlinks: MergeSignIn | null;
 }
+
+/** Whose sign-in stays on the kept member when both copies have one. */
+export type SignInChoice = "keep" | "drop";
+export interface MergeOptions { signIn?: SignInChoice; actorClerkId?: string }
 
 /** One way a table points at a member. `scope` limits rows to the household where the table has one. */
 interface Ref {
@@ -85,25 +108,46 @@ async function walletAllowsMerge(tx: any): Promise<boolean> {
   return !row.guarded || row.merges;
 }
 
-async function loadMembers(tx: any, householdId: number, keepId: number, dropId: number, lock: boolean): Promise<{ keep: MergeMember; drop: MergeMember } | null> {
+async function loadMembers(tx: any, householdId: number, keepId: number, dropId: number, lock: boolean, actorClerkId?: string): Promise<{ keep: MergeMember; drop: MergeMember } | null> {
   const result = await tx.execute(sql`
-    SELECT m.id, m.name, m.role, m.color,
-      EXISTS (SELECT 1 FROM user_profiles p WHERE p.linked_family_member_id = m.id) AS linked
+    SELECT m.id, m.name, m.role, m.color
     FROM family_members m
     WHERE m.household_id = ${householdId} AND m.id IN (${keepId}, ${dropId})
     ${lock ? sql`FOR UPDATE OF m` : sql``}
   `);
-  const rows = result.rows as Array<{ id: number; name: string; role: string; color: string; linked: boolean }>;
+  const rows = result.rows as Array<{ id: number; name: string; role: string; color: string }>;
   const keep = rows.find(row => Number(row.id) === keepId);
   const drop = rows.find(row => Number(row.id) === dropId);
   if (!keep || !drop) return null;
-  const shape = (row: typeof keep): MergeMember => ({ id: Number(row.id), name: row.name, role: row.role, color: row.color, linked: !!row.linked });
+  // The household's sign-ins on either copy (one at most each: a unique index).
+  const signIns = await tx.execute(sql`
+    SELECT p.clerk_id, p.is_admin, p.linked_family_member_id AS member_id, c.email, c.password_hash IS NOT NULL AS has_password,
+      (SELECT max(s.created_at) FROM user_sessions s WHERE s.clerk_id = p.clerk_id) AS last_sign_in
+    FROM user_profiles p LEFT JOIN user_credentials c ON c.clerk_id = p.clerk_id
+    WHERE p.linked_family_member_id IN (${keepId}, ${dropId})
+    ${lock ? sql`FOR UPDATE OF p` : sql``}
+  `);
+  const byMember = new Map<number, MergeSignIn>();
+  for (const row of signIns.rows as Array<{ clerk_id: string; is_admin: boolean; member_id: number; email: string | null; has_password: boolean; last_sign_in: Date | string | null }>) {
+    byMember.set(Number(row.member_id), {
+      clerkId: row.clerk_id,
+      email: row.email ?? null,
+      hasPassword: !!row.has_password,
+      isAdmin: !!row.is_admin,
+      lastSignIn: row.last_sign_in ? new Date(row.last_sign_in).toISOString() : null,
+      isYou: !!actorClerkId && row.clerk_id === actorClerkId,
+    });
+  }
+  const shape = (row: typeof keep): MergeMember => {
+    const signIn = byMember.get(Number(row.id)) ?? null;
+    return { id: Number(row.id), name: row.name, role: row.role, color: row.color, linked: !!signIn, signIn };
+  };
   return { keep: shape(keep), drop: shape(drop) };
 }
 
-async function plan(tx: any, householdId: number, keepId: number, dropId: number, lock: boolean): Promise<MergePlan | null> {
+async function plan(tx: any, householdId: number, keepId: number, dropId: number, lock: boolean, options: MergeOptions = {}): Promise<MergePlan | null> {
   if (keepId === dropId) return null;
-  const members = await loadMembers(tx, householdId, keepId, dropId, lock);
+  const members = await loadMembers(tx, householdId, keepId, dropId, lock, options.actorClerkId);
   if (!members) return null;
   const { keep, drop } = members;
   const moves: MergeMove[] = [];
@@ -116,7 +160,12 @@ async function plan(tx: any, householdId: number, keepId: number, dropId: number
 
   const blockers: string[] = [];
   if (keep.role !== drop.role) blockers.push(`${keep.name} and ${drop.name} aren't the same kind of family member (${keep.role} and ${drop.role}).`);
-  if (keep.linked && drop.linked) blockers.push(`${keep.name} and ${drop.name} each have their own sign-in. Unlink one in Household Roles & Access first.`);
+  // Both have a sign-in: one stays with the kept member, the other is unlinked.
+  const needsSignInChoice = !!keep.signIn && !!drop.signIn;
+  const unlinks = needsSignInChoice && options.signIn
+    ? (options.signIn === "keep" ? drop.signIn : keep.signIn)
+    : null;
+  if (unlinks?.isYou) blockers.push(`That would unlink your own sign-in. Keep yours, or ask the other adult to do the merge.`);
   const fantasy = await count(tx, sql`
     SELECT count(*) AS n FROM espn_fantasy_teams a JOIN espn_fantasy_teams b ON a.league_row_id = b.league_row_id
     WHERE a.family_member_id = ${dropId} AND b.family_member_id = ${keepId}`);
@@ -133,31 +182,42 @@ async function plan(tx: any, householdId: number, keepId: number, dropId: number
     const n = await count(tx, sql`SELECT count(*) AS n FROM ${ident(table)} WHERE ${ident(column)} = ${dropId}`);
     if (n > 0) blockers.push(`${drop.name} has ${n} record${n === 1 ? "" : "s"} in ${table} that HomeHub doesn't know how to move yet.`);
   }
-  return { keep, drop, moves, blockers };
+  // With two sign-ins the choice above says what happens to them, not the list.
+  const listed = needsSignInChoice ? moves.filter(move => move.key !== "signIn") : moves;
+  return { keep, drop, moves: listed, blockers, needsSignInChoice, unlinks };
 }
 
 /** What merging would move, and anything stopping it. Null when the two aren't both in this household. */
-export async function previewMemberMerge(householdId: number, keepId: number, dropId: number, runner: any = db): Promise<MergePlan | null> {
-  return plan(runner, householdId, keepId, dropId, false);
+export async function previewMemberMerge(householdId: number, keepId: number, dropId: number, runner: any = db, options: MergeOptions = {}): Promise<MergePlan | null> {
+  return plan(runner, householdId, keepId, dropId, false, options);
 }
 
 export type MergeResult =
   | { status: "ok"; plan: MergePlan }
   | { status: "missing" }
-  | { status: "blocked"; plan: MergePlan };
+  | { status: "blocked"; plan: MergePlan }
+  | { status: "choose_sign_in"; plan: MergePlan };
 
 /**
  * Moves everything from `dropId` to `keepId`, then deletes `dropId`. The kept
  * member keeps their own name and colour; a sign-in on the old copy moves
  * over. All or nothing.
  */
-export async function mergeMembers(householdId: number, keepId: number, dropId: number, runner: any = db): Promise<MergeResult> {
+export async function mergeMembers(householdId: number, keepId: number, dropId: number, runner: any = db, options: MergeOptions = {}): Promise<MergeResult> {
   // `runner` lets tests run this inside their own rolled-back transaction (a savepoint here).
   return runner.transaction(async (tx: any) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`merge-members:${householdId}`}))`);
-    const found = await plan(tx, householdId, keepId, dropId, true);
+    const found = await plan(tx, householdId, keepId, dropId, true, options);
     if (!found) return { status: "missing" } as const;
     if (found.blockers.length > 0) return { status: "blocked", plan: found } as const;
+    if (found.needsSignInChoice && !found.unlinks) return { status: "choose_sign_in", plan: found } as const;
+
+    // Both had a sign-in: unlink the one not chosen first (a member has one at
+    // most), so the chosen one can move to, or stay on, the kept member.
+    if (found.unlinks) {
+      await tx.execute(sql`UPDATE user_profiles SET linked_family_member_id = NULL
+        WHERE clerk_id = ${found.unlinks.clerkId} AND household_id = ${householdId} AND linked_family_member_id IN (${keepId}, ${dropId})`);
+    }
 
     // Lets the wallet trigger allow moving entries between these two only (migration 0072).
     await tx.execute(sql`SELECT set_config('homehub.member_merge', ${`${dropId}>${keepId}`}, true)`);
@@ -186,6 +246,25 @@ export async function mergeMembers(householdId: number, keepId: number, dropId: 
     if (deleted.rows.length !== 1) throw new Error("MEMBER_MERGE_DELETE_FAILED");
     return { status: "ok", plan: found } as const;
   });
+}
+
+const TABLE_WORDS: Record<string, string> = Object.fromEntries(REFS.map(ref => [ref.table, ref.label.toLowerCase()]));
+
+/**
+ * A failed merge in words for a parent (nothing was changed: it all rolls
+ * back). Names a kind of record, never its contents.
+ */
+export function explainMergeError(err: unknown, keepName: string, dropName: string): string {
+  const e = err as { code?: string; table?: string; message?: string; cause?: { code?: string; table?: string; message?: string } };
+  const code = e?.code ?? e?.cause?.code;
+  const table = e?.table ?? e?.cause?.table;
+  const message = String(e?.message ?? e?.cause?.message ?? "");
+  const words = (name?: string) => (name && TABLE_WORDS[name]) || (name ? name.replace(/_/g, " ") : "records");
+  if (code === "23505") return `${keepName} and ${dropName} both have the same ${words(table)} entry, and HomeHub can't keep two. Remove one of them, then merge again. Nothing was changed.`;
+  const leftover = /MEMBER_MERGE_LEFTOVER:([\w."]+)/.exec(message);
+  if (leftover) return `${dropName} still has ${words(leftover[1].replace(/"/g, ""))} that couldn't be moved, so nothing was changed.`;
+  if (code === "P0001" || /immutable/i.test(message)) return `${dropName}'s wallet entries couldn't be moved (HomeHub's database update 0072 may be missing). Nothing was changed.`;
+  return "The merge didn't finish, so nothing was changed. Try again; if it keeps failing, the server log says why.";
 }
 
 /** Pairs in a household that look like one person twice ("AJ" / "AJ Pettersen"), for Settings to suggest. */

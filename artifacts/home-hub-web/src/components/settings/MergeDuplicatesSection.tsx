@@ -7,8 +7,23 @@ import { AccordionSection } from "@/components/settings/SettingsShared";
 import { personStyle } from "@/lib/personColors";
 
 interface Member { id: string | number; name: string; role: string; color: string }
-interface PlanPerson { id: number; name: string; role: string; color: string; hasSignIn: boolean }
-interface Plan { keep: PlanPerson; drop: PlanPerson; moves: Array<{ key: string; label: string; count: number }>; blockers: string[] }
+interface SignIn { email: string | null; hasPassword: boolean; isAdmin: boolean; lastSignIn: string | null; isYou: boolean }
+interface PlanPerson { id: number; name: string; role: string; color: string; hasSignIn: boolean; signIn?: SignIn | null }
+interface Plan {
+  keep: PlanPerson; drop: PlanPerson; moves: Array<{ key: string; label: string; count: number }>; blockers: string[];
+  /** Both copies have a sign-in: the admin picks whose stays; the other is unlinked. */
+  needsSignInChoice?: boolean;
+}
+type SignInChoice = "keep" | "drop";
+
+function describeSignIn(signIn: SignIn | null | undefined): string {
+  if (!signIn) return "";
+  const parts = [signIn.email ?? "no email"];
+  if (signIn.isYou) parts.push("you");
+  parts.push(signIn.lastSignIn ? `last signed in ${new Date(signIn.lastSignIn).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : "not signed in since HomeHub's own sign-in");
+  if (!signIn.hasPassword) parts.push("no password set");
+  return parts.join(" · ");
+}
 
 async function readJson<T>(response: Response): Promise<T> {
   const body = await response.json().catch(() => ({})) as T & { error?: string };
@@ -32,6 +47,7 @@ export function MergeDuplicatesSection({ members }: { members: Member[] }) {
   const [keep, setKeep] = useState("");
   const [drop, setDrop] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [signIn, setSignIn] = useState<SignInChoice | null>(null);
   const [busy, setBusy] = useState<"preview" | "merge" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -49,15 +65,15 @@ export function MergeDuplicatesSection({ members }: { members: Member[] }) {
   }, [isAdmin, members]);
 
   // A new choice needs a new preview.
-  useEffect(() => { setPlan(null); setError(null); }, [keep, drop]);
+  useEffect(() => { setPlan(null); setError(null); setSignIn(null); }, [keep, drop]);
 
   if (!isAdmin || members.length < 2) return null;
 
-  const preview = async (keepId = keep, dropId = drop) => {
+  const preview = async (keepId = keep, dropId = drop, choice: SignInChoice | null = signIn) => {
     if (!keepId || !dropId || keepId === dropId) return;
     setBusy("preview"); setError(null); setDone(null);
     try {
-      const params = new URLSearchParams({ keep: keepId, drop: dropId });
+      const params = new URLSearchParams({ keep: keepId, drop: dropId, ...(choice ? { signIn: choice } : {}) });
       setPlan(await readJson<Plan>(await fetch(`/api/household/members/merge-preview?${params}`, { cache: "no-store" })));
     } catch (err) {
       setError((err as Error).message);
@@ -73,10 +89,10 @@ export function MergeDuplicatesSection({ members }: { members: Member[] }) {
       await readJson(await fetch("/api/household/members/merge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keep: plan.keep.id, drop: plan.drop.id }),
+        body: JSON.stringify({ keep: plan.keep.id, drop: plan.drop.id, ...(signIn ? { signIn } : {}) }),
       }));
       setDone(`${plan.drop.name} was merged into ${plan.keep.name}.`);
-      setPlan(null); setKeep(""); setDrop("");
+      setPlan(null); setKeep(""); setDrop(""); setSignIn(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: getGetFamilyMembersQueryKey() }),
         queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() }),
@@ -156,8 +172,31 @@ export function MergeDuplicatesSection({ members }: { members: Member[] }) {
             <p className="flex flex-wrap items-center gap-2 text-sm">
               {chip(plan.drop)} <ArrowRight className="h-4 w-4 text-muted-foreground" /> {chip(plan.keep)}
             </p>
-            {plan.drop.hasSignIn && (
+            {plan.drop.hasSignIn && !plan.needsSignInChoice && (
               <p className="text-sm font-semibold">{plan.drop.name}'s sign-in will belong to {plan.keep.name} from now on.</p>
+            )}
+            {plan.needsSignInChoice && (
+              <fieldset className="space-y-2">
+                <legend className="mb-1 text-sm font-semibold">Both have a sign-in. A person can only have one: whose stays with {plan.keep.name}?</legend>
+                {(["keep", "drop"] as const).map(choice => {
+                  const person = choice === "keep" ? plan.keep : plan.drop;
+                  return (
+                    <label key={choice} className={`flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 text-sm ${signIn === choice ? "border-primary bg-primary/5" : "border-border bg-background"}`}>
+                      <input
+                        type="radio" name="merge-sign-in" className="mt-1" checked={signIn === choice} disabled={busy !== null}
+                        onChange={() => { setSignIn(choice); void preview(keep, drop, choice); }}
+                      />
+                      <span className="min-w-0">
+                        <span className="block font-medium">{person.name}'s sign-in</span>
+                        <span className="block break-words text-xs text-muted-foreground">{describeSignIn(person.signIn)}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+                <p className="text-xs text-muted-foreground">
+                  The other sign-in isn't deleted: it can still sign in, but won't be anyone in the family. Link or remove it in Household Roles &amp; Access afterwards.
+                </p>
+              </fieldset>
             )}
             {plan.moves.length > 0 ? (
               <ul className="grid gap-1 text-sm sm:grid-cols-2">
@@ -174,7 +213,7 @@ export function MergeDuplicatesSection({ members }: { members: Member[] }) {
               </ul>
             ) : (
               <div className="flex flex-wrap items-center gap-3">
-                <Button type="button" variant="destructive" className="h-11" onClick={() => void merge()} disabled={busy !== null}>
+                <Button type="button" variant="destructive" className="h-11" onClick={() => void merge()} disabled={busy !== null || (!!plan.needsSignInChoice && !signIn)}>
                   {busy === "merge" ? <Loader2 className="h-4 w-4 animate-spin" /> : `Merge and delete ${plan.drop.name}`}
                 </Button>
                 <span className="text-xs text-muted-foreground">This can't be undone. All or nothing: if anything can't move, nothing changes.</span>

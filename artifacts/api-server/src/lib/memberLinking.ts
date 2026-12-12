@@ -50,3 +50,18 @@ export async function unlinkedParents(tx: any, householdId: number): Promise<Par
 export async function findParentToLink(tx: any, householdId: number, displayName: string): Promise<number | null> {
   return matchParent(await unlinkedParents(tx, householdId), displayName)?.id ?? null;
 }
+
+/**
+ * Whether the household already has a parent this name could be ("AJ" for
+ * "AJ Pettersen", "Emily" for "Emily"), linked to a sign-in or not. The
+ * owner's sign-in never creates a parent then: that is how the duplicates
+ * appeared (and came back after a sign-in was unlinked by a merge).
+ */
+export async function hasParentNamedLike(tx: any, householdId: number, displayName: string): Promise<boolean> {
+  const wanted = words(displayName);
+  if (wanted.length === 0) return false;
+  const parents: ParentCandidate[] = await tx.select({ id: familyMembersTable.id, name: familyMembersTable.name })
+    .from(familyMembersTable)
+    .where(and(eq(familyMembersTable.householdId, householdId), eq(familyMembersTable.role, "parent")));
+  return parents.some(parent => words(parent.name)[0] === wanted[0]);
+}

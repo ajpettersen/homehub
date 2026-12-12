@@ -35,7 +35,7 @@ import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } fro
 import { calendarSorter, getFamilyOnly, isCurrentEventKey, isCurrentSeriesKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
 import { FAMILY_ID, PEOPLE_KEY_PATTERN } from "../lib/calendarPeople";
 import { FamilyColorNeedsMigration, HEX_COLOR, clearFamilyColor, getFamilyColor, getFamilyColorSetting, saveFamilyColor } from "../lib/familyColor";
-import { likelyDuplicates, mergeMembers, previewMemberMerge, type MergePlan } from "../lib/memberMerge";
+import { explainMergeError, likelyDuplicates, mergeMembers, previewMemberMerge, type MergeOptions, type MergePlan, type MergeSignIn } from "../lib/memberMerge";
 import { householdPeople, peopleAssigner } from "../lib/calendarPeopleService";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
 import {
@@ -1174,9 +1174,23 @@ function mergeIds(source: Record<string, unknown> | undefined): { keep: number; 
   return { keep, drop };
 }
 
+/** Whose sign-in stays when both copies have one: "keep" or "drop" (anything else: not chosen yet). */
+function mergeOptions(source: Record<string, unknown> | undefined, clerkId: string): MergeOptions {
+  const signIn = source?.signIn;
+  return { actorClerkId: clerkId, signIn: signIn === "keep" || signIn === "drop" ? signIn : undefined };
+}
+
+// Admins only: the household's own sign-ins (the same details Household Roles & Access lists).
+function describeSignIn(signIn: MergeSignIn | null) {
+  return signIn && { email: signIn.email, hasPassword: signIn.hasPassword, isAdmin: signIn.isAdmin, lastSignIn: signIn.lastSignIn, isYou: signIn.isYou };
+}
+
 function describePlan(plan: MergePlan) {
-  const person = (member: MergePlan["keep"]) => ({ id: member.id, name: member.name, role: member.role, color: member.color, hasSignIn: member.linked });
-  return { keep: person(plan.keep), drop: person(plan.drop), moves: plan.moves, blockers: plan.blockers };
+  const person = (member: MergePlan["keep"]) => ({ id: member.id, name: member.name, role: member.role, color: member.color, hasSignIn: member.linked, signIn: describeSignIn(member.signIn) });
+  return {
+    keep: person(plan.keep), drop: person(plan.drop), moves: plan.moves, blockers: plan.blockers,
+    needsSignInChoice: plan.needsSignInChoice, unlinks: describeSignIn(plan.unlinks),
+  };
 }
 
 /** GET /api/household/members/duplicates — pairs that look like one person twice, for Settings to suggest. */
@@ -1202,7 +1216,7 @@ router.get("/household/members/merge-preview", async (req, res) => {
       res.status(400).json({ error: "Pick two different family members." });
       return;
     }
-    const plan = await previewMemberMerge(scope.householdId, ids.keep, ids.drop);
+    const plan = await previewMemberMerge(scope.householdId, ids.keep, ids.drop, undefined, mergeOptions(req.query as Record<string, unknown>, scope.clerkId));
     if (!plan) {
       res.status(404).json({ error: "Both people must be in this household." });
       return;
@@ -1215,10 +1229,12 @@ router.get("/household/members/merge-preview", async (req, res) => {
 });
 
 /**
- * POST /api/household/members/merge {keep, drop} — moves everything from
- * `drop` to `keep` and deletes `drop`, in one transaction.
+ * POST /api/household/members/merge {keep, drop, signIn?} — moves everything
+ * from `drop` to `keep` and deletes `drop`, in one transaction. When both have
+ * a sign-in, `signIn` ("keep" | "drop") says whose stays; the other is unlinked.
  */
 router.post("/household/members/merge", async (req, res) => {
+  let names: { keep: string; drop: string } = { keep: "The person you keep", drop: "the other copy" };
   try {
     const scope = requireMemberAdmin(res);
     if (!scope) return;
@@ -1227,7 +1243,10 @@ router.post("/household/members/merge", async (req, res) => {
       res.status(400).json({ error: "Pick two different family members." });
       return;
     }
-    const result = await mergeMembers(scope.householdId, ids.keep, ids.drop);
+    const options = mergeOptions(req.body, scope.clerkId);
+    const before = await previewMemberMerge(scope.householdId, ids.keep, ids.drop, undefined, options).catch(() => null);
+    if (before) names = { keep: before.keep.name, drop: before.drop.name };
+    const result = await mergeMembers(scope.householdId, ids.keep, ids.drop, undefined, options);
     if (result.status === "missing") {
       res.status(404).json({ error: "Both people must be in this household." });
       return;
@@ -1236,11 +1255,20 @@ router.post("/household/members/merge", async (req, res) => {
       res.status(409).json({ error: result.plan.blockers[0], ...describePlan(result.plan) });
       return;
     }
-    req.log.info({ householdId: scope.householdId, keep: ids.keep, drop: ids.drop }, "Merged duplicate family members");
+    if (result.status === "choose_sign_in") {
+      res.status(409).json({ error: `${result.plan.keep.name} and ${result.plan.drop.name} each have a sign-in. Choose whose sign-in stays.`, ...describePlan(result.plan) });
+      return;
+    }
+    req.log.info({ householdId: scope.householdId, keep: ids.keep, drop: ids.drop, unlinkedSignIn: !!result.plan.unlinks }, "Merged duplicate family members");
     res.json({ merged: true, ...describePlan(result.plan) });
   } catch (err) {
-    req.log.error({ code: (err as { code?: string })?.code, message: (err as Error)?.message?.slice(0, 80) }, "Family member merge rolled back");
-    res.status(409).json({ error: "Nothing was changed: the merge couldn't move everything, so it was undone." });
+    const e = err as { code?: string; table?: string; constraint?: string; message?: string; cause?: { code?: string; table?: string; constraint?: string } };
+    // Codes and table/constraint names only: never row contents or names.
+    req.log.error({
+      code: e?.code ?? e?.cause?.code, table: e?.table ?? e?.cause?.table, constraint: e?.constraint ?? e?.cause?.constraint,
+      leftover: /MEMBER_MERGE_[A-Z_]+(:[\w."]+)?/.exec(String(e?.message ?? ""))?.[0],
+    }, "Family member merge rolled back");
+    res.status(409).json({ error: explainMergeError(err, names.keep, names.drop) });
   }
 });
 
