@@ -115,8 +115,42 @@ export interface KioskKit {
 /** Starter rows: roomy on a tall screen, tighter where height is scarce (landscape, short windows) so a full lineup fits on one page. */
 const PLAYER_ROW = 60;
 const PLAYER_ROW_TIGHT = 50;
+/** How far rows may shrink so a long lineup (baseball has 14 starters) still fits on one page. */
+const PLAYER_ROW_MIN = 44;
 /** The starters card's padding plus its heading, for capping it to the rows it holds. */
 const STARTERS_CHROME = 60;
+/** PagedList's Back/Next bar (PAGER_HEIGHT in Kiosk.tsx). */
+const PAGER = 72;
+
+/**
+ * Row height for `count` starters in `space` px: the preferred height when it
+ * fits, squeezed (down to PLAYER_ROW_MIN) to keep the lineup on one page, and
+ * when it must page anyway, stretched so the pages come out even instead of a
+ * full first page and a couple of rows alone in a big card.
+ */
+function starterRowHeight(count: number, space: number, preferred: number): number {
+  if (count === 0 || space <= 0) return preferred;
+  const single = space - STARTERS_CHROME;
+  if (count * preferred <= single) return preferred;
+  if (count * PLAYER_ROW_MIN <= single) return Math.floor(single / count);
+  const paged = single - PAGER;
+  const perPage = Math.max(1, Math.floor(paged / preferred));
+  const pages = Math.ceil(count / perPage);
+  return Math.max(preferred, Math.min(PLAYER_ROW, Math.floor(paged / Math.ceil(count / pages))));
+}
+
+/** A callback ref plus the element's height, kept current (the element may appear after the first render). */
+function useHeight<T extends HTMLElement>(): [(element: T | null) => void, number] {
+  const [element, setElement] = useState<T | null>(null);
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    if (!element) return;
+    const observer = new ResizeObserver(() => setHeight(Math.floor(element.getBoundingClientRect().height)));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return [setElement, height];
+}
 
 function useMedia(query: string): boolean {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
@@ -140,9 +174,11 @@ function PlayerRow({ player, daily, showPoints }: { player: FantasyPlayer; daily
         {player.injury && <span className="ml-2 rounded bg-red-500/15 px-1.5 text-sm font-medium text-red-700 dark:text-red-400">{player.injury}</span>}
       </span>
       <GameBadge player={player} daily={daily} />
-      <span className={`w-16 shrink-0 text-right text-xl font-medium tabular-nums ${player.game === "to_play" || player.game === "bye" ? "text-muted-foreground/60" : ""}`}>
-        {showPoints ? pts(player.points) : ""}
-      </span>
+      {showPoints && (
+        <span className={`w-16 shrink-0 text-right text-xl font-medium tabular-nums ${player.game === "to_play" || player.game === "bye" ? "text-muted-foreground/60" : ""}`}>
+          {pts(player.points)}
+        </span>
+      )}
     </div>
   );
 }
@@ -172,7 +208,8 @@ function Scoreboard({ entry, glass }: { entry: KioskFantasyEntry; glass: string 
       <div className="mt-2 flex items-center gap-4">
         <div className="min-w-0 flex-1">
           <p className="truncate text-xl font-semibold">{team.name}</p>
-          <p className="text-base text-muted-foreground">{record(team)} · {ordinal(team.standing)} of {team.teamCount}</p>
+          {/* Rotisserie has no won-lost record, and the status line below already gives its standing. */}
+          {entry.scoring !== "roto" && <p className="truncate text-base text-muted-foreground">{record(team)} · {ordinal(team.standing)} of {team.teamCount}</p>}
           {matchup && (
             <p className={`text-5xl font-medium tabular-nums leading-tight ${matchup.opponent && leading > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
               {matchup.myCategories ?? pts(matchup.myPoints)}
@@ -233,7 +270,10 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
   };
 
   const tight = useMedia("(orientation: landscape), (max-height: 1000px)");
-  const rowHeight = tight ? PLAYER_ROW_TIGHT : PLAYER_ROW;
+  // The starters card's grid cell, measured so a long lineup can tighten its rows to fit.
+  const [startersRef, startersSpace] = useHeight<HTMLDivElement>();
+  const starterCount = entry?.matchup?.starters.length ?? 0;
+  const rowHeight = starterRowHeight(starterCount, startersSpace, tight ? PLAYER_ROW_TIGHT : PLAYER_ROW);
   const rows = useMemo<PagedRow[]>(() => (entry?.matchup?.starters ?? []).map((player, index) => ({
     key: `${index}-${player.name}`,
     height: rowHeight,
@@ -281,16 +321,19 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
           <p className={`shrink-0 truncate rounded-2xl px-4 py-2 text-base font-medium text-amber-800 dark:text-amber-300 ${GLASS}`}>{entry.problem}</p>
         )}
       </div>
-      {rows.length > 0 && (
-        <section
-          className={`flex min-h-0 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS}`}
-          style={{ maxHeight: STARTERS_CHROME + rows.length * rowHeight }}
-          aria-label="Starters"
-        >
-          <h2 className="mb-1 shrink-0 truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{entry.memberName}'s starters</h2>
-          <PagedList rows={rows} resetKey={entry.key} />
-        </section>
-      )}
+      {/* Always rendered (empty without starters) so its height is known before the rows are laid out. */}
+      <div ref={startersRef} className="flex min-h-0 flex-col">
+        {rows.length > 0 && (
+          <section
+            className={`flex min-h-0 flex-1 flex-col rounded-[1.75rem] px-5 pb-3 pt-4 ${GLASS}`}
+            style={{ maxHeight: STARTERS_CHROME + rows.length * rowHeight }}
+            aria-label="Starters"
+          >
+            <h2 className="mb-1 shrink-0 truncate text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">{entry.memberName}'s starters</h2>
+            <PagedList rows={rows} resetKey={entry.key} />
+          </section>
+        )}
+      </div>
     </div>
   );
 }
