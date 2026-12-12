@@ -27,6 +27,7 @@ import {
 import { EditableDraftWorkout } from "./EditableDraftWorkout";
 import { WorkoutWeekGrid } from "./WorkoutWeekGrid";
 import { WorkoutImportPanel } from "./WorkoutImportPanel";
+import { CopyForGrokButton } from "./CopyForGrokButton";
 import { personStyle } from "@/lib/personColors";
 import { useGetWorkout, getGetWorkoutQueryKey } from "@workspace/api-client-react";
 import { formatDateOnly, isValidDateOnly } from "../../lib/dateOnly";
@@ -397,6 +398,13 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
               <button type="button" onClick={() => setWeekStart(thisWeekStart)} className="rounded-lg px-2 py-1.5 text-xs font-bold text-primary hover:bg-primary/10">This week</button>
             )}
           </div>
+          <CopyForGrokButton
+            className="ml-auto"
+            weekStart={validWeekStart}
+            today={prefData?.currentLocalDate ?? null}
+            sessions={visibleSessions}
+            people={legendPeople.map(person => person.name)}
+          />
           <button type="button" data-testid="button-open-ai-planner" onClick={() => setPlannerOpen(open => !open)} aria-expanded={plannerOpen} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs font-bold hover:bg-muted">
             <Sparkles className="h-4 w-4 text-primary" />
             {plannerOpen ? "Hide AI planner" : "Plan with AI"}
