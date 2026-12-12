@@ -32,6 +32,7 @@ export const ACTIVITY_KINDS = [
   "grocery.added", "meal.planned", "recipe.saved",
   "reminder.voice", "reminder.kid",
   "request.grocery", "request.reward",
+  "camera.viewed",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
@@ -39,6 +40,8 @@ export type ActivityKind = typeof ACTIVITY_KINDS[number];
 const ADULTS_ONLY = new Set<ActivityKind>([
   "chore.approved", "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken", "request.grocery", "request.reward",
+  // Who looked at a camera, and when, is for parents.
+  "camera.viewed",
 ]);
 
 /** Where a tap on the item goes in the app. */
@@ -58,6 +61,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "reminder.kid": "/settings",
   "request.grocery": "/meals?view=shopping",
   "request.reward": "/kids?view=points",
+  "camera.viewed": "/settings?section=ring",
 };
 
 /** Repeats by the same person with the same key within this window become one item. */
@@ -213,6 +217,7 @@ export function activityText(item: {
     case "reminder.kid": return `added a reminder: ${t ?? "(untitled)"}${item.detail ? ` for ${dayLabel(item.detail)}` : ""}`;
     case "request.grocery": return n > 1 ? `asked for ${n} things from the store` : `asked for ${t ?? "something"} from the store`;
     case "request.reward": return `asked for the reward ${t ?? ""}`.trim();
+    case "camera.viewed": return n > 1 ? `looked at the ${item.target ?? "a"} camera ${n} times` : `looked at the ${item.target ?? "a"} camera`;
     default: return "did something";
   }
 }

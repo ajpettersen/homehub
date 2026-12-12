@@ -3,6 +3,7 @@ import { AlertTriangle, BellRing, Loader2, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RingDeviceList, RingEventList, RingProblem, useRing } from "@/components/ring/Ring";
+import { RingCameraSettings } from "@/components/ring/RingCameras";
 
 interface RingConnection {
   canManage: boolean;
@@ -203,6 +204,10 @@ export function RingSection() {
               <RingDeviceList devices={showing.devices} />
             </div>
           )}
+          <div className="space-y-2">
+            <h3 className="font-semibold text-foreground">Cameras and the wall screen</h3>
+            <RingCameraSettings />
+          </div>
           {(showing.events.length > 0 || !showing.problemMessage) && (
             <div className="space-y-2">
               <h3 className="font-semibold text-foreground">Recent rings and motion</h3>

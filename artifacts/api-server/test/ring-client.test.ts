@@ -32,26 +32,51 @@ const read = (file: string) => readFileSync(path.join(src, file), "utf8");
 const client = read("lib/ringClient.ts");
 const ringFiles = [client, read("lib/ringStatus.ts"), read("lib/ringConnection.ts"), read("routes/ring.ts")];
 const posts = [...client.matchAll(/fetch\(`\$\{(\w+)\(\)\}([^`]*)`,\s*\{\s*method:\s*"POST"/g)].map(match => `${match[1]}${match[2]}`);
-assert.deepEqual(posts.sort(), ["apiBase/clients_api/session", "oauthBase/oauth/token"], "the only POSTs are signing in and registering the session");
+assert.deepEqual(posts.sort(), ["apiBase/clients_api/session", "appApiBase/api/v1/clap/ticket/request/signalsocket", "oauthBase/oauth/token"], "the only POSTs are signing in, registering the session, and a live view's signalling ticket");
+// Every address this file can call, in full.
+const called = [...client.matchAll(/fetch\(`\$\{(\w+)\(\)\}([^`]*)`/g)].map(match => `${match[1]}${match[2].replace(/\$\{[^}]*\}/g, "*")}`);
+assert.deepEqual([...new Set(called)].sort(), [
+  "apiBase*", // ringGet: the two reads below
+  "apiBase/clients_api/session",
+  "appApiBase/api/v1/clap/ticket/request/signalsocket",
+  "oauthBase/oauth/token",
+  "snapsBase/snapshots/next/*?max-wait-ms=5000", // the latest still picture; never forced, never a recording
+]);
+assert.equal((client.match(/\bfetch\(/g) ?? []).length, called.length, "no fetch with an address this test can't read");
 for (const text of ringFiles) {
   assert.ok(!/method:\s*"(PUT|PATCH|DELETE)"/.test(text), "nothing changes anything at Ring");
-  assert.ok(!/snapshots\/|live_view|\/recording|share\/play|siren_|floodlight_light|devices\/v1|commands\/v1|device_rpc|dings\/active|signalsocket|app-snaps/i.test(text), "no pictures, video, live view, sirens, lights, settings or intercom unlock");
+  assert.ok(!/\/recording|share\/play|siren_|floodlight_light|devices\/v1|commands\/v1|device_rpc|dings\/active|extras=force|snapshots\/(?!next\/)/i.test(text), "no recordings, sirens, lights, settings or intercom unlock");
 }
 // Every API read is one of two GETs.
 const gets = [...client.matchAll(/ringGet\(householdId, store, [`"]([^`"]*)[`"]/g)].map(match => match[1].replace(/\$\{[^}]*\}/g, "*"));
-assert.deepEqual(gets.sort(), ["/clients_api/doorbots/*/history?limit=*", "/clients_api/ring_devices"]);
-// Nothing on the wall screen or in voice knows about it, and the AI assistant has no Ring tool.
+assert.deepEqual([...new Set(gets)].sort(), ["/clients_api/doorbots/*/history?limit=*", "/clients_api/ring_devices"]);
+// The wall screen and voice reach Ring only through routes/kioskRing.ts (a live view of an allowed
+// camera; test:ring-live-view pins down exactly what), and the AI assistant has no Ring tool.
 for (const dir of ["routes", "lib"]) {
   for (const file of readdirSync(path.join(src, dir))) {
     if (!/^(kiosk|voice)/i.test(file) && file !== "ai.ts" && file !== "aiLiveContext.ts") continue;
-    assert.ok(!/\bring(Client|Status|Connection|Router)\b|\/ring\//.test(read(`${dir}/${file}`)), `${dir}/${file} must not reach Ring`);
+    if (file === "kioskRing.ts") continue;
+    assert.ok(!/\bring(Client|Status|Connection|Router|LiveView)\b/.test(read(`${dir}/${file}`)), `${dir}/${file} must not reach Ring`);
   }
 }
 const index = read("routes/index.ts");
 assert.ok(index.indexOf("router.use(ringRouter)") > index.indexOf("router.use(requireApprovedHousehold)"), "mounted only behind sign-in");
 const routes = read("routes/ring.ts");
-assert.equal((routes.match(/^router\.(get|post|delete)\(/gm) ?? []).length, (routes.match(/const scope = require(Parent|Admin)\(res\);/g) ?? []).length, "every Ring route is parents only");
-assert.equal((routes.match(/^router\.(post|delete)\(/gm) ?? []).length, (routes.match(/const scope = requireAdmin\(res\);/g) ?? []).length, "connecting and disconnecting need an administrator");
+const guards = [...routes.matchAll(/^router\.(\w+)\("([^"]+)", (?:async )?\(req, res\) => \{\n  const scope = (require\w+)\(res\);/gm)].map(match => `${match[1]} ${match[2]} ${match[3]}`);
+assert.equal(guards.length, (routes.match(/^router\.\w+\(/gm) ?? []).length, "every Ring route starts with its guard");
+assert.deepEqual(guards, [
+  "get /ring/connection requireParent",
+  "post /ring/connection requireAdmin",
+  "delete /ring/connection requireAdmin",
+  "get /ring/devices requireParent",
+  "get /ring/events requireParent",
+  "get /ring/cameras requireParent",
+  "put /ring/cameras/:key requireAdmin",
+  "put /ring/wall-settings requireAdmin",
+  "post /ring/view requireParent",
+  "delete /ring/view/:id requireParent",
+  "post /ring/still requireParent",
+], "parents only; connecting, disconnecting and what the wall screen may show need an administrator");
 assert.ok(!/failures\.delete\(scope/.test(routes), "a successful connect never clears the day's wrong tries");
 for (const [, logged] of routes.matchAll(/req\.log\.\w+\((\{[^}]*\})/g)) {
   assert.equal(logged, "{ reason: reason(err) }", "logs carry a reason code, never the error, the login or the code");
@@ -62,8 +87,8 @@ const sealed = encryptSecret("rt", "session-secret", RING_TOKEN_PURPOSE);
 assert.equal(decryptSecret(sealed, "session-secret", RING_TOKEN_PURPOSE), "rt");
 assert.equal(decryptSecret(sealed, "session-secret", SIMPLISAFE_TOKEN_PURPOSE), null, "a Ring token can't be read as another kind");
 assert.equal(decryptSecret(sealed, "session-secret", HONEYWELL_TOKEN_PURPOSE), null);
-assert.deepEqual(ringHosts({ NODE_ENV: "production", RING_OAUTH_URL: "http://127.0.0.1:1", RING_API_URL: "http://127.0.0.1:1" }), { oauth: "https://oauth.ring.com", api: "https://api.ring.com" }, "the test overrides are ignored in production");
-assert.deepEqual(ringHosts({ NODE_ENV: "development", RING_OAUTH_URL: "http://127.0.0.1:9/", RING_API_URL: "http://127.0.0.1:8" }), { oauth: "http://127.0.0.1:9", api: "http://127.0.0.1:8" });
+assert.deepEqual(ringHosts({ NODE_ENV: "production", RING_OAUTH_URL: "http://127.0.0.1:1", RING_API_URL: "http://127.0.0.1:1" }), { oauth: "https://oauth.ring.com", api: "https://api.ring.com", appApi: "https://prd-api-us.prd.rings.solutions", signal: "wss://api.prod.signalling.ring.devices.a2z.com", snaps: "https://app-snaps.ring.com" }, "the test overrides are ignored in production");
+assert.deepEqual(ringHosts({ NODE_ENV: "development", RING_OAUTH_URL: "http://127.0.0.1:9/", RING_API_URL: "http://127.0.0.1:8" }), { oauth: "http://127.0.0.1:9", api: "http://127.0.0.1:8", appApi: "https://prd-api-us.prd.rings.solutions", signal: "wss://api.prod.signalling.ring.devices.a2z.com", snaps: "https://app-snaps.ring.com" });
 const hardwareId = ringHardwareId(7, "session-secret");
 assert.match(hardwareId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-a[0-9a-f]{3}-[0-9a-f]{12}$/);
 assert.equal(ringHardwareId(7, "session-secret"), hardwareId, "the same every time, so both sign-in steps and every refresh agree");

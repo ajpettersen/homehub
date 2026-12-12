@@ -3,6 +3,11 @@
 //   RING_OAUTH_URL=http://127.0.0.1:5075 RING_API_URL=http://127.0.0.1:5075
 // (both are ignored in production). Sign in with FAKE_RING_LOGIN and
 // FAKE_RING_CODE from test/fakeRing.mjs.
+// For live view add RING_APP_API_URL and RING_SNAPS_URL (the same http
+// address) and RING_SIGNAL_URL=ws://127.0.0.1:5075, and open
+// http://127.0.0.1:5075/camera in a browser tab: that page plays every
+// camera with a moving test picture, so real video reaches the screen.
+// More modes: "camera_asleep", "camera_refuses", "no_still".
 // FAKE_RING_MODE_FILE=/path/to/file: the file's text picks a failure mode
 // ("down", "rate", "too_many", "revoked", "history_down"…) on each request.
 import { readFileSync } from "node:fs";

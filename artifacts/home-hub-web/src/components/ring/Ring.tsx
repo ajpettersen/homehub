@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
+import { RingWatchButtons } from "@/components/ring/RingCameras";
 import { AlertTriangle, BatteryFull, BatteryLow, BatteryMedium, Bell, BellRing, Cctv, PersonStanding, Plug, Wifi, WifiOff } from "lucide-react";
 
-/** Read-only. HomeHub shows Ring's device list and recent dings and motion: no pictures, video or controls. */
+/** HomeHub shows Ring's device list and recent dings and motion, and a parent can watch a camera live (RingCameras.tsx). No recordings or controls. */
 export type RingDeviceKind = "doorbell" | "camera" | "chime";
 
 export interface RingDevice {
@@ -178,6 +179,7 @@ export function HomeRing({ className = "" }: { className?: string }) {
         <Link href="/settings?section=ring" className="text-sm font-semibold text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
       <RingProblem snapshot={snapshot} />
+      <RingWatchButtons />
       {trouble.length > 0 && (
         <ul className="space-y-1 rounded-xl border border-border bg-card px-4 py-3 text-sm">
           {trouble.map((device, index) => (

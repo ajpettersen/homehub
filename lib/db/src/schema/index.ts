@@ -41,6 +41,7 @@ export * from "./honeywellConnections";
 export * from "./ecobeeConnections";
 export * from "./simplisafeConnections";
 export * from "./ringConnections";
+export * from "./ringCameras";
 export * from "./userCredentials";
 export * from "./kioskReminders";
 export * from "./kioskSettings";

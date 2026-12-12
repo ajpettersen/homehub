@@ -3,9 +3,18 @@
 // libraries document. Run it on its own with `node scripts/fake-ring.mjs`
 // and start the API server with RING_OAUTH_URL and RING_API_URL pointing at it.
 //
+// It also plays Ring's live-view hosts: the ticket call, the signalling
+// WebSocket (/ws) and the still picture. With no "camera page" open it
+// answers a live view with a made-up answer (enough for tests). Open
+// <fake>/camera in a browser tab and that page becomes every camera: it
+// answers real offers with a moving test picture, so the wall screen's video
+// can be tried for real. Point RING_APP_API_URL and RING_SNAPS_URL at the
+// http address and RING_SIGNAL_URL at the same address with ws://.
+//
 // The account: FAKE_RING_LOGIN below. Signing in without a code answers 412
 // ("we texted you a code"); the code is FAKE_RING_CODE.
 
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
 export const FAKE_RING_LOGIN = { email: "parent@example.com", password: "correct horse battery" };
@@ -51,12 +60,105 @@ export function fakeRingHistory(deviceId, now = Date.now()) {
   return null;
 }
 
+// The smallest valid JPEG (one grey pixel).
+const STILL = Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=", "base64");
+
+export const FAKE_RING_ANSWER = [
+  "v=0", "o=- 1 1 IN IP4 127.0.0.1", "s=-", "t=0 0",
+  "m=video 9 UDP/TLS/RTP/SAVPF 96", "c=IN IP4 0.0.0.0", "a=mid:0", "a=sendrecv", "a=rtpmap:96 H264/90000", "",
+].join("\r\n");
+
+// ── a very small WebSocket server (text frames only) ─────────────────────────
+function acceptSocket(req, socket) {
+  const accept = createHash("sha1").update(`${req.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  let buffered = Buffer.alloc(0);
+  const peer = {
+    onText: () => {},
+    onClose: () => {},
+    send(value) {
+      if (socket.destroyed) return;
+      const data = Buffer.from(JSON.stringify(value));
+      const head = data.length < 126 ? Buffer.from([0x81, data.length])
+        : data.length < 65536 ? Buffer.from([0x81, 126, data.length >> 8, data.length & 255])
+        : Buffer.concat([Buffer.from([0x81, 127]), (() => { const b = Buffer.alloc(8); b.writeBigUInt64BE(BigInt(data.length)); return b; })()]);
+      socket.write(Buffer.concat([head, data]));
+    },
+    close() {
+      if (!socket.destroyed) socket.end(Buffer.from([0x88, 0]));
+    },
+  };
+  socket.on("data", chunk => {
+    buffered = Buffer.concat([buffered, chunk]);
+    for (;;) {
+      if (buffered.length < 2) return;
+      const opcode = buffered[0] & 15;
+      const masked = (buffered[1] & 128) !== 0;
+      let length = buffered[1] & 127;
+      let at = 2;
+      if (length === 126) { if (buffered.length < 4) return; length = buffered.readUInt16BE(2); at = 4; }
+      else if (length === 127) { if (buffered.length < 10) return; length = Number(buffered.readBigUInt64BE(2)); at = 10; }
+      const total = at + (masked ? 4 : 0) + length;
+      if (buffered.length < total) return;
+      const mask = masked ? buffered.subarray(at, at + 4) : null;
+      const payload = Buffer.from(buffered.subarray(at + (masked ? 4 : 0), total));
+      if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i % 4];
+      buffered = buffered.subarray(total);
+      if (opcode === 8) { peer.close(); return; }
+      if (opcode === 1) peer.onText(payload.toString("utf8"));
+    }
+  });
+  socket.on("close", () => peer.onClose());
+  socket.on("error", () => peer.onClose());
+  return peer;
+}
+
+// The page that plays "the camera" when it's open in a browser tab.
+const CAMERA_PAGE = `<!doctype html><meta charset="utf-8"><title>Fake Ring camera</title>
+<body style="font:16px system-ui;margin:24px"><h1>Fake Ring camera</h1><p id="status">Waiting for a live view…</p>
+<canvas id="c" width="640" height="360" style="width:320px;border:1px solid #999"></canvas>
+<script>
+const canvas = document.getElementById("c"), ctx = canvas.getContext("2d"), status = document.getElementById("status");
+let name = "camera", frame = 0;
+setInterval(() => {
+  frame += 1;
+  ctx.fillStyle = "hsl(" + (frame % 360) + " 60% 35%)"; ctx.fillRect(0, 0, 640, 360);
+  ctx.fillStyle = "#fff"; ctx.font = "36px system-ui"; ctx.fillText("Fake Ring " + name, 30, 170);
+  ctx.font = "24px system-ui"; ctx.fillText(new Date().toLocaleTimeString() + "  frame " + frame, 30, 220);
+}, 100);
+const stream = canvas.captureStream(10);
+const peers = new Map();
+const ws = new WebSocket("ws://" + location.host + "/camera-ws");
+ws.onmessage = async event => {
+  const message = JSON.parse(event.data);
+  if (message.type === "offer") {
+    name = String(message.camera);
+    const pc = new RTCPeerConnection();
+    peers.set(message.dialog, pc);
+    pc.onicecandidate = e => { if (e.candidate) ws.send(JSON.stringify({ type: "ice", dialog: message.dialog, ice: e.candidate.candidate })); };
+    await pc.setRemoteDescription({ type: "offer", sdp: message.sdp });
+    for (const track of stream.getTracks()) pc.addTrack(track, stream);
+    await pc.setLocalDescription(await pc.createAnswer());
+    ws.send(JSON.stringify({ type: "answer", dialog: message.dialog, sdp: pc.localDescription.sdp }));
+    status.textContent = "Showing camera " + name;
+  } else if (message.type === "ice") {
+    peers.get(message.dialog)?.addIceCandidate({ candidate: message.ice, sdpMLineIndex: 0 }).catch(() => {});
+  } else if (message.type === "close") {
+    peers.get(message.dialog)?.close(); peers.delete(message.dialog);
+    status.textContent = "Live view ended. Waiting…";
+  }
+};
+ws.onclose = () => { status.textContent = "Lost the fake Ring. Reload this page."; };
+</script>`;
+
 /**
  * @param {{ port?: number, mode?: () => string }} [options]
  * mode() is read on every request:
  *   "ok", "down" (500 everywhere), "rate" (429 everywhere),
  *   "too_many" (no more codes), "no_refresh" (a token answer without a refresh token),
- *   "revoked" (refresh tokens are refused), "history_down" (camera 2001's history fails).
+ *   "revoked" (refresh tokens are refused), "history_down" (camera 2001's history fails),
+ *   "camera_asleep" (a live view is never answered), "camera_refuses" (Ring closes the live view),
+ *   "no_still" (no still picture).
  */
 export async function startFakeRing(options = {}) {
   const mode = options.mode ?? (() => "ok");
@@ -69,7 +171,12 @@ export async function startFakeRing(options = {}) {
     /** { method, path, grant } for every request; never bodies. */
     calls: [],
     sessions: [],
+    tickets: new Set(),
+    /** One per live view: { camera, methods: [...], offer, audio, userAgent, open }. */
+    views: [],
+    stills: [],
   };
+  let cameraPage = null;
   const issue = () => {
     state.issued += 1;
     state.refreshToken = `fake-refresh-${state.issued}`;
@@ -122,6 +229,26 @@ export async function startFakeRing(options = {}) {
       return json(400, { error: "unsupported_grant_type" });
     }
 
+    if (url.pathname === "/camera" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      return res.end(CAMERA_PAGE);
+    }
+    if (url.pathname === "/api/v1/clap/ticket/request/signalsocket" || url.pathname.startsWith("/snapshots/")) {
+      if (!state.accessToken || req.headers.authorization !== `Bearer ${state.accessToken}`) return json(401, { error: "unauthorized" });
+    }
+    if (url.pathname === "/api/v1/clap/ticket/request/signalsocket" && req.method === "POST") {
+      const ticket = `fake-ticket-${state.tickets.size + 1}`;
+      state.tickets.add(ticket);
+      return json(200, { ticket });
+    }
+    const still = url.pathname.match(/^\/snapshots\/next\/(\d+)$/);
+    if (still && req.method === "GET") {
+      state.stills.push(still[1]);
+      if (current === "no_still") return json(404, { error: "no snapshot" });
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": STILL.length });
+      return res.end(STILL);
+    }
+
     if (url.pathname.startsWith("/clients_api/")) {
       if (!state.accessToken || req.headers.authorization !== `Bearer ${state.accessToken}`) return json(401, { error: "unauthorized" });
       if (url.pathname === "/clients_api/session" && req.method === "POST") {
@@ -140,13 +267,81 @@ export async function startFakeRing(options = {}) {
     return json(404, { error: "not found" });
   });
 
+  server.on("upgrade", (req, socket) => {
+    const url = new URL(req.url ?? "/", "http://fake");
+    if (url.pathname === "/camera-ws") {
+      const page = acceptSocket(req, socket);
+      page.dialogs = new Map();
+      page.onText = text => {
+        const message = JSON.parse(text);
+        const view = page.dialogs.get(message.dialog);
+        if (!view) return;
+        if (message.type === "answer") view.send("sdp", { sdp: message.sdp, type: "answer" });
+        if (message.type === "ice") view.send("ice", { ice: message.ice, mlineindex: 0 });
+      };
+      page.onClose = () => { if (cameraPage === page) cameraPage = null; };
+      cameraPage = page;
+      return;
+    }
+    // Ring's signalling: a ticket (single use), and its app's User-Agent.
+    const ticket = url.searchParams.get("token") ?? "";
+    if (url.pathname !== "/ws" || !state.tickets.delete(ticket) || req.headers["user-agent"] !== "android:com.ringapp"
+      || url.searchParams.get("auth_type") !== "ring_solutions" || !/^ring_site-/.test(url.searchParams.get("client_id") ?? "")) {
+      socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      return;
+    }
+    const peer = acceptSocket(req, socket);
+    const view = { camera: null, methods: [], offer: null, audio: null, ice: [], userAgent: req.headers["user-agent"], open: true, dialog: null };
+    state.views.push(view);
+    const sessionId = `fake-session-${state.views.length}`;
+    view.send = (method, body) => peer.send({ method, dialog_id: view.dialog, body: { ...body, doorbot_id: view.camera, session_id: sessionId } });
+    peer.onClose = () => {
+      view.open = false;
+      cameraPage?.dialogs.delete(view.dialog);
+      cameraPage?.send({ type: "close", dialog: view.dialog });
+    };
+    peer.onText = text => {
+      const message = JSON.parse(text);
+      view.methods.push(message.method);
+      const current = mode();
+      if (message.method === "live_view") {
+        view.dialog = message.dialog_id;
+        view.camera = message.body.doorbot_id;
+        view.offer = message.body.sdp;
+        view.audio = message.body.stream_options?.audio_enabled;
+        if (current === "camera_asleep") return;
+        if (current === "camera_refuses") {
+          view.send("close", { reason: { code: 5, text: "camera offline" } });
+          return peer.close();
+        }
+        view.send("session_created", {});
+        if (cameraPage) {
+          cameraPage.dialogs.set(view.dialog, view);
+          cameraPage.send({ type: "offer", dialog: view.dialog, camera: view.camera, sdp: view.offer });
+        } else {
+          view.send("ice", { ice: "candidate:1 1 udp 2113937151 192.0.2.10 50000 typ host", mlineindex: 0 });
+          view.send("sdp", { sdp: FAKE_RING_ANSWER, type: "answer" });
+          view.send("notification", { text: "camera_connected" });
+        }
+      } else if (message.method === "ice") {
+        view.ice.push(message.body.ice);
+        if (cameraPage?.dialogs.has(view.dialog)) cameraPage.send({ type: "ice", dialog: view.dialog, ice: message.body.ice });
+      } else if (message.method === "ping") {
+        view.send("pong", {});
+      } else if (message.method === "close") {
+        peer.close();
+      }
+    };
+  });
+
   await new Promise(resolve => server.listen(options.port ?? 0, "127.0.0.1", resolve));
   const { port } = server.address();
   return {
     url: `http://127.0.0.1:${port}`,
+    signalUrl: `ws://127.0.0.1:${port}`,
     state,
     /** Makes the current access token stop working, as if it expired early. */
     expireAccessToken() { state.accessToken = `expired-${Date.now()}`; },
-    close: () => new Promise(resolve => server.close(resolve)),
+    close: () => new Promise(resolve => { server.closeAllConnections?.(); server.close(resolve); }),
   };
 }

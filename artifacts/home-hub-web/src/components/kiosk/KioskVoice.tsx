@@ -5,6 +5,7 @@ import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { turnEnd } from "@/lib/kioskTurn";
 import { voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
+import { KioskCameraHost, showCameraFromVoice } from "./KioskCameraView";
 
 // Tap-to-talk for the wall screen. The microphone is opened only after a tap
 // and closed as soon as the clip is done (at most 10 seconds), so audio never
@@ -464,6 +465,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
           try { window.localStorage.setItem(MUSIC_OFF_KEY, String(Date.now() + item.seconds * 1000)); } catch { /* private mode */ }
         }
       }
+      // "Show me the sport court": the camera view opens over the screen (KioskCameraView).
+      showCameraFromVoice([action, ...(result.actions ?? [])]);
       let ok = !["refused", "not_understood"].includes(action.type) && action.done !== false;
       if (result.actions) {
         // The AI step already worded the reply; the screen only runs its
@@ -868,7 +871,21 @@ function FollowUpAnswer({ text, hide, compact }: { text: string; hide: boolean; 
   );
 }
 
-export function VoiceSheet({ phase, onStop, onClose, onRetry, compact = false }: {
+/**
+ * The Talk sheet, plus the camera view voice can open ("show me the sport
+ * court"). The camera view lives here so it is on the wall screen wherever
+ * Talk is, with nothing to wire up in pages/Kiosk.tsx.
+ */
+export function VoiceSheet(props: Parameters<typeof TalkSheet>[0]) {
+  return (
+    <>
+      <TalkSheet {...props} />
+      <KioskCameraHost />
+    </>
+  );
+}
+
+function TalkSheet({ phase, onStop, onClose, onRetry, compact = false }: {
   phase: Phase; onStop: () => void; onClose: () => void; onRetry: () => void;
   /** A short window: smaller type and buttons so the sheet fits under the top of the screen. */
   compact?: boolean;

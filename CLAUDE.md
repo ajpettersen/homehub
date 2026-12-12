@@ -97,7 +97,8 @@ browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 plus actions that genuinely happen at the screen: today that's a kid adding
 their own reminder for a day in the coming week or asking for something on the
 grocery list (see "Kids at the wall screen" below), taking an "up for grabs"
-bonus chore (see "Chores" below), checking off
+bonus chore (see "Chores" below), looking at a Ring camera a parent allowed
+for the screen (live video only, by voice; see "Ring" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), tapping
 Done on today's reminder, controlling music playback, and, by voice only,
@@ -1012,11 +1013,12 @@ record (`GET /api/security`, `lib/cabinSecurity.ts`).
 - `SIMPLISAFE_AUTH_URL` / `SIMPLISAFE_API_URL` point at a fake SimpliSafe for
   tests and are ignored in production. Test: `test:simplisafe-client`.
 
-## Ring (doorbells and cameras, read-only)
+## Ring (doorbells and cameras: look, never touch)
 
 Settings → Ring connects the household's Ring account, and Home shows "At the
 door": recent rings and motion, plus any camera that's offline or low on
-battery. Parents only (household admins and adults linked to a family
+battery. A parent can watch a camera live in the app, and the wall screen can
+show the cameras an admin allowed ("Live view" below). Parents only (household admins and adults linked to a family
 record) on every route; connecting and disconnecting need a household admin
 (`routes/ring.ts`, `lib/ringClient.ts`,
 `lib/ringConnection.ts`, `lib/ringStatus.ts`, `components/ring/Ring.tsx`,
@@ -1048,13 +1050,57 @@ record) on every route; connecting and disconnecting need a household admin
   knows a revoke call: Disconnect deletes HomeHub's copy, and the card tells
   the parent to remove "HomeHub" in the Ring app to cut it off there.
 - **Ring's token can't be limited to reading** (it is a full app login), so
-  the code is the limit: it POSTs only to the token endpoint and
-  `clients_api/session`, and GETs only `clients_api/ring_devices` and
-  `clients_api/doorbots/{id}/history`. No snapshots, recordings, live view,
-  sirens, lights, settings or intercom unlock, nothing under `/api/kiosk`, no
-  voice or assistant tool; `test:ring-client` fails if any of that changes.
-  Pictures, live view, a wall-screen notice or the Activity feed each need
-  the owner's explicit yes and `kiosk-security-reviewer` first.
+  the code is the limit: it POSTs only to the token endpoint,
+  `clients_api/session` and the live-view ticket, and GETs only
+  `clients_api/ring_devices`, `clients_api/doorbots/{id}/history` and a
+  camera's latest still (`snapshots/next/{id}`, never forced). No recordings,
+  sirens, lights, settings, talking through a camera or intercom unlock, and
+  no AI tool; `test:ring-client` and `test:ring-live-view` fail if any of
+  that changes. Anything more (sound, recordings, a doorbell notice on the
+  wall screen, a camera list or button there) needs the owner's explicit yes
+  and `kiosk-security-reviewer` first.
+- **Live view** (`lib/ringLiveView.ts`, `lib/ringCameras.ts`,
+  `lib/ringViewLimits.ts`, `routes/kioskRing.ts`, `lib/voiceCameras.ts`,
+  `components/ring/RingLiveView.tsx`, `components/kiosk/KioskCameraView.tsx`,
+  migration 0089). The browser makes a WebRTC offer; the server gets a Ring
+  signalling ticket, opens Ring's signalling WebSocket (Node's own
+  `WebSocket`, which needs the `android:com.ringapp` User-Agent header),
+  starts a live view for ONE camera and returns Ring's answer. Video then
+  runs straight from Ring to that browser (STUN only, no relay through
+  HomeHub); nothing is recorded or saved. The ticket works for any camera on
+  the account, so it, the token and Ring's camera ids never leave the
+  server: browsers name a camera by a random `camera_key`.
+  - **Video only, one way.** `checkViewOffer` accepts only an offer with a
+    single receive-only video section (no audio, no data channel), and the
+    server asks Ring with `audio_enabled: false`. Never loosen either.
+  - The server ends every view after 75 s (`RING_VIEW_MS`); the screen's
+    "Keep watching" starts another. One view at a time per household for the
+    wall screen and one for the app. If video doesn't connect (battery
+    camera asleep, a network that blocks it), the camera's latest still
+    picture is shown instead, passed through and never stored.
+  - **Wall screen**: only cameras a household admin switched on (Settings →
+    Ring → "Allow on the wall screen", off by default, plus an optional
+    "what you call it out loud" name). `/api/kiosk/ring/view`,
+    `DELETE …/view/:id` and `/api/kiosk/ring/still` are the only routes;
+    there is deliberately no route that lists cameras, and the screen never
+    polls Ring. It opens by voice only: a "show me / pull up / open / check
+    on…" cue plus an allowed camera's name ("the doorbell" means the
+    doorbell camera; a name that fits two, like "the cabin", shows a "Which
+    camera?" picker). Pattern-matched (`parseCameraPhrase`), never an AI
+    tool; "show me the calendar" still reads the calendar. The camera view
+    is mounted with the Talk sheet (`VoiceSheet` in `KioskVoice.tsx`) and
+    drawn on `<body>`, so `pages/Kiosk.tsx` has nothing to wire.
+  - Limits (in memory): 6 opens a minute, and a daily number a parent sets
+    in Settings → Ring (default 40, 5 to 200) for the wall screen; the app
+    has its own 200 a day. Every wall-screen look is an adults-only Activity
+    item ("Wall screen looked at the Sport Court camera"), grouped per camera.
+  - Disconnecting Ring deletes its camera rows (so another account can't
+    inherit a switch) and ends any view; switching a camera off the wall
+    screen ends the wall screen's view.
+  - Not verified on real cameras yet: that Ring answers a video-only offer
+    (its own apps offer audio too), that its signalling accepts the server's
+    connection, battery cameras' wake time against the 20 s wait, H.264 in
+    the tablet's WebView, and STUN-only video on the home network.
 - Only names, kinds, battery, online and event time/kind leave the server:
   never Ring ids, MAC addresses, the street address, coordinates, the owner's
   name or email, or recording ids. Read at most every 2 minutes, and only
@@ -1063,10 +1109,15 @@ record) on every route; connecting and disconnecting need a household admin
   per 15 minutes, server-wide caps, and 8 wrong passwords or codes a day
   (a successful connect doesn't clear the day's count, on purpose).
   Ring itself stops after 10 codes in 10 minutes.
-- `RING_OAUTH_URL` / `RING_API_URL` point at a fake Ring for local work and
-  are ignored in production: `node artifacts/api-server/scripts/fake-ring.mjs`
-  (port 5075; the login and code are in `test/fakeRing.mjs`;
-  `FAKE_RING_MODE_FILE` switches it to "down", "revoked"…).
+- `RING_OAUTH_URL` / `RING_API_URL` (and for live view `RING_APP_API_URL`,
+  `RING_SNAPS_URL`, `RING_SIGNAL_URL=ws://…`) point at a fake Ring for local
+  work and are ignored in production:
+  `node artifacts/api-server/scripts/fake-ring.mjs` (port 5075; the login and
+  code are in `test/fakeRing.mjs`; `FAKE_RING_MODE_FILE` switches it to
+  "down", "revoked", "camera_refuses"…). Open `<fake>/camera` in a browser
+  tab and it plays every camera with a moving test picture, so the real
+  video path can be tried. Tests: `test:ring-client`, `test:ring-live-view`,
+  `test:voice-cameras`.
 - Not verified on a real account yet: the 412 body's fields (`tsv_state`,
   `phone`), the wrong-code wording ("Verification Code…"), `battery_life` and
   `alerts.connection` on the owner's models, and whether history comes back

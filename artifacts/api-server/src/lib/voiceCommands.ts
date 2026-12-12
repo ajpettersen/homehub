@@ -8,6 +8,7 @@
 
 import { REMINDER_TITLE_MAX } from "./reminders";
 import { parseRoomPhrase, type RoomVoiceAction } from "./voiceSonos";
+import { parseCameraPhrase, type CameraVoiceAction, type VoiceCamera } from "./voiceCameras";
 import { placeNotFoundReply } from "./musicPlaces";
 import { pickSoundAlike } from "./soundAlike";
 
@@ -23,6 +24,8 @@ export type MusicKind = "track" | "artist" | "album" | "playlist";
 export const VOLUME_STEP = 10;
 
 export type VoiceAction =
+  // A Ring camera's live view, opened by the screen (lib/voiceCameras.ts): only cameras a parent allowed there.
+  | CameraVoiceAction
   // Sonos rooms: where the music plays (lib/voiceSonos.ts), only when the household connected Sonos.
   | RoomVoiceAction
   // Timers live only on the screen, so these are handed back for it to run.
@@ -63,6 +66,8 @@ export interface VoiceContext {
   weekday?: number | null;
   /** The household's Sonos room names, when Sonos is connected; "add the kitchen" only means something with these. */
   roomNames?: string[];
+  /** The Ring cameras a parent allowed on the wall screen; "show me the sport court" only means something with these. */
+  cameras?: VoiceCamera[];
 }
 
 export const NOT_ALLOWED_REPLY = "Sorry, I can't do that from the wall screen. You can do it in the HomeHub app.";
@@ -767,6 +772,11 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
 
   // Before the account-change refusal and the other music patterns: "remove the
   // basement" and "play this in the kitchen" mean rooms when those rooms exist.
+  // "Show me the sport court": only when it names a camera a parent allowed
+  // on this screen; otherwise "show me the calendar" carries on below.
+  const camera = parseCameraPhrase(text, context.cameras ?? []);
+  if (camera) return camera;
+
   const rooms = parseRoomPhrase(text, context.roomNames ?? []);
   if (rooms) return rooms;
 

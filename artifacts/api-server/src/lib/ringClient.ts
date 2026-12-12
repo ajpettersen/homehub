@@ -10,9 +10,11 @@
 //
 // Ring's token can't be limited to reading: it is a full app login (live
 // view, recordings, settings, the alarm). This file is the limit. It only
-// signs in, registers its session, and GETs the device list and each
-// device's event history. No snapshots, recordings, live view, settings,
-// sirens, lights or locks; test:ring-client fails if that changes.
+// signs in, registers its session, GETs the device list and each device's
+// event history, and, for a live view someone asked for (lib/ringLiveView.ts),
+// asks for a signalling ticket and the camera's latest still picture. No
+// recordings, settings, sirens, lights or locks; test:ring-client fails if
+// that changes.
 
 import { createHmac } from "node:crypto";
 
@@ -25,15 +27,30 @@ function apiBase(env: NodeJS.ProcessEnv = process.env): string {
   const override = env.NODE_ENV !== "production" ? env.RING_API_URL?.trim() : "";
   return (override || "https://api.ring.com").replace(/\/+$/, "");
 }
+// The live-view hosts, with the same local-only overrides: RING_APP_API_URL, RING_SIGNAL_URL, RING_SNAPS_URL.
+function appApiBase(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.NODE_ENV !== "production" ? env.RING_APP_API_URL?.trim() : "";
+  return (override || "https://prd-api-us.prd.rings.solutions").replace(/\/+$/, "");
+}
+function snapsBase(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.NODE_ENV !== "production" ? env.RING_SNAPS_URL?.trim() : "";
+  return (override || "https://app-snaps.ring.com").replace(/\/+$/, "");
+}
+/** Ring's live-view signalling WebSocket (wss). */
+export function ringSignalBase(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.NODE_ENV !== "production" ? env.RING_SIGNAL_URL?.trim() : "";
+  return (override || "wss://api.prod.signalling.ring.devices.a2z.com").replace(/\/+$/, "");
+}
 /** For tests: where sign-in and API calls would go with this environment. */
-export function ringHosts(env: NodeJS.ProcessEnv): { oauth: string; api: string } {
-  return { oauth: oauthBase(env), api: apiBase(env) };
+export function ringHosts(env: NodeJS.ProcessEnv): { oauth: string; api: string; appApi: string; signal: string; snaps: string } {
+  return { oauth: oauthBase(env), api: apiBase(env), appApi: appApiBase(env), signal: ringSignalBase(env), snaps: snapsBase(env) };
 }
 
+export const RING_APP_USER_AGENT = "android:com.ringapp";
 /** Ring's Android app, as both community libraries use. Public values, not secrets. */
 export const RING_CLIENT_ID = "ring_official_android";
 const RING_SCOPE = "client";
-const RING_USER_AGENT = "android:com.ringapp";
+const RING_USER_AGENT = RING_APP_USER_AGENT;
 const RING_API_VERSION = "11";
 /** The name Ring shows under Control Center → Authorized Client Devices. */
 export const RING_DEVICE_NAME = "HomeHub";
@@ -479,4 +496,91 @@ export async function fetchRing(householdId: number, store: RingTokenStore, now:
     events: events.slice(0, RING_MAX_EVENTS),
     eventsPartial: failed > 0,
   };
+}
+
+// ── cameras, for a live view ─────────────────────────────────────────────────
+
+export interface RingCameraRef { id: string; name: string; kind: "doorbell" | "camera" }
+
+/**
+ * The account's doorbells and cameras WITH Ring's ids. Server-side only (the
+ * ids pick which camera a live view opens); never send these to a browser.
+ */
+export async function fetchRingCameraRefs(householdId: number, store: RingTokenStore, now: () => number = Date.now): Promise<RingCameraRef[]> {
+  const devices = parseDevicesWithIds(await ringGet(householdId, store, "/clients_api/ring_devices", now));
+  return devices.flatMap(device => (device.kind === "chime" ? [] : [{ id: device.id, name: device.name, kind: device.kind }]));
+}
+
+/** One request with the household's access token, retried once with a fresh token on a 401. */
+async function withSession<T>(householdId: number, store: RingTokenStore, now: () => number, send: (session: Session) => Promise<{ status: number; value: T }>): Promise<{ status: number; value: T }> {
+  const attempt = async (session: Session) => {
+    try {
+      return await send(session);
+    } catch (error) {
+      throw error instanceof RingError ? error : new RingError("unavailable", "couldn't reach Ring");
+    }
+  };
+  const session = await sessionFor(householdId, store, now);
+  let result = await attempt(session);
+  if (result.status === 401) {
+    if (sessions.get(householdId)?.token === session.token) sessions.delete(householdId);
+    result = await attempt(await sessionFor(householdId, store, now));
+  }
+  if (result.status === 429) throw new RingError("rate_limited", "Ring rate-limited");
+  if (result.status < 200 || result.status >= 300) throw new RingError("unavailable", `Ring said ${result.status}`);
+  return result;
+}
+
+/**
+ * A short-lived ticket for Ring's live-view signalling. It is good for ANY
+ * camera on the account, so it stays on the server (lib/ringLiveView.ts
+ * uses it at once and never hands it on).
+ */
+export async function fetchRingLiveTicket(householdId: number, store: RingTokenStore, now: () => number = Date.now): Promise<string> {
+  const { value } = await withSession(householdId, store, now, async session => {
+    const response = await fetch(`${appApiBase()}/api/v1/clap/ticket/request/signalsocket`, {
+      method: "POST",
+      headers: { ...apiHeaders(session.token, session.hardwareId), "Content-Type": "application/json" },
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    const body = await response.json().catch(() => null) as { ticket?: unknown } | null;
+    return { status: response.status, value: typeof body?.ticket === "string" ? body.ticket : "" };
+  });
+  if (!value || value.length > 4096) throw new RingError("unavailable", "no live-view ticket");
+  return value;
+}
+
+export const RING_STILL_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * The camera's latest still picture (JPEG), for when live video can't
+ * connect. Not forced: a battery camera's can be up to ten minutes old.
+ * Passed through and never stored. `cameraId` must come from Ring's own
+ * device list, never from a browser.
+ */
+export async function fetchRingStill(householdId: number, store: RingTokenStore, cameraId: string, now: () => number = Date.now): Promise<Buffer> {
+  if (!/^\d{1,20}$/.test(cameraId)) throw new RingError("unavailable", "bad camera id");
+  const { value } = await withSession(householdId, store, now, async session => {
+    const response = await fetch(`${snapsBase()}/snapshots/next/${cameraId}?max-wait-ms=5000`, {
+      headers: { ...apiHeaders(session.token, session.hardwareId), Accept: "image/jpeg" },
+      redirect: "error",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return { status: response.status, value: null };
+    }
+    const length = Number(response.headers.get("content-length"));
+    if (Number.isFinite(length) && length > RING_STILL_MAX_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      return { status: 502, value: null };
+    }
+    return { status: response.status, value: Buffer.from(await response.arrayBuffer()) };
+  });
+  // Only ever pass on something that really is a JPEG of a sane size.
+  if (!value || value.length < 4 || value.length > RING_STILL_MAX_BYTES || value[0] !== 0xff || value[1] !== 0xd8) {
+    throw new RingError("unavailable", "no still picture");
+  }
+  return value;
 }
