@@ -313,9 +313,12 @@ function fitDay({ bars, events, room, barHeight, rowHeight, moreHeight, now, isT
 // Pieces
 // ---------------------------------------------------------------------------
 
-const MORE_HEIGHT = 34;
-/** A week block: one line of title at text-lg. */
-const WEEK_BIG_ROW = 48;
+/** One text-lg line (28px). Kept tight so a landscape tablet's day fits six rows and the "+N more". */
+const MORE_HEIGHT = 30;
+/** A week block: one line of title at text-lg (a 40px block plus a 6px gap). */
+const WEEK_BIG_ROW = 46;
+/** The weekend's two wide columns: the start time back in front of a text-xl title. */
+const WEEKEND_ROW = 52;
 const SMALL_MORE_HEIGHT = 28;
 
 function MoreLine({ hidden, small = false }: { hidden: number; small?: boolean }) {
@@ -344,9 +347,10 @@ function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "op
  * One timed event as a block (the week grid): a soft wash and a solid edge in
  * its main person's colour, and the title alone in regular weight, one line.
  * Rows are in time order; the time is in the day sheet (tap the day), so
- * five or more fit in a day. Now and soon get a ring.
+ * five or more fit in a day. Now and soon get a ring. `roomy` (the weekend's
+two wide columns) has room for the start time again, and a larger title.
  */
-function EventBlock({ event, colors, now, height, dayPast = false, small = false, big = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; height: number; dayPast?: boolean; small?: boolean; big?: boolean }) {
+function EventBlock({ event, colors, now, height, dayPast = false, small = false, big = false, roomy = false }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; height: number; dayPast?: boolean; small?: boolean; big?: boolean; roomy?: boolean }) {
   const color = colorOf(colors, event);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
@@ -358,8 +362,9 @@ function EventBlock({ event, colors, now, height, dayPast = false, small = false
       title={`${timeLabel(event.start)} ${event.title}`}
     >
       <span className={`absolute inset-y-0 left-0 ${big ? "w-1.5" : "w-1"} ${color.dot} ${work ? "opacity-60" : ""}`} aria-hidden="true" />
+      {roomy && <span className={`w-[5.75rem] shrink-0 text-lg tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>}
       {work && <WorkMark className="h-4 w-4" />}
-      <p className={`min-w-0 flex-1 truncate font-normal leading-snug ${small ? "text-base" : "text-lg"} ${work ? "text-muted-foreground" : "text-foreground"}`}>
+      <p className={`min-w-0 flex-1 truncate font-normal leading-snug ${roomy ? "text-xl" : small ? "text-base" : "text-lg"} ${work ? "text-muted-foreground" : "text-foreground"}`}>
         <span className="sr-only">{status === "now" ? "Now" : timeLabel(event.start)}, </span>{event.title}
       </p>
       <PeopleDots event={event} className="h-2.5 w-2.5" />
@@ -421,7 +426,9 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
   const laneHeight = shape.compact ? 30 : 42;
   // Roomier blocks wherever there's the height (a landscape tablet and up).
   const big = !tight && !shape.compact;
-  const rowHeight = tight ? 38 : shape.compact ? 44 : WEEK_BIG_ROW;
+  // The weekend's two columns are wide enough for times (not on a very short window).
+  const roomy = week.days.length <= 2 && !tight;
+  const rowHeight = tight ? 38 : roomy ? WEEKEND_ROW : shape.compact ? 44 : WEEK_BIG_ROW;
   const todayIndex = week.days.indexOf(today);
   return (
     <div
@@ -484,6 +491,7 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
           barHeight={shape.compact || tight ? 32 : 44}
           small={tight}
           big={big}
+          roomy={roomy}
           loading={loading}
           onOpen={onOpen}
         />
@@ -492,9 +500,9 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
   );
 }
 
-function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, barHeight, small, big, loading, onOpen }: {
+function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, barHeight, small, big, roomy, loading, onOpen }: {
   day: string; index: number; week: Week; lanes: number; colors: Map<string, CalendarColor>; now: Date; today: string;
-  rowHeight: number; barHeight: number; small: boolean; big: boolean; loading: boolean; onOpen: (day: string) => void;
+  rowHeight: number; barHeight: number; small: boolean; big: boolean; roomy: boolean; loading: boolean; onOpen: (day: string) => void;
 }) {
   const [ref, size] = useSize<HTMLDivElement>();
   const events = week.timed[index];
@@ -521,7 +529,7 @@ function DayColumn({ day, index, week, lanes, colors, now, today, rowHeight, bar
         ))}
         {fit.events.map(event => (
           <div key={event.id} style={{ height: rowHeight }} className="flex shrink-0 flex-col justify-start">
-            <EventBlock event={event} colors={colors} now={now} height={rowHeight} dayPast={day < today} small={small} big={big} />
+            <EventBlock event={event} colors={colors} now={now} height={rowHeight} dayPast={day < today} small={small} big={big} roomy={roomy} />
           </div>
         ))}
         {fit.hidden > 0 && <MoreLine hidden={fit.hidden} small={small} />}
@@ -622,7 +630,8 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
   day: string; week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; shape: Shape; tight: boolean; kit: CalendarKit; onClose: () => void;
 }) {
   const index = week.days.indexOf(day);
-  const rowHeight = shape.compact ? 52 : 64;
+  // 60, not 64: a landscape tablet's sheet then holds six rows above its pager instead of five and a gap.
+  const rowHeight = shape.compact ? 52 : 60;
   const rows = useMemo<PagedRow[]>(() => {
     if (index < 0) return [];
     const result: PagedRow[] = [];
