@@ -565,12 +565,16 @@ sees a token. Things to know:
   itself for that. The household's own playlists are filtered the same way,
   other people's playlists are left out of search, and a song without
   Spotify's `explicit` flag counts as explicit.
-- The Music tab never scrolls (no wall-screen tab does): the area under the
-  player shows playlists, search results or places a page at a time, with
-  the page size measured to fit. It's shaped like the Spotify app: search
-  answers as you type (400 ms pause, answers remembered two minutes on the
-  screen, Top result from `pickBestResult`), and "Playing on … [Change]" is
-  always on screen. Picking a place moves what's playing (Spotify through
+- The Music tab is laid out like Spotify's tablet app, at ordinary sizes
+  (the owner found the earlier big one too big; taps are 48 px, not more): a
+  Home / Search / Your Library column (a row across the top when narrow),
+  the main area (Home's shelves of covers, as many as fit; search; the
+  library as rows), and a now-playing bar along the bottom (cover, title,
+  back / play / next, volume, the place button) that opens a full
+  now-playing view. It never scrolls (no wall-screen tab does): every list
+  pages with arrows, sized by measuring. Problems and "Connecting…" are one
+  line inside the bar. Search answers as you type (400 ms pause, answers
+  remembered two minutes on the screen, Top result from `pickBestResult`). Picking a place moves what's playing (Spotify through
   play + `roomIds`/transfer, Sonos-only music through Sonos move/everywhere);
   with nothing on, it's where the next thing plays. Plays go through the one
   play endpoint with the place's `roomIds` or `deviceId`, so a shared
@@ -591,7 +595,7 @@ sees a token. Things to know:
 - **Whose playlists** (Settings → Music → Whose playlists,
   `spotify_playlist_tags`, migration 0063, `lib/playlistTags.ts`): a household
   admin tags each household playlist with family members; the Music tab then
-  has "Holden's", "Daphne's"… buttons. Stored only in HomeHub, never written
+  has "Holden's", "Daphne's"… chips on Home and Your Library. Stored only in HomeHub, never written
   to Spotify; the wall screen gets first names only. Before the migration
   runs there are simply no tags.
 - Voice: "play X" plays a household playlist if the name matches one,
