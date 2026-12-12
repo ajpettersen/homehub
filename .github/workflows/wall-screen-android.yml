@@ -10,6 +10,8 @@ name: Wall screen app (Android)
 
 on:
   push:
+    # Listing tags alone would skip branch pushes; both are wanted (paths don't apply to tags).
+    branches: ["**"]
     paths:
       - "artifacts/wall-screen-android/**"
       - ".github/workflows/wall-screen-android.yml"
