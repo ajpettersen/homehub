@@ -1,0 +1,200 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "wouter";
+import { AlertTriangle, BatteryFull, BatteryLow, BatteryMedium, Bell, BellRing, Cctv, PersonStanding, Plug, Wifi, WifiOff } from "lucide-react";
+
+/** Read-only. HomeHub shows Ring's device list and recent dings and motion: no pictures, video or controls. */
+export type RingDeviceKind = "doorbell" | "camera" | "chime";
+
+export interface RingDevice {
+  name: string;
+  kind: RingDeviceKind;
+  battery: number | null;
+  online: boolean | null;
+}
+
+export interface RingEvent {
+  at: string;
+  device: string;
+  deviceKind: RingDeviceKind;
+  kind: "ding" | "motion";
+  answered: boolean | null;
+}
+
+interface RingStatus {
+  connected: boolean;
+  problem: string | null;
+  problemMessage: string | null;
+  readAt: string | null;
+}
+
+export interface RingSnapshot extends RingStatus {
+  devices: RingDevice[];
+  events: RingEvent[];
+  eventsPartial: boolean;
+}
+
+const REFRESH_MS = 5 * 60_000;
+
+/** Loads the Ring devices and recent events (parents only), and again every five minutes while the page is open. */
+export function useRing() {
+  const [snapshot, setSnapshot] = useState<RingSnapshot | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const [devicesResponse, eventsResponse] = await Promise.all([
+        fetch("/api/ring/devices", { cache: "no-store" }),
+        fetch("/api/ring/events", { cache: "no-store" }),
+      ]);
+      if (!devicesResponse.ok || !eventsResponse.ok) throw new Error();
+      const devices = await devicesResponse.json() as RingStatus & { devices: RingDevice[] };
+      const events = await eventsResponse.json() as RingStatus & { events: RingEvent[]; eventsPartial: boolean };
+      setSnapshot({ ...devices, events: events.events, eventsPartial: events.eventsPartial });
+    } catch {
+      // Keep whatever was shown; the next poll tries again.
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
+  return { snapshot, reload: load };
+}
+
+const KIND_LABEL: Record<RingDeviceKind, string> = { doorbell: "Doorbell", camera: "Camera", chime: "Chime" };
+const LOW_BATTERY = 20;
+
+function DeviceIcon({ kind, className }: { kind: RingDeviceKind; className?: string }) {
+  return kind === "camera" ? <Cctv className={className} /> : kind === "chime" ? <Bell className={className} /> : <BellRing className={className} />;
+}
+
+function Battery({ percent }: { percent: number | null }) {
+  if (percent === null) {
+    return <span className="inline-flex items-center gap-1 text-muted-foreground"><Plug className="h-4 w-4" /> Plugged in</span>;
+  }
+  const low = percent <= LOW_BATTERY;
+  const Icon = low ? BatteryLow : percent < 60 ? BatteryMedium : BatteryFull;
+  return (
+    <span className={`inline-flex items-center gap-1 ${low ? "font-semibold text-destructive" : "text-muted-foreground"}`}>
+      <Icon className="h-4 w-4" /> {percent}%{low ? " · low" : ""}
+    </span>
+  );
+}
+
+export function RingDeviceList({ devices }: { devices: RingDevice[] }) {
+  if (devices.length === 0) return <p className="text-sm text-muted-foreground">Ring didn't list any doorbells, cameras or chimes on this account.</p>;
+  return (
+    <ul className="divide-y divide-border rounded-xl border border-border bg-card" data-testid="ring-devices">
+      {devices.map((device, index) => (
+        <li key={index} className="flex items-center gap-3 px-4 py-3">
+          <DeviceIcon kind={device.kind} className="h-5 w-5 shrink-0 text-muted-foreground" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-semibold text-foreground">{device.name}</p>
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm">
+              <span className="text-muted-foreground">{KIND_LABEL[device.kind]}</span>
+              {device.kind !== "chime" && <Battery percent={device.battery} />}
+            </p>
+          </div>
+          {device.online === true && <span className="inline-flex shrink-0 items-center gap-1 text-sm text-emerald-700 dark:text-emerald-400"><Wifi className="h-4 w-4" /> Online</span>}
+          {device.online === false && <span className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold text-destructive"><WifiOff className="h-4 w-4" /> Offline</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function dayLabel(date: Date, today: Date): string {
+  const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() - new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return date.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+}
+
+export function eventText(event: RingEvent): string {
+  return event.kind === "ding" ? `Ring at ${event.device}` : `Motion at ${event.device}`;
+}
+
+/** Dings and motion, newest first, under Today / Yesterday / a date. Words and times only. */
+export function RingEventList({ events, limit }: { events: RingEvent[]; limit?: number }) {
+  const groups = useMemo(() => {
+    const today = new Date();
+    const result: { label: string; events: RingEvent[] }[] = [];
+    for (const event of limit ? events.slice(0, limit) : events) {
+      const label = dayLabel(new Date(event.at), today);
+      const last = result[result.length - 1];
+      if (last?.label === label) last.events.push(event);
+      else result.push({ label, events: [event] });
+    }
+    return result;
+  }, [events, limit]);
+  if (events.length === 0) return <p className="text-sm text-muted-foreground">No rings or motion lately.</p>;
+  return (
+    <div className="space-y-3" data-testid="ring-events">
+      {groups.map(group => (
+        <div key={group.label}>
+          <p className="mb-1 text-[11px] font-bold uppercase tracking-[.13em] text-muted-foreground">{group.label}</p>
+          <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+            {group.events.map((event, index) => (
+              <li key={index} className="flex items-center gap-3 px-4 py-2.5">
+                {event.kind === "ding"
+                  ? <BellRing className="h-5 w-5 shrink-0 text-primary" />
+                  : <PersonStanding className="h-5 w-5 shrink-0 text-muted-foreground" />}
+                <span className={`min-w-0 flex-1 break-words ${event.kind === "ding" ? "font-semibold text-foreground" : "text-foreground"}`}>{eventText(event)}</span>
+                <time dateTime={event.at} className="shrink-0 text-sm tabular-nums text-muted-foreground">
+                  {new Date(event.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+                </time>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function RingProblem({ snapshot }: { snapshot: RingSnapshot }) {
+  if (!snapshot.problemMessage) return null;
+  return (
+    <p className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-800 dark:text-amber-300" role="status">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+      <span>{snapshot.problemMessage}{snapshot.readAt ? " Showing what Ring last said." : ""}</span>
+    </p>
+  );
+}
+
+const HOME_EVENTS = 5;
+
+/** Home page: recent rings and motion, only once Ring is connected. Parents only (the server refuses anyone else). */
+export function HomeRing({ className = "" }: { className?: string }) {
+  const { snapshot } = useRing();
+  const [all, setAll] = useState(false);
+  if (!snapshot?.connected) return null;
+  const trouble = snapshot.devices.filter(device => device.online === false || (device.battery !== null && device.battery <= LOW_BATTERY));
+  return (
+    <section className={`space-y-3 ${className}`} aria-label="Ring" data-testid="home-ring">
+      <div className="flex items-center justify-between">
+        <h2 className="flex items-center gap-2 text-2xl font-serif font-semibold">
+          <BellRing className="h-5 w-5 text-primary" /> At the door
+        </h2>
+        <Link href="/settings?section=ring" className="text-sm font-semibold text-muted-foreground hover:text-foreground">Settings</Link>
+      </div>
+      <RingProblem snapshot={snapshot} />
+      {trouble.length > 0 && (
+        <ul className="space-y-1 rounded-xl border border-border bg-card px-4 py-3 text-sm">
+          {trouble.map((device, index) => (
+            <li key={index} className="flex items-center gap-2 font-semibold text-destructive">
+              {device.online === false ? <WifiOff className="h-4 w-4 shrink-0" /> : <BatteryLow className="h-4 w-4 shrink-0" />}
+              <span className="truncate">{device.name} {device.online === false ? "is offline" : `battery is at ${device.battery}%`}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {(snapshot.events.length > 0 || !snapshot.problemMessage) && <RingEventList events={snapshot.events} limit={all ? undefined : HOME_EVENTS} />}
+      {snapshot.eventsPartial && <p className="text-xs text-muted-foreground">Ring didn't answer for every camera, so some may be missing.</p>}
+      {snapshot.events.length > HOME_EVENTS && (
+        <button type="button" onClick={() => setAll(value => !value)} className="min-h-11 text-sm font-semibold text-primary hover:underline" aria-expanded={all}>
+          {all ? "Show fewer" : `Show all ${snapshot.events.length}`}
+        </button>
+      )}
+    </section>
+  );
+}

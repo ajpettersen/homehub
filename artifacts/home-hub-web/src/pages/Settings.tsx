@@ -59,6 +59,7 @@ import { openWallScreen } from "@/lib/wallScreen";
 import { WallScreenSpotifySection } from "@/components/settings/WallScreenSpotifySection";
 import { ThermostatsSection } from "@/components/settings/ThermostatsSection";
 import { CabinSecuritySection } from "@/components/settings/CabinSecuritySection";
+import { RingSection } from "@/components/settings/RingSection";
 import { WallScreenFantasySection } from "@/components/settings/WallScreenFantasySection";
 import { WallScreenMusicSettings } from "@/components/settings/WallScreenMusicSettings";
 import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylistTags";
@@ -542,6 +543,13 @@ export default function Settings() {
       icon: <ShieldCheck className="h-6 w-6" />, tone: TILE_TONES.green, content: <>
         <AccordionSection icon={<ShieldCheck className="w-4 h-4" />} title="Cabin security">
           <CabinSecuritySection />
+        </AccordionSection>
+      </> },
+    { id: "ring", group: "Home & connections", title: "Ring", description: "Doorbells and cameras, read-only",
+      show: me?.role === "family" && (!!me?.isAdmin || !!me?.linkedFamilyMemberId),
+      icon: <BellRing className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
+        <AccordionSection icon={<BellRing className="w-4 h-4" />} title="Ring">
+          <RingSection />
         </AccordionSection>
       </> },
     { id: "profile", group: "Account", title: "Profile & password", description: "Your name, photo and how you sign in",
