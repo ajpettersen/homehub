@@ -54,7 +54,7 @@ const SMALL_WORDS = /\b(?:the|a|an|my|our|in|at|on|of|from|for|to|please|now|rig
 /** "Show it again": the one that was just up. */
 const IT = /^(?:it|that|that 1|that one|this|this 1|this one|them|same|same 1|same one|last 1|last one)?$/;
 
-/** Kept for the route's log line: did this sound like a "show me…"? (The cameras are a cheap read, so they're always loaded.) */
+/** Did this sound like it's about a camera? Only then are the allowed cameras' names given to the AI step. */
 export function mightBeAboutCameras(text: string): boolean {
   const said = text.trim().replace(LEAD, "");
   return CUE.test(said) || SAID_RING.test(said);
@@ -119,9 +119,13 @@ export function parseCameraPhrase(text: string, cameras: VoiceCamera[], lastKey:
   if (IT.test(place)) {
     // "Show it again", "bring it back", "show me again": the one that was just up, if it's still allowed.
     const last = lastKey ? cameras.find(camera => camera.key === lastKey) : undefined;
-    if (match && last && (place || saidAgain)) return shown([last]);
+    // "Watch this" or "open it" heard in passing isn't enough: it needs "again"/"back", or a plain "show it".
+    const showIt = /^(?:show|pull up|bring up|put up)/.test(match?.[1] ?? "");
+    if (match && last && (saidAgain || (place && showIt))) return shown([last]);
     // "Show me the cameras", "show me Ring": whichever are allowed. Without such a word, it isn't about cameras.
-    if (place === "" && (saidCamera || (strong && SAID_RING.test(rest)))) return cameras.length ? shown(cameras) : none(cameras);
+    // With no cue at all, only "cameras" / "the cameras".
+    const saidAll = match ? saidCamera || (strong && SAID_RING.test(rest)) : /\bcameras\b/.test(rest) && !saidAgain;
+    if (place === "" && saidAll) return cameras.length ? shown(cameras) : none(cameras);
     return null;
   }
   if (cameras.length === 0) return saidCamera && match ? none(cameras) : null;

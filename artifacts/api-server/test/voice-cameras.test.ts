@@ -91,6 +91,9 @@ const again = (text: string, last: string | null, list = cameras) => parseCamera
 for (const said of ["show it again", "show me again", "show me that again", "put it back up", "bring it back", "show it", "open it again", "show me the camera again", "can i see it again", "show that one again"]) {
   assert.deepEqual(again(said, "k-court"), ["k-court"], said);
 }
+for (const said of ["watch this", "see that", "open it", "check it", "look at that", "get it", "put it on"]) assert.equal(again(said, "k-court"), null, `${said}: heard in passing, not a re-ask`);
+assert.equal(keys("camera"), null, "one word with no cue opens nothing");
+assert.equal(keys("is the camera on"), null);
 assert.equal(again("show it again", null), null, "nothing was shown lately: not a camera phrase");
 assert.equal(again("show it again", "k-gone"), null, "the last one isn't allowed anymore");
 assert.equal(again("show me", "k-court"), null, "needs 'it' or 'again'");

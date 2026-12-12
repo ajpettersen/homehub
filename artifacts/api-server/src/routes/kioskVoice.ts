@@ -72,7 +72,7 @@ import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState, runSonosCommand } from "../lib/kioskSonos";
 import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
-import { cameraReply, type VoiceCamera } from "../lib/voiceCameras";
+import { cameraReply, mightBeAboutCameras, type VoiceCamera } from "../lib/voiceCameras";
 import { lastCameraShown } from "../lib/voiceCameraMemory";
 import { cameraLabel, wallScreenCameras } from "../lib/ringCameras";
 import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type VoiceMusicAction } from "../lib/voicePlaces";
@@ -1106,8 +1106,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       const done: Done[] = [];
       try {
         const context = await buildAiContext(scope, today, timeZone, nowTime, now, timers);
-        // Names only, so it can say how to ask; it has no tool that opens one.
-        context.cameras = cameras.map(camera => camera.name);
+        // Names only, and only when it sounds like a camera was asked about, so it can say how to ask; it has no tool that opens one.
+        if (mightBeAboutCameras(normalizeTranscript(plain))) context.cameras = cameras.map(camera => camera.name);
         const contextMs = Date.now() - started;
         // How many timers the screen will have, as this request's actions add and cancel them.
         let screenTimers = timers.length;
