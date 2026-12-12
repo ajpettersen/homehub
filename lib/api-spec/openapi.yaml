@@ -1441,6 +1441,35 @@ paths:
               schema:
                 $ref: "#/components/schemas/Recipe"
 
+  /recipes/auto-tag:
+    post:
+      operationId: autoTagRecipes
+      tags: [meals]
+      summary: Sort untagged recipes into breakfast/lunch/dinner/snack once (past meals, name, then AI)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [propertyId]
+              properties:
+                propertyId:
+                  type: string
+      responses:
+        "200":
+          description: How many recipes were sorted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tagged, needsMigration]
+                properties:
+                  tagged:
+                    type: integer
+                  needsMigration:
+                    type: boolean
+
   /recipes/{id}:
     put:
       operationId: updateRecipe
@@ -4515,6 +4544,23 @@ components:
         notes:
           type: string
           nullable: true
+          maxLength: 2000
+        weekStart:
+          type: string
+          format: date
+          description: Move the meal to this week (a Monday).
+        dayOfWeek:
+          type: integer
+          minimum: 0
+          maximum: 6
+          description: Move the meal to this day (0 = Sunday).
+        mealType:
+          type: string
+          enum: [breakfast, lunch, dinner, snack]
+          description: Move the meal to this slot.
+        swap:
+          type: boolean
+          description: When moving onto a planned slot, trade places with that meal instead of answering 409.
 
     Recipe:
       type: object
@@ -4561,6 +4607,14 @@ components:
           type: string
           enum: [manual, image, url, ai]
           nullable: true
+        mealTypes:
+          type: array
+          nullable: true
+          description: When it's eaten; null until sorted (see POST /recipes/auto-tag).
+          items:
+            $ref: "#/components/schemas/RecipeMealType"
+        favorite:
+          type: boolean
         createdAt:
           type: string
           format: date-time
@@ -4669,6 +4723,17 @@ components:
           type: string
           enum: [manual, image, url, ai]
           nullable: true
+        mealTypes:
+          type: array
+          maxItems: 4
+          items:
+            $ref: "#/components/schemas/RecipeMealType"
+        favorite:
+          type: boolean
+
+    RecipeMealType:
+      type: string
+      enum: [breakfast, lunch, dinner, snack]
 
     RecipeIngredient:
       type: object
@@ -5060,6 +5125,9 @@ components:
           type: string
         description:
           type: string
+        mealType:
+          type: string
+          enum: [breakfast, lunch, dinner, snack]
         usesIngredients:
           type: array
           items:

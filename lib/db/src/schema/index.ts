@@ -22,6 +22,7 @@ export * from "./joinRequestRateLimits";
 export * from "./workouts";
 export * from "./aiMemories";
 export * from "./recipes";
+export * from "./recipeTags";
 export * from "./people";
 export * from "./mealRatings";
 export * from "./chatMessages";

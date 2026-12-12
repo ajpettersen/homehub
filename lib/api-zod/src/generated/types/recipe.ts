@@ -7,6 +7,7 @@
  */
 import type { RecipeAggregateRating } from './recipeAggregateRating';
 import type { RecipeIngredient } from './recipeIngredient';
+import type { RecipeMealType } from './recipeMealType';
 import type { RecipeSourceType } from './recipeSourceType';
 
 export interface Recipe {
@@ -26,5 +27,8 @@ export interface Recipe {
   prepMinutes?: number | null;
   cookMinutes?: number | null;
   sourceType?: RecipeSourceType;
+  /** When it's eaten; null until sorted (see POST /recipes/auto-tag). */
+  mealTypes?: RecipeMealType[] | null;
+  favorite?: boolean;
   createdAt: Date;
 }

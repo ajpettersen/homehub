@@ -5,6 +5,7 @@
  * HomeHub household management API
  * OpenAPI spec version: 0.1.0
  */
+import type { UpdateMealPlanEntryInputMealType } from './updateMealPlanEntryInputMealType';
 import type { UpdateMealPlanEntryInputRating } from './updateMealPlanEntryInputRating';
 
 export interface UpdateMealPlanEntryInput {
@@ -14,5 +15,18 @@ export interface UpdateMealPlanEntryInput {
      */
   meal?: string;
   rating?: UpdateMealPlanEntryInputRating;
+  /** @maxLength 2000 */
   notes?: string | null;
+  /** Move the meal to this week (a Monday). */
+  weekStart?: Date;
+  /**
+     * Move the meal to this day (0 = Sunday).
+     * @minimum 0
+     * @maximum 6
+     */
+  dayOfWeek?: number;
+  /** Move the meal to this slot. */
+  mealType?: UpdateMealPlanEntryInputMealType;
+  /** When moving onto a planned slot, trade places with that meal instead of answering 409. */
+  swap?: boolean;
 }

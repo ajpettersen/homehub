@@ -21,6 +21,8 @@ import type {
 
 import type {
   AdjustPointsInput,
+  AutoTagRecipes200,
+  AutoTagRecipesBody,
   ChildWallet,
   Chore,
   ChoreStatusResult,
@@ -5115,6 +5117,77 @@ export const useCreateRecipe = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getCreateRecipeMutationOptions(options));
+    }
+
+export const getAutoTagRecipesUrl = () => {
+
+
+
+
+  return `/api/recipes/auto-tag`
+}
+
+/**
+ * @summary Sort untagged recipes into breakfast/lunch/dinner/snack once (past meals, name, then AI)
+ */
+export const autoTagRecipes = async (autoTagRecipesBody: AutoTagRecipesBody, options?: RequestInit): Promise<AutoTagRecipes200> => {
+
+  return customFetch<AutoTagRecipes200>(getAutoTagRecipesUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(autoTagRecipesBody)
+  }
+);}
+
+
+
+
+
+export const getAutoTagRecipesMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof autoTagRecipes>>, TError,{data: BodyType<AutoTagRecipesBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof autoTagRecipes>>, TError,{data: BodyType<AutoTagRecipesBody>}, TContext> => {
+
+const mutationKey = ['autoTagRecipes'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof autoTagRecipes>>, {data: BodyType<AutoTagRecipesBody>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  autoTagRecipes(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AutoTagRecipesMutationResult = NonNullable<Awaited<ReturnType<typeof autoTagRecipes>>>
+    export type AutoTagRecipesMutationBody = BodyType<AutoTagRecipesBody>
+    export type AutoTagRecipesMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Sort untagged recipes into breakfast/lunch/dinner/snack once (past meals, name, then AI)
+ */
+export const useAutoTagRecipes = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof autoTagRecipes>>, TError,{data: BodyType<AutoTagRecipesBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof autoTagRecipes>>,
+        TError,
+        {data: BodyType<AutoTagRecipesBody>},
+        TContext
+      > => {
+      return useMutation(getAutoTagRecipesMutationOptions(options));
     }
 
 export const getUpdateRecipeUrl = (id: string,) => {

@@ -1574,6 +1574,19 @@ export const UpdateMealPlanEntryInputRating = {
   skip: 'skip',
 } as const;
 
+/**
+ * Move the meal to this slot.
+ */
+export type UpdateMealPlanEntryInputMealType = typeof UpdateMealPlanEntryInputMealType[keyof typeof UpdateMealPlanEntryInputMealType];
+
+
+export const UpdateMealPlanEntryInputMealType = {
+  breakfast: 'breakfast',
+  lunch: 'lunch',
+  dinner: 'dinner',
+  snack: 'snack',
+} as const;
+
 export interface UpdateMealPlanEntryInput {
   /**
      * @minLength 1
@@ -1581,7 +1594,20 @@ export interface UpdateMealPlanEntryInput {
      */
   meal?: string;
   rating?: UpdateMealPlanEntryInputRating;
+  /** @maxLength 2000 */
   notes?: string | null;
+  /** Move the meal to this week (a Monday). */
+  weekStart?: string;
+  /**
+     * Move the meal to this day (0 = Sunday).
+     * @minimum 0
+     * @maximum 6
+     */
+  dayOfWeek?: number;
+  /** Move the meal to this slot. */
+  mealType?: UpdateMealPlanEntryInputMealType;
+  /** When moving onto a planned slot, trade places with that meal instead of answering 409. */
+  swap?: boolean;
 }
 
 export type RecipeAggregateRating = typeof RecipeAggregateRating[keyof typeof RecipeAggregateRating] | null;
@@ -1612,6 +1638,16 @@ export interface RecipeIngredient {
   category?: string;
 }
 
+export type RecipeMealType = typeof RecipeMealType[keyof typeof RecipeMealType];
+
+
+export const RecipeMealType = {
+  breakfast: 'breakfast',
+  lunch: 'lunch',
+  dinner: 'dinner',
+  snack: 'snack',
+} as const;
+
 export interface Recipe {
   id: string;
   propertyId: string;
@@ -1629,6 +1665,9 @@ export interface Recipe {
   prepMinutes?: number | null;
   cookMinutes?: number | null;
   sourceType?: RecipeSourceType;
+  /** When it's eaten; null until sorted (see POST /recipes/auto-tag). */
+  mealTypes?: RecipeMealType[] | null;
+  favorite?: boolean;
   createdAt: string;
 }
 
@@ -1726,6 +1765,9 @@ export interface UpdateRecipeInput {
      */
   cookMinutes?: number | null;
   sourceType?: UpdateRecipeInputSourceType;
+  /** @maxItems 4 */
+  mealTypes?: RecipeMealType[];
+  favorite?: boolean;
 }
 
 export interface ExtractRecipeImageInput {
@@ -1912,9 +1954,20 @@ export interface UpdateMaintenanceTaskInput {
   timezone?: string;
 }
 
+export type MealSuggestionMealType = typeof MealSuggestionMealType[keyof typeof MealSuggestionMealType];
+
+
+export const MealSuggestionMealType = {
+  breakfast: 'breakfast',
+  lunch: 'lunch',
+  dinner: 'dinner',
+  snack: 'snack',
+} as const;
+
 export interface MealSuggestion {
   name: string;
   description: string;
+  mealType?: MealSuggestionMealType;
   usesIngredients?: string[];
   missingIngredients: string[];
 }
@@ -2212,6 +2265,15 @@ mealPlanId: string;
 
 export type GetRecipesParams = {
 propertyId: string;
+};
+
+export type AutoTagRecipesBody = {
+  propertyId: string;
+};
+
+export type AutoTagRecipes200 = {
+  tagged: number;
+  needsMigration: boolean;
 };
 
 export type UpdateUserProfile200 = {
