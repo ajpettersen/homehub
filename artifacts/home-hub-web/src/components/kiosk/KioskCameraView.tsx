@@ -40,6 +40,8 @@ function startRoot(): void {
 export function kioskCameraOpen(): boolean {
   return viewOpen;
 }
+/** The wall screen's frosted glass, as in pages/Kiosk.tsx and RingLiveView. */
+const GLASS = "border border-[hsl(var(--glow-a)/0.7)] bg-background/78 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-background/60";
 /** With nothing playing (ended, failed, or the picker untouched), the screen goes back by itself. */
 const IDLE_CLOSE_MS = 30_000;
 
@@ -179,41 +181,66 @@ function CameraOverlay() {
   }, [open, idle, camera, close]);
 
   // A still picture counts as nothing playing: it isn't left on the wall.
-  const onPhase = useCallback((phase: string) => setIdle(phase === "ended" || phase === "failed" || phase === "still"), []);
+  const [picture, setPicture] = useState(false);
+  const onPhase = useCallback((phase: string) => {
+    setIdle(phase === "ended" || phase === "failed" || phase === "still");
+    setPicture(phase === "live" || phase === "still");
+  }, []);
+  // This root sits outside the wall screen's own element, which is where "dark" is set (sunset to sunrise, or
+  // the family's setting), so read it from there: light by day and dark at night, like the rest of the screen.
+  const [dark, setDark] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const read = () => setDark(document.querySelector("#root .dark") !== null || document.documentElement.classList.contains("dark"));
+    read();
+    const timer = window.setInterval(read, 15_000);
+    return () => window.clearInterval(timer);
+  }, [open]);
+  const showing = camera !== null && picture;
 
   if (!open) return null;
   // Its own root on <body>, so no frosted card or tab bar can clip it.
   return (
-    <div className="fixed inset-0 z-[400] bg-black text-white" role="dialog" aria-modal="true" aria-label={camera ? `${camera.name} camera` : "Which camera?"} data-testid="kiosk-camera">
+    <div
+      // No picture yet: the wall screen itself, frosted, behind a glass card. With a picture: black around it.
+      className={`fixed inset-0 z-[400] transition-colors duration-300 ${dark ? "dark" : ""} ${showing ? "bg-black text-white" : "bg-background/45 text-foreground backdrop-blur-2xl dark:bg-black/55"}`}
+      role="dialog" aria-modal="true" aria-label={camera ? `${camera.name} camera` : "Which camera?"} data-testid="kiosk-camera">
       {camera ? (
         <RingLiveView key={camera.key} api="kiosk" camera={camera} big onPhase={onPhase} closeWhy={closeWhy} />
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-6 overflow-hidden px-6">
+        // Centred like the camera's own card: room for the X above on narrow screens (and the same below, so it
+        // stays in the middle); on wide ones the card ends well short of the X.
+        <div className="flex h-full w-full items-center justify-center overflow-hidden p-6 pt-24 min-[700px]:pb-24 min-[1100px]:py-6">
+          <div className={`${GLASS} flex max-h-full w-full max-w-4xl flex-col items-center gap-6 overflow-hidden rounded-3xl px-8 py-8`}>
           <p className="text-3xl font-semibold">Which camera?</p>
-          <div className="grid w-full max-w-5xl grid-cols-1 gap-3 min-[700px]:grid-cols-2 min-[700px]:gap-4">
+          <div className="grid w-full grid-cols-1 gap-3 min-[700px]:grid-cols-2 min-[700px]:gap-4">
             {choices.slice(0, 8).map(choice => (
               <button
                 key={choice.key}
                 type="button"
                 onClick={() => { closeWhy.current = "gone"; setCamera(choice); setIdle(false); }}
-                className="flex h-20 min-w-0 items-center gap-4 rounded-2xl bg-white/15 px-6 text-left text-2xl font-semibold active:bg-white/30"
+                className="flex h-20 min-w-0 items-center gap-4 rounded-2xl bg-foreground/[0.06] px-5 text-left text-2xl font-semibold active:bg-foreground/15"
               >
-                <Cctv className="h-8 w-8 shrink-0" />
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"><Cctv className="h-6 w-6" /></span>
                 <span className="min-w-0 truncate">{choice.name}</span>
               </button>
             ))}
+          </div>
           </div>
         </div>
       )}
       {/* One row, so the name, "Other camera" and the X can never overlap: a long name truncates. */}
       <div className="pointer-events-none absolute inset-x-4 top-4 flex items-center gap-3">
-        {camera && (
-          <p className="flex min-h-12 min-w-0 items-center rounded-full bg-black/60 px-5 text-xl font-semibold">
-            <span className="truncate">{camera.name}</span>
-          </p>
-        )}
+        {/* The name takes the left; "Other camera" and the X keep to the right, in the same place with or without it. */}
+        <div className="flex min-w-0 flex-1">
+          {camera && (
+            <p className={`flex min-h-12 min-w-0 items-center rounded-full bg-black/55 px-5 text-xl font-semibold text-white backdrop-blur-md transition-opacity duration-300 ${showing ? "" : "opacity-0"}`}>
+              <span className="truncate">{camera.name}</span>
+            </p>
+          )}
+        </div>
         {camera && choices.length > 1 && (
-          <button type="button" onClick={() => { closeWhy.current = "other"; setCamera(null); setIdle(true); }} className={`pointer-events-auto min-h-12 shrink-0 rounded-full bg-black/60 px-5 ring-1 ring-white/40 active:bg-white/30 ${KIOSK_TEXT.button}`}>
+          <button type="button" onClick={() => { closeWhy.current = "other"; setCamera(null); setIdle(true); }} className={`pointer-events-auto min-h-12 shrink-0 rounded-full bg-black/60 px-5 text-white ring-1 ring-white/40 active:bg-white/30 ${KIOSK_TEXT.button}`}>
             Other camera
           </button>
         )}

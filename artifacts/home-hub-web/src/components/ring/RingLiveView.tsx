@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2, Play, RefreshCw } from "lucide-react";
+import { AlertTriangle, Cctv, Play, RefreshCw } from "lucide-react";
 
 // A Ring camera, live. The browser makes a WebRTC offer that can only
 // RECEIVE VIDEO (no sound, nothing sent back), HomeHub's server passes it
@@ -25,6 +25,9 @@ const STUN: RTCIceServer[] = [{ urls: ["stun:stun.kinesisvideo.us-east-1.amazona
 const GATHER_MS = 2500;
 /** After Ring answers, how long the picture may take to appear before falling back to a still. */
 const FIRST_PICTURE_MS = 15_000;
+
+/** The wall screen's frosted glass (the same recipe as its cards in pages/Kiosk.tsx): the theme's page colour by day, dark at night. */
+const GLASS = "border border-[hsl(var(--glow-a)/0.7)] bg-background/78 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-background/60";
 
 const base = (api: "kiosk" | "app") => (api === "kiosk" ? "/api/kiosk/ring" : "/api/ring");
 
@@ -173,47 +176,72 @@ export function RingLiveView({ api, camera, big = false, onPhase, closeWhy }: {
   const phase = useRingView(api, camera.key, attempt, video, closeWhy);
   useEffect(() => { onPhase?.(phase.kind); }, [phase.kind, onPhase]);
 
-  const words = big ? "text-xl" : "text-base";
-  // The one line that says what is going on: a size up on the wall screen, to read from across the room.
-  const headline = big ? "text-2xl font-semibold" : "font-semibold";
-  const button = `inline-flex items-center justify-center gap-2 rounded-full bg-white font-semibold text-black shadow-lg active:scale-95 ${big ? "min-h-14 px-8 text-xl" : "min-h-11 px-5 text-base"}`;
   const again = () => setAttempt(value => value + 1);
+  // While there is no picture (connecting, ended, failed) the view is a frosted card, like the rest of the
+  // wall screen; `big` leaves what is behind it showing (the wall screen, blurred by its parent).
+  const picture = phase.kind === "live" || phase.kind === "still";
+  const title = big ? "text-3xl font-semibold" : "text-xl font-semibold";
+  const body = big ? "text-lg" : "text-sm";
+  const primary = `inline-flex items-center justify-center gap-2 rounded-full bg-primary font-semibold text-primary-foreground shadow-sm active:scale-95 ${big ? "min-h-14 px-8 text-lg" : "min-h-11 px-5 text-base"}`;
+  const overPicture = `inline-flex items-center justify-center gap-2 rounded-full bg-white font-semibold text-black shadow-lg active:scale-95 ${big ? "min-h-14 px-8 text-lg" : "min-h-11 px-5 text-base"}`;
+  const chip = big ? "h-20 w-20" : "h-14 w-14";
+  const icon = big ? "h-9 w-9" : "h-6 w-6";
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-black text-white" data-testid="ring-live-view" data-phase={phase.kind}>
-      {/* Muted always: a view is video only. */}
-      <video ref={video} muted playsInline autoPlay disablePictureInPicture className={`h-full w-full object-contain ${phase.kind === "live" || phase.kind === "connecting" ? "" : "hidden"}`} />
+    <div className={`relative h-full w-full overflow-hidden ${picture ? "bg-black text-white" : big ? "bg-transparent text-foreground" : "bg-muted text-foreground"}`} data-testid="ring-live-view" data-phase={phase.kind}>
+      {/* Muted always: a view is video only. Invisible until there is a picture, so nothing black flashes behind the card. */}
+      <video ref={video} muted playsInline autoPlay disablePictureInPicture className={`h-full w-full object-contain ${phase.kind === "live" ? "" : phase.kind === "connecting" ? "opacity-0" : "hidden"}`} />
       {phase.kind === "still" && <img src={phase.url} alt={`${camera.name}, latest picture`} className="h-full w-full object-contain" />}
 
-      {phase.kind === "connecting" && (
-        <div className={`absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center ${words}`} role="status">
-          <Loader2 className={`${big ? "h-12 w-12" : "h-8 w-8"} animate-spin`} />
-          <p className={`max-w-3xl ${headline}`}>Connecting to {camera.name}…</p>
-          <p className="text-white/70">A battery camera can take a few seconds to wake up.</p>
+      {!picture && (
+        <div className={`absolute inset-0 flex items-center justify-center ${big ? "p-6" : "p-3"}`}>
+          {/* One card for every no-picture state, the same size, so nothing jumps between them. */}
+          <div
+            className={`${GLASS} flex w-full flex-col items-center justify-center text-center ${big ? "max-w-xl gap-5 rounded-3xl px-10 py-10 min-h-[23.5rem]" : "h-full max-w-md gap-3 rounded-2xl px-5 py-4"}`}
+            role={phase.kind === "failed" ? "alert" : "status"}
+            data-testid="ring-view-card"
+          >
+            {/* Small (the app's Watch dialog): its title already has the name, and on a phone the box is short, so only the words and the button. */}
+            {phase.kind === "connecting" && (
+              <>
+                <span className={`relative flex ${chip} shrink-0 items-center justify-center`} aria-hidden>
+                  {/* A slow, soft pulse: two rings breathing out from the camera. */}
+                  <span className="absolute inset-0 animate-ping rounded-full bg-primary/25 [animation-duration:2.4s] motion-reduce:animate-none" />
+                  <span className="absolute inset-0 animate-ping rounded-full bg-primary/20 [animation-delay:1.2s] [animation-duration:2.4s] motion-reduce:animate-none" />
+                  <span className="relative flex h-full w-full items-center justify-center rounded-full bg-primary/15 text-primary"><Cctv className={icon} /></span>
+                </span>
+                {big && <p className={`max-w-full truncate ${title}`}>{camera.name}</p>}
+                <p className={`text-balance ${body} text-muted-foreground`}>Connecting… a battery camera can take a few seconds to wake up.</p>
+              </>
+            )}
+            {phase.kind === "ended" && (
+              <>
+                {big && <span className={`flex ${chip} shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary`} aria-hidden><Cctv className={icon} /></span>}
+                {big && <p className={`max-w-full truncate ${title}`}>{camera.name}</p>}
+                <p className={`${body} text-muted-foreground`}>The live view ended.</p>
+                <button type="button" className={primary} onClick={again} data-testid="ring-keep-watching"><Play className="h-5 w-5" /> Keep watching</button>
+              </>
+            )}
+            {phase.kind === "failed" && (
+              <>
+                {big && <span className={`flex ${chip} shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400`} aria-hidden><AlertTriangle className={icon} /></span>}
+                {big && <p className={`max-w-full truncate ${title}`}>{camera.name}</p>}
+                <p className={`line-clamp-3 ${body} text-muted-foreground`}>{phase.message}</p>
+                <button type="button" className={primary} onClick={again}><RefreshCw className="h-5 w-5" /> Try again</button>
+              </>
+            )}
+          </div>
         </div>
       )}
       {phase.kind === "live" && (
-        <p className={`absolute bottom-4 left-4 flex items-center gap-2 rounded-full bg-black/60 px-4 py-2 font-medium ${big ? "text-lg" : "text-sm"}`}>
+        <p className={`absolute bottom-4 left-4 flex items-center gap-2 rounded-full bg-black/55 px-4 py-2 font-medium backdrop-blur-md ${big ? "text-lg" : "text-sm"}`}>
           <span className="h-2.5 w-2.5 rounded-full bg-red-500" aria-hidden /> Live · <Countdown endsAt={phase.endsAt} />
         </p>
       )}
-      {phase.kind === "ended" && (
-        <div className={`absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center ${words}`}>
-          <p className={headline}>The live view ended.</p>
-          <button type="button" className={button} onClick={again} data-testid="ring-keep-watching"><Play className="h-5 w-5" /> Keep watching</button>
-        </div>
-      )}
       {phase.kind === "still" && (
-        <div className={`absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-center gap-x-5 gap-y-3 bg-black/70 px-6 py-4 text-center ${words}`}>
+        <div className={`absolute inset-x-4 bottom-4 mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-x-5 gap-y-3 rounded-3xl border border-white/15 bg-black/55 px-6 py-4 text-center text-white backdrop-blur-xl ${body}`}>
           <p>Live video couldn't connect. This is the camera's latest picture.</p>
-          <button type="button" className={button} onClick={again}><RefreshCw className="h-5 w-5" /> Try live again</button>
-        </div>
-      )}
-      {phase.kind === "failed" && (
-        <div className={`absolute inset-0 flex flex-col items-center justify-center gap-5 px-6 text-center ${words}`} role="alert">
-          <AlertTriangle className={`${big ? "h-12 w-12" : "h-8 w-8"} text-amber-400`} />
-          <p className={`max-w-xl ${headline}`}>{phase.message}</p>
-          <button type="button" className={button} onClick={again}><RefreshCw className="h-5 w-5" /> Try again</button>
+          <button type="button" className={overPicture} onClick={again}><RefreshCw className="h-5 w-5" /> Try live again</button>
         </div>
       )}
     </div>

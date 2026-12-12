@@ -1298,6 +1298,13 @@ record) on every route; connecting and disconnecting need a household admin
     7–9 s in, each time next to a stray follow-up request the AI refused.
     Every close is logged with one fixed word (`why`: x, ended, failed,
     other, idle, gone), so a dropped view can be told from a tap.
+  - **How it looks.** Until there is a picture (connecting, ended, failed,
+    the picker) the view is the wall screen itself, frosted, behind one
+    glass card of a fixed size, light by day and dark at night (its own
+    root is outside the wall screen's element, so it reads `#root .dark`);
+    with a picture it is black around the video. The X never moves. Keep
+    it that way rather than a flat backdrop (the owner found black with a
+    spinner "ancient", 2026-12-12).
   - Limits (in memory): 6 opens a minute, and a daily number a parent sets
     in Settings → Ring (default 40, 5 to 200) for the wall screen; the app
     has its own 200 a day. Every wall-screen look is an adults-only Activity
