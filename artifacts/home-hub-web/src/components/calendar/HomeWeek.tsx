@@ -1,6 +1,6 @@
 import { useMemo } from "react";
-import { Link } from "wouter";
-import { CalendarDays, ChevronRight } from "lucide-react";
+import { CalendarDays } from "lucide-react";
+import { HomeSectionHeading, HomeSectionLink } from "@/components/home/HomeParts";
 import { calendarColors, type CalendarColor } from "@/components/kiosk/KioskCalendar";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 import { layoutWeek, mondayOf, rangeLabel } from "./week";
@@ -19,20 +19,18 @@ export function HomeWeek({ className = "" }: { className?: string }) {
   const week = useMemo(() => layoutWeek(calendar?.events ?? [], mondayOf(today)), [calendar, today]);
   if (!calendar?.configured) return null;
   return (
-    <section className={`space-y-3 ${className}`} aria-labelledby="home-week-heading">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h2 id="home-week-heading" className="flex items-baseline gap-2">
-          <CalendarDays className="h-5 w-5 self-center text-primary" />
-          <span className="font-serif text-2xl font-bold text-foreground">This week</span>
-          <span className="text-sm font-semibold text-muted-foreground">{rangeLabel(week.days)}</span>
-        </h2>
-        <div className="order-last w-full sm:order-none sm:w-auto sm:flex-1"><WeekLegend week={week} colors={colors} /></div>
-        <Link href="/calendar" className="ml-auto inline-flex min-h-10 items-center gap-1 rounded-xl px-2 text-sm font-semibold text-primary hover:bg-primary/10 sm:ml-0">
-          Calendar <ChevronRight className="h-4 w-4" />
-        </Link>
-      </div>
-      <div className="hidden md:block"><WeekGrid week={week} colors={colors} now={now} today={today} maxPerDay={4} minHeight="10rem" /></div>
-      <div className="md:hidden"><DayList week={week} colors={colors} now={now} today={today} fromToday /></div>
+    <section className={`space-y-2.5 ${className}`} aria-labelledby="home-week-heading">
+      <HomeSectionHeading
+        id="home-week-heading"
+        icon={<CalendarDays />}
+        title={<><span className="md:hidden">Coming up</span><span className="hidden md:inline">This week</span></>}
+        extra={<span className="hidden text-sm text-muted-foreground sm:inline">{rangeLabel(week.days)}</span>}
+        action={<HomeSectionLink href="/calendar">Calendar</HomeSectionLink>}
+      />
+      <div className="hidden md:block"><WeekLegend week={week} colors={colors} /></div>
+      <div className="hidden md:block"><WeekGrid week={week} colors={colors} now={now} today={today} maxPerDay={4} minHeight="9rem" /></div>
+      {/* Phones: today and tomorrow; the Calendar tab has the rest. */}
+      <div className="md:hidden"><DayList week={week} colors={colors} now={now} today={today} fromToday limit={2} /></div>
     </section>
   );
 }

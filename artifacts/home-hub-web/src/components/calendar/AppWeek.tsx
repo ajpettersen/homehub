@@ -53,11 +53,12 @@ function whoFor(event: CalendarEvent): string {
   return event.people && event.people.length > 0 ? event.people.map(person => person.name).join(", ") : event.calendar;
 }
 
+// All-day and multi-day bars: a soft wash with the calendar's colour on the edge, like timed events, so the week stays calm.
 function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "openStart" | "openEnd">; colors: Map<string, CalendarColor>; className?: string }) {
   const color = colorOf(colors, bar.event);
   const rounding = `${bar.openStart ? "rounded-l-sm" : "rounded-l-lg"} ${bar.openEnd ? "rounded-r-sm" : "rounded-r-lg"}`;
   return (
-    <span style={color.vars} title={`${bar.event.title} (${whoFor(bar.event)})`} className={`flex min-w-0 items-center gap-1 px-2 text-xs font-medium ${color.bar} ${rounding} ${className}`}>
+    <span style={color.vars} title={`${bar.event.title} (${whoFor(bar.event)})`} className={`flex min-w-0 items-center gap-1 px-2 text-xs font-medium text-foreground ${color.soft} ${bar.openStart ? "" : `border-l-4 ${color.edge}`} ${rounding} ${className}`}>
       {bar.openStart && <ChevronLeft className="-ml-1 h-3.5 w-3.5 shrink-0 opacity-80" />}
       <span className="min-w-0 flex-1 truncate">{bar.event.title}</span>
       <PeopleDots event={bar.event} className="h-2 w-2" />
@@ -182,11 +183,13 @@ export function WeekGrid({ week, colors, now, today, maxPerDay, minHeight = "16r
 }
 
 /** Phones: one card per day. `fromToday` (Home) skips days already over. */
-export function DayList({ week, colors, now, today, fromToday = false }: { week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; fromToday?: boolean }) {
+export function DayList({ week, colors, now, today, fromToday = false, limit }: { week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; fromToday?: boolean; /** At most this many days (Home shows today and tomorrow). */ limit?: number }) {
+  const firstShown = fromToday ? Math.max(0, week.days.findIndex(day => day >= today)) : 0;
   return (
     <ol className="grid gap-3 lg:grid-cols-2">
       {week.days.map((day, index) => {
         if (fromToday && day < today) return null;
+        if (limit !== undefined && index >= firstShown + limit) return null;
         const isToday = day === today;
         const dayPast = day < today;
         const bars = barsOn(week, index);

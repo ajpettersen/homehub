@@ -43,7 +43,7 @@ export function useCabinSecurity() {
   return { snapshot, reload: load };
 }
 
-const STATE_LABEL: Record<SecurityState, string> = {
+export const STATE_LABEL: Record<SecurityState, string> = {
   off: "Off (disarmed)",
   home: "Armed: Home",
   away: "Armed: Away",
@@ -66,7 +66,7 @@ const ALERT_LABEL: Record<SecurityAlertKind, string> = {
   malfunction: "is malfunctioning",
 };
 
-const URGENT = new Set<SecurityAlertKind>(["alarm", "leak", "temperature", "smoke", "co"]);
+export const URGENT = new Set<SecurityAlertKind>(["alarm", "leak", "temperature", "smoke", "co"]);
 
 function AlertIcon({ kind }: { kind: SecurityAlertKind }) {
   const className = "h-4 w-4 shrink-0";

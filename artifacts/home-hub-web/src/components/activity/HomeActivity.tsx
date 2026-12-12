@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { formatDistanceToNowStrict } from "date-fns";
 import { Bell, CheckCheck, ChevronRight } from "lucide-react";
 import { personColor } from "@/lib/personColors";
+import { HomeSectionHeading } from "@/components/home/HomeParts";
 
 /** One line of Home → Activity (GET /api/activity, routes/activity.ts). */
 export interface ActivityItem {
@@ -44,7 +45,7 @@ export function timeAgo(iso: string, now = Date.now()): string {
  * groceries added, meals planned…), newest first, with a dot on what this
  * account hasn't seen yet. Parents also see money, points and kids' requests.
  */
-export function HomeActivity({ className = "" }: { className?: string }) {
+export function HomeActivity({ className = "", shownAtFirst = SHOWN_AT_FIRST }: { className?: string; /** Rows before "Show N more". */ shownAtFirst?: number }) {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
   const { data, isLoading, isError, refetch } = useQuery({
@@ -76,33 +77,28 @@ export function HomeActivity({ className = "" }: { className?: string }) {
 
   const items = data?.items ?? [];
   const unread = data?.unreadCount ?? 0;
-  const shown = expanded ? items : items.slice(0, SHOWN_AT_FIRST);
+  const shown = expanded ? items : items.slice(0, shownAtFirst);
 
   return (
-    <section className={`space-y-3 ${className}`} aria-labelledby="home-activity-heading">
-      <div className="flex items-center gap-2">
-        <h2 id="home-activity-heading" className="flex items-center gap-2">
-          <Bell className="h-5 w-5 text-primary" />
-          <span className="font-serif text-2xl font-bold text-foreground">Activity</span>
-          {unread > 0 && (
-            <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-bold text-primary-foreground" aria-label={`${unread} new`}>
-              {unread} new
-            </span>
-          )}
-        </h2>
-        {unread > 0 && (
+    <section className={`space-y-2.5 ${className}`} aria-labelledby="home-activity-heading">
+      <HomeSectionHeading
+        id="home-activity-heading"
+        icon={<Bell />}
+        title="Activity"
+        extra={unread > 0 ? <span className="rounded-full bg-primary/15 px-2 py-0.5 text-xs font-medium text-primary" aria-label={`${unread} new`}>{unread} new</span> : null}
+        action={unread > 0 ? (
           <button
             type="button"
             onClick={() => markRead.mutate()}
             disabled={markRead.isPending}
-            className="ml-auto inline-flex min-h-10 items-center gap-1 rounded-xl px-2 text-sm font-semibold text-primary hover:bg-primary/10 disabled:opacity-50"
+            className="inline-flex min-h-9 items-center gap-1 rounded-xl px-2 text-sm font-medium text-primary hover:bg-primary/10 disabled:opacity-50"
           >
-            <CheckCheck className="h-4 w-4" /> Mark all read
+            <CheckCheck className="h-4 w-4" /> Mark read
           </button>
-        )}
-      </div>
+        ) : null}
+      />
 
-      <div className="overflow-hidden rounded-2xl border border-border bg-card">
+      <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
         {isLoading ? (
           <div className="space-y-3 p-4" aria-hidden>
             {[0, 1, 2].map(i => <div key={i} className="hh-bone h-10 rounded-lg" />)}
@@ -123,14 +119,14 @@ export function HomeActivity({ className = "" }: { className?: string }) {
             {shown.map(item => <ActivityRow key={item.id} item={item} />)}
           </ul>
         )}
-        {items.length > SHOWN_AT_FIRST && (
+        {items.length > shownAtFirst && (
           <button
             type="button"
             onClick={() => setExpanded(open => !open)}
             className="flex min-h-11 w-full items-center justify-center border-t border-border text-sm font-semibold text-primary hover:bg-primary/5"
             aria-expanded={expanded}
           >
-            {expanded ? "Show less" : `Show ${items.length - SHOWN_AT_FIRST} more`}
+            {expanded ? "Show less" : `Show ${items.length - shownAtFirst} more`}
           </button>
         )}
       </div>
@@ -142,14 +138,14 @@ function ActivityRow({ item }: { item: ActivityItem }) {
   const body = (
     <div className="flex min-h-14 items-center gap-3 px-4 py-2.5">
       <span
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white shadow-[0_0_0_1px_rgba(0,0,0,0.15)]"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-white shadow-[0_0_0_1px_rgba(0,0,0,0.15)]"
         style={{ backgroundColor: personColor(item.actorColor) }}
         aria-hidden
       >
         {item.actorName.trim().charAt(0).toUpperCase() || "?"}
       </span>
       <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">
-        <span className="font-bold">{item.mine ? "You" : item.actorName}</span>{" "}
+        <span className="font-semibold">{item.mine ? "You" : item.actorName}</span>{" "}
         <span className="break-words">{item.text}</span>
       </p>
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
