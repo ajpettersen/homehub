@@ -250,6 +250,20 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     if (tab) showTabRef.current?.(tab);
   }, []);
 
+  // Someone taps the screen (another tab, a chore…) while it waits for a
+  // follow-up: they've chosen where to be, so don't move them afterwards.
+  // Talk itself is left out: tapping it there ends the conversation as usual.
+  const waitingForFollowUp = (phase.kind === "starting" || phase.kind === "listening") && phase.followUp !== undefined;
+  useEffect(() => {
+    if (!waitingForFollowUp) return;
+    const touched = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest("[data-kiosk-talk]")) return;
+      pendingTab.current = null;
+    };
+    document.addEventListener("click", touched, true);
+    return () => document.removeEventListener("click", touched, true);
+  }, [waitingForFollowUp]);
+
   const releaseMic = useCallback(() => {
     if (stopTimer.current !== null) window.clearTimeout(stopTimer.current);
     stopTimer.current = null;
@@ -759,6 +773,7 @@ export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wa
     return (
       <button
         type="button"
+        data-kiosk-talk=""
         onClick={onStop}
         aria-label={talking ? "Listening. Tap when you're done." : "Listening for anything else. Tap to stop."}
         className={`relative flex items-center justify-center rounded-[1.5rem] font-semibold text-white ${compact
@@ -777,6 +792,7 @@ export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wa
   return (
     <button
       type="button"
+      data-kiosk-talk=""
       onClick={listening ? onStop : onListen}
       aria-label={listening ? "Stop listening" : wakeLabel ? `Talk to the screen. ${wakeLabel}` : "Talk to the screen"}
       aria-pressed={listening}

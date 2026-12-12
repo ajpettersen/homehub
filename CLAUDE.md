@@ -404,7 +404,8 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     worked (`lib/kioskVoiceTab.ts`): music and rooms → Music, timers and
     reminders → Home, a chore or points → Chores, meals → Meals, the
     calendar → Calendar, a fantasy team → Teams. Never during a follow-up,
-    and not for chit-chat, the time or the date.
+    and not for chit-chat, the time or the date. Tapping anything but Talk
+    during the follow-up listen cancels it (they picked where to be).
   - The wake name works while the screen is talking and stops it (barge-in),
     except during a line that has the name in it. Alarms and chimes still
     pause listening.
