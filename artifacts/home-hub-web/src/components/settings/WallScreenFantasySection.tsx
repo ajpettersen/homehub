@@ -32,6 +32,9 @@ async function send(url: string, method: string, body?: unknown): Promise<{ ok: 
   return { ok: response.ok, body: await response.json().catch(() => null) as Record<string, unknown> | null };
 }
 
+/** A team the parent just pointed at (its link, or the account's own team): Settings asks whose it is. */
+interface TeamSuggestion { leagueRowId: number; teamId: number; alreadyAdded: boolean }
+
 const errorText = (body: Record<string, unknown> | null, fallback: string): string =>
   typeof body?.error === "string" ? body.error : fallback;
 
@@ -245,7 +248,7 @@ function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onCha
 }
 
 /** "Find my leagues": what the account is in this season, added with one tap. */
-function FindLeagues({ onAdded }: { onAdded: () => Promise<void> }) {
+function FindLeagues({ onAdded, onSuggest }: { onAdded: () => Promise<void>; onSuggest: (suggestion: TeamSuggestion) => void }) {
   const [found, setFound] = useState<FoundLeague[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -277,6 +280,8 @@ function FindLeagues({ onAdded }: { onAdded: () => Promise<void> }) {
     setBusy(null);
     if (!result?.ok) { setError(errorText(result?.body ?? null, "Couldn't add that league.")); return; }
     setFound(current => current?.map(item => (item === league ? { ...item, added: true } : item)) ?? null);
+    const id = Number(result.body?.id);
+    if (Number.isInteger(id) && league.teamId !== null) onSuggest({ leagueRowId: id, teamId: league.teamId, alreadyAdded: false });
     await onAdded();
   };
 
@@ -312,15 +317,48 @@ function FindLeagues({ onAdded }: { onAdded: () => Promise<void> }) {
   );
 }
 
-function LeagueCard({ league, members, onChanged }: { league: FantasyLeague; members: FantasyMember[]; onChanged: () => Promise<void> }) {
+function LeagueCard({ league, members, suggestion, onSuggestionDone, onChanged }: {
+  league: FantasyLeague;
+  members: FantasyMember[];
+  suggestion: TeamSuggestion | null;
+  onSuggestionDone: () => void;
+  onChanged: () => Promise<void>;
+}) {
   const [picks, setPicks] = useState<Record<number, string>>(() =>
     Object.fromEntries(league.picks.map(pick => [pick.familyMemberId, String(pick.teamId)])));
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [whose, setWhose] = useState("");
 
+  // Only when the saved picks really change: a reload after adding another league
+  // must not wipe a choice made here that hasn't been saved yet.
+  const savedPicks = JSON.stringify(league.picks.map(pick => [pick.familyMemberId, pick.teamId]));
   useEffect(() => {
     setPicks(Object.fromEntries(league.picks.map(pick => [pick.familyMemberId, String(pick.teamId)])));
-  }, [league.picks]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedPicks]);
+
+  const unsaved = JSON.stringify(Object.entries(picks).filter(([, teamId]) => teamId !== "")
+    .map(([member, teamId]) => [Number(member), Number(teamId)]).sort((a, b) => a[0] - b[0]))
+    !== JSON.stringify(league.picks.map(pick => [pick.familyMemberId, pick.teamId]).sort((a, b) => a[0] - b[0]));
+
+  const suggestedTeam = suggestion ? league.teams.find(team => team.id === suggestion.teamId) ?? null : null;
+  const holder = suggestion ? members.find(member => picks[member.id] === String(suggestion.teamId)) : undefined;
+
+  /** Saves one person's team and keeps everyone else's (the server merges). */
+  const saveOne = async () => {
+    if (!suggestion || !whose) return;
+    setBusy("one");
+    setMessage(null);
+    const result = await send(`/api/fantasy/leagues/${league.id}/picks`, "PATCH", { familyMemberId: Number(whose), teamId: suggestion.teamId }).catch(() => null);
+    setBusy(null);
+    if (!result?.ok) { setMessage({ ok: false, text: errorText(result?.body ?? null, "Couldn't save that team.") }); return; }
+    const name = members.find(member => String(member.id) === whose)?.name ?? "Their";
+    setMessage({ ok: true, text: `Saved ${name}'s team. Everyone else's teams are unchanged.` });
+    setWhose("");
+    onSuggestionDone();
+    await onChanged();
+  };
 
   const savePicks = async () => {
     setBusy("picks");
@@ -335,7 +373,10 @@ function LeagueCard({ league, members, onChanged }: { league: FantasyLeague; mem
   };
 
   const remove = async () => {
-    if (!window.confirm(`Stop showing ${league.name || "this league"} on the wall screen?`)) return;
+    const picked = league.picks.length;
+    if (!window.confirm(`Stop showing ${league.name || "this league"} on the wall screen?${picked > 0
+      ? ` The ${picked === 1 ? "team picked" : `${picked} teams picked`} in it will be forgotten too. To add another person's team, pick it in this league instead.`
+      : ""}`)) return;
     setBusy("remove");
     const result = await send(`/api/fantasy/leagues/${league.id}`, "DELETE").catch(() => null);
     setBusy(null);
@@ -367,6 +408,32 @@ function LeagueCard({ league, members, onChanged }: { league: FantasyLeague; mem
         </p>
       )}
 
+      {suggestion && suggestedTeam && (
+        <div className="space-y-2 rounded-lg border border-primary/40 bg-primary/5 p-3" data-testid="fantasy-whose-team">
+          <p className="text-sm font-semibold">
+            {suggestion.alreadyAdded ? "This league is already here. " : ""}Whose team is {suggestedTeam.name}?
+          </p>
+          {holder && <p className="text-xs text-muted-foreground">It's picked for {holder.name} now.</p>}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <select
+              value={whose}
+              onChange={event => setWhose(event.target.value)}
+              className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm sm:flex-1"
+              aria-label={`Whose team is ${suggestedTeam.name}`}
+            >
+              <option value="">Choose a person…</option>
+              {members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+            </select>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" onClick={() => void saveOne()} disabled={busy !== null || !whose}>
+                {busy === "one" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Save
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={onSuggestionDone} disabled={busy !== null}>Not now</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {teamOptions.length > 0 && (
         <div className="space-y-2">
           <p className="text-sm font-semibold">Whose team is whose</p>
@@ -394,6 +461,7 @@ function LeagueCard({ league, members, onChanged }: { league: FantasyLeague; mem
           <Button type="button" size="sm" onClick={() => void savePicks()} disabled={busy !== null || league.teams.length === 0}>
             {busy === "picks" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Save teams
           </Button>
+          {unsaved && <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">Not saved yet: press Save teams.</p>}
         </div>
       )}
 
@@ -412,6 +480,7 @@ export function WallScreenFantasySection() {
   const [showLink, setShowLink] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+  const [suggestion, setSuggestion] = useState<TeamSuggestion | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -433,6 +502,11 @@ export function WallScreenFantasySection() {
     setAdding(false);
     if (!result?.ok) { setAddError(errorText(result?.body ?? null, "Couldn't add that league.")); return; }
     setLink("");
+    const id = Number(result.body?.id);
+    const teamId = Number(result.body?.suggestedTeamId);
+    if (Number.isInteger(id) && Number.isInteger(teamId) && result.body?.suggestedTeamId !== null) {
+      setSuggestion({ leagueRowId: id, teamId, alreadyAdded: result.body?.alreadyAdded === true });
+    }
     await load();
   };
 
@@ -451,10 +525,17 @@ export function WallScreenFantasySection() {
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
 
       {data && <AccountCard account={data.account} onChanged={load} />}
-      {data && accountUsable && <FindLeagues onAdded={load} />}
+      {data && accountUsable && <FindLeagues onAdded={load} onSuggest={setSuggestion} />}
 
       {data?.leagues.map(league => (
-        <LeagueCard key={league.id} league={league} members={data.members} onChanged={load} />
+        <LeagueCard
+          key={league.id}
+          league={league}
+          members={data.members}
+          suggestion={suggestion?.leagueRowId === league.id ? suggestion : null}
+          onSuggestionDone={() => setSuggestion(null)}
+          onChanged={load}
+        />
       ))}
 
       {data && (showLink || !accountUsable ? (
@@ -468,7 +549,8 @@ export function WallScreenFantasySection() {
               onChange={event => setLink(event.target.value)}
             />
             <span className="block text-xs text-muted-foreground">
-              Open the league on ESPN's website and copy the address. A private league needs the ESPN account above;
+              Open the league or a team on ESPN's website and copy the address. For a second person's team in a league
+              that's already here, paste their team's link too, or pick it in the league below. A private league needs the ESPN account above;
               a league that's "viewable to the public" (LM Tools → Basic Settings) works without it.
             </span>
           </label>

@@ -27,6 +27,7 @@ import {
   markAccountNeedsReconnect,
   saveAccount,
   savePicks,
+  type StoredLeague,
 } from "../lib/espnFantasyLeagues";
 import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 import { normalizeSignIn, noteWrongPassword, pauseSignIn, signInPausedFor, signInToEspn } from "../lib/espnSignIn";
@@ -345,6 +346,17 @@ router.post("/fantasy/leagues", async (req, res) => {
       res.status(422).json({ error: `Football and baseball leagues work on the wall screen so far, and that's a ${SPORT_NAMES[sport]} league.` });
       return;
     }
+    // A league that's already here: a link to another of its teams (a second kid in the same
+    // league) isn't an error. Settings asks whose team it is and keeps everyone else's.
+    const followed = (await listLeagues(scope.householdId)).find(league => league.sport === sport && league.leagueId === leagueId);
+    if (followed) {
+      if (suggestedTeamId !== null) {
+        res.json({ id: followed.id, alreadyAdded: true, suggestedTeamId });
+        return;
+      }
+      res.status(409).json({ error: "That league is already on the wall screen. Pick each person's team in it below." });
+      return;
+    }
     if (!takeVoiceSlot(ESPN_CHECK_LIMITS, scope.householdId)) return tooMany(res);
     const account = await loadAccount(scope.householdId);
     // Never marks the account: a wrong link to a league it isn't in is the usual reason ESPN says no here.
@@ -374,7 +386,39 @@ router.post("/fantasy/leagues", async (req, res) => {
   }
 });
 
-/** PUT /api/fantasy/leagues/:id/picks {picks: [{familyMemberId, teamId}]} — which team is whose. */
+type Pick = { familyMemberId: number; teamId: number };
+
+/** Checks every pick against the family and the league's teams on ESPN, then saves them as the league's whole list. */
+async function checkAndSavePicks(req: Request, res: Response, householdId: number, league: StoredLeague, picks: Pick[]) {
+  if (new Set(picks.map(pick => pick.familyMemberId)).size !== picks.length) {
+    res.status(400).json({ error: "Each person can have one team per league." });
+    return;
+  }
+  const members = await db.select({ id: familyMembersTable.id, role: familyMembersTable.role })
+    .from(familyMembersTable).where(eq(familyMembersTable.householdId, householdId));
+  const allowed = new Set(members.filter(member => member.role !== "pet").map(member => member.id));
+  if (picks.some(pick => !allowed.has(pick.familyMemberId))) {
+    res.status(400).json({ error: "That person isn't in your family." });
+    return;
+  }
+  const account = await loadAccount(householdId);
+  const result = await fetchLeagueWithAccount(householdId, account, league);
+  if (!result.snapshot) {
+    logEspnFailure(req, "ESPN league didn't load when saving picks", league.sport, result);
+    const problem = result.problem ?? "unavailable";
+    res.status(problem === "unavailable" ? 502 : 422).json({ error: settingsProblemMessage(problem, result.failure), problem });
+    return;
+  }
+  const teams = new Map(result.snapshot.teams.map(team => [team.id, team]));
+  if (picks.some(pick => !teams.has(pick.teamId))) {
+    res.status(400).json({ error: "That team isn't in this league." });
+    return;
+  }
+  await savePicks(householdId, league.id, picks.map(pick => ({ ...pick, teamName: teams.get(pick.teamId)!.name })), result.snapshot.leagueName);
+  res.json({ ok: true });
+}
+
+/** PUT /api/fantasy/leagues/:id/picks {picks: [{familyMemberId, teamId}]} — which team is whose: the whole list. */
 router.put("/fantasy/leagues/:id/picks", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
@@ -395,34 +439,42 @@ router.put("/fantasy/leagues/:id/picks", async (req, res) => {
       res.status(400).json({ error: "Send { picks: [{ familyMemberId, teamId }] }." });
       return;
     }
-    if (new Set(picks.map(pick => pick.familyMemberId)).size !== picks.length) {
-      res.status(400).json({ error: "Each person can have one team per league." });
-      return;
-    }
-    const members = await db.select({ id: familyMembersTable.id, role: familyMembersTable.role })
-      .from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId));
-    const allowed = new Set(members.filter(member => member.role !== "pet").map(member => member.id));
-    if (picks.some(pick => !allowed.has(pick.familyMemberId))) {
-      res.status(400).json({ error: "That person isn't in your family." });
-      return;
-    }
-    const account = await loadAccount(scope.householdId);
-    const result = await fetchLeagueWithAccount(scope.householdId, account, league);
-    if (!result.snapshot) {
-      logEspnFailure(req, "ESPN league didn't load when saving picks", league.sport, result);
-      const problem = result.problem ?? "unavailable";
-      res.status(problem === "unavailable" ? 502 : 422).json({ error: settingsProblemMessage(problem, result.failure), problem });
-      return;
-    }
-    const teams = new Map(result.snapshot.teams.map(team => [team.id, team]));
-    if (picks.some(pick => !teams.has(pick.teamId))) {
-      res.status(400).json({ error: "That team isn't in this league." });
-      return;
-    }
-    await savePicks(scope.householdId, id, picks.map(pick => ({ ...pick, teamName: teams.get(pick.teamId)!.name })), result.snapshot.leagueName);
-    res.json({ ok: true });
+    await checkAndSavePicks(req, res, scope.householdId, league, picks);
   } catch (err) {
     failed(req, res, err, "Failed to save fantasy team picks");
+  }
+});
+
+/**
+ * PATCH /api/fantasy/leagues/:id/picks {familyMemberId, teamId} — one person's team
+ * (teamId null clears it). Everyone else's picks in the league stay as they are.
+ */
+router.patch("/fantasy/leagues/:id/picks", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const id = leagueRowId(req.params.id);
+    const league = id ? await findLeague(scope.householdId, id) : null;
+    if (!id || !league) {
+      res.status(404).json({ error: "That league isn't on the wall screen." });
+      return;
+    }
+    const familyMemberId = Number(req.body?.familyMemberId);
+    const teamId = req.body?.teamId === null ? null : Number(req.body?.teamId);
+    if (!Number.isInteger(familyMemberId) || (teamId !== null && !Number.isInteger(teamId))) {
+      res.status(400).json({ error: "Send { familyMemberId, teamId }." });
+      return;
+    }
+    const others = league.picks.filter(pick => pick.familyMemberId !== familyMemberId)
+      .map(pick => ({ familyMemberId: pick.familyMemberId, teamId: pick.teamId }));
+    const picks = teamId === null ? others : [...others, { familyMemberId, teamId }];
+    if (picks.length > MAX_PICKS_PER_LEAGUE) {
+      res.status(422).json({ error: "That's the most people one league can show." });
+      return;
+    }
+    await checkAndSavePicks(req, res, scope.householdId, league, picks);
+  } catch (err) {
+    failed(req, res, err, "Failed to save a fantasy team pick");
   }
 });
 

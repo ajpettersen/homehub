@@ -39,6 +39,7 @@
     "test:spotify-client": "node ./test/run-test.mjs spotify-client.test.ts",
     "test:spotify-player": "node ./test/run-test.mjs spotify-player.test.ts",
     "test:espn-fantasy": "node ./test/run-test.mjs espn-fantasy.test.ts",
+    "test:espn-fantasy-settings": "node ./test/run-test.mjs espn-fantasy-settings.integration.ts",
     "test:music-search": "node ./test/run-test.mjs music-search.test.ts",
     "test:calendar-sorting": "node ./test/run-test.mjs calendar-sorting.test.ts",
     "test:calendar-people": "node ./test/run-test.mjs calendar-people.test.ts",
