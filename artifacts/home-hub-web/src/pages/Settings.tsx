@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Bone } from "@/components/brand/PageSkeleton";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import {
   useGetFamilyMembers,
@@ -427,7 +428,7 @@ export default function Settings() {
           )}
           {propertiesLoading && (
             <div className="space-y-2 py-2" role="status" aria-label="Loading properties">
-              {[1, 2].map(index => <div key={index} className="h-20 animate-pulse rounded-xl bg-muted" />)}
+              {[1, 2].map(index => <Bone key={index} className="h-20" />)}
             </div>
           )}
           {propertiesError && (

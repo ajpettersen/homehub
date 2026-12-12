@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CardBones, PageSkeleton } from "@/components/brand/PageSkeleton";
 import { personStyle } from "@/lib/personColors";
 import { Link } from "wouter";
 import { AlertTriangle, Loader2, Settings as SettingsIcon, Trophy } from "lucide-react";
@@ -160,9 +161,9 @@ export default function TeamsPage() {
       </div>
 
       {data === null ? (
-        <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground" role="status">
-          <Loader2 className="h-5 w-5 animate-spin" /> Loading teams…
-        </div>
+        <PageSkeleton label="Loading teams…">
+          <div className="grid gap-4 sm:grid-cols-2">{[0, 1].map(index => <CardBones key={index} lines={3} />)}</div>
+        </PageSkeleton>
       ) : data.teams.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-border bg-card px-6 py-12 text-center">
           <Trophy className="mx-auto mb-3 h-10 w-10 text-muted-foreground/50" />

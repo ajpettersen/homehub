@@ -83,7 +83,7 @@ export function Cookbook({
   }, [focusRecipeName, recipes]);
 
   if (isLoading) {
-    return <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[1, 2, 3].map(i => <div key={i} className="h-28 animate-pulse rounded-2xl bg-muted" />)}</div>;
+    return <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[1, 2, 3].map(i => <div key={i} className="h-28 hh-bone rounded-2xl" />)}</div>;
   }
 
   const all = (recipes ?? []).filter(recipe => !hidden.has(recipe.id));

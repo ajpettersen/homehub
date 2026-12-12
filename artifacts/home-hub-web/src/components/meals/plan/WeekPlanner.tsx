@@ -60,7 +60,7 @@ export function WeekPlanner({ monday, meals, loading, ...handlers }: { monday: D
               <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground">{format(date, "MMM d")}<ChevronRight className="h-4 w-4" /></span>
             </button>
             {loading ? (
-              <div className="h-16 animate-pulse rounded-xl bg-muted" />
+              <div className="h-16 hh-bone rounded-xl" />
             ) : (
               <ul className="divide-y divide-border/50">
                 {MEAL_SLOTS.map(slot => {
@@ -106,7 +106,7 @@ function SlotRow({ slot, days, meals, loading, handlers }: {
       <div className="flex items-center text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{SLOT_LABEL[slot]}</div>
       {days.map(({ day, index, isToday }) => {
         const meal = mealFor(meals, index, slot);
-        if (loading) return <div key={day} className={`${tall} animate-pulse rounded-xl bg-muted`} />;
+        if (loading) return <div key={day} className={`${tall} hh-bone rounded-xl`} />;
         if (!meal) {
           return (
             <button

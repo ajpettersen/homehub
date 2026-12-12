@@ -236,7 +236,7 @@ export function ExerciseLibrary({ onUseExercise, onUseRoutine }: { onUseExercise
   if (isLoading) {
     return (
       <div className="space-y-4">
-        {[1, 2, 3].map(i => <div key={i} className="h-16 bg-muted rounded-xl animate-pulse" />)}
+        {[1, 2, 3].map(i => <div key={i} className="h-16 rounded-xl hh-bone" />)}
       </div>
     );
   }

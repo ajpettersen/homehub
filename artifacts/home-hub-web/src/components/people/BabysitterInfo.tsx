@@ -188,7 +188,7 @@ export function BabysitterInfoEditor({ people }: { people: Person[] }) {
       </div>
     );
   }
-  if (!data) return <div className="h-64 animate-pulse rounded-2xl bg-muted" />;
+  if (!data) return <div className="h-64 hh-bone rounded-2xl" />;
   const canEdit = data.canEdit;
   const picked = new Map(contacts.map(contact => [contact.personId, contact]));
   const change = () => { setDirty(true); setMessage(null); };

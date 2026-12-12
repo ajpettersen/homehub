@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PageSkeleton, RowBones } from "@/components/brand/PageSkeleton";
 import { ChevronDown, History, Loader2, RotateCcw } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { loadHistory, repeatMealWeek, reuseGroceryList, type HistoryEntry } from "./kitchenHistoryApi";
@@ -81,7 +82,7 @@ export function KitchenHistoryDialog({ open, onOpenChange, kind, propertyId, cur
 
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
         {needsMigration && <p className="rounded-xl bg-muted p-3 text-xs text-muted-foreground">Cleared {kind === "groceries" ? "lists" : "weeks"} will start showing here after the next update.</p>}
-        {entries === null && !error && <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>}
+        {entries === null && !error && <PageSkeleton label="Loading…" className="py-2"><RowBones rows={3} /></PageSkeleton>}
         {entries?.length === 0 && (
           <p className="py-6 text-center text-sm text-muted-foreground">
             {kind === "groceries" ? "Nothing yet. When you clear a list, it's kept here." : "No past weeks yet."}

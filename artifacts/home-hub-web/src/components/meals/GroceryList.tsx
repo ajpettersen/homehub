@@ -1,4 +1,5 @@
 import React, { useState, useRef } from "react";
+import { PageSkeleton, RowBones } from "@/components/brand/PageSkeleton";
 import {
   useGetGroceryLists, getGetGroceryListsQueryKey,
   useCreateGroceryList,
@@ -372,9 +373,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
 
   if (storesLoading) {
     return (
-      <div className="flex items-center gap-2 text-muted-foreground py-8 justify-center">
-        <Loader2 className="w-5 h-5 animate-spin" /> Loading stores...
-      </div>
+      <PageSkeleton label="Loading stores…"><RowBones rows={4} /></PageSkeleton>
     );
   }
 

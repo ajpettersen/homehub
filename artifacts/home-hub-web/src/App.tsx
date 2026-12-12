@@ -13,6 +13,7 @@ import { useHomeHubSignOut } from '@/hooks/useHomeHubSignOut';
 
 import Onboarding from '@/pages/Onboarding';
 import AssistantPage from "@/pages/Assistant";
+import { BrandedSplash } from "@/components/brand/BrandedSplash";
 import Dashboard from '@/pages/Dashboard';
 import Chores from '@/pages/Chores';
 import Kitchen from '@/pages/Kitchen';
@@ -105,9 +106,7 @@ function OnboardingGate({ children }: { children: React.ReactNode }) {
 
   if (isLoading || !me) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <p className="text-sm text-muted-foreground">Loading your account…</p>
-      </div>
+      <BrandedSplash label="Loading your account…" />
     );
   }
 
@@ -132,9 +131,7 @@ function SetupRerun() {
 
   if (!me) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <p className="text-sm text-muted-foreground">Loading household setup…</p>
-      </div>
+      <BrandedSplash label="Loading household setup…" />
     );
   }
 
@@ -156,9 +153,7 @@ function AuthenticatedApp() {
 
   if (!isLoaded && !previewMode) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
-        <p className="text-sm text-muted-foreground">Loading HomeHub…</p>
-      </div>
+      <BrandedSplash label="Loading HomeHub…" />
     );
   }
 

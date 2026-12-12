@@ -48,7 +48,7 @@ export function AiMemorySection() {
   };
 
   if (loading) return (
-    <div className="space-y-2">{[1,2,3].map(i => <div key={i} className="h-10 bg-muted animate-pulse rounded-xl" />)}</div>
+    <div className="space-y-2">{[1,2,3].map(i => <div key={i} className="h-10 hh-bone rounded-xl" />)}</div>
   );
 
   if (memories.length === 0) return (

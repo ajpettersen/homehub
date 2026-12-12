@@ -147,7 +147,7 @@ export function FamilyLinkingSection({ familyMembers }: { familyMembers: any[] }
               </button>
             )}
 
-            {invitesLoading && <div className="h-10 animate-pulse rounded-xl bg-muted" />}
+            {invitesLoading && <div className="h-10 hh-bone rounded-xl" />}
             {!invitesLoading && activeInvites.length > 0 && (
               <div className="mt-4 border-t border-border pt-4">
                 <p className="text-xs font-bold text-muted-foreground mb-3 uppercase tracking-wider">Active invites</p>
@@ -176,7 +176,7 @@ export function FamilyLinkingSection({ familyMembers }: { familyMembers: any[] }
           <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Pending join requests</h3>
           <p className="mt-1 text-xs text-muted-foreground">Approve only accounts you recognize. Account emails are never shown here.</p>
           <div className="mt-3 space-y-3">
-            {joinRequestsLoading && <div className="h-20 animate-pulse rounded-xl bg-muted" />}
+            {joinRequestsLoading && <div className="h-20 hh-bone rounded-xl" />}
             {!joinRequestsLoading && pendingRequests.length === 0 && (
               <p className="rounded-xl bg-muted/50 p-4 text-sm text-muted-foreground">No one is waiting for approval.</p>
             )}

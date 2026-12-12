@@ -241,7 +241,7 @@ export function StoresSection({ canEdit }: { canEdit: boolean }) {
           </div>
         )}
 
-        {isLoading && <div className="py-2 flex flex-col gap-2">{[1,2].map(i => <div key={i} className="h-16 bg-muted animate-pulse rounded-xl" />)}</div>}
+        {isLoading && <div className="py-2 flex flex-col gap-2">{[1,2].map(i => <div key={i} className="h-16 hh-bone rounded-xl" />)}</div>}
 
         {!isLoading && stores?.length === 0 && !adding && (
           <div className="text-center py-6 px-4 bg-muted/30 rounded-xl border border-dashed border-border">

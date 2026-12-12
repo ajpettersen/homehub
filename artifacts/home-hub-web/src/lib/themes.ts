@@ -273,6 +273,8 @@ export function themeCss(theme: AppTheme): string {
 
 const STYLE_ID = "homehub-theme";
 const CACHE_KEY = "homehub-theme";
+/** Read by index.html's inline splash script: keep the two in step. */
+const SPLASH_KEY = "homehub-splash";
 
 /** Puts the theme on the page, and remembers it so the next load starts in it (no flash). */
 export function applyTheme(id: string | null | undefined): AppTheme {
@@ -286,7 +288,12 @@ export function applyTheme(id: string | null | undefined): AppTheme {
   const css = themeCss(theme);
   if (style.textContent !== css) style.textContent = css;
   document.documentElement.dataset.theme = theme.id;
-  try { window.localStorage.setItem(CACHE_KEY, theme.id); } catch { /* storage off: fine */ }
+  try {
+    window.localStorage.setItem(CACHE_KEY, theme.id);
+    // The colours index.html's splash needs before any script or CSS loads.
+    const pick = (t: ThemeTokens) => [t.background, t.foreground, t.primary, t.primaryForeground, t.glowA, t.glowB];
+    window.localStorage.setItem(SPLASH_KEY, JSON.stringify({ light: pick(theme.light), dark: pick(theme.dark) }));
+  } catch { /* storage off: fine */ }
   return theme;
 }
 

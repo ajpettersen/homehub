@@ -465,9 +465,9 @@ function WorkoutDetailCard({ workout, showMember }: { workout: any; showMember?:
             <h4 className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-3">Exercises</h4>
             
             {isLoading ? (
-              <div className="animate-pulse space-y-2">
-                <div className="h-14 bg-muted rounded-lg w-full"></div>
-                <div className="h-14 bg-muted rounded-lg w-full"></div>
+              <div className="space-y-2">
+                <div className="hh-bone h-14 rounded-lg w-full"></div>
+                <div className="hh-bone h-14 rounded-lg w-full"></div>
               </div>
             ) : detail?.exercises?.length === 0 ? (
               <p className="text-sm text-muted-foreground bg-muted/30 p-3 rounded-lg border border-border/50 text-center">

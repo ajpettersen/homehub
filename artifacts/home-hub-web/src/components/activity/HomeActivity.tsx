@@ -105,7 +105,7 @@ export function HomeActivity({ className = "" }: { className?: string }) {
       <div className="overflow-hidden rounded-2xl border border-border bg-card">
         {isLoading ? (
           <div className="space-y-3 p-4" aria-hidden>
-            {[0, 1, 2].map(i => <div key={i} className="h-10 animate-pulse rounded-lg bg-muted" />)}
+            {[0, 1, 2].map(i => <div key={i} className="hh-bone h-10 rounded-lg" />)}
           </div>
         ) : isError ? (
           <div className="flex items-center justify-between gap-3 p-4 text-sm text-muted-foreground" role="alert">

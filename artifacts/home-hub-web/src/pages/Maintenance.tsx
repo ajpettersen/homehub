@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { RowBones } from "@/components/brand/PageSkeleton";
 import { personStyle } from "@/lib/personColors";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import {
@@ -951,7 +952,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
       {/* Tasks */}
       {isLoading ? (
         <div className="space-y-3">
-          {[1,2,3,4,5].map(i => <div key={i} className="h-20 bg-muted rounded-2xl animate-pulse" />)}
+          <RowBones rows={5} />
         </div>
       ) : filteredTasks.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-20 border-2 border-dashed border-border rounded-3xl bg-card text-center px-4">

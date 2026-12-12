@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { CardBones } from "@/components/brand/PageSkeleton";
 import { useLocation, useSearch } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { useActiveMember } from "@/context/ActiveMemberContext";
@@ -225,7 +226,7 @@ export default function Workouts() {
         {activeTab === "history" && (
           isLoading ? (
             <div className="space-y-4">
-              {[1, 2, 3].map(i => <div key={i} className="h-24 bg-muted rounded-2xl animate-pulse" />)}
+              {[1, 2, 3].map(i => <CardBones key={i} lines={2} />)}
             </div>
           ) : isError ? (
             <div className="bg-destructive/10 p-6 rounded-3xl text-center border-2 border-dashed border-destructive/30">

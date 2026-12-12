@@ -382,7 +382,7 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
   };
 
   if (prefLoading) {
-    return <div className="animate-pulse h-64 bg-muted rounded-3xl" />;
+    return <div className="hh-bone h-64 rounded-3xl" />;
   }
 
   return (

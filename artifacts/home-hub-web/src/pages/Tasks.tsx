@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Bone, CardBones, PageSkeleton } from "@/components/brand/PageSkeleton";
 import { useLocation, useSearch } from "wouter";
 import { 
   useGetTodoLists, getGetTodoListsQueryKey, 
@@ -143,7 +144,9 @@ export default function Tasks() {
           </div>
 
           {loadingLists ? (
-            <div className="p-8 font-serif text-xl text-muted-foreground animate-pulse">Loading tasks...</div>
+            <PageSkeleton label="Loading tasks…">
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map(index => <CardBones key={index} lines={4} />)}</div>
+            </PageSkeleton>
           ) : listsFailed || !lists ? (
             <div className="flex min-h-[50vh] flex-col items-center justify-center rounded-3xl border-2 border-dashed border-destructive/30 bg-card px-5 py-12 text-center" role="alert">
               <CheckSquare className="mb-3 h-10 w-10 text-destructive" />
@@ -395,8 +398,8 @@ function TodoListCard({ list, isFirst }: { list: any; isFirst: boolean }) {
       <CardContent className="flex-1 space-y-2 overflow-visible p-3 sm:p-4">
         {listActionError && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">{listActionError}</p>}
         {isLoading ? (
-          <div className="animate-pulse space-y-2">
-            {[1,2].map(i => <div key={i} className="h-12 bg-muted rounded-lg w-full"></div>)}
+          <div className="space-y-2" aria-busy="true">
+            {[1, 2].map(i => <Bone key={i} className="h-12 w-full rounded-lg" />)}
           </div>
         ) : itemsFailed || !items ? (
           <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-center" role="alert">
