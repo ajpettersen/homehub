@@ -134,6 +134,7 @@ router.put("/fantasy/account", async (req, res) => {
       const [league] = await listLeagues(scope.householdId);
       if (league) {
         const result = await getLeagueSnapshot({ sport: league.sport, leagueId: league.leagueId, login, fresh: true });
+        logEspnFailure(req, "ESPN league didn't load while checking a pasted account", league.sport, result);
         // A league answering proves nothing (it may be public); only a refusal counts.
         if (result.problem === "login_rejected") checked = "rejected";
       }
