@@ -1,0 +1,279 @@
+// Thermostat alerts: "the cabin dropped below 55°F", "the cabin is above
+// 82°F", "the cabin thermostat hasn't reported for hours". The cabin sits
+// empty in winter, so a failed furnace is the thing this is for.
+//
+// A timer checks every connected household about every 10 minutes, through
+// the same cache the app uses (so ecobee and Resideo are still asked at most
+// every 5 minutes), and backs off while a provider is failing. An alert is
+// raised once when a limit is crossed and cleared with a 2°F margin, so a
+// temperature hovering at the line doesn't raise one every check. Alerts
+// show in the signed-in app (banner, Home → Activity for parents) and, as
+// temperature plus thermostat name only, on the wall screen.
+//
+// HomeHub sends no email or push, so nothing reaches a phone yet.
+
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { db, ecobeeConnectionsTable, honeywellConnectionsTable, thermostatAlertsTable, thermostatSettingsTable } from "@workspace/db";
+import { recordActivity, type ActivityKind } from "./householdActivity";
+import { cachedThermostatEntries, refreshThermostatEntries, type ThermostatEntry } from "./thermostats";
+import { honeywellTokenStore } from "./honeywellConnection";
+import { ecobeeTokenStore } from "./ecobeeConnection";
+
+export type AlertKind = "low" | "high" | "offline";
+
+export const DEFAULT_LOW_F = 55;
+export const DEFAULT_HIGH_F = 82;
+/** An alert clears only once the temperature is this far back inside the limit. */
+export const HYSTERESIS_F = 2;
+/** No report for this long (provider down, or the thermostat itself offline) raises "offline". */
+export const OFFLINE_AFTER_MS = 4 * 60 * 60_000;
+/** Limits a parent can set, °F. */
+export const LOW_RANGE_F: [number, number] = [35, 75];
+export const HIGH_RANGE_F: [number, number] = [65, 100];
+export const MIN_SPREAD_F = 5;
+
+export interface AlertSettings {
+  alertsEnabled: boolean;
+  lowF: number;
+  highF: number;
+  showOnWall: boolean;
+}
+
+export function settingsOrDefaults(row: { alertsEnabled: boolean; lowLimitF: number | null; highLimitF: number | null; showOnWall: boolean } | undefined): AlertSettings {
+  return {
+    alertsEnabled: row?.alertsEnabled ?? true,
+    lowF: row?.lowLimitF ?? DEFAULT_LOW_F,
+    highF: row?.highLimitF ?? DEFAULT_HIGH_F,
+    showOnWall: row?.showOnWall ?? false,
+  };
+}
+
+export function toF(value: number, unit: "F" | "C"): number {
+  return unit === "F" ? value : value * 9 / 5 + 32;
+}
+
+export interface AlertDraft { kind: AlertKind; temperatureF: number | null; limitF: number | null }
+
+/**
+ * What should change for one thermostat. Pure: the caller loads the state and
+ * applies the result. `offlineSince` is when it was first seen not reporting.
+ */
+export function evaluateThermostat(
+  entry: Pick<ThermostatEntry, "reading" | "readAt">,
+  settings: AlertSettings,
+  active: ReadonlySet<AlertKind>,
+  offlineSince: number | null,
+  now: number,
+): { raise: AlertDraft[]; clear: AlertKind[]; offlineSince: number | null } {
+  const raise: AlertDraft[] = [];
+  const clear: AlertKind[] = [];
+  if (!settings.alertsEnabled) return { raise, clear: [...active], offlineSince: null };
+
+  const lastHeard = entry.readAt ? Date.parse(entry.readAt) : NaN;
+  const quiet = !entry.reading.online || entry.reading.temperature === null || (Number.isFinite(lastHeard) && now - lastHeard > OFFLINE_AFTER_MS);
+  const since = quiet ? offlineSince ?? (Number.isFinite(lastHeard) && entry.reading.online ? lastHeard : now) : null;
+  if (quiet) {
+    if (!active.has("offline") && since !== null && now - since >= OFFLINE_AFTER_MS) raise.push({ kind: "offline", temperatureF: null, limitF: null });
+    // A thermostat that isn't reporting says nothing new about temperature: leave low/high as they are.
+    return { raise, clear, offlineSince: since };
+  }
+  if (active.has("offline")) clear.push("offline");
+
+  const temperatureF = toF(entry.reading.temperature!, entry.reading.unit);
+  if (active.has("low")) {
+    if (temperatureF >= settings.lowF + HYSTERESIS_F) clear.push("low");
+  } else if (temperatureF < settings.lowF) {
+    raise.push({ kind: "low", temperatureF, limitF: settings.lowF });
+  }
+  if (active.has("high")) {
+    if (temperatureF <= settings.highF - HYSTERESIS_F) clear.push("high");
+  } else if (temperatureF > settings.highF) {
+    raise.push({ kind: "high", temperatureF, limitF: settings.highF });
+  }
+  return { raise, clear, offlineSince: null };
+}
+
+// ── storage ──────────────────────────────────────────────────────────────────
+
+export async function loadThermostatSettings(householdId: number): Promise<Map<string, AlertSettings>> {
+  const rows = await db.select().from(thermostatSettingsTable).where(eq(thermostatSettingsTable.householdId, householdId));
+  return new Map(rows.map(row => [row.thermostatKey, settingsOrDefaults(row)]));
+}
+
+export async function activeThermostatAlerts(householdId: number) {
+  return db.select().from(thermostatAlertsTable)
+    .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt)));
+}
+
+const ACTIVITY_FOR: Record<AlertKind, ActivityKind> = { low: "thermostat.low", high: "thermostat.high", offline: "thermostat.offline" };
+const THERMOSTAT_ACTOR = { memberId: null, label: "Thermostat" };
+
+function degreesF(value: number | null): string | null {
+  return value === null ? null : `${Math.round(value)}°F`;
+}
+
+/** Runs the check for one household and saves what changed. Returns whether a provider failed (for backing off). */
+export async function checkHousehold(householdId: number, now = Date.now()): Promise<{ failed: boolean }> {
+  const { entries, failed } = await refreshThermostatEntries(householdId, { honeywellStore: honeywellTokenStore, ecobeeStore: ecobeeTokenStore });
+  const [settings, active] = await Promise.all([loadThermostatSettings(householdId), activeThermostatAlerts(householdId)]);
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    seen.add(entry.key);
+    const mine = active.filter(alert => alert.thermostatKey === entry.key);
+    const memoryKey = `${householdId}:${entry.key}`;
+    const result = evaluateThermostat(entry, settings.get(entry.key) ?? settingsOrDefaults(undefined), new Set(mine.map(alert => alert.kind)), offlineSince.get(memoryKey) ?? null, now);
+    if (result.offlineSince === null) offlineSince.delete(memoryKey);
+    else offlineSince.set(memoryKey, result.offlineSince);
+    const label = `${entry.reading.place} · ${entry.reading.name}`.slice(0, 60);
+    for (const draft of result.raise) {
+      const inserted = await db.insert(thermostatAlertsTable).values({
+        householdId,
+        thermostatKey: entry.key,
+        kind: draft.kind,
+        name: entry.reading.name.slice(0, 60),
+        place: entry.reading.place.slice(0, 60),
+        temperatureF: draft.temperatureF,
+        limitF: draft.limitF,
+        startedAt: new Date(now),
+      }).onConflictDoNothing().returning({ id: thermostatAlertsTable.id });
+      if (inserted.length > 0) {
+        await recordActivity({ householdId, kind: ACTIVITY_FOR[draft.kind], actor: THERMOSTAT_ACTOR, target: label, detail: degreesF(draft.temperatureF) });
+      }
+    }
+    for (const kind of result.clear) {
+      const cleared = await db.update(thermostatAlertsTable).set({ clearedAt: new Date(now) })
+        .where(and(eq(thermostatAlertsTable.householdId, householdId), eq(thermostatAlertsTable.thermostatKey, entry.key), eq(thermostatAlertsTable.kind, kind), isNull(thermostatAlertsTable.clearedAt)))
+        .returning({ id: thermostatAlertsTable.id });
+      // "Back to normal" only when the temperature recovered, not when a parent switched alerts off.
+      const enabled = (settings.get(entry.key) ?? settingsOrDefaults(undefined)).alertsEnabled;
+      if (cleared.length > 0 && enabled && entry.reading.temperature !== null) {
+        await recordActivity({ householdId, kind: "thermostat.ok", actor: THERMOSTAT_ACTOR, target: label, detail: degreesF(toF(entry.reading.temperature, entry.reading.unit)) });
+      }
+    }
+  }
+  // A thermostat that is gone (disconnected, removed) can't be watched: drop its alerts quietly.
+  const gone = active.filter(alert => !seen.has(alert.thermostatKey));
+  if (gone.length > 0 && !failed) {
+    await db.update(thermostatAlertsTable).set({ clearedAt: new Date(now) })
+      .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt), inArray(thermostatAlertsTable.thermostatKey, gone.map(alert => alert.thermostatKey))));
+  }
+  return { failed };
+}
+
+// ── the timer ────────────────────────────────────────────────────────────────
+
+const offlineSince = new Map<string, number>();
+const CHECK_EVERY_MS = 10 * 60_000;
+const MAX_BACKOFF_MS = 60 * 60_000;
+const nextCheck = new Map<number, { at: number; wait: number }>();
+let running = false;
+
+async function connectedHouseholds(): Promise<number[]> {
+  const [honeywell, ecobee] = await Promise.all([
+    db.select({ id: honeywellConnectionsTable.householdId }).from(honeywellConnectionsTable).where(eq(honeywellConnectionsTable.needsReconnect, false)),
+    db.select({ id: ecobeeConnectionsTable.householdId }).from(ecobeeConnectionsTable).where(eq(ecobeeConnectionsTable.needsReconnect, false)),
+  ]);
+  return [...new Set([...honeywell, ...ecobee].map(row => row.id))];
+}
+
+/** One pass over every connected household. Never throws; failures are reported by name only. */
+export async function runThermostatChecks(report: (what: string, name: string | undefined) => void, now = Date.now()): Promise<void> {
+  if (running) return;
+  running = true;
+  try {
+    for (const householdId of await connectedHouseholds()) {
+      const plan = nextCheck.get(householdId);
+      if (plan && plan.at > now) continue;
+      try {
+        const { failed } = await checkHousehold(householdId, now);
+        // While a provider is failing, ask less often: 10, 20, 40, then every 60 minutes.
+        const wait = failed ? Math.min(MAX_BACKOFF_MS, (plan?.wait ?? CHECK_EVERY_MS / 2) * 2) : CHECK_EVERY_MS;
+        nextCheck.set(householdId, { at: now + wait - 30_000, wait });
+      } catch (err) {
+        report("Thermostat alert check failed", err instanceof Error ? err.name : undefined);
+        nextCheck.set(householdId, { at: now + MAX_BACKOFF_MS / 2, wait: MAX_BACKOFF_MS / 2 });
+      }
+    }
+  } catch (err) {
+    report("Thermostat alert check couldn't list households", err instanceof Error ? err.name : undefined);
+  } finally {
+    running = false;
+  }
+}
+
+export function startThermostatAlertChecks(report: (what: string, name: string | undefined) => void): void {
+  const run = () => void runThermostatChecks(report);
+  const first = setTimeout(run, 60_000);
+  first.unref();
+  const timer = setInterval(run, CHECK_EVERY_MS);
+  timer.unref();
+}
+
+// ── what the wall screen gets ────────────────────────────────────────────────
+
+export interface KioskThermostat {
+  name: string;
+  place: string;
+  temperature: number | null;
+  unit: "F" | "C";
+  mode: string;
+  heatSetpoint: number | null;
+  coolSetpoint: number | null;
+  running: "heating" | "cooling" | "idle" | null;
+  humidity: number | null;
+  online: boolean;
+  main: boolean;
+  alert: AlertKind | null;
+  asOf: string | null;
+}
+
+export interface KioskAlert { name: string; place: string; kind: AlertKind; temperature: number | null; unit: "F" | "C" }
+
+const KIOSK_MAX = 8;
+const ALERT_ORDER: AlertKind[] = ["low", "high", "offline"];
+
+/**
+ * Every thermostat, from the cache only (never a provider call), shaped for
+ * the paired wall screen: no keys, ids, tokens or limits. Home first.
+ */
+export async function kioskThermostats(householdId: number): Promise<{ thermostats: KioskThermostat[]; alerts: KioskAlert[] }> {
+  const entries = cachedThermostatEntries(householdId);
+  if (entries.length === 0) return { thermostats: [], alerts: [] };
+  const [settings, active] = await Promise.all([loadThermostatSettings(householdId), activeThermostatAlerts(householdId)]);
+  return shapeKioskThermostats(entries, settings, active);
+}
+
+/** The wall screen's answer from cached entries, settings and active alerts. Pure, for tests. */
+export function shapeKioskThermostats(
+  allEntries: ThermostatEntry[],
+  settings: Map<string, AlertSettings>,
+  active: { thermostatKey: string; kind: AlertKind }[],
+): { thermostats: KioskThermostat[]; alerts: KioskAlert[] } {
+  const entries = allEntries.slice(0, KIOSK_MAX);
+  const picked = entries.findIndex(entry => settings.get(entry.key)?.showOnWall);
+  const fallback = Math.max(0, entries.findIndex(entry => entry.reading.provider === "ecobee"));
+  const main = picked >= 0 ? picked : fallback;
+  const alerts: KioskAlert[] = [];
+  const thermostats = entries.map((entry, index): KioskThermostat => {
+    const kinds = active.filter(alert => alert.thermostatKey === entry.key).map(alert => alert.kind);
+    const alert = ALERT_ORDER.find(kind => kinds.includes(kind)) ?? null;
+    const { reading } = entry;
+    if (alert) alerts.push({ name: reading.name, place: reading.place, kind: alert, temperature: reading.temperature, unit: reading.unit });
+    return {
+      name: reading.name,
+      place: reading.place,
+      temperature: reading.temperature,
+      unit: reading.unit,
+      mode: reading.mode,
+      heatSetpoint: reading.heatSetpoint,
+      coolSetpoint: reading.coolSetpoint,
+      running: reading.running ?? null,
+      humidity: reading.humidity,
+      online: reading.online,
+      main: index === main,
+      alert,
+      asOf: entry.readAt,
+    };
+  });
+  return { thermostats, alerts };
+}

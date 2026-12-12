@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Thermometer, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThermostatList, useThermostats } from "@/components/thermostats/Thermostats";
+import { ThermostatAlertSettings } from "@/components/thermostats/ThermostatAlerts";
 import { EcobeeConnectCard } from "@/components/settings/EcobeeConnectCard";
 
 interface HoneywellConnection {
@@ -98,6 +99,8 @@ export function ThermostatsSection() {
       {snapshot && snapshot.thermostats.length + snapshot.providers.filter(status => status.problemMessage).length > 0 && (
         <ThermostatList snapshot={snapshot} onChanged={replaceReading} />
       )}
+
+      <ThermostatAlertSettings />
 
       <EcobeeConnectCard onChange={() => void reload()} />
 

@@ -344,6 +344,15 @@ function parseMode(value: unknown): ThermostatMode {
   }
 }
 
+/** `equipmentStatus` is a comma list ("heatPump,fan", "compCool1", ""); empty means idle. */
+function parseEquipment(value: unknown): "heating" | "cooling" | "idle" | null {
+  if (typeof value !== "string") return null;
+  const parts = value.split(",").map(part => part.trim());
+  if (parts.some(part => /^(heatPump|auxHeat|heat)/i.test(part))) return "heating";
+  if (parts.some(part => /^compCool/i.test(part))) return "cooling";
+  return "idle";
+}
+
 function parseHold(events: unknown): ThermostatHold {
   if (!Array.isArray(events)) return "schedule";
   const running = events.find(event => event && (event as { running?: unknown }).running === true) as { type?: unknown; endDate?: unknown } | undefined;
@@ -412,6 +421,7 @@ export function parseEcobeeDevices(body: unknown, place = "Home"): { reading: Th
       coolSetpoint: tenthsF(runtime.desiredCool, unit),
       hold: parseHold(thermostat.events),
       online: runtime.connected !== false,
+      running: parseEquipment(thermostat.equipmentStatus),
     };
     readings.push({ reading, target });
   }
@@ -473,7 +483,7 @@ async function accessTokenFor(householdId: number, store: EcobeeTokenStore): Pro
 }
 
 const SELECTION = JSON.stringify({
-  selection: { selectionType: "registered", selectionMatch: "", includeRuntime: true, includeSettings: true, includeEvents: true },
+  selection: { selectionType: "registered", selectionMatch: "", includeRuntime: true, includeSettings: true, includeEvents: true, includeEquipmentStatus: true },
 });
 
 /** ecobee answers API errors as HTTP 500 with `status.code`: 14 = token expired, 1 and 16 = token not valid. */

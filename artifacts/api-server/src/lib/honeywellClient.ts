@@ -168,6 +168,8 @@ export interface ThermostatReading {
   coolSetpoint: number | null;
   hold: ThermostatHold | null;
   online: boolean;
+  /** What the equipment is doing right now, when the provider says. */
+  running?: "heating" | "cooling" | "idle" | null;
   /** Opaque handle for changing it (an HMAC, never the provider's device id). Added by lib/thermostats.ts. */
   key?: string;
   /** True when a parent can change the temperature from HomeHub. Added by lib/thermostats.ts. */
@@ -192,6 +194,12 @@ function parseMode(value: unknown): ThermostatMode {
     case "off": return "off";
     default: return "other";
   }
+}
+
+function parseOperation(value: unknown): "heating" | "cooling" | "idle" | null {
+  const mode = (value as { mode?: unknown } | null)?.mode;
+  if (typeof mode !== "string") return null;
+  return mode === "Heat" ? "heating" : mode === "Cool" ? "cooling" : "idle";
 }
 
 function parseHold(value: unknown): ThermostatHold | null {
@@ -266,6 +274,7 @@ export function parseHoneywellDevices(body: unknown): { reading: ThermostatReadi
         coolSetpoint: finite(values.coolSetpoint),
         hold: parseHold(values.thermostatSetpointStatus),
         online: device.isAlive !== false,
+        running: parseOperation(device.operationStatus),
       };
       readings.push({ reading, target });
     }
