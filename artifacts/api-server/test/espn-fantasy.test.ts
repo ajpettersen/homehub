@@ -107,6 +107,8 @@ try {
   const leagueRequests = fake.requests.filter((r: { path: string }) => r.path.includes("/leagues/"));
   assert.equal(leagueRequests.length, 2);
   for (const request of leagueRequests) assert.equal(request.headers.cookie, undefined);
+  assert.ok(leagueRequests.length > 0 && leagueRequests.every((r: { path: string }) => r.path.startsWith("/apis/v3/games/ffl/seasons/")),
+    "league reads use ESPN's /apis/v3/games path");
   const matchupRequest = leagueRequests.find((r: { views: string[] }) => r.views.includes("mScoreboard"));
   assert.equal(matchupRequest.query.scoringPeriodId, "14");
   assert.deepEqual(JSON.parse(matchupRequest.headers["x-fantasy-filter"]), { schedule: { filterMatchupPeriodIds: { value: [14] } } });
