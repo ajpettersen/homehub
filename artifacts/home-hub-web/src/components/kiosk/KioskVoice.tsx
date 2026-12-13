@@ -5,6 +5,7 @@ import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
 import { noteMusicPlaying } from "@/lib/kioskMusicState";
+import { closesConversation, notForScreen, replyExpectsAnswer } from "@/lib/kioskConversation";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
 import { KioskCameraHost, kioskCameraOpen, showCameraFromVoice } from "./KioskCameraView";
 
@@ -38,17 +39,18 @@ const RESULT_CLOSE_MS = 8_000;
 const ACTION_CLOSE_MS = 1_500;
 /** After an answer is spoken: a moment to read it. */
 const ANSWER_LINGER_MS = 2_000;
-// A conversation: after every reply it keeps listening a few seconds for the
-// next thing, no wake name needed, and goes quiet (sheet gone) when nobody
-// speaks, on "thanks", or after MAX_FOLLOW_UPS turns.
-/** After an answer (or a reply that asks something): how long to wait for someone to speak. */
+// A conversation: after a reply that asks or offers something ("Which
+// room?", "Want me to…?"), or when they trailed off ("…and also"), it keeps
+// listening a few seconds for the answer, no wake name needed. A complete
+// answer or an action that worked ends it: the name or a tap starts a new one.
+// It also ends, quietly, on closing words ("thanks", "got it"), on talk that
+// isn't for it, when nobody speaks, or after MAX_FOLLOW_UPS turns.
+// (lib/kioskConversation.ts; the server's lib/voiceConversation.ts decides
+// whether a reply expects an answer.)
+/** After a reply that expects an answer: how long to wait for someone to speak. */
 const FOLLOW_UP_MS = 5_000;
-/** After an action (a timer, a reminder, a chore): a shorter wait, in case there's more. */
-const FOLLOW_UP_ACTION_MS = 3_000;
 /** Follow-ups in a row before it goes quiet and waits for the name again. */
 const MAX_FOLLOW_UPS = 5;
-/** Starting or moving music: don't hold it down waiting for more, just let it play. */
-const STARTS_MUSIC = /^(music\.(playlist|more)|rooms\.)/;
 /** In a follow-up, this much loud sound counts as someone talking (a door bang doesn't). */
 const FOLLOW_UP_SPEECH_MS = 250;
 /** "Turn it off in 20 minutes": when the screen pauses the music (ms since the epoch). */
@@ -60,7 +62,6 @@ const ERROR_CLOSE_MS = 7_000;
 const FIX_CLOSE_MS = 30_000;
 /** Action types that do something (as opposed to answering), so the sheet just goes away after them. */
 const DOING = /^(timer\.(start|cancel)|reminder\.add|chore\.complete|music\.(control|volume|playlist|shuffle|more|sleep)|rooms\.|done$)/;
-/** "Thanks", "that's all", "never mind": the conversation is over, nothing to send. */
 // End of turn. After a short pause the clip so far goes to transcription
 // early (lib/kioskTurn.ts reads it): finished words end the turn as soon as
 // they're back, and that transcription is used, so the answer starts about
@@ -86,8 +87,6 @@ function startTranscribe(blob: Blob, signal: AbortSignal): Promise<Transcribed> 
   );
 }
 
-const ALL_DONE = /^(?:(?:ok(?:ay)?|no|nope|cool|great|perfect|awesome|all right|alright)[,.! ]+)*(?:thanks?(?: you)?(?: (?:so much|very much))?|that'?s (?:all|it)|that is all|never ?mind|nothing(?: else)?|no(?:pe)?(?: thanks?(?: you)?)?|all done|i'?m (?:done|good|all set)|we'?re (?:done|good)|bye|goodbye)(?:[,.! ]+(?:thanks?(?: you)?|bye))?[.!]*$/i;
-
 type VoiceAction = { type: string; [key: string]: unknown };
 interface CommandResponse {
   heard: string;
@@ -95,16 +94,19 @@ interface CommandResponse {
   /** From the AI step: everything it did, in order. Timers among them are for this screen to run. */
   actions?: VoiceAction[];
   reply: string;
+  /** The reply asks or offers something, or they trailed off: listen for the answer (absent from older servers). */
+  expectsReply?: boolean;
 }
 
 type Phase =
   | { kind: "idle" }
-  // followUp: the answer it's listening after ("Anything else?"), no wake name needed.
+  // followUp: the reply it's listening for an answer to ("Which room?"), no wake name needed.
   | { kind: "starting"; followUp?: string; windowMs?: number }
   | { kind: "listening"; startedAt: number; heardSound: boolean; followUp?: string }
   | { kind: "thinking"; heard: string | null; since: number }
   // doing: it did something (music, a timer…) rather than answering a question.
-  | { kind: "result"; heard: string; reply: string; ok: boolean; doing?: boolean }
+  // expects: the reply asks or offers something, so it listens for the answer.
+  | { kind: "result"; heard: string; reply: string; ok: boolean; doing?: boolean; expects?: boolean }
   | { kind: "error"; title: string; message: string; micProblem?: boolean };
 
 /** What the server needs to know about this screen's timers. */
@@ -329,18 +331,16 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     void said.then(async () => {
       // Started over (the name again, a tap) or closed meanwhile: that takes over.
       if (cancelled.current || run.current !== myRun) return;
-      // A conversation: after any reply, listen a few seconds more, no name needed.
-      // Not after music starts (unless it asks something): that's the point, let it play.
-      const asks = next.kind === "result" && /\?["”']?\s*$/.test(next.reply);
-      const startedMusic = actions.some(item => STARTS_MUSIC.test(item.type)
-        || (item.type === "music.control" && (item.command === "play" || item.command === "resume")));
-      // Nor while a camera is up: whatever the room says next isn't for the screen, and the view stays.
-      if (next.kind === "result" && (!startedMusic || asks) && !kioskCameraOpen() && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
+      // A conversation: listen a few seconds more, no name needed, only when
+      // the reply asked or offered something (or they trailed off). A complete
+      // answer or a finished action ends it, so the room's talk isn't answered.
+      // Never while a camera is up: whatever the room says next isn't for the screen, and the view stays.
+      if (next.kind === "result" && next.expects && !kioskCameraOpen() && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
         // Let the room's echo of the last word die down first.
         while (kioskMakingSound()) await new Promise(resolve => window.setTimeout(resolve, 100));
         if (cancelled.current || run.current !== myRun) return;
         followUps.current += 1;
-        await listenRef.current({ followUp: next.reply, windowMs: next.doing && next.ok && !asks ? FOLLOW_UP_ACTION_MS : FOLLOW_UP_MS });
+        await listenRef.current({ followUp: next.reply, windowMs: FOLLOW_UP_MS });
         return;
       }
       if (next.kind === "result") {
@@ -439,6 +439,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         return;
       }
       const text = (transcript?.text ?? "").trim();
+      // Heard without the name, right after a reply that asked something.
+      const inFollowUp = followUps.current > 0;
       if (!text && fromWake.current && followUps.current === 0) {
         // Woken by mistake, and what followed wasn't words: go quiet.
         closeRef.current();
@@ -449,11 +451,17 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         return;
       }
       if (stale()) return;
-      // "Thanks", "that's all": the conversation is over. Nothing to send.
-      // ("Homie, thanks": one word said first, the name, doesn't count; "pause the music, thanks" is a command.)
-      if (ALL_DONE.test(text) || ALL_DONE.test(text.replace(/^(?:hey\s+)?[a-z']{2,20},\s*/i, ""))) {
+      // "Thanks", "got it", "good night": the conversation is over. Nothing to send.
+      // ("Pause the music, thanks" is a command; after a question a bare "okay" is an answer.)
+      if (closesConversation(text, inFollowUp)) {
         closeRef.current();
         void playChime("bye");
+        return;
+      }
+      // In a follow-up, talk that's plainly for someone else ("Mom, can I…") or
+      // the TV: end it quietly, nothing sent, nothing said.
+      if (inFollowUp && notForScreen(text)) {
+        closeRef.current();
         return;
       }
       // Show what was heard before anything happens.
@@ -463,7 +471,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         headers: { "Content-Type": "application/json" },
         // The running timers, so "how long is left" or "make it 15" can be answered.
         // speakAhead: the screen can play the server's voice (sound isn't locked), so making it now isn't wasted.
-        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace(), timing: timing.current }),
+        // followUp: heard without the name after a reply; words that aren't for the screen then end it quietly.
+        body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace(), timing: timing.current, followUp: inFollowUp }),
         signal: controller.signal,
       });
       let result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
@@ -474,6 +483,11 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       }
       if (!commanded.ok || !result) {
         finish({ kind: "error", title: "Sorry", message: result?.error ?? "Something went wrong. Try again." }, []);
+        return;
+      }
+      // Not for the screen (the server or its AI decided, in a follow-up): end quietly.
+      if (result.action.type === "not_for_me") {
+        closeRef.current();
         return;
       }
       // Looking something up online: say "Let me look that up" now, then wait
@@ -531,7 +545,9 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         actions = [single];
       }
       const doing = actions.some(item => DOING.test(item.type)) || action.type === "done";
-      finish({ kind: "result", heard: result.heard || text, reply, ok, doing }, actions);
+      // The screen's own timer wording never asks anything; otherwise the server says.
+      const expects = reply === result.reply && replyExpectsAnswer(reply, result.expectsReply);
+      finish({ kind: "result", heard: result.heard || text, reply, ok, doing, expects }, actions);
     } catch {
       if (stale()) return;
       finish({ kind: "error", title: "No connection", message: "I couldn't reach HomeHub. Check the internet and try again." }, actions);
@@ -849,7 +865,7 @@ function TalkButton({ phase, onListen, onStop, compact = false, wakeLabel }: { p
         <span className={`absolute inset-0 rounded-[1.5rem] ring-4 ${talking ? "ring-rose-400/80" : "ring-primary/50"} motion-safe:animate-pulse`} />
         <Mic className={compact ? "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" : "h-6 w-6"} />
         {/* Longer than "Talk": kept off the button's edges, a size smaller on narrow screens. */}
-        <span className={`max-w-full px-2 text-center leading-tight ${compact ? "" : "text-[clamp(0.875rem,2.5vw,1.125rem)]"}`}>{talking ? "Listening…" : "Anything else?"}</span>
+        <span className={`max-w-full px-2 text-center leading-tight ${compact ? "" : "text-[clamp(0.875rem,2.5vw,1.125rem)]"}`}>{talking ? "Listening…" : "I'm listening"}</span>
       </button>
     );
   }
@@ -953,7 +969,7 @@ function TalkSheet({ phase, onStop, onClose, onRetry, compact = false }: {
   if (phase.kind === "idle") return null;
   const listening = phase.kind === "listening" || phase.kind === "starting";
   // Waiting a few seconds for a follow-up: no sheet, the screen goes back to how it
-  // was and only the Talk button glows ("Anything else?").
+  // was and only the Talk button glows ("I'm listening") under the question.
   if (listening && phase.followUp !== undefined) {
     return <FollowUpAnswer key={phase.followUp} text={phase.followUp} hide={phase.kind === "listening" && phase.heardSound} compact={compact} />;
   }
