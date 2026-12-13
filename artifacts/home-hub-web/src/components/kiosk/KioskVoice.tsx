@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
 import { kioskAudioLocked, kioskMakingSound, playChime, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
-import { turnEnd } from "@/lib/kioskTurn";
+import { speechGate, turnEnd } from "@/lib/kioskTurn";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
 import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
@@ -26,7 +26,12 @@ const EARLY_SILENCE_STOP_MS = 1_200;
 const EARLY_SPEECH_MS = 1_200;
 /** Give up if nobody says anything for this long. */
 const NO_SPEECH_MS = 6_000;
-const SPEECH_LEVEL = 0.035;
+/**
+ * Woken by the name and nobody talks: probably a false wake (the TV, a
+ * word that sounded like it). Give up sooner, and quietly: no error card,
+ * nothing said. Someone who meant it is already talking by then.
+ */
+const WAKE_NO_SPEECH_MS = 4_000;
 /** A result whose speech never finishes (the audio stuck) still goes away after this. */
 const RESULT_CLOSE_MS = 8_000;
 /** After an action's confirmation (music, a timer…) with sound off: long enough to glance at. */
@@ -233,6 +238,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
   const inFlight = useRef<AbortController | null>(null);
   /** Set when the screen gave up because nobody spoke, so the clip isn't sent. */
   const gaveUp = useRef(false);
+  /** This conversation was started by the wake name (not a tap): misfires end quietly. */
+  const fromWake = useRef(false);
   /** How the music was quieted for this conversation (it spans follow-ups). */
   const musicLowered = useRef<Promise<"ducked" | "paused" | null> | null>(null);
   /** Everything done in this conversation, so a paused song isn't restarted over a new one. */
@@ -429,6 +436,11 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         return;
       }
       const text = (transcript?.text ?? "").trim();
+      if (!text && fromWake.current && followUps.current === 0) {
+        // Woken by mistake, and what followed wasn't words: go quiet.
+        closeRef.current();
+        return;
+      }
       if (!text) {
         finish({ kind: "error", title: "I didn't catch that", message: "Tap the microphone and try again, a little closer to the screen." }, []);
         return;
@@ -518,6 +530,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     setPhase({ kind: "starting", followUp });
     const listenAt = performance.now();
     const wake = followUp ? null : recentWake();
+    if (!followUp) fromWake.current = wake !== null;
     timing.current = lastFirstAudio.current !== null ? { lastFirstAudioMs: lastFirstAudio.current } : {};
     if (!followUp) noteTurnStart(wake !== null);
     Object.assign(timing.current, wakeStats(), { viaWake: wake ? 1 : 0 });
@@ -545,6 +558,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     let lastLoud = startedAt;
     let firstLoud = 0;
     let loudRun = 0;
+    // What counts as talking follows the room (a fan, lowered music, a voice from across the kitchen).
+    const gate = speechGate();
     // End of turn (shared microphone only): an early transcription of the clip so far.
     let early: { lastLoud: number; result: Promise<Transcribed>; controller: AbortController } | null = null;
     let earlyTries = 0;
@@ -576,7 +591,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     /** One reading of the sound level (ms: how much sound it covers). True: stop now. */
     const hear = (level: number, ms: number): boolean => {
       const now = Date.now();
-      if (level > SPEECH_LEVEL) {
+      if (gate.loud(level, ms, now)) {
         // Talking again: what was sent early isn't the whole thing.
         if (early && speechSeen) dropEarly();
         lastLoud = now;
@@ -590,7 +605,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       }
       if (speechSeen) tryEarly(now);
       const quietFor = quietOverride || (lastLoud - firstLoud < EARLY_SPEECH_MS ? EARLY_SILENCE_STOP_MS : SILENCE_STOP_MS);
-      if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > (followUp ? followUpWindow : NO_SPEECH_MS))) {
+      if ((speechSeen && now - lastLoud > quietFor) || (!speechSeen && now - startedAt > (followUp ? followUpWindow : wake ? WAKE_NO_SPEECH_MS : NO_SPEECH_MS))) {
         gaveUp.current = !speechSeen;
         if (speechSeen) timing.current.speechEndMs = now - lastLoud;
         return true;
@@ -606,8 +621,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       if (cancelled.current) { kept?.controller.abort(); return; }
       if (gaveUp.current || !clip) {
         kept?.controller.abort();
-        // Nobody followed up: go quiet, like a smart speaker does.
-        if (followUp) {
+        // Nobody followed up, or nobody spoke after the name (a false wake): go quiet, like a smart speaker does.
+        if (followUp || wake) {
           setPhase({ kind: "idle" });
           showPendingTab();
           void resumeMusic();

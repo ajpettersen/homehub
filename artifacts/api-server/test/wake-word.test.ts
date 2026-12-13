@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeClock, normalizeWakeName, wakeKeywordLine, wakeNameAdvice, wakePieces, wakeSpellings, wakeTuning } from "../src/lib/wakeWord";
+import { normalizeClock, normalizeWakeName, wakeKeywordLine, wakeNameAdvice, wakePieces, wakeSpellings, wakeTuning, WAKE_SENSITIVITY_EAGER } from "../src/lib/wakeWord";
 
 test("splits words the way the model's own tokenizer does", () => {
   // Reference splits shipped with the gigaspeech keyword model (keywords.txt, test_keywords.txt).
@@ -46,12 +46,22 @@ test("keyword lines carry the tuning and a safe label", () => {
   // No spelling is a bare "▁" or drops a word.
   for (const line of lines) assert.equal(line.split(" ").filter(piece => piece.startsWith("▁")).length, 2);
   assert.deepEqual(wakeSpellings("Jarvis")?.[0], wakePieces("Jarvis"));
-  // A boost above 1 made the model miss more (dev/wake-eval.mjs), so it stays 1.
+  // At 1–10 a boost above 1 made the model miss more (dev/wake-eval.mjs), so it stays 1.
   assert.equal(wakeTuning(10).boost, 1);
   // More sensitive = lower threshold.
   assert.ok(wakeTuning(10).threshold < wakeTuning(1).threshold);
   assert.ok(wakeTuning(10).threshold > 0);
-  assert.deepEqual(wakeTuning(99), wakeTuning(10));
+  // 1–10 change only the threshold.
+  for (let s = 1; s <= 10; s++) assert.deepEqual({ ...wakeTuning(s), threshold: 0 }, { threshold: 0, boost: 1, lift: 1, paths: 8 });
+  // 11, "Eager": the levers that measured better (wider search, boost 2, quiet-speech lift).
+  assert.deepEqual(wakeTuning(WAKE_SENSITIVITY_EAGER), { threshold: 0.05, boost: 2, lift: 3, paths: 32 });
+  assert.deepEqual(wakeTuning(99), wakeTuning(WAKE_SENSITIVITY_EAGER));
+  assert.match(wakeKeywordLine("Hey Homie", WAKE_SENSITIVITY_EAGER)!.split("\n")[0], / :2 #0\.05 @HEY_HOMIE$/);
+  // What the worker accepts.
+  for (let s = 1; s <= WAKE_SENSITIVITY_EAGER; s++) {
+    const { lift, paths } = wakeTuning(s);
+    assert.ok(lift >= 1 && lift <= 16 && Number.isInteger(paths) && paths >= 4 && paths <= 32);
+  }
 });
 
 test("advice on names", () => {

@@ -451,7 +451,10 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   error be the reply (`musicBlockedBy`, `planMusic`'s `unknownPlayer`). The `/command` log
   line has `contextMs`, `modelMs` (per round), `moderationMs`, `actionMs`:
   numbers only. Recording stops 0.8 s after speech (1.2 s in the first
-  moments of talking). **End of turn** (`lib/kioskTurn.ts`, shared microphone
+  moments of talking). What counts as speech follows the room
+  (`speechGate` in `lib/kioskTurn.ts`: 2.5× the quietest moment of the last
+  1.5 s, 0.012–0.15), so a fan or the lowered music no longer keeps it
+  recording to the 10 s cap, and a voice across the room still counts. **End of turn** (`lib/kioskTurn.ts`, shared microphone
   only): after 0.35 s of quiet the clip so far is transcribed early. If
   nothing more is said, that transcription is used (so the answer starts
   about half a second sooner), finished words end the turn as soon as it's
@@ -579,7 +582,17 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   its own split, the next-best split of each word, and sound-alike endings
   ("Homie" is often heard as `▁HOME Y`, so Homey and Homy are in too).
   Sensitivity 1–10 maps to the threshold (0.30 down to 0.05, `wakeTuning`);
-  the boost stays 1, because a higher boost made this model miss *more*.
+  the boost stays 1, because a higher boost made this model miss *more*
+  there, and below 0.05 nothing changes. **11, "Eager"** (the owner wants it
+  almost never to miss, accepting false wakes) sends a 32-wide search, boost
+  2 and a ×3 lift for quiet speech (`lift`/`paths` on `/api/kiosk/voice/wake`,
+  applied in `worker.js`). On 48 kHz clips with loud music and the new
+  across-the-kitchen ones (`WAKE_EVAL_FAR=1`): "Homie" heard 130 of 405
+  against 73 at 10, "Hey Homie" 172 against 102, same speed and load; false
+  wakes on 30 minutes of name-like TV went 17 → 60 and 2 → 36. "Hey Homie"
+  is heard far more reliably than "Homie" at every setting, with far fewer
+  false wakes. A woken screen where nobody talks for 4 s, or where what
+  follows isn't words, goes quiet: no error card, nothing said.
   `dev/wake-eval.mjs` measures any keyword lines on `say` clips (clean,
   across the room, echo, talk or music behind) plus about 20 minutes of TV
   lines for false wakes. On those clips sensitivity 5 went from 33 to 58 of

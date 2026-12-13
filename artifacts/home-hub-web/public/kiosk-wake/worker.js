@@ -18,6 +18,15 @@ let statsAt = Date.now();
 let paused = false;
 let lastArrival = 0;
 let gapMax = 0;
+// Lifting quiet speech (across the room, a microphone half behind a frame):
+// up to `maxLift` times louder, aiming for LIFT_TARGET while someone talks.
+// 1 = off. Sent with the keywords ("eager" turns it on).
+let maxLift = 1;
+// The spotter's search width (see build). 8 unless the server sends another (the eager setting).
+let paths = 8;
+const LIFT_TARGET = 0.03;
+let liftLevel = 0;
+let liftGain = 1;
 
 self.Module = {
   locateFile: path => BASE + path,
@@ -62,8 +71,8 @@ function build(keywords) {
       // 8, not 4: on 48 kHz clips with loud music (dev/wake-eval.mjs,
       // WAKE_EVAL_LOUD_MUSIC=1) it heard 99 of 315 against 80, across the room
       // over music 6 of 45 against 1, with no false wakes and the same load.
-      // 10 or more started waking on TV lines.
-      maxActivePaths: 8,
+      // 10 or more started waking on TV lines, so only the eager setting asks for more.
+      maxActivePaths: paths,
       numTrailingBlanks: 1,
       keywordsScore: 1.0,
       keywordsThreshold: 0.25,
@@ -136,10 +145,31 @@ function resample(samples, rate) {
   return out.subarray(0, count);
 }
 
+/**
+ * Quiet-speech lift: follows the loudest recent level (fast up, about 3 s to
+ * halve) and raises quiet audio towards LIFT_TARGET, never more than
+ * maxLift and never above full scale. Loud speech passes unchanged, so the
+ * close-up hearing measured without it stays the same.
+ */
+function lift(chunk) {
+  if (maxLift <= 1 || chunk.length === 0) return chunk;
+  let sum = 0;
+  for (let i = 0; i < chunk.length; i++) sum += chunk[i] * chunk[i];
+  const level = Math.sqrt(sum / chunk.length);
+  liftLevel = level > liftLevel ? level : Math.max(level, liftLevel * 0.995);
+  const wanted = Math.min(maxLift, Math.max(1, LIFT_TARGET / Math.max(liftLevel, 1e-5)));
+  // Down at once when sound gets louder (never over-lifts the start of a word), up in gentle steps.
+  liftGain = wanted < liftGain ? wanted : liftGain + (wanted - liftGain) * 0.1;
+  if (liftGain <= 1.001) return chunk;
+  const out = new Float32Array(chunk.length);
+  for (let i = 0; i < chunk.length; i++) out[i] = Math.max(-1, Math.min(1, chunk[i] * liftGain));
+  return out;
+}
+
 function listen(samples, rate, at, arrived) {
   if (!spotter || !stream) return;
   const started = performance.now();
-  const chunk = resample(samples, rate);
+  const chunk = lift(resample(samples, rate));
   stream.acceptWaveform(TARGET_RATE, chunk);
   let heard = false;
   while (spotter.isReady(stream)) {
@@ -181,6 +211,8 @@ self.onmessage = event => {
   const message = event.data || {};
   if (message.type === "keywords") {
     wantedKeywords = message.keywords;
+    paths = Number.isInteger(message.paths) && message.paths >= 4 && message.paths <= 32 ? message.paths : 8;
+    maxLift = typeof message.lift === "number" && message.lift >= 1 && message.lift <= 16 ? message.lift : 1;
     if (runtimeReady) build(wantedKeywords);
   } else if (message.type === "audio") {
     listen(message.samples, message.rate, message.at);

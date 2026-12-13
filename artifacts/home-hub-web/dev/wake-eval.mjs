@@ -33,6 +33,13 @@ const R = Number(process.env.WAKE_EVAL_RATE ?? 16000);
 // WAKE_EVAL_LOUD_MUSIC=1 adds speech over music as loud as the voice (close and
 // far), and false wakes over the TV lines with music as loud as them too.
 const LOUD_MUSIC = process.env.WAKE_EVAL_LOUD_MUSIC === "1";
+// WAKE_EVAL_FAR=1 adds the kitchen case: across the room with the microphone
+// half covered by a frame (very quiet, duller still), alone and with a
+// kitchen running behind it (fan hum, clatter), at levels the browser's own
+// gain control may or may not have brought up.
+const VERY_FAR = process.env.WAKE_EVAL_FAR === "1";
+// WAKE_EVAL_SPEAKERS=real keeps only the natural-sounding voices.
+const REAL_ONLY = process.env.WAKE_EVAL_SPEAKERS === "real";
 
 // ---- the real worker, in Node ----
 globalThis.require = createRequire(import.meta.url); globalThis.module = { exports: {} };
@@ -45,7 +52,8 @@ globalThis.importScripts = (...urls) => { for (const u of urls) vm.runInThisCont
 vm.runInThisContext(fs.readFileSync(path.join(dir, "worker.js"), "utf8"));
 async function setKeywords(text) {
   const ready = new Promise((res, rej) => { onMsg = m => { if (m.type === "ready") res(); if (m.type === "error") rej(new Error(m.message)); }; });
-  self.onmessage({ data: { type: "keywords", keywords: text } });
+  // WAKE_EVAL_LIFT / WAKE_EVAL_PATHS: the quiet-speech lift (1 = off) and search width, as the eager setting sends them.
+  self.onmessage({ data: { type: "keywords", keywords: text, lift: Number(process.env.WAKE_EVAL_LIFT ?? 1), paths: Number(process.env.WAKE_EVAL_PATHS ?? 8) } });
   await ready;
 }
 /** Seconds into the clip of each wake. A fresh stream per clip, so one clip can't change the next. */
@@ -53,7 +61,7 @@ let busyMs = 0, heardSeconds = 0;
 function wakes(samples) {
   const at = []; let pos = 0;
   const started = performance.now(); heardSeconds += samples.length / R;
-  vm.runInThisContext("stream.free(); stream = spotter.createStream();");
+  vm.runInThisContext("stream.free(); stream = spotter.createStream(); liftLevel = 0; liftGain = 1;");
   onMsg = m => { if (m.type === "wake") at.push(pos / R); };
   const size = R / 50; // 20 ms pieces, as capture.js sends
   for (let off = 0; off < samples.length; off += size) {
@@ -117,12 +125,17 @@ const TV = [
   "Hey everyone, welcome back to the show. Today we have a really special guest with us.",
   "The home team scored twice in the final minutes to take the lead and win the championship.",
 ];
-const VOICES = ["Samantha", "Daniel", "Karen", "Fred", "Ralph", "Kathy", "Reed", "Sandy", "Shelley", "Eddy", "Flo", "Grandma", "Grandpa", "Junior", "Rocko"];
+const ALL_VOICES = ["Samantha", "Daniel", "Karen", "Fred", "Ralph", "Kathy", "Reed", "Sandy", "Shelley", "Eddy", "Flo", "Grandma", "Grandpa", "Junior", "Rocko"];
+const VOICES = REAL_ONLY ? ["Samantha", "Daniel", "Karen", "Reed", "Sandy", "Shelley", "Eddy", "Flo", "Grandma", "Grandpa"] : ALL_VOICES;
 const RATES = [150, 185, 220];
 
-const tv = TV.map((line, i) => say(VOICES[(i * 5) % VOICES.length], 180, line));
+const tv = TV.map((line, i) => say(ALL_VOICES[(i * 5) % ALL_VOICES.length], 180, line));
 const babble = (() => { const out = new Float32Array(Math.max(...tv.map(t => t.length))); for (let i = 0; i < 3; i++) tv[i * 3].forEach((x, j) => { out[j] += x; }); return out; })();
 const song = music(8);
+// A kitchen: fan hum and the odd clatter.
+const kitchen = (() => { const n = 6 * R, out = new Float32Array(n); let lp = 0;
+  for (let i = 0; i < n; i++) { lp = lp * 0.95 + (rnd() - 0.5) * 0.05; const t = i / R; out[i] = lp * 2 + Math.sin(2 * Math.PI * 120 * t) * 0.01 + (rnd() < 0.0004 ? (rnd() - 0.5) * 0.6 : 0); }
+  return out; })();
 const trials = [];
 for (const v of VOICES) for (const r of RATES) {
   const base = pad(say(v, r, `${NAME}, what time is it?`), 1.2, 0.8);
@@ -135,6 +148,11 @@ for (const v of VOICES) for (const r of RATES) {
     // Speakers in the same room as the tablet (echo cancellation only removes the tablet's own sound).
     trials.push({ cond: "music0", a: mix(peakTo(base, 0.3), song, 0) });
     trials.push({ cond: "far+music0", a: mix(peakTo(far(base), 0.12), song, 0) });
+  }
+  if (VERY_FAR) {
+    const covered = far(far(base));
+    trials.push({ cond: "vfar", a: peakTo(covered, 0.03) });
+    trials.push({ cond: "vfar+kitchen", a: mix(peakTo(covered, 0.04), kitchen, 3) });
   }
 }
 const parts = [];

@@ -14,7 +14,9 @@ type WakeSettings = {
   advice: string[];
 };
 
-const SENSITIVITY_WORDS: Record<number, string> = { 1: "Fewest false wakes", 5: "Balanced", 10: "Wakes most easily" };
+/** The last step: "Eager" (the server's WAKE_SENSITIVITY_EAGER), a wider search and quiet voices lifted. */
+const EAGER = 11;
+const SENSITIVITY_WORDS: Record<number, string> = { 1: "Fewest false wakes", 5: "Balanced", 10: "Wakes easily", [EAGER]: "Eager: almost never misses" };
 
 /** Settings → Voice: the wall screen's wake name (heard on the tablet only). */
 export function WallScreenWakeSection() {
@@ -132,14 +134,18 @@ export function WallScreenWakeSection() {
         </div>
         <Slider
           min={1}
-          max={10}
+          max={EAGER}
           step={1}
           value={[sensitivity]}
           onValueChange={([value]) => setSensitivity(value)}
           aria-labelledby="wake-sensitivity-label"
-          aria-valuetext={`${sensitivity} of 10, ${sensitivityWord.toLowerCase()}`}
+          aria-valuetext={`${sensitivity} of ${EAGER}, ${sensitivityWord.toLowerCase()}`}
         />
-        <p className="text-xs text-muted-foreground">If it wakes when nobody called it, move this left. If it misses the name, move it right.</p>
+        <p className="text-xs text-muted-foreground">
+          {sensitivity === EAGER
+            ? "Hears the name from across the room and over music, and sometimes wakes when nobody called it. When nobody talks after a false wake, it goes quiet without saying anything."
+            : "If it wakes when nobody called it, move this left. If it misses the name, move it right."}
+        </p>
       </div>
 
       <div className="space-y-3 rounded-xl border border-border p-4">

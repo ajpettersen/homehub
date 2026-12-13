@@ -21,6 +21,10 @@ interface WakeConfig {
   enabled: boolean;
   name: string | null;
   keywords: string | null;
+  /** How far the listener may lift quiet speech (1 = not at all; "eager" sensitivity sends more). */
+  lift?: number;
+  /** The spotter's search width (8 unless the eager setting sends more). */
+  paths?: number;
   quietStart: string | null;
   quietEnd: string | null;
 }
@@ -140,6 +144,8 @@ export function useWakeWord({ busy, onWake, paired = true }: {
   }, [pausedUntil]);
 
   const keywords = config?.enabled ? config.keywords : null;
+  const lift = config?.enabled && typeof config.lift === "number" ? config.lift : 1;
+  const paths = config?.enabled && typeof config.paths === "number" ? config.paths : 8;
   nameRef.current = config?.name ?? null;
   const mentionsName = (line: string) => {
     const last = nameRef.current?.toLowerCase().split(/\s+/).filter(Boolean).pop();
@@ -225,7 +231,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
           wakeRef.current();
         }
       };
-      worker.postMessage({ type: "keywords", keywords });
+      worker.postMessage({ type: "keywords", keywords, lift, paths });
 
       // Capture runs at the microphone's own rate; the worker brings it down to 16 kHz.
       context = new AudioContext();
@@ -302,7 +308,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
       setLocked(false);
     };
     // `attempt` restarts it after a failure.
-  }, [shouldListen, keywords, attempt]);
+  }, [shouldListen, keywords, lift, paths, attempt]);
 
   if (!config?.enabled || !config.name) return { kind: "off" };
   const name = config.name;

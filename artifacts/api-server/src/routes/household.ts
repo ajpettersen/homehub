@@ -32,7 +32,7 @@ import { SAMPLE_LINE, SPEECH_VOICES, isSpeechVoice } from "../lib/voiceSpeech";
 import { SPEECH_SAMPLE_LIMITS } from "../lib/voiceLimits";
 import { sendSpeech, speakLine } from "./kioskSpeech";
 import { WakeSettingsNeedMigration, getWakeSettings, saveWakeSettings } from "../lib/kioskWakeSettings";
-import { normalizeClock, normalizeWakeName, wakeKeywordLine, wakeNameAdvice } from "../lib/wakeWord";
+import { normalizeClock, normalizeWakeName, WAKE_SENSITIVITY_EAGER, wakeKeywordLine, wakeNameAdvice } from "../lib/wakeWord";
 import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
@@ -828,8 +828,8 @@ router.put("/household/kiosk-wake", async (req, res) => {
     const enabled = body.enabled;
     const rawName = body.wakeName;
     const sensitivity = body.sensitivity;
-    if (typeof enabled !== "boolean" || !Number.isInteger(sensitivity) || sensitivity < 1 || sensitivity > 10) {
-      res.status(400).json({ error: "Send { enabled, wakeName, sensitivity (1–10), quietStart, quietEnd }." });
+    if (typeof enabled !== "boolean" || !Number.isInteger(sensitivity) || sensitivity < 1 || sensitivity > WAKE_SENSITIVITY_EAGER) {
+      res.status(400).json({ error: "Send { enabled, wakeName, sensitivity (1–11), quietStart, quietEnd }." });
       return;
     }
     const wakeName = rawName === null || rawName === "" ? null : normalizeWakeName(rawName);
