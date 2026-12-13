@@ -15,8 +15,13 @@ export interface KioskNotePerson { id: string; name: string; color: string | nul
 export interface KioskNotesBoard { enabled: boolean; notes: KioskNote[]; people: KioskNotePerson[] }
 
 export const NOTE_MAX = 80;
-const NOTE_ROW = 76;
+// Two lines of note (80 letters don't fit on one, even on a wide screen) and the who-and-when line.
+const NOTE_ROW = { normal: 88, compact: 80 } as const;
 const NOTES_PAGE_MAX = 6;
+/** Back/Next under the notes (h-16). */
+const PAGER_HEIGHT = 64;
+/** "No notes yet": a line with room around it, not a whole empty sheet. */
+const EMPTY_BOARD_HEIGHT = 160;
 const DONE_CLOSE_MS = 3_000;
 
 /** "just now", "12 min ago", "3 h ago", "Tue". */
@@ -36,6 +41,16 @@ function Dot({ name, initials, color, size }: { name: string | null; initials: s
   );
 }
 
+/** "Emily · 12 min ago": a long name is cut short, never the age. */
+function NoteByline({ name, age }: { name: string | null; age: string }) {
+  return (
+    <span className="flex min-w-0 text-base text-muted-foreground">
+      <span className="min-w-0 truncate">{name ?? "Someone"}</span>
+      <span className="shrink-0 whitespace-pre">{` · ${age}`}</span>
+    </span>
+  );
+}
+
 /** Home's tile: the newest note and who left it, or an invitation to write one. */
 export function NotesTile({ size, glass, tone, board, now, onOpen, compact }: {
   size: TileSize; glass: string; tone: string; board: KioskNotesBoard; now: Date; onOpen: () => void; compact: boolean;
@@ -48,11 +63,9 @@ export function NotesTile({ size, glass, tone, board, now, onOpen, compact }: {
       ariaLabel={newest ? `Notes, ${board.notes.length}. Newest: ${newest.text}` : "Notes. Leave one for everyone"}
     >
       <span className={`block truncate ${value} ${newest ? "" : "text-muted-foreground"}`}>{newest ? newest.text : "Leave a note"}</span>
-      {size === "row" && !compact && (
-        <span className="block truncate text-base text-muted-foreground">
-          {newest ? `${newest.authorName ?? "Someone"} · ${noteAge(newest.createdAt, now)}` : "Everyone sees it here"}
-        </span>
-      )}
+      {size === "row" && !compact && (newest
+        ? <NoteByline name={newest.authorName} age={noteAge(newest.createdAt, now)} />
+        : <span className="block truncate text-base text-muted-foreground">Everyone sees it here</span>)}
     </TileShell>
   );
 }
@@ -85,6 +98,12 @@ export function NotesSheet({ board, now, compact, onClose, onPosted, startWritin
   const title = step.kind === "board" ? "Notes" : step.kind === "who" ? "Who's it from?" : step.kind === "write" ? `From ${step.person?.name ?? "Someone"}` : "On the board!";
   const back = step.kind === "who" ? () => setStep({ kind: "board" }) : step.kind === "write" ? () => setStep({ kind: "who" }) : null;
 
+  // The board is as tall as its notes (a page at most), so one or two notes don't sit in a big empty sheet;
+  // a short window caps it and the pages get shorter. Padding, the 56 px title row and its margin, then the rows.
+  const shownRows = Math.min(board.notes.length, NOTES_PAGE_MAX);
+  const rowHeight = NOTE_ROW[compact ? "compact" : "normal"];
+  const boardHeight = (compact ? 40 + 56 + 12 : 56 + 56 + 20) + (shownRows > 0 ? shownRows * rowHeight + (board.notes.length > NOTES_PAGE_MAX ? PAGER_HEIGHT : 0) : EMPTY_BOARD_HEIGHT);
+
   return (
     // Near the top: the tablet's keyboard covers the lower half while writing.
     <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 p-4 pt-[max(1rem,4vh)]" onClick={onClose}>
@@ -92,7 +111,8 @@ export function NotesSheet({ board, now, compact, onClose, onPosted, startWritin
         role="dialog"
         aria-label={title}
         onClick={event => event.stopPropagation()}
-        className={`flex w-full max-w-3xl flex-col overflow-hidden rounded-[2.25rem] bg-card shadow-2xl ${step.kind === "board" ? "h-[min(46rem,calc(100dvh-2rem))]" : "max-h-full"} ${compact ? "p-5" : "p-7"}`}
+        className={`flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-[2.25rem] bg-card shadow-2xl ${compact ? "p-5" : "p-7"}`}
+        style={step.kind === "board" ? { height: boardHeight } : undefined}
       >
         <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-3" : "mb-5"}`}>
           {back && (
@@ -114,7 +134,7 @@ export function NotesSheet({ board, now, compact, onClose, onPosted, startWritin
           </button>
         </div>
 
-        {step.kind === "board" && <BoardPages notes={board.notes} now={now} />}
+        {step.kind === "board" && <BoardPages notes={board.notes} now={now} compact={compact} />}
 
         {step.kind === "who" && (
           <WhoStep people={board.people} onPick={person => setStep({ kind: "write", person })} />
@@ -137,7 +157,8 @@ export function NotesSheet({ board, now, compact, onClose, onPosted, startWritin
 }
 
 /** Notes newest first, as many as fit (at most 6) a page; Back/Next for the rest. Nothing scrolls. */
-function BoardPages({ notes, now }: { notes: KioskNote[]; now: Date }) {
+function BoardPages({ notes, now, compact }: { notes: KioskNote[]; now: Date; compact: boolean }) {
+  const rowHeight = NOTE_ROW[compact ? "compact" : "normal"];
   const ref = useRef<HTMLDivElement>(null);
   const [space, setSpace] = useState(0);
   const [page, setPage] = useState(0);
@@ -149,27 +170,29 @@ function BoardPages({ notes, now }: { notes: KioskNote[]; now: Date }) {
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+    // Re-measure when the first note arrives while the board is open (the empty board has nothing to measure).
+  }, [notes.length === 0]);
   if (notes.length === 0) {
     return <p className={`flex min-h-0 flex-1 items-center justify-center text-center text-muted-foreground ${KIOSK_TEXT.body}`}>No notes yet. Tap Write to leave one for everyone.</p>;
   }
   // Room for the pager only when it's needed.
-  const fitAll = Math.floor(space / NOTE_ROW);
-  const perPage = Math.max(1, Math.min(NOTES_PAGE_MAX, notes.length > Math.min(NOTES_PAGE_MAX, fitAll) ? Math.floor((space - 64) / NOTE_ROW) : fitAll));
+  const fitAll = Math.floor(space / rowHeight);
+  const perPage = Math.max(1, Math.min(NOTES_PAGE_MAX, notes.length > Math.min(NOTES_PAGE_MAX, fitAll) ? Math.floor((space - PAGER_HEIGHT) / rowHeight) : fitAll));
   const pages = Math.max(1, Math.ceil(notes.length / perPage));
   const current = Math.min(page, pages - 1);
   const shown = notes.slice(current * perPage, current * perPage + perPage);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
+    // Measured as a whole (list and pager), so the pager's room is taken out once.
+    <div ref={ref} className="flex min-h-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 overflow-hidden">
         {space > 0 && (
           <ul>
             {shown.map(note => (
-              <li key={note.id} style={{ height: NOTE_ROW }} className="flex items-center gap-4 border-b border-border/60 last:border-b-0">
+              <li key={note.id} style={{ height: rowHeight }} className="flex items-center gap-4 border-b border-border/60 last:border-b-0">
                 <Dot name={note.authorName} initials={note.authorInitials} color={note.authorColor} size="h-11 w-11 text-base" />
                 <span className="min-w-0 flex-1">
-                  <span className={`block truncate ${KIOSK_TEXT.row}`}>{note.text}</span>
-                  <span className="block truncate text-base text-muted-foreground">{note.authorName ?? "Someone"} · {noteAge(note.createdAt, now)}</span>
+                  <span className={`line-clamp-2 break-words ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} leading-tight`}>{note.text}</span>
+                  <NoteByline name={note.authorName} age={noteAge(note.createdAt, now)} />
                 </span>
               </li>
             ))}
@@ -224,15 +247,18 @@ function WriteStep({ person, onPosted }: { person: KioskNotePerson | null; onPos
   };
   return (
     <form className="flex min-h-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); void post(); }}>
-      <input
+      {/* Two lines, so the whole note (80 letters) shows while it's written; Enter still posts. */}
+      <textarea
         autoFocus
         aria-label="Your note"
         value={text}
         maxLength={NOTE_MAX}
+        rows={2}
         enterKeyHint="send"
-        onChange={event => { setText(event.target.value); if (state.kind === "error") setState({ kind: "idle" }); }}
+        onChange={event => { setText(event.target.value.replace(/[\r\n]+/g, " ")); if (state.kind === "error") setState({ kind: "idle" }); }}
+        onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); void post(); } }}
         placeholder="Practice moved to 5"
-        className="min-h-14 min-w-0 rounded-2xl border-2 border-border bg-background px-5 text-xl focus:border-primary focus:outline-none"
+        className="h-[5.5rem] min-w-0 resize-none overflow-hidden rounded-2xl border-2 border-border bg-background px-5 py-3 text-xl leading-7 focus:border-primary focus:outline-none"
       />
       <div className="flex min-h-14 items-center gap-3">
         <span className={`line-clamp-2 min-w-0 flex-1 text-base ${state.kind === "error" ? "font-semibold text-red-700 dark:text-red-300" : "text-muted-foreground"}`} role={state.kind === "error" ? "alert" : undefined}>
