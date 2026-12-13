@@ -84,6 +84,8 @@ import type {
   HouseholdTabVisibility,
   LibraryExercise,
   LibraryExerciseInput,
+  LinkAccountToNewParent201,
+  LinkAccountToNewParentBody,
   ListAiMemories200,
   MaintenanceRecommendationInput,
   MaintenanceRecommendationResult,
@@ -6364,6 +6366,78 @@ export const useUpdateUserProfile = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getUpdateUserProfileMutationOptions(options));
+    }
+
+export const getLinkAccountToNewParentUrl = (clerkId: string,) => {
+
+
+
+
+  return `/api/admin/users/${clerkId}/new-parent`
+}
+
+/**
+ * @summary Add a new parent family member and link it to an account that has none (family administrator only)
+ */
+export const linkAccountToNewParent = async (clerkId: string,
+    linkAccountToNewParentBody: LinkAccountToNewParentBody, options?: RequestInit): Promise<LinkAccountToNewParent201> => {
+
+  return customFetch<LinkAccountToNewParent201>(getLinkAccountToNewParentUrl(clerkId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(linkAccountToNewParentBody)
+  }
+);}
+
+
+
+
+
+export const getLinkAccountToNewParentMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkAccountToNewParent>>, TError,{clerkId: string;data: BodyType<LinkAccountToNewParentBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof linkAccountToNewParent>>, TError,{clerkId: string;data: BodyType<LinkAccountToNewParentBody>}, TContext> => {
+
+const mutationKey = ['linkAccountToNewParent'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof linkAccountToNewParent>>, {clerkId: string;data: BodyType<LinkAccountToNewParentBody>}> = (props) => {
+          const {clerkId,data} = props ?? {};
+
+          return  linkAccountToNewParent(clerkId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type LinkAccountToNewParentMutationResult = NonNullable<Awaited<ReturnType<typeof linkAccountToNewParent>>>
+    export type LinkAccountToNewParentMutationBody = BodyType<LinkAccountToNewParentBody>
+    export type LinkAccountToNewParentMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Add a new parent family member and link it to an account that has none (family administrator only)
+ */
+export const useLinkAccountToNewParent = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof linkAccountToNewParent>>, TError,{clerkId: string;data: BodyType<LinkAccountToNewParentBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof linkAccountToNewParent>>,
+        TError,
+        {clerkId: string;data: BodyType<LinkAccountToNewParentBody>},
+        TContext
+      > => {
+      return useMutation(getLinkAccountToNewParentMutationOptions(options));
     }
 
 export const getListHouseholdJoinRequestsUrl = () => {

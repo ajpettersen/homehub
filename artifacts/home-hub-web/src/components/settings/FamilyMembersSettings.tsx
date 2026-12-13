@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Pencil, Trash2, X, Check, Image, ChevronDown } from "lucide-react";
+import { useSubmitOnce } from "@/hooks/useSubmitOnce";
 import { ColorPicker, MANUAL_MEMBER_ROLES, MemberFormState, ROLES, Role } from "@/components/settings/SettingsShared";
 import { personStyle } from "@/lib/personColors";
 
@@ -8,14 +9,15 @@ import { personStyle } from "@/lib/personColors";
 
 // ── MemberForm ────────────────────────────────────────────────────────────────
 export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = false }: {
-  initial: MemberFormState; onSave: (d: MemberFormState) => void; onCancel: () => void; saving: boolean; lockAdultRole?: boolean; error?: string | null;
+  initial: MemberFormState; onSave: (d: MemberFormState) => unknown; onCancel: () => void; saving: boolean; lockAdultRole?: boolean; error?: string | null;
 }) {
+  const submitOnce = useSubmitOnce();
   const [form, setForm] = useState<MemberFormState>(initial);
   const set = (k: keyof MemberFormState, v: string) => setForm(f => ({ ...f, [k]: v }));
   const roleOptions = lockAdultRole ? (["parent"] as const) : initial.role === "parent" ? ROLES : MANUAL_MEMBER_ROLES;
 
   return (
-    <form onSubmit={e => { e.preventDefault(); onSave(form); }}
+    <form onSubmit={e => { e.preventDefault(); void submitOnce.run(() => onSave(form)); }}
       className="space-y-4 bg-card border-2 border-primary/20 rounded-2xl p-5 shadow-md">
       <div>
         <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block">Name</label>
@@ -75,7 +77,7 @@ export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = 
           className="flex-1 py-2.5 font-bold rounded-xl border-2 border-border text-foreground hover:bg-muted transition-colors flex items-center justify-center gap-2">
           <X className="w-4 h-4" /> Cancel
         </button>
-        <button type="submit" disabled={saving}
+        <button type="submit" disabled={saving || submitOnce.busy}
           className="flex-1 py-2.5 font-bold rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50 shadow-md shadow-primary/20 flex items-center justify-center gap-2">
           <Check className="w-4 h-4" /> {saving ? "Saving…" : "Save"}
         </button>

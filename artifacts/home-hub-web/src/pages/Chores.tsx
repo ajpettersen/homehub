@@ -1022,15 +1022,17 @@ export default function Chores() {
 
   const FilterPill = ({ id, label, count, icon: Icon }: { id: typeof filter, label: string, count?: number, icon: any }) => (
     <button
+      type="button"
       onClick={() => setFilter(id)}
       aria-pressed={filter === id}
+      aria-label={count !== undefined && count > 0 ? `${label}, ${count}` : label}
       className={`flex items-center gap-1.5 whitespace-nowrap px-4 py-2 min-h-11 rounded-xl text-sm font-bold transition-all border-2 shrink-0 ${
         filter === id
           ? "bg-foreground text-background border-foreground shadow-md"
           : "border-transparent bg-muted/50 text-muted-foreground hover:bg-muted"
       }`}
     >
-      <Icon className="w-4 h-4" />
+      <Icon className="w-4 h-4" aria-hidden="true" />
       <span>{label}</span>
       {count !== undefined && count > 0 && (
         <span className={`ml-1 px-1.5 py-0.5 rounded-md text-[10px] ${filter === id ? "bg-background/20" : "bg-background shadow-sm"}`}>
@@ -1178,7 +1180,7 @@ export default function Chores() {
 
       {view === "chores" && (<>
       {/* Filters */}
-      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" aria-label="Chore filters">
+      <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" role="group" aria-label="Chore filters">
         <FilterPill id="all" label="All Open" count={stats.total} icon={CheckCircle2} />
         {activeMember && <FilterPill id="mine" label="My Chores" count={stats.mine} icon={CheckCircle2} />}
         <FilterPill id="today" label="Due Today" count={stats.today} icon={CalendarClock} />

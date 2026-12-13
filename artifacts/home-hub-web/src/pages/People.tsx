@@ -10,6 +10,7 @@ import {
 } from "@workspace/api-client-react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { getLocalDateOnly } from "@/lib/dateOnly";
+import { useSubmitOnce } from "@/hooks/useSubmitOnce";
 import { Card, CardContent } from "@/components/ui/card";
 import { BabysitterInfoEditor } from "@/components/people/BabysitterInfo";
 import { ImportPeoplePanel } from "@/components/people/ImportPeoplePanel";
@@ -98,11 +99,12 @@ function PersonForm({
 }: {
   initial: PersonFormState;
   availableGroups: string[];
-  onSave: (form: PersonFormState) => void;
+  onSave: (form: PersonFormState) => unknown;
   onCancel: () => void;
   saving: boolean;
   error?: string | null;
 }) {
+  const submitOnce = useSubmitOnce();
   const [form, setForm] = useState<PersonFormState>(initial);
   const [newGroup, setNewGroup] = useState("");
 
@@ -130,7 +132,7 @@ function PersonForm({
     <form
       onSubmit={event => {
         event.preventDefault();
-        if (form.name.trim()) onSave({ ...form, name: form.name.trim() });
+        if (form.name.trim()) void submitOnce.run(() => onSave({ ...form, name: form.name.trim() }));
       }}
       className="rounded-2xl border-2 border-primary/20 bg-card p-5 shadow-sm"
     >
@@ -311,7 +313,7 @@ function PersonForm({
         <button type="button" onClick={onCancel} className="flex-1 rounded-xl border border-border py-2.5 text-sm font-bold hover:bg-muted">
           Cancel
         </button>
-        <button type="submit" disabled={saving || !form.name.trim()} className="flex-1 rounded-xl bg-primary py-2.5 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+        <button type="submit" disabled={saving || submitOnce.busy || !form.name.trim()} className="flex-1 rounded-xl bg-primary py-2.5 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
           {saving ? "Saving…" : initial.name ? "Save changes" : `Add ${CATEGORY_SINGULAR[form.category]}`}
         </button>
       </div>
@@ -515,12 +517,16 @@ const GROUP_HINTS: Record<PersonCategory, string> = {
 /** Name + phone and Enter: the fast way to add a neighbor or sitter. */
 function QuickAdd({ category, onAdded }: { category: PersonCategory; onAdded: () => Promise<unknown> }) {
   const createPerson = useCreatePerson();
+  const submitOnce = useSubmitOnce();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const submit = async (event: React.FormEvent) => {
+  const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!name.trim()) return;
+    void submitOnce.run(save);
+  };
+  const save = async () => {
     setError(null);
     try {
       await createPerson.mutateAsync({ data: { name: name.trim(), phone: phone.trim() || null, category } });
@@ -542,7 +548,7 @@ function QuickAdd({ category, onAdded }: { category: PersonCategory; onAdded: ()
         <input aria-label={`New ${singular}'s phone`} inputMode="tel" maxLength={40} value={phone} onChange={event => setPhone(event.target.value)}
           placeholder="Phone (optional)"
           className="min-w-0 rounded-xl border border-border bg-background px-3.5 py-2 text-sm outline-none focus:border-primary sm:w-48" />
-        <button type="submit" disabled={createPerson.isPending || !name.trim()} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background hover:opacity-90 disabled:opacity-40">
+        <button type="submit" disabled={submitOnce.busy || !name.trim()} className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background hover:opacity-90 disabled:opacity-40">
           <Plus className="h-4 w-4" /> Add
         </button>
       </div>

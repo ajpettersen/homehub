@@ -3,6 +3,7 @@ import { Home, Plus } from "lucide-react";
 import { useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  useGetMe,
   useGetProperties,
   useCreateProperty,
   useUpdateProperty,
@@ -14,10 +15,12 @@ import { Bone } from "@/components/brand/PageSkeleton";
 import { usePreferences } from "@/context/PreferencesContext";
 import { NewPropertyForm, PropertyRow } from "@/components/settings/PropertiesSettings";
 import { AccordionSection } from "@/components/settings/SettingsShared";
+import { LinkYourselfNotice } from "@/components/settings/AccountsSettings";
 
 /** Settings → Account & household → Properties (moved out of pages/Settings.tsx unchanged). */
 export function PropertiesPanel({ canManageProperties }: { canManageProperties: boolean }) {
   const queryClient = useQueryClient();
+  const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
   const [, navigate] = useLocation();
   const { preferences, setTabPreference } = usePreferences();
   const {
@@ -62,7 +65,8 @@ export function PropertiesPanel({ canManageProperties }: { canManageProperties: 
               Every property your approved account can access is listed here, including shared homes and cabins.
             </p>
           </div>
-          {!canManageProperties && (
+          <LinkYourselfNotice what="properties" />
+          {!canManageProperties && !(me?.isAdmin && me.role === "family") && (
             <div className="rounded-xl border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
               You have read-only property access. An approved linked family account can add, edit, or delete properties; your existing authorized properties and maintenance remain available.
             </div>

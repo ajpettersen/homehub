@@ -23,7 +23,8 @@ import {
   TreePine, Home, CalendarDays, Repeat, Wrench, Droplets,
   Leaf, Filter, ChevronDown, ChevronUp, Sparkles, Loader2, Pencil
 } from "lucide-react";
-import { addDays, format, parseISO, differenceInDays } from "date-fns";
+import { addDays, format, parseISO } from "date-fns";
+import { daysUntilDate, dueDayLabel } from "@/lib/dueDayLabel";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { BulkAddMaintenance } from "@/components/maintenance/BulkAddMaintenance";
 
@@ -71,7 +72,7 @@ function TaskCard({
   const cat = getCategoryConfig(task.category);
   const CatIcon = cat.Icon;
 
-  const daysUntil = differenceInDays(parseISO(task.nextDueDate), new Date());
+  const daysUntil = daysUntilDate(task.nextDueDate);
   const overdue = task.isOverdue;
   const dueSoon = task.isDueSoon && !overdue;
 
@@ -82,9 +83,9 @@ function TaskCard({
     : "border-border/60";
 
   const dueBadge = overdue
-    ? <span className="text-xs font-bold text-destructive flex items-center gap-1"><AlertTriangle className="w-3 h-3" />Overdue</span>
+    ? <span className="text-xs font-bold text-destructive flex items-center gap-1"><AlertTriangle className="w-3 h-3" />{daysUntil < 0 ? dueDayLabel(daysUntil) : "Overdue"}</span>
     : dueSoon
-    ? <span className="text-xs font-bold text-amber-600 flex items-center gap-1"><Clock className="w-3 h-3" />Due in {daysUntil}d</span>
+    ? <span className="text-xs font-bold text-amber-600 flex items-center gap-1"><Clock className="w-3 h-3" />{dueDayLabel(daysUntil)}</span>
     : <span className="text-xs text-muted-foreground font-medium">Due {format(parseISO(task.nextDueDate), "MMM d")}</span>;
 
   return (
