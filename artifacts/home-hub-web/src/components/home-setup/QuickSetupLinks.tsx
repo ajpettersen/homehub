@@ -10,9 +10,11 @@ export const SHORT_LIST = 5;
 
 export function QuickSetupButton({ part, propertyId }: { part: "home" | "kids"; propertyId?: string }) {
   return (
-    <Link href={homeSetupHref(part, propertyId)} data-testid={`quick-setup-${part}`}
-      className="flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border-2 border-primary/30 bg-primary/5 px-5 py-2.5 font-bold text-primary hover:bg-primary/10">
-      <Sparkle className="h-5 w-5" aria-hidden="true" /> Quick setup
+    // Icon only on mid widths, where page headers are crowded (Maintenance has four buttons
+    // beside the home tabs); the words stay for screen readers and as a tooltip.
+    <Link href={homeSetupHref(part, propertyId)} data-testid={`quick-setup-${part}`} title="Quick setup"
+      className="flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border-2 border-primary/30 bg-primary/5 px-5 py-2.5 font-bold text-primary hover:bg-primary/10 md:max-xl:px-3">
+      <Sparkle className="h-5 w-5" aria-hidden="true" /> <span className="md:max-xl:sr-only">Quick setup</span>
     </Link>
   );
 }
