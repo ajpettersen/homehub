@@ -120,17 +120,42 @@ export function wakeSpellings(name: string): string[][] | null {
   return out;
 }
 
+/** The top of the sensitivity scale: "Eager", for a household that would rather it woke by mistake than missed. */
+export const WAKE_SENSITIVITY_EAGER = 11;
+
+export interface WakeTuning {
+  /** Per-keyword trigger threshold: lower wakes more easily. */
+  threshold: number;
+  /** Per-keyword boost. */
+  boost: number;
+  /** How far the tablet may lift quiet speech before the spotter hears it (1 = not at all). */
+  lift: number;
+  /** The spotter's search width (maxActivePaths). */
+  paths: number;
+}
+
 /**
- * Sensitivity 1–10 → the spotter's per-keyword trigger threshold (lower
- * wakes more easily) and boost. Measured with dev/wake-eval.mjs: a boost
- * above 1 makes this model miss more, not less (it narrows what it hears to
- * one exact way of saying the name), so it stays at 1; the threshold does the work.
+ * Sensitivity → how the spotter listens. 1–10 move only the threshold
+ * (0.30 down to 0.05); below 0.05 changes nothing (dev/wake-eval.mjs: 73 → 78
+ * of 405 at 0.01). At those thresholds a boost above 1 made this model miss
+ * more, so it stays at 1.
+ *
+ * 11, "Eager", is where the levers that do move it are: a 32-wide search,
+ * boost 2 and a ×3 lift for quiet speech. Measured at 48 kHz with loud music
+ * and across-the-kitchen clips: "Homie" heard 130 of 405 against 73,
+ * "Hey Homie" 172 against 102, at the same speed and load; false wakes on
+ * 30 minutes of name-like TV lines went from 17 to 60 ("Homie") and 2 to 36
+ * ("Hey Homie"). A false wake with nobody talking after it ends quietly. A
+ * boost of 3 heard less.
  */
-export function wakeTuning(sensitivity: number): { threshold: number; boost: number } {
-  const s = Math.min(10, Math.max(1, Math.round(sensitivity)));
+export function wakeTuning(sensitivity: number): WakeTuning {
+  const s = Math.min(WAKE_SENSITIVITY_EAGER, Math.max(1, Math.round(sensitivity)));
+  if (s === WAKE_SENSITIVITY_EAGER) return { threshold: 0.05, boost: 2, lift: 3, paths: 32 };
   return {
     threshold: Math.round(Math.max(0.05, 0.3 - (s - 1) * 0.035) * 100) / 100,
     boost: 1,
+    lift: 1,
+    paths: 8,
   };
 }
 

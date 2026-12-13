@@ -21,6 +21,10 @@ interface WakeConfig {
   enabled: boolean;
   name: string | null;
   keywords: string | null;
+  /** How far the listener may lift quiet speech (1 = not at all; "eager" sensitivity sends more). */
+  lift?: number;
+  /** The spotter's search width (8 unless the eager setting sends more). */
+  paths?: number;
   quietStart: string | null;
   quietEnd: string | null;
 }
@@ -38,6 +42,14 @@ const RETRY_MAX_MS = 5 * 60_000;
 const WAKE_BURST = 6;
 const WAKE_BURST_WINDOW_MS = 10 * 60_000;
 const WAKE_BURST_PAUSE_MS = 15 * 60_000;
+/**
+ * "Eager" (the server sends a lift above 1) wakes on name-like TV 3–18 times
+ * as often, and talk after a false wake is transcribed like any request, so
+ * its rule is tighter: 4 wakes in 10 minutes pause it for 30. That holds a
+ * TV playing all evening to about 6 wakes an hour.
+ */
+const EAGER_WAKE_BURST = 4;
+const EAGER_WAKE_BURST_PAUSE_MS = 30 * 60_000;
 
 function minutesOf(clock: string): number {
   const [hours, minutes] = clock.split(":").map(Number);
@@ -140,6 +152,8 @@ export function useWakeWord({ busy, onWake, paired = true }: {
   }, [pausedUntil]);
 
   const keywords = config?.enabled ? config.keywords : null;
+  const lift = config?.enabled && typeof config.lift === "number" ? config.lift : 1;
+  const paths = config?.enabled && typeof config.paths === "number" ? config.paths : 8;
   nameRef.current = config?.name ?? null;
   const mentionsName = (line: string) => {
     const last = nameRef.current?.toLowerCase().split(/\s+/).filter(Boolean).pop();
@@ -214,9 +228,10 @@ export function useWakeWord({ busy, onWake, paired = true }: {
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
           const now = Date.now();
           recentWakes.current = [...recentWakes.current.filter(at => now - at < WAKE_BURST_WINDOW_MS), now];
-          if (recentWakes.current.length >= WAKE_BURST) {
+          const eager = lift > 1;
+          if (recentWakes.current.length >= (eager ? EAGER_WAKE_BURST : WAKE_BURST)) {
             recentWakes.current = [];
-            setPausedUntil(now + WAKE_BURST_PAUSE_MS);
+            setPausedUntil(now + (eager ? EAGER_WAKE_BURST_PAUSE_MS : WAKE_BURST_PAUSE_MS));
           }
           // Chime first, before anything else happens.
           const heardAt = performance.now();
@@ -225,7 +240,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
           wakeRef.current();
         }
       };
-      worker.postMessage({ type: "keywords", keywords });
+      worker.postMessage({ type: "keywords", keywords, lift, paths });
 
       // Capture runs at the microphone's own rate; the worker brings it down to 16 kHz.
       context = new AudioContext();
@@ -302,7 +317,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
       setLocked(false);
     };
     // `attempt` restarts it after a failure.
-  }, [shouldListen, keywords, attempt]);
+  }, [shouldListen, keywords, lift, paths, attempt]);
 
   if (!config?.enabled || !config.name) return { kind: "off" };
   const name = config.name;
