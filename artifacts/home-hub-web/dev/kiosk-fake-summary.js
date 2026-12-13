@@ -5,7 +5,9 @@
 //                                  next: ~90 events, all-day and multi-day trips, something starting soon,
 //                                  13 chores, a full week of meals, three kids' points and 12 rewards. AJ's work meetings (and "Focus time",
 //                                  the Chicago trip) are marked kind: "work", the rest "family"
+//   window.__kioskFake = "typical" an ordinary day: a few events, five chores, two countdowns, no music playing
 //   window.__kioskFake = "empty"   nothing scheduled, no chores, no meals, no weather
+//   window.__kioskFakeBackground = "theme" (no photo: the household theme's gradient) or "photo" (the saved photo)
 //   window.__kioskFake = "long"    busy, with very long titles
 //   window.__kioskFake = "loading" calendars still downloading (right after a server restart)
 //   window.__kioskFake = "partial" AJ loaded, Emily still downloading
@@ -103,7 +105,7 @@
       const tag = (name, people) => ({ id: name.toLowerCase().replace(/\W+/g, "-"), name, imageUrl: null, trackCount: 40, people });
       return fakeJson({
         problem: null, message: null, defaultPlace: "Sport Court",
-        nowPlaying: { isPlaying: true, title: fakeMode === "long" ? "A very long song title that goes on and on (Live at the Arena, Remastered)" : "Here Comes the Sun", subtitle: "The Beatles", imageUrl: null, durationMs: 185000, progressMs: 60000, speaker: { id: "d1", name: "Sport Court", type: "Speaker", isActive: true, volumePercent: 40, supportsVolume: true }, canSkip: true },
+        nowPlaying: fakeMode === "typical" ? null : { isPlaying: true, title: fakeMode === "long" ? "A very long song title that goes on and on (Live at the Arena, Remastered)" : "Here Comes the Sun", subtitle: "The Beatles", imageUrl: null, durationMs: 185000, progressMs: 60000, speaker: { id: "d1", name: "Sport Court", type: "Speaker", isActive: true, volumePercent: 40, supportsVolume: true }, canSkip: true },
         speakers: [{ id: "d1", name: "Sport Court", type: "Speaker", isActive: true, volumePercent: 40, supportsVolume: true }],
         playlists: [tag("Brody's Hoops Mix", ["Brody"]), tag("Emma Dance Party", ["Emma"]), tag("Liam Skate Songs", ["Liam"]), tag("Family Road Trip", [])],
       });
@@ -271,6 +273,17 @@
       for (const d of departures) { d.name = "Morning carpool to Lincoln Elementary"; d.people = [...forKids, { name: "Maximilian-Alexander", color: "#16a34a", initials: "M" }, { name: "Noah", color: "#9333ea", initials: "N" }]; }
     }
     const mode = window.__kioskFake || "busy";
+    // window.__kioskFakeBackground: "theme" (no photo) or "photo".
+    const bgFake = window.__kioskFakeBackground;
+    if (bgFake) { s.background = bgFake; if (bgFake === "theme") s.photoVersion = null; }
+    if (mode === "typical") {
+      // A few events today and tomorrow (family ones), five chores, the two nearest countdowns.
+      const keep = new Set([day(0), day(1)]);
+      const few = events.filter(e => e.kind !== "work" && keep.has(String(e.start).slice(0, 10))).slice(0, 4);
+      events.length = 0; events.push(...few);
+      chores.splice(5);
+      countdowns.splice(2);
+    }
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; for (const [i, l] of school.lunches.entries()) { l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; if (l.tomorrow) l.tomorrow.entrees = ["Homestyle Chicken Alfredo with Garlic Breadstick", "Southwest Black Bean Quinoa Bowl with Lime"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const r of school.kidRecesses) if (r.name === "Noah") r.name = kids[0].name; for (const l of school.lunches) l.label = l.label.replace("Noah", kids[0].name); for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
