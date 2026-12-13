@@ -7,14 +7,14 @@ import {
 } from "@workspace/api-client-react";
 import { ArrowLeft, ArrowRight, Check, Home, Loader2, PartyPopper, Smile } from "lucide-react";
 import {
-  homeSetupApi, homeSetupHref, newRequestId, useHomeSetup,
+  HOME_SETUP_KEY, homeSetupApi, homeSetupHref, newRequestId, useHomeSetup,
   type ChoreProposal, type HomeAnswers, type HomeSetupStatus, type KidAnswers, type KidsAnswers,
   type MaintenanceProposal, type Part, type RoutineProposal,
 } from "@/lib/homeSetupApi";
-import { AboutStep, HeatingStep, InsideStep, OutsideStep, SafetyStep, VehiclesStep, WaterStep } from "@/components/home-setup/HomeSteps";
+import { AboutStep, CabinStep, HeatingStep, InsideStep, OutsideStep, SafetyStep, VehiclesStep, WaterStep } from "@/components/home-setup/HomeSteps";
 import { AgesStep, KidChoresStep, RewardsStep, RoutinesStep } from "@/components/home-setup/KidsSteps";
 import { ChoresReview, MaintenanceReview } from "@/components/home-setup/ReviewList";
-import { Chip } from "@/components/home-setup/SetupControls";
+import { Chip, OneOf, Question, inputClass } from "@/components/home-setup/SetupControls";
 import { settingsLink } from "@/lib/settingsLinks";
 
 /**
@@ -146,8 +146,9 @@ const addLabel = (count: number) => (count === 1 ? "Add 1 item" : `Add ${count} 
 
 // ── Home maintenance ─────────────────────────────────────────────────────
 
-type HomeStep = "which" | "again" | "about" | "heating" | "water" | "inside" | "outside" | "safety" | "vehicles" | "review";
+type HomeStep = "other" | "which" | "again" | "about" | "heating" | "water" | "inside" | "outside" | "cabin" | "safety" | "vehicles" | "review";
 const HOME_TITLES: Record<HomeStep, { title: string; hint: string }> = {
+  other: { title: "Another place?", hint: "It gets its own list, set up right after this home." },
   which: { title: "Which home?", hint: "Do one at a time. Come back for the other." },
   again: { title: "Done this before", hint: "" },
   about: { title: "About the home", hint: "Tap what fits. Skip anything you're unsure of." },
@@ -155,6 +156,7 @@ const HOME_TITLES: Record<HomeStep, { title: string; hint: string }> = {
   water: { title: "Water", hint: "Flushing, salt, filters and the like." },
   inside: { title: "Inside", hint: "Appliances and fireplaces with upkeep." },
   outside: { title: "Outside", hint: "Seasonal jobs follow your winters." },
+  cabin: { title: "The cabin", hint: "Opening and closing, propane, the dock and guests." },
   safety: { title: "Safety", hint: "Detector tests and batteries." },
   vehicles: { title: "Cars", hint: "Optional: oil changes, tire rotations and winter tires." },
   review: { title: "Your maintenance list", hint: "Untick anything you don't want; tap the pencil to change it." },
@@ -168,6 +170,10 @@ function HomeFlow({ status }: { status: HomeSetupStatus }) {
   const [homeId, setHomeId] = useState(firstHome.id);
   // Arriving from one home's maintenance list already says which home.
   const [askWhich, setAskWhich] = useState(!status.homes.some(home => home.id === asked));
+  // "Another place to look after?" only while the household has no cabin, and
+  // not when they came from one home's list.
+  const [askOther, setAskOther] = useState(!status.homes.some(home => home.type === "cabin") && !status.homes.some(home => home.id === asked));
+  const [other, setOther] = useState<{ wanted: boolean; name: string }>({ wanted: false, name: "Cabin" });
   const home = status.homes.find(h => h.id === homeId) ?? firstHome;
   const [answers, setAnswers] = useState<HomeAnswers>(firstHome.answers);
   const [index, setIndex] = useState(0);
@@ -178,26 +184,46 @@ function HomeFlow({ status }: { status: HomeSetupStatus }) {
   const requestId = useRef<string | null>(null);
   const part: Part = { part: "home", propertyId: home.id };
 
+  const isCabin = answers.homeType === "cabin";
   const steps: HomeStep[] = [
+    ...(askOther ? ["other" as const] : []),
     ...(status.homes.length > 1 && askWhich ? ["which" as const] : []),
     ...(home.addedAt ? ["again" as const] : []),
-    "about", "heating", "water", "inside", "outside", "safety", "vehicles", "review",
+    "about",
+    ...(isCabin ? ["cabin" as const] : []),
+    "heating", "water", "inside", "outside", "safety",
+    // Cars belong to the family, not the cabin: asked with the main home.
+    ...(isCabin ? [] : ["vehicles" as const]),
+    "review",
   ];
   const step = steps[Math.min(index, steps.length - 1)];
   const later = () => navigate("/tasks?view=maintenance");
   const set = (change: Partial<HomeAnswers>) => setAnswers(current => ({ ...current, ...change }));
 
+  const startHome = (id: number) => {
+    const next = status.homes.find(h => h.id === id);
+    if (!next) return;
+    setHomeId(next.id);
+    setAnswers(next.answers);
+    setResult(null);
+    setItems(null);
+    setAskWhich(false);
+    setAskOther(false);
+    setIndex(0);
+  };
+
   if (result) {
+    const others = status.homes.filter(h => h.id !== home.id);
     return (
       <Message icon={<PartyPopper className="h-7 w-7" />} title={result.added ? "Added" : "Nothing new to add"}
         body={`${result.added} maintenance ${result.added === 1 ? "task" : "tasks"} added to ${home.name}${result.skipped ? `, ${result.skipped} you already had skipped` : ""}. Each comes up when it's due.`}
         action={(
           <div className="flex flex-wrap justify-center gap-2">
             <Link href="/tasks?view=maintenance" className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">See maintenance</Link>
-            {status.homes.length > 1 && (
-              <button type="button" onClick={() => { setResult(null); setItems(null); setAskWhich(true); setIndex(0); }}
-                className="inline-flex min-h-12 items-center rounded-xl border border-border px-6 text-sm font-bold hover:bg-muted">Set up another home</button>
-            )}
+            {others.map(h => (
+              <button key={h.id} type="button" onClick={() => startHome(h.id)}
+                className="inline-flex min-h-12 items-center rounded-xl border border-border px-6 text-sm font-bold hover:bg-muted">Set up {h.name}</button>
+            ))}
           </div>
         )} />
     );
@@ -222,7 +248,13 @@ function HomeFlow({ status }: { status: HomeSetupStatus }) {
         setResult({ added: added.added.maintenance, skipped: added.skipped.length + (items ?? []).filter(item => item.existing).length });
         return;
       }
-      if (step !== "which" && step !== "again") await homeSetupApi.save(part, answers);
+      if (step === "other" && other.wanted) {
+        await homeSetupApi.addPlace(other.name.trim() || "Cabin");
+        await queryClient.invalidateQueries({ queryKey: HOME_SETUP_KEY });
+        // Carry on with this home; the done screen offers the new place next.
+        setAskWhich(false);
+      }
+      if (step !== "other" && step !== "which" && step !== "again") await homeSetupApi.save(part, answers);
       if (steps[index + 1] === "review") {
         const preview = await homeSetupApi.preview(part, answers);
         setItems(preview.maintenance ?? []);
@@ -243,6 +275,27 @@ function HomeFlow({ status }: { status: HomeSetupStatus }) {
     <Frame index={index} count={steps.length} title={step === "about" ? `About ${home.name}` : title} hint={hint} onLater={later} error={error || (blankTitle ? "Give every ticked task a name." : "")}
       onBack={index > 0 ? () => { setError(""); setIndex(index - 1); } : null} onNext={() => void next()} busy={busy}
       nextLabel={step === "review" ? addLabel(checkedCount) : "Next"} finalStep={step === "review"} nextDisabled={step === "review" && (checkedCount === 0 || blankTitle)}>
+      {step === "other" && (
+        <div className="space-y-4">
+          <Question label="Do you have another place to look after (cabin, lake place, rental)?">
+            <OneOf value={other.wanted} onChange={wanted => setOther(current => ({ ...current, wanted }))}
+              options={[{ value: false, label: "No" }, { value: true, label: "Yes" }]} />
+          </Question>
+          {other.wanted && (
+            <Question label="What do you call it?">
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  {["Cabin", "Lake place", "Rental"].map(name => (
+                    <Chip key={name} selected={other.name === name} onClick={() => setOther(current => ({ ...current, name }))}>{name}</Chip>
+                  ))}
+                </div>
+                <input value={other.name} onChange={event => setOther(current => ({ ...current, name: event.target.value.slice(0, 60) }))}
+                  aria-label="Name of the other place" placeholder="Cabin" maxLength={60} className={inputClass} />
+              </div>
+            </Question>
+          )}
+        </div>
+      )}
       {step === "which" && (
         <div className="flex flex-wrap gap-2">
           {status.homes.map(h => (
@@ -258,6 +311,7 @@ function HomeFlow({ status }: { status: HomeSetupStatus }) {
       {step === "water" && <WaterStep answers={answers} set={set} />}
       {step === "inside" && <InsideStep answers={answers} set={set} />}
       {step === "outside" && <OutsideStep answers={answers} set={set} />}
+      {step === "cabin" && <CabinStep answers={answers} set={set} />}
       {step === "safety" && <SafetyStep answers={answers} set={set} />}
       {step === "vehicles" && <VehiclesStep answers={answers} set={set} />}
       {step === "review" && items && (

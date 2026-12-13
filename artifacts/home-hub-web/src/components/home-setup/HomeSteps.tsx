@@ -147,6 +147,28 @@ export function SafetyStep({ answers, set }: Props) {
   );
 }
 
+/** Only for a cabin or lake place. Turnover cleanings come from the rental calendar, not from here. */
+export function CabinStep({ answers, set }: Props) {
+  return (
+    <div className="space-y-6">
+      <Question label="How is it used?" hint="Seasonal adds opening in spring and closing for winter.">
+        <OneOf value={answers.cabinUse} onChange={cabinUse => set({ cabinUse })} options={[
+          { value: "yearRound", label: "All year" }, { value: "seasonal", label: "Opened and closed each year" },
+        ]} />
+      </Question>
+      <Question label="Anything here?" hint="Pick all that apply.">
+        <SomeOf values={answers.cabinExtras} onChange={cabinExtras => set({ cabinExtras })} options={[
+          { value: "propane", label: "Propane" }, { value: "dock", label: "Dock" }, { value: "boatLift", label: "Boat lift" },
+          { value: "snowLoad", label: "Heavy snow on the roof" }, { value: "mice", label: "Mice to watch for" },
+        ]} />
+      </Question>
+      <Question label="Rented out to guests?" hint="Adds lock-code and guest safety checks. Cleanings come from the rental calendar.">
+        <OneOf value={answers.rentedOut} onChange={rentedOut => set({ rentedOut })} options={[{ value: false, label: "No" }, { value: true, label: "Yes, short-term" }]} />
+      </Question>
+    </div>
+  );
+}
+
 export function VehiclesStep({ answers, set }: Props) {
   const vehicles = answers.vehicles;
   const change = (index: number, value: Partial<HomeAnswers["vehicles"][number]>) =>

@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { sql } from "drizzle-orm";
 import { db, pool } from "@workspace/db";
-import { addHomeSetup, HomeSetupInputError } from "../src/lib/homeSetup";
+import { addHomeSetup, addOtherPlace, HomeSetupInputError } from "../src/lib/homeSetup";
 
 class Rollback extends Error {}
 
@@ -26,7 +26,7 @@ try {
     await tx.execute(sql.raw(`CREATE SCHEMA "${schemaName}"; SET LOCAL search_path TO "${schemaName}";`));
     await tx.execute(sql.raw(`
       CREATE TABLE households (id serial PRIMARY KEY);
-      CREATE TABLE properties (id serial PRIMARY KEY, household_id integer, name text NOT NULL, type text NOT NULL DEFAULT 'house',
+      CREATE TABLE properties (id serial PRIMARY KEY, household_id integer, name text NOT NULL, type text NOT NULL DEFAULT 'house', icon text, address text,
         created_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE family_members (
         id serial PRIMARY KEY, household_id integer NOT NULL REFERENCES households(id),
@@ -50,6 +50,7 @@ try {
       CREATE TABLE grocery_lists (id serial PRIMARY KEY);
       INSERT INTO households (id) VALUES (1), (2);
       INSERT INTO properties (id, household_id, name, type) VALUES (10, 1, 'Home', 'house'), (11, 1, 'Cabin', 'cabin'), (20, 2, 'Theirs', 'house');
+      SELECT setval('properties_id_seq', 100);
       INSERT INTO family_members (id, household_id, name, role) VALUES
         (1, 1, 'Ava', 'child'), (2, 1, 'Mom', 'parent'), (3, 2, 'Other kid', 'child'), (4, 1, 'Ben', 'child');
       INSERT INTO maintenance_tasks (title, property_id, category, frequency_days, next_due_date) VALUES ('Change HVAC filter', 10, 'filter', 90, '2026-12-20');
@@ -149,6 +150,16 @@ try {
     const [log] = (await tx.execute(sql.raw("SELECT part, last_add_request_id, added_at IS NOT NULL AS added FROM home_setup_answers WHERE part = 'kids'"))).rows as Array<Record<string, unknown>>;
     assert.equal(log.last_add_request_id, rerunId);
     assert.equal(log.added, true);
+
+    // ── Another place ──
+    assert.deepEqual(await addOtherPlace(scope, { name: "Lake place" }, tx), { id: 11, name: "Cabin", created: false }, "an existing cabin is reused");
+    const theirs = { householdId: 2, propertyIds: [20] };
+    const made = await addOtherPlace(theirs, { name: "  Lake <b>place</b>  " }, tx);
+    assert.equal(made.created, true);
+    assert.equal(made.name, "Lake bplace/b", "markup characters are dropped");
+    assert.deepEqual(await addOtherPlace(theirs, { name: "Another" }, tx), { ...made, created: false }, "a second tap gives the same place");
+    assert.equal(await count("properties", "household_id = 2 AND type = 'cabin'"), 1);
+    assert.equal((await addOtherPlace({ householdId: 3, propertyIds: [] }, {}, tx)).name, "Cabin", "no name: Cabin");
 
     throw new Rollback();
   });

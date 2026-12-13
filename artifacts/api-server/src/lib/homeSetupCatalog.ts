@@ -12,18 +12,18 @@ import type { RoutineIcon } from "./kidRoutines";
 
 // ── Maintenance ──────────────────────────────────────────────────────────
 
-export const AREAS = ["heating", "water", "kitchen", "outside", "safety", "vehicles"] as const;
+export const AREAS = ["cabin", "heating", "water", "kitchen", "outside", "safety", "vehicles"] as const;
 export type Area = typeof AREAS[number];
 export type MaintenanceCategory = "filter" | "water" | "seasonal" | "appliance" | "yard" | "other" | "cleaning";
 
 /** A season a job belongs to; the month depends on the winters (and the hemisphere). */
-export type Season = "spring" | "lateSpring" | "summer" | "earlyFall" | "fall" | "lateFall";
+export type Season = "spring" | "lateSpring" | "summer" | "earlyFall" | "fall" | "lateFall" | "winter";
 
 const SEASON_MONTH: Record<Winters, Record<Season, number>> = {
   // Snow until April: outside spring jobs wait for May, winter prep starts in September.
-  cold: { spring: 4, lateSpring: 5, summer: 7, earlyFall: 9, fall: 10, lateFall: 11 },
-  mild: { spring: 3, lateSpring: 4, summer: 6, earlyFall: 10, fall: 11, lateFall: 11 },
-  hot: { spring: 3, lateSpring: 4, summer: 6, earlyFall: 10, fall: 11, lateFall: 12 },
+  cold: { spring: 4, lateSpring: 5, summer: 7, earlyFall: 9, fall: 10, lateFall: 11, winter: 1 },
+  mild: { spring: 3, lateSpring: 4, summer: 6, earlyFall: 10, fall: 11, lateFall: 11, winter: 1 },
+  hot: { spring: 3, lateSpring: 4, summer: 6, earlyFall: 10, fall: 11, lateFall: 12, winter: 1 },
 };
 
 export function seasonMonth(season: Season, winters: Winters, southern: boolean): number {
@@ -80,6 +80,77 @@ export function maintenanceJobs(a: HomeAnswers): Job[] {
   const cold = a.winters === "cold";
   const hot = a.winters === "hot";
   const detached = a.homeType === "house" || a.homeType === "cabin";
+  // A cabin shut for the winter: opening and closing cover the water, and nobody clears snow.
+  const closedForWinter = a.homeType === "cabin" && a.cabinUse === "seasonal";
+
+  // The cabin: opening and closing, propane, the dock, guests. Turnover
+  // cleanings come from the rental calendar, so the only cleaning here is an
+  // optional deep clean.
+  if (a.homeType === "cabin") {
+    const extra = (item: typeof a.cabinExtras[number]) => a.cabinExtras.includes(item);
+    if (a.cabinUse === "seasonal") {
+      add({ key: "cabin-open", area: "cabin", category: "seasonal", title: "Open the cabin for the season", days: 365, seasons: [cold ? "lateSpring" : "spring"],
+        description: "Turn the water back on, look for leaks and mice, and test the detectors.",
+        aliases: ["Open cabin", "Open up the cabin", "Cabin opening", "Open the cabin"] });
+      add({ key: "cabin-close", area: "cabin", category: "seasonal", title: "Close the cabin for the season", days: 365, seasons: ["fall"],
+        description: "Shut off the water and drain the lines and water heater, empty the fridge, and turn the heat down or off.",
+        aliases: ["Close cabin", "Close up the cabin", "Shut down the cabin", "Close the cabin", "Shut off cabin water"] });
+      if (cold) {
+        add({ key: "cabin-winterize", area: "cabin", category: "seasonal", title: "Winterize the cabin plumbing", days: 365, seasons: ["fall"],
+          description: "Blow out the water lines and put RV antifreeze in the drains and toilets.",
+          aliases: ["Winterize plumbing", "Winterize water lines", "Blow out water lines", "Winterize cabin"] });
+      }
+      add({ key: "cabin-deep-clean", area: "cabin", category: "cleaning", title: "Deep clean when opening", days: 365, seasons: [cold ? "lateSpring" : "spring"], optional: true,
+        aliases: ["Deep clean cabin", "Spring cleaning", "Deep clean"] });
+    } else {
+      add({ key: "cabin-deep-clean", area: "cabin", category: "cleaning", title: "Seasonal deep clean", days: 365, seasons: ["spring"], optional: true,
+        aliases: ["Deep clean cabin", "Spring cleaning", "Deep clean when opening", "Deep clean"] });
+    }
+    if (extra("propane")) {
+      add({ key: "propane-level", area: "cabin", category: "other", title: "Check propane tank level", description: "Order a refill before it drops below 20%.",
+        aliases: ["Check propane", "Propane level"],
+        ...(closedForWinter ? { days: 180, seasons: [cold ? "lateSpring" : "spring", "earlyFall"] } : { days: 90 }) });
+      add({ key: "propane-fill", area: "cabin", category: "seasonal", title: "Fill the propane tank before winter", days: 365, seasons: ["earlyFall"],
+        aliases: ["Order propane", "Schedule propane delivery", "Propane refill"] });
+      add({ key: "propane-safety", area: "cabin", category: "seasonal", title: "Check propane lines and appliances for leaks", days: 365, ownerJob: true, optional: true,
+        aliases: ["Propane leak check", "Propane inspection"] });
+    }
+    if (extra("dock")) {
+      if (cold) {
+        add({ key: "dock-in", area: "cabin", category: "seasonal", title: "Put the dock in", days: 365, seasons: ["lateSpring"], aliases: ["Install dock", "Dock in"] });
+        add({ key: "dock-out", area: "cabin", category: "seasonal", title: "Take the dock out", days: 365, seasons: ["fall"], aliases: ["Remove dock", "Dock out", "Pull the dock"] });
+      } else {
+        add({ key: "dock-check", area: "cabin", category: "seasonal", title: "Check the dock for loose boards and hardware", days: 365, seasons: ["spring"], aliases: ["Inspect dock", "Dock inspection"] });
+      }
+    }
+    if (extra("boatLift")) {
+      if (cold) {
+        add({ key: "lift-in", area: "cabin", category: "seasonal", title: "Put the boat lift in", days: 365, seasons: ["lateSpring"], aliases: ["Install boat lift", "Boat lift in"] });
+        add({ key: "lift-out", area: "cabin", category: "seasonal", title: "Take the boat lift out", days: 365, seasons: ["fall"], aliases: ["Remove boat lift", "Boat lift out"] });
+      } else {
+        add({ key: "lift-check", area: "cabin", category: "seasonal", title: "Check and grease the boat lift", days: 365, seasons: ["spring"], aliases: ["Inspect boat lift", "Boat lift service"] });
+      }
+    }
+    if (extra("snowLoad")) {
+      add({ key: "snow-load", area: "cabin", category: "seasonal", title: "Check the roof for heavy snow", days: 365, seasons: ["winter"],
+        description: "After big storms, rake the roof or call someone before the snow gets deep.",
+        aliases: ["Roof snow load", "Rake the roof", "Clear snow off the roof", "Snow load check"] });
+    }
+    if (extra("mice")) {
+      add(a.cabinUse === "seasonal"
+        ? { key: "mice", area: "cabin", category: "other", title: "Check for mice and reset traps", days: 180, seasons: [cold ? "lateSpring" : "spring", "fall"],
+          aliases: ["Check mouse traps", "Mouse check", "Set mouse traps", "Pest check"] }
+        : { key: "mice", area: "cabin", category: "other", title: "Check for mice and reset traps", days: 90,
+          aliases: ["Check mouse traps", "Mouse check", "Set mouse traps", "Pest check"] });
+    }
+    if (a.rentedOut) {
+      add({ key: "rental-locks", area: "cabin", category: "other", title: "Check locks and change the door code", days: 90,
+        aliases: ["Change door code", "Check door codes", "Change lock code"] });
+      add({ key: "rental-safety", area: "cabin", category: "seasonal", title: "Guest safety check", days: 365, seasons: ["lateSpring"],
+        description: "Detectors work, extinguisher is charged, and the exit and emergency info is posted.",
+        aliases: ["Rental safety check", "Guest safety"] });
+    }
+  }
 
   // Heating & cooling
   const forcedAir = has(a.systems, "furnace") || has(a.systems, "centralAc") || has(a.systems, "heatPump");
@@ -172,7 +243,7 @@ export function maintenanceJobs(a: HomeAnswers): Job[] {
   }
   add({ key: "leak-check", area: "water", category: "water", title: "Look under sinks for leaks", days: 180, optional: !a.own,
     aliases: ["Check for leaks", "Check under sinks"] });
-  if (cold && detached) {
+  if (cold && detached && !closedForWinter) {
     add({ key: "faucets-off", area: "water", category: "seasonal", title: "Shut off and drain outdoor faucets", days: 365, seasons: ["fall"],
       aliases: ["Winterize outdoor faucets", "Winterize hose bibs", "Shut off outside faucets", "Disconnect hoses"] });
     add({ key: "faucets-on", area: "water", category: "seasonal", title: "Turn outdoor faucets back on", days: 365, seasons: ["spring"],
@@ -228,7 +299,7 @@ export function maintenanceJobs(a: HomeAnswers): Job[] {
       add({ key: "sprinklers-check", area: "outside", category: "yard", title: "Check sprinkler heads and timer", days: 180, seasons: ["spring", "earlyFall"] });
     }
   }
-  if (has(a.outside, "snow")) {
+  if (has(a.outside, "snow") && !closedForWinter) {
     add({ key: "snowblower", area: "outside", category: "seasonal", title: "Tune up the snow blower", days: 365, seasons: ["earlyFall"],
       aliases: ["Service snow blower", "Snowblower tune-up"] });
     add({ key: "snow-gear", area: "outside", category: "seasonal", title: "Get out shovels, salt and ice melt", days: 365, seasons: ["lateFall"], optional: true });

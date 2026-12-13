@@ -15,6 +15,9 @@ export const SYSTEMS = ["furnace", "boiler", "heatPump", "centralAc", "miniSplit
 export const WATER_HEATERS = ["tankGas", "tankElectric", "tankless", "none"] as const;
 export const WATER = ["softener", "wholeHouseFilter", "sinkFilter", "well", "septic", "sumpPump"] as const;
 export const OUTSIDE = ["gutters", "lawn", "sprinklers", "snow", "deck", "fence", "pool", "hotTub", "garageDoor"] as const;
+/** A cabin or lake place: asked only when the home is a cabin. */
+export const CABIN_USE = ["yearRound", "seasonal"] as const;
+export const CABIN_EXTRAS = ["propane", "dock", "boatLift", "snowLoad", "mice"] as const;
 export const INSIDE = ["fridgeFilter", "dishwasher", "washer", "dryer", "rangeHood", "disposal", "woodFireplace", "gasFireplace", "woodStove", "ceilingFans"] as const;
 
 export const MAX_FILTER_SIZES = 3;
@@ -42,6 +45,12 @@ export interface HomeAnswers {
   coDetectors: number;
   extinguishers: boolean;
   vehicles: Vehicle[];
+  /** Cabin only: lived in all year, or opened in spring and closed for winter. */
+  cabinUse: typeof CABIN_USE[number];
+  /** Cabin only: propane, dock, boat lift, roof snow load, mice. */
+  cabinExtras: Array<typeof CABIN_EXTRAS[number]>;
+  /** Cabin only: rented to guests (short-term rental). Cleanings come from the rental calendar, not here. */
+  rentedOut: boolean;
 }
 
 export const REWARD_MODES = ["points", "pointsAndPay", "none"] as const;
@@ -105,16 +114,19 @@ export function defaultHomeAnswers(propertyType: string, climate: { winters: Win
     built: null,
     winters: climate.winters,
     southern: climate.southern,
-    systems: climate.winters === "hot" ? ["centralAc", "furnace"] : ["furnace", "centralAc"],
+    systems: homeType === "cabin" ? ["furnace"] : climate.winters === "hot" ? ["centralAc", "furnace"] : ["furnace", "centralAc"],
     filterSizes: [],
     waterHeater: "tankGas",
-    water: [],
+    water: homeType === "cabin" ? ["well", "septic"] : [],
     outside: homeType === "cabin" ? (cold ? ["gutters", "snow"] : ["gutters"]) : ["gutters", "lawn", "garageDoor", ...(cold ? ["snow" as const] : [])],
-    inside: ["dishwasher", "washer", "dryer", "rangeHood"],
-    smokeDetectors: 4,
-    coDetectors: 2,
+    inside: homeType === "cabin" ? ["woodStove"] : ["dishwasher", "washer", "dryer", "rangeHood"],
+    smokeDetectors: homeType === "cabin" ? 2 : 4,
+    coDetectors: homeType === "cabin" ? 1 : 2,
     extinguishers: true,
     vehicles: [],
+    cabinUse: "yearRound",
+    cabinExtras: homeType === "cabin" ? ["mice", ...(cold ? ["snowLoad" as const] : [])] : [],
+    rentedOut: false,
   };
 }
 
@@ -147,6 +159,9 @@ export function cleanHomeAnswers(raw: unknown, fallback: HomeAnswers): HomeAnswe
     coDetectors: count(input.coDetectors, fallback.coDetectors, MAX_DETECTORS),
     extinguishers: typeof input.extinguishers === "boolean" ? input.extinguishers : fallback.extinguishers,
     vehicles,
+    cabinUse: oneOf(input.cabinUse, CABIN_USE, fallback.cabinUse),
+    cabinExtras: has("cabinExtras") ? someOf(input.cabinExtras, CABIN_EXTRAS) : fallback.cabinExtras,
+    rentedOut: typeof input.rentedOut === "boolean" ? input.rentedOut : fallback.rentedOut,
   };
 }
 

@@ -25,6 +25,9 @@ export interface HomeAnswers {
   coDetectors: number;
   extinguishers: boolean;
   vehicles: Vehicle[];
+  cabinUse: "yearRound" | "seasonal";
+  cabinExtras: string[];
+  rentedOut: boolean;
 }
 
 export type RoutineKind = "morning" | "bedtime";
@@ -50,7 +53,7 @@ export interface HomeSetupStatus {
   choreCatalog: CatalogChore[];
 }
 
-export type Area = "heating" | "water" | "kitchen" | "outside" | "safety" | "vehicles";
+export type Area = "cabin" | "heating" | "water" | "kitchen" | "outside" | "safety" | "vehicles";
 export interface MaintenanceProposal {
   key: string;
   area: Area;
@@ -118,6 +121,8 @@ export const homeSetupApi = {
     send<Preview>("/api/home-setup/preview", "POST", { ...part, answers, timezone: getResolvedTimeZone() }),
   add: (part: Part, requestId: string, items: { maintenance?: unknown[]; chores?: unknown[]; routines?: unknown[] }) =>
     send<AddResult>("/api/home-setup/add", "POST", { ...part, requestId, ...items, timezone: getResolvedTimeZone() }),
+  /** The household's cabin: reused if there is one, otherwise made. */
+  addPlace: (name: string) => send<{ id: number; name: string; created: boolean }>("/api/home-setup/place", "POST", { name }),
 };
 
 export function useHomeSetup(enabled: boolean) {

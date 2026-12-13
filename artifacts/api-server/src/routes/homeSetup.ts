@@ -7,6 +7,7 @@ import {
   HomeSetupInputError,
   HomeSetupNeedsMigration,
   addHomeSetup,
+  addOtherPlace,
   previewHomeSetup,
   readHomeSetup,
   saveAnswers,
@@ -91,6 +92,19 @@ router.post("/home-setup/preview", async (req, res) => {
     res.json(await previewHomeSetup(scope, req.body ?? {}, day));
   } catch (err) {
     fail(req, res, err, "Failed to build the quick setup list");
+  }
+});
+
+// "Another place to look after": reuses the household's cabin or makes one.
+router.post("/home-setup/place", async (req, res) => {
+  try {
+    const scope = await requireParent(res);
+    if (!scope) return;
+    const place = await addOtherPlace(scope, req.body ?? {});
+    if (place.created) req.log.info({ propertyId: place.id }, "Quick setup added a place");
+    res.status(place.created ? 201 : 200).json(place);
+  } catch (err) {
+    fail(req, res, err, "Failed to add a place");
   }
 });
 

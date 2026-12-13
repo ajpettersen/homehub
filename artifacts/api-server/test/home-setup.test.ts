@@ -176,6 +176,60 @@ assert.equal(withExisting.find(item => item.key === "dryer-vent")?.existing, nul
 assert.equal(proposeMaintenance({ ...minnesota, filterSizes: ["20x25x1"] }, TODAY, ["Replace furnace filter (16x25x1)"])
   .find(item => item.key === "hvac-filter:20x25x1")?.existing, null, "another size is another filter");
 
+// ── The cabin ──
+const cabinBase = defaultHomeAnswers("cabin", cold);
+assert.deepEqual(cabinBase.water, ["well", "septic"], "cabins start with a well and septic");
+assert.deepEqual(cabinBase.inside, ["woodStove"]);
+assert.deepEqual(cabinBase.systems, ["furnace"]);
+assert.deepEqual(cabinBase.cabinExtras, ["mice", "snowLoad"], "cold cabin: mice and snow load pre-picked");
+assert.deepEqual(defaultHomeAnswers("cabin", { winters: "mild", southern: false }).cabinExtras, ["mice"]);
+assert.equal(cabinBase.rentedOut, false);
+assert.deepEqual(base.cabinExtras, [], "a house has no cabin extras");
+const cleanedCabin = cleanHomeAnswers({ cabinUse: "sometimes", cabinExtras: ["dock", "helipad", "propane"], rentedOut: "yes" }, cabinBase);
+assert.equal(cleanedCabin.cabinUse, "yearRound", "unknown use keeps the default");
+assert.deepEqual(cleanedCabin.cabinExtras, ["propane", "dock"], "only known extras, in catalogue order");
+assert.equal(cleanedCabin.rentedOut, false);
+assert.deepEqual(cleanHomeAnswers({}, cabinBase).cabinExtras, cabinBase.cabinExtras, "missing keeps the default");
+
+const lakeCabin: HomeAnswers = { ...cabinBase, cabinUse: "seasonal", cabinExtras: ["propane", "dock", "boatLift", "snowLoad", "mice"], rentedOut: true };
+const cabinList = proposeMaintenance(lakeCabin, TODAY, []);
+const cabinItem = (key: string) => cabinList.find(item => item.key === key);
+for (const key of ["cabin-open", "cabin-close", "cabin-winterize", "propane-level", "propane-fill", "dock-in", "dock-out", "lift-in", "lift-out",
+  "snow-load", "mice", "rental-locks", "rental-safety", "chimney", "septic-pump", "detector-batteries"]) {
+  assert.ok(cabinItem(key), `cabin has ${key}`);
+}
+assert.ok(cabinList.filter(item => item.area === "cabin").every(item => item.title), "cabin items have titles");
+assert.equal(cabinItem("cabin-open")?.nextDueDate, "2027-05-01", "cold: opened in May");
+assert.equal(cabinItem("cabin-close")?.nextDueDate, "2027-10-01", "closed in October");
+assert.equal(cabinItem("dock-out")?.nextDueDate, "2027-10-01");
+assert.equal(cabinItem("snow-load")?.nextDueDate, "2027-01-01", "snow load: January");
+assert.equal(cabinItem("mice")?.frequencyDays, 180, "seasonal: mice at opening and closing");
+assert.equal(cabinItem("mice")?.nextDueDate, "2027-05-01");
+assert.equal(cabinItem("cabin-deep-clean")?.checked, false, "the deep clean is optional");
+assert.equal(cabinItem("propane-safety")?.checked, false);
+assert.equal(cabinItem("propane-level")?.checked, true);
+assert.equal(cabinItem("propane-level")?.frequencyDays, 180, "seasonal: propane at opening and before closing");
+assert.ok(!cabinItem("faucets-off") && !cabinItem("faucets-on"), "closing and opening cover the outdoor faucets");
+assert.ok(!cabinItem("snowblower") && !cabinItem("snow-gear"), "nobody clears snow at a closed cabin");
+assert.deepEqual(cabinList.filter(item => item.category === "cleaning").map(item => item.key), ["cabin-deep-clean"],
+  "turnover cleanings come from the rental calendar: the deep clean is the only cleaning");
+assert.equal(new Set(cabinList.map(item => item.key)).size, cabinList.length, "keys are unique");
+const cabinKeys = cabinList.map(item => titleKey(item.title));
+assert.equal(new Set(cabinKeys).size, cabinKeys.length, "no two cabin items match each other as duplicates");
+assert.equal(seasonMonth("winter", "cold", true), 7, "south of the equator, winter is July");
+
+const yearRound = proposeMaintenance({ ...lakeCabin, cabinUse: "yearRound", rentedOut: false }, TODAY, []);
+assert.ok(!yearRound.some(item => item.key === "cabin-open" || item.key === "cabin-close" || item.key === "cabin-winterize"), "lived in all year: no opening or closing");
+assert.equal(yearRound.find(item => item.key === "cabin-deep-clean")?.title, "Seasonal deep clean");
+assert.equal(yearRound.find(item => item.key === "mice")?.frequencyDays, 90);
+assert.ok(yearRound.some(item => item.key === "faucets-off") && yearRound.some(item => item.key === "snowblower"), "lived in all year: faucets and snow as usual");
+assert.ok(!yearRound.some(item => item.key.startsWith("rental-")), "not rented: no guest checks");
+const mildCabin = proposeMaintenance({ ...lakeCabin, winters: "mild" }, TODAY, []);
+assert.ok(mildCabin.some(item => item.key === "dock-check") && !mildCabin.some(item => item.key === "dock-in"), "mild: the dock stays in");
+assert.ok(!mildCabin.some(item => item.key === "cabin-winterize"), "mild: no antifreeze");
+assert.ok(!proposeMaintenance({ ...lakeCabin, homeType: "house" }, TODAY, []).some(item => item.area === "cabin"), "cabin questions only count for a cabin");
+assert.equal(proposeMaintenance(lakeCabin, TODAY, ["Close up the cabin", "Put the dock in"]).find(item => item.key === "cabin-close")?.existing, "Close up the cabin");
+
 // ── Chores ──
 const house = { pets: true, lawn: true, snow: true };
 assert.ok(!choresFor(4, house).some(chore => chore.key === "mow"), "a 4-year-old doesn't mow");

@@ -23,6 +23,7 @@ import { addMaintenanceDays, isDateOnly } from "./maintenanceDates";
 import {
   ageOn,
   cleanHomeAnswers,
+  cleanName,
   cleanKidsAnswers,
   climateFromLatitude,
   defaultHomeAnswers,
@@ -203,6 +204,26 @@ export async function saveAnswers(scope: Household, by: string, body: { part?: u
       set: { answers, updatedBy: by, updatedAt: new Date() },
     }));
   return answers;
+}
+
+/**
+ * "Do you have another place to look after?": the household's cabin, made if
+ * there isn't one yet. Two taps (or two parents at once) still give one
+ * cabin: it runs under a per-household lock and reuses any existing cabin.
+ */
+export async function addOtherPlace(scope: Household, body: { name?: unknown }, ex: Executor = db) {
+  const name = cleanName(body.name, 60) || "Cabin";
+  return ex.transaction(async tx => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('home-setup-place'), ${scope.householdId})`);
+    const [existing] = await tx.select({ id: propertiesTable.id, name: propertiesTable.name }).from(propertiesTable)
+      .where(and(eq(propertiesTable.householdId, scope.householdId), eq(propertiesTable.type, "cabin")))
+      .orderBy(propertiesTable.createdAt, propertiesTable.id).limit(1);
+    if (existing) return { id: existing.id, name: existing.name, created: false };
+    const [created] = await tx.insert(propertiesTable)
+      .values({ householdId: scope.householdId, name, type: "cabin", icon: "mountain" })
+      .returning({ id: propertiesTable.id, name: propertiesTable.name });
+    return { id: created.id, name: created.name, created: true };
+  });
 }
 
 /** The proposed list for these answers (nothing is saved). */

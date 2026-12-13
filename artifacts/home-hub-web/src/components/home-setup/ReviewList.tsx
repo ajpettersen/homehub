@@ -7,7 +7,7 @@ import { CHORE_FREQUENCY_LABEL, dayLabel, frequencyDaysLabel, frequencyDaysOptio
 // household already has are listed apart and never added.
 
 const AREA_TITLES: Record<Area, string> = {
-  heating: "Heating & cooling", water: "Water & plumbing", kitchen: "Kitchen & laundry",
+  cabin: "The cabin", heating: "Heating & cooling", water: "Water & plumbing", kitchen: "Kitchen & laundry",
   outside: "Outside", safety: "Safety", vehicles: "Vehicles",
 };
 
