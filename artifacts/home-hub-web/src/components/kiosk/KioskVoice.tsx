@@ -463,7 +463,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         body: JSON.stringify({ text, timezone: timeZone, timers: describeTimers(timers.current.timers), speakAhead: !kioskAudioLocked(), lastPlace: readLastPlace(), timing: timing.current }),
         signal: controller.signal,
       });
-      const result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
+      let result = await commanded.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
       if (stale()) {
         // It may already have happened on the server; show the change, but say nothing.
         if (result?.action?.done === true || result?.actions?.some(item => item.done === true)) onChanged();
@@ -472,6 +472,25 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       if (!commanded.ok || !result) {
         finish({ kind: "error", title: "Sorry", message: result?.error ?? "Something went wrong. Try again." }, []);
         return;
+      }
+      // Looking something up online: say "Let me look that up" now, then wait
+      // for the answer, which is said after it (speak() queues), never over it.
+      if (result.action.type === "lookup" && typeof result.action.pending === "string") {
+        const endedAt = turnEndedAt.current;
+        turnEndedAt.current = null;
+        void speak(result.reply, "voice", at => { if (endedAt !== null) lastFirstAudio.current = at - endedAt; });
+        const answered = await fetch("/api/kiosk/voice/lookup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: result.action.pending }),
+          signal: controller.signal,
+        });
+        result = await answered.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
+        if (stale()) return;
+        if (!answered.ok || !result) {
+          finish({ kind: "error", title: "Sorry", message: result?.error ?? "Something went wrong. Try again." }, []);
+          return;
+        }
       }
       const action = result.action;
       let reply = result.reply;

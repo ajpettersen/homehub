@@ -66,6 +66,7 @@ export const AI_UNAVAILABLE_REPLY = "Sorry, I can't answer that right now.";
 export const WEB_OFF_REPLY = "I can't look things up online right now. A parent can turn that on in HomeHub's settings.";
 export const WEB_LIMIT_REPLY = "I've looked up all I can for today. Try again tomorrow.";
 export const WEB_FAILED_REPLY = "Sorry, I couldn't look that up just now.";
+export const WEB_SLOW_REPLY = "That one's taking too long to find. Try asking a simpler way.";
 /** household_info calls in one request. */
 export const VOICE_AI_MAX_READS = 3;
 
@@ -74,6 +75,8 @@ export type WebLookupOutcome =
   | { kind: "answer"; answer: string }
   | { kind: "unsuitable" }
   | { kind: "failed" }
+  /** The search ran out of time. */
+  | { kind: "slow" }
   | { kind: "limit" }
   | { kind: "off" };
 
@@ -764,6 +767,7 @@ export async function runVoiceAi(
       case "limit": return fixed("refused", WEB_LIMIT_REPLY);
       case "unsuitable": return fixed("refused", UNSUITABLE_REPLY);
       case "failed": return fixed("refused", WEB_FAILED_REPLY);
+      case "slow": return fixed("refused", WEB_SLOW_REPLY);
       case "answer": final = { reply: cleanAnswer(webOutcome.answer), kind: "web" };
     }
   }
