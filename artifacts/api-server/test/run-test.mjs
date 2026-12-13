@@ -9,6 +9,8 @@ const allowedTests = new Set([
   "chore-recurrence.test.ts",
   "kid-routines.integration.ts",
   "reward-goals.integration.ts",
+  "weather-wear.test.ts",
+  "kiosk-radar.test.ts",
   "ai-context.integration.ts",
   "household-migration.integration.ts",
   "ipAddress.test.ts",

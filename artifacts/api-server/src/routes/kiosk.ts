@@ -33,6 +33,7 @@ import {
 import { getHatchSnapshot } from "../lib/hatchClient";
 import { loadHatchAccount } from "../lib/hatchCredentials";
 import { getKioskWeather } from "../lib/kioskFeeds";
+import { withWearAndRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getSchoolSettings, getScreenLunches } from "../lib/schoolLunch";
@@ -291,7 +292,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       today,
       weekStart,
       weekEnd,
-      weather,
+      // Plus what to wear (7 am–4 pm) and whether to offer the radar (lib/weatherWear.ts).
+      weather: weather ? withWearAndRadar(weather) : null,
       school: await school,
       // Whether leaving the wall screen asks for a PIN (never the PIN itself).
       exitPinSet: await exitPinSet,

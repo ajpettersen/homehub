@@ -8,6 +8,7 @@ import { openai } from "@workspace/integrations-openai-ai-server";
 import { AUDIO_MIME, AUDIO_UPLOAD_MAX_BYTES, checkVoiceClip } from "../lib/voiceAudio";
 import { getKioskScope, requireKioskPairing, type KioskScope } from "../lib/kioskAccess";
 import { getKioskWeather } from "../lib/kioskFeeds";
+import { localNow, wearAdvice, wearReply } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
@@ -348,6 +349,8 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
     }
     case "weather":
       return weatherReply(await loadWeather(scope).catch(() => null));
+    case "wear":
+      return wearReply(await loadWeather(scope).catch(() => null), action.day);
     case "calendar": {
       const day = action.day ?? "today";
       const events = await loadEvents(scope, day === "tomorrow" ? addMaintenanceDays(today, 1) : today, timeZone).catch(() => undefined);
@@ -783,6 +786,8 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
       feelsLikeF: weather.feelsLikeF,
       windMph: weather.windMph,
       conditions: weatherWords(weather.code),
+      // The screen's own rule-based line, so a spoken answer can't disagree with it.
+      whatToWear: (() => { const now = localNow(weather); return now ? wearAdvice(weather.hourly ?? [], now)?.line ?? null : null; })(),
       sunrise: clockFromLocal(weather.sunrise),
       sunset: clockFromLocal(weather.sunset),
       forecast: weather.forecast.map(day => ({
