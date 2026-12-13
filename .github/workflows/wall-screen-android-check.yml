@@ -73,6 +73,8 @@ jobs:
             sleep 6
             adb exec-out screencap -p > shots/4-after-swipe-settled.png
             adb shell dumpsys window windows | grep -iE "mCurrentFocus|InsetsSource.*(statusBar|navigationBar)|visible=" | head -20 > shots/4-insets.txt || true
+            adb logcat -d -b crash > shots/crash-log.txt || true
+            adb logcat -d -s ActivityTaskManager:I ActivityManager:I AndroidRuntime:E chromium:E cr_AwContents:E | tail -150 > shots/activity-log.txt || true
             adb shell dumpsys window | grep -m1 mCurrentFocus | tee shots/4-focus.txt
             grep -q MainActivity shots/4-focus.txt
             adb shell dumpsys audio | grep -m1 -A6 "STREAM_MUSIC:" | tee shots/4-volume-before.txt
