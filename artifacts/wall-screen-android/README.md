@@ -87,7 +87,7 @@ volume panel); holding volume-down for 2 seconds still opens the status screen.
   its charge and whether it's charging. If the battery reaches 113 °F (45 °C),
   a small amber banner appears at the top of the wall screen ("Tablet is
   running hot… check airflow behind the frame"). It goes away once the battery
-  is below 107 °F, and taps go straight through it. The reading stays on the
+  is back below 111 °F, and taps go straight through it. The reading stays on the
   tablet: nothing is sent to HomeHub.
 - **After a power cut or an Android update** the tablet starts HomeHub by
   itself, because it's the Home app (step 7) and the relay starts at boot.
