@@ -5,6 +5,25 @@ import { eq, and, desc, sql } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
 import { parseBulkTodoInput } from "../lib/todoBulkValidation";
+import {
+  ProjectsNeedMigration,
+  STEPS_PER_ITEM_MAX,
+  addStep,
+  cleanNotes,
+  cleanStep,
+  deleteStep,
+  ensureHouseProjectsList,
+  houseProjectsListId,
+  isHouseholdAdult,
+  loadProject,
+  moveStep,
+  projectCounts,
+  saveNotes,
+  updateStep,
+  resolveAccessibleItem,
+  resolveAccessibleStep,
+  type StepRow,
+} from "../lib/houseProjects";
 
 const router = Router();
 
@@ -15,7 +34,12 @@ const router = Router();
 async function assigneeInHousehold(
   assigneeId: number,
   scope: PropertyAuthorizationScope,
+  listId?: number,
 ): Promise<boolean> {
+  // A House project's owner is one of the household's adults.
+  if (listId !== undefined && (await houseProjectsListId(scope.householdId)) === listId) {
+    return isHouseholdAdult(assigneeId, scope.householdId);
+  }
   const [member] = await db
     .select({ id: familyMembersTable.id })
     .from(familyMembersTable)
@@ -30,6 +54,13 @@ async function assigneeInHousehold(
 router.get("/todo-lists", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
+
+    // The ready-made House projects list, made the first time. A failure here
+    // must not hide the household's other lists.
+    const projectsListId = await ensureHouseProjectsList(scope.householdId).catch((err) => {
+      req.log.error({ err }, "Failed to set up the House projects list");
+      return null;
+    });
 
     const rows = await db
       .select({
@@ -47,14 +78,16 @@ router.get("/todo-lists", async (req, res) => {
       .groupBy(todoListsTable.id, familyMembersTable.name, propertiesTable.name)
       .orderBy(desc(todoListsTable.sortOrder), todoListsTable.id);
 
-    const visible = rows.filter(
-      (r) => r.list.propertyId === null || scope.propertyIds.includes(r.list.propertyId),
-    );
+    const visible = rows
+      .filter((r) => r.list.propertyId === null || scope.propertyIds.includes(r.list.propertyId))
+      // House projects always leads; the rest keep their order.
+      .sort((a, b) => Number(b.list.id === projectsListId) - Number(a.list.id === projectsListId));
 
     res.json(
       visible.map((r) => ({
         id: String(r.list.id),
         name: r.list.name,
+        kind: r.list.id === projectsListId ? "house_projects" : null,
         assigneeId: r.list.assigneeId ? String(r.list.assigneeId) : null,
         assigneeName: r.assigneeName ?? null,
         propertyId: r.list.propertyId ? String(r.list.propertyId) : null,
@@ -122,6 +155,7 @@ router.post("/todo-lists", async (req, res) => {
       assigneeName: null,
       propertyId: list.propertyId ? String(list.propertyId) : null,
       propertyName: null,
+      kind: null,
       itemCount: 0,
       completedCount: 0,
       createdAt: list.createdAt.toISOString(),
@@ -208,6 +242,11 @@ router.delete("/todo-lists/:id", async (req, res) => {
       return;
     }
 
+    if ((await houseProjectsListId(scope.householdId)) === listId) {
+      res.status(409).json({ error: "The House projects list can't be deleted. Delete its projects instead." });
+      return;
+    }
+
     await db.delete(todoListsTable).where(eq(todoListsTable.id, listId));
     res.status(204).send();
   } catch (err) {
@@ -241,6 +280,8 @@ router.get("/todo-lists/:id/items", async (req, res) => {
       .where(eq(todoItemsTable.listId, listId))
       .orderBy(todoItemsTable.createdAt);
 
+    const counts = await projectCounts(rows.map((r) => r.item.id));
+
     res.json(
       rows.map((r) => ({
         id: String(r.item.id),
@@ -250,6 +291,9 @@ router.get("/todo-lists/:id/items", async (req, res) => {
         dueDate: r.item.dueDate ?? null,
         assigneeId: r.item.assigneeId ? String(r.item.assigneeId) : null,
         assigneeName: r.assigneeName ?? null,
+        stepCount: counts.get(r.item.id)?.total ?? 0,
+        stepsDone: counts.get(r.item.id)?.done ?? 0,
+        hasNotes: counts.get(r.item.id)?.hasNotes ?? false,
         createdAt: r.item.createdAt.toISOString(),
       })),
     );
@@ -286,7 +330,7 @@ router.post("/todo-lists/:id/items", async (req, res) => {
         res.status(400).json({ error: "assigneeId must be a valid id" });
         return;
       }
-      if (!(await assigneeInHousehold(assigneeIdNum, scope))) {
+      if (!(await assigneeInHousehold(assigneeIdNum, scope, listId))) {
         res.status(403).json({ error: "Assignee not accessible" });
         return;
       }
@@ -351,7 +395,7 @@ router.post("/todo-lists/:id/items/bulk", async (req, res) => {
       }
     }
     for (const assigneeId of assigneeIds) {
-      if (!(await assigneeInHousehold(assigneeId, scope))) {
+      if (!(await assigneeInHousehold(assigneeId, scope, listId))) {
         res.status(403).json({ error: "Assignee not accessible" });
         return;
       }
@@ -424,7 +468,7 @@ router.put("/todo-items/:id", async (req, res) => {
           res.status(400).json({ error: "assigneeId must be a valid id" });
           return;
         }
-        if (!(await assigneeInHousehold(assigneeIdNum, scope))) {
+        if (!(await assigneeInHousehold(assigneeIdNum, scope, existing.list.id))) {
           res.status(403).json({ error: "Assignee not accessible" });
           return;
         }
@@ -498,6 +542,124 @@ router.delete("/todo-items/:id", async (req, res) => {
     res.status(204).send();
   } catch (err) {
     req.log.error({ err }, "Failed to delete todo item");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Projects: steps and notes on a to-do item (lib/houseProjects.ts, migration
+// 0101). The same access rule as the item itself: its list is in the
+// household and, when it has a property, that property is the person's.
+
+const NEEDS_MIGRATION = { error: "Projects aren't set up on this server yet. Try again after the next update." };
+
+function stepJson(step: StepRow) {
+  return { id: String(step.id), itemId: String(step.itemId), content: step.content, completed: step.completed };
+}
+
+async function projectJson(itemId: number) {
+  const project = await loadProject(itemId);
+  return {
+    itemId: String(itemId),
+    available: project.available,
+    notes: project.notes,
+    steps: project.steps.map(stepJson),
+  };
+}
+
+function parseId(value: unknown): number | null {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+router.get("/todo-items/:id/project", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const id = parseId(req.params.id);
+    if (id === null) { res.status(400).json({ error: "Invalid item id" }); return; }
+    if (!(await resolveAccessibleItem(id, scope))) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(await projectJson(id));
+  } catch (err) {
+    req.log.error({ err }, "Failed to get todo project");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.put("/todo-items/:id/notes", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const id = parseId(req.params.id);
+    if (id === null) { res.status(400).json({ error: "Invalid item id" }); return; }
+    const notes = cleanNotes(req.body?.notes);
+    if (notes === undefined) { res.status(400).json({ error: "Notes must be text, up to 4,000 characters." }); return; }
+    if (!(await resolveAccessibleItem(id, scope))) { res.status(404).json({ error: "Not found" }); return; }
+    await saveNotes(id, notes);
+    res.json(await projectJson(id));
+  } catch (err) {
+    if (err instanceof ProjectsNeedMigration) { res.status(503).json(NEEDS_MIGRATION); return; }
+    req.log.error({ err }, "Failed to save todo notes");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.post("/todo-items/:id/steps", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const id = parseId(req.params.id);
+    if (id === null) { res.status(400).json({ error: "Invalid item id" }); return; }
+    const content = cleanStep(req.body?.content);
+    if (content === null) { res.status(400).json({ error: "A step needs a name, up to 200 characters." }); return; }
+    if (!(await resolveAccessibleItem(id, scope))) { res.status(404).json({ error: "Not found" }); return; }
+    const step = await addStep(id, content);
+    if (step === "too_many") { res.status(400).json({ error: `A project can have up to ${STEPS_PER_ITEM_MAX} steps.` }); return; }
+    res.status(201).json(stepJson(step));
+  } catch (err) {
+    if (err instanceof ProjectsNeedMigration) { res.status(503).json(NEEDS_MIGRATION); return; }
+    req.log.error({ err }, "Failed to add todo step");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.put("/todo-steps/:id", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const id = parseId(req.params.id);
+    if (id === null) { res.status(400).json({ error: "Invalid step id" }); return; }
+    const { content, completed, move } = req.body ?? {};
+    const changes: { content?: string; completed?: boolean } = {};
+    if (content !== undefined) {
+      const cleaned = cleanStep(content);
+      if (cleaned === null) { res.status(400).json({ error: "A step needs a name, up to 200 characters." }); return; }
+      changes.content = cleaned;
+    }
+    if (completed !== undefined) {
+      if (typeof completed !== "boolean") { res.status(400).json({ error: "completed must be true or false" }); return; }
+      changes.completed = completed;
+    }
+    if (move !== undefined && move !== "up" && move !== "down") { res.status(400).json({ error: "move must be up or down" }); return; }
+    if (!(await resolveAccessibleStep(id, scope))) { res.status(404).json({ error: "Not found" }); return; }
+    if (move) await moveStep(id, move);
+    const step = Object.keys(changes).length ? await updateStep(id, changes) : await resolveAccessibleStep(id, scope);
+    if (!step) { res.status(404).json({ error: "Not found" }); return; }
+    res.json(stepJson(step));
+  } catch (err) {
+    if (err instanceof ProjectsNeedMigration) { res.status(503).json(NEEDS_MIGRATION); return; }
+    req.log.error({ err }, "Failed to update todo step");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.delete("/todo-steps/:id", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const id = parseId(req.params.id);
+    if (id === null) { res.status(400).json({ error: "Invalid step id" }); return; }
+    if (!(await resolveAccessibleStep(id, scope))) { res.status(404).json({ error: "Not found" }); return; }
+    await deleteStep(id);
+    res.status(204).send();
+  } catch (err) {
+    if (err instanceof ProjectsNeedMigration) { res.status(503).json(NEEDS_MIGRATION); return; }
+    req.log.error({ err }, "Failed to delete todo step");
     res.status(500).json({ error: "Internal server error" });
   }
 });

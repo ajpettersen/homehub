@@ -18,6 +18,7 @@ export * from "./householdStores";
 export * from "./mealPlans";
 export * from "./todoLists";
 export * from "./todoItems";
+export * from "./todoProjects";
 export * from "./maintenanceTasks";
 export * from "./pushTokens";
 export * from "./webPushSubscriptions";

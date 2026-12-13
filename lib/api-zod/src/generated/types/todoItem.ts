@@ -14,5 +14,9 @@ export interface TodoItem {
   dueDate?: Date | null;
   assigneeId?: string | null;
   assigneeName?: string | null;
+  /** How many steps the item has (an item with steps is shown as a project). */
+  stepCount?: number;
+  stepsDone?: number;
+  hasNotes?: boolean;
   createdAt: Date;
 }

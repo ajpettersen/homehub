@@ -16,12 +16,21 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogClose } from "@/components/ui/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, Plus, Check, Trash2, ArrowUp, CalendarClock, X, Wrench } from "lucide-react";
+import { CheckSquare, Plus, Check, Trash2, ArrowUp, CalendarClock, X, Wrench, ListChecks, ListTree } from "lucide-react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { formatDateOnly, getLocalDateOnly } from "@/lib/dateOnly";
 import Maintenance from "./Maintenance";
+import { ChoresView } from "./Chores";
+import { HouseProjectsCard, ProjectDialog, StepProgress } from "@/components/tasks/Projects";
 import { MAX_BULK_TODO_ITEMS, parseBulkTodos } from "@/lib/todoBulkParse";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
+
+type TasksTab = "todos" | "maintenance" | "chores";
+const TASKS_TABS: Array<{ id: TasksTab; label: string; shortLabel: string; Icon: typeof CheckSquare; blurb: string }> = [
+  { id: "todos", label: "Projects & to-dos", shortLabel: "To-dos", Icon: CheckSquare, blurb: "House projects, to-dos and lists." },
+  { id: "maintenance", label: "Maintenance", shortLabel: "Maintenance", Icon: Wrench, blurb: "Recurring upkeep for each of your properties." },
+  { id: "chores", label: "Kids’ chores", shortLabel: "Chores", Icon: ListChecks, blurb: "The kids’ chores, by kid." },
+];
 
 export default function Tasks() {
   const queryClient = useQueryClient();
@@ -30,14 +39,19 @@ export default function Tasks() {
   const searchString = useSearch();
   const searchParams = new URLSearchParams(searchString);
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
-  const showTodos = !me?.visibleTabs || me.visibleTabs.includes("tasks");
-  const showMaintenance = !me?.visibleTabs || me.visibleTabs.includes("properties");
-  const requestedTab = searchParams.get("view") === "maintenance" ? "maintenance" : "todos";
-  const activeTab = requestedTab === "maintenance"
-    ? (showMaintenance || !showTodos ? "maintenance" : "todos")
-    : (showTodos || !showMaintenance ? "todos" : "maintenance");
+  // All household work in one place: projects and to-dos, the houses' upkeep,
+  // and the kids' chores (the Kids page keeps points, wallet and alarms).
+  const shown: Record<TasksTab, boolean> = {
+    todos: !me?.visibleTabs || me.visibleTabs.includes("tasks"),
+    maintenance: !me?.visibleTabs || me.visibleTabs.includes("properties"),
+    chores: !me?.visibleTabs || me.visibleTabs.includes("chores"),
+  };
+  const visibleTabs = TASKS_TABS.filter(tab => shown[tab.id]);
+  const view = searchParams.get("view");
+  const requestedTab: TasksTab = view === "maintenance" || view === "chores" ? view : "todos";
+  const activeTab: TasksTab = shown[requestedTab] ? requestedTab : (visibleTabs[0]?.id ?? "todos");
 
-  const handleTabChange = (tab: "todos" | "maintenance") => {
+  const handleTabChange = (tab: TasksTab) => {
     setLocation(`/tasks?view=${tab}`, { replace: true });
   };
 
@@ -74,41 +88,44 @@ export default function Tasks() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center justify-between">
         <div>
           <h1 className="flex items-center gap-2 font-serif text-3xl font-bold sm:gap-3 sm:text-4xl">
-            {activeTab === "maintenance"
-              ? <><Wrench className="h-7 w-7 text-accent-foreground sm:h-8 sm:w-8" /> Maintenance</>
-              : <><CheckSquare className="h-7 w-7 text-accent-foreground sm:h-8 sm:w-8" /> Tasks</>}
+            <CheckSquare className="h-7 w-7 text-accent-foreground sm:h-8 sm:w-8" aria-hidden="true" /> Tasks
           </h1>
           <p className="mt-1 text-sm text-muted-foreground sm:mt-2 sm:text-base">
-            {activeTab === "maintenance" ? "Recurring upkeep for each of your properties." : "To-dos, packing lists, and projects."}
+            {TASKS_TABS.find(tab => tab.id === activeTab)?.blurb}
           </p>
         </div>
-
-        {/* Tab switcher */}
-        {showTodos && showMaintenance && <div className="flex bg-muted/30 p-1 rounded-xl border border-border/50 shadow-sm shrink-0 self-start sm:self-auto min-h-11">
-          <button
-            data-testid="tab-todos"
-            onClick={() => handleTabChange("todos")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all min-h-full ${
-              activeTab === "todos" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-            }`}
-          >
-            <CheckSquare className="w-4 h-4" /> To-dos
-          </button>
-          <button
-            data-testid="tab-maintenance"
-            onClick={() => handleTabChange("maintenance")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold transition-all min-h-full ${
-              activeTab === "maintenance" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-            }`}
-          >
-            <Wrench className="w-4 h-4" /> Maintenance
-          </button>
-        </div>}
       </div>
 
+      {/* Tab switcher */}
+      {visibleTabs.length > 1 && (
+        <div role="tablist" aria-label="Tasks sections" className={`grid gap-1 rounded-2xl bg-muted/60 p-1 sm:inline-grid ${visibleTabs.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+          {visibleTabs.map(({ id, label, shortLabel, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              data-testid={`tab-${id}`}
+              aria-selected={activeTab === id}
+              onClick={() => handleTabChange(id)}
+              className={`flex min-h-11 min-w-0 items-center justify-center gap-2 rounded-xl px-2 text-sm font-bold transition-colors sm:px-4 ${
+                activeTab === id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Icon className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden="true" />
+              <span className="truncate lg:hidden">{shortLabel}</span>
+              <span className="hidden truncate lg:inline">{label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {activeTab === "maintenance" ? (
-        <div className="pt-2 animate-in fade-in duration-300">
+        <div className="animate-in fade-in duration-300">
           <Maintenance isEmbedded />
+        </div>
+      ) : activeTab === "chores" ? (
+        <div className="animate-in fade-in duration-300">
+          <ChoresView isEmbedded />
         </div>
       ) : (
         <div className="animate-in fade-in duration-300">
@@ -158,13 +175,16 @@ export default function Tasks() {
             </div>
           ) : (
             <div className={`grid grid-cols-1 ${preferences.tabs.tasks.layout === "columns" ? "lg:grid-cols-2" : ""} gap-3 sm:gap-6`}>
-              {lists?.map((list, index) => (
+              {lists?.filter(list => list.kind === "house_projects").map(list => (
+                <HouseProjectsCard key={list.id} list={list} />
+              ))}
+              {lists?.filter(list => list.kind !== "house_projects").map((list, index) => (
                 <TodoListCard key={list.id} list={list} isFirst={index === 0} />
               ))}
-              {lists?.length === 0 && (
+              {lists?.every(list => list.kind === "house_projects") && (
                 <div className="col-span-full p-12 border-2 border-dashed border-border rounded-3xl text-center bg-card">
-                  <h3 className="text-xl font-serif font-semibold mb-2">No lists yet!</h3>
-                  <p className="text-muted-foreground">Create a list to start tracking tasks.</p>
+                  <h3 className="text-xl font-serif font-semibold mb-2">No to-do lists yet</h3>
+                  <p className="text-muted-foreground">Make one for errands, packing or anything else.</p>
                 </div>
               )}
             </div>
@@ -191,6 +211,7 @@ function TodoListCard({ list, isFirst }: { list: any; isFirst: boolean }) {
   const deleteList = useDeleteTodoList();
   const moveToTop = useMoveTodoListToTop();
 
+  const [stepsFor, setStepsFor] = useState<string | null>(null);
   const [newItemContent, setNewItemContent] = useState("");
   const [newItemDueDate, setNewItemDueDate] = useState("");
   const [editingDueDateId, setEditingDueDateId] = useState<string | null>(null);
@@ -446,6 +467,7 @@ function TodoListCard({ list, isFirst }: { list: any; isFirst: boolean }) {
                     {item.assigneeName && <span>• {item.assigneeName}</span>}
                   </div>
                 )}
+                {item.stepCount > 0 && <StepProgress total={item.stepCount} done={item.stepsDone ?? 0} className="mt-1.5" />}
 
                 {itemErrors[item.id] && (
                   <p className="mt-1 text-xs text-destructive font-medium" role="alert">{itemErrors[item.id]}</p>
@@ -514,6 +536,17 @@ function TodoListCard({ list, isFirst }: { list: any; isFirst: boolean }) {
                       }}
                     />
                   )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="min-h-[36px] gap-1.5 px-2.5 text-xs bg-muted/50 hover:bg-muted"
+                    onClick={() => setStepsFor(item.id)}
+                    aria-label={`Steps and notes for ${item.content}`}
+                  >
+                    <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
+                    {item.stepCount > 0 || item.hasNotes ? "Steps & notes" : "Add steps"}
+                  </Button>
                   {dueDateErrors[item.id] && (
                     <p className="basis-full text-xs text-destructive font-medium" role="alert">
                       {dueDateErrors[item.id]}
@@ -629,6 +662,12 @@ function TodoListCard({ list, isFirst }: { list: any; isFirst: boolean }) {
           </DialogContent>
         </Dialog>
       </div>
+      <ProjectDialog
+        item={items?.find((item: any) => item.id === stepsFor) ?? null}
+        listId={list.id}
+        open={!!stepsFor && !!items?.some((item: any) => item.id === stepsFor)}
+        onOpenChange={(open) => { if (!open) setStepsFor(null); }}
+      />
       <ConfirmActionDialog
         open={!!deleteTaskTarget}
         onOpenChange={(open: boolean) => !open && setDeleteTaskTarget(null)}

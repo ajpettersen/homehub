@@ -1959,6 +1959,8 @@ export interface TodoList {
   assigneeId?: string | null;
   assigneeName?: string | null;
   propertyId?: string | null;
+  /** house_projects for the household's ready-made House projects list (can't be deleted); null for any other list. */
+  kind?: string | null;
   itemCount: number;
   completedCount: number;
   createdAt: string;
@@ -1978,7 +1980,59 @@ export interface TodoItem {
   dueDate?: string | null;
   assigneeId?: string | null;
   assigneeName?: string | null;
+  /** How many steps the item has (an item with steps is shown as a project). */
+  stepCount?: number;
+  stepsDone?: number;
+  hasNotes?: boolean;
   createdAt: string;
+}
+
+export interface TodoStep {
+  id: string;
+  itemId: string;
+  content: string;
+  completed: boolean;
+}
+
+/**
+ * A to-do item's notes and steps. available is false until the server's projects migration has run.
+ */
+export interface TodoProject {
+  itemId: string;
+  available: boolean;
+  notes: string | null;
+  steps: TodoStep[];
+}
+
+export interface UpdateTodoNotesInput {
+  /** @maxLength 4000 */
+  notes: string | null;
+}
+
+export interface CreateTodoStepInput {
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  content: string;
+}
+
+export type UpdateTodoStepInputMove = typeof UpdateTodoStepInputMove[keyof typeof UpdateTodoStepInputMove];
+
+
+export const UpdateTodoStepInputMove = {
+  up: 'up',
+  down: 'down',
+} as const;
+
+export interface UpdateTodoStepInput {
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  content?: string;
+  completed?: boolean;
+  move?: UpdateTodoStepInputMove;
 }
 
 export interface CreateTodoItemInput {

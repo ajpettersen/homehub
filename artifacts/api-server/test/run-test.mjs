@@ -92,6 +92,7 @@ const allowedTests = new Set([
     "kitchen-setup.test.ts",
     "home-setup.test.ts",
     "home-setup-add.integration.ts",
+    "house-projects.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

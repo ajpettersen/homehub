@@ -2196,6 +2196,113 @@ paths:
         "204":
           description: Deleted
 
+  /todo-items/{id}/project:
+    get:
+      operationId: getTodoProject
+      tags: [todos]
+      summary: Get a to-do item's notes and steps
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The item's notes and steps
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TodoProject"
+
+  /todo-items/{id}/notes:
+    put:
+      operationId: updateTodoNotes
+      tags: [todos]
+      summary: Save or clear a to-do item's notes
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTodoNotesInput"
+      responses:
+        "200":
+          description: The item's notes and steps
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TodoProject"
+
+  /todo-items/{id}/steps:
+    post:
+      operationId: addTodoStep
+      tags: [todos]
+      summary: Add a step to a to-do item
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTodoStepInput"
+      responses:
+        "201":
+          description: The new step
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TodoStep"
+
+  /todo-steps/{id}:
+    put:
+      operationId: updateTodoStep
+      tags: [todos]
+      summary: Rename, check off or move a step
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTodoStepInput"
+      responses:
+        "200":
+          description: The step
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TodoStep"
+    delete:
+      operationId: deleteTodoStep
+      tags: [todos]
+      summary: Delete a step
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted
+
   /workouts:
     get:
       operationId: getWorkouts
@@ -5285,6 +5392,10 @@ components:
         propertyId:
           type: string
           nullable: true
+        kind:
+          type: string
+          nullable: true
+          description: "house_projects for the household's ready-made House projects list (can't be deleted); null for any other list."
         itemCount:
           type: integer
         completedCount:
@@ -5334,6 +5445,13 @@ components:
         assigneeName:
           type: string
           nullable: true
+        stepCount:
+          type: integer
+          description: How many steps the item has (an item with steps is shown as a project).
+        stepsDone:
+          type: integer
+        hasNotes:
+          type: boolean
         createdAt:
           type: string
           format: date-time
@@ -5343,6 +5461,67 @@ components:
         - content
         - completed
         - createdAt
+
+    TodoProject:
+      type: object
+      description: A to-do item's notes and steps. available is false until the server's projects migration has run.
+      required: [itemId, available, notes, steps]
+      properties:
+        itemId:
+          type: string
+        available:
+          type: boolean
+        notes:
+          type: string
+          nullable: true
+        steps:
+          type: array
+          items:
+            $ref: "#/components/schemas/TodoStep"
+
+    TodoStep:
+      type: object
+      required: [id, itemId, content, completed]
+      properties:
+        id:
+          type: string
+        itemId:
+          type: string
+        content:
+          type: string
+        completed:
+          type: boolean
+
+    UpdateTodoNotesInput:
+      type: object
+      required: [notes]
+      properties:
+        notes:
+          type: string
+          nullable: true
+          maxLength: 4000
+
+    CreateTodoStepInput:
+      type: object
+      required: [content]
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 200
+
+    UpdateTodoStepInput:
+      type: object
+      properties:
+        content:
+          type: string
+          minLength: 1
+          maxLength: 200
+        completed:
+          type: boolean
+        move:
+          type: string
+          enum: [up, down]
 
     CreateTodoItemInput:
       type: object

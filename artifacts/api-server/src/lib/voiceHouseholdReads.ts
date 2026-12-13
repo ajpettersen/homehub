@@ -9,7 +9,8 @@
 //
 // Never here, and never to be added: babysitter info or contacts, door or
 // alarm codes, people's phone numbers or addresses, adults' to-do lists or
-// workouts, cameras or Ring, accounts, logins, emails, money (wallets, a
+// workouts (only the shared House projects list is read: titles, due dates,
+// steps), cameras or Ring, accounts, logins, emails, money (wallets, a
 // point's dollar value, prices) or anything in Settings. test:voice-lookups checks
 // the topics and the loaders' imports.
 
@@ -24,6 +25,7 @@ export const VOICE_READ_TOPICS = [
   "hatch_alarms",
   "points",
   "routines",
+  "projects",
 ] as const;
 export type VoiceReadTopic = (typeof VOICE_READ_TOPICS)[number];
 
@@ -235,4 +237,26 @@ export function formatSchoolAhead(ranges: SchoolRangeRow[], today: string): stri
     return `${what} ${when}`;
   });
   return parts.length ? `Coming up: ${parts.join("; ")}. Any other weekday is a normal school day.` : "Coming up: normal school days.";
+}
+
+export interface ProjectRow { title: string; dueDate: string | null; steps: Array<{ text: string; done: boolean }> }
+
+/**
+ * The shared House projects list only (lib/houseProjects.ts): open projects'
+ * titles, due dates and steps left. Never notes, owners or any other list.
+ */
+export function formatProjects(projects: { open: ProjectRow[]; doneCount: number }, today: string): string {
+  if (projects.open.length === 0) {
+    return projects.doneCount > 0 ? `House projects: none open (${projects.doneCount} done).` : "House projects: none.";
+  }
+  const lines = [`House projects still open (${projects.open.length}${projects.doneCount ? `; ${projects.doneCount} done` : ""}):`];
+  for (const project of projects.open.slice(0, 15)) {
+    const due = project.dueDate ? (project.dueDate < today ? `, overdue since ${dayName(project.dueDate, today)}` : `, due ${dayName(project.dueDate, today)}`) : "";
+    const left = project.steps.filter(step => !step.done).map(step => oneLine(step.text, 60)).filter(Boolean);
+    const steps = project.steps.length === 0 ? "no steps listed"
+      : left.length === 0 ? `all ${project.steps.length} steps done`
+      : `${project.steps.length - left.length} of ${project.steps.length} steps done; left: ${left.slice(0, 10).join(", ")}${left.length > 10 ? ` and ${left.length - 10} more` : ""}`;
+    lines.push(`- ${oneLine(project.title)}${due}: ${steps}`);
+  }
+  return done(lines);
 }
