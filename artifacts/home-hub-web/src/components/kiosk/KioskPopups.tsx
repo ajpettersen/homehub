@@ -170,7 +170,7 @@ export function HomePillButton({ pill, now, glass, onTap }: { pill: HomePill; no
   const Icon = PILL_ICON[pill.kind];
   const tone = pill.tone === "red" ? "bg-red-600 text-white border-transparent" : pill.tone === "amber" ? "bg-amber-100/95 text-amber-900 dark:bg-amber-500/30 dark:text-amber-50" : `${glass} text-foreground`;
   return (
-    <button type="button" onClick={onTap} aria-label={pill.label} className={`flex h-12 max-w-[16rem] shrink-0 items-center gap-2 rounded-full px-4 text-lg font-medium [text-shadow:none] active:opacity-80 ${tone}`}>
+    <button type="button" onClick={onTap} aria-label={pill.label} className={`flex h-12 max-w-[min(16rem,100%)] shrink-0 items-center gap-2 rounded-full px-4 text-lg font-medium [text-shadow:none] active:opacity-80 ${tone}`}>
       <Icon className="h-5 w-5 shrink-0" aria-hidden />
       <span className="min-w-0 truncate tabular-nums">{pill.text}</span>
     </button>
