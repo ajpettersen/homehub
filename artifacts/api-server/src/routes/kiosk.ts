@@ -30,13 +30,11 @@ import {
   recordPairingFailure,
   requireKioskPairing,
 } from "../lib/kioskAccess";
-import { getHatchSnapshot } from "../lib/hatchClient";
-import { loadHatchAccount } from "../lib/hatchCredentials";
 import { getKioskWeather } from "../lib/kioskFeeds";
 import { withWearAndRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
-import { getSchoolSettings, getScreenLunches } from "../lib/schoolLunch";
+import { getSchoolSettings, getScreenLunches, recessTimesFor } from "../lib/schoolLunch";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete, reopenDueChoresIn } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
@@ -191,6 +189,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const school = getSchoolSettings(scope.householdId)
       .then(async settings => ({
         recess: settings.recess,
+        // Each kid's recess times (the school morning card), filled in below once the family is loaded.
+        settings,
         lunches: settings.lunchMenus.length ? await getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1)) : [],
         // Absent when no school calendar is set up (the screen keeps its old rules).
         ...((await schoolCalendar).days ? { days: (await schoolCalendar).days! } : {}),
@@ -212,7 +212,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const upForGrabs = openPostings(scope.propertyIds)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load up-for-grabs chores"); return []; });
     await reopened;
-    const [members, chores, maintenance, meals, calendar, weather, photo, hatch, reminders] = await Promise.all([
+    const [members, chores, maintenance, meals, calendar, weather, photo, reminders] = await Promise.all([
       db.select({
         id: familyMembersTable.id,
         name: familyMembersTable.name,
@@ -270,13 +270,6 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       ]).then(([found, background]) => ({ found, background }))
         // A missing photo should never take the whole screen down.
         .catch(() => null),
-      // Hatch is an unofficial service; a failure there must never take the screen down.
-      loadHatchAccount(scope.householdId)
-        .then(found => found
-          // Hatch's cloud can be slow; the screen shows without alarms rather than wait.
-          ? withinTime(getHatchSnapshot(found.account), SLOW_SOURCE_WAIT_MS, null).then(snapshot => ({ configured: true, snapshot }))
-          : { configured: false, snapshot: null })
-        .catch(() => ({ configured: false, snapshot: null })),
       db.select().from(kioskRemindersTable).where(and(
         eq(kioskRemindersTable.householdId, scope.householdId),
         eq(kioskRemindersTable.enabled, true),
@@ -334,7 +327,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekEnd,
       // Plus what to wear (7 am–4 pm) and whether to offer the radar (lib/weatherWear.ts).
       weather: weather ? withWearAndRadar(weather) : null,
-      school: await school,
+      // Each kid's recess times go out as first name, colour and "HH:MM" only, for kids that have one.
+      school: await school.then(found => {
+        if (!found) return null;
+        const { settings, ...rest } = found;
+        const kidRecesses = members.filter(member => member.role === "child").flatMap(member => {
+          const { times } = recessTimesFor(settings, member.id);
+          return times.length ? [{ name: member.name, color: member.color, times }] : [];
+        });
+        return { ...rest, kidRecesses };
+      }),
       // Whether leaving the wall screen asks for a PIN (never the PIN itself).
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.
@@ -374,19 +376,6 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         nextDueDate: task.nextDueDate,
         isOverdue: task.nextDueDate < today,
       })),
-      alarms: {
-        configured: hatch.configured,
-        unavailable: hatch.configured && hatch.snapshot === null,
-        items: (hatch.snapshot?.devices ?? []).flatMap(device => device.alarms.filter(alarm => alarm.kind === "wake").map(alarm => ({
-          id: `${device.id}:${alarm.id}`,
-          deviceName: device.name,
-          name: alarm.name,
-          enabled: alarm.enabled,
-          wakeTime: alarm.wakeTime,
-          days: alarm.days,
-        }))),
-        unsupportedDevices: (hatch.snapshot?.devices ?? []).filter(device => !device.alarmsSupported).map(device => device.name),
-      },
       // Today's reminders; the screen itself decides when each one is due.
       reminders: reminders.filter(reminder => reminderIsOn(reminder, today)).map(reminder => {
         const member = reminder.familyMemberId ? memberById.get(reminder.familyMemberId) : undefined;

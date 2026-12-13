@@ -21,7 +21,7 @@ export function KioskModeBar({ exitHint, inHero = false }: {
    * the bottom); "bottom" when the weather is beside the clock (the Radar
    * button is beside the temperature, at the top of the weather).
    */
-  inHero?: false | "top" | "bottom";
+  inHero?: false | "top" | "bottom" | "inline";
 }) {
   const [shown, setShown] = useState(true);
   const hideTimer = useRef<number | undefined>(undefined);
@@ -42,8 +42,10 @@ export function KioskModeBar({ exitHint, inHero = false }: {
 
   const fade = `pointer-events-none transition-opacity duration-500 ${shown ? "opacity-100" : "opacity-0"}`;
   if (inHero) {
+    // "inline": Home places it itself, in a column with its pills.
+    const place = inHero === "inline" ? "" : `absolute right-2 z-10 ${inHero === "top" ? "top-2" : "bottom-2"}`;
     return (
-      <div className={`absolute right-2 z-10 ${inHero === "top" ? "top-2" : "bottom-2"} ${fade}`} aria-hidden={!shown}>
+      <div className={`${place} ${fade}`} aria-hidden={!shown}>
         <span className="flex flex-col items-end gap-0.5 rounded-2xl bg-black/45 px-3 py-1.5 text-right text-xs font-medium text-white/85 backdrop-blur-md">
           <span className="flex items-center gap-2 uppercase tracking-[0.14em]"><span className="h-1.5 w-1.5 rounded-full bg-white/70" aria-hidden="true" />Kiosk mode</span>
           {exitHint && <span className="text-white/75">Hold the clock to exit</span>}

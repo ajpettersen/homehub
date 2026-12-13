@@ -4,8 +4,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 
+/** One kid's recess times; `inherited`: the household's older single time, until someone saves. */
+interface KidRecess { memberId: number; name: string; color: string | null; times: string[]; inherited: boolean }
 interface School {
-  recess: { label: string; time: string } | null;
+  kidRecesses?: KidRecess[];
+  maxRecesses?: number;
   lunchMenus: Array<{ label: string; url: string; school: string | null }>;
   maxLunchMenus: number;
 }
@@ -22,17 +25,17 @@ function timeLabel(time: string): string {
 }
 
 /**
- * Settings → Calendar & weather: school things for the wall screen. A recess
- * time (shown with the weather at that hour, with what to wear) and the kids'
- * Nutrislice lunch menus (shown on Home on school-day mornings).
+ * Settings → Calendar & weather: school things for the wall screen. Each kid's
+ * recess times and the kids' Nutrislice lunch menus, shown together on Home's
+ * school morning card (school days, from an hour before the bus until it leaves).
  */
 export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) {
   const [school, setSchool] = useState<School | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const [recessLabel, setRecessLabel] = useState("");
-  const [recessTime, setRecessTime] = useState("");
+  // Each kid's recess times being edited (up to maxRecesses each).
+  const [kidRows, setKidRows] = useState<KidRecess[]>([]);
   const [menuLabel, setMenuLabel] = useState("");
   const [menuUrl, setMenuUrl] = useState("");
   /** The same school's lunch menu, offered when a breakfast link was pasted. */
@@ -44,8 +47,7 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
       if (!response.ok) throw new Error(await errorFrom(response, "Couldn't load the wall screen's school settings."));
       const body = await response.json() as School;
       setSchool(body);
-      setRecessLabel(body.recess?.label ?? "");
-      setRecessTime(body.recess?.time ?? "");
+      setKidRows((body.kidRecesses ?? []).map(kid => ({ ...kid, times: [...kid.times] })));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't load the wall screen's school settings.");
     }
@@ -68,11 +70,13 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
     }
   };
 
-  const saveRecess = (clear = false) => run("recess", () => fetch("/api/household/kiosk-school/recess", {
+  const saveRecesses = () => run("recess", () => fetch("/api/household/kiosk-school/kid-recesses", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(clear ? { time: null } : { label: recessLabel, time: recessTime }),
-  }), "Couldn't save the recess time.", () => { setSaved(clear ? "Recess weather is off." : "Saved."); });
+    body: JSON.stringify({ kids: kidRows.map(kid => ({ memberId: kid.memberId, times: kid.times.filter(Boolean) })) }),
+  }), "Couldn't save the recess times.", () => { setSaved("Saved."); });
+  const setTimes = (memberId: number, change: (times: string[]) => string[]) =>
+    setKidRows(rows => rows.map(row => row.memberId === memberId ? { ...row, times: change(row.times) } : row));
 
   const addMenu = (url = menuUrl) => {
     setSuggestedUrl(null);
@@ -119,25 +123,48 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   );
 
   if (part === "recess") {
-    const changed = recessTime !== (school.recess?.time ?? "") || recessLabel.trim() !== (school.recess?.label ?? "");
+    const max = school.maxRecesses ?? 2;
+    const original = school.kidRecesses ?? [];
+    const changed = kidRows.some((row, index) => row.inherited || row.times.join() !== (original[index]?.times ?? []).join());
+    const inherited = original.find(kid => kid.inherited);
     return (
-      <div className="space-y-4">
+      <div className="space-y-3">
         <p className="text-sm text-muted-foreground">
-          On school days the wall screen shows the weather at this time, with what to wear, like
-          "Recess (1 PM): 34°, Snow — wear snow pants". It needs a weather place above.
+          On school days, from an hour before the bus until it leaves, Home shows each kid&apos;s recess weather with
+          their lunch, like &ldquo;Brody · Recess 11:30 · 34°, feels like 28°&rdquo;. Kids with no time get no line. It needs a weather place above.
         </p>
-        <form className="grid gap-2 sm:grid-cols-[1fr_10rem_auto]" onSubmit={event => { event.preventDefault(); void saveRecess(); }}>
-          <Input value={recessLabel} onChange={event => setRecessLabel(event.target.value)} placeholder="Name, like Brody's recess" aria-label="Recess name" maxLength={40} className="h-11" />
-          <Input type="time" value={recessTime} onChange={event => setRecessTime(event.target.value)} aria-label="Recess time" className="h-11" required />
-          <Button type="submit" className="h-11" disabled={busy !== null || !recessTime || !changed}>
-            {busy === "recess" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Timer className="mr-2 h-4 w-4" />} Save
-          </Button>
-        </form>
-        {school.recess && (
-          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-muted/40 px-4 py-3">
-            <span className="flex-1 text-sm">Showing <strong>{school.recess.label}</strong> at <strong>{timeLabel(school.recess.time)}</strong></span>
-            <Button type="button" variant="ghost" size="sm" onClick={() => void saveRecess(true)} disabled={busy !== null}>Turn off</Button>
-          </div>
+        {kidRows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Add kids in Family &amp; accounts first.</p>
+        ) : (
+          <form className="space-y-2" onSubmit={event => { event.preventDefault(); void saveRecesses(); }}>
+            {kidRows.map(kid => (
+              <div key={kid.memberId} className="flex flex-wrap items-center gap-2">
+                <span className="flex h-11 w-28 shrink-0 items-center truncate font-medium">{kid.name}</span>
+                {kid.times.map((time, index) => (
+                  <span key={index} className="flex items-center gap-1">
+                    <Input type="time" value={time} onChange={event => setTimes(kid.memberId, times => times.map((value, at) => at === index ? event.target.value : value))}
+                      aria-label={`${kid.name}'s recess ${index + 1}`} className="h-11 w-36" required />
+                    <Button type="button" variant="ghost" className="h-11 px-2" onClick={() => setTimes(kid.memberId, times => times.filter((_, at) => at !== index))} aria-label={`Remove ${kid.name}'s recess ${index + 1}`}>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </span>
+                ))}
+                {kid.times.length < max && (
+                  <Button type="button" variant="outline" className="h-11" onClick={() => setTimes(kid.memberId, times => [...times, times.length ? "13:30" : "11:30"])}>
+                    <Plus className="mr-2 h-4 w-4" /> {kid.times.length ? "Second recess" : "Recess time"}
+                  </Button>
+                )}
+              </div>
+            ))}
+            {inherited && (
+              <p className="text-sm text-muted-foreground">
+                Filled in from the household&apos;s recess time ({timeLabel(inherited.times[0])}). Save to keep it per kid.
+              </p>
+            )}
+            <Button type="submit" className="h-11" disabled={busy !== null || kidRows.some(kid => kid.times.some(time => !time)) || !changed}>
+              {busy === "recess" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Timer className="mr-2 h-4 w-4" />} Save
+            </Button>
+          </form>
         )}
         {messages}
       </div>

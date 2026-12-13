@@ -1,13 +1,13 @@
 import type { LucideIcon } from "lucide-react";
-import { departuresNowSource } from "./kioskNowDepartures.ts";
-import { routinesNowSource } from "./kioskNowRoutines.ts";
 import { wearNowSource } from "./kioskNowWear.ts";
 
 // ── Home's "now" strip: time-bound lines at the top of wall-screen Home ─────
 //
-// For features that want a line on Home while something is happening soon:
-// "Leave in 12 minutes for swim", a routine that's due, "Coat and hat today".
-// Home owns the layout; a feature only adds a source here. To plug in:
+// For a line on Home while something matters this morning or evening
+// ("Coat and hat today"). Home is meant to stay calm: something that happens
+// at a time (leaving, a routine starting, a thermostat alert, rain) is a
+// pop-up instead (lib/kioskPopups.ts, components/kiosk/KioskPopups.tsx), with
+// at most a small pill on Home's clock afterwards. To plug in:
 //
 //   1. Put the data in the wall screen's summary (GET /api/kiosk/summary), the
 //      one request Home already waits for. Never fetch from a source: Home
@@ -52,8 +52,6 @@ export type HomeNowSource = (context: HomeNowContext) => HomeNowItem[];
 
 /** Every source, in order. */
 export const HOME_NOW_SOURCES: HomeNowSource[] = [
-  departuresNowSource, // Leaving & countdowns (lib/kioskNowDepartures.ts)
-  routinesNowSource, // Kids' routines (lib/kioskNowRoutines.ts)
   wearNowSource, // What to wear, mornings and evenings (lib/kioskNowWear.ts)
 ];
 

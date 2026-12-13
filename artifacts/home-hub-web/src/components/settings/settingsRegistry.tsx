@@ -204,7 +204,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     render: () => <AccordionSection icon={<GraduationCap className="w-4 h-4" />} title="School calendar"><SchoolCalendarSection /></AccordionSection> },
   { id: "recess", group: "calendar", title: "Recess weather", description: "Whether recess will be outside",
     keywords: ["recess", "outside", "school"], icon: Timer, show: familyAdmin,
-    render: () => <AccordionSection icon={<Timer className="w-4 h-4" />} title="Recess weather"><WallScreenSchoolSection part="recess" /></AccordionSection> },
+    render: () => <AccordionSection icon={<Timer className="w-4 h-4" />} title="Recess times"><WallScreenSchoolSection part="recess" /></AccordionSection> },
   { id: "lunch", group: "calendar", title: "School lunch", description: "Today's school lunch on the wall screen",
     keywords: ["lunch", "menu", "cafeteria", "school"], icon: Sandwich, show: familyAdmin,
     render: () => <AccordionSection icon={<Sandwich className="w-4 h-4" />} title="School lunch"><WallScreenSchoolSection part="lunch" /></AccordionSection> },

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { AlertCircle, BellPlus, Check, ChevronLeft, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { AlertCircle, BellPlus, Check, ChevronLeft, Ellipsis, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { personStyle } from "@/lib/personColors";
 import { usePointsLineRoom } from "./KioskPoints";
@@ -159,12 +160,23 @@ function useWordsLevel(inline: boolean, content: string): [React.RefObject<HTMLD
  * that's up for grabs, or (where Grocery has no section of its own) ask for groceries. `inline` drops the line's own border
  * and height so it can share the points bar's line on a wide screen.
  */
-export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs = 0, onGrab, grocery = true }: {
+export function KidRequestsBar({ waiting: saved, onOpen, inline = false, grabs = 0, onGrab, grocery = true, more = false }: {
   waiting: number; onOpen: (mode: Mode) => void; inline?: boolean;
   /** Show the Grocery ask button. Off on the Kids tab, where Grocery has its own section. */
   grocery?: boolean;
   /** Bonus chores up for grabs (components/kiosk/UpForGrabs.tsx); the button shows only when there are some. */
   grabs?: number; onGrab?: () => void;
+  /** One "More" button that opens My reminder and Up for grabs, instead of a button each (the Kids tab's Chores toolbar). */
+  more?: boolean;
+}) {
+  // Two components, not an early return: each keeps its own hooks.
+  return more && !grocery
+    ? <KidMoreButton onOpen={onOpen} grabs={grabs} onGrab={onGrab} inline={inline} />
+    : <KidRequestsLine waiting={saved} onOpen={onOpen} inline={inline} grabs={grabs} onGrab={onGrab} grocery={grocery} />;
+}
+
+function KidRequestsLine({ waiting: saved, onOpen, inline, grabs, onGrab, grocery }: {
+  waiting: number; onOpen: (mode: Mode) => void; inline: boolean; grabs: number; onGrab?: () => void; grocery: boolean;
 }) {
   const items = useOutbox();
   // Asks still on their way count as waiting already.
@@ -544,5 +556,56 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * The Chores toolbar's "More": one button (with the number up for grabs, when
+ * there are some) that opens a small menu of My reminder and Up for grabs.
+ * The menu is fixed to the screen under the button, so the toolbar's own
+ * clipping can't cut it off; tapping outside closes it.
+ */
+function KidMoreButton({ onOpen, grabs, onGrab, inline }: { onOpen: (mode: Mode) => void; grabs: number; onGrab?: () => void; inline: boolean }) {
+  const [menu, setMenu] = useState<{ top: number; left?: number; right?: number; host: Element } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const failed = useOutbox().filter(item => item.failed && item.mode !== "grocery").slice(-1)[0];
+  const showGrabs = grabs > 0 && !!onGrab;
+  const open = () => {
+    const box = button.current?.getBoundingClientRect();
+    // Drawn on the wall screen's own root (it keeps the night look): inside the frosted card, `fixed` would be
+    // measured from the card (backdrop-filter makes it the containing block) and the menu landed far below the button.
+    const host = button.current?.closest("[data-kiosk-root]") ?? document.body;
+    // Lined up with the button's outer edge: its right edge on the right of the screen (the wide toolbar), its
+    // left edge on the left (portrait, where it has a line of its own), so the menu never runs off the screen.
+    if (box) setMenu(box.left + box.width / 2 > window.innerWidth / 2
+      ? { top: box.bottom + 8, right: Math.max(8, window.innerWidth - box.right), host }
+      : { top: box.bottom + 8, left: Math.max(8, box.left), host });
+  };
+  const item = "flex min-h-14 w-full items-center gap-3 whitespace-nowrap rounded-2xl px-4 text-left text-lg font-semibold";
+  return (
+    <div className={`flex min-w-0 items-center gap-3 ${inline ? "shrink-0" : "shrink-0 border-b border-border/60"}`} style={inline ? undefined : { height: KID_BAR_HEIGHT }}>
+      {failed && <FailedNote item={failed} iconOnly={inline} />}
+      <button ref={button} type="button" onClick={open} aria-haspopup="menu" aria-expanded={!!menu}
+        className="flex min-h-12 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-muted px-4 text-base font-semibold active:bg-muted/70">
+        <Ellipsis className="h-6 w-6 shrink-0" aria-hidden="true" /> More
+        {showGrabs && <span className="shrink-0 rounded-full bg-amber-500/20 px-2.5 text-base tabular-nums text-amber-900 dark:text-amber-100" aria-label={`${grabs} up for grabs`}>{grabs}</span>}
+      </button>
+      {menu && createPortal(
+        <div className="fixed inset-0 z-40" onClick={() => setMenu(null)}>
+          <div role="menu" onClick={event => event.stopPropagation()} className="absolute flex w-72 flex-col gap-1 rounded-3xl bg-background p-2 shadow-2xl ring-1 ring-border" style={{ top: menu.top, left: menu.left, right: menu.right }}>
+            <button type="button" role="menuitem" onClick={() => { setMenu(null); onOpen("reminder"); }} className={`${item} text-sky-900 active:bg-sky-100 dark:text-sky-100 dark:active:bg-sky-500/20`}>
+              <BellPlus className="h-6 w-6 shrink-0" aria-hidden="true" /> My reminder
+            </button>
+            {showGrabs && (
+              <button type="button" role="menuitem" onClick={() => { setMenu(null); onGrab?.(); }} className={`${item} text-amber-900 active:bg-amber-100 dark:text-amber-100 dark:active:bg-amber-500/20`}>
+                <Hand className="h-6 w-6 shrink-0" aria-hidden="true" /> Up for grabs
+                <span className="ml-auto shrink-0 rounded-full bg-amber-700/15 px-2.5 text-base tabular-nums dark:bg-amber-300/20">{grabs}</span>
+              </button>
+            )}
+          </div>
+        </div>,
+        menu.host,
+      )}
+    </div>
   );
 }

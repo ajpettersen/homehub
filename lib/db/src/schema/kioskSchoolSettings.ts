@@ -12,6 +12,9 @@ export const kioskSchoolSettingsTable = pgTable("kiosk_school_settings", {
   recessLabel: text("recess_label"),
   // "HH:MM", the screen's wall-clock time.
   recessTime: text("recess_time"),
+  // Each kid's recess times (migration 0099): family member id → up to two "HH:MM".
+  // A kid with no entry falls back to recess_time above; [] means none.
+  kidRecesses: jsonb("kid_recesses").$type<Record<string, string[]>>().notNull().default({}),
   lunchMenus: jsonb("lunch_menus").$type<KioskLunchMenu[]>().notNull().default([]),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

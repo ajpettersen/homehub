@@ -1,8 +1,7 @@
 // The wall screen's bus countdown and "Leave by" timing (src/components/kiosk/departureTimes.ts)
-// and Home's now-strip lines for them (src/lib/kioskNowDepartures.ts).
+// (Home's pill and pop-up for "Leave by" are in test/kiosk-popups.test.mjs.)
 import assert from "node:assert/strict";
 const { activeDeparture, announcementDue, announcementText, countdownClock, departureText, nextLeaveBy } = await import("../src/components/kiosk/departureTimes.ts");
-const { departuresNowSource } = await import("../src/lib/kioskNowDepartures.ts");
 
 const at = (hhmm, seconds = 0) => { const d = new Date(2026, 11, 14); const [h, m] = hhmm.split(":").map(Number); d.setHours(h, m, seconds, 0); return d; };
 const bus = { id: "1", name: "Bus", time: "07:10", windowMinutes: 10, announce: true };
@@ -41,16 +40,4 @@ assert.equal(nextLeaveBy([hockey], at("15:00")).minutesLeft, 40, "leave at 3:40"
 assert.equal(nextLeaveBy([{ ...hockey, travelMinutes: null }], at("15:00")), null, "no travel time, no guess");
 assert.equal(nextLeaveBy([{ ...hockey, allDay: true }], at("15:00")), null, "all-day events don't count");
 
-// Home's strip lines.
-const lines = (summary, now) => departuresNowSource({ summary: { today: "2026-12-14", ...summary }, now, openTab: () => {} });
-assert.deepEqual(lines({}, at("07:00")), [], "nothing in the summary, no lines");
-const [busLine] = lines({ departures: [bus] }, at("07:06"));
-assert.equal(busLine.priority, 100); assert.equal(busLine.text, "Bus in 4 min"); assert.ok(busLine.tone, "amber"); assert.equal(typeof busLine.onTap, "function");
-assert.equal(lines({ calendar: { events: [hockey] } }, at("15:00"))[0].priority, 50, "leave by, later");
-assert.equal(lines({ calendar: { events: [hockey] } }, at("15:30"))[0].priority, 100, "leave by within 15 minutes");
-assert.equal(lines({ calendar: { events: [hockey] } }, at("15:00"))[0].text, "Leave by 3:40 for Hockey");
-const countdowns = [{ id: "a", name: "Holden's birthday", date: "2026-12-19", daysLeft: 5, emoji: "🎂", source: "countdown" }, { id: "b", name: "Disney", date: "2027-01-06", daysLeft: 23, emoji: null, source: "countdown" }];
-const [countLine] = lines({ countdowns }, at("12:00"));
-assert.equal(countLine.priority, 10); assert.equal(countLine.text, "🎂 Holden's birthday in 5 days"); assert.equal(countLine.detail, "Disney 23 days");
-assert.equal(lines({ countdowns: [{ ...countdowns[1], daysLeft: 1 }] }, at("12:00"))[0].text, "Disney tomorrow");
 console.log("kiosk departure tests passed");
