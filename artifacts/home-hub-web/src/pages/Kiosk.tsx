@@ -13,6 +13,7 @@ import { presetFor, themeBackdropStyle, presetStyle, type KioskBackground } from
 import { applyTheme, themeById } from "@/lib/themes";
 import { kioskIsDark, type KioskDisplay } from "@/lib/kioskTheme";
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
+import { KioskRadarButton } from "@/components/kiosk/KioskRadar";
 import { KioskModeBar } from "@/components/kiosk/KioskModeBar";
 import { KIOSK_NAV, KIOSK_ROW, KIOSK_TAP, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
@@ -687,6 +688,8 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false }: {
               <WeatherPicture code={weather.code} isDay={weather.isDay} className="h-[2.6em] w-[2.6em] drop-shadow-md" />
               <span className="font-serif text-[2.4em] font-medium leading-none tabular-nums">{weather.temperatureF}°</span>
               <span className="min-w-0 truncate font-medium leading-snug">Now: {weatherWord(weather.code, weather.isDay)}<br />High {weather.highF}° · Low {weather.lowF}°</span>
+              {/* Only when the server says rain or storms are near; gone when the hero is too short for it. */}
+              <KioskRadarButton show={weather.radar} className="ml-[0.5em] [@container(max-height:180px)]:hidden" />
             </div>
           )}
         </div>
@@ -706,6 +709,8 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false }: {
               <div className="flex items-center gap-[0.4em]">
                 <WeatherPicture code={weather.code} isDay={weather.isDay} className="h-[3em] w-[3em] drop-shadow-md" />
                 <span className="font-serif text-[3.4em] font-medium leading-none tabular-nums">{weather.temperatureF}°</span>
+                {/* Beside the temperature (48 px, fits whenever the weather shows); only when rain or storms are near. */}
+                <KioskRadarButton show={weather.radar} className="ml-[0.6em]" />
               </div>
               <p className="mt-[0.3em] font-medium">Now: {weatherWord(weather.code, weather.isDay)}</p>
               <p className="font-medium text-white/85">High {weather.highF}° · Low {weather.lowF}°</p>
