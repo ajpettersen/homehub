@@ -56,6 +56,7 @@ import ecobeeRouter from "./ecobee";
 import simplisafeRouter from "./simplisafe";
 import ringRouter from "./ring";
 import remindersRouter from "./reminders";
+import departuresRouter from "./departures";
 import { requireApprovedHousehold } from "../middlewares/requireApprovedHousehold";
 
 const router: IRouter = Router();
@@ -103,6 +104,7 @@ router.use(sonosRouter);
 router.use(sonosRelayRouter);
 router.use(remindersRouter);
 router.use(routinesRouter);
+router.use(departuresRouter);
 router.use(groceryRouter);
 router.use(kitchenHistoryRouter);
 router.use(storesRouter);

@@ -12,11 +12,13 @@ import {
   kioskPhotosTable,
   kioskSettingsTable,
   kioskRemindersTable,
+  kioskDeparturesTable,
+  kioskCountdownsTable,
   maintenanceTasksTable,
   mealPlansTable,
   propertiesTable,
 } from "@workspace/db";
-import { and, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import {
   KIOSK_COOKIE_MAX_AGE_MS,
   KIOSK_COOKIE_NAME,
@@ -42,6 +44,7 @@ import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
 import { grabChore, openPostings } from "../lib/choreGrabs";
 import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { reminderIsOn } from "../lib/reminders";
+import { departureTimeOn, screenCountdowns } from "../lib/departures";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
@@ -244,6 +247,23 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         .catch(err => { req.log.warn({ err }, "Couldn't load wall screen reminders"); return []; }),
     ]);
 
+    // School-run departures and countdowns (Settings → Wall Screen). Extras:
+    // before migration 0091, or on any error, the screen just goes without.
+    const [departureRows, countdownRows] = await Promise.all([
+      db.select().from(kioskDeparturesTable).where(and(eq(kioskDeparturesTable.householdId, scope.householdId), eq(kioskDeparturesTable.enabled, true)))
+        .catch(err => { req.log.warn({ code: (err as { code?: string })?.code ?? (err as { cause?: { code?: string } })?.cause?.code }, "Couldn't load departures"); return []; }),
+      db.select().from(kioskCountdownsTable).where(and(eq(kioskCountdownsTable.householdId, scope.householdId), gte(kioskCountdownsTable.onDate, today)))
+        .catch(err => { req.log.warn({ code: (err as { code?: string })?.code ?? (err as { cause?: { code?: string } })?.cause?.code }, "Couldn't load countdowns"); return []; }),
+    ]);
+    // Calendar events a parent marked "count down to this": the next one of each.
+    const calendarCountdowns = (calendar?.events ?? []).filter(event => event.countDown).map(event => ({
+      id: `calendar:${event.id}`,
+      name: event.title,
+      date: event.allDay ? event.start.slice(0, 10) : dateInMaintenanceTimeZone(timeZone, new Date(event.start)),
+      emoji: null,
+      source: "calendar" as const,
+    }));
+
     const memberById = new Map(members.map(member => [member.id, member]));
     // Which meals have a cookbook recipe to cook step by step (wall screen → Meals → Cook).
     const cookable = await cookableMeals(scope.propertyIds, meals)
@@ -333,6 +353,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
           doneToday: reminder.lastDoneOn === today,
         };
       }),
+      // Today's departures; the screen counts down from its own clock.
+      departures: departureRows.flatMap(row => {
+        const time = departureTimeOn(row, today);
+        return time ? [{ id: String(row.id), name: row.name, time, windowMinutes: row.windowMinutes, chime: row.chime }] : [];
+      }).sort((a, b) => a.time.localeCompare(b.time)),
+      // Nearest first, hidden once past: a parent's countdowns and marked calendar events.
+      countdowns: screenCountdowns([
+        ...countdownRows.map(row => ({ id: `countdown:${row.id}`, name: row.name, date: row.onDate, emoji: row.emoji, source: "countdown" as const })),
+        ...calendarCountdowns,
+      ], today),
       calendar: calendar === null
         ? { configured: false, events: [], failedCalendars: [] }
         // `pending`: still downloading for the first time; the next refresh has them.

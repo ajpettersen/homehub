@@ -49,6 +49,7 @@ export * from "./ringCameras";
 export * from "./thermostatAlerts";
 export * from "./userCredentials";
 export * from "./kioskReminders";
+export * from "./kioskDepartures";
 export * from "./kioskSettings";
 export * from "./kioskVoiceSettings";
 export * from "./kioskSchoolSettings";
