@@ -1,0 +1,247 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, Loader2, PenLine, StickyNote, X } from "lucide-react";
+import { TileShell, type TileSize } from "./KioskHomeTiles";
+import { KIOSK_TEXT } from "./kioskSizes";
+
+// The family message board on the wall screen: a Home tile with the newest
+// note opens the board (up to 6 notes a page, newest first); anyone can write
+// one, from one of the household's people or "Someone". The server checks
+// every note (plain words, moderation, a daily cap) before it's saved, so the
+// sheet waits for its answer and says kindly when a note can't go up.
+// Only a parent removes notes, in the app (Settings → Wall screen → Message board).
+
+export interface KioskNote { id: string; text: string; authorName: string | null; authorColor: string | null; authorInitials: string | null; createdAt: string }
+export interface KioskNotePerson { id: string; name: string; color: string | null; initials: string | null }
+export interface KioskNotesBoard { enabled: boolean; notes: KioskNote[]; people: KioskNotePerson[] }
+
+export const NOTE_MAX = 80;
+const NOTE_ROW = 76;
+const NOTES_PAGE_MAX = 6;
+const DONE_CLOSE_MS = 3_000;
+
+/** "just now", "12 min ago", "3 h ago", "Tue". */
+export function noteAge(createdAt: string, now: Date): string {
+  const minutes = Math.max(0, Math.round((now.getTime() - new Date(createdAt).getTime()) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 24 * 60) return `${Math.round(minutes / 60)} h ago`;
+  return new Date(createdAt).toLocaleDateString(undefined, { weekday: "short" });
+}
+
+function Dot({ name, initials, color, size }: { name: string | null; initials: string | null; color: string | null; size: string }) {
+  return (
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold text-white ${size}`} style={{ backgroundColor: color || "#9ca3af" }} aria-hidden="true">
+      {name ? (initials ?? name.charAt(0)) : "?"}
+    </span>
+  );
+}
+
+/** Home's tile: the newest note and who left it, or an invitation to write one. */
+export function NotesTile({ size, glass, tone, board, now, onOpen, compact }: {
+  size: TileSize; glass: string; tone: string; board: KioskNotesBoard; now: Date; onOpen: () => void; compact: boolean;
+}) {
+  const newest = board.notes[0];
+  const value = compact ? "text-base" : KIOSK_TEXT.value;
+  return (
+    <TileShell
+      size={size} glass={glass} tone={tone} icon={<StickyNote />} label={board.notes.length > 1 ? `Notes · ${board.notes.length}` : "Notes"} onClick={onOpen}
+      ariaLabel={newest ? `Notes, ${board.notes.length}. Newest: ${newest.text}` : "Notes. Leave one for everyone"}
+    >
+      <span className={`block truncate ${value} ${newest ? "" : "text-muted-foreground"}`}>{newest ? newest.text : "Leave a note"}</span>
+      {size === "row" && !compact && (
+        <span className="block truncate text-base text-muted-foreground">
+          {newest ? `${newest.authorName ?? "Someone"} · ${noteAge(newest.createdAt, now)}` : "Everyone sees it here"}
+        </span>
+      )}
+    </TileShell>
+  );
+}
+
+type Step =
+  | { kind: "board" }
+  | { kind: "who" }
+  | { kind: "write"; person: KioskNotePerson | null }
+  | { kind: "done"; text: string };
+
+/** The board: notes a page at a time, and writing a new one. */
+export function NotesSheet({ board, now, compact, onClose, onPosted, startWriting = false }: {
+  board: KioskNotesBoard; now: Date; compact: boolean; onClose: () => void;
+  /** A note went up: reload the summary so Home and the board show it. */
+  onPosted: () => void;
+  startWriting?: boolean;
+}) {
+  const [step, setStep] = useState<Step>(startWriting ? { kind: "who" } : { kind: "board" });
+  useEffect(() => {
+    if (step.kind !== "done") return;
+    const timer = window.setTimeout(() => setStep({ kind: "board" }), DONE_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [step]);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const title = step.kind === "board" ? "Notes" : step.kind === "who" ? "Who's it from?" : step.kind === "write" ? `From ${step.person?.name ?? "Someone"}` : "On the board!";
+  const back = step.kind === "who" ? () => setStep({ kind: "board" }) : step.kind === "write" ? () => setStep({ kind: "who" }) : null;
+
+  return (
+    // Near the top: the tablet's keyboard covers the lower half while writing.
+    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 p-4 pt-[max(1rem,4vh)]" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label={title}
+        onClick={event => event.stopPropagation()}
+        className={`flex w-full max-w-3xl flex-col overflow-hidden rounded-[2.25rem] bg-card shadow-2xl ${step.kind === "board" ? "h-[min(46rem,calc(100dvh-2rem))]" : "max-h-full"} ${compact ? "p-5" : "p-7"}`}
+      >
+        <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-3" : "mb-5"}`}>
+          {back && (
+            <button type="button" onClick={back} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Back">
+              <ChevronLeft className="h-6 w-6" />
+            </button>
+          )}
+          <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
+            <StickyNote className="h-9 w-9 shrink-0 text-amber-500" />
+            <span className="truncate">{title}</span>
+          </h2>
+          {step.kind === "board" && (
+            <button type="button" onClick={() => setStep({ kind: "who" })} className="flex min-h-14 shrink-0 items-center gap-2 rounded-full bg-primary px-5 text-lg font-semibold text-primary-foreground">
+              <PenLine className="h-5 w-5" aria-hidden="true" /> Write
+            </button>
+          )}
+          <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
+            <X className="h-6 w-6" />
+          </button>
+        </div>
+
+        {step.kind === "board" && <BoardPages notes={board.notes} now={now} />}
+
+        {step.kind === "who" && (
+          <WhoStep people={board.people} onPick={person => setStep({ kind: "write", person })} />
+        )}
+
+        {step.kind === "write" && (
+          <WriteStep person={step.person} onPosted={text => { onPosted(); setStep({ kind: "done", text }); }} />
+        )}
+
+        {step.kind === "done" && (
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 py-4 text-center">
+            <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-12 w-12" /></span>
+            <p className="line-clamp-2 max-w-2xl text-xl">{step.text}</p>
+            <button type="button" onClick={() => setStep({ kind: "board" })} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-lg font-semibold text-primary-foreground">See the board</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Notes newest first, as many as fit (at most 6) a page; Back/Next for the rest. Nothing scrolls. */
+function BoardPages({ notes, now }: { notes: KioskNote[]; now: Date }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [space, setSpace] = useState(0);
+  const [page, setPage] = useState(0);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => setSpace(element.clientHeight);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  if (notes.length === 0) {
+    return <p className={`flex min-h-0 flex-1 items-center justify-center text-center text-muted-foreground ${KIOSK_TEXT.body}`}>No notes yet. Tap Write to leave one for everyone.</p>;
+  }
+  // Room for the pager only when it's needed.
+  const fitAll = Math.floor(space / NOTE_ROW);
+  const perPage = Math.max(1, Math.min(NOTES_PAGE_MAX, notes.length > Math.min(NOTES_PAGE_MAX, fitAll) ? Math.floor((space - 64) / NOTE_ROW) : fitAll));
+  const pages = Math.max(1, Math.ceil(notes.length / perPage));
+  const current = Math.min(page, pages - 1);
+  const shown = notes.slice(current * perPage, current * perPage + perPage);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
+        {space > 0 && (
+          <ul>
+            {shown.map(note => (
+              <li key={note.id} style={{ height: NOTE_ROW }} className="flex items-center gap-4 border-b border-border/60 last:border-b-0">
+                <Dot name={note.authorName} initials={note.authorInitials} color={note.authorColor} size="h-11 w-11 text-base" />
+                <span className="min-w-0 flex-1">
+                  <span className={`block truncate ${KIOSK_TEXT.row}`}>{note.text}</span>
+                  <span className="block truncate text-base text-muted-foreground">{note.authorName ?? "Someone"} · {noteAge(note.createdAt, now)}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {pages > 1 && (
+        <div className="flex h-16 shrink-0 items-center gap-3 pt-2">
+          <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)} className="flex min-h-12 flex-1 items-center justify-center gap-1 rounded-full bg-muted text-lg font-semibold disabled:opacity-40"><ChevronLeft className="h-5 w-5" /> Back</button>
+          <span className="shrink-0 text-base tabular-nums text-muted-foreground">{current + 1} of {pages}</span>
+          <button type="button" disabled={current >= pages - 1} onClick={() => setPage(current + 1)} className="flex min-h-12 flex-1 items-center justify-center gap-1 rounded-full bg-primary text-lg font-semibold text-primary-foreground disabled:opacity-40">Next <ChevronRight className="h-5 w-5" /></button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WhoStep({ people, onPick }: { people: KioskNotePerson[]; onPick: (person: KioskNotePerson | null) => void }) {
+  const choices: Array<KioskNotePerson | null> = [...people.slice(0, 8), null];
+  const cols = choices.length <= 3 ? choices.length : choices.length === 4 ? 2 : 3;
+  return (
+    <div className="grid min-h-0 gap-3 overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: "minmax(0,8.5rem)" }}>
+      {choices.map(person => (
+        <button key={person?.id ?? "someone"} type="button" onClick={() => onPick(person)} className="flex min-h-0 min-w-0 flex-col items-center justify-center gap-2 rounded-3xl border-2 border-border bg-background p-3 active:border-primary active:bg-primary/10">
+          <Dot name={person?.name ?? null} initials={person?.initials ?? null} color={person?.color ?? null} size="h-14 w-14 text-xl" />
+          <span className="max-w-full truncate text-xl font-semibold">{person?.name ?? "Someone"}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function WriteStep({ person, onPosted }: { person: KioskNotePerson | null; onPosted: (text: string) => void }) {
+  const [text, setText] = useState("");
+  const [state, setState] = useState<{ kind: "idle" } | { kind: "sending" } | { kind: "error"; message: string }>({ kind: "idle" });
+  const trimmed = text.replace(/\s+/g, " ").trim();
+  const post = async () => {
+    if (!trimmed || state.kind === "sending") return;
+    setState({ kind: "sending" });
+    try {
+      const response = await fetch("/api/kiosk/notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberId: person ? Number(person.id) : null, text: trimmed }),
+      });
+      if (response.ok) { onPosted(trimmed); return; }
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      setState({ kind: "error", message: body?.error && response.status < 500 ? body.error : "The board couldn't take that just now. Try again in a minute." });
+    } catch {
+      setState({ kind: "error", message: "No connection. Try again in a moment." });
+    }
+  };
+  return (
+    <form className="flex min-h-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); void post(); }}>
+      <input
+        autoFocus
+        aria-label="Your note"
+        value={text}
+        maxLength={NOTE_MAX}
+        enterKeyHint="send"
+        onChange={event => { setText(event.target.value); if (state.kind === "error") setState({ kind: "idle" }); }}
+        placeholder="Practice moved to 5"
+        className="min-h-14 min-w-0 rounded-2xl border-2 border-border bg-background px-5 text-xl focus:border-primary focus:outline-none"
+      />
+      <div className="flex min-h-14 items-center gap-3">
+        <span className={`line-clamp-2 min-w-0 flex-1 text-base ${state.kind === "error" ? "font-semibold text-red-700 dark:text-red-300" : "text-muted-foreground"}`} role={state.kind === "error" ? "alert" : undefined}>
+          {state.kind === "error" ? state.message : state.kind === "sending" ? "Checking it…" : `${NOTE_MAX - text.length} letters left · everyone sees it`}
+        </span>
+        <button type="submit" disabled={!trimmed || state.kind === "sending"} className="flex min-h-14 shrink-0 items-center gap-2 rounded-full bg-primary px-8 text-lg font-semibold text-primary-foreground disabled:opacity-50">
+          {state.kind === "sending" ? <Loader2 className="h-5 w-5 animate-spin" /> : <StickyNote className="h-5 w-5" aria-hidden="true" />} Post
+        </button>
+      </div>
+    </form>
+  );
+}

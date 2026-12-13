@@ -62,6 +62,7 @@ import { spotifySpeakerStore } from "../lib/spotifySpeakerStore";
 import { didYouMeanFavorite, matchFavorite } from "../lib/favoriteMatch";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
+import { addNote, notesNeedMigration, screenBoard } from "../lib/kioskNotes";
 
 // Enough to tell from Railway's logs why a room couldn't play Spotify.
 reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
@@ -163,6 +164,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         lunches: settings.lunchMenus.length ? await getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1)) : [],
       }))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
+    // The family message board (lib/kioskNotes.ts). Like the photo, a problem here never takes the screen down.
+    const notes = screenBoard(scope.householdId)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the message board"); return { enabled: false, notes: [] }; });
     // Bonus chores a kid can take (lib/choreGrabs.ts).
     const upForGrabs = openPostings(scope.propertyIds)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load up-for-grabs chores"); return []; });
@@ -252,6 +256,13 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         id: String(member.id), name: member.name, color: member.color, initials: member.initials,
       })),
       upForGrabs: await upForGrabs,
+      // The message board, and who a note can be from (the household's people, oldest first; never pets).
+      notes: {
+        ...(await notes),
+        people: members.filter(member => member.role === "parent" || member.role === "child").map(member => ({
+          id: String(member.id), name: member.name, color: member.color, initials: member.initials,
+        })),
+      },
       groceryRequests: (await groceryRequests).map(request => ({
         id: String(request.id),
         text: request.text,
@@ -496,6 +507,34 @@ router.post("/kiosk/grocery-requests", requireKioskPairing, async (req, res) => 
     res.status(201).json({ ok: true, id: String(result.id), text: result.text });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to add a grocery request from the wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// A note on the family message board, left at the screen (lib/kioskNotes.ts).
+// memberId null means "Someone". The text passes moderation before it's
+// saved; never log it.
+router.post("/kiosk/notes", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const rawMember = req.body?.memberId;
+    const memberId = rawMember === null || rawMember === undefined ? null : Number(rawMember);
+    if (memberId !== null && (!Number.isInteger(memberId) || memberId <= 0)) {
+      res.status(400).json({ error: "Invalid request" });
+      return;
+    }
+    const result = await addNote({ householdId: scope.householdId, memberId, text: req.body?.text });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({ ok: true, note: result.note });
+  } catch (err) {
+    if (notesNeedMigration(err)) {
+      res.status(503).json({ error: "The message board isn't ready yet. Ask a parent." });
+      return;
+    }
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to add a note from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });
