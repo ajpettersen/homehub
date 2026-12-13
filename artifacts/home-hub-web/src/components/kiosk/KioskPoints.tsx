@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { personStyle } from "@/lib/personColors";
+import { useDotLabel } from "./personDots";
 import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
 
 // Chore points on the wall screen: each kid's balance, and asking for a
@@ -37,9 +38,11 @@ function pts(n: number) {
 }
 
 function KidDot({ kid, size = "h-10 w-10 text-sm" }: { kid: KioskPointsKid; size?: string }) {
+  // Two letters when another kid shares the initial (components/kiosk/personDots.ts).
+  const label = useDotLabel(kid.name, kid.initials);
   return (
     <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size}`} style={personStyle(kid.color)} aria-hidden="true">
-      {kid.initials ?? kid.name.charAt(0)}
+      {label}
     </span>
   );
 }

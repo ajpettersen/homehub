@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { noteScreenTab } from "@/lib/kioskMic";
 import { personStyle } from "@/lib/personColors";
 import {
-  CalendarDays, Check,
+  CalendarDays, Check, Users,
   Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, X, Home, ListChecks, Loader2, Moon, Music, ShoppingCart, Smile, UtensilsCrossed, Volume2, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
@@ -41,6 +41,7 @@ import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebP
 import { FILL_PARTS_EXTRA, NEXT_DAYS_HEIGHT, TodayWeather, WeatherPicture, dayParts, recessWeather, todayWeatherHeight, weatherWord, type KioskWeather } from "@/components/kiosk/KioskWeather";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
+import { DotLabels, dotLabels, useDotLabel } from "@/components/kiosk/personDots";
 import { NotesSheet, NotesTile, type KioskNotesBoard } from "@/components/kiosk/KioskNotes";
 import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
 import { HOME_NOW_MAX_ROWS, homeNowHeight, homeNowItems } from "@/lib/kioskHomeNow";
@@ -423,10 +424,12 @@ function DoneButton({ chore }: { chore: KioskChore }) {
   );
 }
 
+/** A person's dot: their letters (distinct across the household, components/kiosk/personDots.ts), or for no one in particular, "Anyone". */
 function Avatar({ name, initials, color, size = "h-10 w-10 text-sm" }: { name: string | null; initials: string | null; color: string | null; size?: string }) {
+  const label = useDotLabel(name ?? "", initials);
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size}`} style={personStyle(color)} aria-label={name ?? "Anyone"}>
-      {initials ?? "·"}
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size} ${name ? "" : "bg-muted text-muted-foreground"}`} style={name ? personStyle(color) : undefined} aria-label={name ?? "Anyone"}>
+      {name ? label : <Users className="h-[55%] w-[55%]" aria-hidden="true" />}
     </span>
   );
 }
@@ -782,10 +785,10 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
   // Chores as who still has some, not every chore.
   const choresByPerson = [...summary.chores.reduce((map, chore) => {
     const key = chore.assigneeName ?? "Anyone";
-    const entry = map.get(key) ?? { name: key, initials: chore.assigneeInitials, color: chore.assigneeColor, count: 0 };
+    const entry = map.get(key) ?? { name: key, anyone: !chore.assigneeName, initials: chore.assigneeInitials, color: chore.assigneeColor, count: 0 };
     entry.count += 1;
     return map.set(key, entry);
-  }, new Map<string, { name: string; initials: string | null; color: string | null; count: number }>()).values()]
+  }, new Map<string, { name: string; anyone: boolean; initials: string | null; color: string | null; count: number }>()).values()]
     .sort((a, b) => (a.name === "Anyone" ? 1 : b.name === "Anyone" ? -1 : a.name.localeCompare(b.name)));
   const value = compact ? "text-base" : KIOSK_TEXT.value;
   const avatar = compact ? "h-7 w-7 text-xs" : "h-8 w-8 text-sm";
@@ -815,12 +818,12 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
       <TileShell size={size} glass={GLASS} tone={TONES.secondary} icon={<ListChecks />} label={choresByPerson.length ? "Chores left" : "Chores"} onClick={() => onOpen("kids")}>
         {choresByPerson.length === 0 ? (
           <span className={`block truncate ${value}`}>All done 🎉</span>
-        ) : width < (size === "row" ? 60 : 130) + 64 * choresByPerson.length ? (
+        ) : width < (size === "row" ? 60 : 130) + 64 * choresByPerson.length + (choresByPerson.some(person => person.anyone) ? 72 : 0) ? (
           // Not room for everyone's count: their faces, overlapping, and the total.
           <span className="mt-0.5 flex min-w-0 items-center gap-2">
             <span className="flex shrink-0 -space-x-2.5">
               {choresByPerson.slice(0, 3).map(person => (
-                <Avatar key={person.name} name={person.name} initials={person.initials} color={person.color} size={`${avatar} ring-2 ring-white dark:ring-neutral-900`} />
+                <Avatar key={person.name} name={person.anyone ? null : person.name} initials={person.initials} color={person.color} size={`${avatar} ring-2 ring-white dark:ring-neutral-900`} />
               ))}
             </span>
             <span className={`truncate font-medium tabular-nums ${value}`}>{summary.chores.length}</span>
@@ -829,7 +832,8 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
           <span className="mt-0.5 flex min-w-0 items-center gap-x-3">
             {choresByPerson.map(person => (
               <span key={person.name} className={`flex shrink-0 items-center gap-1.5 font-medium tabular-nums ${value}`}>
-                <Avatar name={person.name} initials={person.initials} color={person.color} size={avatar} />
+                <Avatar name={person.anyone ? null : person.name} initials={person.initials} color={person.color} size={avatar} />
+                {person.anyone && <span className="font-normal text-muted-foreground">Anyone</span>}
                 {person.count}
               </span>
             ))}
@@ -1304,7 +1308,7 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
         height: 60,
         node: (
           <h2 className="flex w-full items-center gap-3 pt-2 text-lg font-semibold">
-            <Avatar name={person} initials={chores[0].assigneeInitials} color={chores[0].assigneeColor} size="h-10 w-10 text-sm" />
+            <Avatar name={chores[0].assigneeName} initials={chores[0].assigneeInitials} color={chores[0].assigneeColor} size="h-10 w-10 text-sm" />
             {person}
             <span className="rounded-full bg-muted px-3 py-0.5 text-base font-medium tabular-nums">{chores.length}</span>
           </h2>
@@ -2072,7 +2076,15 @@ export default function Kiosk() {
   const onExit = summary.exitPinSet || signedInToApp
     ? () => { if (summary.exitPinSet) setPinPadOpen(true); else window.location.href = "/"; }
     : undefined;
+  // Everyone the screen knows, so two people never share a dot's letters.
+  const dotPeople = dotLabels([
+    ...(summary.notes?.people ?? []),
+    ...(summary.kids ?? []),
+    ...(summary.points?.kids ?? []),
+    ...summary.chores.flatMap(chore => (chore.assigneeName ? [{ name: chore.assigneeName, initials: chore.assigneeInitials }] : [])),
+  ]);
   return (
+    <DotLabels.Provider value={dotPeople}>
     <CompleteChoreContext.Provider value={completeChore}>
     <ExitContext.Provider value={onExit}>
     <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
@@ -2176,5 +2188,6 @@ export default function Kiosk() {
     </div>
     </ExitContext.Provider>
     </CompleteChoreContext.Provider>
+    </DotLabels.Provider>
   );
 }
