@@ -36,6 +36,7 @@ public class PairActivity extends Activity {
     private EditText code;
     private Button pair;
     private TextView updateLine;
+    private android.widget.SeekBar soundLevel;
     private Button update;
     private boolean updating;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -99,6 +100,7 @@ public class PairActivity extends Activity {
         buttons.setGravity(Gravity.END);
         Button skip = button("Back to the wall screen", false);
         skip.setOnClickListener(view -> {
+            ExitPin.forget();
             getSharedPreferences(RelayService.PREFS, MODE_PRIVATE).edit().putBoolean("skipped", true).apply();
             finish();
         });
@@ -118,6 +120,55 @@ public class PairActivity extends Activity {
         update.setOnClickListener(view -> startUpdate());
         updates.addView(update);
         card.addView(updates, spaced(14));
+
+        // The tablet's own sound (chimes, timers, spoken answers: the page plays them as media). Never Spotify or Sonos.
+        android.media.AudioManager audio = getSystemService(android.media.AudioManager.class);
+        LinearLayout sound = new LinearLayout(this);
+        sound.setOrientation(LinearLayout.HORIZONTAL);
+        sound.setGravity(Gravity.CENTER_VERTICAL);
+        sound.addView(text("Tablet sound", 16, false));
+        android.widget.SeekBar level = new android.widget.SeekBar(this);
+        level.setMax(audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
+        level.setProgress(audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
+        level.setMinimumHeight(dp(56));
+        android.content.res.ColorStateList green = android.content.res.ColorStateList.valueOf(Color.rgb(46, 107, 94));
+        level.setProgressTintList(green);
+        level.setThumbTintList(green);
+        level.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(200, 210, 206)));
+        level.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar bar, int value, boolean fromUser) {
+                if (fromUser) audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, value, 0);
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar bar) {}
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar bar) {
+                testSound();
+            }
+        });
+        soundLevel = level;
+        LinearLayout.LayoutParams levelParams = new LinearLayout.LayoutParams(0, dp(56), 1f);
+        levelParams.setMarginStart(dp(12));
+        sound.addView(level, levelParams);
+        Button test = button("Test", false);
+        test.setOnClickListener(view -> testSound());
+        sound.addView(test);
+        card.addView(sound, spaced(10));
+
+        // Without a power button: start the app over (the wall screen, the relay, everything).
+        LinearLayout recovery = new LinearLayout(this);
+        recovery.setOrientation(LinearLayout.HORIZONTAL);
+        recovery.setGravity(Gravity.CENTER_VERTICAL);
+        recovery.addView(text("Stuck or blank? Start the app over.", 16, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button restart = button("Restart app", false);
+        restart.setOnClickListener(view -> {
+            if (!RestartActivity.restart(this)) updateLine.setText("Unpin the screen first (hold Back and Recents together), then tap Restart app again.");
+        });
+        recovery.addView(restart);
+        card.addView(recovery, spaced(10));
         // Never cut off: on an unusually short window the card can scroll instead of losing its buttons.
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.setFillViewport(true);
@@ -135,9 +186,27 @@ public class PairActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        // Left the status screen (back to the wall, or Android's own settings): the PIN is asked again next time.
+        ExitPin.forget();
+        super.onStop();
+    }
+
+    @Override
     protected void onPause() {
         handler.removeCallbacks(refresh);
         super.onPause();
+    }
+
+    /** A short chime at the level just chosen, on the same stream the wall screen's sounds use. */
+    private void testSound() {
+        try {
+            android.media.ToneGenerator tone = new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 100);
+            tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 300);
+            handler.postDelayed(tone::release, 600);
+        } catch (RuntimeException unavailable) {
+            // No tone generator right now; the level is still set.
+        }
     }
 
     private void showUpdate() {
@@ -165,57 +234,7 @@ public class PairActivity extends Activity {
         updating = true;
         update.setEnabled(false);
         updateLine.setText("Checking…");
-        new Thread(() -> {
-            String pinSet;
-            try {
-                pinSet = exitPinSet() ? "yes" : "no";
-            } catch (IOException error) {
-                pinSet = null;
-            }
-            final String answer = pinSet;
-            runOnUiThread(() -> {
-                if (answer == null) finishUpdate("Couldn't check the exit PIN with HomeHub. Check the Wi-Fi and that the wall screen is paired, then try again.");
-                else if (answer.equals("yes")) askPin();
-                else afterPin();
-            });
-        }).start();
-    }
-
-    private void askPin() {
-        EditText pin = new EditText(this);
-        pin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        pin.setFilters(new InputFilter[] {new InputFilter.LengthFilter(8)});
-        pin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-        pin.setGravity(Gravity.CENTER);
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Exit PIN")
-                .setMessage("Updating the app needs the wall screen's exit PIN.")
-                .setView(pin)
-                .setNegativeButton("Cancel", (dialog, which) -> finishUpdate(""))
-                .setOnCancelListener(dialog -> finishUpdate(""))
-                .setPositiveButton("Update", (dialog, which) -> {
-                    String typed = pin.getText().toString();
-                    updateLine.setText("Checking the PIN…");
-                    new Thread(() -> {
-                        String problem;
-                        try {
-                            JSONObject body = new JSONObject();
-                            body.put("pin", typed);
-                            kiosk("POST", "/api/kiosk/exit-pin", body);
-                            problem = null;
-                        } catch (RelayService.HttpError error) {
-                            problem = error.getMessage();
-                        } catch (Exception error) {
-                            problem = "Couldn't reach HomeHub to check the PIN. Try again.";
-                        }
-                        final String shown = problem;
-                        runOnUiThread(() -> {
-                            if (shown == null) afterPin();
-                            else finishUpdate(shown);
-                        });
-                    }).start();
-                })
-                .show();
+        ExitPin.ask(this, "Updating the app needs the wall screen's exit PIN.", "Update", false, this::afterPin, this::finishUpdate);
     }
 
     private void afterPin() {
@@ -248,67 +267,11 @@ public class PairActivity extends Activity {
         showUpdate();
     }
 
-    /** Whether the household set a wall screen exit PIN (from the wall screen's own summary). */
-    private boolean exitPinSet() throws IOException {
-        try {
-            // Only a clear "no PIN" skips it. A screen whose pairing was lost (401) can't check, so it can't update:
-            // pair the wall screen again first.
-            JSONObject summary = kiosk("GET", "/api/kiosk/summary", null);
-            if (!summary.has("exitPinSet")) throw new IOException("no answer about the PIN");
-            return summary.getBoolean("exitPinSet");
-        } catch (org.json.JSONException error) {
-            throw new IOException(error);
-        }
-    }
-
-    /** A wall screen request with the screen's own pairing cookie (the page's, from the app's WebView). */
-    private JSONObject kiosk(String method, String path, JSONObject body) throws IOException, org.json.JSONException {
-        String url = "https://" + BuildConfig.HOMEHUB_HOST + path;
-        java.net.HttpURLConnection connection = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-        try {
-            connection.setConnectTimeout(15_000);
-            connection.setReadTimeout(20_000);
-            connection.setInstanceFollowRedirects(false);
-            connection.setRequestMethod(method);
-            String cookie = android.webkit.CookieManager.getInstance().getCookie(url);
-            if (cookie != null) connection.setRequestProperty("Cookie", cookie);
-            if (body != null) {
-                connection.setDoOutput(true);
-                connection.setRequestProperty("Content-Type", "application/json");
-                try (java.io.OutputStream out = connection.getOutputStream()) {
-                    out.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                }
-            }
-            int code = connection.getResponseCode();
-            java.io.InputStream stream = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            if (stream != null) {
-                byte[] buffer = new byte[8192];
-                int n;
-                int total = 0;
-                while ((n = stream.read(buffer)) > 0) {
-                    total += n;
-                    if (total > 4_000_000) throw new IOException("reply too big");
-                    out.write(buffer, 0, n);
-                }
-                stream.close();
-            }
-            String text = out.toString("UTF-8");
-            JSONObject reply;
-            try {
-                reply = text.isEmpty() ? new JSONObject() : new JSONObject(text);
-            } catch (org.json.JSONException notJson) {
-                reply = new JSONObject();
-            }
-            if (code >= 400) throw new RelayService.HttpError(code, reply.optString("error", "HomeHub said no (" + code + ")"));
-            return reply;
-        } finally {
-            connection.disconnect();
-        }
-    }
-
     private void showStatus() {
         showUpdate();
+        if (soundLevel != null && !soundLevel.isPressed()) {
+            soundLevel.setProgress(getSystemService(android.media.AudioManager.class).getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
+        }
         // No Unpair here: anyone can reach this screen at the wall. A parent removes the relay in HomeHub Settings.
         boolean paired = RelayService.token(this) != null;
         String state = RelayService.prefs(this).getString(RelayService.KEY_STATUS, "");
@@ -405,6 +368,17 @@ public class PairActivity extends Activity {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.topMargin = dp(topDp);
         return params;
+    }
+
+    /** The buttons are off here too: the slider above sets the tablet's sound. */
+    @Override
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        return MainActivity.isVolumeKey(keyCode) || super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, android.view.KeyEvent event) {
+        return MainActivity.isVolumeKey(keyCode) || super.onKeyUp(keyCode, event);
     }
 
     @Override

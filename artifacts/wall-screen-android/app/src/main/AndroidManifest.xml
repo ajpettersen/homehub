@@ -61,6 +61,15 @@
                 android:value="Plays music on the household's Sonos speakers over the local network for the wall screen." />
         </service>
 
+        <!-- "Restart app" on the status screen: its own process ends the main one and opens the wall screen again. -->
+        <activity
+            android:name=".RestartActivity"
+            android:exported="false"
+            android:process=":restart"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Android's installer reports an update here, through this app's own PendingIntent. -->
         <receiver
             android:name=".UpdateReceiver"

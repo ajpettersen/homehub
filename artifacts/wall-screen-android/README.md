@@ -59,10 +59,49 @@ Then:
    2. Open Recents, tap the HomeHub icon above its card, and tap **Pin**.
    3. To unpin, hold Back and Recents together.
 
-**To reopen the relay screen later**, hold the tablet's **volume-down** button
-for two seconds. That screen shows whether the relay is connected and which
+**To reopen the relay screen later** (the status screen), hold the tablet's
+**volume-down** button for two seconds, or hold one finger still in the
+**top-right corner** of the screen for five seconds (it asks for the wall
+screen's exit PIN first, if one is set). That screen shows whether the relay is connected and which
 rooms it found. To unpair, remove the tablet in HomeHub Settings → Music →
 Sonos speakers → Sonos relay (kids at the wall can't).
+
+## In a frame, without buttons
+
+Everything the side and top buttons do is also on the screen. While HomeHub
+is in front, short presses of the volume buttons do nothing (no change, no
+volume panel); holding volume-down for 2 seconds still opens the status screen.
+
+- **Status screen:** hold the top-right corner for 5 seconds (see above).
+- **Tablet sound** (chimes, timers, spoken answers): the slider on the status
+  screen, with **Test**. It's the tablet's own media volume, never Spotify's
+  or the Sonos speakers'.
+- **Restart app:** on the status screen, for a stuck or blank wall screen. A
+  crashed page also restarts the app by itself.
+- **The screen never stays off.** The wall screen keeps it on and shows over
+  the lock screen. If it goes off anyway (a timeout while Android's own
+  settings were open, a battery saver, the hidden power button), the app
+  turns it back on after 15 seconds. From 10 pm to 6 am the backlight dims
+  (it doesn't turn off) until someone touches the screen, for 2 minutes.
+- **After a power cut or an Android update** the tablet starts HomeHub by
+  itself, because it's the Home app (step 7) and the relay starts at boot.
+
+Set up once, before framing, with the buttons still in reach:
+
+1. Android Settings → Security → **Screen lock: None**. A PIN or pattern lock
+   would stop the app after every restart until someone unlocks it.
+2. Settings → Display → Screen timeout: the longest. The app keeps the screen
+   on anyway; this only matters while Android's own screens are open.
+3. Settings → Battery: turn off battery saver or adaptive battery for HomeHub
+   (Apps → HomeHub → Battery → **Unrestricted**), so Android doesn't stop the
+   relay.
+4. If the tablet offers it, turn on starting when the charger is connected.
+   Otherwise a tablet that ran its battery flat needs the power button once.
+
+Still needs a button: turning the tablet on after it was fully off (unless it
+starts on charge), a full reboot or a hard freeze where the screen stops
+responding entirely (hold power), and first-time setup. An ordinary app can't
+reboot Android; that takes device-owner powers, which need a factory reset.
 
 ## If Fully Kiosk Browser (or Chrome) ran the wall screen before
 
@@ -84,7 +123,8 @@ From version 4 on, the app updates itself, with a parent's OK:
    with each release (`homehub-wall-screen.json`: version number and the APK's
    SHA-256). If there's a newer version, a quiet "HomeHub update available"
    notification appears.
-2. **Unpin the screen**, hold **volume-down** for 2 seconds, and tap **Update**.
+2. **Unpin the screen**, open the status screen (hold **volume-down** for 2
+   seconds, or the top-right corner for 5), and tap **Update**.
    If the wall screen has an exit PIN, the app asks for it first.
 3. The first time only, Android asks to "Allow from this source" for HomeHub.
    Turn it on, go back, and tap **Update** again.
