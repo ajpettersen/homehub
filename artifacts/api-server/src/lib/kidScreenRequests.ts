@@ -75,7 +75,8 @@ export const moderateScreenText: Moderator = texts => {
 
 /** Moderation's answer, or null when it couldn't give one. */
 function moderated(moderate: Moderator, texts: string[]): Promise<boolean | null> {
-  return moderate(texts).then(flagged => flagged === true, () => null);
+  // Through a promise first, so even an error thrown before moderation starts is "couldn't answer".
+  return Promise.resolve().then(() => moderate(texts)).then(flagged => flagged === true, () => null);
 }
 
 const CANT_CHECK = "The screen can't check words right now. Try again in a little while.";
