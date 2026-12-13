@@ -16,6 +16,9 @@
 // Sport Court) and Temperature tile (/api/kiosk/thermostats), except in "empty". window.__kioskFakeCold = true
 // makes the cabin 48°, for Home's alert line. window.__kioskFakeSignIn = true adds the "Thermostats need a
 // parent to reconnect them" line (a lost ecobee/Honeywell sign-in), alone or with the cold cabin.
+// Kids' routines (/api/kiosk/routines, Kids → Routines and Home's line): three kids' morning routines open
+// from an hour ago to an hour from now, and bedtime ones tonight, except in "empty". Ticking steps works (in
+// this tab only). window.__kioskFakeRoutines = "many" gives 9 routines (paging); = "off" none; long names in "long".
 // Reload the page to go back to real data.
 (() => {
   if (window.__kioskFakeTime && !window.__RealDate) {
@@ -39,6 +42,48 @@
       return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     };
     const path = new URL(url, location.origin).pathname;
+    // Kids' routines (components/kiosk/KioskRoutines.tsx).
+    const routinesMode = window.__kioskFakeRoutines;
+    if (fakeMode !== "empty" && routinesMode !== "off" && path.startsWith("/api/kiosk/routines")) {
+      if (!window.__fakeRoutines) {
+        const hhmm = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+        const now = new Date(); const at = now.getHours() * 60 + now.getMinutes();
+        const open = [hhmm(Math.max(0, at - 60)), hhmm(Math.min(1439, at + 60))];
+        const long = fakeMode === "long";
+        const morning = [["Get dressed", "shirt"], ["Eat breakfast", "breakfast"], [long ? "Brush your teeth for two whole minutes, top and bottom" : "Brush teeth", "toothbrush"], ["Brush hair", "hair"], ["Shoes on", "shoes"], ["Grab your backpack", "backpack"]];
+        const bedtime = [["Pajamas on", "moon"], ["Brush teeth", "toothbrush"], ["Read a book", "book"], ["Lights out", "bed"]];
+        const kids = [["Brody", "#2563eb"], [long ? "Maximiliana Alexandra" : "Ava", "#db2777"], ["Mia", "#16a34a"]];
+        let id = 1;
+        const make = (name, kid, window, steps, doneCount, streak, points) => ({
+          id: String(id++), name, kidName: kid[0], kidColor: kid[1], startsAt: window[0], endsAt: window[1], points, streak,
+          finished: doneCount >= steps.length,
+          steps: steps.map(([text, icon], i) => ({ id: `${id}-${i}`, text, icon, done: i < doneCount })),
+        });
+        const list = [
+          make(long ? "Weekday morning routine before school" : "Morning", kids[0], open, morning, 3, 4, 10),
+          make("Morning", kids[1], open, morning, 6, 12, 10),
+          make("Morning", kids[2], open, morning.slice(0, 5), 0, 0, 0),
+          make("Bedtime", kids[0], ["19:30", "20:30"], bedtime, 0, 2, 5),
+          make("Bedtime", kids[1], ["19:30", "20:30"], bedtime, 0, 0, 5),
+        ];
+        if (routinesMode === "many") for (const kid of kids) list.push(make("After school", kid, ["15:30", "17:00"], morning.slice(0, 3), 1, 1, 0));
+        if (routinesMode === "many") list.push(make("Piano", kids[0], ["17:00", "18:00"], [["Practice", "practice"]], 0, 0, 0));
+        window.__fakeRoutines = list;
+      }
+      const match = path.match(/^\/api\/kiosk\/routines\/([^/]+)\/steps\/([^/]+)$/);
+      if (match && init && init.method === "POST") {
+        const done = JSON.parse(init.body).done;
+        const routine = window.__fakeRoutines.find(r => r.id === match[1]);
+        const step = routine && routine.steps.find(st => st.id === match[2]);
+        if (!routine || !step) return new Response(JSON.stringify({ error: "gone" }), { status: 404 });
+        if (routine.finished && !done) return new Response(JSON.stringify({ error: "Already finished today." }), { status: 409 });
+        step.done = done;
+        const justFinished = !routine.finished && routine.steps.every(st => st.done);
+        if (justFinished) { routine.finished = true; routine.streak += 1; }
+        return fakeJson({ ok: true, finished: routine.finished, justFinished, pointsEarned: justFinished ? routine.points : 0 });
+      }
+      return fakeJson({ today: new Date().toISOString().slice(0, 10), routines: window.__fakeRoutines });
+    }
     // Home's Music and Temperature tiles (components/kiosk/KioskHomeTiles.tsx): not in "empty".
     if (fakeMode !== "empty" && path === "/api/kiosk/music" && (!init || !init.method || init.method === "GET")) {
       const tag = (name, people) => ({ id: name.toLowerCase().replace(/\W+/g, "-"), name, imageUrl: null, trackCount: 40, people });

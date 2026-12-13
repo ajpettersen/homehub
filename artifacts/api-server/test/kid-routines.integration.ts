@@ -1,0 +1,181 @@
+// Kids' routines against a real Postgres, in a throwaway schema inside one
+// transaction that is rolled back, so the database is left untouched.
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { readFileSync } from "node:fs";
+import { readFile as readFileAsync } from "node:fs/promises";
+import path from "node:path";
+import { sql } from "drizzle-orm";
+import { db, pool } from "@workspace/db";
+import {
+  ROUTINE_ICONS, allowStepMark, deleteRoutine, kioskRoutines, listRoutines, markRoutineStep,
+  parseRoutineInput, runsOn, saveRoutine, streakOf, STEP_MARKS_PER_HOUR,
+} from "../src/lib/kidRoutines";
+import { balanceOf } from "../src/lib/chorePoints";
+
+class Rollback extends Error {}
+
+// ── parsing ───────────────────────────────────────────────────────────────
+const good = { memberId: 1, name: "  Morning ", days: 62, startsAt: "06:45", endsAt: "07:45", points: 5, steps: [{ text: "Get dressed", icon: "shirt" }, { text: "Brush teeth", icon: "toothbrush" }] };
+const parsed = parseRoutineInput(good);
+assert.ok(parsed.ok && parsed.value.name === "Morning" && parsed.value.steps.length === 2);
+assert.equal(parseRoutineInput({ ...good, startsAt: "07:45", endsAt: "06:45" }).ok, false, "ends before it starts");
+assert.equal(parseRoutineInput({ ...good, days: 0 }).ok, false);
+assert.equal(parseRoutineInput({ ...good, points: 1001 }).ok, false);
+assert.equal(parseRoutineInput({ ...good, steps: [] }).ok, false);
+assert.equal(parseRoutineInput({ ...good, steps: Array.from({ length: 13 }, () => ({ text: "x", icon: "star" })) }).ok, false);
+assert.equal(parseRoutineInput({ ...good, steps: [{ text: "Photo", icon: "https://example.com/x.png" }] }).ok, false, "icons from the fixed set only");
+assert.equal(parseRoutineInput({ ...good, startsAt: "6:45" }).ok, false);
+
+// The web's icon list matches the server's.
+const webIcons = readFileSync(path.resolve("../home-hub-web/src/components/kiosk/routineIcons.ts"), "utf8");
+for (const icon of ROUTINE_ICONS) assert.ok(webIcons.includes(`"${icon}":`), `web has a picture for ${icon}`);
+
+// ── days and streaks ──────────────────────────────────────────────────────
+const WEEKDAYS = 62; // Mon–Fri
+assert.equal(runsOn(WEEKDAYS, "2026-12-14"), true, "Monday");
+assert.equal(runsOn(WEEKDAYS, "2026-12-13"), false, "Sunday");
+assert.equal(runsOn(1, "2026-12-13"), true, "Sunday = 1");
+{
+  // Mon 14 … Fri 18 Dec; Sat/Sun don't count.
+  const finished = new Set(["2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15"]);
+  assert.equal(streakOf(WEEKDAYS, finished, "2026-12-16"), 4, "today (Wed) not done yet: stands on yesterday, across the weekend");
+  assert.equal(streakOf(WEEKDAYS, new Set([...finished, "2026-12-16"]), "2026-12-16"), 5, "done today: counts");
+  assert.equal(streakOf(WEEKDAYS, finished, "2026-12-17"), 0, "Wednesday was missed: back to 0");
+  assert.equal(streakOf(WEEKDAYS, new Set(), "2026-12-16"), 0);
+}
+
+// ── rate limit ────────────────────────────────────────────────────────────
+for (let i = 0; i < STEP_MARKS_PER_HOUR; i++) assert.ok(allowStepMark(99, 1_000_000 + i));
+assert.equal(allowStepMark(99, 1_000_000 + STEP_MARKS_PER_HOUR), false);
+assert.ok(allowStepMark(98, 1_000_000), "per household");
+assert.ok(allowStepMark(99, 1_000_000 + 60 * 60 * 1000 + 1), "an hour later");
+
+// ── the database ──────────────────────────────────────────────────────────
+const migrationsDir = path.resolve(process.cwd(), "../../lib/db/migrations");
+const [m0058, m0064, m0093] = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0093_kid_routines.sql"]
+  .map(name => readFileAsync(path.join(migrationsDir, name), "utf8")));
+const schemaName = `routines_test_${crypto.randomUUID().replaceAll("-", "")}`;
+
+try {
+  await db.transaction(async tx => {
+    await tx.execute(sql.raw(`CREATE SCHEMA "${schemaName}"; SET LOCAL search_path TO "${schemaName}";`));
+    await tx.execute(sql.raw(`
+      CREATE TABLE households (id serial PRIMARY KEY);
+      CREATE TABLE properties (id serial PRIMARY KEY, household_id integer);
+      CREATE TABLE family_members (
+        id serial PRIMARY KEY, household_id integer NOT NULL REFERENCES households(id),
+        name text NOT NULL, role text NOT NULL, color text NOT NULL DEFAULT '#000', birth_date date,
+        CONSTRAINT family_members_id_household_key UNIQUE (id, household_id)
+      );
+      CREATE TABLE chores (id serial PRIMARY KEY, title text NOT NULL, points integer NOT NULL DEFAULT 0);
+      CREATE TABLE wallet_transactions (id serial PRIMARY KEY, household_id integer NOT NULL, member_id integer NOT NULL,
+        amount_cents integer NOT NULL, type text NOT NULL, description text NOT NULL, chore_id integer, occurrence_key text,
+        created_by text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE kiosk_reminders (id serial PRIMARY KEY, household_id integer NOT NULL);
+      CREATE TABLE grocery_lists (id serial PRIMARY KEY);
+      INSERT INTO households (id) VALUES (1), (2);
+      INSERT INTO family_members (id, household_id, name, role) VALUES
+        (1, 1, 'Ava', 'child'), (2, 1, 'Mom', 'parent'), (3, 2, 'Other kid', 'child');
+    `));
+    await tx.execute(sql.raw(m0058));
+    await tx.execute(sql.raw(m0064));
+    await tx.execute(sql.raw(m0093));
+    await tx.execute(sql.raw(m0093)); // safe to run twice
+
+    const H = 1;
+    const input = (over: Partial<typeof good> = {}) => {
+      const result = parseRoutineInput({ ...good, ...over });
+      assert.ok(result.ok);
+      return result.value;
+    };
+
+    // Only this household's kids.
+    assert.equal((await saveRoutine(tx, { householdId: H, input: input({ memberId: 2 }), by: "p" })).kind, "noKid", "a parent isn't a kid");
+    assert.equal((await saveRoutine(tx, { householdId: H, input: input({ memberId: 3 }), by: "p" })).kind, "noKid", "another household's kid");
+    const saved = await saveRoutine(tx, { householdId: H, input: input({ steps: [{ text: "Dress", icon: "shirt" }, { text: "Teeth", icon: "toothbrush" }, { text: "Bag", icon: "backpack" }] }), by: "p" });
+    assert.ok(saved.kind === "ok");
+    const routineId = Number(saved.routine.id);
+    const stepIds = saved.routine.steps.map(step => Number(step.id));
+    assert.equal((await listRoutines(tx, 2)).length, 0, "other household sees none");
+
+    const MON = "2026-12-14";
+    const SUN = "2026-12-13";
+    assert.deepEqual(await kioskRoutines(tx, H, SUN), [], "not on Sunday");
+    let [today] = await kioskRoutines(tx, H, MON);
+    assert.equal(today.name, "Morning");
+    assert.equal(today.kidName, "Ava");
+    assert.deepEqual(today.steps.map(step => step.done), [false, false, false]);
+
+    // Another household can't tick it.
+    assert.equal((await markRoutineStep(tx, { householdId: 2, routineId, stepId: stepIds[0], day: MON, done: true })).kind, "missing");
+    // A step from another routine doesn't count.
+    assert.equal((await markRoutineStep(tx, { householdId: H, routineId, stepId: 999999, day: MON, done: true })).kind, "missing");
+    assert.equal((await markRoutineStep(tx, { householdId: H, routineId, stepId: stepIds[0], day: SUN, done: true })).kind, "notToday");
+
+    // Tick, untick, tick again; a double tap is harmless.
+    assert.deepEqual(await markRoutineStep(tx, { householdId: H, routineId, stepId: stepIds[0], day: MON, done: true }), { kind: "ok", finished: false, justFinished: false, pointsEarned: 0 });
+    await markRoutineStep(tx, { householdId: H, routineId, stepId: stepIds[0], day: MON, done: true });
+    await markRoutineStep(tx, { householdId: H, routineId, stepId: stepIds[1], day: MON, done: true });
+    await markRoutineStep(tx, { householdId: H, routineId, stepId: stepIds[1], day: MON, done: false });
+    [today] = await kioskRoutines(tx, H, MON);
+    assert.deepEqual(today.steps.map(step => step.done), [true, false, false]);
+    await markRoutineStep(tx, { householdId: H, routineId, stepId: stepIds[1], day: MON, done: true });
+
+    // The last step finishes it: points once, streak 1.
+    assert.deepEqual(await markRoutineStep(tx, { householdId: H, routineId, stepId: stepIds[2], day: MON, done: true }), { kind: "ok", finished: true, justFinished: true, pointsEarned: 5 });
+    assert.equal(await balanceOf(tx, H, 1), 5);
+    // Tapped again: nothing more.
+    assert.deepEqual(await markRoutineStep(tx, { householdId: H, routineId, stepId: stepIds[2], day: MON, done: true }), { kind: "ok", finished: true, justFinished: false, pointsEarned: 0 });
+    assert.equal((await markRoutineStep(tx, { householdId: H, routineId, stepId: stepIds[0], day: MON, done: false })).kind, "finished", "finished stays finished");
+    assert.equal(await balanceOf(tx, H, 1), 5, "points once per routine per day");
+    [today] = await kioskRoutines(tx, H, MON);
+    assert.equal(today.finished, true);
+    assert.equal(today.streak, 1);
+
+    // The ledger itself refuses a second credit for the same routine and day.
+    await tx.execute(sql.raw("SAVEPOINT dup"));
+    await assert.rejects(tx.execute(sql`INSERT INTO point_transactions (household_id, member_id, points, type, description, routine_id, occurrence_key, created_by) VALUES (1, 1, 5, 'routine', 'dup', ${routineId}, ${MON}, 'x')`));
+    await tx.execute(sql.raw("ROLLBACK TO SAVEPOINT dup"));
+
+    // Next day starts over; streak carries until it's missed.
+    const TUE = "2026-12-15";
+    [today] = await kioskRoutines(tx, H, TUE);
+    assert.deepEqual(today.steps.map(step => step.done), [false, false, false], "a new local day starts over");
+    assert.equal(today.streak, 1, "Tuesday not done yet: still 1");
+    for (const stepId of stepIds) await markRoutineStep(tx, { householdId: H, routineId, stepId, day: TUE, done: true });
+    assert.equal(await balanceOf(tx, H, 1), 10);
+    [today] = await kioskRoutines(tx, H, "2026-12-17");
+    assert.equal(today.streak, 0, "Wednesday missed");
+
+    // Renaming keeps today's ticks; changing the steps starts them over.
+    const WED = "2026-12-16";
+    await markRoutineStep(tx, { householdId: H, routineId, stepId: stepIds[0], day: WED, done: true });
+    const renamed = await saveRoutine(tx, { householdId: H, id: routineId, input: input({ name: "Mornings", steps: [{ text: "Dress", icon: "shirt" }, { text: "Teeth", icon: "toothbrush" }, { text: "Bag", icon: "backpack" }] }), by: "p" });
+    assert.ok(renamed.kind === "ok" && renamed.routine.steps[0].id === String(stepIds[0]));
+    [today] = await kioskRoutines(tx, H, WED);
+    assert.equal(today.steps[0].done, true);
+    await saveRoutine(tx, { householdId: H, id: routineId, input: input({ steps: [{ text: "Shoes", icon: "shoes" }] }), by: "p" });
+    [today] = await kioskRoutines(tx, H, WED);
+    assert.deepEqual(today.steps.map(step => [step.text, step.done]), [["Shoes", false]]);
+    assert.equal((await saveRoutine(tx, { householdId: 2, id: routineId, input: input({ memberId: 3 }), by: "p" })).kind, "missing", "another household can't edit it");
+
+    // No points when the parent set none.
+    const free = await saveRoutine(tx, { householdId: H, input: input({ name: "Bedtime", points: 0, steps: [{ text: "Pajamas", icon: "moon" }] }), by: "p" });
+    assert.ok(free.kind === "ok");
+    assert.equal((await markRoutineStep(tx, { householdId: H, routineId: Number(free.routine.id), stepId: Number(free.routine.steps[0].id), day: MON, done: true }) as { pointsEarned: number }).pointsEarned, 0);
+
+    // Deleting: only within the household; the ledger row keeps its history.
+    assert.equal(await deleteRoutine(tx, 2, routineId), false);
+    assert.equal(await deleteRoutine(tx, H, routineId), true);
+    assert.equal(await balanceOf(tx, H, 1), 10, "points already earned stay");
+
+    throw new Rollback();
+  });
+} catch (err) {
+  if (!(err instanceof Rollback)) throw err;
+} finally {
+  await pool.end();
+}
+
+console.log("kid routines tests passed");

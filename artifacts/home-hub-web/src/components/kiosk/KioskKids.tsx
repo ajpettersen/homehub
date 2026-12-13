@@ -1,20 +1,22 @@
-import { ListChecks, ShoppingCart, Trophy, type LucideIcon } from "lucide-react";
+import { ListChecks, ListTodo, ShoppingCart, Trophy, type LucideIcon } from "lucide-react";
 
 // The wall screen's Kids tab gathers the kids' things: chores, their fantasy
 // teams and grocery asks. Nothing scrolls, so a row of big buttons at the top
 // switches between them (styled like the Teams section's "Whose team" row).
-// Chores is the default; Teams shows only when a parent set up fantasy teams,
-// Grocery only when the household has kids to ask.
+// Chores is the default; Routines shows when a kid has one today, Teams only
+// when a parent set up fantasy teams, Grocery only when the household has
+// kids to ask.
 
-export type KidsSection = "chores" | "teams" | "grocery";
+export type KidsSection = "chores" | "routines" | "teams" | "grocery";
 
 const SECTIONS: Record<KidsSection, { label: string; Icon: LucideIcon }> = {
   chores: { label: "Chores", Icon: ListChecks },
+  routines: { label: "Routines", Icon: ListTodo },
   teams: { label: "Teams", Icon: Trophy },
   grocery: { label: "Grocery", Icon: ShoppingCart },
 };
 
-export function KidsSectionSwitch({ sections, current, onSelect, glass, live = false, waiting = 0, compact = false, vertical = false }: {
+export function KidsSectionSwitch({ sections, current, onSelect, glass, live = false, waiting = 0, routinesLeft = 0, compact = false, vertical = false }: {
   sections: KidsSection[];
   current: KidsSection;
   onSelect: (section: KidsSection) => void;
@@ -24,6 +26,8 @@ export function KidsSectionSwitch({ sections, current, onSelect, glass, live = f
   live?: boolean;
   /** Grocery asks waiting for a parent. */
   waiting?: number;
+  /** Routines open now and not finished. */
+  routinesLeft?: number;
   /** A short window: a slimmer row. */
   compact?: boolean;
   /** A short, wide window: a column at the left instead of a row on top, leaving the height to the section. */
@@ -40,7 +44,7 @@ export function KidsSectionSwitch({ sections, current, onSelect, glass, live = f
             type="button"
             role="tab"
             aria-selected={chosen}
-            aria-label={id === "grocery" && waiting > 0 ? `${label}, ${waiting} waiting` : id === "teams" && live ? `${label}, playing now` : label}
+            aria-label={id === "grocery" && waiting > 0 ? `${label}, ${waiting} waiting` : id === "routines" && routinesLeft > 0 ? `${label}, ${routinesLeft} to do` : id === "teams" && live ? `${label}, playing now` : label}
             onClick={() => onSelect(id)}
             className={`flex min-w-0 items-center gap-2 rounded-[1.25rem] px-3 font-semibold ${vertical ? "justify-start" : "flex-1 justify-center"} ${compact ? "min-h-12 text-lg" : "min-h-14 text-xl"} ${chosen ? "bg-primary text-primary-foreground" : "active:bg-muted"}`}
           >
@@ -49,8 +53,8 @@ export function KidsSectionSwitch({ sections, current, onSelect, glass, live = f
               {id === "teams" && live && <span className="absolute -right-1.5 -top-1.5 h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500 ring-2 ring-white dark:ring-black/60" aria-hidden="true" />}
             </span>
             <span className={`truncate ${vertical ? "flex-1 text-left" : ""}`}>{label}</span>
-            {id === "grocery" && waiting > 0 && (
-              <span className={`shrink-0 rounded-full px-2.5 text-base tabular-nums ${chosen ? "bg-primary-foreground/20" : "bg-muted"}`}>{waiting}</span>
+            {((id === "grocery" && waiting > 0) || (id === "routines" && routinesLeft > 0)) && (
+              <span className={`shrink-0 rounded-full px-2.5 text-base tabular-nums ${chosen ? "bg-primary-foreground/20" : "bg-muted"}`}>{id === "grocery" ? waiting : routinesLeft}</span>
             )}
           </button>
         );

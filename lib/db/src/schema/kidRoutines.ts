@@ -1,0 +1,85 @@
+import { sql } from "drizzle-orm";
+import { check, date, foreignKey, index, integer, pgTable, primaryKey, serial, text, timestamp } from "drizzle-orm/pg-core";
+import { familyMembersTable } from "./familyMembers";
+import { householdsTable } from "./households";
+
+/**
+ * Kids' routines (morning, after school, bedtime), set up per kid by a parent
+ * in the app and shown on the wall screen one step at a time while the
+ * window is open. Days are a bit mask (Sunday = 1, as kiosk_reminders.days);
+ * times are wall-clock "HH:MM" in the screen's own timezone.
+ */
+export const kidRoutinesTable = pgTable(
+  "kid_routines",
+  {
+    id: serial("id").primaryKey(),
+    householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+    memberId: integer("member_id").notNull(),
+    name: text("name").notNull(),
+    days: integer("days").notNull(),
+    startsAt: text("starts_at").notNull(),
+    endsAt: text("ends_at").notNull(),
+    /** Points for finishing it on a day; 0 = none. */
+    points: integer("points").notNull().default(0),
+    createdBy: text("created_by").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [
+    foreignKey({
+      columns: [table.memberId, table.householdId],
+      foreignColumns: [familyMembersTable.id, familyMembersTable.householdId],
+      name: "kid_routines_member_household_fk",
+    }).onDelete("cascade"),
+    check("kid_routines_name_length", sql`char_length(${table.name}) BETWEEN 1 AND 40`),
+    check("kid_routines_days_range", sql`${table.days} BETWEEN 1 AND 127`),
+    check("kid_routines_starts_format", sql`${table.startsAt} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`),
+    check("kid_routines_ends_format", sql`${table.endsAt} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'`),
+    check("kid_routines_window_order", sql`${table.startsAt} < ${table.endsAt}`),
+    check("kid_routines_points_range", sql`${table.points} BETWEEN 0 AND 1000`),
+    index("kid_routines_household_idx").on(table.householdId),
+  ],
+);
+
+/** A routine's steps, in order: short text and an icon from a fixed set. */
+export const kidRoutineStepsTable = pgTable(
+  "kid_routine_steps",
+  {
+    id: serial("id").primaryKey(),
+    routineId: integer("routine_id").notNull().references(() => kidRoutinesTable.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    text: text("text").notNull(),
+    icon: text("icon").notNull(),
+  },
+  table => [
+    check("kid_routine_steps_text_length", sql`char_length(${table.text}) BETWEEN 1 AND 60`),
+    check("kid_routine_steps_icon_length", sql`char_length(${table.icon}) BETWEEN 1 AND 30`),
+    index("kid_routine_steps_routine_idx").on(table.routineId, table.position),
+  ],
+);
+
+/** A step done on a household-local day; no row = not done. */
+export const kidRoutineStepMarksTable = pgTable(
+  "kid_routine_step_marks",
+  {
+    routineId: integer("routine_id").notNull().references(() => kidRoutinesTable.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    stepId: integer("step_id").notNull().references(() => kidRoutineStepsTable.id, { onDelete: "cascade" }),
+    doneAt: timestamp("done_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [primaryKey({ columns: [table.routineId, table.day, table.stepId] })],
+);
+
+/** A routine finished on a household-local day. Streaks count these. */
+export const kidRoutineDaysTable = pgTable(
+  "kid_routine_days",
+  {
+    routineId: integer("routine_id").notNull().references(() => kidRoutinesTable.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [primaryKey({ columns: [table.routineId, table.day] })],
+);
+
+export type KidRoutine = typeof kidRoutinesTable.$inferSelect;
+export type KidRoutineStep = typeof kidRoutineStepsTable.$inferSelect;

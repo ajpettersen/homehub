@@ -43,6 +43,7 @@ import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKid
 import { NotesSheet, NotesTile, type KioskNotesBoard } from "@/components/kiosk/KioskNotes";
 import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
 import { HOME_NOW_MAX_ROWS, homeNowHeight, homeNowItems } from "@/lib/kioskHomeNow";
+import { RoutinesSection, openRoutinesLeft, useKioskRoutines, type KioskRoutines } from "@/components/kiosk/KioskRoutines";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { LunchCard, isSchoolDay, lunchCardHeight, lunchesToShow, type KioskSchool } from "@/components/kiosk/KioskLunch";
 
@@ -1334,14 +1335,17 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
 const GROCERY_ROW = 64;
 
 /** The Kids tab: Chores, Teams and Grocery, switched by a row of big buttons (none when Chores is all there is). */
-function KidsTab({ sections, section, onSection, summary, shape, onRefresh, fantasy }: {
+function KidsTab({ sections, section, onSection, summary, shape, onRefresh, fantasy, routines, now }: {
   sections: KidsSection[]; section: KidsSection; onSection: (section: KidsSection) => void;
   summary: KioskSummary; shape: ScreenShape; onRefresh: () => void; fantasy: KioskFantasy;
+  routines: KioskRoutines; now: Date;
 }) {
   const onTheWay = useGroceryOnTheWay();
   const live = fantasy.teams.some(entry => (entry.matchup?.playingNow ?? 0) > 0);
   const waiting = (summary.groceryRequests?.length ?? 0) + onTheWay.length;
-  const body = section === "teams"
+  const body = section === "routines"
+    ? <RoutinesSection data={routines} now={now} glass={GLASS} compact={shape.compact} wide={shape.wide} />
+    : section === "teams"
     ? <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />
     : section === "grocery"
       ? <GrocerySection summary={summary} shape={shape} onRefresh={onRefresh} onTheWay={onTheWay} />
@@ -1352,7 +1356,7 @@ function KidsTab({ sections, section, onSection, summary, shape, onRefresh, fant
   const rail = shape.short && shape.wide;
   return (
     <div className={`flex h-full min-h-0 gap-3 ${rail ? "flex-row" : "flex-col"}`}>
-      <KidsSectionSwitch sections={sections} current={section} onSelect={onSection} glass={GLASS} live={live} waiting={waiting} compact={shape.compact} vertical={rail} />
+      <KidsSectionSwitch sections={sections} current={section} onSelect={onSection} glass={GLASS} live={live} waiting={waiting} routinesLeft={openRoutinesLeft(routines.routines, now)} compact={shape.compact} vertical={rail} />
       <div className="min-h-0 min-w-0 flex-1">{body}</div>
     </div>
   );
@@ -1852,7 +1856,8 @@ export default function Kiosk() {
   const babysitter = useKioskBabysitter(tab === "sitter");
   const tabs = TABS.filter(t => t.id !== "sitter" || babysitter.on);
   // Kids' sections: Teams once a parent set up fantasy teams, Grocery when there are kids to ask.
-  const kidsSections: KidsSection[] = ["chores", ...(fantasy.configured ? ["teams" as const] : []), ...(state.kind === "ready" && state.summary.kids?.length ? ["grocery" as const] : [])];
+  const routines = useKioskRoutines(state.kind === "ready");
+  const kidsSections: KidsSection[] = ["chores", ...(routines.routines.length ? ["routines" as const] : []), ...(fantasy.configured ? ["teams" as const] : []), ...(state.kind === "ready" && state.summary.kids?.length ? ["grocery" as const] : [])];
   const kidsSectionShown: KidsSection = kidsSections.includes(kidsSection) ? kidsSection : "chores";
   // Switched off (or its time ran out) while open: back to Home.
   useEffect(() => { if (tab === "sitter" && !babysitter.on) setTab("home"); }, [tab, babysitter.on]);
@@ -2090,6 +2095,8 @@ export default function Kiosk() {
             shape={shape}
             onRefresh={() => void load()}
             fantasy={fantasy}
+            routines={routines}
+            now={now}
           />
         )}
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} onCook={meal => setCooking({ id: meal.id, meal: meal.meal })} />}

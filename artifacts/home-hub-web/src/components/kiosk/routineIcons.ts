@@ -1,0 +1,45 @@
+import {
+  Apple, Backpack, Bath, Bed, BookOpen, Brush, CookingPot, Dog, Footprints, GlassWater, Guitar, Heart, Moon,
+  MonitorOff, Music, NotebookPen, Package, Pill, Shirt, ShowerHead, Smile, Sparkles, Sprout, Star, Sun, TreePine,
+  Utensils, WashingMachine, type LucideIcon,
+} from "lucide-react";
+
+// The pictures a routine step can use: a fixed set, no uploads. The keys are
+// what the server stores; keep them in step with ROUTINE_ICONS in
+// api-server/src/lib/kidRoutines.ts (test:kid-routines checks).
+export const ROUTINE_ICON_SET: Record<string, { Icon: LucideIcon; label: string }> = {
+  "sun": { Icon: Sun, label: "Wake up" },
+  "moon": { Icon: Moon, label: "Night" },
+  "bed": { Icon: Bed, label: "Bed" },
+  "toothbrush": { Icon: Sparkles, label: "Teeth" },
+  "shower": { Icon: ShowerHead, label: "Shower" },
+  "bath": { Icon: Bath, label: "Bath" },
+  "shirt": { Icon: Shirt, label: "Get dressed" },
+  "shoes": { Icon: Footprints, label: "Shoes" },
+  "hair": { Icon: Brush, label: "Hair" },
+  "breakfast": { Icon: Utensils, label: "Breakfast" },
+  "snack": { Icon: Apple, label: "Snack" },
+  "dinner": { Icon: CookingPot, label: "Dinner" },
+  "water": { Icon: GlassWater, label: "Water" },
+  "medicine": { Icon: Pill, label: "Medicine" },
+  "backpack": { Icon: Backpack, label: "Backpack" },
+  "homework": { Icon: NotebookPen, label: "Homework" },
+  "book": { Icon: BookOpen, label: "Read" },
+  "music": { Icon: Music, label: "Music" },
+  "practice": { Icon: Guitar, label: "Practice" },
+  "tidy": { Icon: Package, label: "Tidy up" },
+  "laundry": { Icon: WashingMachine, label: "Laundry" },
+  "dishes": { Icon: Utensils, label: "Dishes" },
+  "pet": { Icon: Dog, label: "Pet" },
+  "plant": { Icon: Sprout, label: "Plants" },
+  "outside": { Icon: TreePine, label: "Outside" },
+  "screen-off": { Icon: MonitorOff, label: "Screens off" },
+  "hug": { Icon: Heart, label: "Hug" },
+  "star": { Icon: Star, label: "Anything" },
+};
+
+export const ROUTINE_ICON_KEYS = Object.keys(ROUTINE_ICON_SET);
+
+export function routineIcon(key: string): LucideIcon {
+  return ROUTINE_ICON_SET[key]?.Icon ?? Smile;
+}

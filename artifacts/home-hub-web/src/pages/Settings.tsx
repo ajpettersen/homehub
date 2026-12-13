@@ -54,6 +54,7 @@ import {
   Timer,
   ShoppingBasket,
   AlertTriangle,
+  ListOrdered,
 } from "lucide-react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -68,6 +69,7 @@ import { WallScreenMusicSettings } from "@/components/settings/WallScreenMusicSe
 import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylistTags";
 import { WallScreenSonosSection } from "@/components/settings/WallScreenSonosSection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
+import { KidRoutinesSection } from "@/components/settings/KidRoutinesSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenSchoolSection } from "@/components/settings/WallScreenSchoolSection";
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
@@ -345,6 +347,11 @@ export default function Settings() {
         </AccordionSection>
       )}
 
+      </> },
+    { id: "routines", group: "Wall screen", title: "Kids' routines", description: "Morning, after school and bedtime, one step at a time",
+      show: me?.role === "family",
+      icon: <ListOrdered className="h-6 w-6" />, tone: TILE_TONES.amber, content: <>
+      {me?.role === "family" && <KidRoutinesSection members={familyMembers ?? []} canEdit={!!me.linkedFamilyMemberId} />}
       </> },
     { id: "voice", group: "Voice & music", title: "Voice", description: "Wake name, how it sounds and what Talk can answer",
       show: me?.role === "family" && !!me?.isAdmin,
