@@ -30,6 +30,7 @@ import { spotifySpeakerForRoom } from "./musicPlaces";
 import { forgetSpotifySpeakers, rememberSpotifySpeakers, rememberedSpeakerFor } from "./spotifySpeakerMemory";
 import { noteVoiceNames } from "./voiceVocabulary";
 import { mergeRelayGroups, noteRelayPlayModes, relayGroups } from "./sonosRelayNowPlaying";
+import { rememberSonosRooms } from "./voiceSonosRooms";
 
 const STATE_FRESH_MS = 3_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
@@ -178,6 +179,7 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
     const state = await cached!.value;
     lastGood.set(householdId, state);
     noteVoiceNames(householdId, "rooms", state.rooms.map(room => room.name));
+    rememberSonosRooms(householdId, state.rooms.map(room => room.name));
     // What the wall screen app's relay sees on the speakers: music it started over the home network included.
     return { ...state, groups: mergeRelayGroups(state.groups, relayGroups(householdId)), error: null };
   } catch (err) {

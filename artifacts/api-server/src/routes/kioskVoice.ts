@@ -83,6 +83,8 @@ import { pickBestResult, searchMusic } from "../lib/musicSearch";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosState, runSonosCommand } from "../lib/kioskSonos";
+import { relayRooms } from "../lib/sonosRelay";
+import { missingRoomReply, rememberSonosRooms, rememberedSonosRooms, withRelayRooms } from "../lib/voiceSonosRooms";
 import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
 import { cameraReply, mightBeAboutCameras, type VoiceCamera } from "../lib/voiceCameras";
 import { lastCameraShown } from "../lib/voiceCameraMemory";
@@ -559,7 +561,8 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
 
   if (action.type !== "music.status" && action.speaker) {
     const sonos = await loadSonos(scope);
-    const place = placeForVoice(action.speaker, heard, sonos?.state.rooms ?? [], state && !state.error ? state.speakers : []);
+    const place = placeForVoice(action.speaker, heard, sonos?.state.rooms ?? [], state && !state.error ? state.speakers : [],
+      spoken => (sonosConfig() ? missingRoomReply(spoken, rememberedSonosRooms(scope.householdId), !!sonos) : null));
     // A place that might be a Spotify speaker we couldn't list: say the real problem.
     if (place.kind === "reply" && unknownPlayer && state?.error) return { done: false, reply: voiceMusicProblem(state.error.problem) };
     if (place.kind === "reply") return { done: false, reply: place.reply };
@@ -666,11 +669,24 @@ function shuffledReply(reply: string, shuffle: boolean): string {
   return shuffle ? reply.replace(/^Playing\b/, "Shuffling") : reply;
 }
 
+/**
+ * Sonos's rooms and groups for voice. Through a short Sonos outage or rate limit, the rooms it listed
+ * last time (getSonosState keeps them); either way, plus the rooms the wall screen app's relay sees on
+ * the home network. Null only when there's nothing to go on. (Voice used to drop every room on any
+ * error, and then a named room Spotify didn't list was "can't see": lib/voiceSonosRooms.ts.)
+ */
 async function loadSonos(scope: KioskScope) {
   const config = sonosConfig();
   if (!config) return null;
   const state = await getSonosState(scope.householdId, config, sonosTokenStore).catch(() => null);
-  return state && !state.error ? { config, state } : null;
+  if (!state) return null;
+  const passing = state.error?.problem === "unavailable" || state.error?.problem === "rate_limited";
+  if (state.error && !passing) return null;
+  const relay = relayRooms(scope.householdId);
+  rememberSonosRooms(scope.householdId, relay.map(room => room.name));
+  const merged = withRelayRooms({ rooms: state.rooms, groups: state.groups }, relay);
+  if (merged.rooms.length === 0) return null;
+  return { config, state: { ...merged, error: null } };
 }
 
 /**

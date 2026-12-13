@@ -47,7 +47,11 @@ export function placeNames(rooms: PlaceRoom[], speakers: PlaceSpeaker[]): string
  * the AI step picked only counts when its name was said, so the model can't
  * send music somewhere on its own.
  */
-export function placeForVoice(spoken: string | null, heard: string, rooms: PlaceRoom[], speakers: PlaceSpeaker[]): VoicePlace {
+export function placeForVoice(
+  spoken: string | null, heard: string, rooms: PlaceRoom[], speakers: PlaceSpeaker[],
+  /** A plainer reason when the place isn't there (a room that's off or asleep, Sonos unreachable): lib/voiceSonosRooms.ts. */
+  whyMissing: (spoken: string) => string | null = () => null,
+): VoicePlace {
   if (!spoken || !spoken.trim()) return { kind: "default" };
   const found = matchPlaces(spoken, rooms, speakers);
   if (found.kind === "none") {
@@ -55,7 +59,7 @@ export function placeForVoice(spoken: string | null, heard: string, rooms: Place
     if (!placeNamedIn(spoken, heard)) return { kind: "default" };
     // Echos only come up when Spotify lists speakers besides the Sonos rooms.
     const others = placeNames(rooms, speakers).length > rooms.length;
-    return { kind: "reply", reply: placeNotFoundReply(spoken, placeNames(rooms, speakers), others) };
+    return { kind: "reply", reply: whyMissing(spoken) ?? placeNotFoundReply(spoken, placeNames(rooms, speakers), others) };
   }
   if (found.kind === "ambiguous") {
     const options = found.options.slice(0, 3).map(cleanPlaceName);
