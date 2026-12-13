@@ -21,11 +21,19 @@ import { addMaintenanceDays, dateInMaintenanceTimeZone } from "./maintenanceDate
 export const MIN_DONE_HOURS: Record<string, number> = { daily: 6, weekly: 6 * 24, biweekly: 13 * 24, monthly: 27 * 24 };
 const MIN_DONE_HOURS_OTHER = 6;
 
-let namedZones: Set<string> | null = null;
-/** A real zone name from the IANA list ("America/Chicago"), else "UTC". */
+/**
+ * A real zone name ("America/Chicago", or an alias such as "Asia/Kolkata"
+ * that this Node's list leaves out), else "UTC". Names only: letters, "_"
+ * and "/", so offsets ("+13:59") and "Etc/GMT-14" count as UTC.
+ */
 export function namedTimeZoneOrUtc(timeZone: string): string {
-  namedZones ??= new Set(Intl.supportedValuesOf("timeZone"));
-  return namedZones.has(timeZone) ? timeZone : "UTC";
+  if (!/^[A-Za-z_]+(\/[A-Za-z_]+)*$/.test(timeZone)) return "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone }).format();
+    return timeZone;
+  } catch {
+    return "UTC";
+  }
 }
 
 /** The local day ("YYYY-MM-DD") a chore checked off on `doneDay` is due again, or null for a one-off. */
@@ -47,7 +55,7 @@ export function choreDueAgain(
   now: Date = new Date(),
 ): boolean {
   if (!chore.completedAt) return false;
-  const minHours = MIN_DONE_HOURS[chore.frequency] ?? MIN_DONE_HOURS_OTHER;
+  const minHours = Object.hasOwn(MIN_DONE_HOURS, chore.frequency) ? MIN_DONE_HOURS[chore.frequency] : MIN_DONE_HOURS_OTHER;
   if (now.getTime() - chore.completedAt.getTime() < minHours * 3_600_000) return false;
   const zone = namedTimeZoneOrUtc(timeZone);
   const dueOn = choreDueAgainOn(chore.frequency, dateInMaintenanceTimeZone(zone, chore.completedAt));

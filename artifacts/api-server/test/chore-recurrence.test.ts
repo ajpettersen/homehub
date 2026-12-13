@@ -34,7 +34,7 @@ assert.equal(choreDueAgain(done("daily", "2026-12-15T03:00:00Z"), CHI, at("2026-
 // Whatever zone is sent, a daily chore stays done 6 hours: at most ~4 forced check-offs a day, not ~1,400.
 {
   const checkedOff = at("2026-12-15T15:00:00Z");
-  const zones = ["Pacific/Kiritimati", "Pacific/Pago_Pago", "Asia/Kathmandu", "Australia/Eucla", "+13:59", "-11:01", "+00:07", CHI, "UTC"];
+  const zones = ["Pacific/Kiritimati", "Pacific/Pago_Pago", "Asia/Kathmandu", "Australia/Eucla", "Etc/GMT-14", "+13:59", "-11:01", "+00:07", CHI, "UTC"];
   for (let minute = 1; minute < 6 * 60; minute += 7) {
     const now = new Date(checkedOff.getTime() + minute * 60_000);
     for (const zone of zones) assert.equal(choreDueAgain({ frequency: "daily", completedAt: checkedOff }, zone, now), false, `${zone} after ${minute} min`);
@@ -42,6 +42,11 @@ assert.equal(choreDueAgain(done("daily", "2026-12-15T03:00:00Z"), CHI, at("2026-
   assert.equal(namedTimeZoneOrUtc("+13:59"), "UTC", "offsets count as UTC");
   assert.equal(namedTimeZoneOrUtc("America/Chicago"), "America/Chicago");
   assert.equal(namedTimeZoneOrUtc("Not/AZone"), "UTC");
+  assert.equal(namedTimeZoneOrUtc("Etc/GMT-14"), "UTC");
+  assert.equal(namedTimeZoneOrUtc("Asia/Kolkata"), "Asia/Kolkata", "a real name Node's list leaves out still counts");
+  assert.equal(namedTimeZoneOrUtc("UTC"), "UTC");
+  // A frequency that happens to be an object key ("constructor") still gets the minimum.
+  assert.equal(choreDueAgain({ frequency: "constructor", completedAt: at("2026-12-15T15:00:00Z") }, "Pacific/Kiritimati", at("2026-12-15T15:30:00Z")), false);
 }
 
 // Done just after midnight: stays done the rest of that day.
