@@ -606,7 +606,14 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   against 73 at 10, "Hey Homie" 172 against 102, same speed and load; false
   wakes on 30 minutes of name-like TV went 17 → 60 and 2 → 36. "Hey Homie"
   is heard far more reliably than "Homie" at every setting, with far fewer
-  false wakes. A woken screen where nobody talks for 4 s, or where what
+  false wakes. **Kids are heard less** (`WAKE_EVAL_KIDS=1`: adult voices raised
+  4/6/7 semitones by resampling, plus macOS's Junior voice, close, quiet,
+  far, shouted, over music; `WAKE_EVAL_KIDS_BY=shift` splits by voice):
+  "Homie" 9 of 192 at 10 against 41 on Eager (+4 semitones 3/60 → 20/60,
+  Junior 6/12 → 9/12; +6/+7 near zero either way, but resampling lifts the
+  formants 40–50%, beyond a real child's). Eager is the setting for kids;
+  boost 3 heard fewer (32) and woke on TV more (96 vs 70). Shouted, clipped
+  "Homie!" is heard worst of all (1–5 of 32). A woken screen where nobody talks for 4 s, or where what
   follows isn't words, goes quiet: no error card, nothing said.
   `dev/wake-eval.mjs` measures any keyword lines on `say` clips (clean,
   across the room, echo, talk or music behind) plus about 20 minutes of TV
@@ -683,6 +690,13 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
 - It stops when the page is hidden and during the optional quiet hours,
   retries a lost microphone with back-off, and shows its state as a small dot
   on the Talk button (green listening, amber a problem, grey otherwise).
+  When it turns amber, a small note above Talk says for 8 s (again on a
+  tap on an empty part of the screen, never on a button) why in plain words and when
+  it comes back (`lib/kioskWakeNote.ts`: the burst pause's real minutes left,
+  "tap the screen once", the microphone or listener stopping and when it
+  tries again), with "Try again" after a failure. The dot and note sit
+  beside the Talk `<button>` (in `VoiceButton`'s wrapper), since the note
+  has its own button.
 - Fully Kiosk settings for the wall tablet (names as of Fully Kiosk 1.5x;
   check on the device): Web Content Settings → Enable Microphone Access and
   the autoplay options (otherwise audio stays paused until the first tap, and

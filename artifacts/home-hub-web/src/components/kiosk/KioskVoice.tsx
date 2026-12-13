@@ -795,7 +795,18 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
 }
 
 /** The big Talk button in the bottom bar. */
-export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wakeLabel }: { phase: Phase; onListen: () => void; onStop: () => void; compact?: boolean; wake?: ReactNode; wakeLabel?: string | null }) {
+export function VoiceButton({ wake, ...props }: { phase: Phase; onListen: () => void; onStop: () => void; compact?: boolean; wake?: ReactNode; wakeLabel?: string | null }) {
+  // The wake dot and its note sit over the button, beside it in the page: the
+  // note can hold its own "Try again" button, which can't be inside this one.
+  return (
+    <div className="relative grid min-w-0 grid-cols-[minmax(0,1fr)]">
+      <TalkButton {...props} />
+      {wake}
+    </div>
+  );
+}
+
+function TalkButton({ phase, onListen, onStop, compact = false, wakeLabel }: { phase: Phase; onListen: () => void; onStop: () => void; compact?: boolean; wakeLabel?: string | null }) {
   // Listening for a follow-up: the screen stays as it is, and only the button glows.
   const followUp = (phase.kind === "listening" || phase.kind === "starting") && phase.followUp !== undefined;
   const listening = (phase.kind === "listening" || phase.kind === "starting") && !followUp;
@@ -816,7 +827,6 @@ export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wa
         <Mic className={compact ? "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" : "h-6 w-6"} />
         {/* Longer than "Talk": kept off the button's edges, a size smaller on narrow screens. */}
         <span className={`max-w-full px-2 text-center leading-tight ${compact ? "" : "text-[clamp(0.875rem,2.5vw,1.125rem)]"}`}>{talking ? "Listening…" : "Anything else?"}</span>
-        {wake}
       </button>
     );
   }
@@ -838,7 +848,6 @@ export function VoiceButton({ phase, onListen, onStop, compact = false, wake, wa
         ? <Square className={compact ? "h-5 w-5 fill-current min-[900px]:h-6 min-[900px]:w-6" : "h-7 w-7 fill-current"} />
         : <Mic className={compact ? "h-5 w-5 min-[900px]:h-6 min-[900px]:w-6" : "h-6 w-6"} />}
       {listening ? "Stop" : "Talk"}
-      {wake}
     </button>
   );
 }
