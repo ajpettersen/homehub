@@ -39,7 +39,6 @@ assert.equal(validLocation(44.98, -93.27), true);
 assert.equal(validLocation(91, 0), false);
 assert.equal(validLocation("44", -93), false);
 
-console.log("kiosk feeds tests passed");
 
 // A crafted feed: events that repeat many times a day are skipped before
 // they're expanded (node-ical builds every instance before any cap).
@@ -65,4 +64,13 @@ console.log("kiosk feeds tests passed");
   assert(tooFrequent({ rrule: { options: { freq: 3, byhour: [7, 8] } } } as never), "lowercase keys");
   assert(!tooFrequent({ rrule: { options: { freq: "DAILY", byHour: [7] } } } as never), "one time a day is fine");
   assert(!tooFrequent({} as never));
+
+  // An all-day repeat with a huge EXDATE list (node-ical checks each instance against all of them).
+  const exdates = Array.from({ length: 5_000 }, (_, i) => `EXDATE;VALUE=DATE:${new Date(Date.UTC(2000, 0, 1) + i * 86_400_000).toISOString().slice(0, 10).replace(/-/g, "")}`).join("\r\n");
+  const slow = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:exdates@example.test\r\nSUMMARY:Flood\r\nDTSTART;VALUE=DATE:19990101\r\nDTEND;VALUE=DATE:19990102\r\nRRULE:FREQ=DAILY\r\n"
+    + exdates + "\r\nEND:VEVENT\r\n" + event("weekly", "FREQ=WEEKLY;COUNT=1", "Swim lessons") + "END:VCALENDAR\r\n";
+  assert.deepEqual(parseCalendarEvents("Test", "https://calendar.example.test/x.ics", slow, new Date("2026-12-06T00:00:00Z"), new Date("2026-12-28T00:00:00Z")).map(item => item.title),
+    ["Swim lessons"], "an event with thousands of excluded dates is skipped");
 }
+
+console.log("kiosk feeds tests passed");

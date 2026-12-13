@@ -6,7 +6,7 @@
 
 import ical, { type VEvent } from "node-ical";
 import { addMaintenanceDays, dateInMaintenanceTimeZone } from "./maintenanceDates";
-import { tooFrequent } from "./icalRepeats";
+import { MAX_REPEATS_EXPANDED, tooFrequent, tooManyExdates } from "./icalRepeats";
 
 export { tooFrequent };
 
@@ -157,15 +157,17 @@ export function parseSchoolCalendar(text: string, now = new Date()): SchoolMark[
   const parsed = ical.parseICS(text);
   const marks: SchoolMark[] = [];
   let scanned = 0;
+  let expanded = 0;
   for (const item of Object.values(parsed)) {
     if (!item || item.type !== "VEVENT") continue;
     if (++scanned > MAX_EVENTS_SCANNED || marks.length >= MAX_SCHOOL_MARKS) break;
     const event = item as VEvent;
-    if (tooFrequent(event)) continue;
+    if (tooFrequent(event) || tooManyExdates(event)) continue;
     // Cancelled events and free-busy blocks say nothing about school.
     if (String((event as { status?: unknown }).status ?? "").toUpperCase() === "CANCELLED") continue;
     const kinds = classifySchoolTitle(textOf(event.summary));
     if (kinds.length === 0) continue;
+    if (event.rrule && ++expanded > MAX_REPEATS_EXPANDED) continue;
     const instances = event.rrule
       ? ical.expandRecurringEvent(event, { from, to }).slice(0, MAX_INSTANCES_PER_EVENT)
       : [{ start: event.start, end: event.end, isFullDay: event.datetype === "date" }];

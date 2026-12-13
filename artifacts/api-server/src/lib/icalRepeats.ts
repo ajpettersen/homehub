@@ -21,3 +21,18 @@ export function tooFrequent(event: Pick<VEvent, "rrule">): boolean {
   const many = (value: unknown) => Array.isArray(value) && value.length > 1;
   return ["byHour", "byMinute", "bySecond", "byhour", "byminute", "bysecond"].some(key => many(options[key]));
 }
+
+/**
+ * More excluded dates (EXDATE) than any real calendar has. node-ical checks
+ * every instance of an all-day repeat against the whole list, so 100,000 of
+ * them stall the server for seconds (minutes over the school calendar's
+ * window). Such an event is skipped, not expanded.
+ */
+export const MAX_EXDATES = 1_000;
+export function tooManyExdates(event: Pick<VEvent, "exdate">): boolean {
+  const exdate = (event as { exdate?: unknown }).exdate;
+  return !!exdate && typeof exdate === "object" && Object.keys(exdate).length > MAX_EXDATES;
+}
+
+/** Repeating events one calendar may expand per read, so a feed of thousands of them can't hold the server up. */
+export const MAX_REPEATS_EXPANDED = 2_000;

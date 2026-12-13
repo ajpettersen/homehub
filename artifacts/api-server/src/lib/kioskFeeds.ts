@@ -2,7 +2,7 @@ import { lookup } from "node:dns";
 import { request } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import ical, { type VEvent } from "node-ical";
-import { tooFrequent } from "./icalRepeats";
+import { MAX_REPEATS_EXPANDED, tooFrequent, tooManyExdates } from "./icalRepeats";
 import { eventSortKey } from "./calendarSorting";
 import { attendeeName, contentKey, seriesKey, type EventDetails } from "./calendarPeople";
 
@@ -346,11 +346,13 @@ export function parseCalendarEvents(label: string, url: string, text: string, fr
   const parsed = ical.parseICS(text);
 
   const events: KioskCalendarEvent[] = [];
+  let expanded = 0;
   for (const item of Object.values(parsed)) {
     if (!item || item.type !== "VEVENT") continue;
     const event = item as VEvent;
     if (events.length >= MAX_EVENTS_PER_CALENDAR) break;
-    if (tooFrequent(event)) continue;
+    if (tooFrequent(event) || tooManyExdates(event)) continue;
+    if (event.rrule && ++expanded > MAX_REPEATS_EXPANDED) continue;
     const details = detailsOf(event);
     const uid = typeof event.uid === "string" && event.uid ? event.uid : textOf(event.summary);
     const instances = event.rrule
