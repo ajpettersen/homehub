@@ -12,7 +12,8 @@ import { localNow, wearAdvice, wearReply } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getVoiceSettings } from "../lib/kioskVoiceSettings";
-import { cleanWebQuestion, runWebLookup, WEB_LOOKUP_TIMEOUT_MS, type WebLookupClient } from "../lib/voiceWebLookup";
+import { holdLookup, takeLookup, type CommandBody } from "../lib/voiceLookupWait";
+import { LOOKUP_FILLER, cleanWebQuestion, runWebLookup, WEB_LOOKUP_TIMEOUT_MS, type WebLookupClient } from "../lib/voiceWebLookup";
 import { readHouseholdTopic } from "../lib/voiceHouseholdData";
 import { formatSchoolAhead } from "../lib/voiceHouseholdReads";
 import { noteIssuedLine } from "../lib/voiceSpeech";
@@ -22,7 +23,7 @@ import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
@@ -909,7 +910,8 @@ const webLookupClient: WebLookupClient = {
   },
 };
 /** The whole AI request's budget for a lookup to fit in, so the screen never waits too long. */
-const WEB_LOOKUP_DEADLINE_MS = 14_000;
+const WEB_LOOKUP_DEADLINE_MS = 20_000;
+
 
 // The AI step's model (VOICE_BRAIN, lib/voiceBrain.ts): OpenAI's unless set
 // to "claude" with an Anthropic key. Decided once at start.
@@ -1175,6 +1177,20 @@ router.post("/kiosk/voice/warm", requireKioskPairing, (req, res) => {
   res.status(204).end();
 });
 
+/**
+ * POST /api/kiosk/voice/lookup {id} — the answer to a lookup /command started
+ * (it answered with LOOKUP_FILLER and this id). Waits for it; single use, this
+ * household only, gone after a minute. Same body as /command.
+ */
+router.post("/kiosk/voice/lookup", requireKioskPairing, async (req, res) => {
+  const body = takeLookup(getKioskScope(res).householdId, req.body?.id);
+  if (!body) {
+    res.status(404).json({ error: "That answer isn't here any more. Try asking again." });
+    return;
+  }
+  res.json(await body);
+});
+
 router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
@@ -1228,7 +1244,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         const contextMs = Date.now() - started;
         // How many timers the screen will have, as this request's actions add and cancel them.
         let screenTimers = timers.length;
-        const result = await runVoiceAi(voiceAiClient, heard, context, recentTurns(scope.householdId), async action => {
+        // Resolved the moment a search starts: the screen then gets the filler at once and the answer later.
+        let lookupStarted: () => void = () => undefined;
+        const lookingUp = new Promise<"lookup">(resolve => { lookupStarted = () => resolve("lookup"); });
+        const aiRun = runVoiceAi(voiceAiClient, heard, context, recentTurns(scope.householdId), async action => {
           if (action.type === "timer.start" && screenTimers >= MAX_SCREEN_TIMERS) {
             return { ok: false, result: "Not done: the screen already has the most timers it can run." };
           }
@@ -1257,7 +1276,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             if (!question) return { kind: "failed" };
             if (!takeVoiceSlot(WEB_LOOKUP_LIMITS, scope.householdId)) return { kind: "limit" };
             const timeLeft = Math.min(WEB_LOOKUP_TIMEOUT_MS, WEB_LOOKUP_DEADLINE_MS - (Date.now() - started));
-            if (timeLeft < 2_000) return { kind: "failed" };
+            if (timeLeft < 2_000) return { kind: "slow" };
+            lookupStarted();
             return runWebLookup(webLookupClient, question, { dateLabel: context.dateLabel, localTime: nowTime, timeZone, town: context.weather?.place ?? null }, timeLeft);
           },
           onDraft: (draft, passes) => {
@@ -1265,26 +1285,46 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             if (speakAhead) void prepareSpeech(scope.householdId, draft, true, passes);
           },
         });
-        // Timing only: no transcript or reply in the log.
-        req.log.info({
-          ms: Date.now() - started, screen, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
-          actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
-          reads: result.reads, readMs: result.timings.reads, web: result.web, webMs: result.timings.web,
-        }, "Wall screen voice AI");
-        if (done.some(item => item.ok)) forgetAiData(scope.householdId);
-        // A web answer is never kept for follow-ups: the next request can act, and web text must never reach a model that can.
-        remember(scope.householdId, { heard, reply: result.web ? "(I looked that up online and read out the answer.)" : result.reply });
-        // Already moderated by the AI step, so speaking it needn't check again.
-        noteIssuedLine(scope.householdId, result.reply);
-        // Start making the audio now (if it wasn't started alongside moderation); the screen asks for it right after this answer arrives.
-        if (speakAhead) void prepareSpeech(scope.householdId, result.reply, true);
-        res.json({
-          heard,
-          // done: true only when everything it tried worked (the screen shows a partial failure in amber).
-          action: { type: result.type, general: result.general, ...(done.length ? { done: done.every(item => item.ok) } : {}) },
-          actions: done.map(item => item.action),
-          reply: result.reply,
+        const finished = aiRun.then((result): CommandBody => {
+          // Timing only: no transcript or reply in the log.
+          req.log.info({
+            ms: Date.now() - started, screen, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
+            actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
+            reads: result.reads, readMs: result.timings.reads, web: result.web, webMs: result.timings.web,
+          }, "Wall screen voice AI");
+          if (done.some(item => item.ok)) forgetAiData(scope.householdId);
+          // A web answer is never kept for follow-ups: the next request can act, and web text must never reach a model that can.
+          remember(scope.householdId, { heard, reply: result.web ? "(I looked that up online and read out the answer.)" : result.reply });
+          // Already moderated by the AI step, so speaking it needn't check again.
+          noteIssuedLine(scope.householdId, result.reply);
+          // Start making the audio now (if it wasn't started alongside moderation); the screen asks for it right after this answer arrives.
+          if (speakAhead) void prepareSpeech(scope.householdId, result.reply, true);
+          return {
+            heard,
+            // done: true only when everything it tried worked (the screen shows a partial failure in amber).
+            action: { type: result.type, general: result.general, ...(done.length ? { done: done.every(item => item.ok) } : {}) },
+            actions: done.map(item => item.action),
+            reply: result.reply,
+          };
         });
+        const first = await Promise.race([finished, lookingUp]);
+        if (first === "lookup") {
+          // Searching: answer now with the filler; the screen says it and collects the answer from /kiosk/voice/lookup.
+          const answer = finished.catch(err => {
+            req.log.warn({ errName: (err as Error)?.name }, "Wall screen voice lookup failed after it started");
+            // Like the step failing before the filler: actions from an earlier round still say they happened.
+            const reply = done.length > 0 ? "Done." : WEB_FAILED_REPLY;
+            noteIssuedLine(scope.householdId, reply);
+            return done.length > 0
+              ? { heard, action: { type: "done", done: done.every(item => item.ok) }, actions: done.map(item => item.action), reply }
+              : { heard, action: { type: "refused", general: false }, actions: [], reply };
+          });
+          noteIssuedLine(scope.householdId, LOOKUP_FILLER);
+          if (speakAhead) void prepareSpeech(scope.householdId, LOOKUP_FILLER, true);
+          res.json({ heard, action: { type: "lookup", pending: holdLookup(scope.householdId, answer) }, reply: LOOKUP_FILLER });
+          return;
+        }
+        res.json(first);
         return;
       } catch (err) {
         // The first model call failed: fall back to the pattern matcher's

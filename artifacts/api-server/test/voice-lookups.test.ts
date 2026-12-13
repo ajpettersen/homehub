@@ -13,13 +13,17 @@ import {
   WEB_FAILED_REPLY,
   WEB_LIMIT_REPLY,
   WEB_OFF_REPLY,
+  WEB_SLOW_REPLY,
   runVoiceAi,
   systemPrompt,
   type VoiceAiClient,
   type VoiceAiContext,
   type WebLookupOutcome,
 } from "../src/lib/voiceAi";
+import { PENDING_LOOKUP_MS, holdLookup, takeLookup, type CommandBody } from "../src/lib/voiceLookupWait";
 import {
+  LOOKUP_FILLER,
+  WEB_LOOKUP_TIMEOUT_MS,
   WEB_ANSWER_SENTENCES,
   cleanWebAnswer,
   cleanWebQuestion,
@@ -178,6 +182,7 @@ check("switched off, capped, failed or unsuitable: fixed words, no search", asyn
     [{ generalQuestions: false }, null, GENERAL_OFF_REPLY],
     [{}, { kind: "limit" }, WEB_LIMIT_REPLY],
     [{}, { kind: "failed" }, WEB_FAILED_REPLY],
+    [{}, { kind: "slow" }, WEB_SLOW_REPLY],
     [{}, { kind: "unsuitable" }, UNSUITABLE_REPLY],
   ];
   for (const [change, outcome, reply] of cases) {
@@ -292,6 +297,41 @@ check("lookups have their own per-household and server-wide caps, and AI_LIMITS 
   assert.match(route, /cleanWebQuestion\(raw, \{\s*family: context\.family,/);
   // Nothing about the lookup's question or answer is logged.
   assert.doesNotMatch(route, /log\.[a-z]+\(\{[^}]*\b(question|answer|heard)\b/);
+});
+
+check("a search that runs out of time is 'slow' (a kinder reply), any other failure is 'failed'", async () => {
+  assert.ok(WEB_LOOKUP_TIMEOUT_MS >= 15_000, "real two-search answers took up to 11 s");
+  const where = { dateLabel: "d", localTime: "16:50", timeZone: "UTC", town: null };
+  const timedOut: WebLookupClient = { responses: { async create() { const err = new Error("Request timed out."); err.name = "APIConnectionTimeoutError"; throw err; } } };
+  assert.deepEqual(await runWebLookup(timedOut, "eggs", where), { kind: "slow" });
+  const usedItAll: WebLookupClient = { responses: { async create() { await new Promise(resolve => setTimeout(resolve, 60)); throw new Error("aborted"); } } };
+  assert.deepEqual(await runWebLookup(usedItAll, "eggs", where, 100), { kind: "slow" });
+  const refused: WebLookupClient = { responses: { async create() { throw Object.assign(new Error("bad request"), { name: "BadRequestError" }); } } };
+  assert.deepEqual(await runWebLookup(refused, "eggs", where, 5_000), { kind: "failed" });
+  assert.match(WEB_SLOW_REPLY, /taking too long/);
+});
+
+check("while searching, the screen gets the filler and an id; the answer is collected once, by the same household", async () => {
+  let resolve!: (body: CommandBody) => void;
+  const answer = new Promise<CommandBody>(done => { resolve = done; });
+  const id = holdLookup(7, answer, 1_000);
+  assert.match(id, /^[0-9a-f-]{36}$/);
+  assert.equal(takeLookup(8, id, 1_001), null, "another household can't collect it");
+  assert.equal(takeLookup(7, "not-an-id", 1_001), null);
+  assert.equal(takeLookup(7, 42, 1_001), null);
+  const body = takeLookup(7, id, 1_002);
+  assert.ok(body);
+  assert.equal(takeLookup(7, id, 1_003), null, "single use");
+  resolve({ heard: "x", action: { type: "answer" }, reply: "Ten minutes." });
+  assert.equal((await body).reply, "Ten minutes.");
+  const old = holdLookup(7, answer, 0);
+  assert.equal(takeLookup(7, old, PENDING_LOOKUP_MS + 1), null, "gone after a minute");
+  assert.equal(LOOKUP_FILLER, "Let me look that up.");
+  // The route says the filler only once a search really starts (after the switch, the question check and the caps).
+  const route = src("routes/kioskVoice.ts");
+  assert.match(route, /if \(!takeVoiceSlot\(WEB_LOOKUP_LIMITS, scope\.householdId\)\) return \{ kind: "limit" \};[\s\S]*?lookupStarted\(\);\s*return runWebLookup\(/);
+  assert.match(route, /router\.post\("\/kiosk\/voice\/lookup", requireKioskPairing/);
+  assert.match(route, /takeLookup\(getKioskScope\(res\)\.householdId, req\.body\?\.id\)/);
 });
 
 // ---------------------------------------------------------------------------

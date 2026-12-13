@@ -24,8 +24,13 @@ import { cleanAnswer, type WebLookupOutcome } from "./voiceAi";
 export const WEB_LOOKUP_MODEL = "gpt-6.1-terra";
 /** "none" keeps the answer fast; OpenAI notes it can be lower quality than "low" with search. */
 export const WEB_LOOKUP_REASONING = "none";
-/** One search call. The screen waits for this plus a model round, so keep it short. */
-export const WEB_LOOKUP_TIMEOUT_MS = 7_000;
+/**
+ * One search call. Real searches took 3–7 s, and 11 s for one needing two
+ * searches (measured 2026-12-13); the screen says LOOKUP_FILLER meanwhile.
+ */
+export const WEB_LOOKUP_TIMEOUT_MS = 15_000;
+/** Said by the screen the moment a lookup starts, so the wait doesn't feel broken. Fixed words (no moderation needed). */
+export const LOOKUP_FILLER = "Let me look that up.";
 export const WEB_LOOKUP_MAX_OUTPUT_TOKENS = 500;
 /** The question the voice model may send, after cleaning. */
 export const WEB_QUESTION_MAX = 160;
@@ -177,15 +182,18 @@ export function cleanWebAnswer(raw: string): string | null {
   return cleanAnswer(text);
 }
 
-/** One search. Never throws: a timeout, an error or an empty answer is "failed". */
+/** One search. Never throws: running out of time is "slow"; an error or an empty answer is "failed". */
 export async function runWebLookup(client: WebLookupClient, question: string, where: WebLookupWhere, timeoutMs = WEB_LOOKUP_TIMEOUT_MS): Promise<WebLookupOutcome> {
+  const started = Date.now();
   try {
     const response = await client.responses.create(webLookupRequest(question, where), { timeout: timeoutMs, maxRetries: 0 });
     const text = webAnswerText(response.output);
     if (text.includes(UNSUITABLE_MARK)) return { kind: "unsuitable" };
     const answer = cleanWebAnswer(text);
     return answer ? { kind: "answer", answer } : { kind: "failed" };
-  } catch {
+  } catch (err) {
+    // Ran out of time (the SDK's timeout error, or nearly the whole allowance gone): a kinder, specific reply.
+    if (/timeout/i.test((err as Error)?.name ?? "") || Date.now() - started >= timeoutMs - 250) return { kind: "slow" };
     return { kind: "failed" };
   }
 }
