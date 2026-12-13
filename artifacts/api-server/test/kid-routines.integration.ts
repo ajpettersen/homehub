@@ -53,7 +53,7 @@ assert.ok(allowStepMark(99, 1_000_000 + 60 * 60 * 1000 + 1), "an hour later");
 
 // ── the database ──────────────────────────────────────────────────────────
 const migrationsDir = path.resolve(process.cwd(), "../../lib/db/migrations");
-const [m0058, m0064, m0091] = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0091_kid_routines.sql"]
+const [m0058, m0064, m0093] = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0093_kid_routines.sql"]
   .map(name => readFileAsync(path.join(migrationsDir, name), "utf8")));
 const schemaName = `routines_test_${crypto.randomUUID().replaceAll("-", "")}`;
 
@@ -80,8 +80,8 @@ try {
     `));
     await tx.execute(sql.raw(m0058));
     await tx.execute(sql.raw(m0064));
-    await tx.execute(sql.raw(m0091));
-    await tx.execute(sql.raw(m0091)); // safe to run twice
+    await tx.execute(sql.raw(m0093));
+    await tx.execute(sql.raw(m0093)); // safe to run twice
 
     const H = 1;
     const input = (over: Partial<typeof good> = {}) => {

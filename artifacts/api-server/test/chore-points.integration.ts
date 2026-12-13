@@ -46,9 +46,9 @@ const migration0064 = await readFile(
   path.resolve(process.cwd(), "../../lib/db/migrations/0064_kids_requests_and_points_cash.sql"),
   "utf8",
 );
-// 0091 adds kids' routines and their column on the ledger; the schema code expects it.
-const migration0091 = await readFile(
-  path.resolve(process.cwd(), "../../lib/db/migrations/0091_kid_routines.sql"),
+// 0093 adds kids' routines and their column on the ledger; the schema code expects it.
+const migration0093 = await readFile(
+  path.resolve(process.cwd(), "../../lib/db/migrations/0093_kid_routines.sql"),
   "utf8",
 );
 // 0077 adds the up-for-grabs columns to chores.
@@ -105,7 +105,7 @@ try {
     await tx.execute(sql.raw(migration));
     await tx.execute(sql.raw(migration0064));
     await tx.execute(sql.raw(migration0077));
-    await tx.execute(sql.raw(migration0091));
+    await tx.execute(sql.raw(migration0093));
 
     const H = 1;
     const SAM = 1;
