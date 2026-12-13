@@ -87,6 +87,8 @@ const allowedTests = new Set([
     "member-merge.integration.ts",
     "grocery-store-memory.integration.ts",
     "kitchen-setup.test.ts",
+    "home-setup.test.ts",
+    "home-setup-add.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);
