@@ -36,6 +36,7 @@ import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
 import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
+import { FrameSettingsNeedMigration, deleteFramePhoto, getFramePhoto, getFramePhotoVersion, getFrameSettings, parseFrameSettings, saveFramePhoto, saveFrameSettings } from "../lib/kioskFrameSettings";
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
 import { calendarSorter, getFamilyOnly, findCurrentEvent, isCurrentSeriesKey, listSortedEvents, saveFamilyOnly } from "../lib/calendarSortingService";
 import { FAMILY_ID, PEOPLE_KEY_PATTERN } from "../lib/calendarPeople";
@@ -1314,6 +1315,117 @@ router.put("/household/kiosk-display", async (req, res) => {
       return;
     }
     req.log.error({ err }, "Failed to save wall screen display settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+const FRAME_NEEDS_MIGRATION = "This needs a database update before it can be saved (migration 0091).";
+
+/** GET /api/household/kiosk-frame — frame mode's schedule and whether there's a photo. */
+router.get("/household/kiosk-frame", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family") {
+      res.status(403).json({ error: "Family access required" });
+      return;
+    }
+    const [settings, photoVersion] = await Promise.all([getFrameSettings(scope.householdId), getFramePhotoVersion(scope.householdId)]);
+    res.json({ ...settings, photoVersion });
+  } catch (err) {
+    req.log.error({ err }, "Failed to load wall screen frame settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-frame {enabled, days, from, until} — admin only. */
+router.put("/household/kiosk-frame", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const settings = parseFrameSettings(req.body);
+    if (!settings) {
+      res.status(400).json({ error: "Pick at least one day and two different times." });
+      return;
+    }
+    if (settings.enabled && !(await getFramePhotoVersion(scope.householdId))) {
+      res.status(400).json({ error: "Choose a photo first." });
+      return;
+    }
+    await saveFrameSettings(scope.householdId, settings);
+    res.json({ ok: true, ...settings });
+  } catch (err) {
+    if (err instanceof FrameSettingsNeedMigration) {
+      res.status(503).json({ error: FRAME_NEEDS_MIGRATION });
+      return;
+    }
+    req.log.error({ err }, "Failed to save wall screen frame settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-frame-photo — the framed photo, for the Settings preview. */
+router.get("/household/kiosk-frame-photo", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family") {
+      res.status(403).json({ error: "Family access required" });
+      return;
+    }
+    const photo = await getFramePhoto(scope.householdId);
+    if (!photo) {
+      res.status(404).json({ error: "No frame photo yet" });
+      return;
+    }
+    res.set("Cache-Control", "private, no-cache");
+    res.type(photo.mimeType).send(photo.bytes);
+  } catch (err) {
+    req.log.error({ err }, "Failed to load wall screen frame photo");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-frame-photo — set the framed photo (admin only). Body: { image: data URL } */
+router.put("/household/kiosk-frame-photo", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const photo = parseKioskPhoto(req.body?.image);
+    if (!photo.ok) {
+      res.status(photo.status).json({ error: photo.error });
+      return;
+    }
+    const updatedAt = await saveFramePhoto(scope.householdId, { mimeType: photo.mimeType, bytes: photo.bytes });
+    res.json({ ok: true, photoVersion: String(updatedAt.getTime()) });
+  } catch (err) {
+    if (err instanceof FrameSettingsNeedMigration) {
+      res.status(503).json({ error: FRAME_NEEDS_MIGRATION });
+      return;
+    }
+    req.log.error({ err }, "Failed to save wall screen frame photo");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** DELETE /api/household/kiosk-frame-photo — remove the photo, which also turns frame mode off (admin only). */
+router.delete("/household/kiosk-frame-photo", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    await deleteFramePhoto(scope.householdId);
+    const settings = await getFrameSettings(scope.householdId);
+    if (settings.enabled) await saveFrameSettings(scope.householdId, { ...settings, enabled: false });
+    res.json({ ok: true });
+  } catch (err) {
+    req.log.error({ err }, "Failed to remove wall screen frame photo");
     res.status(500).json({ error: "Internal server error" });
   }
 });

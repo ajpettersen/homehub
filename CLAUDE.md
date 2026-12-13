@@ -149,6 +149,19 @@ a browser signed in to the app. Railway env vars:
   to the Music tab (Web Playback SDK through the signed-in
   `/api/spotify/player/*` routes, never `/api/kiosk`); its player lives in
   `Kiosk` itself so switching tabs doesn't stop the music.
+- **Frame mode** (Settings → Wall screen → Frame mode, migration 0091,
+  `lib/kioskFrame.ts` + `lib/kioskFrameSettings.ts` on the server,
+  `lib/kioskFrame.ts` + `components/kiosk/KioskFrame.tsx` on the screen):
+  like a frame TV, during scheduled hours (days + from/until on the screen's
+  own clock; a span past midnight belongs to the day it starts) the screen
+  shows one photo in a white mat instead of the dashboard. It's on a
+  schedule, never idle time. The photo is its own (`kiosk_frame_photos`, not
+  the background photo), never cropped, served at `/api/kiosk/frame-photo?v=`
+  and preloaded. The summary's `frame` is null when it's off or has no photo
+  (and before 0091 is applied). It wins over the night clock while on; a tap,
+  a due reminder, a timer, cooking or Talk shows the dashboard, which stays
+  up until 2 minutes after the last touch. It's dimmed while the screen's
+  dark look is on. Test: `test:kiosk-frame` (both packages).
 - **Nothing on the wall screen scrolls.** Every tab fits itself to the screen:
   `FitList` shows the rows that fit plus a "+N more" button, `PagedList`
   splits longer lists into pages with Back/Next. Rows have fixed heights for

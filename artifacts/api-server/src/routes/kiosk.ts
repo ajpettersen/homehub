@@ -44,6 +44,7 @@ import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { reminderIsOn } from "../lib/reminders";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
+import { getFramePhoto, getScreenFrame } from "../lib/kioskFrameSettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
@@ -139,6 +140,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
 
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
     const display = getDisplaySettings(scope.householdId);
+    // Frame mode's schedule (null when off or there's no photo); never takes the screen down.
+    const frame = getScreenFrame(scope.householdId)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen frame mode"); return null; });
     const theme = getHouseholdTheme(scope.householdId);
     // Kids' points and the rewards they can ask for. Before migration 0058 is
     // applied (or on any failure) the screen just shows no points.
@@ -265,6 +269,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.
       display: await display,
+      frame: await frame,
       theme: await theme,
       // Changes whenever the photo does, so the screen can cache it by URL.
       background: resolveKioskBackground(photo?.background, !!photo?.found),
@@ -733,6 +738,23 @@ router.get("/kiosk/photo", requireKioskPairing, async (req, res) => {
     res.type(photo.mimeType).send(photo.bytes);
   } catch (err) {
     req.log.error({ err }, "Failed to load kiosk photo");
+    res.status(500).end();
+  }
+});
+
+router.get("/kiosk/frame-photo", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const photo = await getFramePhoto(scope.householdId);
+    if (!photo) {
+      res.status(404).end();
+      return;
+    }
+    // The screen asks for ?v=<photoVersion>, so a new photo gets a new URL.
+    res.set("Cache-Control", "private, max-age=31536000, immutable");
+    res.type(photo.mimeType).send(photo.bytes);
+  } catch (err) {
+    req.log.error({ err }, "Failed to load kiosk frame photo");
     res.status(500).end();
   }
 });

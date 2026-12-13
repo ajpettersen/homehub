@@ -42,6 +42,8 @@ import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { LunchCard, isSchoolDay, lunchCardHeight, lunchesToShow, type KioskSchool } from "@/components/kiosk/KioskLunch";
+import { FrameMode, usePreloadFramePhoto } from "@/components/kiosk/KioskFrame";
+import { frameIsOn, type KioskFrame } from "@/lib/kioskFrame";
 
 interface KioskChore {
   id: string; title: string; assigneeName: string | null; assigneeColor: string | null;
@@ -63,6 +65,8 @@ interface KioskSummary {
   background?: KioskBackground;
   /** When the screen is light or dark. Missing from servers older than migration 0067's setting. */
   display?: KioskDisplay;
+  /** Frame mode's schedule; null when it's off or has no photo (migration 0091). */
+  frame?: KioskFrame | null;
   /** The household's colour theme id (lib/themes.ts); the screen wears it like the app. */
   theme?: string;
   meals: KioskMeal[];
@@ -95,6 +99,7 @@ const REFRESH_MS = 60_000;
 const PENDING_REFRESH_MS = 10_000;
 const BACK_TO_HOME_MS = 2 * 60_000;
 const NO_REMINDERS: KioskReminder[] = [];
+/** How long a tap on the night clock or the framed photo shows the dashboard (from the last touch). */
 const NIGHT_PEEK_MS = 2 * 60_000;
 const MEAL_ORDER = ["breakfast", "lunch", "dinner"];
 // Meal plans store 0 = Sunday; the screen lists weeks starting Monday.
@@ -1922,7 +1927,11 @@ export default function Kiosk() {
     return () => window.clearInterval(timer);
   }, [tab]);
 
-  const touch = () => { lastTouch.current = Date.now(); };
+  // While woken from the night clock or the frame, using the dashboard keeps it up.
+  const touch = () => {
+    lastTouch.current = Date.now();
+    if (peekUntil > lastTouch.current) setPeekUntil(lastTouch.current + NIGHT_PEEK_MS);
+  };
 
   /** Checks a chore off, then refreshes. Returns a message if it didn't work. */
   const completeChore = useCallback(async (id: string): Promise<string | null> => {
@@ -1990,6 +1999,10 @@ export default function Kiosk() {
   // The household's colour theme (Settings → Look & feel), same as the app.
   const themeId = state.kind === "ready" ? state.summary.theme : undefined;
   useEffect(() => { applyTheme(themeId); }, [themeId]);
+  const frame = state.kind === "ready" ? state.summary.frame : null;
+  usePreloadFramePhoto(frame);
+  // A frame photo that wouldn't load: show the dashboard rather than an empty mat.
+  const [brokenFrame, setBrokenFrame] = useState<string | null>(null);
 
   if (state.kind === "loading") return <BrandedSplash wall label="Getting the house ready…" />;
   if (state.kind === "needsPairing") return <PairingScreen initialMessage={state.message} onPaired={() => void load()} />;
@@ -2005,10 +2018,18 @@ export default function Kiosk() {
 
   const hour = now.getHours();
   const isNight = hour >= 22 || hour < 6;
-  // A reminder or timer wakes the screen up, even at night.
+  // A reminder or timer wakes the screen up, even at night or framed.
   // So does talking to it: the clock never takes over mid-sentence.
-  if (isNight && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle" && !cooking) {
-    return <NightClock now={now} onWake={() => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); }} />;
+  const canSleep = now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle" && !cooking;
+  const wakeUp = () => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); };
+  // Frame mode (Settings → Wall screen → Frame mode) runs on its own schedule
+  // and wins over the night clock while it's on.
+  if (canSleep && frame && brokenFrame !== frame.photoVersion && frameIsOn(frame, now)) {
+    const dim = kioskIsDark(state.summary.display, now, state.summary.weather ? state.summary.weather.isDay : null);
+    return <FrameMode frame={frame} dim={dim} onWake={wakeUp} onBroken={() => setBrokenFrame(frame.photoVersion)} />;
+  }
+  if (isNight && canSleep) {
+    return <NightClock now={now} onWake={wakeUp} />;
   }
 
   const summary = { ...state.summary, reminders };

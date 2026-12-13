@@ -23,7 +23,7 @@ function blobToDataUrl(blob: Blob): Promise<string> {
  * also drops the camera's metadata, including the GPS location a phone
  * photo of the house would otherwise carry.
  */
-async function preparePhoto(file: File): Promise<string> {
+export async function preparePhoto(file: File): Promise<string> {
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
