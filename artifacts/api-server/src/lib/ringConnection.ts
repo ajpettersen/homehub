@@ -67,9 +67,21 @@ export const ringTokenStore: RingTokenStore = {
   // Both writes only touch the login that was loaded: if a parent reconnected
   // (or disconnected) meanwhile, the row changed and the old refresh's result is dropped.
   async saveRefreshToken(householdId, refreshToken, version) {
+    const encryptedRefreshToken = encryptSecret(refreshToken, sessionSecret(), RING_TOKEN_PURPOSE);
+    const saved = await db.update(ringConnectionsTable)
+      .set({ encryptedRefreshToken, updatedAt: new Date() })
+      .where(sameLogin(householdId, version))
+      .returning({ householdId: ringConnectionsTable.householdId });
+    if (saved.length > 0) return;
+    // The row changed since this refresh loaded it. A reconnect or disconnect means
+    // this token is stale: drop it. But when two servers share the database (Railway
+    // runs the old and new one side by side during a deploy) both can send the same
+    // refresh token; Ring takes the first, refuses the second, and the second may mark
+    // the login "needs reconnect" before the first saves. Ring has just handed this
+    // server a working token, so that mark is wrong: put the new token in its place.
     await db.update(ringConnectionsTable)
-      .set({ encryptedRefreshToken: encryptSecret(refreshToken, sessionSecret(), RING_TOKEN_PURPOSE), updatedAt: new Date() })
-      .where(sameLogin(householdId, version));
+      .set({ encryptedRefreshToken, needsReconnect: false, updatedAt: new Date() })
+      .where(and(eq(ringConnectionsTable.householdId, householdId), eq(ringConnectionsTable.needsReconnect, true)));
   },
   async markNeedsReconnect(householdId, version) {
     await db.update(ringConnectionsTable)

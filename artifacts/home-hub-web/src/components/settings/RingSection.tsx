@@ -115,7 +115,8 @@ export function RingSection() {
     <div className="space-y-4" data-testid="ring-section">
       <p className="text-sm text-muted-foreground">
         Shows your Ring doorbells, cameras and chimes with their batteries, and recent rings and motion, here and on Home, for parents only.
-        HomeHub only looks: no pictures, video or live view, and the wall screen never shows any of it.
+        Parents can watch a camera live. A camera you allow below can also be opened on the wall screen, by a tap or by voice.
+        Video only, nothing is recorded or saved, and the wall screen never shows doorbell rings or motion.
       </p>
 
       <div className="space-y-3 rounded-xl border border-border p-4" data-testid="ring-connect">

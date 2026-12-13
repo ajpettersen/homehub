@@ -1223,7 +1223,12 @@ record) on every route; connecting and disconnecting need a household admin
   Only `invalid_grant` (400/401) sets `needs_reconnect`, after which nothing
   is sent until a parent reconnects; an outage or a 429 keeps the login and
   backs off (30 s doubling to 15 min). Both libraries shipped fixes for
-  exactly these mistakes in late 2026.
+  exactly these mistakes in late 2026. Two servers on one database (a
+  deploy's overlap, or two local servers) can send the same refresh token:
+  the one Ring refuses may mark "needs reconnect" first, so a save that
+  finds the row changed puts its working token back over that mark (never
+  over a reconnect or disconnect). Local servers pointed at different fake
+  Rings but sharing the dev database un-connect each other.
 - The hardware id is derived from `SESSION_SECRET` + household id
   (`ringHardwareId`), saved in `ring_connections` (migration 0088, key
   purpose `ring-refresh-token-v1`) and reused on reconnect, so Ring lists one
