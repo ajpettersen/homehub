@@ -8,11 +8,15 @@ import { KIOSK_TEXT } from "./kioskSizes";
 
 export interface LunchDay { date: string; entrees: string[]; sides: string[]; note: string | null }
 export interface KioskLunch { label: string; status: "ok" | "pending" | "failed"; today: LunchDay | null; tomorrow: LunchDay | null }
+/** A weekday the school calendar (Settings → Calendar & weather) says is different: no school, a late start, an early release. */
+export interface KioskSchoolDay { date: string; kind: "off" | "late" | "early"; time: string | null; delayMinutes: number | null }
 export interface KioskSchool {
   recess: { label: string; time: string } | null;
   /** Every recess (up to two), earliest first; older servers send only `recess`. */
   recesses?: Array<{ label: string; time: string }>;
   lunches: KioskLunch[];
+  /** Yesterday to two weeks ahead; absent when no school calendar is set up. Never shown, only decides school days. */
+  days?: KioskSchoolDay[];
 }
 
 /** Lunch shows until this time on the screen's clock (it's served around 11–12:30). */
@@ -30,13 +34,15 @@ function addDays(dateOnly: string, days: number): string {
 }
 
 /**
- * Whether `date` is a school day: a weekday, with no all-day "No school" or
- * break event on the family calendar, and (when a lunch menu is set and
- * read) a menu with lunch on it. Nutrislice has no lunch on days off.
+ * Whether `date` is a school day: a weekday, not a day off on the school
+ * calendar, with no all-day "No school" or break event on the family
+ * calendar, and (when a lunch menu is set and read) a menu with lunch on it.
+ * Nutrislice has no lunch on days off.
  */
 export function isSchoolDay(date: string, events: DayEvent[], school: KioskSchool | null | undefined): boolean {
   const dow = new Date(`${date}T12:00:00Z`).getUTCDay();
   if (dow === 0 || dow === 6) return false;
+  if (school?.days?.some(day => day.date === date && day.kind === "off")) return false;
   const offToday = events.some(event => {
     if (!event.allDay || !NO_SCHOOL.test(event.title)) return false;
     const last = event.end && event.end > event.start ? addDays(event.end, -1) : event.start;

@@ -27,6 +27,7 @@ import { addDays, format, parseISO } from "date-fns";
 import { daysUntilDate, dueDayLabel } from "@/lib/dueDayLabel";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { BulkAddMaintenance } from "@/components/maintenance/BulkAddMaintenance";
+import { RentalTurnovers } from "@/components/rentals/RentalTurnovers";
 
 // ── category config ────────────────────────────────────────────────────────────
 
@@ -643,7 +644,8 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
   const updateTask = useUpdateMaintenanceTask();
   const deleteTask = useDeleteMaintenanceTask();
 
-  const [activePropertyId, setActivePropertyId] = useState(() => preferences.tabs.properties.defaultProperty);
+  // `?property=<id>` (Home's rental cleaning line) opens that property.
+  const [activePropertyId, setActivePropertyId] = useState(() => new URLSearchParams(window.location.search).get("property") ?? preferences.tabs.properties.defaultProperty);
   const [adding, setAdding] = useState(false);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [suggesting, setSuggesting] = useState(false);
@@ -925,6 +927,8 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
         error={deleteError}
         onConfirm={performDelete}
       />
+
+      {currentProperty && <RentalTurnovers property={currentProperty} />}
 
       {/* Category filter chips */}
       {usedCategories.length > 1 && (

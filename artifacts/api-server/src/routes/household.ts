@@ -47,7 +47,7 @@ import { explainMergeError, likelyDuplicates, mergeMembers, previewMemberMerge, 
 import { householdPeople, peopleAssigner } from "../lib/calendarPeopleService";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
 import {
-  MAX_LUNCH_MENUS, RECESS_TIME, fetchLunchWeek, getSchoolSettings, nutrisliceWebUrl, parseNutrisliceUrl, saveLunchMenus, saveRecesses, MAX_RECESSES, type Recess, type SchoolSettings,
+  MAX_LUNCH_MENUS, RECESS_TIME, fetchLunchWeek, getSchoolSettings, lunchMenuOf, lunchWeekKind, nutrisliceWebUrl, parseNutrisliceUrl, saveLunchMenus, saveRecesses, MAX_RECESSES, type Recess, type SchoolSettings,
 } from "../lib/schoolLunch";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { saveSeriesSettings } from "../lib/calendarSeriesSettings";
@@ -1030,6 +1030,21 @@ router.post("/household/kiosk-school/lunch", async (req, res) => {
       res.status(400).json({ code: "blocked", error: LUNCH_PROBLEM_MESSAGES.blocked });
       return;
     }
+    const timeZone = resolveMaintenanceTimeZone(req.body?.timezone) ?? "UTC";
+    // A breakfast (or other) menu has no main dishes the screen can show:
+    // say so, and offer the same school's lunch menu if it reads.
+    if (menu.menuType !== "lunch") {
+      const lunch = lunchMenuOf(menu);
+      const lunchUrl = nutrisliceWebUrl(lunch);
+      const lunchReads = await fetchLunchWeek(lunch, dateInMaintenanceTimeZone(timeZone), { fresh: true }).then(() => true, () => false);
+      const kind = menu.menuType.replace(/-/g, " ");
+      res.status(400).json({
+        code: "not_lunch",
+        error: `That's the ${kind} menu. For lunch, use ${lunchUrl}`,
+        suggestedUrl: lunchReads ? lunchUrl : null,
+      });
+      return;
+    }
     const url = nutrisliceWebUrl(menu);
     const settings = await getSchoolSettings(scope.householdId);
     if (settings.lunchMenus.length >= MAX_LUNCH_MENUS) {
@@ -1040,7 +1055,6 @@ router.post("/household/kiosk-school/lunch", async (req, res) => {
       res.status(400).json({ error: "That menu is already on the wall screen." });
       return;
     }
-    const timeZone = resolveMaintenanceTimeZone(req.body?.timezone) ?? "UTC";
     let days;
     try {
       days = await fetchLunchWeek(menu, dateInMaintenanceTimeZone(timeZone), { fresh: true });
@@ -1053,7 +1067,8 @@ router.post("/household/kiosk-school/lunch", async (req, res) => {
     await saveLunchMenus(scope.householdId, [...settings.lunchMenus, { label, url }]);
     // What this week looks like, so Settings can show the parent it worked.
     const sample = days.find(day => day.entrees.length > 0) ?? null;
-    res.status(201).json({ ok: true, sample });
+    // "mains", "no_mains" (read, but no main dishes found) or "empty" (nothing this week).
+    res.status(201).json({ ok: true, sample, found: lunchWeekKind(days) });
   } catch (err) {
     req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to add a school lunch menu");
     res.status(500).json({ error: "Internal server error" });

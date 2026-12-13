@@ -12,11 +12,12 @@ import { parseCameraPhrase, type CameraVoiceAction, type VoiceCamera } from "./v
 import { placeNotFoundReply } from "./musicPlaces";
 import { pickSoundAlike } from "./soundAlike";
 import { SCHOOL_LUNCH_PHRASE, SCHOOL_LUNCH_WORDS } from "./voiceSchoolLunch";
+import { SCHOOL_DAY_PHRASE, SCHOOL_DAY_WORDS } from "./schoolCalendar";
 
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
-export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "school_lunch" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures";
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "school_lunch" | "school_day" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type MusicControl = "play" | "pause" | "next" | "previous";
 /** What kind of thing someone asked to hear, when they said ("the album…", "songs by…"). Same names as lib/musicSearch.ts. */
@@ -814,6 +815,8 @@ function parseRead(text: string): VoiceAction | null {
     return { type: "read", topic: "departures", mealType: null };
   }
 
+  // "Is there school tomorrow?", "is it a late start?": the school calendar.
+  if (SCHOOL_DAY_PHRASE.test(text)) return { type: "read", topic: "school_day", mealType: null, day };
   // Before weather ("hot lunch") and the family's own meals.
   if (SCHOOL_LUNCH_PHRASE.test(text)) return { type: "read", topic: "school_lunch", mealType: null, day };
   if (/\b(weather|temperature|forecast|degrees|outside|rain|raining|snow|snowing|sunny|cold|hot|warm|jacket|coat|umbrella)\b/.test(text)) {
@@ -937,6 +940,7 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   if (action.topic === "wear") return false;
   const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
   if (action.topic === "departures") return words.some(word => !DEPARTURE_WORDS.has(word));
+  if (action.topic === "school_day") return words.some(word => !PLAIN_READ_WORDS.has(word) && !TOMORROW_WORDS.has(word) && !SCHOOL_DAY_WORDS.has(word));
   const tomorrowOk = action.topic === "meals" || action.topic === "calendar" || action.topic === "school_lunch";
   const school = action.topic === "school_lunch";
   return words.some(word => !PLAIN_READ_WORDS.has(word) && !(tomorrowOk && TOMORROW_WORDS.has(word)) && !(school && SCHOOL_LUNCH_WORDS.has(word)));

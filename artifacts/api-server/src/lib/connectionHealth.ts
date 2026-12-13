@@ -22,6 +22,7 @@ import {
   householdActivityTable,
   simplisafeConnectionsTable,
   sonosConnectionsTable,
+  rentalCalendarsTable,
   ringConnectionsTable,
   sonosRelaysTable,
   spotifyConnectionsTable,
@@ -161,6 +162,25 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
       return {
         problem: "failing",
         message: failing === 1 ? "A calendar link keeps failing to load" : `${failing} calendar links keep failing to load`,
+      };
+    },
+  },
+  {
+    // Signed-in app only: a rental calendar never reaches the wall screen.
+    id: "rental-calendars", label: "Rental calendars", settingsSection: "connections#rental-calendars", screenFeature: null,
+    async check(householdId, now, ex) {
+      const rows = await ex.select({ failingSince: rentalCalendarsTable.failingSince }).from(rentalCalendarsTable)
+        .where(eq(rentalCalendarsTable.householdId, householdId))
+        .catch((err): Array<{ failingSince: Date | null }> => {
+          // Before migration 0097 the table doesn't exist: nothing to report.
+          if ((err as { code?: string })?.code === "42P01") return [];
+          throw err;
+        });
+      const failing = rows.filter(row => row.failingSince && now - row.failingSince.getTime() >= CALENDAR_FAILING_MS).length;
+      if (failing === 0) return null;
+      return {
+        problem: "failing",
+        message: failing === 1 ? "A rental calendar link keeps failing to load" : `${failing} rental calendar links keep failing to load`,
       };
     },
   },

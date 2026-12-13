@@ -35,6 +35,7 @@
     "test:kiosk-frame": "node ./test/run-test.mjs kiosk-frame.test.ts",
     "test:photo-metadata": "node ./test/run-test.mjs photo-metadata.test.ts",
     "test:kiosk-feeds": "node ./test/run-test.mjs kiosk-feeds.test.ts",
+    "test:rental-calendar": "node ./test/run-test.mjs rental-calendar.test.ts",
     "test:kiosk-calendar-wait": "node ./test/run-test.mjs kiosk-calendar-wait.test.ts",
     "test:kiosk-exit-pin": "node ./test/run-test.mjs kiosk-exit-pin.test.ts",
     "test:kiosk-client-errors": "node ./test/run-test.mjs kiosk-client-errors.test.ts",
@@ -86,6 +87,7 @@
     "test:grocery-estimate": "node ./test/run-test.mjs grocery-estimate.integration.ts",
     "test:kitchen-history": "node ./test/run-test.mjs kitchen-history.test.ts",
     "test:school-lunch": "node ./test/run-test.mjs school-lunch.test.ts",
+    "test:school-calendar": "node ./test/run-test.mjs school-calendar.test.ts",
     "test:grocery-store-memory": "node ./test/run-test.mjs grocery-store-memory.integration.ts",
     "test:kitchen-setup": "node ./test/run-test.mjs kitchen-setup.test.ts"
   },

@@ -46,6 +46,8 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   const [recessRows, setRecessRows] = useState<Recess[]>([{ label: "", time: "11:30" }]);
   const [menuLabel, setMenuLabel] = useState("");
   const [menuUrl, setMenuUrl] = useState("");
+  /** The same school's lunch menu, offered when a breakfast link was pasted. */
+  const [suggestedUrl, setSuggestedUrl] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -83,18 +85,31 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   }), "Couldn't save the recess time.", () => { setSaved(clear ? "Recess weather is off." : "Saved."); });
   const setRow = (index: number, change: Partial<Recess>) => setRecessRows(rows => rows.map((row, at) => at === index ? { ...row, ...change } : row));
 
-  const addMenu = () => run("add", () => fetch("/api/household/kiosk-school/lunch", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ label: menuLabel, url: menuUrl, timezone: getResolvedTimeZone() }),
-  }), "Couldn't add that menu.", async response => {
-    const body = await response.json().catch(() => null) as { sample?: LunchSample | null } | null;
-    setMenuLabel("");
-    setMenuUrl("");
-    setSaved(body?.sample?.entrees.length
-      ? `Added. This week has ${body.sample.entrees.join(" or ")}, for one.`
-      : "Added. Nutrislice has no lunches this week yet; they'll show once it does.");
-  });
+  const addMenu = (url = menuUrl) => {
+    setSuggestedUrl(null);
+    return run("add", async () => {
+      const response = await fetch("/api/household/kiosk-school/lunch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: menuLabel, url, timezone: getResolvedTimeZone() }),
+      });
+      if (!response.ok) {
+        // A breakfast link: offer the same school's lunch menu with one tap.
+        const body = await response.clone().json().catch(() => null) as { code?: string; suggestedUrl?: string | null } | null;
+        if (body?.code === "not_lunch" && body.suggestedUrl) setSuggestedUrl(body.suggestedUrl);
+      }
+      return response;
+    }, "Couldn't add that menu.", async response => {
+      const body = await response.json().catch(() => null) as { sample?: LunchSample | null; found?: "mains" | "no_mains" | "empty" } | null;
+      setMenuLabel("");
+      setMenuUrl("");
+      setSaved(body?.sample?.entrees.length
+        ? `Added. This week has ${body.sample.entrees.join(" or ")}, for one.`
+        : body?.found === "no_mains"
+          ? "Added, but HomeHub found food on this menu and no main dishes, so the wall screen will have nothing to show. Check it's the school's lunch menu."
+          : "Added. Nutrislice has no lunches this week yet; they'll show once it does.");
+    });
+  };
 
   const removeMenu = (index: number, name: string) => {
     if (!window.confirm(`Take ${name}'s lunch menu off the wall screen?`)) return;
@@ -165,6 +180,12 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
     );
   }
 
+  const useSuggested = () => {
+    if (!suggestedUrl) return;
+    setMenuUrl(suggestedUrl);
+    void addMenu(suggestedUrl);
+  };
+
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
@@ -203,6 +224,11 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
         <p className="text-sm text-muted-foreground">That's the most the wall screen shows ({school.maxLunchMenus}).</p>
       )}
       {messages}
+      {suggestedUrl && (
+        <Button type="button" variant="secondary" className="h-11" onClick={useSuggested} disabled={busy !== null || !menuLabel.trim()}>
+          <Sandwich className="mr-2 h-4 w-4" /> Use the lunch menu instead
+        </Button>
+      )}
     </div>
   );
 }
