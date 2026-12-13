@@ -1135,7 +1135,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   const rowInColumn = wide && showRow && rowTiles.length === 1;
   // …in whichever column has more room to spare: under "Coming up" on a quiet calendar, under the chores on a busy one.
   const comingUpNeeds = chrome + rows.reduce((sum, row) => sum + row.height, 0) + (morning ? lunchHeight + HOME_GAP : 0);
-  const choresNeed = todayCardHeight(compact, choreCount) + HOME_GAP + heroMin;
+  const choresNeed = todayCardHeight(compact, choreCount) + HOME_GAP + heroMin + (fullForecast ? forecastHeight + HOME_GAP : 0);
   const contentHeight = height - stripHeight - (timerLayout ? timerLayout.height + HOME_GAP : 0) - (showRow && !rowInColumn ? rowTileHeight + HOME_GAP : 0);
   const tileOnRight = rowInColumn && comingUpNeeds < choresNeed
     && contentHeight - (morning ? lunchHeight + HOME_GAP : 0) - rowTileHeight - HOME_GAP >= comingUpMin;
