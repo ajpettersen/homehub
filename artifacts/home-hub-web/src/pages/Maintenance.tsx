@@ -27,6 +27,7 @@ import { addDays, format, parseISO } from "date-fns";
 import { daysUntilDate, dueDayLabel } from "@/lib/dueDayLabel";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { BulkAddMaintenance } from "@/components/maintenance/BulkAddMaintenance";
+import { QuickSetupButton, QuickSetupCard, SHORT_LIST } from "@/components/home-setup/QuickSetupLinks";
 import { RentalTurnovers } from "@/components/rentals/RentalTurnovers";
 
 // ── category config ────────────────────────────────────────────────────────────
@@ -630,6 +631,7 @@ export function MaintenanceSuggestions({
 export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
   const queryClient = useQueryClient();
   const { activeMember } = useActiveMember();
+  const isParent = activeMember?.role === "parent";
   const { preferences } = usePreferences();
   const timezone = getResolvedTimeZone();
   const maintenanceQuery = { timezone };
@@ -776,6 +778,8 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
   const currentProperty = properties?.find(property => property.id === activePropertyId)
     ?? properties?.find(property => property.type === activePropertyId)
     ?? properties?.[0];
+  // A short list gets the bigger "Quick setup" card instead of the button.
+  const shortList = !isLoading && (tasks ?? []).filter(task => task.propertyId === currentProperty?.id).length < SHORT_LIST;
 
   const propertyTasks = (tasks ?? []).filter(t => t.propertyId === currentProperty?.id);
 
@@ -892,6 +896,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
           })}
         </div>
         <div className="flex flex-wrap gap-2">
+          {isParent && currentProperty && !shortList && <QuickSetupButton part="home" propertyId={currentProperty.id} />}
           {currentProperty && <button onClick={() => setSuggesting(true)} className="flex items-center gap-2 rounded-xl border-2 border-primary/30 bg-primary/5 px-5 py-2.5 font-bold text-primary hover:bg-primary/10"><Sparkles className="h-5 w-5" /> Suggest maintenance</button>}
           {currentProperty && <button onClick={() => setBulkAdding(true)} className="flex items-center gap-2 rounded-xl border-2 border-border px-5 py-2.5 font-bold hover:bg-muted"><Plus className="h-5 w-5" /> Add many</button>}
           {!adding && <button onClick={() => setAdding(true)} className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-foreground text-background font-bold hover:bg-foreground/90 transition-colors shadow-md"><Plus className="w-5 h-5" /> Add Task</button>}
@@ -900,6 +905,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
 
       {bulkAdding && currentProperty && <BulkAddMaintenance property={currentProperty} timezone={timezone} onClose={() => setBulkAdding(false)} onCreated={invalidate} />}
       {suggesting && currentProperty && <MaintenanceSuggestions property={currentProperty} timezone={timezone} onClose={() => setSuggesting(false)} onCreated={invalidate} />}
+      {isParent && currentProperty && shortList && !adding && !bulkAdding && !suggesting && <QuickSetupCard part="home" propertyId={currentProperty.id} />}
 
       {/* Add form */}
       {adding && (
