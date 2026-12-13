@@ -19,7 +19,8 @@ import android.webkit.WebViewClient;
  * The wall screen, full screen: HomeHub's /kiosk page in a WebView that keeps
  * the screen on, hides the system bars, lets the page use the microphone (wake
  * name and Talk) and play sound without a tap. Only HomeHub's own address is
- * shown; any other link is ignored. The status screen (Sonos relay, updates,
+ * shown; any other link is ignored. Short presses of the volume buttons do
+ * nothing here. The status screen (Sonos relay, updates,
  * tablet sound, restart) opens by holding volume-down for 2 seconds, or, with no
  * buttons in reach (the tablet is framed), by holding the top-right corner of
  * the screen still for 5 seconds; that asks for the exit PIN when one is set.
@@ -276,12 +277,23 @@ public class MainActivity extends Activity {
                 });
     }
 
+    /**
+     * The tablet's buttons are off while the wall screen is in front (it hangs in a frame; the
+     * tablet's sound is on the status screen instead). Short presses of volume up, down or mute do
+     * nothing: no change, no volume panel. Holding volume-down for 2 seconds still opens the status
+     * screen, as a hidden backup to the corner hold.
+     */
+    static boolean isVolumeKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE;
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             event.startTracking();
             return true;
         }
+        if (isVolumeKey(keyCode)) return true;
         return super.onKeyDown(keyCode, event);
     }
 
@@ -296,12 +308,7 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && !event.isCanceled() && (event.getFlags() & KeyEvent.FLAG_CANCELED_LONG_PRESS) == 0) {
-            // A short press still turns the tablet's own volume down.
-            android.media.AudioManager audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-            audio.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI);
-            return true;
-        }
+        if (isVolumeKey(keyCode)) return true;
         return super.onKeyUp(keyCode, event);
     }
 

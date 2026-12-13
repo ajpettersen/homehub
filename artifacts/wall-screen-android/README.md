@@ -68,7 +68,9 @@ Sonos speakers → Sonos relay (kids at the wall can't).
 
 ## In a frame, without buttons
 
-Everything the side and top buttons do is also on the screen:
+Everything the side and top buttons do is also on the screen. While HomeHub
+is in front, short presses of the volume buttons do nothing (no change, no
+volume panel); holding volume-down for 2 seconds still opens the status screen.
 
 - **Status screen:** hold the top-right corner for 5 seconds (see above).
 - **Tablet sound** (chimes, timers, spoken answers): the slider on the status

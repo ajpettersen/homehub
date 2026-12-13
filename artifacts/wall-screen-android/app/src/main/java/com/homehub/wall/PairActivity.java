@@ -360,6 +360,17 @@ public class PairActivity extends Activity {
         return params;
     }
 
+    /** The buttons are off here too: the slider above sets the tablet's sound. */
+    @Override
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        return MainActivity.isVolumeKey(keyCode) || super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, android.view.KeyEvent event) {
+        return MainActivity.isVolumeKey(keyCode) || super.onKeyUp(keyCode, event);
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
