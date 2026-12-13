@@ -67,6 +67,7 @@ import { didYouMeanFavorite, matchFavorite } from "../lib/favoriteMatch";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
 import { addNote, notesNeedMigration, screenBoard } from "../lib/kioskNotes";
+import { kioskRoutines } from "../lib/kidRoutines";
 
 // Enough to tell from Railway's logs why a room couldn't play Spotify.
 reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
@@ -171,6 +172,15 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // The family message board (lib/kioskNotes.ts). Like the photo, a problem here never takes the screen down.
     const notes = screenBoard(scope.householdId)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the message board"); return { enabled: false, notes: [] }; });
+    // Kids' routines today, for Home's "now" strip (lib/kioskNowRoutines.ts on the
+    // screen): progress only; Kids → Routines loads the steps itself.
+    const routines = kioskRoutines(db, scope.householdId, today)
+      .then(list => list.map(routine => ({
+        id: routine.id, name: routine.name, kidName: routine.kidName,
+        startsAt: routine.startsAt, endsAt: routine.endsAt, finished: routine.finished,
+        done: routine.steps.filter(step => step.done).length, total: routine.steps.length,
+      })))
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load kids' routines"); return []; });
     // Bonus chores a kid can take (lib/choreGrabs.ts).
     const upForGrabs = openPostings(scope.propertyIds)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load up-for-grabs chores"); return []; });
@@ -277,6 +287,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         id: String(member.id), name: member.name, color: member.color, initials: member.initials,
       })),
       upForGrabs: await upForGrabs,
+      routines: await routines,
       // The message board, and who a note can be from (the household's people, oldest first; never pets).
       notes: {
         ...(await notes),
