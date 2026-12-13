@@ -2102,6 +2102,9 @@ screen.
   (`houseProjectsForVoice`): open projects on the House projects list only,
   with titles, due dates and steps left. Never notes, owners or any other
   list, so adults' own to-dos stay out. Read-only, no new voice actions.
+  The wall screen can't tell who is speaking, so a cleaner at it can still
+  hear project titles and steps (never notes): the owner chose to keep that
+  (2026-12-13), as with guest dates.
 
 ## Data model gotchas
 
