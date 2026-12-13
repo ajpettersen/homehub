@@ -21,9 +21,10 @@ import { prepareSpeech, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
+import { answerToWhosAsking, expectsReply } from "../lib/voiceConversation";
 import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
@@ -1230,6 +1231,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const speakAhead = req.body?.speakAhead === true;
     // Where this screen last played music, for "play X" with no place.
     const lastPlace = cleanLastPlace(req.body?.lastPlace);
+    // Heard in the seconds after the last reply, without the name: may be people talking, or the TV.
+    const followUp = req.body?.followUp === true;
     // The screen's own timings (numbers only), for tuning the wake and the answer speed on the tablet.
     const screen = screenTimings(req.body?.timing);
     const now = new Date();
@@ -1240,7 +1243,12 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     // rooms (not "set a timer"); names from the warmed data are fine for that.
     // Saying the wake name again ("Homie, set a timer") shouldn't stop a plain command matching.
     const wakeName = await getWakeSettings(scope.householdId).then(settings => settings.wakeName).catch(() => null);
-    const plain = stripWakeName(heard, wakeName);
+    // "Who's asking?" answered with just a name: the grocery ask again, with it.
+    const lastTurn = followUp ? recentTurns(scope.householdId).at(-1) : undefined;
+    const rewritten = answerToWhosAsking(lastTurn, heard, GROCERY_WHO_REPLY);
+    // Only ever a grocery ask: the earlier words are never reused for anything else.
+    const asGroceryAsk = rewritten !== null && parseVoiceCommand(stripWakeName(rewritten, wakeName), { localTime: nowTime }).type === "grocery.ask";
+    const plain = stripWakeName(asGroceryAsk ? rewritten : heard, wakeName);
     const sonos = mightBeAboutRooms(plain) ? await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope)) : null;
     // The household's day of the week (today is its local date), for "remind me Friday".
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
@@ -1253,13 +1261,15 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       cameras, lastCameraKey: lastCameraShown(scope.householdId),
     });
 
-    if (voiceNeedsAi(matched, plain) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
+    const aiWanted = voiceNeedsAi(matched, plain);
+    if (aiWanted && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
       const started = Date.now();
       const done: Done[] = [];
       try {
         const context = await buildAiContext(scope, today, timeZone, nowTime, now, timers);
         // Names only, and only when it sounds like a camera was asked about, so it can say how to ask; it has no tool that opens one.
         if (mightBeAboutCameras(normalizeTranscript(plain))) context.cameras = cameras.map(camera => camera.name);
+        context.followUp = followUp;
         const contextMs = Date.now() - started;
         // How many timers the screen will have, as this request's actions add and cancel them.
         let screenTimers = timers.length;
@@ -1310,8 +1320,11 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             ms: Date.now() - started, screen, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
             actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
             reads: result.reads, readMs: result.timings.reads, web: result.web, webMs: result.timings.web,
+            followUp, asks: result.asks,
           }, "Wall screen voice AI");
           if (done.some(item => item.ok)) forgetAiData(scope.householdId);
+          // Talk that wasn't for the screen ends the conversation: nothing to answer, nothing to remember.
+          if (result.type === "not_for_me") return { heard, action: { type: "not_for_me" }, reply: "", expectsReply: false };
           // A web answer is never kept for follow-ups: the next request can act, and web text must never reach a model that can.
           remember(scope.householdId, { heard, reply: result.web ? "(I looked that up online and read out the answer.)" : result.reply });
           // Already moderated by the AI step, so speaking it needn't check again.
@@ -1324,6 +1337,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
             action: { type: result.type, general: result.general, ...(done.length ? { done: done.every(item => item.ok) } : {}) },
             actions: done.map(item => item.action),
             reply: result.reply,
+            // Listen for an answer only when the reply invites one (or they trailed off): lib/voiceConversation.ts.
+            expectsReply: expectsReply(result.reply, heard, result.asks) || (result.type === "not_understood" && !followUp),
           };
         });
         const first = await Promise.race([finished, lookingUp]);
@@ -1359,17 +1374,29 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       }
     }
 
+    // In a follow-up, words nothing understood most likely weren't for the
+    // screen: end quietly. Unless they needed the AI and it couldn't run (down,
+    // or the day's cap): then it may have been a real question ("what about
+    // tomorrow"), so say so rather than going silent.
+    if (followUp && matched.type === "not_understood") {
+      req.log.info({ screen, matched: matched.type, followUp, aiWanted }, "Wall screen voice command");
+      res.json(aiWanted
+        ? { heard, action: { type: "not_understood" }, reply: AI_UNAVAILABLE_REPLY, expectsReply: false }
+        : { heard, action: { type: "not_for_me" }, reply: "", expectsReply: false });
+      return;
+    }
     const matchedStarted = Date.now();
     const outcome = await runOne(matched, scope, today, timeZone, nowTime, plain, lastPlace);
     if (outcome.ok && matched.type !== "read") forgetAiData(scope.householdId);
-    req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok }, "Wall screen voice command");
+    req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok, followUp }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
     // Not marked as checked: matched replies can repeat what was typed or
     // outside text (calendar titles), so speaking them moderates them first.
     // Timer replies are rewritten by the screen, which runs the timers.
     if (speakAhead && !matched.type.startsWith("timer.")) void prepareSpeech(scope.householdId, outcome.reply, false);
-    res.json({ heard, action: outcome.action, reply: outcome.reply });
+    // Not understood on a fresh turn: the reply asks them to try again, so listen for it.
+    res.json({ heard, action: outcome.action, reply: outcome.reply, expectsReply: expectsReply(outcome.reply, heard) || matched.type === "not_understood" });
   } catch (err) {
     // Not the whole error: a database error's message includes the query's values (a spoken reminder title).
     req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to run wall screen voice command");

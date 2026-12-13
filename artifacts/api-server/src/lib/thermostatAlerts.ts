@@ -5,14 +5,16 @@
 // A timer checks every connected household about every 10 minutes, through
 // the same cache the app uses (so ecobee and Resideo are still asked at most
 // every 5 minutes), and backs off while a provider is failing. An alert is
-// raised once when a limit is crossed and cleared with a 2°F margin, so a
-// temperature hovering at the line doesn't raise one every check. Alerts
+// raised once when a limit is crossed and goes away as soon as the reading
+// is back inside it. Anti-flapping is on the raising side: for a while after
+// a clear, the same alert only comes back if it goes clearly past the limit,
+// so a temperature hovering at the line doesn't raise one every check. Alerts
 // show in the signed-in app (banner, Home → Activity for parents) and, as
 // temperature plus thermostat name only, on the wall screen.
 //
 // HomeHub sends no email or push, so nothing reaches a phone yet.
 
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { isMissingTable, nullIfMissingTable, sqlState } from "./dbErrors";
 import { db, ecobeeConnectionsTable, honeywellConnectionsTable, thermostatAlertsTable, thermostatSettingsTable } from "@workspace/db";
 import { recordActivity, type ActivityKind } from "./householdActivity";
@@ -25,8 +27,13 @@ export type AlertKind = "low" | "high" | "offline";
 
 export const DEFAULT_LOW_F = 55;
 export const DEFAULT_HIGH_F = 82;
-/** An alert clears only once the temperature is this far back inside the limit. */
-export const HYSTERESIS_F = 2;
+/**
+ * After an alert clears, the same kind for the same thermostat only comes
+ * back within REARM_MS if the temperature goes at least REARM_MARGIN_F past
+ * the limit. Clearing itself has no margin: back inside the limit is normal.
+ */
+export const REARM_MS = 45 * 60_000;
+export const REARM_MARGIN_F = 2;
 /** No report for this long (provider down, or the thermostat itself offline) raises "offline". */
 export const OFFLINE_AFTER_MS = 4 * 60 * 60_000;
 /** Limits a parent can set, °F. */
@@ -66,6 +73,8 @@ export function evaluateThermostat(
   active: ReadonlySet<AlertKind>,
   offlineSince: number | null,
   now: number,
+  /** When each kind last cleared for this thermostat (ms), if within REARM_MS: raising it again needs the margin. */
+  recentClears: Partial<Record<AlertKind, number>> = {},
 ): { raise: AlertDraft[]; clear: AlertKind[]; offlineSince: number | null } {
   const raise: AlertDraft[] = [];
   const clear: AlertKind[] = [];
@@ -82,14 +91,18 @@ export function evaluateThermostat(
   if (active.has("offline")) clear.push("offline");
 
   const temperatureF = toF(entry.reading.temperature!, entry.reading.unit);
+  const rearming = (kind: AlertKind) => {
+    const at = recentClears[kind];
+    return at !== undefined && now - at < REARM_MS;
+  };
   if (active.has("low")) {
-    if (temperatureF >= settings.lowF + HYSTERESIS_F) clear.push("low");
-  } else if (temperatureF < settings.lowF) {
+    if (temperatureF >= settings.lowF) clear.push("low");
+  } else if (temperatureF < settings.lowF - (rearming("low") ? REARM_MARGIN_F : 0)) {
     raise.push({ kind: "low", temperatureF, limitF: settings.lowF });
   }
   if (active.has("high")) {
-    if (temperatureF <= settings.highF - HYSTERESIS_F) clear.push("high");
-  } else if (temperatureF > settings.highF) {
+    if (temperatureF <= settings.highF) clear.push("high");
+  } else if (temperatureF > settings.highF + (rearming("high") ? REARM_MARGIN_F : 0)) {
     raise.push({ kind: "high", temperatureF, limitF: settings.highF });
   }
   return { raise, clear, offlineSince: null };
@@ -107,6 +120,52 @@ export async function activeThermostatAlerts(householdId: number) {
   // Before migration 0087: no alerts (and the check can't raise any).
   return await nullIfMissingTable(db.select().from(thermostatAlertsTable)
     .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt)))) ?? [];
+}
+
+/** When each kind last cleared per thermostat, within REARM_MS: "key:kind" → ms. */
+export async function recentThermostatClears(householdId: number, now = Date.now()): Promise<Map<string, number>> {
+  const rows = await nullIfMissingTable(db.select({
+    key: thermostatAlertsTable.thermostatKey,
+    kind: thermostatAlertsTable.kind,
+    at: sql<Date>`max(${thermostatAlertsTable.clearedAt})`.mapWith(value => new Date(value as string)),
+  }).from(thermostatAlertsTable)
+    .where(and(eq(thermostatAlertsTable.householdId, householdId), gt(thermostatAlertsTable.clearedAt, new Date(now - REARM_MS))))
+    .groupBy(thermostatAlertsTable.thermostatKey, thermostatAlertsTable.kind)) ?? [];
+  return new Map(rows.map(row => [`${row.key}:${row.kind}`, row.at.getTime()]));
+}
+
+/**
+ * Whether a stored alert is still happening, by the reading the server has
+ * now. An alert whose thermostat is back in range (or reporting again) is
+ * left out of every live list straight away, before the next check clears
+ * its row. Unknown (no current reading): still happening.
+ */
+export function stillHappening(
+  alert: { thermostatKey: string; kind: string },
+  entries: Pick<ThermostatEntry, "key" | "reading" | "stale">[],
+  settings: Map<string, AlertSettings>,
+): boolean {
+  const entry = entries.find(candidate => candidate.key === alert.thermostatKey);
+  if (!entry || entry.stale) return true;
+  const limits = settings.get(entry.key) ?? settingsOrDefaults(undefined);
+  if (!limits.alertsEnabled) return false;
+  const reporting = entry.reading.online && entry.reading.temperature !== null;
+  if (alert.kind === "offline") return !reporting;
+  if (!reporting) return true;
+  const temperatureF = toF(entry.reading.temperature!, entry.reading.unit);
+  if (alert.kind === "low") return temperatureF < limits.lowF;
+  if (alert.kind === "high") return temperatureF > limits.highF;
+  return true;
+}
+
+/** The alerts every live list shows (app banner, wall screen): stored and still happening. */
+export async function liveThermostatAlerts(householdId: number) {
+  const entries = cachedThermostatEntries(householdId);
+  const [active, settings] = await Promise.all([
+    activeThermostatAlerts(householdId),
+    entries.length > 0 ? loadThermostatSettings(householdId) : Promise.resolve(new Map<string, AlertSettings>()),
+  ]);
+  return active.filter(alert => stillHappening(alert, entries, settings));
 }
 
 const ACTIVITY_FOR: Record<AlertKind, ActivityKind> = { low: "thermostat.low", high: "thermostat.high", offline: "thermostat.offline" };
@@ -134,7 +193,7 @@ export function goneAlertKeys(
 
 export async function checkHousehold(householdId: number, now = Date.now()): Promise<{ failed: boolean }> {
   const { entries, failed, needsReconnect } = await refreshThermostatEntries(householdId, { honeywellStore: honeywellTokenStore, ecobeeStore: ecobeeTokenStore });
-  const [settings, active] = await Promise.all([loadThermostatSettings(householdId), activeThermostatAlerts(householdId)]);
+  const [settings, active, recent] = await Promise.all([loadThermostatSettings(householdId), activeThermostatAlerts(householdId), recentThermostatClears(householdId, now)]);
   const seen = new Set<string>();
 
   // A provider that stopped accepting HomeHub's sign-in can't be watched at
@@ -155,7 +214,12 @@ export async function checkHousehold(householdId: number, now = Date.now()): Pro
     seen.add(entry.key);
     const mine = active.filter(alert => alert.thermostatKey === entry.key);
     const memoryKey = `${householdId}:${entry.key}`;
-    const result = evaluateThermostat(entry, settings.get(entry.key) ?? settingsOrDefaults(undefined), new Set(mine.map(alert => alert.kind)), offlineSince.get(memoryKey) ?? null, now);
+    const recentClears: Partial<Record<AlertKind, number>> = {};
+    for (const kind of ["low", "high", "offline"] as const) {
+      const at = recent.get(`${entry.key}:${kind}`);
+      if (at !== undefined) recentClears[kind] = at;
+    }
+    const result = evaluateThermostat(entry, settings.get(entry.key) ?? settingsOrDefaults(undefined), new Set(mine.map(alert => alert.kind)), offlineSince.get(memoryKey) ?? null, now, recentClears);
     if (result.offlineSince === null) offlineSince.delete(memoryKey);
     else offlineSince.set(memoryKey, result.offlineSince);
     const label = `${entry.reading.place} · ${entry.reading.name}`.slice(0, 60);
@@ -287,7 +351,8 @@ export async function kioskThermostats(householdId: number): Promise<{ thermosta
     // A yes/no only: "Thermostats need a parent…", never which service (lib/connectionHealth.ts).
     featureNeedsParent(householdId, "thermostats").catch(() => false),
   ]);
-  return { ...shapeKioskThermostats(entries, settings, active), needsParent };
+  // Only what's still happening by the cached reading (see stillHappening).
+  return { ...shapeKioskThermostats(entries, settings, active.filter(alert => stillHappening(alert, entries, settings))), needsParent };
 }
 
 /** Text that renders in a fixed-height row: one line, at most this long. */

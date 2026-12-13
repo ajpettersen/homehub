@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AlertTriangle, Bus, Car, CloudRain, ListChecks, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime } from "@/lib/kioskAudio";
-import { POPUP_SHOW_MS, isQuietHour, type HomePill, type PopupItem, type PopupTone } from "@/lib/kioskPopups";
+import { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
 import { KioskRadarButton } from "./KioskRadar";
 
 // ── Pop-ups: thermostat alerts, a routine starting, "leave by", rain on the way ──
@@ -9,14 +9,11 @@ import { KioskRadarButton } from "./KioskRadar";
 // Pinned at the top of every tab, like reminders. Each one chimes (and says
 // its line) once, can be closed, and closes itself after POPUP_SHOW_MS. What
 // was said and closed is kept in localStorage, so a reload doesn't repeat it;
-// nothing chimes from 10 pm to 6 am. The lines come from lib/kioskPopups.ts.
+// nothing chimes from 10 pm to 6 am. A pop-up whose thing is over (an alert
+// that cleared, rain that started) leaves the list and closes at once. The
+// lines and the memory rules come from lib/kioskPopups.ts.
 
 const STORE_KEY = "homehub.kiosk.popups";
-/** A key not seen for this long is forgotten (an alert that cleared can pop up again later). A reload takes seconds. */
-const FORGET_AFTER_MS = 10 * 60_000;
-
-interface PopupMemory { seen: number; last: number; said: boolean; closed: boolean }
-type Memory = Record<string, PopupMemory>;
 
 let memory: Memory = read();
 const listeners = new Set<() => void>();
@@ -48,24 +45,8 @@ export function closePopup(key: string): void {
 
 /** Keeps the memory in step with what's active now and returns the pop-ups to show. */
 function sync(items: PopupItem[], now: number): void {
-  const active = new Set(items.map(item => item.key));
-  let changed = false;
-  const next: Memory = {};
-  for (const [key, entry] of Object.entries(memory)) {
-    if (active.has(key)) continue;
-    if (now - entry.last > FORGET_AFTER_MS) { changed = true; continue; }
-    next[key] = entry;
-  }
-  for (const item of items) {
-    const entry = memory[item.key];
-    const fresh: PopupMemory = entry
-      ? { ...entry, last: now, closed: entry.closed || now - entry.seen > POPUP_SHOW_MS }
-      : { seen: now, last: now, said: false, closed: false };
-    // Only write when something that matters changed (not every tick's `last`, unless it's getting old).
-    if (!entry || entry.closed !== fresh.closed || now - entry.last > 60_000) changed = true;
-    next[item.key] = fresh;
-  }
-  if (changed) write(next);
+  const next = popupMemoryAfter(memory, items, now);
+  if (next) write(next);
 }
 
 /** The pop-ups still up (not closed), in the order given. Re-renders when one is closed. */

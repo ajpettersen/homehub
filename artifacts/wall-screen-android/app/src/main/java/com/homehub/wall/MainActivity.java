@@ -205,7 +205,7 @@ public class MainActivity extends Activity {
     };
 
     /**
-     * Shows the warning at 113 °F and over, hides it again below 107 °F (BatteryHeat). The reading
+     * Shows the warning at 113 °F and over, hides it again below 111 °F (BatteryHeat). The reading
      * stays on the tablet: nothing is sent or logged.
      */
     private void onBattery(Intent intent) {

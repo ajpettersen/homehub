@@ -8,7 +8,7 @@ import type { ThermostatReading } from "../src/lib/honeywellClient";
 // The alert module loads the database client, which wants a URL; nothing here connects.
 process.env.DATABASE_URL ??= "postgres://test:test@127.0.0.1:1/none";
 const {
-  DEFAULT_HIGH_F, DEFAULT_LOW_F, OFFLINE_AFTER_MS, alertView, evaluateThermostat, goneAlertKeys, settingsOrDefaults, shapeKioskThermostats,
+  DEFAULT_HIGH_F, DEFAULT_LOW_F, OFFLINE_AFTER_MS, REARM_MS, alertView, evaluateThermostat, goneAlertKeys, settingsOrDefaults, shapeKioskThermostats, stillHappening,
 } = await import("../src/lib/thermostatAlerts");
 const { cachedThermostatEntries, signInAlertKey } = await import("../src/lib/thermostats");
 
@@ -45,11 +45,26 @@ const none = new Set<AlertKind>();
 assert.deepEqual(evaluateThermostat(entry(reading(60)), defaults, none, null, NOW).raise, []);
 assert.deepEqual(evaluateThermostat(entry(reading(48)), defaults, none, null, NOW).raise, [{ kind: "low", temperatureF: 48, limitF: 55 }]);
 assert.deepEqual(evaluateThermostat(entry(reading(48)), defaults, new Set(["low"]), null, NOW), { raise: [], clear: [], offlineSince: null }, "raised once, not every check");
-assert.deepEqual(evaluateThermostat(entry(reading(56)), defaults, new Set(["low"]), null, NOW).clear, [], "hovering just above the line doesn't clear it");
-assert.deepEqual(evaluateThermostat(entry(reading(57)), defaults, new Set(["low"]), null, NOW).clear, ["low"], "2° back inside clears it");
+// Back inside the limit is normal: the alert goes away right then (the owner, 2026-12-13).
+assert.deepEqual(evaluateThermostat(entry(reading(54.9)), defaults, new Set(["low"]), null, NOW).clear, [], "still below: stays up");
+assert.deepEqual(evaluateThermostat(entry(reading(55)), defaults, new Set(["low"]), null, NOW).clear, ["low"], "at the limit clears it");
+assert.deepEqual(evaluateThermostat(entry(reading(56)), defaults, new Set(["low"]), null, NOW).clear, ["low"], "56 against 55: cleared (was kept up until 57)");
 assert.deepEqual(evaluateThermostat(entry(reading(84)), defaults, none, null, NOW).raise, [{ kind: "high", temperatureF: 84, limitF: 82 }]);
-assert.deepEqual(evaluateThermostat(entry(reading(81)), defaults, new Set(["high"]), null, NOW).clear, [], "");
-assert.deepEqual(evaluateThermostat(entry(reading(80)), defaults, new Set(["high"]), null, NOW).clear, ["high"]);
+assert.deepEqual(evaluateThermostat(entry(reading(82.5)), defaults, new Set(["high"]), null, NOW).clear, [], "still above: stays up");
+assert.deepEqual(evaluateThermostat(entry(reading(82)), defaults, new Set(["high"]), null, NOW).clear, ["high"], "at the limit clears it");
+assert.deepEqual(evaluateThermostat(entry(reading(81)), defaults, new Set(["high"]), null, NOW).clear, ["high"]);
+
+// Anti-flapping is on the raising side: just after a clear, coming back needs 2° past the limit.
+const justCleared = { low: NOW - 10 * 60_000, high: NOW - 10 * 60_000 };
+assert.deepEqual(evaluateThermostat(entry(reading(54)), defaults, none, null, NOW, justCleared).raise, [], "54 ten minutes after a clear: not again yet");
+assert.deepEqual(evaluateThermostat(entry(reading(53.5)), defaults, none, null, NOW, justCleared).raise, [], "1.5° under: still not");
+assert.deepEqual(evaluateThermostat(entry(reading(52.9)), defaults, none, null, NOW, justCleared).raise, [{ kind: "low", temperatureF: 52.9, limitF: 55 }], "over 2° under: back up");
+assert.deepEqual(evaluateThermostat(entry(reading(83)), defaults, none, null, NOW, justCleared).raise, [], "high, likewise");
+assert.deepEqual(evaluateThermostat(entry(reading(84.1)), defaults, none, null, NOW, justCleared).raise.map(a => a.kind), ["high"]);
+assert.deepEqual(evaluateThermostat(entry(reading(54)), defaults, none, null, NOW, { low: NOW - REARM_MS }).raise.map(a => a.kind), ["low"], "after the quiet spell, the limit itself again");
+assert.deepEqual(evaluateThermostat(entry(reading(54)), defaults, none, null, NOW, { high: NOW - 60_000 }).raise.map(a => a.kind), ["low"], "only the kind that cleared waits");
+// The garage on 2026-12-13: raised at 50.7 against 55; at 55 or 56 it's gone, not kept until 57.
+assert.deepEqual(evaluateThermostat(entry(reading(55.4)), defaults, new Set(["low"]), null, NOW).clear, ["low"]);
 assert.deepEqual(evaluateThermostat(entry(reading(10, { unit: "C" })), defaults, none, null, NOW).raise, [{ kind: "low", temperatureF: 50, limitF: 55 }], "Celsius thermostats are compared in °F");
 const custom = settingsOrDefaults({ alertsEnabled: true, lowLimitF: 45, highLimitF: 90, showOnWall: false });
 assert.deepEqual(evaluateThermostat(entry(reading(48)), custom, none, null, NOW).raise, [], "a parent's own limit is used");
@@ -63,6 +78,24 @@ assert.deepEqual(evaluateThermostat(entry(reading(40, { online: false })), defau
 const quietProvider = evaluateThermostat(entry(reading(60), new Date(NOW - OFFLINE_AFTER_MS - 1).toISOString()), defaults, none, null, NOW);
 assert.deepEqual(quietProvider.raise.map(a => a.kind), ["offline"], "a provider that hasn't answered for 4 hours counts too");
 assert.deepEqual(evaluateThermostat(entry(reading(60)), defaults, new Set(["offline"]), NOW - 1, NOW).clear, ["offline"], "reporting again clears it");
+
+// ── live lists drop an alert as soon as the cached reading says it's over ─────
+{
+  const KEY = "c".repeat(22);
+  const live = (r: ThermostatReading, kind: string, extra: { stale?: boolean; settings?: Map<string, ReturnType<typeof settingsOrDefaults>> } = {}) =>
+    stillHappening({ thermostatKey: KEY, kind }, [{ key: KEY, reading: r, stale: extra.stale ?? false }], extra.settings ?? new Map());
+  assert.equal(live(reading(50), "low"), true);
+  assert.equal(live(reading(55), "low"), false, "back at the limit: gone from the banner and the wall screen now");
+  assert.equal(live(reading(83), "high"), true);
+  assert.equal(live(reading(82), "high"), false);
+  assert.equal(live(reading(60), "offline"), false, "reporting again");
+  assert.equal(live(reading(60, { online: false }), "offline"), true);
+  assert.equal(live(reading(null), "low"), true, "no temperature: can't tell, keep it");
+  assert.equal(live(reading(60), "low", { stale: true }), true, "a reading kept through an outage proves nothing");
+  assert.equal(stillHappening({ thermostatKey: KEY, kind: "low" }, [], new Map()), true, "no reading at all: keep it");
+  assert.equal(live(reading(50), "low", { settings: new Map([[KEY, { ...settingsOrDefaults(undefined), lowF: 45 }]]) }), false, "a parent lowered the limit");
+  assert.equal(live(reading(50), "low", { settings: new Map([[KEY, { ...settingsOrDefaults(undefined), alertsEnabled: false }]]) }), false, "alerts switched off");
+}
 
 // ── what the wall screen gets ─────────────────────────────────────────────────
 const KEY_HOME = "a".repeat(22);

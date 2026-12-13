@@ -52,6 +52,48 @@ export const LEAVE_POPUP_WITHIN_MIN = 15;
 /** Rain or snow starting within this many hours, while the server says rain is near (weather.radar). */
 export const RAIN_LOOKAHEAD_HOURS = 3;
 
+// ── What the screen remembers about each pop-up ─────────────────────────────
+
+export interface PopupMemory { seen: number; last: number; said: boolean; closed: boolean }
+export type PopupMemoryMap = Record<string, PopupMemory>;
+
+/**
+ * A key that has been gone this long is forgotten, so the same thing coming
+ * back (an alert that cleared and was raised again) pops up and chimes anew.
+ * A reload or a missed refresh takes far less.
+ */
+export const POPUP_FORGET_MS = 3 * 60_000;
+
+/**
+ * The memory after a look at what's active now. A pop-up whose thing is over
+ * is simply no longer in `items`, so it is gone from the screen at once; its
+ * entry is kept a little while only so a brief gap doesn't repeat it.
+ * Returns null when nothing worth saving changed.
+ */
+export function popupMemoryAfter(memory: PopupMemoryMap, items: Array<{ key: string }>, now: number): PopupMemoryMap | null {
+  const active = new Set(items.map(item => item.key));
+  let changed = false;
+  const next: PopupMemoryMap = {};
+  for (const [key, entry] of Object.entries(memory)) {
+    if (active.has(key)) continue;
+    if (now - entry.last > POPUP_FORGET_MS) { changed = true; continue; }
+    next[key] = entry;
+  }
+  for (const item of items) {
+    const old = memory[item.key];
+    // Gone longer than the forget time but not yet swept (the screen was asleep): new again.
+    const entry = old && now - old.last <= POPUP_FORGET_MS ? old : undefined;
+    const fresh: PopupMemory = entry
+      ? { ...entry, last: now, closed: entry.closed || now - entry.seen > POPUP_SHOW_MS }
+      : { seen: now, last: now, said: false, closed: false };
+    // Only save when something that matters changed (not every tick's `last`, unless it's getting old:
+    // well inside POPUP_FORGET_MS, so a thing still going is never taken for one that came back).
+    if (!entry || entry.closed !== fresh.closed || now - entry.last > 30_000) changed = true;
+    next[item.key] = fresh;
+  }
+  return changed ? next : null;
+}
+
 // ── Thermostats ─────────────────────────────────────────────────────────────
 
 export interface ThermostatAlertLike { name: string; place: string; kind: "low" | "high" | "offline"; temperature: number | null; unit: "F" | "C" }

@@ -2,6 +2,7 @@ import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
 import { KioskSonosFix } from "@/components/kiosk/KioskSonosFix";
+import { flipPlayback, whatsPlaying } from "@/components/kiosk/musicNow";
 import { SonosRooms, useSonosRooms, type PlayModes, type SonosFavorite, type SonosGroup, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
 import {
@@ -864,24 +865,11 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   // ── where the music is now ──
   // Spotify playing on a speaker that's a Sonos room means those Sonos rooms;
   // with Spotify quiet, a Sonos group playing something of its own.
-  const roomOfSpeaker = (speaker: MusicSpeaker) => rooms.find(room => placeName(room.name) === placeName(speaker.name));
-  const spotifyGroup = activeSpeaker
-    ? (() => { const room = roomOfSpeaker(activeSpeaker); return room ? groups.find(group => group.roomIds.includes(room.id)) ?? null : null; })()
-    : null;
+  // What the buttons control and what shows: one rule for this tab, Home's tile and the server (./musicNow.ts).
+  const { spotifyGroup, sourceGroup, sonosOwn, shown } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name });
   const sonosOnlyGroup = !activeSpeaker
     ? groups.find(group => group.playback === "playing") ?? groups.find(group => group.playback === "paused" && group.nowPlaying) ?? null
     : null;
-  // What the buttons control, by the server's own rule (lib/musicControl.ts):
-  // a Sonos group that's playing (music started from the Sonos app included),
-  // unless Spotify is playing on a speaker that isn't a Sonos room (a phone, a TV).
-  // Spotify can still report an old or other session while Sonos plays.
-  const spotifyOutside = !!spotifyNow?.speaker && !roomOfSpeaker(spotifyNow.speaker);
-  const sourceGroup: SonosGroup | null = spotifyOutside && spotifyNow?.isPlaying ? null
-    : (spotifyGroup?.playback === "playing" ? spotifyGroup : null)
-      ?? groups.find(group => group.playback === "playing")
-      ?? (spotifyOutside ? null
-        : (spotifyGroup?.playback === "paused" && spotifyGroup.nowPlaying ? spotifyGroup : null)
-          ?? groups.find(group => group.playback === "paused" && group.nowPlaying) ?? null);
   const liveGroup = sourceGroup ?? spotifyGroup ?? sonosOnlyGroup;
   const currentPlace: Place | null = playingHere
     ? places.find(place => place.here) ?? null
@@ -902,18 +890,6 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     ?? (defaultName ? usable(places.find(place => (place.key === "everywhere" ? defaultName === "everywhere" : placeName(place.name) === defaultName))) : undefined)
     ?? (places.length === 1 ? usable(places[0]) ?? null : null);
 
-  // What the player shows: what the Sonos group plays by itself, else Spotify's
-  // view. Playing or paused comes from the group the buttons control, if any.
-  const spotifyOnSource = !!sourceGroup && !!spotifyNow && spotifyGroup?.id === sourceGroup.id;
-  // A group playing with no title yet (Sonos hasn't said what) still shows, by where it plays.
-  const sonosOwn = sourceGroup && !spotifyOnSource && (sourceGroup.nowPlaying || sourceGroup.playback === "playing") ? sourceGroup : null;
-  const shown = sonosOwn?.nowPlaying
-    ? { title: sonosOwn.nowPlaying.title, subtitle: sonosOwn.nowPlaying.subtitle, imageUrl: sonosOwn.nowPlaying.imageUrl, isPlaying: sonosOwn.playback === "playing" }
-    : sonosOwn
-      ? { title: "Playing", subtitle: groupPlace(sonosOwn, rooms).name, imageUrl: null, isPlaying: true }
-    : spotifyNow
-      ? { title: spotifyNow.title, subtitle: spotifyNow.subtitle, imageUrl: spotifyNow.imageUrl, isPlaying: spotifyOnSource ? sourceGroup!.playback === "playing" : spotifyNow.isPlaying }
-      : null;
 
 
   // Volume for where it's playing: the Sonos group's own volume (Spotify often
@@ -1883,11 +1859,12 @@ export function useQuickMusic(enabled = true): QuickMusic {
   const places = state && !state.problem ? placesFrom(rooms, groups, speakers, false) : [];
   const failed = failedNow();
   const usable = (place: Place | undefined) => (place && !failed.has(place.key) ? place : undefined);
-  // Where music is now: a Sonos group that's playing, else Spotify's active speaker.
-  const playingGroup = groups.find(group => group.playback === "playing") ?? null;
+  // The Music tab's rule (./musicNow.ts): a paused Sonos group shows paused, so the button offers Play.
+  const { sourceGroup, shown: nowPlaying } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name });
+  // Where music is now: the group Play/Pause controls (playing, or paused with music on it), else Spotify's active speaker.
   const roomOfSpeaker = activeSpeaker ? rooms.find(room => placeName(room.name) === placeName(activeSpeaker.name)) : undefined;
   const speakerGroup = roomOfSpeaker ? groups.find(group => group.roomIds.includes(roomOfSpeaker.id)) ?? null : null;
-  const current: Place | undefined = playingGroup ? groupPlace(playingGroup, rooms)
+  const current: Place | undefined = sourceGroup ? groupPlace(sourceGroup, rooms)
     : speakerGroup ? groupPlace(speakerGroup, rooms)
     : activeSpeaker ? places.find(place => place.deviceId === activeSpeaker.id) : undefined;
   const defaultName = state?.defaultPlace ? placeName(state.defaultPlace) : null;
@@ -1897,10 +1874,6 @@ export function useQuickMusic(enabled = true): QuickMusic {
     ?? (places.length === 1 ? usable(places[0]) : undefined)
     ?? null;
 
-  const sonosOwn = playingGroup && !(activeSpeaker && speakerGroup?.id === playingGroup.id) ? playingGroup : null;
-  const nowPlaying = sonosOwn?.nowPlaying
-    ? { title: sonosOwn.nowPlaying.title, subtitle: sonosOwn.nowPlaying.subtitle, imageUrl: sonosOwn.nowPlaying.imageUrl, isPlaying: true }
-    : spotifyNow ? { title: spotifyNow.title, subtitle: spotifyNow.subtitle, imageUrl: spotifyNow.imageUrl, isPlaying: spotifyNow.isPlaying } : null;
 
   // Tagged playlists, a person at a time: everyone's first one before anyone's second.
   const byPerson = new Map<string, QuickPlaylist[]>();
@@ -1917,10 +1890,35 @@ export function useQuickMusic(enabled = true): QuickMusic {
     for (const person of people) { const item = byPerson.get(person)![round]; if (item) playlists.push(item); }
   }
 
+  /**
+   * Like the Music tab's Play/Pause: it shows at once, and goes back the moment the server says it
+   * didn't work, with the reason. The Sonos rooms are read again afterwards, since a group changed.
+   */
+  const playingNow = !!nowPlaying?.isPlaying;
+  const sourceId = sourceGroup?.id ?? null;
+  const sourcePlayback = sourceGroup?.playback ?? null;
+  const spotifyPlaying = spotifyNow?.isPlaying ?? null;
+  const setSonos = sonos.setState;
+  const reloadSonos = sonos.reload;
   const toggle = useCallback(async () => {
-    const problem = await send(nowPlaying?.isPlaying ? "pause" : "play");
-    if (problem) setStatus({ ok: false, text: problem });
-  }, [send, nowPlaying?.isPlaying]);
+    const after = !playingNow;
+    let undo: (() => void) | null = null;
+    if (sourceId) {
+      const before = sourcePlayback;
+      setSonos(prev => prev && { ...prev, groups: flipPlayback(prev.groups, sourceId, after) });
+      undo = () => setSonos(prev => prev && { ...prev, groups: prev.groups.map(group => (group.id === sourceId && before ? { ...group, playback: before } : group)) });
+    } else if (spotifyPlaying !== null) {
+      const flip = (isPlaying: boolean) => setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying } } : current);
+      flip(after);
+      undo = () => flip(spotifyPlaying);
+    }
+    const problem = await send(after ? "play" : "pause", after ? { deviceId: null } : {});
+    window.setTimeout(() => void reloadSonos(), 600);
+    if (problem) {
+      undo?.();
+      setStatus({ ok: false, text: problem });
+    }
+  }, [send, playingNow, sourceId, sourcePlayback, spotifyPlaying, setSonos, reloadSonos]);
 
   const play = useCallback(async (playlist: QuickPlaylist) => {
     if (!target) return false;
