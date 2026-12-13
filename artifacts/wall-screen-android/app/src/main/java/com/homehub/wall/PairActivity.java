@@ -100,6 +100,7 @@ public class PairActivity extends Activity {
         buttons.setGravity(Gravity.END);
         Button skip = button("Back to the wall screen", false);
         skip.setOnClickListener(view -> {
+            ExitPin.forget();
             getSharedPreferences(RelayService.PREFS, MODE_PRIVATE).edit().putBoolean("skipped", true).apply();
             finish();
         });
@@ -163,7 +164,9 @@ public class PairActivity extends Activity {
         recovery.setGravity(Gravity.CENTER_VERTICAL);
         recovery.addView(text("Stuck or blank? Start the app over.", 16, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button restart = button("Restart app", false);
-        restart.setOnClickListener(view -> RestartActivity.restart(this));
+        restart.setOnClickListener(view -> {
+            if (!RestartActivity.restart(this)) updateLine.setText("Unpin the screen first (hold Back and Recents together), then tap Restart app again.");
+        });
         recovery.addView(restart);
         card.addView(recovery, spaced(10));
         // Never cut off: on an unusually short window the card can scroll instead of losing its buttons.
@@ -180,6 +183,13 @@ public class PairActivity extends Activity {
         super.onResume();
         handler.post(refresh);
         Immersive.hide(this);
+    }
+
+    @Override
+    protected void onStop() {
+        // Left the status screen (back to the wall, or Android's own settings): the PIN is asked again next time.
+        ExitPin.forget();
+        super.onStop();
     }
 
     @Override

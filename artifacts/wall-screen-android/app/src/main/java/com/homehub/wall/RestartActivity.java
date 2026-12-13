@@ -16,12 +16,16 @@ import android.os.Process;
 public class RestartActivity extends Activity {
     private static final String EXTRA_PID = "pid";
 
-    static void restart(Activity from) {
+    /** False (and nothing happens) while the screen is pinned: ending the pinned app's process could unpin it. */
+    static boolean restart(Activity from) {
+        android.app.ActivityManager activities = from.getSystemService(android.app.ActivityManager.class);
+        if (activities.getLockTaskModeState() != android.app.ActivityManager.LOCK_TASK_MODE_NONE) return false;
         Intent intent = new Intent(from, RestartActivity.class)
                 .putExtra(EXTRA_PID, Process.myPid())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         from.startActivity(intent);
         from.overridePendingTransition(0, 0);
+        return true;
     }
 
     @Override

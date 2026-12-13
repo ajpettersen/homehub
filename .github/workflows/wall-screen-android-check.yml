@@ -61,7 +61,7 @@ jobs:
             # Android's one-time "Viewing full screen" notice, then "Back to the wall screen".
             adb shell input tap 1494 403
             sleep 2
-            adb shell uiautomator dump /sdcard/ui.xml
+            adb shell uiautomator dump /sdcard/ui.xml || (sleep 4; adb shell uiautomator dump /sdcard/ui.xml) || (sleep 4; adb shell uiautomator dump /sdcard/ui.xml)
             adb pull /sdcard/ui.xml shots/1-ui.xml
             adb shell input tap $(grep -o 'text="Back to the wall screen"[^>]*bounds="[^"]*"' shots/1-ui.xml | grep -o '[0-9][0-9]*' | tail -4 | tr '\n' ' ' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}')
             sleep 25
@@ -91,7 +91,7 @@ jobs:
             adb shell dumpsys window | grep -m1 mCurrentFocus | tee shots/5-focus.txt
             grep -q PairActivity shots/5-focus.txt
             adb shell pidof com.homehub.wall | tee shots/6-pid-before.txt
-            adb shell uiautomator dump /sdcard/ui.xml
+            adb shell uiautomator dump /sdcard/ui.xml || (sleep 4; adb shell uiautomator dump /sdcard/ui.xml) || (sleep 4; adb shell uiautomator dump /sdcard/ui.xml)
             adb pull /sdcard/ui.xml shots/5-ui.xml
             adb shell input tap $(grep -o 'text="Restart app"[^>]*bounds="[^"]*"' shots/5-ui.xml | grep -o '[0-9][0-9]*' | tail -4 | tr '\n' ' ' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}')
             sleep 20

@@ -56,8 +56,12 @@ public class MainActivity extends Activity {
             @Override
             public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                 // The page's renderer crashed or Android ended it for memory. Unhandled, that closes the whole
-                // app; instead start it over (now, or as soon as it's back in front).
-                if (resumed) RestartActivity.restart(MainActivity.this);
+                // app; instead the wall screen is built again in place (now, or as soon as it's back in front).
+                // In place, not a new process, so a pinned screen stays pinned.
+                webGone = true;
+                ((android.view.ViewGroup) view.getParent()).removeView(view);
+                view.destroy();
+                if (resumed) recreate();
                 else restartWhenBack = true;
                 return true;
             }
@@ -76,8 +80,8 @@ public class MainActivity extends Activity {
         ScreenKeeper.start(this);
         cornerPx = 64 * getResources().getDisplayMetrics().density;
         slopPx = 24 * getResources().getDisplayMetrics().density;
-        if (savedInstanceState != null) {
-            web.restoreState(savedInstanceState);
+        if (savedInstanceState != null && savedInstanceState.containsKey("web")) {
+            web.restoreState(savedInstanceState.getBundle("web"));
         } else {
             web.loadUrl("https://" + BuildConfig.HOMEHUB_HOST + "/kiosk?app=wall");
         }
@@ -128,7 +132,8 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         if (restartWhenBack) {
-            RestartActivity.restart(this);
+            restartWhenBack = false;
+            recreate();
             return;
         }
         Immersive.hide(this);
@@ -155,7 +160,7 @@ public class MainActivity extends Activity {
         resumed = false;
         handler.removeCallbacks(nightTick);
         stopCornerHold();
-        web.onPause();
+        if (!webGone) web.onPause();
         super.onPause();
     }
 
@@ -168,13 +173,18 @@ public class MainActivity extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        web.saveState(outState);
+        if (webGone) return; // A crashed page has nothing worth keeping: the wall screen loads fresh.
+        Bundle state = new Bundle();
+        web.saveState(state);
+        outState.putBundle("web", state);
     }
 
     // --- No buttons: the corner hold, and the screen dimmed (never off) at night ---
 
     private boolean resumed;
     private boolean restartWhenBack;
+    private boolean webGone;
+    private boolean askingPin;
     private float cornerPx;
     private float slopPx;
     private float downX;
@@ -270,9 +280,15 @@ public class MainActivity extends Activity {
 
     /** Like holding volume-down, but asks for the exit PIN first when one is set. */
     private void openStatusScreen() {
+        if (askingPin) return; // One question at a time, however often the corner is held.
+        askingPin = true;
         ExitPin.ask(this, "Opening the status screen needs the wall screen's exit PIN.", "Open", true,
-                () -> startActivity(new Intent(this, PairActivity.class)),
+                () -> {
+                    askingPin = false;
+                    startActivity(new Intent(this, PairActivity.class));
+                },
                 problem -> {
+                    askingPin = false;
                     if (!problem.isEmpty()) android.widget.Toast.makeText(this, problem, android.widget.Toast.LENGTH_LONG).show();
                 });
     }

@@ -19,14 +19,20 @@ import java.util.function.Consumer;
  * asked by the app before anything that a child shouldn't do at the wall:
  * updating the app, and opening the status screen with the corner hold. It is
  * checked by HomeHub (POST /api/kiosk/exit-pin, which locks after 5 misses),
- * with the screen's own pairing cookie. A right PIN is remembered for 5 minutes,
- * in memory only, so the status screen doesn't ask twice.
+ * with the screen's own pairing cookie. A right PIN is remembered in memory
+ * while the parent stays on the status screen (at most 5 minutes), so Update
+ * doesn't ask again; leaving the status screen forgets it.
  */
 final class ExitPin {
     private ExitPin() {}
 
     private static final long REMEMBER_MS = 5 * 60_000;
     private static volatile long rightAt = 0;
+
+    /** When the parent leaves the status screen: the next visit asks again. */
+    static void forget() {
+        rightAt = 0;
+    }
 
     static boolean recentlyRight() {
         return rightAt != 0 && SystemClock.elapsedRealtime() - rightAt < REMEMBER_MS;
