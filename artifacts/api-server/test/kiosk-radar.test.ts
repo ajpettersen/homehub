@@ -94,6 +94,18 @@ setRadarDepsForTests({ fetch: async url => url.includes("weather-maps") ? new Re
 await assert.rejects(radarSquare(LAT, LON, area, latest, 0, 0), /upstream_type/);
 setRadarDepsForTests({ fetch: async url => url.includes("weather-maps") ? new Response(JSON.stringify({ radar: { past: frames } }), { headers: { "content-type": "application/json" } }) : png(2_000_000) });
 await assert.rejects(radarSquare(LAT, LON, area, latest, 0, 0), /upstream_size/);
+// A square that just failed isn't fetched again for a minute (it can't eat the shared cap).
+let squareCalls = 0;
+setRadarDepsForTests({ fetch: async url => { if (url.includes("weather-maps")) return new Response(JSON.stringify({ radar: { past: frames } }), { headers: { "content-type": "application/json" } }); squareCalls++; return new Response("", { status: 500 }); } });
+await assert.rejects(radarSquare(LAT, LON, area, latest, 0, 0), /upstream_500/);
+await assert.rejects(radarSquare(LAT, LON, area, latest, 0, 0), RadarBusyError);
+assert.equal(squareCalls, 1);
+now += 61_000;
+await assert.rejects(radarSquare(LAT, LON, area, latest, 0, 0), /upstream_500/);
+assert.equal(squareCalls, 2, "tried again after the pause");
+// No length header: still stops past 1 MB.
+setRadarDepsForTests({ fetch: async url => url.includes("weather-maps") ? new Response(JSON.stringify({ radar: { past: frames } }), { headers: { "content-type": "application/json" } }) : new Response(new ReadableStream({ start(controller) { for (let i = 0; i < 20; i++) controller.enqueue(new Uint8Array(100_000)); controller.close(); } }), { headers: { "content-type": "image/png" } }) });
+await assert.rejects(radarSquare(LAT, LON, area, latest, 0, 0), /upstream_size/);
 // The frame list fails: the last one (under 30 minutes old) still answers.
 let listUp = true;
 setRadarDepsForTests({ fetch: async url => listUp ? new Response(JSON.stringify({ radar: { past: frames } }), { headers: { "content-type": "application/json" } }) : new Response("", { status: 500 }) });

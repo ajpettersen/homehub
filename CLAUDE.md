@@ -262,6 +262,21 @@ a browser signed in to the app. Railway env vars:
   OpenAPI colour enums must list the same colours.
 - `KIOSK_CALENDAR_ICS_URLS` / `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional,
   older) — used only until a parent sets calendars or a place in Settings.
+- **What to wear and the radar** (`lib/weatherWear.ts`, `lib/kioskRadar.ts`,
+  `components/kiosk/KioskRadar.tsx`). The summary's weather carries `wear`
+  (one line for the kids' hours, 7 am–4 pm, the forecast place's clock; from
+  4 pm it's tomorrow's) and `radar` (rain or snow likely within 3 hours, wet
+  now, or a thunderstorm within 6). Both are fixed rules with thresholds in
+  `test:weather-wear`, never AI, and "what should I wear" by voice says the
+  same line (topic `wear`, never sent to the AI). The radar is RainViewer's
+  free tier (personal use; since 2026: past two hours only, no forecast, zoom
+  7, one colour scheme, 100 requests a minute per address, credit required)
+  over OpenStreetMap squares. **Both are fetched by the server and passed
+  through** (`/api/kiosk/radar*`), so the tablet never contacts them and never
+  gets a latitude or longitude, only a grid of squares around home; only that
+  grid and the last hour's frames can be asked for (no open proxy). Squares
+  are cached and upstream calls capped per minute for the whole server. Test:
+  `test:kiosk-radar`.
 - Weather shows only on Home (pictures plus one word, no rain percentages),
   by part of day, plus an optional recess time with what to wear
   (`components/kiosk/KioskWeather.tsx`). School lunch comes from Nutrislice

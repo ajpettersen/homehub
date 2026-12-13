@@ -37,7 +37,7 @@ const RADAR_STYLE = "2/1_1";
 const RAINVIEWER_LIST = "https://api.rainviewer.com/public/weather-maps.json";
 const RAINVIEWER_TILES = "https://tilecache.rainviewer.com";
 const OSM_TILES = "https://tile.openstreetmap.org";
-/** OpenStreetMap asks apps to say who they are. Generic: no household or person in it. */
+/** OpenStreetMap asks apps to say who they are. Generic on purpose: no household, person or account in it. */
 const USER_AGENT = "HomeHub-wall-screen/1.0 (family dashboard; tiles cached server-side)";
 
 const LIST_TTL_MS = 5 * 60_000;
@@ -65,6 +65,7 @@ export function setRadarDepsForTests(deps: { fetch?: FetchLike; now?: () => numb
   if (deps.now) clock = deps.now;
   frameList = null;
   tileCache.clear();
+  recentFailures.clear();
   cacheBytes = 0;
   sent.rainviewer.length = 0;
   sent.osm.length = 0;
@@ -185,10 +186,30 @@ async function upstream(host: keyof typeof PER_MINUTE, url: string, type: string
   if (!response.ok) throw new Error(`upstream_${response.status}`);
   if (!(response.headers.get("content-type") ?? "").startsWith(type)) throw new Error("upstream_type");
   if (Number(response.headers.get("content-length") ?? 0) > MAX_TILE_BYTES) throw new Error("upstream_size");
-  const body = new Uint8Array(await response.arrayBuffer());
-  if (body.byteLength > MAX_TILE_BYTES) throw new Error("upstream_size");
+  // Read at most MAX_TILE_BYTES, even when no length was given.
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("upstream_empty");
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_TILE_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("upstream_size");
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength; }
   return body;
 }
+
+/** A square that just failed isn't asked for again for a minute, so retries can't use up the shared per-minute cap. */
+const FAILURE_PAUSE_MS = 60_000;
+const recentFailures = new Map<string, number>();
 
 async function cachedSquare(host: keyof typeof PER_MINUTE, url: string, ttl: number): Promise<Uint8Array> {
   const hit = tileCache.get(url);
@@ -199,7 +220,17 @@ async function cachedSquare(host: keyof typeof PER_MINUTE, url: string, ttl: num
   }
   const running = tileFetches.get(url);
   if (running) return running;
-  const fetching = upstream(host, url, "image/png").then(body => {
+  const failedAt = recentFailures.get(url);
+  if (failedAt !== undefined && clock() - failedAt < FAILURE_PAUSE_MS) throw new RadarBusyError();
+  recentFailures.delete(url);
+  const fetching = upstream(host, url, "image/png").catch(err => {
+    // "Busy" spent no request, so it isn't held against the square.
+    if (!(err instanceof RadarBusyError)) {
+      if (recentFailures.size >= MAX_CACHE_ENTRIES) recentFailures.clear();
+      recentFailures.set(url, clock());
+    }
+    throw err;
+  }).then(body => {
     const old = tileCache.get(url);
     if (old) { cacheBytes -= old.body.byteLength; tileCache.delete(url); }
     tileCache.set(url, { at: clock(), ttl, body });
