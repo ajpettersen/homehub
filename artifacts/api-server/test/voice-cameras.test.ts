@@ -125,7 +125,7 @@ assert.equal(cameraReply(parseCameraPhrase("show me the driveway", [])!), "That 
 assert.equal(cameraReply(parseCameraPhrase("show me the mudroom", [])!), cameraReply(parseCameraPhrase("show me the driveway", [])!));
 assert.equal(cameraReply(parseCameraPhrase("show me the garage camera", courtOnly)!), cameraReply(noDriveway), "asking with the word camera answers the same");
 // Not taken over: other screens, opening things, music, and places only a camera word makes a camera.
-for (const said of ["show me the calendar", "open the garage", "open the garage door", "play music on the deck", "show me the cabin", "who's at the cabin this weekend", "what's for dinner", "remind me to check the mailbox at 5"]) {
+for (const said of ["show me the calendar", "open the garage", "open the garage door", "play music on the deck", "show me the cabin", "who's at the cabin this weekend", "what's for dinner", "remind me to check the mailbox at 5", "check the mailbox", "see the lake", "look at the pool"]) {
   const action = parseVoiceCommand(said, { cameras: courtOnly, roomNames: ["Sport Court", "Deck"] });
   assert.notEqual(action.type === "camera.show" && action.named, true, said);
 }

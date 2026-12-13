@@ -57,7 +57,7 @@ const SMALL_WORDS = /\b(?:the|a|an|my|our|in|at|on|of|from|for|to|please|now|rig
  * wall screen". A fixed list, never the household's other Ring cameras, so the
  * answer is the same whether such a camera exists or not.
  */
-const CAMERA_PLACE = /^(?:(?:cabin|house|home|lake|front|side|garage|basement|kids|baby's|babys|baby)\s)*(?:drive ?way|garage(?: door)?|yard|back ?yard|front yard|side yard|porch|deck|patio|(?:front|side|garage|patio|deck) door|door ?bell|gate|dock|lake ?side|lake|nursery|baby room|basement|garden|pool|shed|barn|mailbox|street|walkway|sidewalk|entry(?: ?way)?|mudroom|alley)$/;
+const CAMERA_PLACE = /^(?:(?:cabin|house|home|lake|front|side|garage|basement|kids|baby's|babys|baby)\s)*(?:drive ?way|garage(?: door)?|yard|back ?yard|front yard|side yard|porch|deck|patio|(?:front|side|garage|patio|deck) door|door ?bell|gate|dock|lake ?side|nursery|baby room|basement|shed|barn|walkway|entry(?: ?way)?|mudroom|alley)$/;
 /** "Open the garage" isn't a request to look at it. */
 const LOOK = /^(?:show|pull up|bring up|put up|see|look at|check|view|watch|what|who|is )/;
 
