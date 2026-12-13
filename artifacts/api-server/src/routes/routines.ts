@@ -24,7 +24,7 @@ router.get("/routines", async (req, res) => {
     }
     res.json(await listRoutines(db, scope.householdId));
   } catch (err) {
-    req.log.error({ err }, "Failed to list routines");
+    req.log.error({ err: { name: (err as Error)?.name, code: (err as { code?: unknown })?.code } }, "Failed to list routines");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -40,7 +40,7 @@ router.post("/routines", async (req, res) => {
     }
     sendSave(res, await saveRoutine(db, { householdId: scope.householdId, input: parsed.value, by: scope.clerkId }), true);
   } catch (err) {
-    req.log.error({ err }, "Failed to create routine");
+    req.log.error({ err: { name: (err as Error)?.name, code: (err as { code?: unknown })?.code } }, "Failed to create routine");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -61,7 +61,7 @@ router.put("/routines/:id", async (req, res) => {
     }
     sendSave(res, await saveRoutine(db, { householdId: scope.householdId, id, input: parsed.value, by: scope.clerkId }), false);
   } catch (err) {
-    req.log.error({ err }, "Failed to update routine");
+    req.log.error({ err: { name: (err as Error)?.name, code: (err as { code?: unknown })?.code } }, "Failed to update routine");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -81,7 +81,7 @@ router.delete("/routines/:id", async (req, res) => {
     }
     res.status(204).end();
   } catch (err) {
-    req.log.error({ err }, "Failed to delete routine");
+    req.log.error({ err: { name: (err as Error)?.name, code: (err as { code?: unknown })?.code } }, "Failed to delete routine");
     res.status(500).json({ error: "Internal server error" });
   }
 });

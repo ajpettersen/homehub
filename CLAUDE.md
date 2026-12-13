@@ -101,7 +101,9 @@ bonus chore (see "Chores" below), looking at a Ring camera a parent allowed
 for the screen (live video only, by voice or the Cameras tile, which lists
 only those cameras' names; see "Ring" below), checking off
 a chore (paid chores still wait for a parent's approval in the app), asking
-for a reward with points (spends nothing until a parent approves), tapping
+for a reward with points (spends nothing until a parent approves), ticking a
+step of a kid's routine (`routes/kioskRoutines.ts`; a finished routine pays
+its points once a day, no approval: the owner chose that), tapping
 Done on today's reminder, controlling music playback, and, by voice only,
 adding a one-off reminder for today or any of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
