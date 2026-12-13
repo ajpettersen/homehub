@@ -168,7 +168,7 @@ export function SchoolCalendarSection() {
         <p className="text-sm text-muted-foreground">School calendars aren't switched on yet: the database needs an update first.</p>
       ) : data.calendars.length < data.maxCalendars ? (
         <form className="grid gap-2 rounded-xl border border-dashed border-border p-4" onSubmit={event => { event.preventDefault(); void add(); }}>
-          <Input value={label} onChange={event => setLabel(event.target.value)} placeholder="Name, like Clear Springs or Brody's school" aria-label="School calendar name" maxLength={40} className="h-11" />
+          <Input value={label} onChange={event => setLabel(event.target.value)} placeholder="Name, like Clear Springs" aria-label="School calendar name" maxLength={40} className="h-11" />
           <Input value={url} onChange={event => setUrl(event.target.value)} placeholder="webcal://… or https://….ics" aria-label="School calendar link" className="h-11" autoComplete="off" spellCheck={false} />
           <Button type="submit" className="h-11 justify-self-start" disabled={busy !== null || !label.trim() || !url.trim()}>
             {busy === "add" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
@@ -179,6 +179,10 @@ export function SchoolCalendarSection() {
       ) : (
         <p className="text-sm text-muted-foreground">That's the most HomeHub reads ({data.maxCalendars}).</p>
       )}
+
+      {/* Right under the add form, so a phone sees the answer without scrolling. */}
+      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
+      {saved && <p role="status" className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">{saved}</p>}
 
       {data.calendars.length > 0 && data.departures.length > 0 && (
         <div className="space-y-2">
@@ -199,8 +203,6 @@ export function SchoolCalendarSection() {
         </div>
       )}
 
-      {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
-      {saved && <p role="status" className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">{saved}</p>}
     </div>
   );
 }
