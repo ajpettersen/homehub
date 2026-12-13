@@ -130,6 +130,10 @@ public class PairActivity extends Activity {
         level.setMax(audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
         level.setProgress(audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
         level.setMinimumHeight(dp(56));
+        android.content.res.ColorStateList green = android.content.res.ColorStateList.valueOf(Color.rgb(46, 107, 94));
+        level.setProgressTintList(green);
+        level.setThumbTintList(green);
+        level.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(200, 210, 206)));
         level.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(android.widget.SeekBar bar, int value, boolean fromUser) {
