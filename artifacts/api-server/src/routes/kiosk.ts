@@ -34,7 +34,7 @@ import { getKioskWeather } from "../lib/kioskFeeds";
 import { withWearAndRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
-import { getSchoolSettings, getScreenLunches } from "../lib/schoolLunch";
+import { getSchoolSettings, getScreenLunches, recessTimesFor } from "../lib/schoolLunch";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete, reopenDueChoresIn } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
@@ -189,8 +189,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const school = getSchoolSettings(scope.householdId)
       .then(async settings => ({
         recess: settings.recess,
-        // Up to two recess times (the forecast's recess slot); older screens read only `recess`.
-        recesses: settings.recesses,
+        // Each kid's recess times (the school morning card), filled in below once the family is loaded.
+        settings,
         lunches: settings.lunchMenus.length ? await getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1)) : [],
         // Absent when no school calendar is set up (the screen keeps its old rules).
         ...((await schoolCalendar).days ? { days: (await schoolCalendar).days! } : {}),
@@ -327,7 +327,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekEnd,
       // Plus what to wear (7 am–4 pm) and whether to offer the radar (lib/weatherWear.ts).
       weather: weather ? withWearAndRadar(weather) : null,
-      school: await school,
+      // Each kid's recess times go out as first name, colour and "HH:MM" only, for kids that have one.
+      school: await school.then(found => {
+        if (!found) return null;
+        const { settings, ...rest } = found;
+        const kidRecesses = members.filter(member => member.role === "child").flatMap(member => {
+          const { times } = recessTimesFor(settings, member.id);
+          return times.length ? [{ name: member.name, color: member.color, times }] : [];
+        });
+        return { ...rest, kidRecesses };
+      }),
       // Whether leaving the wall screen asks for a PIN (never the PIN itself).
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.

@@ -4,23 +4,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 
-interface Recess { label: string; time: string }
+/** One kid's recess times; `inherited`: the household's older single time, until someone saves. */
+interface KidRecess { memberId: number; name: string; color: string | null; times: string[]; inherited: boolean }
 interface School {
-  recess: Recess | null;
-  /** Up to maxRecesses (older servers: missing, use `recess`). */
-  recesses?: Recess[];
-  /** Nothing saved: the 11:30 default is showing. */
-  recessDefault?: boolean;
+  kidRecesses?: KidRecess[];
   maxRecesses?: number;
   lunchMenus: Array<{ label: string; url: string; school: string | null }>;
   maxLunchMenus: number;
 }
 interface LunchSample { date: string; entrees: string[] }
-
-/** Every recess the server has, from older servers too (one `recess`). */
-function recessesOf(school: School): Recess[] {
-  return school.recesses ?? (school.recess ? [school.recess] : []);
-}
 
 async function errorFrom(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null) as { error?: string } | null;
@@ -33,17 +25,17 @@ function timeLabel(time: string): string {
 }
 
 /**
- * Settings → Calendar & weather: school things for the wall screen. A recess
- * time (shown with the weather at that hour, with what to wear) and the kids'
- * Nutrislice lunch menus (shown on Home on school-day mornings).
+ * Settings → Calendar & weather: school things for the wall screen. Each kid's
+ * recess times and the kids' Nutrislice lunch menus, shown together on Home's
+ * school morning card (school days, from an hour before the bus until it leaves).
  */
 export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) {
   const [school, setSchool] = useState<School | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  // One or two recess rows being edited; the second is optional.
-  const [recessRows, setRecessRows] = useState<Recess[]>([{ label: "", time: "11:30" }]);
+  // Each kid's recess times being edited (up to maxRecesses each).
+  const [kidRows, setKidRows] = useState<KidRecess[]>([]);
   const [menuLabel, setMenuLabel] = useState("");
   const [menuUrl, setMenuUrl] = useState("");
   /** The same school's lunch menu, offered when a breakfast link was pasted. */
@@ -55,7 +47,7 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
       if (!response.ok) throw new Error(await errorFrom(response, "Couldn't load the wall screen's school settings."));
       const body = await response.json() as School;
       setSchool(body);
-      setRecessRows(recessesOf(body).length ? recessesOf(body).map(recess => ({ ...recess })) : [{ label: "", time: "11:30" }]);
+      setKidRows((body.kidRecesses ?? []).map(kid => ({ ...kid, times: [...kid.times] })));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't load the wall screen's school settings.");
     }
@@ -78,12 +70,13 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
     }
   };
 
-  const saveRecess = (clear = false) => run("recess", () => fetch("/api/household/kiosk-school/recess", {
+  const saveRecesses = () => run("recess", () => fetch("/api/household/kiosk-school/kid-recesses", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ recesses: clear ? [] : recessRows.filter(row => row.time).map(row => ({ label: row.label.trim(), time: row.time })) }),
-  }), "Couldn't save the recess time.", () => { setSaved(clear ? "Recess weather is off." : "Saved."); });
-  const setRow = (index: number, change: Partial<Recess>) => setRecessRows(rows => rows.map((row, at) => at === index ? { ...row, ...change } : row));
+    body: JSON.stringify({ kids: kidRows.map(kid => ({ memberId: kid.memberId, times: kid.times.filter(Boolean) })) }),
+  }), "Couldn't save the recess times.", () => { setSaved("Saved."); });
+  const setTimes = (memberId: number, change: (times: string[]) => string[]) =>
+    setKidRows(rows => rows.map(row => row.memberId === memberId ? { ...row, times: change(row.times) } : row));
 
   const addMenu = (url = menuUrl) => {
     setSuggestedUrl(null);
@@ -130,50 +123,48 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   );
 
   if (part === "recess") {
-    const current = recessesOf(school);
-    const max = school.maxRecesses ?? 1;
-    const changed = school.recessDefault
-      || recessRows.length !== current.length
-      || recessRows.some((row, index) => row.time !== current[index]?.time || row.label.trim() !== (current[index]?.label ?? ""));
+    const max = school.maxRecesses ?? 2;
+    const original = school.kidRecesses ?? [];
+    const changed = kidRows.some((row, index) => row.inherited || row.times.join() !== (original[index]?.times ?? []).join());
+    const inherited = original.find(kid => kid.inherited);
     return (
-      <div className="space-y-4">
+      <div className="space-y-3">
         <p className="text-sm text-muted-foreground">
-          On school days the wall screen's forecast shows the weather at recess, like
-          "Recess · 11:30 · 34°, feels like 28°", until recess is over. It needs a weather place above.
+          On school days, from an hour before the bus until it leaves, Home shows each kid&apos;s recess weather with
+          their lunch, like &ldquo;Brody · Recess 11:30 · 34°, feels like 28°&rdquo;. Kids with no time get no line. It needs a weather place above.
         </p>
-        <form className="space-y-2" onSubmit={event => { event.preventDefault(); void saveRecess(); }}>
-          {recessRows.map((row, index) => (
-            <div key={index} className="grid gap-2 sm:grid-cols-[1fr_10rem_auto]">
-              <Input value={row.label} onChange={event => setRow(index, { label: event.target.value })} placeholder={index === 0 ? "Name, like Recess" : "Name, like Afternoon recess"} aria-label={`Recess ${index + 1} name`} maxLength={40} className="h-11" />
-              <Input type="time" value={row.time} onChange={event => setRow(index, { time: event.target.value })} aria-label={`Recess ${index + 1} time`} className="h-11" required />
-              {index > 0 ? (
-                <Button type="button" variant="ghost" className="h-11" onClick={() => setRecessRows(rows => rows.filter((_, at) => at !== index))} aria-label="Remove the second recess">
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              ) : <span className="hidden sm:block sm:w-11" />}
-            </div>
-          ))}
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" className="h-11" disabled={busy !== null || recessRows.some(row => !row.time) || !changed}>
+        {kidRows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Add kids in Family &amp; accounts first.</p>
+        ) : (
+          <form className="space-y-2" onSubmit={event => { event.preventDefault(); void saveRecesses(); }}>
+            {kidRows.map(kid => (
+              <div key={kid.memberId} className="flex flex-wrap items-center gap-2">
+                <span className="flex h-11 w-28 shrink-0 items-center truncate font-medium">{kid.name}</span>
+                {kid.times.map((time, index) => (
+                  <span key={index} className="flex items-center gap-1">
+                    <Input type="time" value={time} onChange={event => setTimes(kid.memberId, times => times.map((value, at) => at === index ? event.target.value : value))}
+                      aria-label={`${kid.name}'s recess ${index + 1}`} className="h-11 w-36" required />
+                    <Button type="button" variant="ghost" className="h-11 px-2" onClick={() => setTimes(kid.memberId, times => times.filter((_, at) => at !== index))} aria-label={`Remove ${kid.name}'s recess ${index + 1}`}>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </span>
+                ))}
+                {kid.times.length < max && (
+                  <Button type="button" variant="outline" className="h-11" onClick={() => setTimes(kid.memberId, times => [...times, times.length ? "13:30" : "11:30"])}>
+                    <Plus className="mr-2 h-4 w-4" /> {kid.times.length ? "Second recess" : "Recess time"}
+                  </Button>
+                )}
+              </div>
+            ))}
+            {inherited && (
+              <p className="text-sm text-muted-foreground">
+                Filled in from the household&apos;s recess time ({timeLabel(inherited.times[0])}). Save to keep it per kid.
+              </p>
+            )}
+            <Button type="submit" className="h-11" disabled={busy !== null || kidRows.some(kid => kid.times.some(time => !time)) || !changed}>
               {busy === "recess" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Timer className="mr-2 h-4 w-4" />} Save
             </Button>
-            {recessRows.length < max && (
-              <Button type="button" variant="outline" className="h-11" onClick={() => setRecessRows(rows => [...rows, { label: "", time: "13:30" }])}>
-                <Plus className="mr-2 h-4 w-4" /> Add a second recess
-              </Button>
-            )}
-          </div>
-        </form>
-        {current.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-muted/40 px-4 py-3">
-            <span className="flex-1 text-sm">
-              Showing {current.map((recess, index) => <span key={recess.time}>{index > 0 && " and "}<strong>{recess.label}</strong> at <strong>{timeLabel(recess.time)}</strong></span>)}
-              {school.recessDefault && " (the default, since school lunch menus are set)"}
-            </span>
-            <Button type="button" variant="ghost" size="sm" onClick={() => void saveRecess(true)} disabled={busy !== null}>Turn off</Button>
-          </div>
-        ) : (
-          <p className="text-sm text-muted-foreground">Recess weather is off.</p>
+          </form>
         )}
         {messages}
       </div>

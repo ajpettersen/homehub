@@ -45,9 +45,10 @@ import { FAMILY_ID, PEOPLE_KEY_PATTERN } from "../lib/calendarPeople";
 import { FamilyColorNeedsMigration, HEX_COLOR, clearFamilyColor, getFamilyColor, getFamilyColorSetting, saveFamilyColor } from "../lib/familyColor";
 import { explainMergeError, likelyDuplicates, mergeMembers, previewMemberMerge, type MergeOptions, type MergePlan, type MergeSignIn } from "../lib/memberMerge";
 import { householdPeople, peopleAssigner } from "../lib/calendarPeopleService";
+import { KIDS_BY_AGE } from "../lib/chorePoints";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
 import {
-  MAX_LUNCH_MENUS, RECESS_TIME, fetchLunchWeek, getSchoolSettings, lunchMenuOf, lunchWeekKind, nutrisliceWebUrl, parseNutrisliceUrl, saveLunchMenus, saveRecesses, MAX_RECESSES, type Recess, type SchoolSettings,
+  MAX_LUNCH_MENUS, RECESS_TIME, fetchLunchWeek, getSchoolSettings, lunchMenuOf, lunchWeekKind, nutrisliceWebUrl, parseNutrisliceUrl, saveLunchMenus, saveKidRecesses, recessTimesFor, cleanRecessTimes, KidRecessesNotReady, MAX_KID_RECESSES, type SchoolSettings,
 } from "../lib/schoolLunch";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { saveSeriesSettings } from "../lib/calendarSeriesSettings";
@@ -955,12 +956,19 @@ const LUNCH_PROBLEM_MESSAGES: Record<CalendarProblem, string> = {
   failed: "Couldn't read that menu. Try again in a minute.",
 };
 
-function describeSchool(settings: SchoolSettings) {
+/** The household's kids, oldest first (the same order as the wall screen). */
+function householdKids(householdId: number) {
+  return db.select({ id: familyMembersTable.id, name: familyMembersTable.name, color: familyMembersTable.color })
+    .from(familyMembersTable)
+    .where(and(eq(familyMembersTable.householdId, householdId), eq(familyMembersTable.role, "child")))
+    .orderBy(...KIDS_BY_AGE);
+}
+
+function describeSchool(settings: SchoolSettings, kids: Array<{ id: number; name: string; color: string | null }>) {
   return {
-    recess: settings.recess,
-    recesses: settings.recesses,
-    recessDefault: settings.recessDefault,
-    maxRecesses: MAX_RECESSES,
+    // Each kid's recess times; `inherited` means it's the household's older single time until someone saves.
+    kidRecesses: kids.map(kid => ({ memberId: kid.id, name: kid.name, color: kid.color, ...recessTimesFor(settings, kid.id) })),
+    maxRecesses: MAX_KID_RECESSES,
     lunchMenus: settings.lunchMenus.map(menu => {
       const parsed = parseNutrisliceUrl(menu.url);
       return { label: menu.label, url: parsed ? nutrisliceWebUrl(parsed) : menu.url, school: parsed?.school ?? null };
@@ -969,12 +977,13 @@ function describeSchool(settings: SchoolSettings) {
   };
 }
 
-/** GET /api/household/kiosk-school — the recess time and lunch menus the wall screen shows. */
+/** GET /api/household/kiosk-school — each kid's recess times and the lunch menus the wall screen shows. */
 router.get("/household/kiosk-school", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
-    res.json(describeSchool(await getSchoolSettings(scope.householdId)));
+    const [settings, kids] = await Promise.all([getSchoolSettings(scope.householdId), householdKids(scope.householdId)]);
+    res.json(describeSchool(settings, kids));
   } catch (err) {
     req.log.error({ errName: (err as Error)?.name }, "Failed to load wall screen school settings");
     res.status(500).json({ error: "Internal server error" });
@@ -982,35 +991,41 @@ router.get("/household/kiosk-school", async (req, res) => {
 });
 
 /**
- * PUT /api/household/kiosk-school/recess {recesses: [{label, time: "HH:MM"}, …]}
- * (at most two; an empty list turns recess off). The older {label, time} and
- * {time: null} bodies still work.
+ * PUT /api/household/kiosk-school/kid-recesses {kids: [{memberId, times: ["HH:MM", …]}]}
+ * Every kid's recess times at once (at most two each; an empty list means no
+ * recess line for that kid). Only the household's own kids.
  */
-router.put("/household/kiosk-school/recess", async (req, res) => {
+router.put("/household/kiosk-school/kid-recesses", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
-    const body = req.body ?? {};
-    const asked: unknown[] = Array.isArray(body.recesses) ? body.recesses : body.time === null ? [] : [{ label: body.label, time: body.time }];
-    if (asked.length > MAX_RECESSES) {
-      res.status(400).json({ error: `At most ${MAX_RECESSES} recess times.` });
+    const asked: unknown = req.body?.kids;
+    if (!Array.isArray(asked) || asked.length > 30) {
+      res.status(400).json({ error: "Send each kid's recess times." });
       return;
     }
-    const recesses: Recess[] = [];
+    const kidIds = new Set((await householdKids(scope.householdId)).map(kid => kid.id));
+    const kidRecesses: Record<string, string[]> = {};
     for (const item of asked) {
-      const { label, time } = (item ?? {}) as { label?: unknown; time?: unknown };
-      if (typeof time !== "string" || !RECESS_TIME.test(time)) {
-        res.status(400).json({ error: "Pick a time for recess." });
+      const { memberId, times } = (item ?? {}) as { memberId?: unknown; times?: unknown };
+      if (typeof memberId !== "number" || !kidIds.has(memberId)) {
+        res.status(400).json({ error: "That isn't one of the household's kids." });
         return;
       }
-      const name = typeof label === "string" ? label.replace(/\s+/g, " ").trim().slice(0, 40) : "";
-      recesses.push({ label: name || "Recess", time });
+      if (!Array.isArray(times) || times.length > MAX_KID_RECESSES || times.some(time => typeof time !== "string" || !RECESS_TIME.test(time))) {
+        res.status(400).json({ error: `Pick up to ${MAX_KID_RECESSES} recess times.` });
+        return;
+      }
+      kidRecesses[String(memberId)] = cleanRecessTimes(times);
     }
-    recesses.sort((a, b) => a.time.localeCompare(b.time));
-    await saveRecesses(scope.householdId, recesses);
+    await saveKidRecesses(scope.householdId, kidRecesses);
     res.json({ ok: true });
   } catch (err) {
-    req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to save the recess time");
+    if (err instanceof KidRecessesNotReady) {
+      res.status(503).json({ code: "not_ready", error: "Recess times per kid aren't switched on yet (a database update is needed)." });
+      return;
+    }
+    req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to save recess times");
     res.status(500).json({ error: "Internal server error" });
   }
 });

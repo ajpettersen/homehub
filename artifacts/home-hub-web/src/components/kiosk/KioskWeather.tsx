@@ -1,8 +1,8 @@
 /**
  * The wall screen's weather, made for kids to read: plain pictures (a sun, a
  * cloud, rain drops, snowflakes), one word, and the temperature. Home shows
- * it now, and for the morning, midday and evening, with recess in the middle
- * on school days (forecastPlan.ts). No percentages.
+ * it now, and for the morning, midday and evening (folded away unless it
+ * matters, forecastPlan.ts). No percentages.
  */
 import type { DayPart } from "./forecastPlan";
 export type { DayPart } from "./forecastPlan";
@@ -135,7 +135,7 @@ export function WeatherPicture({ code, isDay = true, className = "h-12 w-12" }: 
 }
 
 // ---------------------------------------------------------------------------
-// Parts of the day and recess
+// Parts of the day
 // ---------------------------------------------------------------------------
 
 const PARTS = [
@@ -191,7 +191,7 @@ export const NEXT_DAYS_HEIGHT = 120;
 /** What the bigger parts add to a stretched card, at their smallest. */
 export const FILL_PARTS_EXTRA = PARTS_HEIGHT_BIG - PARTS_HEIGHT;
 
-/** Morning, midday and evening (today's, then tomorrow's once they're over); on school days recess is the middle one. */
+/** Morning, midday and evening (today's, then tomorrow's once they're over). */
 export function TodayWeather({ parts, glass, height, fill = false, days = [] }: {
   parts: DayPart[]; glass: string;
   /** Its own height, or the least it takes when it fills. */
@@ -210,13 +210,13 @@ export function TodayWeather({ parts, glass, height, fill = false, days = [] }: 
       <ul className={`grid w-full gap-2 text-center ${big ? "" : "shrink-0"}`} style={{ ...(big ? { flex: "3 1 0", minHeight: PARTS_HEIGHT_BIG } : { height: PARTS_HEIGHT }), gridTemplateColumns: `repeat(${Math.max(1, parts.length)}, minmax(0, 1fr))` }}>
         {parts.map(part => (
           // Recess stands out a little (a sky tint): it's what the kids look for.
-          <li key={part.key} className={`flex min-w-0 flex-col items-center justify-center rounded-2xl ${part.recess ? "bg-sky-500/12 ring-1 ring-sky-500/25 dark:bg-sky-400/15" : ""}`}>
+          <li key={part.key} className="flex min-w-0 flex-col items-center justify-center rounded-2xl">
             {/* Plain case, not spaced capitals: "Tomorrow morning" has to fit a third of a landscape column. */}
-            <p className={`w-full truncate px-1 font-medium leading-tight ${part.recess ? "text-sky-800 dark:text-sky-200" : "text-muted-foreground"} ${big ? "text-[clamp(1rem,3.2cqh,1.375rem)]" : "text-base"}`}>{part.label}</p>
+            <p className={`w-full truncate px-1 font-medium leading-tight text-muted-foreground ${big ? "text-[clamp(1rem,3.2cqh,1.375rem)]" : "text-base"}`}>{part.label}</p>
             <WeatherPicture code={part.code} isDay={part.isDay} className={big ? "my-1 h-[clamp(4rem,20cqh,7rem)] w-[clamp(4rem,20cqh,7rem)]" : "my-0.5 h-11 w-11"} />
             <p className={`font-serif font-medium leading-none tabular-nums ${big ? "text-[clamp(2.25rem,10cqh,4rem)]" : "text-2xl"}`}>{part.tempF}°</p>
             <p className={`mt-1 w-full truncate px-1 ${big ? "text-[clamp(1.125rem,3.4cqh,1.5rem)]" : "text-base"}`}>
-              {part.recess && part.feelsLikeF !== undefined && part.feelsLikeF !== part.tempF ? `feels like ${part.feelsLikeF}°` : weatherWord(part.code, part.isDay)}
+              {weatherWord(part.code, part.isDay)}
             </p>
           </li>
         ))}

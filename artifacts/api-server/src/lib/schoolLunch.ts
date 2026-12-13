@@ -231,19 +231,16 @@ export async function getScreenLunches(menus: KioskLunchMenu[], today: string, t
 
 export interface Recess { label: string; time: string }
 export interface SchoolSettings {
-  /** The first recess (older screens read only this one). */
+  /** The household's older single recess time (before per-kid times); kids with no entry of their own use it. */
   recess: Recess | null;
-  /** Every recess, earliest first, at most MAX_RECESSES. */
-  recesses: Recess[];
-  /** No recess was saved and none turned off: the 11:30 default is showing. */
-  recessDefault: boolean;
+  /** Each kid's own recess times by family member id; a missing kid falls back to `recess`, [] means none. */
+  kidRecesses: Record<string, string[]>;
   lunchMenus: KioskLunchMenu[];
 }
 
 export const RECESS_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-export const MAX_RECESSES = 2;
-/** What a household with school lunch menus and no recess saved gets. */
-export const DEFAULT_RECESS: Recess = { label: "Recess", time: "11:30" };
+/** Recess times per kid. */
+export const MAX_KID_RECESSES = 2;
 
 /** Postgres's error code, also when Drizzle wraps the error (DrizzleQueryError keeps it on `cause`). */
 function pgCode(err: unknown): string | undefined {
@@ -252,17 +249,13 @@ function pgCode(err: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
-type SchoolRow = {
-  recessLabel: string | null; recessTime: string | null;
-  recess2Label?: string | null; recess2Time?: string | null; recessOff?: boolean;
-  lunchMenus: KioskLunchMenu[] | null;
-};
+type SchoolRow = { recessLabel: string | null; recessTime: string | null; kidRecesses?: unknown; lunchMenus: KioskLunchMenu[] | null };
 
 function readRow(householdId: number): Promise<SchoolRow | null> {
   const where = eq(kioskSchoolSettingsTable.householdId, householdId);
   return db.select().from(kioskSchoolSettingsTable).where(where).then(rows => rows[0] ?? null)
     .catch(err => {
-      // Before migration 0098: the columns it adds are missing, so read the older ones.
+      // Before migration 0099: kid_recesses is missing, so read the older columns.
       if (pgCode(err) !== "42703") throw err;
       return db.select({
         recessLabel: kioskSchoolSettingsTable.recessLabel,
@@ -270,6 +263,22 @@ function readRow(householdId: number): Promise<SchoolRow | null> {
         lunchMenus: kioskSchoolSettingsTable.lunchMenus,
       }).from(kioskSchoolSettingsTable).where(where).then(rows => rows[0] ?? null);
     });
+}
+
+/** Up to MAX_KID_RECESSES valid times, earliest first, no repeats. */
+export function cleanRecessTimes(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const times = value.filter((time): time is string => typeof time === "string" && RECESS_TIME.test(time));
+  return [...new Set(times)].sort().slice(0, MAX_KID_RECESSES);
+}
+
+function cleanKidRecesses(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [id, times] of Object.entries(value as Record<string, unknown>)) {
+    if (/^\d{1,9}$/.test(id)) out[id] = cleanRecessTimes(times);
+  }
+  return out;
 }
 
 /** What a parent set, or nothing (also before migration 0066 runs). */
@@ -283,44 +292,40 @@ export async function getSchoolSettings(householdId: number): Promise<SchoolSett
   const lunchMenus = Array.isArray(row?.lunchMenus)
     ? row!.lunchMenus.filter(menu => typeof menu?.label === "string" && typeof menu?.url === "string").slice(0, MAX_LUNCH_MENUS)
     : [];
-  const saved = [
-    [row?.recessLabel, row?.recessTime],
-    [row?.recess2Label, row?.recess2Time],
-  ].flatMap(([label, time]) => time && RECESS_TIME.test(time) ? [{ label: label?.trim() || "Recess", time }] : [])
-    .sort((a, b) => a.time.localeCompare(b.time));
-  // The default only for a household that has school (lunch menus) and never turned recess off.
-  const recessDefault = saved.length === 0 && !row?.recessOff && lunchMenus.length > 0;
-  const recesses = recessDefault ? [DEFAULT_RECESS] : saved;
-  return { recess: recesses[0] ?? null, recesses, recessDefault, lunchMenus };
+  const recess = row?.recessTime && RECESS_TIME.test(row.recessTime) ? { label: row.recessLabel?.trim() || "Recess", time: row.recessTime } : null;
+  return { recess, kidRecesses: cleanKidRecesses(row?.kidRecesses), lunchMenus };
 }
 
-/** Saves up to MAX_RECESSES recess times; none means recess is off (no default either). */
-export async function saveRecesses(householdId: number, recesses: Recess[]): Promise<void> {
-  const [first, second] = recesses;
-  const values = {
-    recessLabel: first?.label ?? null, recessTime: first?.time ?? null,
-    recess2Label: second?.label ?? null, recess2Time: second?.time ?? null,
-    recessOff: recesses.length === 0,
-  };
+/** Each kid's recess times: their own, else the household's older single time, else none. */
+export function recessTimesFor(settings: Pick<SchoolSettings, "recess" | "kidRecesses">, memberId: number): { times: string[]; inherited: boolean } {
+  const own = settings.kidRecesses[String(memberId)];
+  if (own) return { times: own, inherited: false };
+  return { times: settings.recess ? [settings.recess.time] : [], inherited: !!settings.recess };
+}
+
+/**
+ * Saves every kid's recess times at once (the Settings list sends them all),
+ * so from then on no kid falls back to the household's older time.
+ */
+export async function saveKidRecesses(householdId: number, kidRecesses: Record<string, string[]>): Promise<void> {
   try {
-    await db.insert(kioskSchoolSettingsTable).values({ householdId, ...values })
-      .onConflictDoUpdate({ target: kioskSchoolSettingsTable.householdId, set: { ...values, updatedAt: sql`now()` } });
+    await db.insert(kioskSchoolSettingsTable).values({ householdId, kidRecesses })
+      .onConflictDoUpdate({ target: kioskSchoolSettingsTable.householdId, set: { kidRecesses, updatedAt: sql`now()` } });
   } catch (err) {
-    // Before migration 0098 only the first recess can be kept.
-    if (pgCode(err) !== "42703") throw err;
-    // Raw SQL: Drizzle's insert names every column, the missing ones too.
-    await db.execute(sql`INSERT INTO kiosk_school_settings (household_id, recess_label, recess_time)
-      VALUES (${householdId}, ${values.recessLabel}, ${values.recessTime})
-      ON CONFLICT (household_id) DO UPDATE SET recess_label = EXCLUDED.recess_label, recess_time = EXCLUDED.recess_time, updated_at = now()`);
+    if (pgCode(err) === "42703") throw new KidRecessesNotReady();
+    throw err;
   }
 }
+
+/** Migration 0099 isn't applied yet: per-kid recess times can't be saved. */
+export class KidRecessesNotReady extends Error { name = "KidRecessesNotReady"; }
 
 export async function saveLunchMenus(householdId: number, lunchMenus: KioskLunchMenu[]): Promise<void> {
   try {
     await db.insert(kioskSchoolSettingsTable).values({ householdId, lunchMenus })
       .onConflictDoUpdate({ target: kioskSchoolSettingsTable.householdId, set: { lunchMenus, updatedAt: sql`now()` } });
   } catch (err) {
-    // Before migration 0098 (Drizzle names its new columns in every insert).
+    // Before migration 0099 (Drizzle names its new columns in every insert).
     if (pgCode(err) !== "42703") throw err;
     await db.execute(sql`INSERT INTO kiosk_school_settings (household_id, lunch_menus)
       VALUES (${householdId}, ${JSON.stringify(lunchMenus)}::jsonb)

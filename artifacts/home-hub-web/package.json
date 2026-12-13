@@ -21,7 +21,8 @@
     "test:kiosk-frame": "node ./test/kiosk-frame.test.mjs",
     "test:kiosk-departures": "node ./test/kiosk-departures.test.mjs",
     "test:kiosk-popups": "node ./test/kiosk-popups.test.mjs",
-    "test:kiosk-forecast": "node ./test/kiosk-forecast.test.mjs"
+    "test:kiosk-forecast": "node ./test/kiosk-forecast.test.mjs",
+    "test:kiosk-school-morning": "node ./test/kiosk-school-morning.test.mjs"
   },
   "devDependencies": {
     "@hookform/resolvers": "^3.10.0",

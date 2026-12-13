@@ -41,7 +41,9 @@ import {
 } from "@/components/kiosk/KioskCalendar";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 import { TodayWeather, WeatherPicture, dayParts, todayWeatherHeight, weatherWord, type KioskWeather } from "@/components/kiosk/KioskWeather";
-import { forecastNotable, recessPart, withRecess } from "@/components/kiosk/forecastPlan";
+import { forecastNotable } from "@/components/kiosk/forecastPlan";
+import { schoolMorning } from "@/components/kiosk/schoolMorning";
+import { SchoolMorningCard, schoolMorningHeight } from "@/components/kiosk/KioskSchoolMorning";
 import { HomePillButton, usePopupsShowing, KioskPopups } from "@/components/kiosk/KioskPopups";
 import { leavePill, leavePopups, rainPopups, routinePill, routinePopups, thermostatPill, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
@@ -54,7 +56,7 @@ import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
 import { HOME_NOW_MAX_ROWS, homeNowHeight, homeNowItems } from "@/lib/kioskHomeNow";
 import { RoutinesSection, openRoutinesLeft, useKioskRoutines, type KioskRoutines } from "@/components/kiosk/KioskRoutines";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
-import { LunchCard, isSchoolDay, lunchCardHeight, lunchesToShow, type KioskSchool } from "@/components/kiosk/KioskLunch";
+import { isSchoolDay, type KioskSchool } from "@/components/kiosk/KioskLunch";
 import { MealsLunchStrip, mealsTabLunch } from "@/components/kiosk/KioskMealsLunch";
 
 interface KioskChore {
@@ -1013,16 +1015,18 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     return result;
   }, [summary.calendar.events, summary.reminders, dueReminderIds, today, tomorrow, now, rowHeight, colors, compact]);
 
-  // School days: today's lunch on school mornings, and the weather at recess in the forecast's middle slot.
+  // School days, from an hour before the bus until it leaves: one card with lunch and each kid's recess weather.
   const schoolDay = isSchoolDay(today, summary.calendar.events, summary.school);
-  const lunches = lunchesToShow(summary.school, today, now, schoolDay);
-  const lunchHeight = lunchCardHeight(lunches.length, compact);
-  const recesses = summary.school?.recesses ?? (summary.school?.recess ? [summary.school.recess] : []);
-  const recess = summary.weather ? recessPart(summary.weather.hourly, recesses, today, now, schoolDay) : null;
-  const parts = summary.weather ? withRecess(dayParts(summary.weather, today, tomorrow, now), recess) : [];
-  // The full card only while recess is still ahead, or when rain, snow or a big swing is coming;
-  // otherwise it folds away (the clock's weather already says now, high and low).
-  const fullForecast = parts.length > 0 && (!!recess || forecastNotable(parts, summary.weather?.radar));
+  const morning = schoolMorning({
+    schoolDay, today, now, kids: summary.kids ?? [], kidRecesses: summary.school?.kidRecesses,
+    lunches: summary.school?.lunches ?? [], departures: summary.departures ?? [],
+    hourly: summary.weather?.hourly, wear: (summary.weather as { wear?: { line: string; day: string } | null } | null)?.wear,
+  });
+  const lunchHeight = schoolMorningHeight(morning, compact);
+  const parts = summary.weather ? dayParts(summary.weather, today, tomorrow, now) : [];
+  // The full card only when rain, snow or a big swing is coming; otherwise it
+  // folds away (the clock's weather already says now, high and low).
+  const fullForecast = parts.length > 0 && forecastNotable(parts, summary.weather?.radar);
   const forecastHeight = todayWeatherHeight();
 
   // Small pills on the clock for what's still going on after its pop-up closed.
@@ -1070,7 +1074,9 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   // timers, the Today card, what's coming up (a few rows at most), the
   // forecast while it matters. Whatever's left is photo, or grows the clock.
   // The "now" strip (what to wear, mornings and evenings) comes first, above everything.
-  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"]);
+  // What to wear moves onto the school morning card while it's up.
+  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"])
+    .filter(item => !(morning?.wear && item.key === "wear:today"));
   const stripHeight = homeNowHeight(nowItems.length, HOME_GAP);
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - stripHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileItems = homeTileItems({
@@ -1113,7 +1119,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     showToday = left >= todayHeight + HOME_GAP;
     if (showToday) left -= todayHeight + HOME_GAP;
     showForecast = !fold && left >= forecastHeight + HOME_GAP;
-    showLunch = lunches.length > 0 && contentHeight >= lunchHeight + HOME_GAP + comingUpMin;
+    showLunch = !!morning && contentHeight >= lunchHeight + HOME_GAP + comingUpMin;
     comingUp = fitComingUp(contentHeight - (showLunch ? lunchHeight + HOME_GAP : 0));
   } else if (!compact && rows.length > 0) {
     // Portrait: the clock and (while it matters) the forecast at the top, the cards at the bottom, photo between.
@@ -1122,7 +1128,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     showToday = left >= todayHeight + HOME_GAP + comingUpMin + HOME_GAP;
     if (showToday) left -= todayHeight + HOME_GAP;
     // Lunch first on school mornings: it's what the kids look for.
-    showLunch = lunches.length > 0 && left >= lunchHeight + HOME_GAP + comingUpMin + HOME_GAP;
+    showLunch = !!morning && left >= lunchHeight + HOME_GAP + comingUpMin + HOME_GAP;
     if (showLunch) left -= lunchHeight + HOME_GAP;
     showTiles = portraitTiles.length > 0 && left >= portraitTilesHeight + HOME_GAP + comingUpMin + HOME_GAP;
     if (showTiles) left -= portraitTilesHeight + HOME_GAP;
@@ -1136,7 +1142,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     heroHeight = baseHero + Math.min(Math.max(0, left), Math.round(contentHeight * (HERO_TALL_SHARE.quiet - HERO_TALL_SHARE.busy)));
   } else {
     let left = contentHeight - heroMin;
-    showLunch = lunches.length > 0 && left >= lunchHeight + HOME_GAP;
+    showLunch = !!morning && left >= lunchHeight + HOME_GAP;
     if (showLunch) left -= lunchHeight + HOME_GAP;
     showToday = left >= todayHeight + HOME_GAP;
     if (showToday) left -= todayHeight + HOME_GAP;
@@ -1199,7 +1205,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     </div>
   );
   const forecast = showForecast && <TodayWeather parts={parts} glass={GLASS} height={forecastHeight} />;
-  const lunchCard = showLunch && <LunchCard lunches={lunches} glass={GLASS} compact={compact} height={lunchHeight} />;
+  const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} />;
   // One-column landscape (nothing coming up): the left column's width, not a bar across the screen.
   const todayCard = showToday && (
     <div className="shrink-0" style={shape.wide && !wide ? { maxWidth: (width - HOME_GAP) * 5 / 11 } : undefined}>
