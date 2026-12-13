@@ -233,7 +233,13 @@ const backoff = new Map<number, { until: number; waitMs: number; problem: RingPr
 const unsaved = new Map<number, { refreshToken: string; version: unknown }>();
 
 function sameVersion(a: unknown, b: unknown): boolean {
-  return a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b;
+  if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+  // The database store's version: { at, sealed }.
+  if (typeof a === "object" && a !== null && typeof b === "object" && b !== null) {
+    const x = a as { at?: unknown; sealed?: unknown }, y = b as { at?: unknown; sealed?: unknown };
+    return x.at instanceof Date && y.at instanceof Date && x.at.getTime() === y.at.getTime() && x.sealed === y.sealed;
+  }
+  return a === b;
 }
 
 /** Call after connecting or disconnecting: drops the cached access token and any back-off. */
