@@ -20,7 +20,8 @@ import {
 } from "../src/lib/voiceAi";
 import { AI_LIMITS, SlidingWindowLimiter, takeVoiceSlot } from "../src/lib/voiceLimits";
 import { chooseBrain, claudeBrain, claudeSchema, type MessagesClient } from "../src/lib/voiceBrain";
-import { expectsReply, replyInvitesAnswer, soundsUnfinished } from "../src/lib/voiceConversation";
+import { answerToWhosAsking, expectsReply, replyInvitesAnswer, soundsUnfinished } from "../src/lib/voiceConversation";
+import { GROCERY_WHO_REPLY } from "../src/lib/voiceCommands";
 
 let failures = 0;
 const pending: Array<Promise<void>> = [];
@@ -712,6 +713,18 @@ check("trailing off ('…and also') keeps it listening; a finished sentence does
   assert.equal(expectsReply("Okay, 10 minutes.", "set a timer for 10 minutes"), false);
   assert.equal(expectsReply("Okay.", "x", true), true, "the AI's flag");
   assert.equal(expectsReply("", "and", true), false, "nothing said: nothing to answer");
+});
+
+check("a name answering 'Who's asking?' finishes the grocery ask", () => {
+  const last = { heard: "add Takis to the grocery list.", reply: GROCERY_WHO_REPLY };
+  assert.equal(answerToWhosAsking(last, "Holden", GROCERY_WHO_REPLY), "add Takis to the grocery list for Holden");
+  assert.equal(answerToWhosAsking(last, "It's Holden.", GROCERY_WHO_REPLY), "add Takis to the grocery list for Holden");
+  assert.equal(answerToWhosAsking(last, "Holden is asking", GROCERY_WHO_REPLY), "add Takis to the grocery list for Holden");
+  assert.equal(answerToWhosAsking(last, "Mom, can I have a snack?", GROCERY_WHO_REPLY), null);
+  assert.equal(answerToWhosAsking({ heard: "x", reply: "Tacos tonight." }, "Holden", GROCERY_WHO_REPLY), null, "only after that question");
+  assert.equal(answerToWhosAsking(undefined, "Holden", GROCERY_WHO_REPLY), null);
+  const action = parseVoiceCommand(answerToWhosAsking(last, "Holden", GROCERY_WHO_REPLY)!, { localTime: "16:00" });
+  assert.equal(action.type, "grocery.ask");
 });
 
 check("the say tool has expects_reply and not_for_me", () => {

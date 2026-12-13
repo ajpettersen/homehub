@@ -21,7 +21,7 @@ import { prepareSpeech, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
-import { expectsReply } from "../lib/voiceConversation";
+import { answerToWhosAsking, expectsReply } from "../lib/voiceConversation";
 import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
 import { MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
@@ -1243,7 +1243,9 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     // rooms (not "set a timer"); names from the warmed data are fine for that.
     // Saying the wake name again ("Homie, set a timer") shouldn't stop a plain command matching.
     const wakeName = await getWakeSettings(scope.householdId).then(settings => settings.wakeName).catch(() => null);
-    const plain = stripWakeName(heard, wakeName);
+    // "Who's asking?" answered with just a name: the grocery ask again, with it.
+    const lastTurn = followUp ? recentTurns(scope.householdId).at(-1) : undefined;
+    const plain = stripWakeName(answerToWhosAsking(lastTurn, heard, GROCERY_WHO_REPLY) ?? heard, wakeName);
     const sonos = mightBeAboutRooms(plain) ? await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope)) : null;
     // The household's day of the week (today is its local date), for "remind me Friday".
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();

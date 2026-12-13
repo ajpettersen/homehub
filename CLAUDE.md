@@ -547,19 +547,42 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     turned, regrouped or moved meanwhile; a volume or move from the Music tab
     forgets it (`forgetDuck`). A failed put-back is tried once more.
     A speaker whose volume can't be set is paused, as before.
-  - **A conversation**: after every reply it listens for the next thing
-    without the name, 5 s after an answer (or a reply that asks something),
-    3 s after an action (timer, reminder, chore), up to 5 turns; a follow-up
-    needs 0.25 s of unbroken talking before anything is sent. Nobody speaks:
-    it goes quiet and the sheet is gone. Starting or moving music doesn't
-    listen again (the music would stay lowered), unless the reply asks.
+  - **A conversation ends where it naturally ends.** It listens again
+    without the name (5 s, up to 5 turns; a follow-up needs 0.25 s of
+    unbroken talking before anything is sent) only when the reply expects
+    an answer: it asks or offers something ("Which room?", "Want me to…?",
+    "Who's asking? Say it again…"), the AI's `say` marked
+    `expects_reply`, or the words trailed off ("…and also"). A complete
+    answer or an action that worked ends it; the name or a tap starts a new
+    one. Every `/command` answer carries `expectsReply`
+    (`lib/voiceConversation.ts`; the screen falls back to "ends in ?" for a
+    server that doesn't say). Before (2026-12-13) it listened after every
+    reply, so kitchen talk or the TV was transcribed and answered: on 15
+    scripted exchanges (`dev/voice-conversation-sim.mjs`) the mic was open
+    64 s after replies and 7 room or TV lines were answered, against 30 s
+    and 0 now, with every real answer still heard.
+  - **Ending quietly.** Closing words (`closesConversation`,
+    `lib/kioskConversation.ts`: "thanks", "got it", "good night", "that's
+    it", "nope", "no thanks"…) close everything with a soft chime and send
+    nothing. A bare "ok", "cool" or "perfect" closes too, except right after
+    a question, where it's an answer and goes to the server. "Stop" is not a
+    closing word (it stops the music). In a follow-up, talk plainly for
+    someone else ("Mom, …", "Dad!") or a TV's transcription noise ("thanks
+    for watching") closes with nothing sent (`notForScreen`); anything else
+    goes to `/command` with `followUp: true`, where words nothing
+    understands (pattern or AI, including its "unclear") and the AI's own
+    `say` kind `not_for_me` come back as `not_for_me` with an empty reply:
+    nothing moderated, said or remembered. In a follow-up the AI's last user
+    message starts with a fixed note that it was heard without the name.
+    `not_for_me` next to an action that ran says the action's results.
+    "Who's asking?" answered with just a name ("Holden") is the grocery ask
+    again with that name (`answerToWhosAsking`), pattern only.
   - **The sheet gets out of the way.** An action's sheet closes when its
-    confirmation has been said (1.5 s with sound off); an answer's goes into
-    the follow-up listen, shown only as the Talk button glowing "Anything
-    else?" plus the answer on a small card for 2–5 s; something that didn't
-    work stays about 4 s. Errors close after 7 s (microphone fixes 30 s) or a
-    tap anywhere. "Thanks", "that's all", "never mind" close everything with
-    a soft chime and send nothing.
+    confirmation has been said (1.5 s with sound off), an answer's 2 s after
+    it's said; something that didn't work stays about 4 s. A reply that
+    expects an answer goes into the follow-up listen, shown only as the Talk
+    button glowing "I'm listening" plus the question on a small card for
+    2–5 s. Errors close after 7 s (microphone fixes 30 s) or a tap anywhere.
   - **Then it shows what it did.** When the conversation is over and the
     sheet has closed, the screen switches to the tab for the last thing that
     worked (`lib/kioskVoiceTab.ts`): music and rooms → Music, timers and

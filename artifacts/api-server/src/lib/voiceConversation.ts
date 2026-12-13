@@ -32,3 +32,20 @@ export function expectsReply(reply: string, heard: string, flagged = false): boo
   if (!reply.trim()) return false;
   return flagged || replyInvitesAnswer(reply) || soundsUnfinished(heard);
 }
+
+/**
+ * "Add Takis to the grocery list" → "Who's asking?" → "Holden": the answer
+ * is the name the grocery ask was missing. Returns the ask said again with
+ * the name ("add Takis to the grocery list for Holden"), which then goes
+ * through the ordinary grocery-ask pattern and its checks (a family member's
+ * exact first name, moderation, limits). Null for anything else. Pattern
+ * only: grocery asks have no AI tool.
+ */
+export function answerToWhosAsking(last: { heard: string; reply: string } | undefined, said: string, whoReply: string): string | null {
+  if (!last || last.reply !== whoReply) return null;
+  const name = said.trim()
+    .replace(/^(?:it'?s|it is|i'?m|i am|this is|me,?|for)\s+/i, "")
+    .replace(/(?:\s+(?:here|is asking|asking|wants it))?[\s.!,]*$/i, "");
+  if (!/^[A-Za-z][A-Za-z'-]{1,29}$/.test(name)) return null;
+  return `${last.heard.trim().replace(/[.!?]+$/, "")} for ${name}`;
+}
