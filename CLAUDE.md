@@ -1348,7 +1348,12 @@ record) on every route; connecting and disconnecting need a household admin
     again" for the camera the screen showed in the last 200 s
     (`lib/voiceCameraMemory.ts`, memory only). A camera phrase that names
     none that's allowed is answered with the allowed names ("I can show the
-    sport court here…", `offer` on the action), never sent to the AI; the AI
+    sport court here…", `offer` on the action), never sent to the AI. So is
+    "show me the driveway" (a look cue plus a place from the fixed
+    `CAMERA_PLACE` list, no "camera" needed): "That camera isn't on the wall
+    screen. A parent can turn it on in the HomeHub app." The list is fixed,
+    never the household's other Ring cameras, so the answer is the same
+    whether such a camera exists or not; the AI
     step gets the allowed names as household data and is told to say how to
     ask, since it has no camera tool.
   - **The view outlives everything but the X.** It is drawn by its own React

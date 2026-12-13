@@ -108,7 +108,27 @@ assert.equal(lastCameraShown(8, 2_000), null, "per household");
 assert.equal(lastCameraShown(7, 1_001 + CAMERA_AGAIN_MS), null, "forgotten after a few minutes");
 forgetCamerasShown();
 // A camera the wall screen isn't allowed to show is never in the answer.
-assert.equal(keys("show me the garage"), null);
+assert.deepEqual(keys("show me the garage"), [], "a camera place that isn't allowed: a polite no");
+// "Show me the driveway" with the driveway camera not allowed here: says so, names only the allowed ones, never sent to the AI.
+const courtOnly: VoiceCamera[] = [{ key: "k-court", name: "Sport Court", kind: "camera" }];
+for (const said of ["show me the driveway", "Can you show me the driveway?", "pull up the back yard", "who's at the front door", "check the garage door", "is anyone on the porch", "look at the cabin driveway"]) {
+  const action = parseVoiceCommand(said, { cameras: courtOnly, roomNames: ["Sport Court", "Kitchen"] });
+  assert.equal(action.type, "camera.show", said);
+  assert.deepEqual(action.type === "camera.show" && action.cameras, [], said);
+  assert.equal(action.type === "camera.show" && action.named, true, said);
+  assert.equal(voiceNeedsAi(action, said), false, said);
+}
+const noDriveway = parseCameraPhrase("show me the driveway", courtOnly)!;
+assert.equal(cameraReply(noDriveway), "That camera isn't on the wall screen. A parent can turn it on in the HomeHub app. I can show the sport court.");
+// The same answer whatever cameras the household has: it never says which other cameras exist.
+assert.equal(cameraReply(parseCameraPhrase("show me the driveway", [])!), "That camera isn't on the wall screen. A parent can turn it on in the HomeHub app.");
+assert.equal(cameraReply(parseCameraPhrase("show me the mudroom", [])!), cameraReply(parseCameraPhrase("show me the driveway", [])!));
+assert.equal(cameraReply(parseCameraPhrase("show me the garage camera", courtOnly)!), cameraReply(noDriveway), "asking with the word camera answers the same");
+// Not taken over: other screens, opening things, music, and places only a camera word makes a camera.
+for (const said of ["show me the calendar", "open the garage", "open the garage door", "play music on the deck", "show me the cabin", "who's at the cabin this weekend", "what's for dinner", "remind me to check the mailbox at 5", "check the mailbox", "see the lake", "look at the pool"]) {
+  const action = parseVoiceCommand(said, { cameras: courtOnly, roomNames: ["Sport Court", "Deck"] });
+  assert.notEqual(action.type === "camera.show" && action.named, true, said);
+}
 assert.deepEqual(keys("show me the garage camera"), [], "asked for a camera by name: a polite no, not a guess");
 assert.deepEqual(parseCameraPhrase("show me the garage camera", cameras)?.offer, ["Front Door", "sport court", "Cabin Driveway", "Cabin Lake Side"], "the answer names the ones it can show");
 assert.equal(voiceNeedsAi(parseVoiceCommand("show me the garage camera", { cameras }), "show me the garage camera"), false, "answered plainly, not sent to the AI");
