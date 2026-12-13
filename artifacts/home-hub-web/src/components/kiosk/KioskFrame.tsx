@@ -75,18 +75,39 @@ export function KioskFrame({ frame, asleep, dim, onWake, onBroken }: {
   onWake: () => void;
   onBroken: (photoVersion: string) => void;
 }) {
-  // The photo's shape once it has loaded, kept with its URL so a new photo starts unmeasured.
+  // The photo in the mat, with its shape. A new photo is fetched and decoded
+  // off-screen first, so the old one stays in the mat while the frame fades
+  // out for the change: never an empty mat, even for a moment.
   const [loaded, setLoaded] = useState<{ src: string; ratio: number } | null>(null);
   const [guard, setGuard] = useState(false);
   const src = framePhotoUrl(frame);
-  const ratio = loaded?.src === src ? loaded.ratio : null;
+  const ratio = loaded?.ratio ?? null;
+  const brokenRef = useRef(onBroken);
+  brokenRef.current = onBroken;
+  const { photoVersion } = frame;
+  useEffect(() => {
+    let cancelled = false;
+    const image = new Image();
+    image.decoding = "async";
+    const fail = () => { if (!cancelled) brokenRef.current(photoVersion); };
+    image.onload = () => {
+      const { naturalWidth: width, naturalHeight: height } = image;
+      if (!(width > 0 && height > 0)) { fail(); return; }
+      void image.decode().catch(() => undefined).then(() => {
+        if (!cancelled) setLoaded({ src, ratio: width / height });
+      });
+    };
+    image.onerror = fail;
+    image.src = src;
+    return () => { cancelled = true; image.onload = null; image.onerror = null; };
+  }, [src, photoVersion]);
   useEffect(() => {
     if (!guard) return;
     const timer = window.setTimeout(() => setGuard(false), WAKE_GUARD_MS);
     return () => window.clearTimeout(timer);
   }, [guard]);
 
-  const showing = asleep && ratio !== null;
+  const showing = asleep && loaded?.src === src;
   const wake = () => { setGuard(true); onWake(); };
   return (
     <div
@@ -121,19 +142,7 @@ export function KioskFrame({ frame, asleep, dim, onWake, onBroken }: {
           boxShadow: "0 0 0 max(3px, 0.45vmin) #fffefa, 0 0 0 calc(max(3px, 0.45vmin) + 1px) rgb(60 50 30 / 0.18), 0 1px 3px 1px rgb(0 0 0 / 0.12)",
         } : { width: 1, height: 1 }}
       >
-        <img
-          src={src}
-          alt=""
-          draggable={false}
-          decoding="async"
-          onLoad={event => {
-            const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
-            if (width > 0 && height > 0) setLoaded({ src, ratio: width / height });
-            else onBroken(frame.photoVersion);
-          }}
-          onError={() => { setLoaded(null); onBroken(frame.photoVersion); }}
-          className="block h-full w-full object-contain"
-        />
+        {loaded && <img src={loaded.src} alt="" draggable={false} className="block h-full w-full object-contain" />}
         {/* The picture sits just behind the mat: a soft shadow along its top and left edges. */}
         <span aria-hidden className="pointer-events-none absolute inset-0 shadow-[inset_0_2px_6px_rgb(0_0_0/0.22),inset_2px_0_4px_rgb(0_0_0/0.10)]" />
       </div>
