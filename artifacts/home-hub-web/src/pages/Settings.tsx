@@ -363,7 +363,7 @@ export default function Settings() {
         <>
           <AccordionSection icon={<Bus className="w-4 h-4" />} title="School departures"
             summary={<span className="text-xs text-muted-foreground">"Bus in 12 min" on the wall screen</span>} defaultOpen>
-            <DeparturesSection canEdit={!!me.linkedFamilyMemberId} />
+            <DeparturesSection canEdit={!!me.linkedFamilyMemberId} members={familyMembers ?? []} />
           </AccordionSection>
           <AccordionSection icon={<CalendarClock className="w-4 h-4" />} title="Countdowns"
             summary={<span className="text-xs text-muted-foreground">"Disney in 23 days"</span>} defaultOpen>

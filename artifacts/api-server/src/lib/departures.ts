@@ -12,9 +12,12 @@ export const MAX_DEPARTURES = 10;
 export const MAX_COUNTDOWNS = 30;
 /** Dates with another time or none, per departure (a school year's late starts and days off). */
 export const MAX_EXCEPTIONS = 60;
-export const DEFAULT_WINDOW_MINUTES = 30;
+/** The full-screen countdown opens this long before (10: shoes and coats, without taking the screen for long). */
+export const DEFAULT_WINDOW_MINUTES = 10;
 export const MIN_WINDOW_MINUTES = 5;
-export const MAX_WINDOW_MINUTES = 120;
+export const MAX_WINDOW_MINUTES = 30;
+/** Family members one departure can be for. */
+export const MAX_DEPARTURE_MEMBERS = 8;
 /** How far ahead a countdown may be. */
 export const MAX_COUNTDOWN_DAYS = 3 * 366;
 /** Travel minutes a parent can set for an event series. */
@@ -30,7 +33,8 @@ export interface DepartureInput {
   days: number;
   exceptions: DepartureException[];
   windowMinutes: number;
-  chime: boolean;
+  announce: boolean;
+  memberIds: number[];
   enabled: boolean;
 }
 
@@ -38,7 +42,7 @@ export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: string
 
 /** One line of plain text, trimmed, or "" if it isn't a string. */
 function oneLine(value: unknown): string {
-  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().replace(/\s+/g, " ") : "";
+  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").trim().replace(/\s+/g, " ") : "";
 }
 
 /**
@@ -79,11 +83,17 @@ export function parseDepartureInput(body: unknown, current: DepartureInput | nul
     return { ok: false, error: `Show it between ${MIN_WINDOW_MINUTES} and ${MAX_WINDOW_MINUTES} minutes before.` };
   }
 
-  const chime = pick("chime") ?? false;
+  const announce = pick("announce") ?? true;
   const enabled = pick("enabled") ?? true;
-  if (typeof chime !== "boolean" || typeof enabled !== "boolean") return { ok: false, error: "On/off must be true or false." };
+  if (typeof announce !== "boolean" || typeof enabled !== "boolean") return { ok: false, error: "On/off must be true or false." };
 
-  return { ok: true, value: { name, time, days, exceptions, windowMinutes, chime, enabled } };
+  // Checked against the household's members by the route.
+  const rawMembers = pick("memberIds") ?? [];
+  if (!Array.isArray(rawMembers) || rawMembers.length > MAX_DEPARTURE_MEMBERS
+    || !rawMembers.every(id => Number.isInteger(id) && (id as number) > 0)) return { ok: false, error: "Those people aren't valid." };
+  const memberIds = [...new Set(rawMembers as number[])];
+
+  return { ok: true, value: { name, time, days, exceptions, windowMinutes, announce, memberIds, enabled } };
 }
 
 /** Sunday = 1 … Saturday = 64, for a household-local date. */

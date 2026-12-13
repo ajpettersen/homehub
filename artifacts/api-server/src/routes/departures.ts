@@ -1,6 +1,6 @@
 import { Router, type Response } from "express";
-import { db, kioskCountdownsTable, kioskDeparturesTable, type KioskCountdown, type KioskDeparture } from "@workspace/db";
-import { and, asc, eq, gte, lt } from "drizzle-orm";
+import { db, familyMembersTable, kioskCountdownsTable, kioskDeparturesTable, type KioskCountdown, type KioskDeparture } from "@workspace/db";
+import { and, asc, eq, gte, inArray, lt } from "drizzle-orm";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import {
@@ -16,8 +16,17 @@ const router = Router();
 function departureJson(row: KioskDeparture) {
   return {
     id: String(row.id), name: row.name, time: row.time, days: row.days, exceptions: row.exceptions ?? [],
-    windowMinutes: row.windowMinutes, chime: row.chime, enabled: row.enabled,
+    windowMinutes: row.windowMinutes, announce: row.announce, memberIds: row.memberIds ?? [], enabled: row.enabled,
   };
+}
+
+/** Only the household's own family members (others are dropped). */
+async function ownMembers(householdId: number, ids: number[]): Promise<number[]> {
+  if (ids.length === 0) return [];
+  const rows = await db.select({ id: familyMembersTable.id }).from(familyMembersTable)
+    .where(and(eq(familyMembersTable.householdId, householdId), inArray(familyMembersTable.id, ids)));
+  const own = new Set(rows.map(row => row.id));
+  return ids.filter(id => own.has(id));
 }
 
 function countdownJson(row: KioskCountdown) {
@@ -62,7 +71,10 @@ router.post("/departures", async (req, res) => {
     const count = await db.$count(kioskDeparturesTable, eq(kioskDeparturesTable.householdId, scope.householdId));
     if (count >= MAX_DEPARTURES) return badRequest(res, `You can have up to ${MAX_DEPARTURES} departures.`);
     const [created] = await db.insert(kioskDeparturesTable)
-      .values({ ...parsed.value, exceptions: pruneExceptions(parsed.value.exceptions, today), householdId: scope.householdId })
+      .values({
+        ...parsed.value, exceptions: pruneExceptions(parsed.value.exceptions, today),
+        memberIds: await ownMembers(scope.householdId, parsed.value.memberIds), householdId: scope.householdId,
+      })
       .returning();
     res.status(201).json(departureJson(created));
   } catch (err) {
@@ -86,12 +98,15 @@ router.patch("/departures/:id", async (req, res) => {
     }
     const currentInput: DepartureInput = {
       name: current.name, time: current.time, days: current.days, exceptions: current.exceptions ?? [],
-      windowMinutes: current.windowMinutes, chime: current.chime, enabled: current.enabled,
+      windowMinutes: current.windowMinutes, announce: current.announce, memberIds: current.memberIds ?? [], enabled: current.enabled,
     };
     const parsed = parseDepartureInput(req.body, currentInput);
     if (!parsed.ok) return badRequest(res, parsed.error);
     const [updated] = await db.update(kioskDeparturesTable)
-      .set({ ...parsed.value, exceptions: pruneExceptions(parsed.value.exceptions, today) })
+      .set({
+        ...parsed.value, exceptions: pruneExceptions(parsed.value.exceptions, today),
+        memberIds: await ownMembers(scope.householdId, parsed.value.memberIds),
+      })
       .where(where).returning();
     res.json(departureJson(updated));
   } catch (err) {

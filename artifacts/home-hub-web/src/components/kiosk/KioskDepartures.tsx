@@ -1,125 +1,196 @@
-import { useEffect } from "react";
-import { Bus, CalendarClock, Car } from "lucide-react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Bus, CalendarClock, X } from "lucide-react";
 import { announce } from "@/lib/kioskAudio";
+import { personStyle } from "@/lib/personColors";
+import { DEPARTURE_REOPEN_EVENT } from "@/lib/kioskNowDepartures";
 import { KIOSK_TEXT } from "./kioskSizes";
-import { TileShell, type TileSize } from "./KioskHomeTiles";
 import {
-  DEPARTURE_SOON_MIN, activeDeparture, departureText, nextLeaveBy,
-  type KioskCountdown, type KioskDeparture, type LeaveByEvent,
+  activeDeparture, announcementDue, announcementText, clockText, countdownClock, departureText,
+  type ActiveDeparture, type KioskCountdown, type KioskDeparture,
 } from "./departureTimes";
 
 export type { KioskCountdown, KioskDeparture, LeaveByEvent } from "./departureTimes";
 
-// "Leave in 12 minutes" and countdowns on the wall screen. Read-only: the
-// times come from Settings → Wall screen → Leaving & countdowns, through
-// /api/kiosk/summary; the screen counts down from its own clock. Fixed
-// heights, text truncates (nothing on the wall screen scrolls).
+// "Bus in 10 minutes" on the wall screen. Read-only: departures come from
+// Settings → Wall screen → Leaving & countdowns, through /api/kiosk/summary,
+// and the screen counts down from its own clock.
+//
+// When a departure's window opens the screen chimes and says it once (if the
+// parent left announcing on), then flips to a full-screen countdown. A tap
+// anywhere closes it for that departure; until the window ends a pill stays
+// at the top of every tab (on Home, the "now" strip's line), and tapping it
+// brings the countdown back. It closes itself a few minutes after.
+//
+// Layering: z-[45], above the tabs and ordinary sheets (z-40), below a ringing
+// timer and the PIN pad (z-50) and the camera view (z-[400]), so it never
+// hides those.
 
-/** The last five minutes: amber, readable in light and dark. */
+/** Amber for the last five minutes, readable in light and dark. */
 const AMBER = "border-amber-400/70 bg-amber-100/80 text-amber-950 dark:bg-amber-500/25 dark:text-amber-50";
 
-const CHIMED_KEY = "homehub.kiosk.departureChimes";
+// ── What's been dismissed and said today (localStorage, so a reload doesn't repeat it) ──
 
-/**
- * One chime and a spoken line at 5 minutes, only for departures a parent
- * turned the chime on for (off by default). Remembered per day, so a reload
- * doesn't say it twice.
- */
-export function useDepartureChime(departures: KioskDeparture[], now: Date, today: string): void {
-  const active = activeDeparture(departures.filter(item => item.chime), now);
-  const due = active && active.state === "soon" && active.minutesLeft === DEPARTURE_SOON_MIN ? active : null;
-  const key = due ? `${today}|${due.departure.id}|${due.departure.time}` : null;
-  useEffect(() => {
-    if (!key || !due) return;
-    let saved: { day?: string; keys?: string[] } = {};
-    try { saved = JSON.parse(localStorage.getItem(CHIMED_KEY) ?? "{}"); } catch { /* start fresh */ }
-    const keys = new Set(saved.day === today ? saved.keys ?? [] : []);
-    if (keys.has(key)) return;
-    keys.add(key);
-    try { localStorage.setItem(CHIMED_KEY, JSON.stringify({ day: today, keys: [...keys] })); } catch { /* still say it */ }
-    void announce(`${due.departure.name} in ${DEPARTURE_SOON_MIN} minutes.`);
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-}
+const DISMISSED_KEY = "homehub.kiosk.departureDismissed";
+const SAID_KEY = "homehub.kiosk.departureSaid";
 
-/** Plays the 5-minute chime for departures that have it on. Renders nothing; mount it once while the screen is ready. */
-export function DepartureChime({ departures, now, today }: { departures: KioskDeparture[]; now: Date; today: string }) {
-  useDepartureChime(departures, now, today);
-  return null;
-}
-
-/**
- * Home's big countdown, only while something is near: a departure ("Bus in
- * 12 min", first), else the next event a parent set a travel time for
- * ("Leave by 3:40 for Hockey", from an hour before). One fixed-height row;
- * amber in the last 5 minutes. Renders nothing otherwise.
- */
-export function KioskLeavingBanner({ departures, events, now, glass, compact = false }: {
-  departures: KioskDeparture[]; events: LeaveByEvent[]; now: Date; glass: string; compact?: boolean;
-}) {
-  const active = activeDeparture(departures, now);
-  if (!active) {
-    const next = nextLeaveBy(events, now);
-    if (!next) return null;
-    const soon = next.minutesLeft <= DEPARTURE_SOON_MIN;
-    const at = next.leaveAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "");
-    return (
-      <div role="status" aria-live="polite"
-        className={`${glass} flex shrink-0 items-center gap-4 overflow-hidden px-5 ${compact ? "h-16" : "h-[88px]"} ${soon ? AMBER : ""}`}>
-        <Car className={`shrink-0 ${compact ? "h-7 w-7" : "h-9 w-9"} ${soon ? "" : "text-primary"}`} aria-hidden="true" />
-        <span className={`min-w-0 flex-1 truncate ${compact ? "text-2xl" : "text-4xl"} font-medium leading-tight`}>
-          {next.minutesLeft === 0 ? `Time to leave for ${next.title}` : `Leave by ${at} for ${next.title}`}
-        </span>
-        {next.minutesLeft > 0 && <span className={`shrink-0 tabular-nums ${KIOSK_TEXT.meta} ${soon ? "" : "text-muted-foreground"}`}>in {next.minutesLeft} min</span>}
-      </div>
-    );
+function readDay(storageKey: string, today: string): Set<string> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? "{}") as { day?: string; keys?: string[] };
+    return new Set(saved.day === today && Array.isArray(saved.keys) ? saved.keys : []);
+  } catch {
+    return new Set();
   }
+}
+
+function writeDay(storageKey: string, today: string, keys: Set<string>): void {
+  try { localStorage.setItem(storageKey, JSON.stringify({ day: today, keys: [...keys] })); } catch { /* memory only */ }
+}
+
+// Dismissed departures as a tiny store, so the overlay and the pill agree.
+let dismissedVersion = 0;
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+function setDismissed(today: string, key: string, dismissed: boolean): void {
+  const keys = readDay(DISMISSED_KEY, today);
+  if (dismissed) keys.add(key); else keys.delete(key);
+  writeDay(DISMISSED_KEY, today, keys);
+  dismissedVersion += 1;
+  for (const listener of listeners) listener();
+}
+function useDismissed(today: string, key: string | null): boolean {
+  useSyncExternalStore(subscribe, () => dismissedVersion);
+  return key ? readDay(DISMISSED_KEY, today).has(key) : false;
+}
+
+/** The screen's clock, every second while `on` (only the countdown re-renders, not the whole screen). */
+function useSecondTick(on: boolean): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!on) return;
+    setNow(new Date());
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, [on]);
+  return now;
+}
+
+/**
+ * The full-screen countdown, plus its announcements. Mount once at the wall
+ * screen's root. `now` is the screen's slower clock: it wakes this up near a
+ * window, then it ticks every second on its own.
+ */
+export function DepartureTakeover({ departures, today, now, compact = false }: {
+  departures: KioskDeparture[]; today: string; now: Date; compact?: boolean;
+}) {
+  // Wake a minute before a window opens, so the opening line isn't missed between slow ticks.
+  const near = departures.some(departure => !!activeDeparture([{ ...departure, windowMinutes: departure.windowMinutes + 1 }], now));
+  const tick = useSecondTick(near);
+  const clock = near && tick > now ? tick : now;
+  const active = activeDeparture(departures, clock);
+  const dismissed = useDismissed(today, active?.key ?? null);
+
+  // Chime and say it once when the window opens, and at 5 minutes.
+  const stage = announcementDue(active);
+  const saidKey = stage && active ? `${active.key}|${stage}` : null;
+  useEffect(() => {
+    if (!saidKey || !active || !stage) return;
+    const said = readDay(SAID_KEY, today);
+    if (said.has(saidKey)) return;
+    said.add(saidKey);
+    writeDay(SAID_KEY, today, said);
+    // While the browser holds sound back, announce() stays quiet; the countdown still shows.
+    void announce(announcementText(stage, active.departure));
+  }, [saidKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The strip's line asks for it back.
+  useEffect(() => {
+    const reopen = (event: Event) => {
+      const key = (event as CustomEvent<string>).detail;
+      if (typeof key === "string") setDismissed(today, key, false);
+    };
+    window.addEventListener(DEPARTURE_REOPEN_EVENT, reopen);
+    return () => window.removeEventListener(DEPARTURE_REOPEN_EVENT, reopen);
+  }, [today]);
+
+  if (!active || dismissed) return null;
+  return <TakeoverView active={active} compact={compact} onClose={() => setDismissed(today, active.key, true)} />;
+}
+
+function TakeoverView({ active, compact, onClose }: { active: ActiveDeparture; compact: boolean; onClose: () => void }) {
   const urgent = active.state !== "later";
+  const people = active.departure.people ?? [];
   return (
     <div
-      role="status"
-      aria-live="polite"
-      className={`${glass} flex shrink-0 items-center gap-4 overflow-hidden px-5 ${compact ? "h-16" : "h-[88px]"} ${urgent ? AMBER : ""}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${active.departure.name} countdown. Tap to close.`}
+      onClick={onClose}
+      className={`fixed inset-0 z-[45] flex cursor-pointer flex-col items-center justify-center overflow-hidden px-8 text-center backdrop-blur-2xl ${
+        urgent ? "bg-amber-100/95 text-amber-950 dark:bg-amber-950/95 dark:text-amber-50" : "bg-background/92 text-foreground"} ${compact ? "gap-2" : "gap-5"}`}
     >
-      <Bus className={`shrink-0 ${compact ? "h-7 w-7" : "h-9 w-9"} ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
-      <span className={`min-w-0 flex-1 truncate tabular-nums ${compact ? "text-3xl" : "text-5xl"} font-medium leading-none`}>{departureText(active)}</span>
-      <span className={`shrink-0 text-muted-foreground ${KIOSK_TEXT.meta} ${urgent ? "text-amber-900 dark:text-amber-100" : ""}`}>{clock(active.departure.time)}</span>
+      <button
+        type="button"
+        onClick={event => { event.stopPropagation(); onClose(); }}
+        className="absolute right-5 top-5 flex h-14 items-center gap-2 rounded-full bg-foreground/10 px-6 text-xl active:bg-foreground/20"
+      >
+        <X className="h-6 w-6" aria-hidden="true" /> Close
+      </button>
+      <div className={`flex max-w-full items-center gap-4 ${compact ? "text-3xl" : "text-5xl"} font-medium`}>
+        <Bus className={`shrink-0 ${compact ? "h-9 w-9" : "h-14 w-14"} ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
+        <span className="min-w-0 truncate">{active.departure.name}</span>
+      </div>
+      {/* Huge, but always inside the screen: sized from both the width and the height. */}
+      <p className="font-serif text-[min(24vw,36vh)] font-medium leading-none tabular-nums">
+        {active.state === "now" ? "Now!" : countdownClock(active.msLeft)}
+      </p>
+      <p className={`${compact ? "text-xl" : "text-3xl"} ${urgent ? "" : "text-muted-foreground"}`}>
+        {active.state === "now" ? `Time to go: ${clockText(active.departure.time)}` : `Leaves at ${clockText(active.departure.time)}`}
+      </p>
+      {people.length > 0 && (
+        <ul className="flex max-w-full flex-wrap justify-center gap-3 overflow-hidden" style={{ maxHeight: compact ? 44 : 56 }} aria-label="For">
+          {people.map(person => (
+            <li key={person.name} style={personStyle(person.color)} className={`flex shrink-0 items-center rounded-full px-5 ${compact ? "h-11 text-xl" : "h-14 text-2xl"}`}>
+              <span className="max-w-[14rem] truncate">{person.name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className={`absolute inset-x-0 bottom-5 text-lg ${urgent ? "" : "text-muted-foreground"}`}>Tap anywhere to use the screen</p>
     </div>
   );
 }
 
-function clock(time: string): string {
-  const [hour, minute] = time.split(":").map(Number);
-  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")}`;
-}
-
-function daysText(days: number, short = false): string {
-  if (days === 0) return "today";
-  if (days === 1) return "tomorrow";
-  return short ? `${days}d` : `${days} days`;
-}
-
-/** Home's countdown tile: the nearest few ("Disney 23 days · Holden's birthday 5 days"). */
-export function CountdownTile({ countdowns, size, glass }: { countdowns: KioskCountdown[]; size: TileSize; glass: string }) {
-  const nearest = countdowns.slice(0, size === "row" ? 3 : 2);
+/**
+ * The small countdown at the top of tabs other than Home (Home has the
+ * strip's line), while a dismissed departure's window is still open. Tap to
+ * bring the full screen back.
+ */
+export function DeparturePill({ departures, today, now, glass }: { departures: KioskDeparture[]; today: string; now: Date; glass: string }) {
+  const active = activeDeparture(departures, now);
+  const dismissed = useDismissed(today, active?.key ?? null);
+  if (!active || !dismissed) return null;
+  const urgent = active.state !== "later";
   return (
-    <TileShell size={size} glass={glass} label="Countdowns" icon={<CalendarClock />} tone="bg-primary/15 text-primary">
-      {size === "row" ? (
-        <span className="flex min-w-0 flex-col gap-1">
-          {nearest.map(item => (
-            <span key={item.id} className={`flex min-w-0 items-baseline gap-2 ${KIOSK_TEXT.value}`}>
-              {item.emoji && <span aria-hidden="true">{item.emoji}</span>}
-              <span className="min-w-0 flex-1 truncate">{item.name}</span>
-              <span className={`shrink-0 tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`}>{daysText(item.daysLeft)}</span>
-            </span>
-          ))}
-        </span>
-      ) : (
-        <span className={`block truncate ${KIOSK_TEXT.value}`}>
-          {nearest.map(item => `${item.emoji ? `${item.emoji} ` : ""}${item.name} ${daysText(item.daysLeft, true)}`).join(" · ")}
-        </span>
-      )}
-    </TileShell>
+    <div className="mx-4 mb-2 flex h-12 justify-center">
+      <button
+        type="button"
+        onClick={() => setDismissed(today, active.key, false)}
+        className={`flex h-12 min-w-0 max-w-md items-center gap-3 rounded-full px-5 active:opacity-80 ${glass} ${urgent ? AMBER : ""}`}
+        aria-label={`${departureText(active)}: show the countdown`}
+      >
+        <Bus className={`h-5 w-5 shrink-0 ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
+        <span className="min-w-0 truncate text-lg font-medium">{departureText(active)}</span>
+        <span className={`shrink-0 tabular-nums ${urgent ? "" : "text-muted-foreground"}`}>{clockText(active.departure.time)}</span>
+      </button>
+    </div>
   );
+}
+
+function shortDays(days: number): string {
+  return days === 0 ? "today" : days === 1 ? "tomorrow" : `${days}d`;
 }
 
 /** The Calendar tab's strip: every countdown that fits on one line, nearest first. */
@@ -134,7 +205,7 @@ export function CountdownStrip({ countdowns, glass }: { countdowns: KioskCountdo
           <li key={item.id} className={`flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-background/60 px-3 ${KIOSK_TEXT.meta}`}>
             {item.emoji && <span aria-hidden="true">{item.emoji}</span>}
             <span className="max-w-[16rem] truncate font-normal">{item.name}</span>
-            <span className="tabular-nums text-muted-foreground">{daysText(item.daysLeft, true)}</span>
+            <span className="tabular-nums text-muted-foreground">{shortDays(item.daysLeft)}</span>
           </li>
         ))}
       </ul>

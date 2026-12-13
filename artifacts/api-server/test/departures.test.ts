@@ -26,16 +26,22 @@ const WEEKDAYS = 2 | 4 | 8 | 16 | 32; // Monday to Friday
   if (ok.ok) {
     assert.equal(ok.value.name, "School bus", "one line");
     assert.deepEqual(ok.value.exceptions, [{ date: "2027-01-06", time: "09:00" }], "one entry per date, the last wins");
-    assert.equal(ok.value.windowMinutes, 30, "default window");
-    assert.equal(ok.value.chime, false, "chime off by default");
+    assert.equal(ok.value.windowMinutes, 10, "default window");
+    assert.equal(ok.value.announce, true, "announced by default");
+    assert.deepEqual(ok.value.memberIds, []);
   }
   assert.equal(parseDepartureInput({ name: "Bus", time: "7:10", days: WEEKDAYS }, null).ok, false, "HH:MM only");
   assert.equal(parseDepartureInput({ name: "Bus", time: "07:10", days: 0 }, null).ok, false, "needs days");
-  assert.equal(parseDepartureInput({ name: "Bus", time: "07:10", days: WEEKDAYS, windowMinutes: 500 }, null).ok, false, "window capped");
+  assert.equal(parseDepartureInput({ name: "Bus", time: "07:10", days: WEEKDAYS, windowMinutes: 45 }, null).ok, false, "window capped at 30");
+  assert.equal(parseDepartureInput({ name: "Bus", time: "07:10", days: WEEKDAYS, memberIds: ["1"] }, null).ok, false, "member ids are numbers");
+  const members = parseDepartureInput({ name: "Bus", time: "07:10", days: WEEKDAYS, memberIds: [3, 3, 5] }, null);
+  assert.ok(members.ok && members.value.memberIds.join() === "3,5", "deduped");
+  const sneaky = parseDepartureInput({ name: "Bus\u202e sub", time: "07:10", days: WEEKDAYS }, null);
+  assert.ok(sneaky.ok && !/[\u202a-\u202e]/.test(sneaky.value.name), "no direction overrides");
   assert.equal(parseDepartureInput({ name: "Bus", time: "07:10", days: WEEKDAYS, exceptions: Array.from({ length: 61 }, (_, i) => ({ date: `2027-02-${String((i % 28) + 1).padStart(2, "0")}`, time: null })) }, null).ok, false, "special dates capped");
   assert.equal(parseDepartureInput({ name: "x".repeat(41), time: "07:10", days: WEEKDAYS }, null).ok, false);
-  const patched = parseDepartureInput({ chime: true }, { name: "Bus", time: "07:10", days: WEEKDAYS, exceptions: [], windowMinutes: 20, chime: false, enabled: true });
-  assert.ok(patched.ok && patched.value.chime && patched.value.windowMinutes === 20, "a PATCH keeps the rest");
+  const patched = parseDepartureInput({ announce: false }, { name: "Bus", time: "07:10", days: WEEKDAYS, exceptions: [], windowMinutes: 20, announce: true, memberIds: [4], enabled: true });
+  assert.ok(patched.ok && !patched.value.announce && patched.value.windowMinutes === 20 && patched.value.memberIds[0] === 4, "a PATCH keeps the rest");
 }
 
 // Countdowns: input, days left, hidden when past, nearest first.

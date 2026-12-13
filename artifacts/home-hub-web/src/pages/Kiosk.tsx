@@ -24,6 +24,7 @@ import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerFocus, TimerGrid, TimerStrip, 
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
 import { MusicTab, useQuickMusic, type QuickMusic } from "@/components/kiosk/KioskMusic";
+import { CountdownStrip, DeparturePill, DepartureTakeover, type KioskCountdown, type KioskDeparture } from "@/components/kiosk/KioskDepartures";
 import { CamerasTile, GroceryTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, TemperatureTile, TilePlaceholder, TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
 import { loadKioskCameras, openKioskCamera, useKioskCameras } from "@/components/kiosk/KioskCameraView";
 import type { RingViewCamera } from "@/components/ring/RingLiveView";
@@ -73,6 +74,9 @@ interface KioskSummary {
   chores: KioskChore[];
   maintenance: KioskMaintenance[];
   reminders: KioskReminder[];
+  /** Today's school-run departures and the nearest countdowns (Leaving & countdowns). Missing from older servers. */
+  departures?: KioskDeparture[];
+  countdowns?: KioskCountdown[];
   /** `pending`: calendars still downloading after a server restart; the next refresh has them. */
   calendar: KioskCalendar;
   /** Kids' chore points and rewards. Null/missing before the points migration. */
@@ -2080,13 +2084,18 @@ export default function Kiosk() {
       )}
       <ReminderAlerts reminders={dueReminders} onDone={completeReminder} short={pinnedTight} wide={shape.wide} />
       {tab !== "home" && <TimerStrip timers={timers} onRemove={removeTimer} onOpen={setOpenTimer} glass={GLASS} />}
+      {/* A dismissed bus countdown's pill (Home has the now strip's line instead); the full screen is at the root. */}
+      {tab !== "home" && <DeparturePill departures={summary.departures ?? []} today={summary.today} now={now} glass={GLASS} />}
       </div>
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
         {/* One tab's crash stays in that tab, never a white screen. */}
         <KioskTabBoundary key={tab} glass={GLASS}>
         {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} />}
-        {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
+        {tab === "calendar" && <div className="flex h-full min-h-0 flex-col gap-3">
+          <CountdownStrip countdowns={summary.countdowns ?? []} glass={GLASS} />
+          <div className="min-h-0 flex-1"><CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} /></div>
+        </div>}
         {tab === "kids" && (
           <KidsTab
             sections={kidsSections}
@@ -2147,6 +2156,8 @@ export default function Kiosk() {
         />
       )}
       {/* Timers are started by voice (or a cooking step); when one runs out it takes over whatever tab is showing. */}
+      {/* The bus countdown (z-[45]) sits under a ringing timer and the PIN pad (z-50) and the camera view. */}
+      <DepartureTakeover departures={summary.departures ?? []} today={summary.today} now={now} compact={shape.compact} />
       <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />

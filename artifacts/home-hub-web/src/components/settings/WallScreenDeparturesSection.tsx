@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
+import { personStyle } from "@/lib/personColors";
 
 // Settings → Wall screen → Leaving & countdowns. School-run departures the
 // wall screen counts down to ("Bus in 12 min"), and countdowns to big days
@@ -13,15 +14,17 @@ import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 interface DepartureException { date: string; time: string | null }
 interface Departure {
   id: string; name: string; time: string; days: number; exceptions: DepartureException[];
-  windowMinutes: number; chime: boolean; enabled: boolean;
+  windowMinutes: number; announce: boolean; memberIds: number[]; enabled: boolean;
 }
+interface Member { id: string | number; name: string; color?: string | null; role?: string | null }
 interface Countdown { id: string; name: string; onDate: string; emoji: string | null }
 
 // Sunday = bit 0 … Saturday = bit 6, matching the server.
 const DAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const SCHOOL_DAYS = 0b0111110;
-const WINDOWS = [10, 15, 20, 30, 45, 60, 90];
+/** How long before it the wall screen flips to the full-screen countdown (the server allows 5–30). */
+const WINDOWS = [5, 10, 15, 20, 30];
 
 function timeLabel(time: string): string {
   const [hour, minute] = time.split(":").map(Number);
@@ -56,10 +59,12 @@ async function call<T>(url: string, method: string, body?: unknown): Promise<T> 
 }
 
 type DepartureDraft = Omit<Departure, "id">;
-const emptyDeparture = (): DepartureDraft => ({ name: "School bus", time: "07:30", days: SCHOOL_DAYS, exceptions: [], windowMinutes: 30, chime: false, enabled: true });
+const emptyDeparture = (): DepartureDraft => ({ name: "School bus", time: "07:30", days: SCHOOL_DAYS, exceptions: [], windowMinutes: 10, announce: true, memberIds: [], enabled: true });
 
-/** School-run departures: name, time, weekdays, special dates, how early it shows, and an optional chime. */
-export function DeparturesSection({ canEdit }: { canEdit: boolean }) {
+/** School-run departures: name, time, weekdays, special dates, how early it shows, who it's for, and whether it's announced. */
+export function DeparturesSection({ canEdit, members }: { canEdit: boolean; members: Member[] }) {
+  const people = members.filter(member => member.role !== "pet");
+  const memberName = new Map(members.map(member => [Number(member.id), member.name]));
   const [items, setItems] = useState<Departure[] | null>(null);
   const [draft, setDraft] = useState<DepartureDraft | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -97,7 +102,7 @@ export function DeparturesSection({ canEdit }: { canEdit: boolean }) {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        Before each one, the wall screen's Home shows a big countdown ("Bus in 12 min"), amber in the last 5 minutes. Voice answers "when's the bus?" too.
+        Before each one, the wall screen chimes, says it ("School bus in 10 minutes") and flips to a full-screen countdown, amber in the last 5 minutes. A tap closes it; a small countdown stays at the top until it's time. Voice answers "when's the bus?" too.
       </p>
       {items.length === 0 && !draft && <p className="text-sm text-muted-foreground">No departures yet.</p>}
       <ul className="space-y-2">
@@ -107,7 +112,8 @@ export function DeparturesSection({ canEdit }: { canEdit: boolean }) {
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-semibold">{item.name} · {timeLabel(item.time)}</span>
               <span className="block truncate text-xs text-muted-foreground">
-                {daysLabel(item.days)} · shows {item.windowMinutes} min before{item.chime ? " · chime at 5 min" : ""}
+                {daysLabel(item.days)} · {item.windowMinutes} min before{item.announce ? "" : " · quiet"}
+                {item.memberIds.length > 0 ? ` · ${item.memberIds.map(id => memberName.get(id)).filter(Boolean).join(", ")}` : ""}
                 {item.exceptions.length > 0 ? ` · ${item.exceptions.length} special date${item.exceptions.length === 1 ? "" : "s"}` : ""}
               </span>
             </span>
@@ -142,7 +148,7 @@ export function DeparturesSection({ canEdit }: { canEdit: boolean }) {
               <span className="mb-1 block text-xs font-semibold text-muted-foreground">Show it</span>
               <select className="h-10 rounded-md border border-input bg-background px-3 text-sm" value={draft.windowMinutes}
                 onChange={event => setDraft({ ...draft, windowMinutes: Number(event.target.value) })}>
-                {WINDOWS.map(minutes => <option key={minutes} value={minutes}>{minutes} min before</option>)}
+                {[...new Set([...WINDOWS, draft.windowMinutes])].sort((a, b) => a - b).map(minutes => <option key={minutes} value={minutes}>{minutes} min before</option>)}
               </select>
             </label>
           </div>
@@ -193,9 +199,28 @@ export function DeparturesSection({ canEdit }: { canEdit: boolean }) {
             </div>
           </div>
 
+          {people.length > 0 && (
+            <div>
+              <span className="mb-1 block text-xs font-semibold text-muted-foreground">Who it's for (shown in their colours)</span>
+              <div className="flex flex-wrap gap-2">
+                {people.map(member => {
+                  const id = Number(member.id);
+                  const on = draft.memberIds.includes(id);
+                  return (
+                    <button key={id} type="button" aria-pressed={on}
+                      onClick={() => setDraft({ ...draft, memberIds: on ? draft.memberIds.filter(other => other !== id) : [...draft.memberIds, id].slice(0, 8) })}
+                      style={on ? personStyle(member.color) : undefined}
+                      className={`h-9 rounded-full border px-3 text-sm ${on ? "border-transparent" : "border-border bg-background text-foreground"}`}>
+                      {member.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <label className="flex items-center gap-3 text-sm">
-            <Switch checked={draft.chime} onCheckedChange={chime => setDraft({ ...draft, chime })} aria-label="Chime and say it at 5 minutes" />
-            <span>Chime and say it once at 5 minutes <span className="text-muted-foreground">(off keeps the screen quiet)</span></span>
+            <Switch checked={draft.announce} onCheckedChange={announce => setDraft({ ...draft, announce })} aria-label="Announce it" />
+            <span>Chime and say it when the countdown opens, and at 5 minutes <span className="text-muted-foreground">(off: the countdown still shows, quietly)</span></span>
           </label>
           {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
           <div className="flex gap-2">

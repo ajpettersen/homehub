@@ -342,22 +342,27 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
 ## Leaving & countdowns (wall screen → Home)
 
 Settings → Wall screen → Leaving & countdowns (`routes/departures.ts`,
-`lib/departures.ts`, `components/kiosk/KioskDepartures.tsx`, migration 0091).
+`lib/departures.ts`, `components/kiosk/KioskDepartures.tsx`, migration 0092).
 Read-only on the wall screen: it gets them through `/api/kiosk/summary`.
 
 - **Departures** (`kiosk_departures`): name, "HH:MM", weekdays (same bit mask
   as reminders), up to 60 special dates with another time or none (late
-  start, no school), a window (default 30 min) and a chime (off by default:
-  one chime and a spoken line at 5 minutes, remembered per day). The server
-  sends today's; the screen counts down from its own clock: a banner above
-  Home ("Bus in 12 min", amber at 5, "Bus now", gone 3 min after).
+  start, no school), a window (default 10 min, 5–30), who it's for, and
+  "announce" (on by default). The server sends today's; the screen counts
+  down from its own clock. When the window opens it chimes and says it once
+  (again at 5 minutes), then flips to a full-screen minutes:seconds countdown
+  (`DepartureTakeover`, z-[45]: under a ringing timer, the PIN pad and the
+  camera view), amber at 5, "Now!" at 0, closing itself 3 minutes after. A
+  tap closes it for that departure; a pill (other tabs) or Home's now-strip
+  line brings it back. Said and dismissed are kept per day in localStorage.
 - **Leave by**: a parent's travel minutes per event series
   (`calendar_series_settings`, Settings → Calendar & weather list). Nothing
   is guessed: no travel time, no "Leave by". Events gain `travelMinutes`.
-  No maps or traffic.
+  A now-strip line, not full-screen. No maps or traffic.
 - **Countdowns** (`kiosk_countdowns`, up to 30, past ones hidden and deleted
   on the next add) plus calendar events marked "count down to this" (same
-  series setting). Calendar countdowns only reach events the feed already
+  series setting): the nearest as a now-strip line on Home, all of them in a
+  strip on Calendar. Calendar countdowns only reach events the feed already
   has (14 days); further off, add a countdown by hand.
 - Voice: "when's the bus" / "when do we need to leave" is a free pattern
   (`departuresReply`); anything more ("…for hockey") goes to the AI, which

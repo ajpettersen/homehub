@@ -21,8 +21,10 @@
 // this tab only). window.__kioskFakeRoutines = "many" gives 9 routines (paging); = "off" none; long names in "long".
 // Kids' reward goals ("saving for"): on by default in busy and long; window.__kioskFakeGoals = "off" drops them.
 // Leaving & countdowns (busy and long): four countdowns, and window.__kioskFakeLeave picks the banner above Home:
-//   "bus" (default) School bus in 12 min · "soon" bus in 4 min (amber) · "hockey" Leave by … for Hockey (35 min of
-//   travel, an event 50 min away) · "none" no banner. Times follow the screen's (possibly faked) clock.
+//   "bus" (default) School bus in 8 min: the full-screen countdown (tap to close; the pill / Home's strip line stay)
+//   · "soon" bus in 4 min (amber) · "now" bus due 1 min ago ("Now!") · "hockey" Leave by … for Hockey (35 min of
+//   travel, an event 50 min away, a strip line) · "none" nothing. Times follow the screen's (possibly faked) clock.
+//   Dismissing is remembered (localStorage homehub.kiosk.departureDismissed); clear it to see the full screen again.
 // Reload the page to go back to real data.
 (() => {
   if (window.__kioskFakeTime && !window.__RealDate) {
@@ -215,8 +217,9 @@
     // "Bus in 12 min", "Leave by 3:40 for Hockey" and countdowns (components/kiosk/KioskDepartures.tsx).
     const leave = window.__kioskFakeLeave || "bus";
     const hhmm = (minutesFromNow) => { const d = new Date(Date.now() + minutesFromNow * 60_000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
-    const departures = leave === "bus" ? [{ id: "d1", name: "School bus", time: hhmm(12), windowMinutes: 30, chime: false }]
-      : leave === "soon" ? [{ id: "d1", name: "School bus", time: hhmm(4), windowMinutes: 30, chime: false }] : [];
+    const forKids = [{ name: "Emma", color: "#e11d48", initials: "E" }, { name: "Liam", color: "#2563eb", initials: "L" }];
+    const bus = (minutes) => [{ id: "d1", name: "School bus", time: hhmm(minutes), windowMinutes: 10, announce: false, people: forKids }];
+    const departures = leave === "bus" ? bus(8) : leave === "soon" ? bus(4) : leave === "now" ? bus(-1) : [];
     if (leave === "hockey") events.push({ id: "hockey", title: "Hockey practice", start: new Date(Date.now() + 50 * 60_000).toISOString(), end: new Date(Date.now() + 110 * 60_000).toISOString(), allDay: false, calendar: "Emily", calendars: ["Emily"], kind: "family", people: [], travelMinutes: 35, countDown: false });
     const countdowns = [
       { id: "countdown:1", name: "Holden's birthday", date: day(5), daysLeft: 5, emoji: "🎂", source: "countdown" },
@@ -224,7 +227,10 @@
       { id: "countdown:2", name: "Disney", date: day(23), daysLeft: 23, emoji: "🏰", source: "countdown" },
       { id: "countdown:3", name: "Grandma visits", date: day(41), daysLeft: 41, emoji: null, source: "countdown" },
     ];
-    if ((window.__kioskFake || "busy") === "long") for (const c of countdowns) c.name += " with the whole family and cousins";
+    if ((window.__kioskFake || "busy") === "long") {
+      for (const c of countdowns) c.name += " with the whole family and cousins";
+      for (const d of departures) { d.name = "Morning carpool to Lincoln Elementary"; d.people = [...forKids, { name: "Maximilian-Alexander", color: "#16a34a", initials: "M" }, { name: "Noah", color: "#9333ea", initials: "N" }]; }
+    }
     const mode = window.__kioskFake || "busy";
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });

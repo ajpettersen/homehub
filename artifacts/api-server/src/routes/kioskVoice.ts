@@ -225,7 +225,7 @@ async function loadMeals(scope: KioskScope, today: string) {
   )).orderBy(MEAL_TYPE_ORDER);
 }
 
-/** The departures that run on `date` (household-local), and whether the household has any at all. Before migration 0091: none. */
+/** The departures that run on `date` (household-local), and whether the household has any at all. Before migration 0092: none. */
 async function loadDepartures(scope: KioskScope, date: string): Promise<{ any: boolean; today: Array<{ name: string; time: string }> }> {
   const rows = await db.select().from(kioskDeparturesTable)
     .where(and(eq(kioskDeparturesTable.householdId, scope.householdId), eq(kioskDeparturesTable.enabled, true)))

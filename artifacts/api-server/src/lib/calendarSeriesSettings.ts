@@ -9,7 +9,10 @@ export interface SeriesSettings { travelMinutes: number | null; countDown: boole
 const missingTable = (err: unknown) => (err as { code?: string })?.code === "42P01"
   || (err as { cause?: { code?: string } })?.cause?.code === "42P01";
 
-/** Every series setting of the household. Before migration 0091: none. */
+/** Most series settings kept per household (the oldest go first). */
+export const MAX_SERIES_SETTINGS = 500;
+
+/** Every series setting of the household. Before migration 0092: none. */
 export async function loadSeriesSettings(householdId: number): Promise<Map<string, SeriesSettings>> {
   const rows = await db.select({
     key: calendarSeriesSettingsTable.seriesKey,
@@ -35,4 +38,11 @@ export async function saveSeriesSettings(householdId: number, seriesKey: string,
       target: [calendarSeriesSettingsTable.householdId, calendarSeriesSettingsTable.seriesKey],
       set: { ...settings, updatedAt: sql`now()` },
     });
+  // Series that left the calendar keep their rows; keep only the newest few hundred.
+  await db.execute(sql`
+    DELETE FROM calendar_series_settings
+    WHERE household_id = ${householdId} AND series_key NOT IN (
+      SELECT series_key FROM calendar_series_settings WHERE household_id = ${householdId}
+      ORDER BY updated_at DESC LIMIT ${MAX_SERIES_SETTINGS}
+    )`);
 }

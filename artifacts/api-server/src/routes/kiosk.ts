@@ -248,7 +248,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     ]);
 
     // School-run departures and countdowns (Settings → Wall Screen). Extras:
-    // before migration 0091, or on any error, the screen just goes without.
+    // before migration 0092, or on any error, the screen just goes without.
     const [departureRows, countdownRows] = await Promise.all([
       db.select().from(kioskDeparturesTable).where(and(eq(kioskDeparturesTable.householdId, scope.householdId), eq(kioskDeparturesTable.enabled, true)))
         .catch(err => { req.log.warn({ code: (err as { code?: string })?.code ?? (err as { cause?: { code?: string } })?.cause?.code }, "Couldn't load departures"); return []; }),
@@ -356,7 +356,12 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       // Today's departures; the screen counts down from its own clock.
       departures: departureRows.flatMap(row => {
         const time = departureTimeOn(row, today);
-        return time ? [{ id: String(row.id), name: row.name, time, windowMinutes: row.windowMinutes, chime: row.chime }] : [];
+        // Who it's for, in their colours (members since removed are skipped).
+        const people = (row.memberIds ?? []).flatMap(id => {
+          const member = memberById.get(id);
+          return member ? [{ name: member.name, color: member.color ?? null, initials: member.initials ?? null }] : [];
+        });
+        return time ? [{ id: String(row.id), name: row.name, time, windowMinutes: row.windowMinutes, announce: row.announce, people }] : [];
       }).sort((a, b) => a.time.localeCompare(b.time)),
       // Nearest first, hidden once past: a parent's countdowns and marked calendar events.
       countdowns: screenCountdowns([
