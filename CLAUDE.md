@@ -459,11 +459,26 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   nothing more is said, that transcription is used (so the answer starts
   about half a second sooner), finished words end the turn as soon as it's
   back, and words that trail off ("remind me to", "…and") wait up to 1.6 s.
-  One early try a turn (a short paid transcription, in the daily limit).
+  Talking again throws a try away (and the server stops OpenAI's work on
+  it); a second try is allowed at the next pause, never two at once (each
+  a short paid transcription, in the daily limit). Mid-sentence pauses are
+  common on wake turns, and with one try those waited for a whole new
+  transcription after the person stopped.
+  **Clips are Ogg Opus** (`lib/kioskOpus.ts`, WebCodecs `AudioEncoder`,
+  24 kbps, encoded as the sound arrives; WAV if the browser can't): about a
+  tenth of WAV's size. On 2026-12-13 the tablet's uplink moved about 45 KB/s,
+  so a 200 KB WAV (6 s) took seconds to arrive, longer while a dropped try
+  was still uploading: wake turns waited 5.7–9.5 s for their words against
+  1.4–2.2 s for taps. `dev/voice-turn-sim.mjs` runs the screen's own
+  end-of-turn rules on tablet-shaped clips with that uplink: words in hand
+  after speech ends went from median 2.7–3.3 s (90% up to 5.1 s) to
+  1.5–1.8 s (90% 1.9–2.1 s). `/transcribe` logs "Wall screen transcription"
+  (bytes, format, openaiMs: numbers only).
   `/voice/warm` also opens up to two Realtime connections ahead of the reply
   when the screen's sound works (free until used, closed after 20 s). The
   screen sends the last turn's end-of-speech → first-sound time as
-  `lastFirstAudioMs`, plus `earlyEnd` / `earlyTranscribe` flags.
+  `lastFirstAudioMs`, plus `earlyEnd` / `earlyTranscribe` flags,
+  `earlyDropped` (tries thrown away), `clipKb` and `opus`.
 - **Like a smart speaker** (`lib/voiceDuck.ts`, `KioskVoice.tsx`):
   - Talking lowers the music to about a third (`POST /api/kiosk/voice/duck`,
     volume commands only, through the Music tab's limits) instead of pausing
@@ -608,7 +623,7 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   music" is the point; a false wake costs one short Talk clip.
 - **Reacting fast.** The chime plays the moment the name is spotted, before
   anything else. The microphone hands the spotter 20 ms pieces, and the same
-  sound is kept for 2 s in `lib/kioskMic.ts`: Talk records from it (16 kHz WAV)
+  sound is kept for 2 s in `lib/kioskMic.ts`: Talk records from it (Ogg Opus, else 16 kHz WAV)
   instead of opening the microphone again, starting from where the name
   ended, so the first words aren't lost. Lowering the music and the warm-up
   run alongside and are never waited on. What's left is the model: it

@@ -1,4 +1,5 @@
 import { musicLikelyPlaying } from "./kioskMusicState";
+import { opusSupported, startOpusClip, type OpusClip } from "./kioskOpus";
 // The wall screen's one open microphone, shared. When the wake name is on,
 // its listener (KioskWake) keeps the microphone open and hands every chunk of
 // sound here. Talk records from the same sound instead of opening the
@@ -8,7 +9,7 @@ import { musicLikelyPlaying } from "./kioskMusicState";
 
 /** Recent sound kept for a recording that starts with a wake (its first words came before the wake was spotted). */
 const RING_MS = 2_000;
-/** What Talk sends: 16 kHz, 16-bit mono WAV (what transcription works at; 10 s ≈ 320 KB). */
+/** WAV fallback for Talk: 16 kHz, 16-bit mono (10 s ≈ 320 KB). Opus is sent when the browser can (about 30 KB). */
 const OUT_RATE = 16_000;
 
 interface Chunk { samples: Float32Array; rate: number; at: number }
@@ -45,9 +46,9 @@ function rms(samples: Float32Array): number {
 }
 
 export interface SharedRecording {
-  /** Stops listening and returns the clip (WAV), or null if there was nothing. */
-  stop(): Blob | null;
-  /** The clip so far (WAV), while it keeps recording; null if there's nothing yet. */
+  /** Stops listening and returns the clip (Ogg Opus, else WAV), or null if there was nothing. */
+  stop(): Promise<Blob | null>;
+  /** The clip so far (Ogg Opus, else WAV), while it keeps recording; null if there's nothing yet. */
   peek(): Blob | null;
   /** Throws it away. */
   cancel(): void;
@@ -63,9 +64,15 @@ export function recordSharedMic(options: { preRollMs: number; maxMs: number; onL
   const chunks: Chunk[] = ring.filter(chunk => chunk.at >= now - options.preRollMs);
   let total = chunks.reduce((ms, chunk) => ms + (chunk.samples.length / chunk.rate) * 1000, 0);
   let done = false;
+  // Opus, encoded as the sound arrives (lib/kioskOpus.ts), when this browser can; WAV otherwise.
+  const rate = chunks[0]?.rate ?? ring[ring.length - 1]?.rate ?? 0;
+  const opus: OpusClip | null = rate && opusReady.get(rate) === true ? startOpusClip(rate) : null;
+  if (rate) void checkOpus(rate);
+  for (const chunk of chunks) if (chunk.rate === rate) opus?.add(chunk.samples);
   const listener = (chunk: Chunk) => {
     if (done || total >= options.maxMs) return;
     chunks.push(chunk);
+    if (chunk.rate === rate) opus?.add(chunk.samples);
     const ms = (chunk.samples.length / chunk.rate) * 1000;
     total += ms;
     options.onLevel(rms(chunk.samples), ms);
@@ -76,16 +83,31 @@ export function recordSharedMic(options: { preRollMs: number; maxMs: number; onL
     listeners.delete(listener);
   };
   return {
-    stop() {
+    async stop() {
       finish();
-      if (!chunks.length) return null;
-      return encodeWav(chunks);
+      if (!chunks.length) { opus?.cancel(); return null; }
+      return (await opus?.finish()) ?? encodeWav(chunks);
     },
     peek() {
-      return chunks.length ? encodeWav(chunks.slice()) : null;
+      if (!chunks.length) return null;
+      return opus?.peek() ?? encodeWav(chunks.slice());
     },
-    cancel: finish,
+    cancel() {
+      finish();
+      opus?.cancel();
+    },
   };
+}
+
+/** Whether Opus works at a rate, once known (asked in the background, so a recording never waits on it). */
+const opusReady = new Map<number, boolean>();
+function checkOpus(rate: number): Promise<void> {
+  if (opusReady.has(rate)) return Promise.resolve();
+  return opusSupported(rate).then(ok => { opusReady.set(rate, ok); });
+}
+/** Ask early (the wake listener starting), so the first Talk already sends Opus. */
+export function prepareClipEncoding(rate: number): void {
+  void checkOpus(rate);
 }
 
 /** Joins the chunks, brings them down to 16 kHz and wraps them as a plain PCM WAV. */

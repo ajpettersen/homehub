@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
-import { micStopped, noteChunkGap, noteMicSettings, noteWakeHeard, noteWakeLoad, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
+import { micStopped, noteChunkGap, noteMicSettings, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 
 // The wake word: the wall screen listens for the name a parent set in
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
@@ -255,6 +255,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
       const node = new AudioWorkletNode(context, "homehub-wake-capture");
       const rate = context.sampleRate;
       noteMicSettings(media.getAudioTracks()[0], rate);
+      prepareClipEncoding(rate);
       // The audio thread hands chunks straight to the worker (capture.js), so
       // nothing the page does can hold the listener up; the page only says
       // when to skip them. If that can't be set up, chunks go through here.

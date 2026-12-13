@@ -112,6 +112,8 @@ const readAudio = express.raw({ type: () => true, limit: AUDIO_UPLOAD_MAX_BYTES 
 function readAudioBody(req: Request, res: Response, next: NextFunction) {
   readAudio(req, res, err => {
     if (!err) return next();
+    // The screen gave up while still sending (an early try it no longer needs): not a bad recording.
+    if (req.destroyed || res.destroyed) return;
     const status = (err as { status?: number }).status;
     if (status === 413) {
       res.status(413).json({ error: "That recording is too long. Keep it under 10 seconds." });
@@ -158,15 +160,32 @@ router.post("/kiosk/voice/transcribe", requireKioskPairing, checkTranscribeLimit
       res.status(clip.status).json({ error: clip.error });
       return;
     }
-    const result = await openai.audio.transcriptions.create({
-      file: new File([new Uint8Array(audio)], `clip.${clip.format}`, { type: AUDIO_MIME[clip.format] }),
-      model: TRANSCRIBE_MODEL,
-      language: "en",
-      // The household's room, speaker, playlist and family names, so they're heard right. Never logged.
-      prompt: await transcriptionPromptFor(getKioskScope(res).householdId),
-    }, { timeout: TRANSCRIBE_TIMEOUT_MS, maxRetries: 0 }); // A retry could be billed twice for one clip.
-    res.json({ text: (result.text ?? "").trim().slice(0, VOICE_TEXT_MAX) });
+    // The screen gives up on an early try when the person keeps talking: stop OpenAI's work on it
+    // too, so it doesn't hold up the clip that replaces it.
+    const gaveUp = new AbortController();
+    const onClose = () => { if (!res.writableEnded) gaveUp.abort(); };
+    res.on("close", onClose);
+    const startedAt = Date.now();
+    try {
+      const result = await openai.audio.transcriptions.create({
+        file: new File([new Uint8Array(audio)], `clip.${clip.format}`, { type: AUDIO_MIME[clip.format] }),
+        model: TRANSCRIBE_MODEL,
+        language: "en",
+        // The household's room, speaker, playlist and family names, so they're heard right. Never logged.
+        prompt: await transcriptionPromptFor(getKioskScope(res).householdId),
+      }, { timeout: TRANSCRIBE_TIMEOUT_MS, maxRetries: 0, signal: gaveUp.signal }); // A retry could be billed twice for one clip.
+      // Numbers only (never the words): how big the clip was and how long OpenAI took.
+      req.log.info({ bytes: audio.length, format: clip.format, openaiMs: Date.now() - startedAt }, "Wall screen transcription");
+      res.json({ text: (result.text ?? "").trim().slice(0, VOICE_TEXT_MAX) });
+    } finally {
+      res.off("close", onClose);
+    }
   } catch (err) {
+    if (res.destroyed || res.writableEnded) {
+      // The screen hung up (an early try it no longer needs): nothing to answer.
+      req.log.info({ errName: (err as Error)?.name }, "Wall screen transcription dropped by the screen");
+      return;
+    }
     req.log.error({ err }, "Failed to transcribe wall screen audio");
     res.status(502).json({ error: "Sorry, I couldn't understand that. Try again." });
   }
@@ -1142,7 +1161,7 @@ router.post("/kiosk/voice/duck", requireKioskPairing, async (req, res) => {
 function screenTimings(value: unknown): Record<string, number> | undefined {
   if (!value || typeof value !== "object") return undefined;
   const out: Record<string, number> = {};
-  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "earlyEnd", "earlyTranscribe", "load", "viaWake", "wakeCount", "tapCount", "wakeLoad", "micRate", "micNs", "micAgc", "micEc", "maxChunkGapMs", "workerGapMs", "tab", "musicOn"] as const) {
+  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "earlyEnd", "earlyTranscribe", "earlyDropped", "clipKb", "opus", "load", "viaWake", "wakeCount", "tapCount", "wakeLoad", "micRate", "micNs", "micAgc", "micEc", "maxChunkGapMs", "workerGapMs", "tab", "musicOn"] as const) {
     const number = (value as Record<string, unknown>)[key];
     if (typeof number === "number" && Number.isFinite(number) && number >= 0 && number <= 600_000) out[key] = Math.round(number * 100) / 100;
   }

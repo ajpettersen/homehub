@@ -2,7 +2,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
 import { kioskAudioLocked, kioskMakingSound, playChime, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
-import { speechGate, turnEnd } from "@/lib/kioskTurn";
+import { earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
 import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
@@ -65,12 +65,12 @@ const DOING = /^(timer\.(start|cancel)|reminder\.add|chore\.complete|music\.(con
 // early (lib/kioskTurn.ts reads it): finished words end the turn as soon as
 // they're back, and that transcription is used, so the answer starts about
 // half a second sooner; words that trail off ("…and", "remind me to") wait
-// longer. Talking again throws the early copy away. Each early try is one
-// more short transcription (counted in the household's daily transcription
-// limit), so there's one a turn.
-const EARLY_CHECK_MS = 350;
-const EARLY_MIN_SPEECH_MS = 400;
-const EARLY_TRIES = 1;
+// longer. Talking again throws the early copy away; then one more try is
+// allowed at the next pause. Without it, a pause mid-sentence (common after
+// the wake name: say it, wait for the chime, start, pause) left nothing but a
+// whole new transcription after the person stopped, which took 5–9 s on the
+// tablet against 1.4–2.2 s. Each try is one more short transcription
+// (counted in the household's daily transcription limit), never two at once.
 const UNFINISHED_SILENCE_MS = 1_600;
 type Transcribed = { ok: boolean; body: { text?: string; error?: string } | null; ms: number };
 function startTranscribe(blob: Blob, signal: AbortSignal): Promise<Transcribed> {
@@ -421,6 +421,9 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     // Closed (or started over) while waiting: do nothing more for this clip.
     const stale = () => cancelled.current || run.current !== myRun;
     setPhase({ kind: "thinking", heard: null, since: Date.now() });
+    // How big the clip was (Opus is about a tenth of WAV): a number only, for the /command log.
+    timing.current.clipKb = Math.round(blob.size / 102.4) / 10;
+    timing.current.opus = blob.type === "audio/ogg" ? 1 : 0;
     let actions: VoiceAction[] = [];
     try {
       // An early transcription of this same clip (nothing was said after it) is used as is.
@@ -572,7 +575,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       quietOverride = 0;
     };
     const tryEarly = (now: number) => {
-      if (!peek || early || earlyTries >= EARLY_TRIES || now - lastLoud < EARLY_CHECK_MS || lastLoud - firstLoud < EARLY_MIN_SPEECH_MS) return;
+      if (!peek || !earlyTryDue({ now, lastLoud, firstLoud, tries: earlyTries, inFlight: early !== null })) return;
       const clip = peek();
       if (!clip) return;
       earlyTries += 1;
@@ -593,7 +596,10 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       const now = Date.now();
       if (gate.loud(level, ms, now)) {
         // Talking again: what was sent early isn't the whole thing.
-        if (early && speechSeen) dropEarly();
+        if (early && speechSeen) {
+          dropEarly();
+          timing.current.earlyDropped = (timing.current.earlyDropped ?? 0) + 1;
+        }
         lastLoud = now;
         if (!firstLoud) firstLoud = now;
         loudRun += ms;
@@ -663,8 +669,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
           window.clearInterval(watchdog);
           if (stopTimer.current !== null) window.clearTimeout(stopTimer.current);
           stopTimer.current = null;
-          const clip = shared.stop();
-          done(cancelled.current ? null : clip);
+          void shared.stop().then(clip => done(cancelled.current ? null : clip));
         },
       };
       stopTimer.current = window.setTimeout(giveUp, MAX_RECORD_MS);
