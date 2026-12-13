@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import { departuresNowSource } from "./kioskNowDepartures.ts";
+import { routinesNowSource } from "./kioskNowRoutines";
 
 // ── Home's "now" strip: time-bound lines at the top of wall-screen Home ─────
 //
@@ -51,6 +52,7 @@ export type HomeNowSource = (context: HomeNowContext) => HomeNowItem[];
 /** Every source, in order. */
 export const HOME_NOW_SOURCES: HomeNowSource[] = [
   departuresNowSource, // Leaving & countdowns (lib/kioskNowDepartures.ts)
+  routinesNowSource, // Kids' routines (lib/kioskNowRoutines.ts)
 ];
 
 export const HOME_NOW_ROW = 56;
