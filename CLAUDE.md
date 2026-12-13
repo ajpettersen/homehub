@@ -1578,6 +1578,11 @@ One shopping list covers every store: each item has a store
   "Usual store" sends no store, so the server decides: the remembered store,
   else the list's own, else the household's main (starred) store.
   `storeId: null` on add or edit means "Any store" on purpose.
+- **The list works with no stores** (onboarding never asks for one): it
+  shows in the default aisle order (`DEFAULT_DEPARTMENTS` in `GroceryList.tsx`,
+  also used for a store with no aisle order set), with no tabs or store tags
+  and a one-line "Add your stores" hint. Never make a store a requirement
+  for the list.
 - The estimate card under the list (`components/grocery/GroceryEstimateCard.tsx`)
   is where prices are typed; see "Grocery cost estimate".
 - Items match on `groceryItemKey` (`lib/groceryItemKey.ts`): lowercase, no
