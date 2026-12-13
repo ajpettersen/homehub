@@ -116,6 +116,7 @@ import type {
   RedeemRewardInput,
   RedeemedHouseholdInvite,
   Reward,
+  RewardGoalInput,
   RewardInput,
   RewardRequest,
   SaveWorkoutWeekPlanInput,
@@ -123,6 +124,7 @@ import type {
   SearchGroceryCatalogParams,
   SelfFamilyProfile,
   SelfFamilyProfileUpdate,
+  SetRewardGoal200,
   ShortenRecipeSteps200,
   ShortenRecipeStepsBody,
   StoreInput,
@@ -2916,6 +2918,78 @@ export const useAdjustPoints = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getAdjustPointsMutationOptions(options));
+    }
+
+export const getSetRewardGoalUrl = (memberId: string,) => {
+
+
+
+
+  return `/api/points/${memberId}/goal`
+}
+
+/**
+ * @summary Sets (or with null clears) the reward a kid is saving for
+ */
+export const setRewardGoal = async (memberId: string,
+    rewardGoalInput: RewardGoalInput, options?: RequestInit): Promise<SetRewardGoal200> => {
+
+  return customFetch<SetRewardGoal200>(getSetRewardGoalUrl(memberId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(rewardGoalInput)
+  }
+);}
+
+
+
+
+
+export const getSetRewardGoalMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setRewardGoal>>, TError,{memberId: string;data: BodyType<RewardGoalInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setRewardGoal>>, TError,{memberId: string;data: BodyType<RewardGoalInput>}, TContext> => {
+
+const mutationKey = ['setRewardGoal'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setRewardGoal>>, {memberId: string;data: BodyType<RewardGoalInput>}> = (props) => {
+          const {memberId,data} = props ?? {};
+
+          return  setRewardGoal(memberId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetRewardGoalMutationResult = NonNullable<Awaited<ReturnType<typeof setRewardGoal>>>
+    export type SetRewardGoalMutationBody = BodyType<RewardGoalInput>
+    export type SetRewardGoalMutationError = ErrorType<void>
+
+    /**
+ * @summary Sets (or with null clears) the reward a kid is saving for
+ */
+export const useSetRewardGoal = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setRewardGoal>>, TError,{memberId: string;data: BodyType<RewardGoalInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof setRewardGoal>>,
+        TError,
+        {memberId: string;data: BodyType<RewardGoalInput>},
+        TContext
+      > => {
+      return useMutation(getSetRewardGoalMutationOptions(options));
     }
 
 export const getSetPointValueUrl = () => {

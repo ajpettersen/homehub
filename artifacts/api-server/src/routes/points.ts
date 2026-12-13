@@ -19,6 +19,8 @@ import {
   WALLET_MOVE_MAX,
   adjustPoints,
   centsPerPoint,
+  rewardGoals,
+  setRewardGoal,
   movePointsToWallet,
   setCentsPerPoint,
   approveRewardRequest,
@@ -99,7 +101,7 @@ router.get("/points", async (req, res) => {
     return;
   }
   try {
-    const [kids, rewards, requests, cents] = await Promise.all([
+    const [kids, rewards, requests, cents, goals] = await Promise.all([
       childPointSummaries(db, scope.householdId),
       db.select().from(rewardsTable)
         .where(eq(rewardsTable.householdId, scope.householdId))
@@ -113,10 +115,11 @@ router.get("/points", async (req, res) => {
         ))
         .orderBy(asc(rewardRequestsTable.createdAt)),
       centsPerPoint(db, scope.householdId),
+      rewardGoals(db, scope.householdId),
     ]);
     res.json({
       centsPerPoint: cents,
-      kids: kids.map(kid => ({ ...kid, memberId: String(kid.memberId) })),
+      kids: kids.map(kid => ({ ...kid, memberId: String(kid.memberId), goal: goals.get(kid.memberId) ?? null })),
       rewards: rewards.map(formatReward),
       pendingRequests: requests.map(row => formatRequest(row.request, row.memberName)),
     });
@@ -143,6 +146,32 @@ router.get("/points/:memberId/history", async (req, res) => {
     res.json(rows.map(row => formatTransaction(row, reversed)));
   } catch (err) {
     req.log.error({ err }, "Failed to load point history");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// The reward a kid is saving for, from the household's rewards (null clears
+// it). Set in the app; the wall screen only shows it. Asking for the reward
+// is still an ordinary request a parent approves.
+router.put("/points/:memberId/goal", async (req, res) => {
+  const scope = requireApprovedLinkedAdult(res);
+  if (!scope) return;
+  const memberId = parseId(req.params.memberId);
+  const raw = req.body?.rewardId;
+  const rewardId = raw === null ? null : parseId(raw);
+  if (!memberId || (raw !== null && !rewardId)) {
+    res.status(400).json({ error: "Pick a reward" });
+    return;
+  }
+  try {
+    const result = await setRewardGoal(db, { householdId: scope.householdId, memberId, rewardId, by: scope.clerkId });
+    if (result.kind === "missing") {
+      res.status(404).json({ error: "That kid or reward isn't in this household." });
+      return;
+    }
+    res.json({ goal: result.goal });
+  } catch (err) {
+    req.log.error({ err }, "Failed to set reward goal");
     res.status(500).json({ error: "Internal server error" });
   }
 });

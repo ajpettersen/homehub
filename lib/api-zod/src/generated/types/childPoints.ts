@@ -5,6 +5,7 @@
  * HomeHub household management API
  * OpenAPI spec version: 0.1.0
  */
+import type { RewardGoal } from './rewardGoal';
 
 export interface ChildPoints {
   memberId: string;
@@ -13,4 +14,6 @@ export interface ChildPoints {
   balance: number;
   /** Points that waiting requests would spend if approved */
   pendingPoints: number;
+  /** What this kid is saving for, or null */
+  goal: RewardGoal | null;
 }

@@ -821,7 +821,12 @@ export const GetPointsResponse = zod.object({
   "name": zod.string(),
   "color": zod.string(),
   "balance": zod.number(),
-  "pendingPoints": zod.number().describe('Points that waiting requests would spend if approved')
+  "pendingPoints": zod.number().describe('Points that waiting requests would spend if approved'),
+  "goal": zod.object({
+  "rewardId": zod.string(),
+  "title": zod.string(),
+  "cost": zod.number()
+}).describe('The reward a kid is saving for').nullable().describe('What this kid is saving for, or null')
 })),
   "rewards": zod.array(zod.object({
   "id": zod.string(),
@@ -887,6 +892,26 @@ export const AdjustPointsResponse = zod.object({
   "description": zod.string(),
   "createdAt": zod.coerce.date(),
   "canTakeBack": zod.boolean()
+})
+
+
+/**
+ * @summary Sets (or with null clears) the reward a kid is saving for
+ */
+export const SetRewardGoalParams = zod.object({
+  "memberId": zod.coerce.string()
+})
+
+export const SetRewardGoalBody = zod.object({
+  "rewardId": zod.string().nullable()
+})
+
+export const SetRewardGoalResponse = zod.object({
+  "goal": zod.object({
+  "rewardId": zod.string(),
+  "title": zod.string(),
+  "cost": zod.number()
+}).describe('The reward a kid is saving for').nullable()
 })
 
 

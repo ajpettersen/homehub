@@ -8,6 +8,7 @@ const [testFile] = process.argv.slice(2);
 const allowedTests = new Set([
   "chore-recurrence.test.ts",
   "kid-routines.integration.ts",
+  "reward-goals.integration.ts",
   "ai-context.integration.ts",
   "household-migration.integration.ts",
   "ipAddress.test.ts",

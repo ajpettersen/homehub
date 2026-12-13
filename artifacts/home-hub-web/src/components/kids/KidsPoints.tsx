@@ -14,6 +14,7 @@ import {
   useDeclineRewardRequest,
   useSetPointValue,
   useMovePointsToWallet,
+  useSetRewardGoal,
   getGetChoresQueryKey,
   getGetWalletsQueryKey,
   type ChildPoints,
@@ -383,6 +384,59 @@ function AddReward() {
   );
 }
 
+/**
+ * What a kid is saving for, with a bar (balance less what's already asked
+ * for, out of the reward's cost). The kid picks it in their own view, a
+ * parent for anyone; asking for it is the same request as at the wall screen.
+ */
+function SavingFor({ kid, rewards, onSaved }: { kid: ChildPoints; rewards: Reward[]; onSaved: () => void }) {
+  const setGoal = useSetRewardGoal();
+  const [error, setError] = useState<string | null>(null);
+  const goal = kid.goal;
+  const available = Math.max(0, kid.balance - kid.pendingPoints);
+  const progress = goal ? Math.min(1, available / goal.cost) : 0;
+  if (!goal && rewards.length === 0) return null;
+  return (
+    <div className="mt-3 rounded-2xl bg-amber-50 dark:bg-amber-500/10 p-3">
+      {goal && (
+        <>
+          <p className="text-sm font-semibold text-foreground flex items-center gap-1.5 min-w-0">
+            <Gift className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
+            <span className="truncate">Saving for {goal.title}</span>
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/15" role="progressbar" aria-valuemin={0} aria-valuemax={goal.cost} aria-valuenow={Math.min(available, goal.cost)} aria-label={`${goal.title} progress`}>
+              <div className={`h-full rounded-full ${progress >= 1 ? "bg-emerald-500" : "bg-amber-400"}`} style={{ width: `${Math.round(progress * 100)}%` }} />
+            </div>
+            <span className="shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">{Math.min(available, goal.cost).toLocaleString()} of {goal.cost.toLocaleString()}</span>
+          </div>
+          {progress >= 1 && <p className="mt-1 text-xs text-muted-foreground">Enough saved: ask for it at the wall screen.</p>}
+        </>
+      )}
+      <label className={`${goal ? "mt-2" : ""} flex items-center gap-2 text-xs font-semibold text-muted-foreground`}>
+        <span className="shrink-0">{goal ? "Change" : "Saving for"}</span>
+        <select
+          value={goal?.rewardId ?? ""}
+          disabled={setGoal.isPending}
+          onChange={event => {
+            setError(null);
+            setGoal.mutate({ memberId: kid.memberId, data: { rewardId: event.target.value || null } }, {
+              onSuccess: onSaved,
+              onError: err => setError(errorText(err, "Couldn't save. Please try again.")),
+            });
+          }}
+          className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+          aria-label={`What ${kid.name} is saving for`}
+        >
+          <option value="">Nothing yet</option>
+          {rewards.map(reward => <option key={reward.id} value={reward.id}>{reward.title} ({pts(reward.cost)})</option>)}
+        </select>
+      </label>
+      {error && <p className="mt-1 text-xs font-medium text-destructive">{error}</p>}
+    </div>
+  );
+}
+
 export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; activeMemberId: string | null }) {
   const queryClient = useQueryClient();
   const { data, isLoading, isError, refetch } = useGetPoints({ query: { queryKey: getGetPointsQueryKey() } });
@@ -524,6 +578,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
               {data.centsPerPoint !== null && kid.balance > 0 && (
                 <p className="mt-1 text-sm text-muted-foreground">Worth {dollars(kid.balance * data.centsPerPoint)} in allowance</p>
               )}
+              <SavingFor kid={kid} rewards={data.rewards} onSaved={refreshAll} />
               <History
                 memberId={kid.memberId}
                 isParent={isParent}
