@@ -206,7 +206,7 @@ export function DeparturePill({ departures, today, now, glass, inline = false }:
       <button
         type="button"
         onClick={() => setDismissed(today, active.key, false)}
-        className={`flex h-12 max-w-[16rem] min-w-0 shrink-0 items-center gap-2 rounded-full px-4 text-lg font-medium [text-shadow:none] active:opacity-80 ${urgent ? "bg-amber-100/95 text-amber-900 dark:bg-amber-500/30 dark:text-amber-50" : `${glass} text-foreground`}`}
+        className={`flex h-12 max-w-[min(16rem,100%)] min-w-0 shrink-0 items-center gap-2 rounded-full px-4 text-lg font-medium [text-shadow:none] active:opacity-80 ${urgent ? "bg-amber-100/95 text-amber-900 dark:bg-amber-500/30 dark:text-amber-50" : `${glass} text-foreground`}`}
         aria-label={`${departureText(active)}: show the countdown`}
       >
         <Bus className={`h-5 w-5 shrink-0 ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
