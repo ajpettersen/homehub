@@ -2089,6 +2089,15 @@ screen.
   `/todo-items/:id/project`, `/todo-items/:id/notes`, `/todo-items/:id/steps`,
   `/todo-steps/:id`, same access rule as items (household, plus the list's
   property). Test: `test:house-projects`.
+- **Cleaner accounts never see House projects** (the owner's choice,
+  2026-12-13, since notes may hold gate or lockbox codes). Every to-do route
+  checks `hiddenFromScope`: the list is left out of `GET /todo-lists` (and a
+  cleaner's visit never makes it), and its items, steps and notes answer 404
+  by id. The dashboard's open to-do count leaves it out for them too.
+  Cleaners keep their other household-wide lists as before. Kids may still
+  edit projects and tick off steps. `createTodosRouter(exec)` takes the
+  database so `test:todo-cleaners` can call every route over HTTP inside a
+  rolled-back transaction.
 - Homie reads projects through the `household_info` topic `projects`
   (`houseProjectsForVoice`): open projects on the House projects list only,
   with titles, due dates and steps left. Never notes, owners or any other

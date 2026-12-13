@@ -197,11 +197,24 @@ export async function addStep(itemId: number, content: string, exec: Executor = 
   }));
 }
 
-/** Who may reach a list: its household, and its property when it has one. */
-export interface ListScope { householdId: number; propertyIds: number[] }
+/**
+ * Who may reach a list: its household, and its property when it has one.
+ * `role` "cleaner" (a cleaner account) never reaches the House projects list.
+ */
+export interface ListScope { householdId: number; propertyIds: number[]; role?: string }
 
 function canReach(list: { householdId: number; propertyId: number | null }, scope: ListScope): boolean {
   return list.householdId === scope.householdId && (list.propertyId === null || scope.propertyIds.includes(list.propertyId));
+}
+
+/**
+ * True when this list is the House projects list and the person is a cleaner:
+ * the owner chose to keep projects (and their notes) from cleaner accounts
+ * (2026-12-13). Every to-do route checks it; their other lists are unaffected.
+ */
+export async function hiddenFromScope(listId: number, scope: ListScope, exec: Executor = db): Promise<boolean> {
+  if (scope.role !== "cleaner") return false;
+  return (await houseProjectsListId(scope.householdId, exec)) === listId;
 }
 
 /** The item, when it's on a list the person can reach (the same rule as the item routes); otherwise null. */
@@ -212,13 +225,15 @@ export async function resolveAccessibleItem(itemId: number, scope: ListScope, ex
     .innerJoin(todoListsTable, eq(todoItemsTable.listId, todoListsTable.id))
     .where(eq(todoItemsTable.id, itemId))
     .limit(1);
-  return row && canReach(row, scope) ? { id: row.id, listId: row.listId } : null;
+  if (!row || !canReach(row, scope) || (await hiddenFromScope(row.listId, scope, exec))) return null;
+  return { id: row.id, listId: row.listId };
 }
 
 /** The step, when its item is on a list the person can reach; otherwise null. */
 export async function resolveAccessibleStep(stepId: number, scope: ListScope, exec: Executor = db): Promise<StepRow | null> {
   const [row] = await orMigration(exec.select({
     step: STEP_COLUMNS,
+    listId: todoListsTable.id,
     householdId: todoListsTable.householdId,
     propertyId: todoListsTable.propertyId,
   }).from(todoItemStepsTable)
@@ -226,7 +241,8 @@ export async function resolveAccessibleStep(stepId: number, scope: ListScope, ex
     .innerJoin(todoListsTable, eq(todoItemsTable.listId, todoListsTable.id))
     .where(eq(todoItemStepsTable.id, stepId))
     .limit(1));
-  return row && canReach(row, scope) ? row.step : null;
+  if (!row || !canReach(row, scope) || (await hiddenFromScope(row.listId, scope, exec))) return null;
+  return row.step;
 }
 
 export async function updateStep(stepId: number, changes: { content?: string; completed?: boolean }, exec: Executor = db): Promise<StepRow | null> {
