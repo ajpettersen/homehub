@@ -2,7 +2,7 @@
 // (lib/voiceAi.ts), for the paired screen's own household only, and hands it
 // to the formatters in lib/voiceHouseholdReads.ts. Every query names its
 // columns: nothing here selects a whole row. See voiceHouseholdReads.ts for
-// what must never be added; test:voice-ai checks this file's imports.
+// what must never be added; test:voice-lookups checks this file's imports.
 
 import {
   db,

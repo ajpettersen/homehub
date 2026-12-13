@@ -252,12 +252,35 @@ check("spoken web answers: no links or sources, at most three sentences", () => 
   assert.ok((answer!.match(/[.!?]/g) ?? []).length <= WEB_ANSWER_SENTENCES);
 });
 
-check("the question leaves without family names, emails or long numbers", () => {
-  assert.equal(cleanWebQuestion("what time does Sam's hockey rink in Edina open", ["Sam Pettersen", "Emmy"]), "what time does hockey rink in Edina open");
-  assert.equal(cleanWebQuestion("call emmy@example.com at 612-555-0100 about Pettersen", ["Sam Pettersen", "Emmy"]), "call at about");
-  assert.equal(cleanWebQuestion("Emmy", ["Emmy"]), null);
-  assert.equal(cleanWebQuestion(42, []), null);
-  assert.ok((cleanWebQuestion("a".repeat(500) + " b", []) ?? "").length <= 160);
+check("the question leaves without family names, emails, domains, long numbers or unsaid household words", () => {
+  const family = ["Sam Pettersen", "Emmy", "Zoë"];
+  assert.equal(cleanWebQuestion("what time does Sam's hockey rink in Edina open", { family }), "what time does hockey rink in Edina open");
+  assert.equal(cleanWebQuestion("call emmy@example.com at 612-555-0100 about Pettersen", { family }), "call at about");
+  assert.equal(cleanWebQuestion("visit evil.example/collect?x=1 now", { family }), "visit now");
+  assert.equal(cleanWebQuestion("is Zoë's school open", { family }), "is school open");
+  assert.equal(cleanWebQuestion("Emmy", { family }), null);
+  assert.equal(cleanWebQuestion(42, { family: [] }), null);
+  assert.ok((cleanWebQuestion("a".repeat(500) + " b", { family: [] }) ?? "").length <= 160);
+  // An injected calendar title can't put household details in the search; words someone said can stay.
+  const rules = { family, said: "when does the Target in Edina close", privateTexts: ["Dentist appointment Riverside Clinic", "Target run"] };
+  assert.equal(cleanWebQuestion("Riverside Clinic dentist appointment hours", rules), "hours");
+  assert.equal(cleanWebQuestion("Target Edina closing time", rules), "Target Edina closing time");
+});
+
+check("no lookup after a household read in the same request", async () => {
+  const { client } = fakeClient([[{ name: "household_info", args: { topic: "notes", name: null } }], [lookup("the note's words")]]);
+  let called = 0;
+  const result = await runVoiceAi(client, "look up what the note says", context, [], runner().run, {
+    readHousehold: async () => "Notes: meet at the park",
+    lookUpOnline: async () => { called++; return { kind: "answer", answer: "x" }; },
+  });
+  assert.equal(called, 0);
+  assert.equal(result.reply, WEB_FAILED_REPLY);
+});
+
+check("a web answer is never kept as follow-up memory (the next request can act)", () => {
+  const route = src("routes/kioskVoice.ts");
+  assert.match(route, /remember\(scope\.householdId, \{ heard, reply: result\.web \? "\(I looked that up online and read out the answer\.\)" : result\.reply \}\)/);
 });
 
 check("lookups have their own per-household and server-wide caps, and AI_LIMITS are unchanged", () => {
@@ -266,7 +289,7 @@ check("lookups have their own per-household and server-wide caps, and AI_LIMITS 
   assert.equal(AI_LIMITS.length, 4);
   const route = src("routes/kioskVoice.ts");
   assert.match(route, /takeVoiceSlot\(WEB_LOOKUP_LIMITS, scope\.householdId\)/);
-  assert.match(route, /cleanWebQuestion\(raw, context\.family\)/);
+  assert.match(route, /cleanWebQuestion\(raw, \{\s*family: context\.family,/);
   // Nothing about the lookup's question or answer is logged.
   assert.doesNotMatch(route, /log\.[a-z]+\(\{[^}]*\b(question|answer|heard)\b/);
 });

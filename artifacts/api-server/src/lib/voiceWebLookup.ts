@@ -57,22 +57,43 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function words(text: string): string[] {
+  return text.toLowerCase().match(/[\p{L}\p{N}']+/gu)?.map(word => word.replace(/'s$|'/g, "")) ?? [];
+}
+
+export interface WebQuestionRules {
+  /** Family members' names: never searched. */
+  family: string[];
+  /** What people actually said in this conversation (this request and the recent ones). */
+  said?: string;
+  /**
+   * Outside text the model has seen (calendar titles, reminders, chores…).
+   * Its words (4+ letters) are taken out unless someone said them, so an
+   * instruction in a calendar invite can't send household details to a search.
+   */
+  privateTexts?: string[];
+}
+
 /**
- * The question as it may leave for the search: one line, plain, short, and
- * with the family's names taken out (the voice model is told not to put
- * them in; this makes sure). Null when nothing useful is left.
+ * The question as it may leave for the search: one line, plain, short, with
+ * the family's names, links, domains, emails, long numbers and unsaid words
+ * from household text taken out (the voice model is told not to put them in;
+ * this makes sure). Null when nothing useful is left.
  */
-export function cleanWebQuestion(raw: unknown, familyNames: string[]): string | null {
+export function cleanWebQuestion(raw: unknown, rules: WebQuestionRules): string | null {
   if (typeof raw !== "string") return null;
   let text = raw.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/[<>]/g, " ");
-  // Links, emails and long digit runs (phone numbers, codes) never go out.
-  text = text.replace(/https?:\/\/\S+/gi, " ").replace(/\S+@\S+/g, " ").replace(/\d[\d\s-]{6,}\d/g, " ");
-  for (const full of familyNames) {
-    for (const name of full.split(/\s+/)) {
-      if (name.length < 2) continue;
-      text = text.replace(new RegExp(`\\b${escapeRegExp(name)}(?:'s|s')?\\b`, "gi"), " ");
-    }
-  }
+  // Links, emails, bare domains and long digit runs (phone numbers, codes) never go out.
+  text = text.replace(/https?:\/\/\S+/gi, " ").replace(/\S+@\S+/g, " ")
+    .replace(/\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:\/\S*)?/gi, " ")
+    .replace(/\d[\d\s-]{6,}\d/g, " ");
+  const remove = (word: string) => {
+    text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(word)}(?:'s|s'|')?(?![\\p{L}\\p{N}])`, "giu"), " ");
+  };
+  for (const full of rules.family) for (const name of full.split(/\s+/)) if (name.length >= 2) remove(name);
+  const said = new Set(words(rules.said ?? ""));
+  const unsaid = new Set(words((rules.privateTexts ?? []).join(" ")).filter(word => word.length >= 4 && !said.has(word)));
+  for (const word of unsaid) remove(word);
   text = text.replace(/\s+/g, " ").trim().slice(0, WEB_QUESTION_MAX).trim();
   return /[a-z]{2,}/i.test(text) ? text : null;
 }

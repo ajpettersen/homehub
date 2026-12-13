@@ -1243,7 +1243,17 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           readHousehold: (topic, name) => readHouseholdTopic(scope, topic, name, today),
           // Answer-only online lookups: the switch, the caps, and the question without family names.
           lookUpOnline: async raw => {
-            const question = cleanWebQuestion(raw, context.family);
+            // Words from outside text (calendar invites, reminders, chores) only leave if someone said them.
+            const question = cleanWebQuestion(raw, {
+              family: context.family,
+              said: [heard, ...recentTurns(scope.householdId).map(turn => turn.heard)].join(" "),
+              privateTexts: [
+                ...(context.events ?? []).flatMap(event => [event.title, event.calendar ?? ""]),
+                ...context.reminders.map(reminder => reminder.title),
+                ...context.chores.map(chore => chore.title),
+                ...(context.departures ?? []).map(item => item.name),
+              ],
+            });
             if (!question) return { kind: "failed" };
             if (!takeVoiceSlot(WEB_LOOKUP_LIMITS, scope.householdId)) return { kind: "limit" };
             const timeLeft = Math.min(WEB_LOOKUP_TIMEOUT_MS, WEB_LOOKUP_DEADLINE_MS - (Date.now() - started));
@@ -1262,7 +1272,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           reads: result.reads, readMs: result.timings.reads, web: result.web, webMs: result.timings.web,
         }, "Wall screen voice AI");
         if (done.some(item => item.ok)) forgetAiData(scope.householdId);
-        remember(scope.householdId, { heard, reply: result.reply });
+        // A web answer is never kept for follow-ups: the next request can act, and web text must never reach a model that can.
+        remember(scope.householdId, { heard, reply: result.web ? "(I looked that up online and read out the answer.)" : result.reply });
         // Already moderated by the AI step, so speaking it needn't check again.
         noteIssuedLine(scope.householdId, result.reply);
         // Start making the audio now (if it wasn't started alongside moderation); the screen asks for it right after this answer arrives.

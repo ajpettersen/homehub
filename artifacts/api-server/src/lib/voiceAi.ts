@@ -674,7 +674,10 @@ export async function runVoiceAi(
       const question = (lookup.args as Record<string, unknown> | null)?.question;
       webOutcome = !context.generalQuestions || !webOn
         ? { kind: "off" }
-        : await options.lookUpOnline!(question).catch((): WebLookupOutcome => ({ kind: "failed" }));
+        // Never after a household read: what was read must not end up in a search.
+        : reads > 0
+          ? { kind: "failed" }
+          : await options.lookUpOnline!(question).catch((): WebLookupOutcome => ({ kind: "failed" }));
       timings.web = Date.now() - webStarted;
       break;
     }

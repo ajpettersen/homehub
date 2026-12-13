@@ -10,7 +10,7 @@
 // Never here, and never to be added: babysitter info or contacts, door or
 // alarm codes, people's phone numbers or addresses, adults' to-do lists or
 // workouts, cameras or Ring, accounts, logins, emails, money (wallets, a
-// point's dollar value, prices) or anything in Settings. test:voice-ai checks
+// point's dollar value, prices) or anything in Settings. test:voice-lookups checks
 // the topics and the loaders' imports.
 
 /** The topics the model may ask for. Adding one needs the owner's yes and a security review. */
