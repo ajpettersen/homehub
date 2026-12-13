@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronLeft, ChevronRight, Flame, ListTodo, PartyPopper, Undo2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Flame, PartyPopper, Undo2, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { routineIcon } from "./routineIcons";
@@ -127,43 +127,6 @@ function ProgressBar({ done, total, light = false }: { done: number; total: numb
     <div className={`h-2.5 w-full overflow-hidden rounded-full ${light ? "bg-white/25" : "bg-muted"}`}>
       <div className={`h-full rounded-full ${done >= total ? "bg-emerald-500" : "bg-primary"}`} style={{ width: `${total ? Math.round((done / total) * 100) : 0}%` }} />
     </div>
-  );
-}
-
-// ── Home: one line while a window is open ───────────────────────────────────
-
-/** Whether Home should give the routines line a row now. */
-export function routinesHomeLineVisible(routines: KioskRoutine[], now: Date): boolean {
-  return routines.some(routine => routineOpen(routine, now));
-}
-
-/** Home's line: "Morning · Ava 3 of 6 · Ben ✓". KIOSK_TAP tall, one row, truncates. Tap opens Kids → Routines. */
-export function RoutinesHomeLine({ routines, now, glass, onOpen }: { routines: KioskRoutine[]; now: Date; glass: string; onOpen: () => void }) {
-  const open = ordered(routines, now).filter(routine => routineOpen(routine, now));
-  if (!open.length) return null;
-  const names = [...new Set(open.map(routine => routine.name))];
-  return (
-    <button type="button" onClick={onOpen} style={{ height: KIOSK_TAP }}
-      className={`flex w-full min-w-0 shrink-0 items-center gap-3 overflow-hidden rounded-full px-5 text-left active:opacity-80 ${glass}`}
-      data-testid="kiosk-routines-line" aria-label={`Routines: ${open.map(routine => `${routine.kidName} ${doneCount(routine)} of ${routine.steps.length}`).join(", ")}`}>
-      <ListTodo className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-      <span className={`shrink-0 ${KIOSK_TEXT.button}`}>{names.length === 1 ? names[0] : "Routines"}</span>
-      <span className="flex min-w-0 flex-1 items-center gap-4 overflow-hidden">
-        {open.map(routine => {
-          const done = doneCount(routine);
-          return (
-            <span key={routine.id} className="flex shrink-0 items-center gap-2">
-              <KidDot name={routine.kidName} color={routine.kidColor} size={28} />
-              <span className={`max-w-[8rem] truncate ${KIOSK_TEXT.body}`}>{routine.kidName}</span>
-              {routine.finished
-                ? <Check className="h-5 w-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                : <span className={`${KIOSK_TEXT.meta} text-muted-foreground`}>{done} of {routine.steps.length}</span>}
-            </span>
-          );
-        })}
-      </span>
-      <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-    </button>
   );
 }
 
@@ -312,7 +275,7 @@ export function RoutineSteps({ routine, mark, compact, onClose }: {
           </span>
         )}
         <button type="button" onClick={onClose} style={{ minHeight: KIOSK_TAP, minWidth: KIOSK_TAP }} aria-label="Close"
-          className={`flex shrink-0 items-center justify-center gap-1 rounded-2xl bg-muted px-4 ${KIOSK_TEXT.button}`}>
+          className={`flex shrink-0 items-center justify-center gap-1 rounded-2xl border-2 border-border bg-muted px-4 ${KIOSK_TEXT.button}`}>
           <X className="h-6 w-6" /> Close
         </button>
       </div>
@@ -340,7 +303,7 @@ export function RoutineSteps({ routine, mark, compact, onClose }: {
       {!finishedView && (
         <div className="flex shrink-0 items-center gap-3" style={{ height: 64 }}>
           <button type="button" onClick={() => void back()} disabled={!previous || busy} style={{ minHeight: KIOSK_TAP }}
-            className={`flex shrink-0 items-center gap-2 rounded-2xl bg-muted px-4 ${KIOSK_TEXT.button} disabled:opacity-40`} aria-label={previous ? `Back: ${previous.text} isn't done` : "Back"}>
+            className={`flex shrink-0 items-center gap-2 rounded-2xl border-2 border-border bg-muted px-4 ${KIOSK_TEXT.button} disabled:opacity-40`} aria-label={previous ? `Back: ${previous.text} isn't done` : "Back"}>
             <Undo2 className="h-5 w-5" /> Back
           </button>
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2 overflow-hidden" aria-label={`${left.length} more after this`}>
