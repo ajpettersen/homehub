@@ -58,6 +58,7 @@ import simplisafeRouter from "./simplisafe";
 import ringRouter from "./ring";
 import remindersRouter from "./reminders";
 import departuresRouter from "./departures";
+import rentalsRouter from "./rentals";
 import { requireApprovedHousehold } from "../middlewares/requireApprovedHousehold";
 
 const router: IRouter = Router();
@@ -116,6 +117,7 @@ router.use(inventoryRouter);
 router.use(mealsRouter);
 router.use(todosRouter);
 router.use(maintenanceRouter);
+router.use(rentalsRouter);
 router.use(aiRouter);
 router.use(workoutsRouter);
 router.use(pushTokensRouter);

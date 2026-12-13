@@ -3,7 +3,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
-  AlarmClock, Baby, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CloudSun, Contact, Frame, GitMerge, Home, Image, KeyRound,
+  AlarmClock, Baby, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Plug, Sandwich, ShieldCheck, ShoppingBasket, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -14,6 +14,7 @@ import { WallScreenSpotifySection } from "@/components/settings/WallScreenSpotif
 import { ThermostatsSection } from "@/components/settings/ThermostatsSection";
 import { CabinSecuritySection } from "@/components/settings/CabinSecuritySection";
 import { RingSection } from "@/components/settings/RingSection";
+import { RentalCalendarsSection } from "@/components/settings/RentalCalendarsSection";
 import { WallScreenFantasySection } from "@/components/settings/WallScreenFantasySection";
 import { WallScreenMusicSettings } from "@/components/settings/WallScreenMusicSettings";
 import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylistTags";
@@ -61,7 +62,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   { id: "calendar", title: "Calendar & weather", description: "Calendars, the forecast, recess and school lunch", icon: CalendarDays },
   { id: "kitchen", title: "Kitchen", description: "Stores and meal planning", icon: Store },
   { id: "music", title: "Music", description: "Spotify, Sonos speakers and playlists", icon: Music },
-  { id: "connections", title: "Connections", description: "Thermostats, Ring, cabin security, Hatch, ESPN", icon: Plug },
+  { id: "connections", title: "Connections", description: "Thermostats, Ring, cabin security, rentals, Hatch, ESPN", icon: Plug },
   { id: "account", title: "Account & household", description: "Your profile, look & feel, notifications, properties", icon: UserRound },
 ];
 
@@ -236,6 +237,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: ["simplisafe", "alarm", "cabin"], icon: ShieldCheck, show: ctx => family(ctx) && (!!ctx.me?.isAdmin || canEdit(ctx)),
     problems: ["simplisafe"], legacy: ["security"],
     render: () => <AccordionSection icon={<ShieldCheck className="w-4 h-4" />} title="Cabin security"><CabinSecuritySection /></AccordionSection> },
+  { id: "rental-calendars", group: "connections", title: "Rental calendars", description: "Airbnb or VRBO bookings, for cleanings between guests",
+    keywords: ["airbnb", "vrbo", "rental", "guests", "cleaning", "turnover", "cabin", "booking", "ical"], icon: CalendarRange,
+    show: ctx => family(ctx) && (!!ctx.me?.isAdmin || canEdit(ctx)), problems: ["rental-calendars"],
+    render: () => <AccordionSection icon={<CalendarRange className="w-4 h-4" />} title="Rental calendars"><RentalCalendarsSection /></AccordionSection> },
   { id: "hatch", group: "connections", title: "Wake-up alarms (Hatch)", description: "Connect the kids' Hatch lights",
     keywords: ["hatch", "alarm", "wake up", "night light"], icon: AlarmClock, show: ctx => family(ctx) && tabVisible("chores")(ctx),
     href: "/kids?view=alarms", problems: ["hatch"], legacy: ["kids-alarms"] },

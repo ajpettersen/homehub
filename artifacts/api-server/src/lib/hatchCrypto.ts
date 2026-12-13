@@ -23,6 +23,8 @@ export const SIMPLISAFE_TOKEN_PURPOSE = "simplisafe-refresh-token-v1";
 export const RING_TOKEN_PURPOSE = "ring-refresh-token-v1";
 /** Titles of calendar events a parent sorted by hand, kept as examples for the sorter. */
 export const CALENDAR_SORT_EXAMPLES_PURPOSE = "calendar-sort-examples-v1";
+/** A rental listing's calendar export link (Airbnb, VRBO…): whoever holds it sees the bookings. */
+export const RENTAL_CALENDAR_PURPOSE = "rental-calendar-link-v1";
 
 function keyFor(secret: string, purpose: string): Buffer {
   // The salt stays "homehub-hatch" so Hatch passwords saved before this was shared still decrypt.

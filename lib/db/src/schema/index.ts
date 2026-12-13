@@ -1,6 +1,7 @@
 export * from "./familyMembers";
 export * from "./households";
 export * from "./properties";
+export * from "./rentals";
 export * from "./chores";
 export * from "./walletTransactions";
 export * from "./chorePoints";
