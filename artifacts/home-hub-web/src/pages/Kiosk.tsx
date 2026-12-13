@@ -45,6 +45,7 @@ import { forecastNotable } from "@/components/kiosk/forecastPlan";
 import { schoolMorning } from "@/components/kiosk/schoolMorning";
 import { SchoolMorningCard, schoolMorningHeight } from "@/components/kiosk/KioskSchoolMorning";
 import { HomePillButton, usePopupsShowing, KioskPopups } from "@/components/kiosk/KioskPopups";
+import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
 import { leavePill, leavePopups, rainPopups, routinePill, routinePopups, thermostatPill, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
 import { KioskFrame, useFrameSleep } from "@/components/kiosk/KioskFrame";
@@ -979,7 +980,7 @@ function choresLeftToday(chores: KioskChore[], today: string): KioskChore[] {
   return chores.filter(chore => !chore.awaitingApproval && (!chore.dueDate || chore.dueDate <= today));
 }
 
-function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsRequest }: {
+function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
   /** A tab or a Kids section ("kids/routines"), for the pills and the "now" strip's lines. */
   onOpenTarget: (target: string) => void;
@@ -990,15 +991,19 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   answered: boolean;
   /** Reminders up in the banner right now: not listed in "Coming up" as well. */
   dueReminderIds: ReadonlySet<string>;
-  /** Bumped when a thermostat pop-up is tapped: open the thermostats. */
-  thermostatsRequest: number;
+  /** A thermostat pop-up was tapped: open the thermostats, then call onThermostatsShown. */
+  thermostatsWanted: boolean; onThermostatsShown: () => void;
 }) {
   // Home shows and counts only today's chores (Kids → Chores lists them all).
   const summary = useMemo(() => ({ ...fullSummary, chores: choresLeftToday(fullSummary.chores, fullSummary.today) }), [fullSummary]);
   const [memory] = useState(readHomeLayout);
   const remembered = useMemo(() => new Set(memory.tiles), [memory]);
   const [sheet, setSheet] = useState<"thermostats" | "notes" | null>(null);
-  useEffect(() => { if (thermostatsRequest > 0) setSheet("thermostats"); }, [thermostatsRequest]);
+  useEffect(() => {
+    if (!thermostatsWanted) return;
+    setSheet("thermostats");
+    onThermostatsShown();
+  }, [thermostatsWanted, onThermostatsShown]);
   const today = summary.today;
   const tomorrow = addDays(today, 1);
   const colors = useMemo(() => calendarColors(summary.calendar), [summary.calendar]);
@@ -1916,6 +1921,8 @@ export default function Kiosk() {
   const webPlayback = useWebPlayback(() => undefined);
   const canPlayHere = signedInToApp && canPlayInThisBrowser();
   const [tab, setTab] = useState<Tab>("home");
+  /** Bumped to draw the current tab again from its top view (its own button tapped again, or the screen left alone). */
+  const [tabReset, setTabReset] = useState(0);
   // Which section the Kids tab shows. Kept while the screen is in use (a kid
   // checking scores isn't sent back to Chores on every tab switch); going back
   // to Home after a while untouched resets it to Chores.
@@ -2047,13 +2054,27 @@ export default function Kiosk() {
   }, []);
 
   // Wander off to another tab and the screen finds its own way back to Home.
+  const idleResetFor = useRef<number | null>(null);
   useEffect(() => {
-    if (tab === "home") return;
+    // Home too: an open sheet there (the thermostats, the message board) closes, once per quiet spell.
     const timer = window.setInterval(() => {
-      if (Date.now() - lastTouch.current > BACK_TO_HOME_MS) { setTab("home"); setKidsSection("chores"); }
+      if (!idleBackToHome(Date.now(), lastTouch.current, idleResetFor.current, BACK_TO_HOME_MS)) return;
+      idleResetFor.current = lastTouch.current;
+      setTab("home"); setKidsSection("chores"); setTabReset(count => count + 1);
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [tab]);
+  }, []);
+  /** A tab button: another tab opens; the tab you're on goes back to its top view (a sub-view is never a trap). */
+  const selectTab = (id: Tab) => {
+    const next = tapTab({ tab, reset: tabReset }, id);
+    if (next.sameTab) {
+      if (id === "kids") setKidsSection("chores");
+      if (id === "calendar") setCalendarFocus(null);
+      setThermostatsWanted(false);
+    }
+    setTab(next.tab);
+    setTabReset(next.reset);
+  };
 
   const touch = () => { lastTouch.current = Date.now(); lastTap.current = lastTouch.current; };
 
@@ -2147,9 +2168,10 @@ export default function Kiosk() {
     ...rainPopups(readySummary.weather, now),
   ] : [], [readySummary, homeThermostats, now]);
   // A tapped thermostat pop-up opens the thermostats on Home.
-  const [thermostatsRequest, setThermostatsRequest] = useState(0);
+  /** A thermostat pop-up was tapped: Home opens its thermostats view, then says so (so drawing Home again never reopens it). */
+  const [thermostatsWanted, setThermostatsWanted] = useState(false);
   const openPopup = (item: PopupItem) => {
-    if (item.kind === "thermostat") { setTab("home"); setThermostatsRequest(count => count + 1); }
+    if (item.kind === "thermostat") { setTab("home"); setThermostatsWanted(true); }
     else if (item.kind === "routine") openTarget("kids/routines");
   };
   // The household's colour theme (Settings → Look & feel), same as the app.
@@ -2242,8 +2264,8 @@ export default function Kiosk() {
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
         {/* One tab's crash stays in that tab, never a white screen. */}
-        <KioskTabBoundary key={tab} glass={GLASS}>
-        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsRequest={thermostatsRequest} />}
+        <KioskTabBoundary key={`${tab}:${tabReset}`} glass={GLASS}>
+        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
         {tab === "calendar" && <div className="flex h-full min-h-0 flex-col gap-3">
           <CountdownStrip countdowns={summary.countdowns ?? []} glass={GLASS} />
           <div className="min-h-0 flex-1"><CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} focusDay={calendarFocus} /></div>
@@ -2271,7 +2293,7 @@ export default function Kiosk() {
           <button
             key={id}
             type="button"
-            onClick={() => setTab(id)}
+            onClick={() => selectTab(id)}
             aria-label={label}
             aria-current={tab === id ? "page" : undefined}
             className={`flex items-center justify-center rounded-[1.5rem] transition-colors ${NAV_BUTTON[shape.compact ? "compact" : "normal"]} ${tab === id ? "bg-primary text-primary-foreground shadow-md shadow-primary/30" : "text-muted-foreground active:bg-muted"}`}
