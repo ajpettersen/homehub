@@ -2,7 +2,7 @@
 // a thermostat alert, a routine starting, "leave by", rain on the way.
 import assert from "node:assert/strict";
 import {
-  isQuietHour, leavePill, leavePopups, openRoutineGroups, rainArriving, rainPopups,
+  POPUP_FORGET_MS, POPUP_SHOW_MS, isQuietHour, leavePill, popupMemoryAfter, leavePopups, openRoutineGroups, rainArriving, rainPopups,
   routinePill, routinePopups, thermostatPill, thermostatPopups,
 } from "../src/lib/kioskPopups.ts";
 
@@ -69,4 +69,31 @@ assert.equal(rainPopups({ radar: true, hourly: hourly(17) }, at("14:30"))[0].tit
 assert.deepEqual(rainPopups({ radar: true, hourly: hourly(20) }, at("14:30")), [], "more than 3 hours off");
 const snow = hourly(15).map(hour => ({ ...hour, code: hour.code === 61 ? 73 : hour.code }));
 assert.equal(rainPopups({ radar: true, hourly: snow }, at("14:40"))[0].title, "Snow in about 20 min");
+// Over means gone: rain that started, everyone finished, an alert that cleared.
+assert.deepEqual(rainPopups({ radar: true, hourly: hourly(14) }, at("14:30")), [], "rain arrived: its pop-up goes");
+assert.deepEqual(rainPopups({ radar: false, hourly: hourly(15) }, at("14:30")), [], "the server says rain is no longer near: it goes");
+assert.deepEqual(routinePopups(routines.map(r => ({ ...r, finished: true })), at("07:31"), today), [], "everyone finished: the pop-up goes");
+assert.equal(thermostatPill({ alerts: [] }), null, "alert cleared: no pill");
+
+// The screen's memory: a cleared alert that comes back pops up (and chimes) again.
+{
+  const T = Date.parse("2026-12-14T12:00:00Z");
+  const item = { key: "thermostat:Home:Garage:low" };
+  let mem = popupMemoryAfter({}, [item], T);
+  assert.deepEqual(mem[item.key], { seen: T, last: T, said: false, closed: false });
+  mem = { ...mem, [item.key]: { ...mem[item.key], said: true } };
+  assert.equal(popupMemoryAfter(mem, [item], T + 20_000), null, "nothing new to save every tick");
+  // The screen looks every minute while it's up.
+  for (let t = T + 60_000; t <= T + POPUP_SHOW_MS; t += 60_000) mem = popupMemoryAfter(mem, [item], t) ?? mem;
+  assert.equal(mem[item.key].said, true, "still the same pop-up, said once");
+  const closedByTime = popupMemoryAfter(mem, [item], T + POPUP_SHOW_MS + 1);
+  assert.equal(closedByTime[item.key].closed, true, "still going after 5 minutes: the pop-up closes, the pill stays");
+  // It clears: gone from the list. A brief gap (a refresh that missed) keeps it, so it isn't said twice.
+  const gap = popupMemoryAfter(closedByTime, [], T + POPUP_SHOW_MS + 60_000) ?? closedByTime;
+  assert.equal(popupMemoryAfter(gap, [item], T + POPUP_SHOW_MS + 90_000)[item.key].said, true, "back after a short gap: not repeated");
+  // Gone for longer: forgotten, and raised again later it's new.
+  const later = T + POPUP_SHOW_MS + POPUP_FORGET_MS + 120_000;
+  assert.deepEqual(popupMemoryAfter(gap, [], later), {}, "forgotten");
+  assert.deepEqual(popupMemoryAfter(gap, [item], later)[item.key], { seen: later, last: later, said: false, closed: false }, "raised again: pops up and chimes anew");
+}
 console.log("kiosk popup tests passed");
