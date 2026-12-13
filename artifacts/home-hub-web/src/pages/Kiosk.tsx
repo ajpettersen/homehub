@@ -40,6 +40,9 @@ import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebP
 import { FILL_PARTS_EXTRA, NEXT_DAYS_HEIGHT, TodayWeather, WeatherPicture, dayParts, recessWeather, todayWeatherHeight, weatherWord, type KioskWeather } from "@/components/kiosk/KioskWeather";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
+import { NotesSheet, NotesTile, type KioskNotesBoard } from "@/components/kiosk/KioskNotes";
+import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
+import { HOME_NOW_MAX_ROWS, homeNowHeight, homeNowItems } from "@/lib/kioskHomeNow";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { LunchCard, isSchoolDay, lunchCardHeight, lunchesToShow, type KioskSchool } from "@/components/kiosk/KioskLunch";
 
@@ -77,6 +80,8 @@ interface KioskSummary {
   kids?: KioskKid[];
   /** Kids' grocery requests waiting for a parent. */
   groceryRequests?: KioskGroceryRequest[];
+  /** The family message board (missing from a server that predates it). */
+  notes?: KioskNotesBoard;
   /** Bonus chores a kid can take (migration 0077). */
   upForGrabs?: KioskPosting[];
 }
@@ -750,7 +755,7 @@ const HOME_FEEDS_WAIT_MS = 10_000;
  * dinner, a grocery ask, music, the main floor's temperature, and who still
  * has chores. `max` is how many fit; who has chores fills a gap first.
  */
-function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pending, remembered, onGroceryAsk, onThermostats, calendarNote, portrait }: {
+function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pending, remembered, onGroceryAsk, onThermostats, onNotes, now, calendarNote, portrait }: {
   summary: KioskSummary; compact: boolean; onOpen: (tab: Tab) => void; music: QuickMusic; readings: KioskThermostatsData | null;
   /** The cameras a parent allowed for this screen (none: no tile). */
   cameras: RingViewCamera[];
@@ -759,6 +764,8 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
   /** The tiles Home showed last time (localStorage): a pending one keeps its slot with a placeholder. */
   remembered: ReadonlySet<string>;
   onGroceryAsk: (() => void) | null; onThermostats: () => void;
+  /** Opens the message board; null while it's switched off. */
+  onNotes: (() => void) | null; now: Date;
   /** Landscape with nothing coming up: "Coming up" as a tile, not a wide card holding one line. */
   calendarNote?: string;
   /** Portrait: who has chores comes right after dinner (there's no chores list on that Home). */
@@ -850,12 +857,17 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
     key: "cameras",
     node: (size, width) => <CamerasTile size={size} glass={GLASS} tone={TONES.sky} cameras={cameras} onOpen={() => openKioskCamera()} narrow={width < NARROW_ROW_TILE} />,
   } : waiting && remembered.has("cameras") ? placeholder("cameras") : null;
+  // The family message board: the newest note, one tap opens the board.
+  const notesTile: HomeTileItem | null = onNotes && summary.notes ? {
+    key: "notes",
+    node: size => <NotesTile size={size} glass={GLASS} tone={TONES.amber} board={summary.notes!} now={now} onOpen={onNotes} compact={compact} />,
+  } : null;
   // Cameras come before the temperature: when room runs out, the temperature goes first, since the
   // alert line still says when a thermostat needs a look (and voice still opens a camera).
   const items = (portrait
-    ? [calendar, dinnerTile, choresTile, groceryTile, musicTile, camerasTile, temperatureTile]
+    ? [calendar, dinnerTile, choresTile, groceryTile, musicTile, notesTile, camerasTile, temperatureTile]
     // Landscape: who has chores is last, since today's chores are usually listed above (see rowTilesFor).
-    : [calendar, dinnerTile, groceryTile, musicTile, camerasTile, temperatureTile, choresTile]
+    : [calendar, dinnerTile, groceryTile, musicTile, notesTile, camerasTile, temperatureTile, choresTile]
   ).filter((item): item is HomeTileItem => !!item);
   return { items, filler: choresTile };
 }
@@ -927,8 +939,10 @@ function DayHeading({ children }: { children: React.ReactNode }) {
   return <p className={`w-full pt-2 text-muted-foreground ${KIOSK_TEXT.label}`}>{children}</p>;
 }
 
-function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered }: {
+function HomeTab({ summary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
+  /** A tab or a Kids section ("kids/teams"), for the "now" strip's lines. */
+  onOpenTarget: (target: string) => void;
   timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onOpenTimer: (id: string) => void; onRefresh: () => void;
   /** Home's feeds live in Kiosk, so coming back to Home doesn't start them over. */
   music: QuickMusic; thermostats: KioskThermostatsData; cameras: RingViewCamera[]; pending: HomePending;
@@ -937,7 +951,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onOpenTim
 }) {
   const [memory] = useState(readHomeLayout);
   const remembered = useMemo(() => new Set(memory.tiles), [memory]);
-  const [sheet, setSheet] = useState<"grocery" | "thermostats" | null>(null);
+  const [sheet, setSheet] = useState<"grocery" | "thermostats" | "notes" | null>(null);
   const kids = summary.kids ?? [];
   const alerts = thermostats.alerts;
   // A thermostat sign-in a parent must fix (a yes/no; the line never names the service).
@@ -1032,12 +1046,16 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onOpenTim
   // timers, dinner and chores, what's coming up, the forecast. Whatever's
   // left grows the clock and weather.
   // A thin line for something that needs a look (a cold cabin) comes first, above everything.
-  const alertHeight = showAlertLine || reserveAlertLine ? KIOSK_TAP + HOME_GAP : 0;
+  // Then the "now" strip: time-bound lines features plug in (lib/kioskHomeNow.ts). Its data comes in the summary, so Home still paints once.
+  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"]);
+  const alertHeight = (showAlertLine || reserveAlertLine ? KIOSK_TAP + HOME_GAP : 0) + homeNowHeight(nowItems.length, HOME_GAP);
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - alertHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileSet = homeTileItems({
     summary, compact, onOpen, music, readings: thermostats, cameras, pending, remembered,
     onGroceryAsk: kids.length ? () => setSheet("grocery") : null,
     onThermostats: () => setSheet("thermostats"),
+    onNotes: summary.notes?.enabled ? () => setSheet("notes") : null,
+    now,
     calendarNote: shape.wide && rows.length === 0 ? (calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today" : "No calendar yet (Settings)") : undefined,
     portrait: !shape.wide,
   });
@@ -1186,6 +1204,8 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onOpenTim
   }, [tileKeys, pending.music, pending.thermostats, pending.cameras, answered, showAlertLine]);
   const sheetNode = sheet === "grocery" && kids.length ? (
     <KidRequestSheet mode="grocery" kids={kids} waiting={summary.groceryRequests ?? []} compact={compact} onClose={() => setSheet(null)} onDone={onRefresh} />
+  ) : sheet === "notes" && summary.notes?.enabled ? (
+    <NotesSheet board={summary.notes} now={now} compact={compact} onClose={() => setSheet(null)} onPosted={onRefresh} />
   ) : null;
   // Every thermostat, straight on the page in Home's own space (its cards are the glass), with Back.
   const thermostatsView = sheet === "thermostats" && measured && (
@@ -1207,6 +1227,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onOpenTim
       <div ref={ref} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
         {thermostatsView}
         {!thermostatsView && measured && alertLine}
+        {!thermostatsView && measured && <HomeNowStrip items={nowItems} glass={GLASS} defaultTone={TONES.primary} />}
         {!measured || thermostatsView ? null : wide ? (
           <>
             <div className={`grid min-h-0 flex-1 gap-3 ${!comingUpCard ? "grid-cols-1" : splitWide ? "grid-cols-[minmax(0,5fr)_minmax(0,6fr)]" : "grid-cols-2"}`}>
@@ -1960,19 +1981,28 @@ export default function Kiosk() {
     }
   }, [load, timeZone]);
 
+  /**
+   * Opens a tab, or a section of Kids: "calendar", "kids/teams". Voice and
+   * Home's "now" strip use it. `strict`: a section this screen doesn't have
+   * opens nothing; otherwise Kids opens on its last section.
+   */
+  const openTarget = (target: string, strict = false) => {
+    const [nextTab, section] = target.split("/") as [Tab, KidsSection | undefined];
+    if (!tabs.some(item => item.id === nextTab)) return;
+    const known = !!section && kidsSections.includes(section);
+    if (section && !known && strict) return;
+    lastTouch.current = Date.now();
+    if (known) setKidsSection(section!);
+    setTab(nextTab);
+  };
+
   const voice = useKioskVoice({
     timeZone,
     timerControls: { timers, start: startTimer, remove: removeTimer, max: MAX_TIMERS },
     onChanged: () => void load(),
     // After a voice command, show what it did (music, chores…), if this screen has that tab.
-    onShowTab: next => {
-      const [nextTab, section] = next.split("/") as [Tab, KidsSection | undefined];
-      if (!tabs.some(item => item.id === nextTab)) return;
-      if (section && !kidsSections.includes(section)) return;
-      lastTouch.current = Date.now();
-      if (section) setKidsSection(section);
-      setTab(nextTab);
-    },
+    // A section this screen doesn't have (fantasy off): stay put rather than land somewhere else.
+    onShowTab: next => openTarget(next, true),
   });
   // Hearing its name opens Talk, like tapping it. Not while Talk, the PIN pad or a ringing timer is up.
   const ringing = timers.some(timer => timer.endsAt <= now.getTime());
@@ -2049,7 +2079,7 @@ export default function Kiosk() {
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
         {/* One tab's crash stays in that tab, never a white screen. */}
         <KioskTabBoundary key={tab} glass={GLASS}>
-        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} />}
+        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} />}
         {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
         {tab === "kids" && (
           <KidsTab

@@ -26,6 +26,7 @@ import { sonosConfig } from "../lib/sonosClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { EXPLICIT_LIMITS, forgetSearchCache } from "../lib/musicSearch";
+import { clearNotes, deleteNote, listNotes, notesEnabled, notesNeedMigration, setNotesEnabled } from "../lib/kioskNotes";
 import { VoiceSettingsNeedMigration, getVoiceSettings, saveVoiceGeneralQuestions, saveVoiceSpeechVoice } from "../lib/kioskVoiceSettings";
 import { SAMPLE_LINE, SPEECH_VOICES, isSpeechVoice } from "../lib/voiceSpeech";
 import { SPEECH_SAMPLE_LIMITS } from "../lib/voiceLimits";
@@ -648,6 +649,76 @@ router.put("/household/playlists/order", async (req, res) => {
     if (err instanceof HouseholdPlaylistsNeedMigration) return playlistProblem(res, 503, "migration");
     if (err instanceof TooManyPlaylists) return playlistProblem(res, 409, "limit");
     req.log.error({ errName: (err as Error)?.name }, "Failed to save the playlist order");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// ── The wall screen's family message board (lib/kioskNotes.ts), household admins only ──
+// Never log a note's text.
+
+const NOTES_MIGRATION = "The message board needs a database update (migration 0091) first.";
+
+async function notesBoardForApp(householdId: number) {
+  return { enabled: await notesEnabled(householdId), notes: await listNotes(householdId) };
+}
+
+/** GET /api/household/kiosk-notes — the board's notes and whether it's on. */
+router.get("/household/kiosk-notes", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    res.json(await notesBoardForApp(scope.householdId));
+  } catch (err) {
+    if (notesNeedMigration(err)) { res.json({ enabled: true, notes: [], needsMigration: true }); return; }
+    req.log.error({ errName: (err as Error)?.name }, "Failed to load the message board");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-notes {enabled} — switch the board on or off. */
+router.put("/household/kiosk-notes", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    if (typeof req.body?.enabled !== "boolean") {
+      res.status(400).json({ error: "Send { enabled: true or false }." });
+      return;
+    }
+    await setNotesEnabled(scope.householdId, req.body.enabled);
+    res.json(await notesBoardForApp(scope.householdId));
+  } catch (err) {
+    if (notesNeedMigration(err)) { res.status(503).json({ error: NOTES_MIGRATION }); return; }
+    req.log.error({ errName: (err as Error)?.name }, "Failed to switch the message board");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** DELETE /api/household/kiosk-notes/:id — delete one note. */
+router.delete("/household/kiosk-notes/:id", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) { res.status(400).json({ error: "Invalid note" }); return; }
+    if (!(await deleteNote(scope.householdId, id))) { res.status(404).json({ error: "That note is already gone." }); return; }
+    res.json(await notesBoardForApp(scope.householdId));
+  } catch (err) {
+    if (notesNeedMigration(err)) { res.status(503).json({ error: NOTES_MIGRATION }); return; }
+    req.log.error({ errName: (err as Error)?.name }, "Failed to delete a note");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** DELETE /api/household/kiosk-notes — clear the whole board. */
+router.delete("/household/kiosk-notes", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    await clearNotes(scope.householdId);
+    res.json(await notesBoardForApp(scope.householdId));
+  } catch (err) {
+    if (notesNeedMigration(err)) { res.status(503).json({ error: NOTES_MIGRATION }); return; }
+    req.log.error({ errName: (err as Error)?.name }, "Failed to clear the message board");
     res.status(500).json({ error: "Internal server error" });
   }
 });
