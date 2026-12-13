@@ -9,6 +9,7 @@ const allowedTests = new Set([
   "ai-context.integration.ts",
   "household-migration.integration.ts",
   "ipAddress.test.ts",
+  "kiosk-frame.test.ts",
   "invite-token-logging.test.ts",
   "meal-memory.integration.ts",
   "notification-planner-upgrade.integration.ts",

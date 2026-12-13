@@ -39,6 +39,7 @@ import {
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 import { FILL_PARTS_EXTRA, NEXT_DAYS_HEIGHT, TodayWeather, WeatherPicture, dayParts, recessWeather, todayWeatherHeight, weatherWord, type KioskWeather } from "@/components/kiosk/KioskWeather";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
+import { KioskFrame, useFrameSleep, type KioskFrameSettings } from "@/components/kiosk/KioskFrame";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { LunchCard, isSchoolDay, lunchCardHeight, lunchesToShow, type KioskSchool } from "@/components/kiosk/KioskLunch";
@@ -63,6 +64,8 @@ interface KioskSummary {
   background?: KioskBackground;
   /** When the screen is light or dark. Missing from servers older than migration 0067's setting. */
   display?: KioskDisplay;
+  /** The picture frame: after this many minutes untouched, the frame photo (Settings → Wall screen → Picture frame). Null when off. */
+  frame?: KioskFrameSettings | null;
   /** The household's colour theme id (lib/themes.ts); the screen wears it like the app. */
   theme?: string;
   meals: KioskMeal[];
@@ -1987,6 +1990,17 @@ export default function Kiosk() {
   );
   const dueReminders = useMemo(() => activeReminders(reminders, now), [reminders, now]);
   useReminderAnnouncements(dueReminders, now, state.kind === "ready" ? state.summary.today : "");
+  // The picture frame: after a while untouched, one photo in a white mat; a touch wakes it.
+  // Anything that has to stay on screen keeps it away (and wakes it).
+  const frame = state.kind === "ready" ? state.summary.frame ?? null : null;
+  const frameBlocked = dueReminders.length > 0 || timers.length > 0 || voice.phase.kind !== "idle" || !!cooking || pinPadOpen || !!openTimer;
+  const { asleep: frameAsleep, wake: wakeFrame } = useFrameSleep(frame?.idleMinutes ?? null, frameBlocked, lastTouch);
+  // Waking shows the dashboard's Home, not whatever tab was left open.
+  useEffect(() => {
+    if (!frameAsleep) return;
+    setTab("home");
+    setKidsSection("chores");
+  }, [frameAsleep]);
   // The household's colour theme (Settings → Look & feel), same as the app.
   const themeId = state.kind === "ready" ? state.summary.theme : undefined;
   useEffect(() => { applyTheme(themeId); }, [themeId]);
@@ -2112,6 +2126,7 @@ export default function Kiosk() {
       <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
+      {frame && <KioskFrame frame={frame} asleep={frameAsleep} onWake={() => { wakeFrame(); unlockKioskAudio(); }} />}
     </div>
     </ExitContext.Provider>
     </CompleteChoreContext.Provider>

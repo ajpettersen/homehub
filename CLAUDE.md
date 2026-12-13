@@ -160,6 +160,18 @@ a browser signed in to the app. Railway env vars:
   was a `useEffect` below the Music tab's "still loading" return: hooks must
   stay above every early return. `test:kiosk-hooks` (web) checks the wall
   screen's files for that shape, since the repo has no ESLint.
+- **Picture frame** (Settings → Wall screen → Picture frame,
+  `kiosk_frame_settings`, migration 0091, `lib/kioskFrame.ts` +
+  `lib/kioskFrameSettings.ts`, `components/kiosk/KioskFrame.tsx`): after the
+  chosen minutes with no touch (1–60, or off) the screen fades to one photo
+  inside a white mat, like an art-mode TV; a touch wakes it to Home, and that
+  tap never presses what's underneath. Its own photo (not the background's),
+  shrunk and stripped of metadata in the browser like the background. The
+  summary's `frame` is null unless it's on *and* has a photo, and the photo is
+  `GET /api/kiosk/frame-photo` (read-only). A due reminder, a timer, Talk,
+  cooking, the PIN pad or a camera view keeps it away and wakes it; the night
+  clock (10 pm to 6 am) wins over it. The first photo switches it on at 10
+  minutes. Before 0091 is applied it is simply off and saving says so.
 - **Exit PIN** (Settings → Wall screen → Exit PIN, `kiosk_exit_pins`,
   migration 0049, `lib/kioskExitPin.ts`): with one set, holding the wall screen's clock
   asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15

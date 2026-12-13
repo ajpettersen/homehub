@@ -47,6 +47,7 @@ import {
   Thermometer,
   ShieldCheck,
   SunMoon,
+  Frame,
   ListChecks,
   AlarmClock,
   Baby,
@@ -74,6 +75,7 @@ import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSec
 import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
 import { WallScreenBabysitterSection } from "@/components/settings/WallScreenBabysitterSection";
 import { WallScreenDisplaySection } from "@/components/settings/WallScreenDisplaySection";
+import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
 import { MergeDuplicatesSection } from "@/components/settings/MergeDuplicatesSection";
 import { AiMemorySection, Memory } from "@/components/settings/AiMemorySection";
@@ -308,7 +310,7 @@ export default function Settings() {
       show: me?.role === "family",
       icon: <Palette className="h-6 w-6" />, tone: TILE_TONES.violet, content:
         <FamilyColorsSection members={familyMembers ?? []} canEdit={canManageMembers} canEditFamily={!!me?.isAdmin} /> },
-    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, background, light & dark, exit PIN and the babysitter tab",
+    { id: "wall-screen", group: "Wall screen", title: "Wall screen", description: "Open it, background, picture frame, light & dark, exit PIN and the babysitter tab",
       show: me?.role === "family" && !!me?.isAdmin,
       icon: <Monitor className="h-6 w-6" />, tone: TILE_TONES.sky, content: <>
         <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen">
@@ -316,6 +318,9 @@ export default function Settings() {
         </AccordionSection>
         <AccordionSection icon={<Image className="w-4 h-4" />} title="Background">
           <WallScreenPhotoSection />
+        </AccordionSection>
+        <AccordionSection icon={<Frame className="w-4 h-4" />} title="Picture frame">
+          <WallScreenFrameSection />
         </AccordionSection>
         <AccordionSection icon={<SunMoon className="w-4 h-4" />} title="Light & dark">
           <WallScreenDisplaySection />
