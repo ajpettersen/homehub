@@ -33,6 +33,11 @@ export interface LimitRule {
   perHousehold: boolean;
 }
 
+/** Whether every rule would allow another request now, without counting it. */
+export function voiceSlotFree(rules: LimitRule[], householdId: number, now = Date.now()): boolean {
+  return rules.every(rule => rule.limiter.allows(rule.perHousehold ? `household:${householdId}` : "all", now));
+}
+
 /**
  * Counts the request against every rule if all of them allow it. Returns
  * false (and counts nothing) if any rule is full.

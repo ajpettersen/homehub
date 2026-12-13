@@ -419,7 +419,7 @@ async function askForGrocery(action: Extract<VoiceAction, { type: "grocery.ask" 
   const result = await requestGroceryItem({ householdId: scope.householdId, memberId: asker.id, text: item, anyMember: true });
   if (!result.ok) {
     const reply = result.status === 422 ? "That one can't go on the list. Try different words."
-      : result.status === 429 || result.status === 409 ? result.error
+      : result.status === 429 || result.status === 409 || result.status === 503 ? result.error
       : "Sorry, I couldn't pass that on. Try it on the Kids tab, under Grocery.";
     return { ok: false as const, reply };
   }
