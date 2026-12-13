@@ -12,6 +12,7 @@ import {
 import { eq, and, lt, lte, isNull, ne, or, sql, inArray } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { choreLeftToday } from "../lib/kioskChores";
+import { houseProjectsListId } from "../lib/houseProjects";
 import { reopenDueChoresIn } from "./chores";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 
@@ -116,7 +117,9 @@ router.get("/dashboard", async (req, res) => {
         ),
       );
 
-    // Active todo items (incomplete), scoped to the household via todo_lists
+    // Active todo items (incomplete), scoped to the household via todo_lists.
+    // Cleaners don't count House projects: they can't see that list.
+    const hiddenListId = scope.role === "cleaner" ? await houseProjectsListId(scope.householdId) : null;
     const [{ activeTodoItems }] = await db
       .select({ activeTodoItems: sql<number>`count(*)::int` })
       .from(todoItemsTable)
@@ -125,6 +128,7 @@ router.get("/dashboard", async (req, res) => {
         and(
           eq(todoListsTable.householdId, scope.householdId),
           eq(todoItemsTable.completed, false),
+          hiddenListId === null ? undefined : ne(todoItemsTable.listId, hiddenListId),
         ),
       );
 
