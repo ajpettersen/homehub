@@ -36,6 +36,7 @@ public class PairActivity extends Activity {
     private EditText code;
     private Button pair;
     private TextView updateLine;
+    private TextView batteryLine;
     private android.widget.SeekBar soundLevel;
     private Button update;
     private boolean updating;
@@ -158,6 +159,10 @@ public class PairActivity extends Activity {
         sound.addView(test);
         card.addView(sound, spaced(10));
 
+        // The tablet charges all day inside a frame: how warm its battery is (refreshed with the rest, every 3 s).
+        batteryLine = text("", 16, false);
+        card.addView(batteryLine, spaced(10));
+
         // Without a power button: start the app over (the wall screen, the relay, everything).
         LinearLayout recovery = new LinearLayout(this);
         recovery.setOrientation(LinearLayout.HORIZONTAL);
@@ -269,6 +274,7 @@ public class PairActivity extends Activity {
 
     private void showStatus() {
         showUpdate();
+        batteryLine.setText(MainActivity.batteryLine(this));
         if (soundLevel != null && !soundLevel.isPressed()) {
             soundLevel.setProgress(getSystemService(android.media.AudioManager.class).getStreamVolume(android.media.AudioManager.STREAM_MUSIC));
         }
