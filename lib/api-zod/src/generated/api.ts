@@ -2104,6 +2104,27 @@ export const UpdateUserProfileResponse = zod.object({
 
 
 /**
+ * @summary Add a new parent family member and link it to an account that has none (family administrator only)
+ */
+export const LinkAccountToNewParentParams = zod.object({
+  "clerkId": zod.coerce.string()
+})
+
+export const linkAccountToNewParentBodyNameMax = 100;
+
+
+
+export const LinkAccountToNewParentBody = zod.object({
+  "name": zod.string().min(1).max(linkAccountToNewParentBodyNameMax)
+})
+
+export const LinkAccountToNewParentResponse = zod.object({
+  "ok": zod.boolean().optional(),
+  "familyMemberId": zod.string().optional()
+})
+
+
+/**
  * @summary List pending household join requests (approved linked household adult only)
  */
 export const ListHouseholdJoinRequestsResponseItem = zod.object({

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
 import {
   getGetFamilyMembersQueryKey,
   useGetMe,
@@ -6,6 +6,7 @@ import {
   useListUsers,
   getListUsersQueryKey,
   useUpdateUserProfile,
+  useLinkAccountToNewParent,
   useListHouseholdJoinRequests,
   getListHouseholdJoinRequestsQueryKey,
   useDecideHouseholdJoinRequest,
@@ -17,6 +18,9 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Check, ChevronDown, UserCog, Link as LinkIcon, Copy, Loader2, KeyRound } from "lucide-react";
 import { postAuth, useAuth } from "@/context/AuthContext";
+import { useSubmitOnce } from "@/hooks/useSubmitOnce";
+import { Link } from "wouter";
+import { settingsLink } from "@/lib/settingsLinks";
 import { AccordionSection, Role } from "@/components/settings/SettingsShared";
 
 // Settings → Family & people → accounts: linking, passwords, invites and merging duplicates.
@@ -383,6 +387,71 @@ export function PasswordLinkControl({ clerkId, hasEmail, hasPassword, isSelf }: 
   );
 }
 
+/**
+ * An account with no linked parent can't add family members or properties.
+ * When no unlinked parent exists to pick, that was a dead end; this adds one
+ * with the typed name and links it (household admins only, server-checked).
+ */
+export function AddAsNewParent({ clerkId, isSelf, compact = false }: { clerkId: string; isSelf: boolean; compact?: boolean }) {
+  const queryClient = useQueryClient();
+  const linkNew = useLinkAccountToNewParent();
+  const submitOnce = useSubmitOnce();
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const inputId = useId();
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!name.trim()) return;
+    void submitOnce.run(async () => {
+      setError(null);
+      try {
+        await linkNew.mutateAsync({ clerkId, data: { name: name.trim() } });
+        setName("");
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: getListUsersQueryKey() }),
+          queryClient.invalidateQueries({ queryKey: getGetFamilyMembersQueryKey() }),
+          queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() }),
+        ]);
+      } catch (err) {
+        setError((err as any)?.data?.error || "Couldn't add that parent. Please try again.");
+      }
+    });
+  };
+  return (
+    <form onSubmit={submit} className={compact ? "mt-2" : "space-y-2"}>
+      <label htmlFor={inputId} className="block text-xs font-bold text-foreground">
+        {isSelf ? "Add yourself as a new parent" : "Add them as a new parent"}
+      </label>
+      <div className="mt-1 flex gap-2">
+        <input id={inputId} value={name} maxLength={100} onChange={event => setName(event.target.value)}
+          placeholder={isSelf ? "Your name" : "Their name"} autoComplete="off"
+          className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground outline-none focus:border-primary" />
+        <button type="submit" disabled={!name.trim() || submitOnce.busy}
+          className="shrink-0 rounded-lg bg-primary px-3 py-1.5 text-sm font-bold text-primary-foreground disabled:opacity-50">
+          {submitOnce.busy ? "Adding…" : "Add and link"}
+        </button>
+      </div>
+      {error && <p role="alert" className="text-xs font-medium text-destructive">{error}</p>}
+    </form>
+  );
+}
+
+/** Shown to a household admin whose own account has no linked parent, where that blocks them. */
+export function LinkYourselfNotice({ what }: { what: string }) {
+  const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
+  if (me?.role !== "family" || !me.isAdmin || me.linkedFamilyMemberId) return null;
+  return (
+    <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
+      <p className="font-bold">Link your account to add {what}</p>
+      <p className="mt-1 text-xs">
+        Your account isn't linked to a parent in Family members yet. Add yourself here, or pick an existing parent in{" "}
+        <Link href={settingsLink("family", "accounts")} className="font-bold underline">Sign-in &amp; access</Link>.
+      </p>
+      <AddAsNewParent clerkId={me.clerkId} isSelf compact />
+    </div>
+  );
+}
+
 export function AccountsAndAccessSection({ familyMembers }: { familyMembers: any[] }) {
   const queryClient = useQueryClient();
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
@@ -414,6 +483,7 @@ export function AccountsAndAccessSection({ familyMembers }: { familyMembers: any
   };
 
   const active = accounts?.filter(account => account.role !== "pending") ?? [];
+  const unlinkedParents = familyMembers.filter(member => member.role === "parent" && !member.hasLinkedAccount);
   const accountLabel = (account: { clerkId: string; email?: string | null }) =>
     account.clerkId === me.clerkId
       ? `Your account${account.email ? ` · ${account.email}` : ""}`
@@ -464,8 +534,11 @@ export function AccountsAndAccessSection({ familyMembers }: { familyMembers: any
                     <p className="text-xs font-semibold text-muted-foreground">Cleaner account — promotion requires an adult link below.</p>
                   )}
                   {account.role === "family" && !account.linkedFamilyMemberId && (
+                    <p className="text-xs font-bold text-amber-700">Link required: until then this account can't add family members or properties.</p>
+                  )}
+                  {account.role === "family" && !account.linkedFamilyMemberId && unlinkedParents.length > 0 && (
                     <label className="text-xs font-bold text-amber-700">
-                      Link required
+                      Link to a parent
                       <select
                         defaultValue=""
                         disabled={updateAccount.isPending}
@@ -483,6 +556,9 @@ export function AccountsAndAccessSection({ familyMembers }: { familyMembers: any
                           .map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
                       </select>
                     </label>
+                  )}
+                  {account.role === "family" && !account.linkedFamilyMemberId && (
+                    <AddAsNewParent clerkId={account.clerkId} isSelf={isSelf} />
                   )}
                   {account.role !== "family" && (
                     <label className="text-xs font-bold text-muted-foreground">

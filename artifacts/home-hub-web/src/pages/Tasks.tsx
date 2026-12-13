@@ -118,18 +118,18 @@ export default function Tasks() {
               if (!open) setCreateListError("");
             }}>
               <DialogTrigger asChild>
-                <Button className="min-h-11 shrink-0 gap-1.5 px-4 shadow-md sm:gap-2">
-                  <Plus className="h-4 w-4"/><span className="hidden min-[360px]:inline">New List</span>
+                <Button className="min-h-11 shrink-0 gap-1.5 px-4 shadow-md sm:gap-2" aria-label="New list">
+                  <Plus className="h-4 w-4" aria-hidden="true"/><span className="hidden min-[360px]:inline">New List</span>
                 </Button>
               </DialogTrigger>
-              <DialogContent>
+              <DialogContent aria-labelledby="new-list-title" aria-describedby={undefined}>
                 <DialogHeader>
-                  <DialogTitle>Create a New List</DialogTitle>
+                  <DialogTitle id="new-list-title">Create a New List</DialogTitle>
                 </DialogHeader>
                 <form onSubmit={handleCreateList} className="space-y-4 pt-4">
                   <div>
-                    <label className="text-sm font-medium mb-1 block">List Name</label>
-                     <Input className="min-h-11" value={newListName} onChange={(e) => { setNewListName(e.target.value); setCreateListError(""); }} autoFocus required />
+                    <label htmlFor="new-list-name" className="text-sm font-medium mb-1 block">List Name</label>
+                     <Input id="new-list-name" className="min-h-11" value={newListName} onChange={(e) => { setNewListName(e.target.value); setCreateListError(""); }} autoFocus required />
                   </div>
                    {createListError && <p className="text-sm text-destructive" role="alert">{createListError}</p>}
                   <div className="flex justify-end gap-2">
@@ -384,14 +384,15 @@ function TodoListCard({ list, isFirst }: { list: any; isFirst: boolean }) {
               onClick={handleMoveToTop}
               disabled={moveToTop.isPending}
               title="Move to top"
+              aria-label={`Move the ${list.name} list to the top`}
               data-testid={`button-move-to-top-${list.id}`}
               className="text-muted-foreground hover:text-primary min-h-[44px] min-w-[44px]"
             >
               <ArrowUp className="w-5 h-5" />
             </Button>
           )}
-          <Button variant="ghost" size="icon" onClick={handleDeleteList} className="text-muted-foreground transition-opacity hover:text-destructive min-h-[44px] min-w-[44px] sm:opacity-0 sm:group-hover:opacity-100">
-            <Trash2 className="w-5 h-5" />
+          <Button variant="ghost" size="icon" onClick={handleDeleteList} aria-label={`Delete the ${list.name} list`} title="Delete list" className="text-muted-foreground transition-opacity hover:text-destructive min-h-[44px] min-w-[44px] sm:opacity-0 sm:group-hover:opacity-100">
+            <Trash2 className="w-5 h-5" aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -420,7 +421,7 @@ function TodoListCard({ list, isFirst }: { list: any; isFirst: boolean }) {
                   : "bg-background border-border hover:border-primary/50 shadow-sm"
               }`}
             >
-              <label className={`pt-0.5 shrink-0 ${updateItem.isPending && updateItem.variables?.id === item.id ? "cursor-wait opacity-60" : "cursor-pointer"}`} aria-label={`${item.completed ? "Mark incomplete" : "Mark complete"}: ${item.content}`}>
+              <label className={`pt-0.5 shrink-0 ${updateItem.isPending && updateItem.variables?.id === item.id ? "cursor-wait opacity-60" : "cursor-pointer"}`}>
                 <div className={`w-6 h-6 rounded border flex items-center justify-center transition-colors focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 ${
                   item.completed ? "bg-accent border-accent text-accent-foreground" : "border-input bg-background"
                 }`}>
@@ -428,6 +429,7 @@ function TodoListCard({ list, isFirst }: { list: any; isFirst: boolean }) {
                   <input
                     type="checkbox"
                     className="sr-only"
+                    aria-label={item.content}
                     checked={item.completed}
                     disabled={updateItem.isPending && updateItem.variables?.id === item.id}
                     onChange={() => handleToggle(item)}
@@ -525,8 +527,9 @@ function TodoListCard({ list, isFirst }: { list: any; isFirst: boolean }) {
                 size="icon" 
                 className="min-h-[44px] min-w-[44px] shrink-0 text-muted-foreground transition-opacity hover:text-destructive sm:opacity-0 sm:group-hover:opacity-100"
                 onClick={(e) => handleDeleteItem(item.id, e)}
+                aria-label={`Delete task: ${item.content}`}
               >
-                <Trash2 className="w-4 h-4" />
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
               </Button>
             </div>
           ))
@@ -549,7 +552,7 @@ function TodoListCard({ list, isFirst }: { list: any; isFirst: boolean }) {
               className="min-h-11 sm:w-40"
               aria-label="Due date"
             />
-            <Button type="submit" variant="secondary" className="min-h-11" disabled={addItem.isPending}>
+            <Button type="submit" variant="secondary" className="min-h-11" disabled={addItem.isPending} aria-label={`Add task to ${list.name}`}>
               <Plus className="w-5 h-5 mr-1 sm:mr-0" aria-hidden="true" />
               <span className="sm:hidden font-bold">Add Task</span>
             </Button>

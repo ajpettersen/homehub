@@ -12,7 +12,8 @@ import {
   workoutParticipantsTable,
   workoutsTable,
 } from "@workspace/db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte } from "drizzle-orm";
+import { duplicateWindowStart, lockCreate, sameText } from "../lib/recentDuplicate";
 import { getPropertyAuthorizationScope, type PropertyAuthorizationScope } from "../lib/propertyAuthorization";
 import { getEffectiveClerkId } from "../lib/effectiveClerkId";
 import { requireApprovedLinkedAdult as requireApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
@@ -120,22 +121,34 @@ router.post("/family-members", async (req, res) => {
       return;
     }
 
-    const [member] = await db
-      .insert(familyMembersTable)
-      .values({
-        householdId: scope.householdId,
-        name: name.trim(),
-        role,
-        color,
-        avatarInitials: name.trim().charAt(0).toUpperCase(),
-        photoUrl: photoUrl ?? null,
-        birthDate: birthday.value,
-      })
-      .returning();
+    const values = {
+      householdId: scope.householdId,
+      name: name.trim(),
+      role,
+      color,
+      avatarInitials: name.trim().charAt(0).toUpperCase(),
+      photoUrl: photoUrl ?? null,
+      birthDate: birthday.value,
+    };
+    const { member, repeat } = await db.transaction(async (tx) => {
+      await lockCreate(tx, "family-members", scope.householdId, values.name);
+      const recent = await tx.select().from(familyMembersTable).where(and(
+        eq(familyMembersTable.householdId, scope.householdId),
+        eq(familyMembersTable.name, values.name),
+        gte(familyMembersTable.createdAt, duplicateWindowStart()),
+      ));
+      const same = recent.find(row =>
+        row.role === role && row.color === color && sameText(row.photoUrl, values.photoUrl)
+        && sameText(row.birthDate, values.birthDate));
+      if (same) return { member: same, repeat: true };
+      const [created] = await tx.insert(familyMembersTable).values(values).returning();
+      return { member: created, repeat: false };
+    });
 
-    res.status(201).json(memberToJson(member));
+    // The same add sent twice (a double-click) gets the first one's row back.
+    res.status(repeat ? 200 : 201).json(memberToJson(member));
   } catch (err) {
-    req.log.error({ err }, "Failed to create family member");
+    req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to create family member");
     res.status(500).json({ error: "Internal server error" });
   }
 });

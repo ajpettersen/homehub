@@ -21,6 +21,7 @@ import {
 } from "@workspace/db";
 import {
   GetMyFamilyProfileResponse,
+  LinkAccountToNewParentBody,
   MergeDuplicateAdultBody,
   UpdateMyFamilyProfileBody,
   UpdateMyFamilyProfileResponse,
@@ -1283,6 +1284,82 @@ router.put("/admin/users/:targetClerkId", async (req, res) => {
       return;
     }
     req.log.error({ err }, "Failed to update user profile");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * POST /api/admin/users/:targetClerkId/new-parent — an account with no linked
+ * parent can't manage family members or properties, and the only fix used to
+ * be choosing an existing unlinked parent; with none, an admin was stuck
+ * (including about their own account). This adds one parent with the name the
+ * admin typed and links it, in one step. Never takes over an existing parent:
+ * a name a parent already has is refused, so it can't make a second copy.
+ */
+router.post("/admin/users/:targetClerkId/new-parent", async (req, res) => {
+  const { targetClerkId } = req.params;
+  const parsed = LinkAccountToNewParentBody.strict().safeParse(req.body);
+  const name = parsed.success ? parsed.data.name.trim() : "";
+  if (!name || name.length > 100) {
+    res.status(400).json({ error: "Type a name of 1 to 100 characters" });
+    return;
+  }
+  try {
+    const admin = await requireFamilyAdmin(req, res);
+    if (!admin) return;
+    const result = await db.transaction(async (tx) => {
+      const [profile] = await tx.select().from(userProfilesTable).where(and(
+        eq(userProfilesTable.clerkId, targetClerkId),
+        eq(userProfilesTable.householdId, admin.householdId),
+      )).for("update").limit(1);
+      if (!profile) return { status: "missing" } as const;
+      if (profile.role !== "family") return { status: "not-family" } as const;
+      if (profile.linkedFamilyMemberId) return { status: "linked" } as const;
+      // Serialize adds for this household so two clicks can't both pass the name check.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`new-parent:${admin.householdId}`}))`);
+      const [sameName] = await tx.select({ id: familyMembersTable.id }).from(familyMembersTable).where(and(
+        eq(familyMembersTable.householdId, admin.householdId),
+        eq(familyMembersTable.role, "parent"),
+        sql`lower(trim(${familyMembersTable.name})) = ${name.toLowerCase()}`,
+      )).limit(1);
+      if (sameName) return { status: "name-taken" } as const;
+      const [member] = await tx.insert(familyMembersTable).values({
+        householdId: admin.householdId,
+        name,
+        role: "parent",
+        color: "#2D6A4F",
+        avatarInitials: name.charAt(0).toUpperCase(),
+        photoUrl: null,
+      }).returning({ id: familyMembersTable.id });
+      await tx.update(userProfilesTable).set({ linkedFamilyMemberId: member.id }).where(and(
+        eq(userProfilesTable.clerkId, targetClerkId),
+        eq(userProfilesTable.householdId, admin.householdId),
+      ));
+      return { status: "ok", memberId: member.id } as const;
+    });
+    if (result.status === "missing") {
+      res.status(404).json({ error: "User profile not found" });
+      return;
+    }
+    if (result.status === "not-family") {
+      res.status(400).json({ error: "Only family accounts can be linked to a parent" });
+      return;
+    }
+    if (result.status === "linked") {
+      res.status(409).json({ error: "This account is already linked to a parent" });
+      return;
+    }
+    if (result.status === "name-taken") {
+      res.status(409).json({ error: "There's already a parent with that name. Pick them from the list, or use a different name." });
+      return;
+    }
+    res.status(201).json({ ok: true, familyMemberId: String(result.memberId) });
+  } catch (err) {
+    if ((err as { code?: string } | null)?.code === "23505") {
+      res.status(409).json({ error: "This account was linked meanwhile. Refresh and try again." });
+      return;
+    }
+    req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to add and link a parent");
     res.status(500).json({ error: "Internal server error" });
   }
 });

@@ -93,6 +93,8 @@ export * from './householdStore';
 export * from './householdTabVisibility';
 export * from './libraryExercise';
 export * from './libraryExerciseInput';
+export * from './linkAccountToNewParent201';
+export * from './linkAccountToNewParentBody';
 export * from './listAiMemories200';
 export * from './maintenanceRecommendation';
 export * from './maintenanceRecommendationCategory';

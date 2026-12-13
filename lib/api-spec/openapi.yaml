@@ -1859,6 +1859,43 @@ paths:
                   ok:
                     type: boolean
 
+  /admin/users/{clerkId}/new-parent:
+    post:
+      operationId: linkAccountToNewParent
+      tags: [users]
+      summary: Add a new parent family member and link it to an account that has none (family administrator only)
+      parameters:
+        - name: clerkId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+      responses:
+        "201":
+          description: Parent added and linked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  familyMemberId:
+                    type: string
+
   /admin/join-requests:
     get:
       operationId: listHouseholdJoinRequests

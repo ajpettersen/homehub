@@ -2473,6 +2473,19 @@ export type UpdateUserProfile200 = {
   ok?: boolean;
 };
 
+export type LinkAccountToNewParentBody = {
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  name: string;
+};
+
+export type LinkAccountToNewParent201 = {
+  ok?: boolean;
+  familyMemberId?: string;
+};
+
 export type DecideHouseholdJoinRequest200 = {
   ok?: boolean;
 };

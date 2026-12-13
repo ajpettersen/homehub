@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
 import { contractorsTable, peopleTable } from "@workspace/db/schema";
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
+import { duplicateWindowStart, lockCreate, sameText } from "../lib/recentDuplicate";
 import { getAuthorizedPropertyIds } from "../lib/propertyAuthorization";
 import { getEffectiveClerkId } from "../lib/effectiveClerkId";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
@@ -213,7 +214,7 @@ router.post("/people", async (req, res) => {
       return;
     }
 
-    const [person] = await db.insert(peopleTable).values({
+    const values = {
       propertyId,
       name: name.slice(0, 120),
       groups,
@@ -225,8 +226,23 @@ router.post("/people", async (req, res) => {
       notes,
       lastContactedAt,
       nextFollowUpAt,
-    }).returning();
-    res.status(201).json(personToJson(person));
+    };
+    const { person, repeat } = await db.transaction(async (tx) => {
+      await lockCreate(tx, "people", propertyId, values.name);
+      const recent = await tx.select().from(peopleTable).where(and(
+        eq(peopleTable.propertyId, propertyId),
+        eq(peopleTable.name, values.name),
+        gte(peopleTable.createdAt, duplicateWindowStart()),
+      ));
+      const same = recent.find(row =>
+        row.category === category && sameText(row.phone, phone) && sameText(row.email, email)
+        && sameText(row.address, address) && sameText(row.notes, notes));
+      if (same) return { person: same, repeat: true };
+      const [created] = await tx.insert(peopleTable).values(values).returning();
+      return { person: created, repeat: false };
+    });
+    // The same add sent twice (a double-click) gets the first one's row back.
+    res.status(repeat ? 200 : 201).json(personToJson(person));
   } catch (err) {
     console.error("Failed to create person:", errCode(err));
     res.status(500).json({ error: "Failed to create person" });

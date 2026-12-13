@@ -9,6 +9,7 @@ import {
 } from "@workspace/api-client-react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { MemberCard, MemberForm } from "@/components/settings/FamilyMembersSettings";
+import { LinkYourselfNotice } from "@/components/settings/AccountsSettings";
 import { AccordionSection, COLORS, Role } from "@/components/settings/SettingsShared";
 import { personStyle } from "@/lib/personColors";
 
@@ -57,13 +58,19 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
           ) : undefined
         }
       >
+        <LinkYourselfNotice what="family members" />
         {canManageMembers && addingMember && (
           <div className="mb-5">
             <MemberForm initial={{ name: "", role: "child", color: COLORS[0], photoUrl: "" }}
-              onSave={data => {
+              onSave={async data => {
                 setMemberError(null);
-                createMember.mutate({ data: { name: data.name, role: data.role as "child" | "pet", color: data.color, photoUrl: data.photoUrl || null, birthDate: data.role === "child" ? data.birthDate || null : null } },
-                { onSuccess: () => { invalidateMembers(); setAddingMember(false); }, onError: (err) => setMemberError((err as any)?.data?.error || (err as Error).message || "Failed to add member") })
+                try {
+                  await createMember.mutateAsync({ data: { name: data.name, role: data.role as "child" | "pet", color: data.color, photoUrl: data.photoUrl || null, birthDate: data.role === "child" ? data.birthDate || null : null } });
+                  invalidateMembers();
+                  setAddingMember(false);
+                } catch (err) {
+                  setMemberError((err as any)?.data?.error || (err as Error).message || "Failed to add member");
+                }
               }}
               onCancel={() => { setMemberError(null); setAddingMember(false); }} saving={createMember.isPending} error={memberError} />
           </div>
@@ -76,10 +83,15 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
                 <MemberForm
                   initial={{ name: member.name, role: member.role as Role, color: member.color, photoUrl: member.photoUrl ?? "", birthDate: member.birthDate ?? "" }}
                   lockAdultRole={member.role === "parent" && member.hasLinkedAccount}
-                  onSave={data => {
+                  onSave={async data => {
                     setMemberError(null);
-                    updateMember.mutate({ id: member.id, data: { name: data.name, role: data.role, color: data.color, photoUrl: data.photoUrl || null, ...(data.role === "child" ? { birthDate: data.birthDate || null } : {}) } },
-                    { onSuccess: () => { invalidateMembers(); setEditingMemberId(null); }, onError: (err) => setMemberError((err as any)?.data?.error || (err as Error).message || "Failed to update member") })
+                    try {
+                      await updateMember.mutateAsync({ id: member.id, data: { name: data.name, role: data.role, color: data.color, photoUrl: data.photoUrl || null, ...(data.role === "child" ? { birthDate: data.birthDate || null } : {}) } });
+                      invalidateMembers();
+                      setEditingMemberId(null);
+                    } catch (err) {
+                      setMemberError((err as any)?.data?.error || (err as Error).message || "Failed to update member");
+                    }
                   }}
                   onCancel={() => { setMemberError(null); setEditingMemberId(null); }} saving={updateMember.isPending} error={memberError} />
               </div>
