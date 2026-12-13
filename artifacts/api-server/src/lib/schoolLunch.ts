@@ -304,8 +304,9 @@ export function recessTimesFor(settings: Pick<SchoolSettings, "recess" | "kidRec
 }
 
 /**
- * Saves every kid's recess times at once (the Settings list sends them all),
- * so from then on no kid falls back to the household's older time.
+ * Saves the kids' recess times, replacing what was saved. Settings sends every
+ * kid, so after a save none falls back to the household's older time; a kid
+ * left out of the map still would.
  */
 export async function saveKidRecesses(householdId: number, kidRecesses: Record<string, string[]>): Promise<void> {
   try {
