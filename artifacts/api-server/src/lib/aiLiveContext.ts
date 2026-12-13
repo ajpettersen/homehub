@@ -7,7 +7,7 @@ import {
   mealPlansTable,
   propertiesTable,
 } from "@workspace/db/schema";
-import { and, eq, inArray, isNull, lte, ne, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 
 function dateString(date: Date): string {
   return date.toISOString().split("T")[0];
@@ -30,11 +30,19 @@ function daysFrom(date: Date, days: number): string {
   return dateString(result);
 }
 
-/** Calendar date for a weekStart (YYYY-MM-DD) plus a day-of-week offset, computed in UTC to avoid server-timezone drift. */
-function dateForDayOfWeek(weekStart: string, dayOfWeek: number): string {
+/** Calendar date for a weekStart (YYYY-MM-DD) plus a number of days, computed in UTC to avoid server-timezone drift. */
+function addDaysTo(weekStart: string, days: number): string {
   const start = new Date(`${weekStart}T00:00:00Z`);
-  start.setUTCDate(start.getUTCDate() + dayOfWeek);
+  start.setUTCDate(start.getUTCDate() + days);
   return start.toISOString().slice(0, 10);
+}
+
+/**
+ * A meal's date. meal_plans.dayOfWeek is 0 = Sunday, like getUTCDay(), inside
+ * a Monday-based week, so Sunday is the week's last day, not its first.
+ */
+function dateForDayOfWeek(weekStart: string, dayOfWeek: number): string {
+  return addDaysTo(weekStart, (dayOfWeek + 6) % 7);
 }
 
 export type LiveHouseholdSnapshot = {
@@ -91,7 +99,8 @@ export async function getLiveHouseholdSnapshot(
         inArray(mealPlansTable.propertyId, propertyIds),
         eq(mealPlansTable.weekStart, weekStart),
       ))
-      .orderBy(mealPlansTable.dayOfWeek, MEAL_TYPE_ORDER),
+      // Monday first, Sunday (0) last.
+      .orderBy(sql`(${mealPlansTable.dayOfWeek} + 6) % 7`, MEAL_TYPE_ORDER),
     db
       .select({
         title: maintenanceTasksTable.title,
@@ -163,7 +172,7 @@ export function formatLiveSnapshot(
     }).join("\n")
     : "- (none)";
 
-  const weekEnd = dateForDayOfWeek(snapshot.weekStart, 6);
+  const weekEnd = addDaysTo(snapshot.weekStart, 6);
 
   return `\nLive household snapshot (today is ${today}; this reflects the current real data, so trust it over anything said earlier in the conversation):
 Meals planned this week (${snapshot.weekStart} through ${weekEnd}):

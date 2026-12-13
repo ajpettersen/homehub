@@ -11,6 +11,9 @@ import { KITCHEN_SETUP_KEY, kitchenSetupApi, useKitchenSetup } from "@/lib/kitch
  * after the last one). Showing it is what counts, so "Not now" and closing
  * the app are the same. "Never" stops it for good on every device. It sits
  * over the page without blocking it, and never shows on the setup page itself.
+ * On a computer it sits above the corner "Ask HomeHub" button (AssistantDock,
+ * 3.5 rem tall, 0.75–1 rem from the corner), never under it, and below the
+ * assistant's panel when that's open.
  */
 export function KitchenSetupPrompt() {
   const [location, navigate] = useLocation();
@@ -42,7 +45,7 @@ export function KitchenSetupPrompt() {
     <aside
       aria-labelledby="kitchen-setup-prompt-title"
       data-testid="kitchen-setup-prompt"
-      className="fixed inset-x-3 z-30 mx-auto max-w-md rounded-2xl border border-border bg-card p-4 shadow-xl bottom-[calc(6.5rem+env(safe-area-inset-bottom))] md:inset-x-auto md:right-6 md:bottom-6"
+      className="fixed inset-x-3 z-20 mx-auto max-w-md rounded-2xl border border-border bg-card p-4 shadow-xl bottom-[calc(6.5rem+env(safe-area-inset-bottom))] md:inset-x-auto md:right-4 md:bottom-[5.5rem] md:w-[24rem] lg:right-5 lg:bottom-24"
     >
       <div className="flex items-start gap-3">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary" aria-hidden="true">

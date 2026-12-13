@@ -53,7 +53,7 @@ import {
   uploadChatAttachment,
   type StoredChatAttachment,
 } from "../lib/chatAttachmentStorage";
-import { upsertMealPlanSlot } from "../lib/mealPlanSlots";
+import { mealSlotLabel, upsertMealPlanSlot } from "../lib/mealPlanSlots";
 import { shortenRecipeSteps } from "../lib/recipeShortSteps";
 import { matchStoreByName } from "../lib/groceryItemKey";
 import { mealProfileContext } from "../lib/kitchenSetup";
@@ -2670,7 +2670,7 @@ async function executeAiAction(
       );
       await recordForAccount(context.scope, {
         kind: "meal.planned", target: meal,
-        detail: `${new Date(`${date}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })} ${mealType}`,
+        detail: mealSlotLabel(mondayForDate(date), new Date(`${date}T00:00:00Z`).getUTCDay(), mealType),
         groupKey: `week:${mondayForDate(date)}`,
       });
       return { ok: true, confirmation: `Done — I added ${meal} to ${date}'s ${mealType} slot.` };

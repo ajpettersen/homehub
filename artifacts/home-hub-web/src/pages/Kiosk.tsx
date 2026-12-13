@@ -61,6 +61,8 @@ interface KioskSummary {
   today: string;
   weekStart: string;
   weather: KioskWeather | null;
+  /** Tomorrow's meals by date (next week's plan on a Sunday). Missing from older servers. */
+  tomorrowMeals?: Array<{ mealType: string; meal: string }>;
   /** Recess time and school lunch (Settings → Calendar & weather). Missing from older servers. */
   school?: KioskSchool | null;
   photoVersion: string | null;
@@ -789,7 +791,11 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
 }): { items: HomeTileItem[]; filler: HomeTileItem } {
   const todayDow = new Date(`${summary.today}T12:00:00`).getDay();
   const dinner = summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner");
-  const tomorrowDinner = summary.meals.find(meal => meal.dayOfWeek === (todayDow + 1) % 7 && meal.mealType === "dinner");
+  // On a Sunday tomorrow is in next week's plan, which summary.meals doesn't hold: only the
+  // server's tomorrowMeals knows it (an older server's answer shows no "Tomorrow" then).
+  const tomorrowDinner = summary.tomorrowMeals
+    ? summary.tomorrowMeals.find(meal => meal.mealType === "dinner")
+    : todayDow === 0 ? undefined : summary.meals.find(meal => meal.dayOfWeek === todayDow + 1 && meal.mealType === "dinner");
   // Chores as who still has some, not every chore.
   const choresByPerson = [...summary.chores.reduce((map, chore) => {
     const key = chore.assigneeName ?? "Anyone";

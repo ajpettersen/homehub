@@ -6,11 +6,10 @@ import { CreateMealPlanEntryBody, UpsertMealPlanEntriesBody } from "@workspace/a
 import { eq, and, inArray } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { extractAndSaveMealMemories } from "../lib/mealMemory";
-import { MEAL_TYPE_ORDER, upsertMealPlanSlot } from "../lib/mealPlanSlots";
+import { MEAL_TYPE_ORDER, mealSlotLabel, upsertMealPlanSlot } from "../lib/mealPlanSlots";
 
 const router = Router();
 
-const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** Home → Activity: changes to the same week's plan within half an hour become one item. */
 async function recordMealChange(scope: { householdId: number; clerkId: string }, entry: any, count = 1) {
@@ -19,7 +18,7 @@ async function recordMealChange(scope: { householdId: number; clerkId: string },
     kind: "meal.planned",
     count,
     target: count === 1 ? entry.meal : null,
-    detail: count === 1 ? `${DAY_NAMES[entry.dayOfWeek] ?? ""} ${entry.mealType}`.trim() : null,
+    detail: count === 1 ? mealSlotLabel(String(entry.weekStart), Number(entry.dayOfWeek), String(entry.mealType)) : null,
     groupKey: `week:${entry.weekStart}`,
   });
 }

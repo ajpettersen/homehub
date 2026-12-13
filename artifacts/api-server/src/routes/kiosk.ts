@@ -134,6 +134,20 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const inThirtyDays = addMaintenanceDays(today, 30);
 
     const noProperties = scope.propertyIds.length === 0;
+    // Tomorrow's meals for Home's "Tomorrow:" line. On a Sunday tomorrow is
+    // in next week's plan (weeks start Monday), which `meals` doesn't hold.
+    // dayOfWeek is 0 = Sunday, like getUTCDay().
+    const tomorrow = addMaintenanceDays(today, 1);
+    const tomorrowDow = new Date(`${tomorrow}T00:00:00Z`).getUTCDay();
+    const tomorrowWeekStart = mondayOf(tomorrow);
+    const nextWeekTomorrow: Promise<Array<{ mealType: string; meal: string }> | null> = noProperties || tomorrowWeekStart === weekStart
+      ? Promise.resolve(null)
+      : db.select({ mealType: mealPlansTable.mealType, meal: mealPlansTable.meal }).from(mealPlansTable).where(and(
+        inArray(mealPlansTable.propertyId, scope.propertyIds),
+        eq(mealPlansTable.weekStart, tomorrowWeekStart),
+        eq(mealPlansTable.dayOfWeek, tomorrowDow),
+      )).orderBy(MEAL_TYPE_ORDER).limit(20)
+        .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load tomorrow's meals"); return []; });
     // A daily chore checked off yesterday (by the screen's own clock) is
     // today's chore again from midnight, even if nobody has opened the app's
     // chore list since. Started first and awaited just before chores are
@@ -315,6 +329,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       background: resolveKioskBackground(photo?.background, !!photo?.found),
       photoVersion: photo?.found ? String(photo.found.updatedAt.getTime()) : null,
       meals: meals.map(({ propertyId, ...meal }) => ({ ...meal, id: String(meal.id), hasRecipe: cookable.has(cookableKey(propertyId, meal.meal)) })),
+      // Tomorrow's meals by date, from next week's plan on a Sunday: names and types only.
+      tomorrowMeals: (await nextWeekTomorrow ?? (meals as Array<{ dayOfWeek: number; mealType: string; meal: string }>).filter(meal => meal.dayOfWeek === tomorrowDow))
+        .map(meal => ({ mealType: meal.mealType, meal: meal.meal })),
       points: await points.then(found => found && {
         kids: found.kids.map(kid => ({ ...kid, initials: memberById.get(Number(kid.memberId))?.initials ?? null })),
         rewards: found.rewards,

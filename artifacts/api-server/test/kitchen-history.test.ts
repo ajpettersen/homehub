@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { isMondayDate, mealSortKey, toArchivedGroceryItems, toArchivedMeals, weekLabel, ARCHIVE_MAX_ITEMS } from "../src/lib/kitchenHistory";
 import { recipeProgress } from "../src/lib/recipePhotoProgress";
+import { mealSlotLabel } from "../src/lib/mealPlanSlots";
 
 // Weeks are Monday-based dates, nothing else.
 assert.equal(isMondayDate("2026-12-07"), true);
@@ -34,5 +35,13 @@ assert.deepEqual(recipeProgress('{"isRecipe":true,"name":"Grandma\\u0027s bread"
 assert.deepEqual(recipeProgress('{"isRecipe":true,"name":"Bread","ingredients":[],"instructions":["Mix.","Bake 30 min","Cool'),
   { name: "Bread", ingredients: 0, steps: 2 });
 assert.deepEqual(recipeProgress('{"isRe'), { ingredients: 0, steps: 0 });
+
+// Home → Activity names the day with its date, so two Mondays don't read the same.
+// dayOfWeek is 0 = Sunday, the last day of a Monday-based week.
+assert.equal(mealSlotLabel("2026-12-07", 1, "dinner"), "Monday Dec 7 dinner");
+assert.equal(mealSlotLabel("2026-12-14", 1, "dinner"), "Monday Dec 14 dinner");
+assert.equal(mealSlotLabel("2026-12-07", 0, "lunch"), "Sunday Dec 13 lunch");
+assert.equal(mealSlotLabel("2026-12-07", 6, "breakfast"), "Saturday Dec 12 breakfast");
+assert.equal(mealSlotLabel("not a date", 1, "dinner"), "dinner");
 
 console.log("kitchen-history: all passed");

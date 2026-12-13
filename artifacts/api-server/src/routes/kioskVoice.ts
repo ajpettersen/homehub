@@ -655,17 +655,19 @@ function clockFromLocal(value: string | null): string | null {
   return match ? speakTime(`${match[1]}:${match[2]}`) : null;
 }
 
-/** This week's meals (Monday-based, like everywhere else). */
+/** This week's meals (Monday-based, like everywhere else), plus next week's on a Sunday so "tomorrow" has an answer. */
 async function loadWeekMeals(scope: KioskScope, today: string) {
   if (scope.propertyIds.length === 0) return [];
   const weekStart = mondayOf(today);
-  const rows = await db.select({ dayOfWeek: mealPlansTable.dayOfWeek, mealType: mealPlansTable.mealType, meal: mealPlansTable.meal })
+  const tomorrowWeek = mondayOf(addMaintenanceDays(today, 1));
+  const weeks = tomorrowWeek === weekStart ? [weekStart] : [weekStart, tomorrowWeek];
+  const rows = await db.select({ weekStart: mealPlansTable.weekStart, dayOfWeek: mealPlansTable.dayOfWeek, mealType: mealPlansTable.mealType, meal: mealPlansTable.meal })
     .from(mealPlansTable)
-    .where(and(inArray(mealPlansTable.propertyId, scope.propertyIds), eq(mealPlansTable.weekStart, weekStart)))
-    .limit(60);
+    .where(and(inArray(mealPlansTable.propertyId, scope.propertyIds), inArray(mealPlansTable.weekStart, weeks)))
+    .limit(120);
   // dayOfWeek is 0 = Sunday, like getUTCDay(); the week runs Monday to Sunday.
   return rows
-    .map(row => ({ ...row, date: addMaintenanceDays(weekStart, (row.dayOfWeek + 6) % 7) }))
+    .map(({ weekStart: week, ...row }) => ({ ...row, date: addMaintenanceDays(String(week), (row.dayOfWeek + 6) % 7) }))
     .sort((a, b) => a.date.localeCompare(b.date) || mealTypeRank(a.mealType) - mealTypeRank(b.mealType));
 }
 

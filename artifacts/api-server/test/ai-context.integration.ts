@@ -20,7 +20,7 @@ function dateString(date: Date): string {
 }
 
 // Meal plan weeks are Monday-based in UTC (CLAUDE.md, "Data model gotchas"),
-// and dayOfWeek counts from that Monday (0 = Monday … 6 = Sunday).
+// and dayOfWeek is getUTCDay()'s: 0 = Sunday, the week's last day.
 function weekStartString(date: Date): string {
   const start = new Date(`${dateString(date)}T00:00:00Z`);
   const day = start.getUTCDay();
@@ -29,7 +29,7 @@ function weekStartString(date: Date): string {
 }
 
 function mealDayOfWeek(date: Date): number {
-  return (date.getUTCDay() + 6) % 7;
+  return date.getUTCDay();
 }
 
 function addDays(dateText: string, days: number): string {
@@ -108,7 +108,7 @@ try {
     },
     {
       weekStart,
-      dayOfWeek: todayIndex + 1,
+      dayOfWeek: (todayIndex + 1) % 7,
       mealType: "dinner",
       meal: `Snapshot tomorrow meal ${suffix}`,
       propertyId: propertyA.id,
@@ -224,6 +224,9 @@ try {
 
   const formatted = formatLiveSnapshot(snapshot, now);
   assert(formatted.includes(`today is ${today}`));
+  // The fixed "now" is a Saturday: today's dinner is dated today, and Sunday's (dayOfWeek 0) tomorrow, not the Monday before.
+  assert(formatted.includes(`- ${today} dinner: Snapshot meal A ${suffix}`), formatted);
+  assert(formatted.includes(`- ${addDays(today, 1)} dinner: Snapshot tomorrow meal ${suffix}`), formatted);
   assert(formatted.includes(`Meals planned this week (${weekStart} through ${addDays(weekStart, 6)})`));
   assert(formatted.includes(`Snapshot meal A ${suffix}`));
   assert(formatted.includes(`Snapshot overdue maintenance A ${suffix}`));
