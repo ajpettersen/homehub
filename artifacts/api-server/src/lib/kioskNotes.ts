@@ -148,7 +148,7 @@ export async function addNote(
   if (!takeVoiceSlot(limits, args.householdId)) {
     return { ok: false, status: 429, error: "Slow down a little and try again in a minute." };
   }
-  const findAuthor = args.memberId === null
+  const findAuthor: Promise<{ id: number; name: string; color: string | null; initials: string | null } | null | undefined> = args.memberId === null
     ? Promise.resolve(null)
     : ex.select({ id: familyMembersTable.id, name: familyMembersTable.name, color: familyMembersTable.color, initials: familyMembersTable.avatarInitials })
       .from(familyMembersTable).where(and(
@@ -156,9 +156,10 @@ export async function addNote(
         eq(familyMembersTable.householdId, args.householdId),
         inArray(familyMembersTable.role, ["parent", "child"]),
       )).limit(1).then(rows => rows[0] ?? undefined);
-  // Moderation (the slow call) runs alongside the name check; nothing is saved until both pass.
-  const [flagged, author] = await Promise.all([moderate([text]).catch(() => null), findAuthor]);
+  // Who it's from first (a quick lookup), so a request that will be refused never reaches moderation.
+  const author = await findAuthor;
   if (author === undefined) return { ok: false, status: 404, error: "Pick who it's from again." };
+  const flagged = await moderate([text]).catch(() => null);
   // Moderation couldn't answer: nothing unchecked goes up.
   if (flagged === null) return { ok: false, status: 503, error: "The board can't check notes right now. Try again in a little while." };
   if (flagged) return { ok: false, status: 422, error: "That note can't go on the board. Try different words." };

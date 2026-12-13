@@ -517,9 +517,11 @@ router.post("/kiosk/grocery-requests", requireKioskPairing, async (req, res) => 
 router.post("/kiosk/notes", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
+    // null/absent = "Someone"; otherwise a plain positive id (a number or digits), within Postgres's integer.
     const rawMember = req.body?.memberId;
-    const memberId = rawMember === null || rawMember === undefined ? null : Number(rawMember);
-    if (memberId !== null && (!Number.isInteger(memberId) || memberId <= 0)) {
+    const memberId = rawMember === null || rawMember === undefined ? null
+      : typeof rawMember === "number" || (typeof rawMember === "string" && /^\d{1,10}$/.test(rawMember)) ? Number(rawMember) : NaN;
+    if (memberId !== null && (!Number.isInteger(memberId) || memberId <= 0 || memberId > 2_147_483_647)) {
       res.status(400).json({ error: "Invalid request" });
       return;
     }

@@ -59,7 +59,9 @@ try {
     assert.equal((await addNote({ householdId: 1, memberId: 1, text: "x".repeat(81) }, pass, roomy(), tx) as { status: number }).status, 400);
     assert.equal((await addNote({ householdId: 1, memberId: 1, text: "rude words" }, flagAll, roomy(), tx) as { status: number }).status, 422);
     assert.equal((await addNote({ householdId: 1, memberId: 4, text: "Woof" }, pass, roomy(), tx) as { status: number }).status, 404);
-    assert.equal((await addNote({ householdId: 1, memberId: 3, text: "Hi" }, pass, roomy(), tx) as { status: number }).status, 404);
+    const beforeWrongPerson = moderated;
+    assert.equal((await addNote({ householdId: 1, memberId: 3, text: "Hi" }, counting, roomy(), tx) as { status: number }).status, 404);
+    assert.equal(moderated, beforeWrongPerson, "a wrong person never reaches moderation");
     // Moderation that can't answer: not saved, and the screen is told to try later.
     const down = async () => { throw new Error("moderation down"); };
     const unchecked = await addNote({ householdId: 1, memberId: 1, text: "Hello there" }, down, roomy(), tx);
