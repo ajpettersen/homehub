@@ -339,6 +339,30 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
   (Before that, sharing the line with these buttons silently hid the last kid
   by age, and a parent thought he'd been deleted.)
 
+## Leaving & countdowns (wall screen → Home)
+
+Settings → Wall screen → Leaving & countdowns (`routes/departures.ts`,
+`lib/departures.ts`, `components/kiosk/KioskDepartures.tsx`, migration 0091).
+Read-only on the wall screen: it gets them through `/api/kiosk/summary`.
+
+- **Departures** (`kiosk_departures`): name, "HH:MM", weekdays (same bit mask
+  as reminders), up to 60 special dates with another time or none (late
+  start, no school), a window (default 30 min) and a chime (off by default:
+  one chime and a spoken line at 5 minutes, remembered per day). The server
+  sends today's; the screen counts down from its own clock: a banner above
+  Home ("Bus in 12 min", amber at 5, "Bus now", gone 3 min after).
+- **Leave by**: a parent's travel minutes per event series
+  (`calendar_series_settings`, Settings → Calendar & weather list). Nothing
+  is guessed: no travel time, no "Leave by". Events gain `travelMinutes`.
+  No maps or traffic.
+- **Countdowns** (`kiosk_countdowns`, up to 30, past ones hidden and deleted
+  on the next add) plus calendar events marked "count down to this" (same
+  series setting). Calendar countdowns only reach events the feed already
+  has (14 days); further off, add a countdown by hand.
+- Voice: "when's the bus" / "when do we need to leave" is a free pattern
+  (`departuresReply`); anything more ("…for hockey") goes to the AI, which
+  sees departures and each event's leave-by time.
+
 ## Voice (wall screen → Talk)
 
 Tap-to-talk (`components/kiosk/KioskVoice.tsx`, `routes/kioskVoice.ts`,
