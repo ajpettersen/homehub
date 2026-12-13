@@ -29,6 +29,7 @@ import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSec
 import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
 import { WallScreenBabysitterSection } from "@/components/settings/WallScreenBabysitterSection";
 import { WallScreenDisplaySection } from "@/components/settings/WallScreenDisplaySection";
+import { WallScreenTimerAlarmSection } from "@/components/settings/WallScreenTimerAlarmSection";
 import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
 import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSection";
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
@@ -154,6 +155,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "display", group: "wall-screen", title: "Light & dark", description: "When the wall screen goes dark",
     keywords: ["night", "dark mode", "sunset"], icon: SunMoon, show: familyAdmin,
     render: () => <AccordionSection icon={<SunMoon className="w-4 h-4" />} title="Light & dark"><WallScreenDisplaySection /></AccordionSection> },
+  { id: "timer-alarm", group: "wall-screen", title: "Timer alarm", description: "The sound when a timer runs out",
+    keywords: ["timer", "alarm", "sound", "beep", "ring", "volume", "loud", "chime"], icon: AlarmClock, show: familyAdmin,
+    render: () => <AccordionSection icon={<AlarmClock className="w-4 h-4" />} title="Timer alarm"><WallScreenTimerAlarmSection /></AccordionSection> },
   { id: "exit-pin", group: "wall-screen", title: "Exit PIN", description: "Keeps the kids on the wall screen",
     keywords: ["pin", "lock", "leave", "exit"], icon: KeyRound, show: familyAdmin,
     render: () => <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN"><WallScreenExitPinSection /></AccordionSection> },

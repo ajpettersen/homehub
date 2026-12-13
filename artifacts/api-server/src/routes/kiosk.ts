@@ -48,6 +48,7 @@ import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn } from "../lib/schoolCalendar";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
+import { TIMER_ALARM_DEFAULTS, getTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
 import { frameForScreen, getFramePhoto, getFrameSettings } from "../lib/kioskFrameSettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
@@ -161,6 +162,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
 
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
     const display = getDisplaySettings(scope.householdId);
+    // How the timer-done alarm sounds (Settings → Wall screen → Timer alarm); never takes the summary down.
+    const timerAlarm = getTimerAlarmSettings(scope.householdId).catch(() => ({ ...TIMER_ALARM_DEFAULTS }));
     // The picture frame (Settings → Wall screen → Picture frame): null unless it has a photo and
     // something that brings it up. Never takes the summary down.
     const frame = getFrameSettings(scope.householdId).then(frameForScreen).catch(() => null);
@@ -341,6 +344,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.
       display: await display,
+      // The timer-done alarm: a built-in sound name, volume, seconds it rings, and whether it says "done" first.
+      timerAlarm: await timerAlarm,
       // The picture frame: after idleMinutes untouched and/or on its schedule, the frame photo (null: never).
       frame: await frame,
       theme: await theme,

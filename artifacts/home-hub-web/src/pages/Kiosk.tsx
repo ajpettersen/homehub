@@ -12,6 +12,7 @@ import { kioskAudioLocked, unlockKioskAudio } from "@/lib/kioskAudio";
 import { presetFor, themeBackdropStyle, presetStyle, type KioskBackground } from "@/lib/kioskBackgrounds";
 import { applyTheme, themeById } from "@/lib/themes";
 import { kioskIsDark, type KioskDisplay } from "@/lib/kioskTheme";
+import { timerAlarmFrom, type KioskTimerAlarm } from "@/lib/kioskTimerAlarm";
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
 import { KioskRadarButton } from "@/components/kiosk/KioskRadar";
 import { KioskModeBar } from "@/components/kiosk/KioskModeBar";
@@ -82,6 +83,8 @@ interface KioskSummary {
   background?: KioskBackground;
   /** When the screen is light or dark. Missing from servers older than migration 0067's setting. */
   display?: KioskDisplay;
+  /** How the timer-done alarm sounds; missing from an older server, so defaults then. */
+  timerAlarm?: Partial<KioskTimerAlarm> | null;
   /** The picture frame (Settings → Wall screen → Picture frame): idle timing and/or schedule. Null when off; missing before migration 0095's server. */
   frame?: KioskFrameSettings | null;
   /** The household's colour theme id (lib/themes.ts); the screen wears it like the app. */
@@ -2220,6 +2223,8 @@ export default function Kiosk() {
   const soundOff = kioskAudioLocked() && (reminders.length > 0 || timers.length > 0);
   // Settings → Wall screen → Light & dark; automatic is dark from sunset to sunrise.
   const isDark = kioskIsDark(summary.display, now, summary.weather ? summary.weather.isDay : null);
+  // Settings → Wall screen → Timer alarm; today's loud beeps until a parent picks something else.
+  const timerAlarm = timerAlarmFrom(summary.timerAlarm);
   // Anything but the tall portrait tablet: height is what runs out, so pinned alerts take less of it.
   const pinnedTight = !shape.tall || shape.wide;
   const onExit = summary.exitPinSet || signedInToApp
@@ -2333,7 +2338,7 @@ export default function Kiosk() {
       {/* Timers are started by voice (or a cooking step); when one runs out it takes over whatever tab is showing. */}
       {/* The bus countdown (z-[45]) sits under a ringing timer and the PIN pad (z-50) and the camera view. */}
       <DepartureTakeover departures={summary.departures ?? []} today={summary.today} now={now} compact={shape.compact} />
-      <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} />
+      <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} alarm={timerAlarm} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
       {frameUsable && <KioskFrame frame={frameUsable} asleep={frameAsleep} dim={isDark} onWake={() => { wakeFrame(); unlockKioskAudio(); }} onBroken={setBrokenFrame} />}

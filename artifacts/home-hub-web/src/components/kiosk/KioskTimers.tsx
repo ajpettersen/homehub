@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BellOff, Minus, Plus, Timer, Trash2, Volume2, X } from "lucide-react";
 import { kioskAudioLocked, speak, startAlarm, stopAlarm, stopSpeaking } from "@/lib/kioskAudio";
+import { TIMER_ALARM_DEFAULTS, type KioskTimerAlarm } from "@/lib/kioskTimerAlarm";
 import { adjustTimer, canTakeOff, nextTimerNumber, timerAriaName, timerTitle } from "@/lib/kioskTimerMath";
 
 // Timers live only on this screen (in localStorage, so a reload keeps them).
@@ -11,7 +12,7 @@ import type { KioskTimer } from "@/lib/kioskTimerMath";
 
 const STORAGE_KEY = "kiosk-timers";
 export const MAX_TIMERS = 6;
-/** A finished timer rings this long before giving up on its own. */
+/** A finished timer rings at most this long (the longest choice in Settings), then gives up on its own. */
 const RING_FOR_MS = 5 * 60_000;
 /** Longest wait for "The timer is done" to be said before the alarm starts anyway. */
 const SPEECH_FIRST_MS = 5_000;
@@ -201,8 +202,10 @@ export function TimerStrip({ timers, onRemove, onOpen, glass }: {
  * someone taps Stop (or five minutes pass), over a full-screen overlay that
  * shows on any tab.
  */
-export function TimerAlarm({ timers, onRemove, onSnooze, compact = false }: {
+export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm = TIMER_ALARM_DEFAULTS }: {
   timers: KioskTimer[]; onRemove: (id: string) => void;
+  /** Sound, volume, how long it rings and whether it says so first (Settings → Wall screen → Timer alarm). */
+  alarm?: KioskTimerAlarm;
   /** Starts a finished timer again for `ms` (adjustTimer). */
   onSnooze: (id: string, ms: number) => void;
   /** A short window: smaller type and buttons so it all fits. */
@@ -216,10 +219,14 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false }: {
   const stillRinging = useRef("");
   stillRinging.current = ringingKey;
 
-  // Give up on its own after RING_FOR_MS.
+  const ringForMs = Math.min(RING_FOR_MS, alarm.ringSeconds * 1000);
+  const alarmRef = useRef(alarm);
+  alarmRef.current = alarm;
+
+  // Give up on its own after the chosen time.
   useEffect(() => {
-    for (const timer of ringing) if (now - timer.endsAt > RING_FOR_MS) onRemove(timer.id);
-  }, [ringing, now, onRemove]);
+    for (const timer of ringing) if (now - timer.endsAt > ringForMs) onRemove(timer.id);
+  }, [ringing, now, onRemove, ringForMs]);
 
   // Say which timer finished, then sound the alarm (it would drown the words
   // out). Runs only when the set of ringing timers changes, not every tick.
@@ -229,6 +236,7 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false }: {
     if (fresh.length === 0) return;
     fresh.forEach(timer => announced.current.add(timer.id));
     if (alarmOn) return; // Already sounding: the overlay shows the new one.
+    if (!alarmRef.current.sayDone) { setAlarmOn(true); return; }
     const text = fresh.length === 1 ? `${timerName(fresh[0])} is done.` : `${fresh.length} timers are done.`;
     void Promise.race([speak(text, "timer-alarm"), new Promise(resolve => window.setTimeout(resolve, SPEECH_FIRST_MS))])
       .then(() => { if (stillRinging.current) setAlarmOn(true); });
@@ -236,7 +244,7 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false }: {
 
   useEffect(() => {
     if (!alarmOn) return;
-    startAlarm(RING_FOR_MS);
+    startAlarm(ringForMs, alarmRef.current);
     return () => stopAlarm();
   }, [alarmOn]);
 
