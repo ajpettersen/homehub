@@ -1,0 +1,356 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Check, ChevronLeft, ChevronRight, Flame, ListTodo, PartyPopper, Undo2, X } from "lucide-react";
+import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
+import { routineIcon } from "./routineIcons";
+
+// Kids' routines on the wall screen (set up in Settings → Kids' routines).
+// Kids → Routines shows one card per kid's routine today; tapping one opens
+// a full-screen view with one step at a time (big picture, big words, Done).
+// While a routine's window is open, Home shows a one-line summary.
+// Nothing scrolls: cards have a fixed height and page with Back/Next.
+
+export interface KioskRoutineStep { id: string; text: string; icon: string; done: boolean }
+export interface KioskRoutine {
+  id: string;
+  name: string;
+  kidName: string;
+  kidColor: string | null;
+  startsAt: string;
+  endsAt: string;
+  points: number;
+  streak: number;
+  finished: boolean;
+  steps: KioskRoutineStep[];
+}
+export interface KioskRoutines {
+  routines: KioskRoutine[];
+  /** Ticks a step done or not; resolves to what the server said (null = failed). */
+  mark: (routineId: string, stepId: string, done: boolean) => Promise<{ justFinished: boolean; pointsEarned: number } | null>;
+  reload: () => void;
+}
+
+const POLL_MS = 60_000;
+
+/** Today's routines, polled every minute (and right after a tick). Empty until paired. */
+export function useKioskRoutines(enabled: boolean): KioskRoutines {
+  const [routines, setRoutines] = useState<KioskRoutine[]>([]);
+  const timeZone = useMemo(() => getResolvedTimeZone(), []);
+  const [nonce, setNonce] = useState(0);
+  const reload = useCallback(() => setNonce(n => n + 1), []);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const response = await fetch(`/api/kiosk/routines?timezone=${encodeURIComponent(timeZone)}`, { cache: "no-store" });
+        if (response.status === 401) { if (!cancelled) setRoutines([]); return; }
+        if (!response.ok) return;
+        const body = await response.json() as { routines?: KioskRoutine[] };
+        if (!cancelled && Array.isArray(body.routines)) setRoutines(body.routines);
+      } catch {
+        // Keep what's shown; the next poll tries again.
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), POLL_MS);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [enabled, timeZone, nonce]);
+
+  const mark = useCallback(async (routineId: string, stepId: string, done: boolean) => {
+    // Shown at once; the server's answer (or the next poll) settles it.
+    setRoutines(list => list.map(routine => routine.id !== routineId ? routine : {
+      ...routine, steps: routine.steps.map(step => step.id === stepId ? { ...step, done } : step),
+    }));
+    try {
+      const response = await fetch(`/api/kiosk/routines/${encodeURIComponent(routineId)}/steps/${encodeURIComponent(stepId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ done, timezone: timeZone }),
+      });
+      const body = await response.json().catch(() => null) as { justFinished?: boolean; pointsEarned?: number } | null;
+      reload();
+      if (!response.ok) return null;
+      return { justFinished: body?.justFinished === true, pointsEarned: Number(body?.pointsEarned ?? 0) };
+    } catch {
+      reload();
+      return null;
+    }
+  }, [timeZone, reload]);
+
+  return { routines, mark, reload };
+}
+
+function minutesOf(time: string): number {
+  const [hour, minute] = time.split(":").map(Number);
+  return hour * 60 + minute;
+}
+
+/** Whether a routine's window is open on the screen's own clock. */
+export function routineOpen(routine: Pick<KioskRoutine, "startsAt" | "endsAt">, now: Date): boolean {
+  const minute = now.getHours() * 60 + now.getMinutes();
+  return minute >= minutesOf(routine.startsAt) && minute < minutesOf(routine.endsAt);
+}
+
+export function timeLabel(time: string): string {
+  const [hour, minute] = time.split(":").map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")}${hour < 12 ? " am" : " pm"}`;
+}
+
+function doneCount(routine: KioskRoutine): number {
+  return routine.finished ? routine.steps.length : routine.steps.filter(step => step.done).length;
+}
+
+/** Open ones first, then those still to come, then the rest; by start time. */
+function ordered(routines: KioskRoutine[], now: Date): KioskRoutine[] {
+  const minute = now.getHours() * 60 + now.getMinutes();
+  const rank = (routine: KioskRoutine) => routineOpen(routine, now) ? 0 : minutesOf(routine.startsAt) > minute ? 1 : 2;
+  return [...routines].sort((a, b) => rank(a) - rank(b) || a.startsAt.localeCompare(b.startsAt) || a.kidName.localeCompare(b.kidName));
+}
+
+/** Open routines not yet finished (the Kids switch's count). */
+export function openRoutinesLeft(routines: KioskRoutine[], now: Date): number {
+  return routines.filter(routine => routineOpen(routine, now) && !routine.finished).length;
+}
+
+function KidDot({ name, color, size = 40 }: { name: string; color: string | null; size?: number }) {
+  return (
+    <span className="flex shrink-0 items-center justify-center rounded-full font-semibold text-white" style={{ width: size, height: size, background: color ?? "#64748b", fontSize: size * 0.45 }} aria-hidden="true">
+      {name.charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+function ProgressBar({ done, total, light = false }: { done: number; total: number; light?: boolean }) {
+  return (
+    <div className={`h-2.5 w-full overflow-hidden rounded-full ${light ? "bg-white/25" : "bg-muted"}`}>
+      <div className={`h-full rounded-full ${done >= total ? "bg-emerald-500" : "bg-primary"}`} style={{ width: `${total ? Math.round((done / total) * 100) : 0}%` }} />
+    </div>
+  );
+}
+
+// ── Home: one line while a window is open ───────────────────────────────────
+
+/** Whether Home should give the routines line a row now. */
+export function routinesHomeLineVisible(routines: KioskRoutine[], now: Date): boolean {
+  return routines.some(routine => routineOpen(routine, now));
+}
+
+/** Home's line: "Morning · Ava 3 of 6 · Ben ✓". KIOSK_TAP tall, one row, truncates. Tap opens Kids → Routines. */
+export function RoutinesHomeLine({ routines, now, glass, onOpen }: { routines: KioskRoutine[]; now: Date; glass: string; onOpen: () => void }) {
+  const open = ordered(routines, now).filter(routine => routineOpen(routine, now));
+  if (!open.length) return null;
+  const names = [...new Set(open.map(routine => routine.name))];
+  return (
+    <button type="button" onClick={onOpen} style={{ height: KIOSK_TAP }}
+      className={`flex w-full min-w-0 shrink-0 items-center gap-3 overflow-hidden rounded-full px-5 text-left active:opacity-80 ${glass}`}
+      data-testid="kiosk-routines-line" aria-label={`Routines: ${open.map(routine => `${routine.kidName} ${doneCount(routine)} of ${routine.steps.length}`).join(", ")}`}>
+      <ListTodo className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+      <span className={`shrink-0 ${KIOSK_TEXT.button}`}>{names.length === 1 ? names[0] : "Routines"}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-4 overflow-hidden">
+        {open.map(routine => {
+          const done = doneCount(routine);
+          return (
+            <span key={routine.id} className="flex shrink-0 items-center gap-2">
+              <KidDot name={routine.kidName} color={routine.kidColor} size={28} />
+              <span className={`max-w-[8rem] truncate ${KIOSK_TEXT.body}`}>{routine.kidName}</span>
+              {routine.finished
+                ? <Check className="h-5 w-5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                : <span className={`${KIOSK_TEXT.meta} text-muted-foreground`}>{done} of {routine.steps.length}</span>}
+            </span>
+          );
+        })}
+      </span>
+      <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+    </button>
+  );
+}
+
+// ── Kids → Routines: one card per kid's routine ────────────────────────────
+
+const CARD_HEIGHT = { normal: 148, compact: 120 } as const;
+const GAP = 12;
+const PAGER = 56;
+
+export function RoutinesSection({ data, now, glass, compact, wide }: { data: KioskRoutines; now: Date; glass: string; compact: boolean; wide: boolean }) {
+  const list = useMemo(() => ordered(data.routines, now), [data.routines, now]);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const cardHeight = compact ? CARD_HEIGHT.compact : CARD_HEIGHT.normal;
+  const cols = size.width >= 1100 ? 3 : size.width >= 640 || wide ? 2 : 1;
+  const rowsFit = (height: number) => Math.max(1, Math.floor((height + GAP) / (cardHeight + GAP)));
+  const allFit = rowsFit(size.height) * cols >= list.length;
+  const perPage = allFit ? list.length : rowsFit(size.height - PAGER - GAP) * cols;
+  const pages = Math.max(1, Math.ceil(list.length / Math.max(1, perPage)));
+  const [page, setPage] = useState(0);
+  const shownPage = Math.min(page, pages - 1);
+  const shown = list.slice(shownPage * perPage, shownPage * perPage + perPage);
+  const opened = openId ? data.routines.find(routine => routine.id === openId) ?? null : null;
+
+  return (
+    <div ref={box} className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
+      {list.length === 0 ? (
+        <p className={`shrink-0 rounded-3xl px-5 py-4 ${glass} ${KIOSK_TEXT.body} text-muted-foreground`}>No routines today. A parent can set them up in the HomeHub app.</p>
+      ) : (
+        <>
+          <div className="grid min-h-0 content-start gap-3" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: cardHeight }}>
+            {shown.map(routine => <RoutineCard key={routine.id} routine={routine} now={now} glass={glass} compact={compact} onOpen={() => setOpenId(routine.id)} />)}
+          </div>
+          {pages > 1 && (
+            <div className="mt-auto flex shrink-0 items-center justify-between gap-3" style={{ height: PAGER }}>
+              <button type="button" disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)} style={{ minHeight: KIOSK_TAP }}
+                className={`flex items-center gap-1 rounded-2xl px-4 ${glass} ${KIOSK_TEXT.button} disabled:opacity-40`}><ChevronLeft className="h-5 w-5" /> Back</button>
+              <span className={`${KIOSK_TEXT.meta} text-white/90`}>{shownPage + 1} of {pages}</span>
+              <button type="button" disabled={shownPage >= pages - 1} onClick={() => setPage(shownPage + 1)} style={{ minHeight: KIOSK_TAP }}
+                className={`flex items-center gap-1 rounded-2xl px-4 ${glass} ${KIOSK_TEXT.button} disabled:opacity-40`}>Next <ChevronRight className="h-5 w-5" /></button>
+            </div>
+          )}
+        </>
+      )}
+      {opened && <RoutineSteps routine={opened} mark={data.mark} compact={compact} onClose={() => setOpenId(null)} />}
+    </div>
+  );
+}
+
+function RoutineCard({ routine, now, glass, compact, onOpen }: { routine: KioskRoutine; now: Date; glass: string; compact: boolean; onOpen: () => void }) {
+  const open = routineOpen(routine, now);
+  const done = doneCount(routine);
+  const next = routine.steps.find(step => !step.done);
+  const NextIcon = next ? routineIcon(next.icon) : Check;
+  return (
+    <button type="button" onClick={onOpen}
+      className={`flex min-w-0 flex-col justify-between gap-2 overflow-hidden rounded-[1.75rem] px-5 py-3 text-left active:scale-[0.99] ${glass} ${open || routine.finished ? "" : "opacity-75"}`}
+      aria-label={`${routine.kidName}, ${routine.name}: ${routine.finished ? "finished" : `${done} of ${routine.steps.length} done`}`}>
+      <div className="flex min-w-0 items-center gap-3">
+        <KidDot name={routine.kidName} color={routine.kidColor} size={compact ? 36 : 44} />
+        <div className="min-w-0 flex-1">
+          <p className={`truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`}>{routine.kidName}</p>
+          <p className={`truncate ${KIOSK_TEXT.meta} text-muted-foreground`}>{routine.name} · {timeLabel(routine.startsAt)}–{timeLabel(routine.endsAt)}</p>
+        </div>
+        {routine.streak > 0 && (
+          <span className={`flex shrink-0 items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-orange-700 dark:bg-orange-500/20 dark:text-orange-200 ${KIOSK_TEXT.meta}`} aria-label={`${routine.streak} days in a row`}>
+            <Flame className="h-4 w-4" aria-hidden="true" /> {routine.streak}
+          </span>
+        )}
+      </div>
+      <div className="flex min-w-0 items-center gap-3">
+        <span className={`shrink-0 ${KIOSK_TEXT.meta}`}>{routine.finished ? "All done" : `${done} of ${routine.steps.length}`}</span>
+        <ProgressBar done={done} total={routine.steps.length} />
+        {!compact && !routine.finished && next && <NextIcon className="h-6 w-6 shrink-0 text-muted-foreground" aria-hidden="true" />}
+        {routine.finished && <Check className="h-6 w-6 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />}
+      </div>
+    </button>
+  );
+}
+
+// ── One step at a time ──────────────────────────────────────────────────────
+
+const CELEBRATE_MS = 3500;
+
+/** Full screen, over everything: the current step big, Done, Back, and a row of what's left. */
+export function RoutineSteps({ routine, mark, compact, onClose }: {
+  routine: KioskRoutine; mark: KioskRoutines["mark"]; compact: boolean; onClose: () => void;
+}) {
+  const [celebrate, setCelebrate] = useState<{ points: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const current = routine.steps.find(step => !step.done) ?? null;
+  const index = current ? routine.steps.indexOf(current) : routine.steps.length;
+  const previous = index > 0 ? routine.steps[index - 1] : null;
+  const left = routine.steps.slice(index + 1);
+
+  useEffect(() => {
+    if (!celebrate) return;
+    const timer = window.setTimeout(onClose, CELEBRATE_MS);
+    return () => window.clearTimeout(timer);
+  }, [celebrate, onClose]);
+
+  const done = async () => {
+    if (!current || busy) return;
+    setBusy(true);
+    const result = await mark(routine.id, current.id, true);
+    setBusy(false);
+    if (result?.justFinished) setCelebrate({ points: result.pointsEarned });
+  };
+  const back = async () => {
+    if (!previous || busy || routine.finished) return;
+    setBusy(true);
+    await mark(routine.id, previous.id, false);
+    setBusy(false);
+  };
+
+  const Icon = current ? routineIcon(current.icon) : PartyPopper;
+  const finishedView = celebrate || routine.finished || !current;
+  const iconSize = compact ? "h-28 w-28" : "h-44 w-44";
+
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex flex-col overflow-hidden bg-background/95 p-5 text-foreground backdrop-blur-xl" role="dialog" aria-modal="true" aria-label={`${routine.kidName}'s ${routine.name}`}>
+      <div className="flex shrink-0 items-center gap-3">
+        <KidDot name={routine.kidName} color={routine.kidColor} size={48} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-2xl font-semibold">{routine.kidName} · {routine.name}</p>
+          <p className={`${KIOSK_TEXT.meta} text-muted-foreground`}>{finishedView ? "All done" : `Step ${index + 1} of ${routine.steps.length}`}</p>
+        </div>
+        {routine.streak > 0 && (
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-orange-100 px-3 py-1.5 text-lg font-semibold text-orange-700 dark:bg-orange-500/20 dark:text-orange-200">
+            <Flame className="h-5 w-5" aria-hidden="true" /> {routine.streak} {routine.streak === 1 ? "day" : "days"}
+          </span>
+        )}
+        <button type="button" onClick={onClose} style={{ minHeight: KIOSK_TAP, minWidth: KIOSK_TAP }} aria-label="Close"
+          className={`flex shrink-0 items-center justify-center gap-1 rounded-2xl bg-muted px-4 ${KIOSK_TEXT.button}`}>
+          <X className="h-6 w-6" /> Close
+        </button>
+      </div>
+      <div className="mt-3 shrink-0"><ProgressBar done={doneCount(routine)} total={routine.steps.length} /></div>
+
+      {finishedView ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-center">
+          <PartyPopper className={`${iconSize} animate-bounce text-amber-500`} aria-hidden="true" />
+          <p className="text-5xl font-bold">{celebrate ? `You did it, ${routine.kidName}!` : "All done for today!"}</p>
+          {celebrate && celebrate.points > 0 && <p className="text-3xl font-semibold text-emerald-600 dark:text-emerald-400">+{celebrate.points} points</p>}
+          {routine.streak > 1 && <p className="flex items-center gap-2 text-2xl text-muted-foreground"><Flame className="h-7 w-7 text-orange-500" aria-hidden="true" /> {routine.streak} days in a row</p>}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 text-center">
+          <Icon className={`${iconSize} shrink-0 text-primary`} aria-hidden="true" />
+          <p className={`line-clamp-2 max-w-4xl font-bold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>{current!.text}</p>
+          <button type="button" onClick={() => void done()} disabled={busy}
+            className={`flex items-center gap-3 rounded-full bg-emerald-600 px-12 font-bold text-white shadow-lg active:scale-95 disabled:opacity-60 ${compact ? "h-16 text-2xl" : "h-20 text-3xl"}`}>
+            <Check className="h-9 w-9" aria-hidden="true" /> Done
+          </button>
+        </div>
+      )}
+
+      {!finishedView && (
+        <div className="flex shrink-0 items-center gap-3" style={{ height: 64 }}>
+          <button type="button" onClick={() => void back()} disabled={!previous || busy} style={{ minHeight: KIOSK_TAP }}
+            className={`flex shrink-0 items-center gap-2 rounded-2xl bg-muted px-4 ${KIOSK_TEXT.button} disabled:opacity-40`} aria-label={previous ? `Back: ${previous.text} isn't done` : "Back"}>
+            <Undo2 className="h-5 w-5" /> Back
+          </button>
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-2 overflow-hidden" aria-label={`${left.length} more after this`}>
+            {left.length > 0 && <span className={`shrink-0 ${KIOSK_TEXT.meta} text-muted-foreground`}>Then</span>}
+            {left.map(step => {
+              const StepIcon = routineIcon(step.icon);
+              return (
+                <span key={step.id} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-muted" title={step.text}>
+                  <StepIcon className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>,
+    document.body,
+  );
+}
