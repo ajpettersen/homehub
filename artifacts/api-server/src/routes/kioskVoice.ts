@@ -61,7 +61,7 @@ import {
 } from "../lib/voiceCommands";
 import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_GROCERY_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { checkVoiceReminderTitle } from "../lib/voiceReminderCheck";
-import { requestGroceryItem } from "../lib/kidScreenRequests";
+import { cleanScreenText, requestGroceryItem } from "../lib/kidScreenRequests";
 import { markChoreComplete } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
 import { countLiveReminders } from "./reminders";
@@ -384,7 +384,11 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
   // The title goes on the screen for everyone: moderated like a kid's typed one
   // (the AI's own titles already were), and the day's allowance is used only
   // once moderation has answered. Nothing is saved otherwise.
-  const checked = await checkVoiceReminderTitle(parsed.value.title, scope.householdId, texts => isFlagged(voiceAiClient, texts), { alreadyModerated: fromAi });
+  const checked = await checkVoiceReminderTitle(parsed.value.title, scope.householdId, texts => isFlagged(voiceAiClient, texts), {
+    alreadyModerated: fromAi,
+    // parseReminderInput already capped the length; this is cleanScreenText's links/markup/emoji check.
+    isPlain: title => cleanScreenText(title, title.length + 1) !== null,
+  });
   if (!checked.ok) return { ok: false as const, reply: checked.reply };
   const existing = await countLiveReminders(scope.householdId, today);
   if (existing >= MAX_REMINDERS) {

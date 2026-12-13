@@ -411,7 +411,8 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   system message. Everything the model says, and any reminder title it
   writes, passes OpenAI moderation first; if moderation fails, nothing it
   wrote is said or saved. A reminder from a matched phrase ("remind me to
-  … at 5") is moderated too (`lib/voiceReminderCheck.ts`): flagged words get
+  … at 5") is moderated too, and both kinds must be plain words like a kid's
+  typed one (`lib/voiceReminderCheck.ts`, `cleanScreenText`): flagged words get
   "try different words" and use the day's allowance; moderation down saves
   nothing, says "try again in a little while" and leaves the allowance.
 - **Which model** (`VOICE_BRAIN`, `lib/voiceBrain.ts`): `openai` (default,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { REMINDER_CANT_CHECK, REMINDER_DAY_FULL, REMINDER_FLAGGED, checkVoiceReminderTitle } from "../src/lib/voiceReminderCheck";
+import { REMINDER_NOT_PLAIN, REMINDER_CANT_CHECK, REMINDER_DAY_FULL, REMINDER_FLAGGED, checkVoiceReminderTitle } from "../src/lib/voiceReminderCheck";
 import { SlidingWindowLimiter, type LimitRule } from "../src/lib/voiceLimits";
 
 const day = (n: number): LimitRule[] => [{ limiter: new SlidingWindowLimiter(n, 24 * 60 * 60_000), perHousehold: true }];
@@ -36,6 +36,16 @@ limits = day(1);
 assert.deepEqual(await checkVoiceReminderTitle("Soccer at 5", 1, down, { limits, alreadyModerated: true }), { ok: true });
 assert.equal(calls, 0);
 assert.equal((await checkVoiceReminderTitle("Soccer at 6", 1, clean, { limits, alreadyModerated: true })).ok, false);
+
+// Not plain words (a link, markup): refused before moderation, allowance untouched, AI titles too.
+calls = 0;
+limits = day(1);
+const plain = (title: string) => !/(https?:|www\.|@|<|>|\.[a-z]{2,}\b)/i.test(title);
+for (const alreadyModerated of [false, true]) {
+  assert.deepEqual(await checkVoiceReminderTitle("Go to example.com", 1, clean, { limits, isPlain: plain, alreadyModerated }), { ok: false, reason: "not_plain", reply: REMINDER_NOT_PLAIN });
+}
+assert.equal(calls, 0);
+assert.deepEqual(await checkVoiceReminderTitle("Practice piano", 1, clean, { limits, isPlain: plain }), { ok: true });
 
 // Per household.
 limits = day(1);

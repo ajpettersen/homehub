@@ -13,21 +13,24 @@ import { VOICE_REMINDER_LIMITS, takeVoiceSlot, type LimitRule } from "./voiceLim
 /** True when moderation flags the text; throws when it can't answer. */
 export type TitleModerator = (texts: string[]) => Promise<boolean>;
 
+export const REMINDER_NOT_PLAIN = "I can only put plain words on the screen. Try saying it another way.";
 export const REMINDER_CANT_CHECK = "I can't check words right now. Try again in a little while.";
 export const REMINDER_FLAGGED = "I can't put that reminder on the screen. Try different words.";
 export const REMINDER_DAY_FULL = "That's enough new reminders from the wall screen for today. A parent can add more in the HomeHub app.";
 
 export type ReminderTitleCheck =
   | { ok: true }
-  | { ok: false; reason: "unavailable" | "flagged" | "limit"; reply: string };
+  | { ok: false; reason: "not_plain" | "unavailable" | "flagged" | "limit"; reply: string };
 
 export async function checkVoiceReminderTitle(
   title: string,
   householdId: number,
   moderate: TitleModerator,
-  opts: { alreadyModerated?: boolean; limits?: LimitRule[] } = {},
+  opts: { alreadyModerated?: boolean; limits?: LimitRule[]; isPlain?: (title: string) => boolean } = {},
 ): Promise<ReminderTitleCheck> {
   const limits = opts.limits ?? VOICE_REMINDER_LIMITS;
+  // Plain words only, like a kid's typed reminder (no links, markup or emoji), for the AI's titles too.
+  if (opts.isPlain && !opts.isPlain(title)) return { ok: false, reason: "not_plain", reply: REMINDER_NOT_PLAIN };
   let flagged = false;
   if (!opts.alreadyModerated) {
     // Through a promise first, so even an error thrown before the call starts counts as "couldn't answer".
