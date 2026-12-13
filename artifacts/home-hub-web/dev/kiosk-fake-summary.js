@@ -20,6 +20,9 @@
 // from an hour ago to an hour from now, and bedtime ones tonight, except in "empty". Ticking steps works (in
 // this tab only). window.__kioskFakeRoutines = "many" gives 9 routines (paging); = "off" none; long names in "long".
 // Kids' reward goals ("saving for"): on by default in busy and long; window.__kioskFakeGoals = "off" drops them.
+// Leaving & countdowns (busy and long): four countdowns, and window.__kioskFakeLeave picks the banner above Home:
+//   "bus" (default) School bus in 12 min · "soon" bus in 4 min (amber) · "hockey" Leave by … for Hockey (35 min of
+//   travel, an event 50 min away) · "none" no banner. Times follow the screen's (possibly faked) clock.
 // Reload the page to go back to real data.
 (() => {
   if (window.__kioskFakeTime && !window.__RealDate) {
@@ -209,11 +212,24 @@
         tomorrow: lunchDay(1, ["Cheese Tortellini"], ["Garlic Toast", "Steamed Broccoli"]) }],
     };
     if (window.__kioskFakeTwoLunches) school.lunches.push({ label: "Emma", status: "ok", today: lunchDay(0, ["Orange Chicken", "Teriyaki Tofu Bowl"], ["Brown Rice"]), tomorrow: null });
+    // "Bus in 12 min", "Leave by 3:40 for Hockey" and countdowns (components/kiosk/KioskDepartures.tsx).
+    const leave = window.__kioskFakeLeave || "bus";
+    const hhmm = (minutesFromNow) => { const d = new Date(Date.now() + minutesFromNow * 60_000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    const departures = leave === "bus" ? [{ id: "d1", name: "School bus", time: hhmm(12), windowMinutes: 30, chime: false }]
+      : leave === "soon" ? [{ id: "d1", name: "School bus", time: hhmm(4), windowMinutes: 30, chime: false }] : [];
+    if (leave === "hockey") events.push({ id: "hockey", title: "Hockey practice", start: new Date(Date.now() + 50 * 60_000).toISOString(), end: new Date(Date.now() + 110 * 60_000).toISOString(), allDay: false, calendar: "Emily", calendars: ["Emily"], kind: "family", people: [], travelMinutes: 35, countDown: false });
+    const countdowns = [
+      { id: "countdown:1", name: "Holden's birthday", date: day(5), daysLeft: 5, emoji: "🎂", source: "countdown" },
+      { id: "calendar:x", name: "Winter break", date: day(9), daysLeft: 9, emoji: null, source: "calendar" },
+      { id: "countdown:2", name: "Disney", date: day(23), daysLeft: 23, emoji: "🏰", source: "countdown" },
+      { id: "countdown:3", name: "Grandma visits", date: day(41), daysLeft: 41, emoji: null, source: "countdown" },
+    ];
+    if ((window.__kioskFake || "busy") === "long") for (const c of countdowns) c.name += " with the whole family and cousins";
     const mode = window.__kioskFake || "busy";
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; school.recess.label = "Brody and Emma's afternoon recess"; for (const l of school.lunches) { l.label = "Maximilian-Alexander"; l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
-    const merged = { ...s, weather, school, meals, chores, reminders, points, kids, groceryRequests, upForGrabs, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const merged = { ...s, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };
