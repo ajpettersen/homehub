@@ -17,6 +17,7 @@ import {
 } from "../middlewares/requireApprovedHousehold";
 import { KIDS_BY_AGE, awardChorePoints, occurrenceKeyFor, parseChorePoints } from "../lib/chorePoints";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
+import { choresToReopen } from "../lib/choreRecurrence";
 
 const router = Router();
 
@@ -118,14 +119,16 @@ async function householdChildIds(householdId: number): Promise<number[]> {
 }
 
 /**
- * Brings back recurring chores whose completion window has passed, as their
- * next occurrence. Run by the app's chore list and by the wall screen, so a
- * daily chore checked off yesterday is back today wherever someone looks
- * first. Pending paid work is never reopened: a parent reviews it.
+ * Brings back recurring chores that are due again, as their next occurrence:
+ * from midnight of the household's next local day for a daily chore (see
+ * lib/choreRecurrence.ts for the others). `timeZone` is the caller's (the
+ * wall screen's or the app's). Run by the app's chore list and by the wall
+ * screen, so a daily chore checked off last night is back this morning
+ * wherever someone looks first. Pending paid work is never reopened: a parent
+ * reviews it.
  */
-export async function reopenDueChores(chores: Array<typeof choresTable.$inferSelect>, propertyIds: number[], now = Date.now()) {
-  const reopened = await Promise.all(chores
-    .filter(chore => chore.status === "approved" && completionWindowElapsed(chore, now))
+export async function reopenDueChores(chores: Array<typeof choresTable.$inferSelect>, propertyIds: number[], timeZone: string, now = new Date()) {
+  const reopened = await Promise.all(choresToReopen(chores, timeZone, now)
     .map(async chore => {
       const [updated] = await db.update(choresTable).set({
         status: "open",
@@ -146,7 +149,7 @@ export async function reopenDueChores(chores: Array<typeof choresTable.$inferSel
 }
 
 /** The wall screen's version: looks up done recurring chores itself. */
-export async function reopenDueChoresIn(propertyIds: number[]) {
+export async function reopenDueChoresIn(propertyIds: number[], timeZone: string) {
   if (!propertyIds.length) return;
   const done = await db.select().from(choresTable).where(and(
     inArray(choresTable.propertyId, propertyIds),
@@ -154,24 +157,7 @@ export async function reopenDueChoresIn(propertyIds: number[]) {
     isNotNull(choresTable.completedAt),
     ne(choresTable.frequency, "once"),
   )).limit(500);
-  await reopenDueChores(done, propertyIds);
-}
-
-function completionWindowElapsed(
-  chore: typeof choresTable.$inferSelect,
-  now: number,
-) {
-  if (!chore.completedAt) return false;
-  const ageHours = (now - chore.completedAt.getTime()) / (1000 * 60 * 60);
-  switch (chore.frequency) {
-    // A one-off stays done; it never comes back as a next occurrence.
-    case "once": return false;
-    case "daily": return ageHours >= 20;
-    case "weekly": return ageHours >= 6 * 24;
-    case "biweekly": return ageHours >= 13 * 24;
-    case "monthly": return ageHours >= 28 * 24;
-    default: return ageHours >= 20;
-  }
+  await reopenDueChores(done, propertyIds, timeZone);
 }
 
 /**
@@ -211,8 +197,9 @@ async function resolveAssigneeId(
 
 router.get("/chores", async (req, res) => {
   try {
-    const choreToday = requestToday(req.query.timezone);
-    if (!choreToday) {
+    const timeZone = resolveMaintenanceTimeZone(req.query.timezone);
+    const choreToday = timeZone ? dateInMaintenanceTimeZone(timeZone) : null;
+    if (!timeZone || !choreToday) {
       res.status(400).json({ error: "Invalid timezone" });
       return;
     }
@@ -254,7 +241,7 @@ router.get("/chores", async (req, res) => {
     // A recurring occurrence is a fresh submission once its completion window
     // passes. Pending paid work is intentionally excluded: it must be reviewed
     // or rejected, never silently reopened by a list request.
-    const reopenedById = await reopenDueChores(rows.map(row => row.chore), scopedPropertyIds);
+    const reopenedById = await reopenDueChores(rows.map(row => row.chore), scopedPropertyIds, timeZone);
     const currentRows = rows.map(row => ({
       ...row,
       chore: reopenedById.get(row.chore.id) ?? row.chore,

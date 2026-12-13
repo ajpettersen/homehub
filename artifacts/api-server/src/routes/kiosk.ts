@@ -128,10 +128,11 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const inThirtyDays = addMaintenanceDays(today, 30);
 
     const noProperties = scope.propertyIds.length === 0;
-    // A daily chore checked off yesterday is today's chore again, even if
-    // nobody has opened the app's chore list since. Started first and awaited
-    // just before chores are read, so it overlaps the other lookups.
-    const reopened = noProperties ? Promise.resolve() : reopenDueChoresIn(scope.propertyIds)
+    // A daily chore checked off yesterday (by the screen's own clock) is
+    // today's chore again from midnight, even if nobody has opened the app's
+    // chore list since. Started first and awaited just before chores are
+    // read, so it overlaps the other lookups.
+    const reopened = noProperties ? Promise.resolve() : reopenDueChoresIn(scope.propertyIds, timeZone)
       .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"); });
 
     const feeds = await getKioskFeedConfig(scope.householdId);

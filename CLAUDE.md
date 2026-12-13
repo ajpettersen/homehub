@@ -1745,6 +1745,12 @@ never takes a temperature alert down. Things to know:
   `lib/maintenanceDates.ts`; clients send `getResolvedTimeZone()` (web) or
   `getDeviceTimeZone()` (mobile). Never use `new Date().toISOString()` for a
   calendar date.
+  Repeating chores follow the same rule: a checked-off one reopens at the
+  household's local midnight (next day, 7/14 days, same date next month),
+  not after a fixed number of hours (`lib/choreRecurrence.ts`). The zone is
+  the caller's, so it also stays done at least 6 hours (a week less a day,
+  etc.) and only named zones count: otherwise a screen could pick a zone
+  whose midnight just passed and re-earn a chore's points every minute.
 - Recipes saved with `sourceType: "ai"` and empty `instructions` are expected
   to get their real ingredients/instructions filled in automatically (see
   `fetchAndSaveAiRecipeDetails` in `Kitchen.tsx`, and the same logic reused
