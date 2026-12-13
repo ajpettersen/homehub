@@ -14,6 +14,7 @@ import { choresTable } from "./chores";
 import { walletTransactionsTable } from "./walletTransactions";
 import { familyMembersTable } from "./familyMembers";
 import { householdsTable } from "./households";
+import { kidRoutinesTable } from "./kidRoutines";
 
 /**
  * Rewards a parent sets up ("30 min screen time = 50 pts"). Kids spend
@@ -85,11 +86,14 @@ export const pointTransactionsTable = pgTable(
     householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
     memberId: integer("member_id").notNull(),
     points: integer("points").notNull(),
-    type: text("type").notNull(), // chore | chore_undo | reward | adjustment
+    type: text("type").notNull(), // chore | chore_undo | reward | adjustment | wallet | routine
     description: text("description").notNull(),
     choreId: integer("chore_id").references(() => choresTable.id, { onDelete: "set null" }),
-    // Which completion of a recurring chore earned this (completedAt in ms).
+    // Which completion of a recurring chore earned this (completedAt in ms),
+    // or for 'routine' the local day it was finished ("YYYY-MM-DD").
     occurrenceKey: text("occurrence_key"),
+    // For 'routine': the kid's routine that was finished.
+    routineId: integer("routine_id").references(() => kidRoutinesTable.id, { onDelete: "set null" }),
     rewardRequestId: integer("reward_request_id").references(() => rewardRequestsTable.id),
     // For chore_undo: the chore row it takes back (each can be taken back once).
     reversesId: integer("reverses_id"),
@@ -104,10 +108,10 @@ export const pointTransactionsTable = pgTable(
       foreignColumns: [familyMembersTable.id, familyMembersTable.householdId],
       name: "point_transactions_member_household_fk",
     }).onDelete("cascade"),
-    check("point_transactions_type_check", sql`${table.type} IN ('chore', 'chore_undo', 'reward', 'adjustment', 'wallet')`),
+    check("point_transactions_type_check", sql`${table.type} IN ('chore', 'chore_undo', 'reward', 'adjustment', 'wallet', 'routine')`),
     check(
       "point_transactions_sign_check",
-      sql`(${table.type} = 'chore' AND ${table.points} > 0)
+      sql`(${table.type} IN ('chore', 'routine') AND ${table.points} > 0)
         OR (${table.type} IN ('chore_undo', 'reward', 'wallet') AND ${table.points} < 0)
         OR (${table.type} = 'adjustment' AND ${table.points} <> 0)`,
     ),
@@ -139,6 +143,9 @@ export const pointTransactionsTable = pgTable(
     uniqueIndex("point_transactions_chore_occurrence_unique")
       .on(table.choreId, table.occurrenceKey)
       .where(sql`${table.type} = 'chore' AND ${table.choreId} IS NOT NULL`),
+    uniqueIndex("point_transactions_routine_day_unique")
+      .on(table.routineId, table.occurrenceKey)
+      .where(sql`${table.type} = 'routine' AND ${table.routineId} IS NOT NULL`),
     uniqueIndex("point_transactions_reverses_unique")
       .on(table.reversesId)
       .where(sql`${table.reversesId} IS NOT NULL`),

@@ -62,6 +62,7 @@
     "test:voice-cameras": "node ./test/run-test.mjs voice-cameras.test.ts",
     "test:chore-points": "node ./test/run-test.mjs chore-points.integration.ts",
     "test:chore-recurrence": "node ./test/run-test.mjs chore-recurrence.test.ts",
+    "test:kid-routines": "node ./test/run-test.mjs kid-routines.integration.ts",
     "test:kiosk-chores": "node ./test/run-test.mjs kiosk-chores.integration.ts",
     "test:kids-batch": "node ./test/run-test.mjs kids-batch.integration.ts",
     "test:household-activity": "node ./test/run-test.mjs household-activity.integration.ts",
