@@ -410,7 +410,10 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   screen act. Household data goes in as quoted user content, never as a
   system message. Everything the model says, and any reminder title it
   writes, passes OpenAI moderation first; if moderation fails, nothing it
-  wrote is said or saved.
+  wrote is said or saved. A reminder from a matched phrase ("remind me to
+  … at 5") is moderated too (`lib/voiceReminderCheck.ts`): flagged words get
+  "try different words" and use the day's allowance; moderation down saves
+  nothing, says "try again in a little while" and leaves the allowance.
 - **Which model** (`VOICE_BRAIN`, `lib/voiceBrain.ts`): `openai` (default,
   the above) or `claude`: Anthropic's Messages API through the official SDK,
   `claude-haiku-5-5` unless `VOICE_CLAUDE_MODEL=claude-sonnet-5-5`, needs
