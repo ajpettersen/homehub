@@ -1,4 +1,4 @@
-// Strips a photo's metadata (EXIF, XMP, IPTC, text chunks) without
+// Strips a photo's metadata (EXIF, XMP, IPTC, text chunks, trailing data) without
 // re-encoding it. A phone photo's EXIF carries the GPS location it was taken
 // at; the browser already re-draws photos before upload (which drops it), and
 // this makes sure of it on the server too, whatever sent the photo.
@@ -19,6 +19,11 @@ export function stripPhotoMetadata(mimeType: string, bytes: Buffer): Buffer | nu
 // JPEG: APP1 (EXIF, XMP), APP13 (IPTC/Photoshop) and comments go; APP2 (the ICC colour profile) stays.
 const JPEG_DROP = new Set([0xe1, 0xed, 0xfe]);
 
+/**
+ * Walks the segments, and through each scan's image data, to the main
+ * image's end marker. Anything after it (a phone's motion-photo video, a
+ * second embedded JPEG with its own EXIF) is dropped too.
+ */
 function stripJpeg(bytes: Buffer): Buffer | null {
   if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
   const parts: Buffer[] = [bytes.subarray(0, 2)];
@@ -35,16 +40,26 @@ function stripJpeg(bytes: Buffer): Buffer | null {
     if (at + 4 > bytes.length) return null;
     const length = bytes.readUInt16BE(at + 2);
     if (length < 2 || at + 2 + length > bytes.length) return null;
-    // Start of scan: the image data runs to the end; nothing after it is metadata we drop.
-    if (marker === 0xda) { parts.push(bytes.subarray(at)); return Buffer.concat(parts); }
-    if (!JPEG_DROP.has(marker)) parts.push(bytes.subarray(at, at + 2 + length));
-    at += 2 + length;
+    const end = at + 2 + length;
+    if (marker === 0xda) {
+      // Start of scan: its image data follows, up to the next marker that isn't
+      // a stuffed byte (FF 00) or a restart (FF D0–D7). A progressive JPEG has several scans.
+      let data = end;
+      while (data + 1 < bytes.length && !(bytes[data] === 0xff && bytes[data + 1] !== 0x00 && !(bytes[data + 1] >= 0xd0 && bytes[data + 1] <= 0xd7))) data += 1;
+      if (data + 1 >= bytes.length) return null;
+      parts.push(bytes.subarray(at, data));
+      at = data;
+      continue;
+    }
+    if (!JPEG_DROP.has(marker)) parts.push(bytes.subarray(at, end));
+    at = end;
   }
   return null;
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const PNG_DROP = new Set(["eXIf", "tEXt", "zTXt", "iTXt", "tIME"]);
+// Only the image and its colour: anything else (eXIf, text, XMP in iTXt, custom chunks) goes.
+const PNG_KEEP = new Set(["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "cHRM", "gAMA", "iCCP", "sRGB", "sBIT", "pHYs", "cICP"]);
 
 function stripPng(bytes: Buffer): Buffer | null {
   if (bytes.length < 8 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return null;
@@ -55,14 +70,15 @@ function stripPng(bytes: Buffer): Buffer | null {
     const type = bytes.toString("latin1", at + 4, at + 8);
     const end = at + 12 + length;
     if (end > bytes.length) return null;
-    if (!PNG_DROP.has(type)) parts.push(bytes.subarray(at, end));
+    if (PNG_KEEP.has(type)) parts.push(bytes.subarray(at, end));
     at = end;
     if (type === "IEND") return Buffer.concat(parts);
   }
   return null;
 }
 
-const WEBP_DROP = new Set(["EXIF", "XMP "]);
+// Only the image, its alpha, animation and colour profile: EXIF, XMP and anything unknown go.
+const WEBP_KEEP = new Set(["VP8 ", "VP8L", "VP8X", "ALPH", "ANIM", "ANMF", "ICCP"]);
 
 function stripWebp(bytes: Buffer): Buffer | null {
   if (bytes.length < 12 || bytes.toString("latin1", 0, 4) !== "RIFF" || bytes.toString("latin1", 8, 12) !== "WEBP") return null;
@@ -74,7 +90,7 @@ function stripWebp(bytes: Buffer): Buffer | null {
     const size = bytes.readUInt32LE(at + 4);
     const end = at + 8 + size + (size % 2);
     if (at + 8 + size > riffEnd) return null;
-    if (!WEBP_DROP.has(type)) {
+    if (WEBP_KEEP.has(type)) {
       const chunk = Buffer.from(bytes.subarray(at, Math.min(end, riffEnd)));
       // The extended header's flags say which metadata follows: clear EXIF (0x08) and XMP (0x04).
       if (type === "VP8X" && size >= 1) chunk[8] &= ~0x0c;

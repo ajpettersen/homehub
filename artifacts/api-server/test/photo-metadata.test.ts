@@ -30,9 +30,21 @@ assert.ok(has(cleanJpeg, "JFIF") && has(cleanJpeg, "keep-colour") && has(cleanJp
 assert.ok(cleanJpeg.subarray(-scan.length).equals(scan), "JPEG image data untouched");
 assert.equal(cleanJpeg[0], 0xff); assert.equal(cleanJpeg[1], 0xd8);
 // Nothing to strip: unchanged.
-const plainJpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xdb, Buffer.from("q")), scan]);
-assert.ok(stripPhotoMetadata("image/jpeg", plainJpeg)!.equals(plainJpeg));
+const plainJpeg = () => Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xdb, Buffer.from("q")), scan]);
+assert.ok(stripPhotoMetadata("image/jpeg", plainJpeg())!.equals(plainJpeg()));
+// A second image after the main one's end (motion photos, multi-picture JPEGs) goes, with its EXIF.
+const second = Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xe1, Buffer.from("Exif\0\0second secret location")), scan]);
+const twoImages = stripPhotoMetadata("image/jpeg", Buffer.concat([plainJpeg(), second, Buffer.from("motion-video")]));
+assert.ok(twoImages && !has(twoImages, "secret location") && !has(twoImages, "motion-video"), "trailing image dropped");
+assert.ok(twoImages.equals(plainJpeg()), "main image kept whole");
+// Progressive: several scans with tables (and stray metadata) between them.
+const scan1 = Buffer.concat([segment(0xda, Buffer.from([1])), Buffer.from([5, 0xff, 0x00, 0xff, 0xd3, 6])]);
+const progressive = Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xdb, Buffer.from("q")), scan1, segment(0xc4, Buffer.from("dht-2")), segment(0xe1, GPS), scan]);
+const cleanProgressive = stripPhotoMetadata("image/jpeg", progressive);
+assert.ok(cleanProgressive && !has(cleanProgressive, "secret location") && has(cleanProgressive, "dht-2"), "progressive: tables kept, EXIF between scans gone");
+assert.ok(cleanProgressive.subarray(-scan.length).equals(scan));
 // Broken files are refused, not passed through.
+assert.equal(stripPhotoMetadata("image/jpeg", Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xda, Buffer.from([1])), Buffer.from([1, 2, 3])])), null, "scan with no end");
 assert.equal(stripPhotoMetadata("image/jpeg", Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff])), null);
 assert.equal(stripPhotoMetadata("image/jpeg", Buffer.from("not a jpeg")), null);
 assert.equal(stripPhotoMetadata("image/jpeg", Buffer.from([0xff, 0xd8, 0x12])), null);
@@ -50,6 +62,7 @@ const png = Buffer.concat([
   chunk("tEXt", Buffer.from("Comment\0secret location")),
   chunk("iTXt", Buffer.from("XML:com.adobe.xmp\0secret location")),
   chunk("iCCP", Buffer.from("keep-colour")),
+  chunk("xxXx", Buffer.from("custom secret location")),
   chunk("IDAT", Buffer.from("pixels")),
   chunk("IEND", Buffer.alloc(0)),
 ]);
@@ -65,7 +78,7 @@ function riff(type: string, data: Buffer): Buffer {
   return Buffer.concat([head, data, data.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)]);
 }
 const vp8x = Buffer.alloc(10); vp8x[0] = 0x08 | 0x04 | 0x20; // EXIF, XMP and ICC flags
-const webpBody = Buffer.concat([riff("VP8X", vp8x), riff("ICCP", Buffer.from("keep-colour")), riff("VP8 ", Buffer.from("pixels!")), riff("EXIF", GPS), riff("XMP ", Buffer.from("xmp secret location"))]);
+const webpBody = Buffer.concat([riff("VP8X", vp8x), riff("ICCP", Buffer.from("keep-colour")), riff("VP8 ", Buffer.from("pixels!")), riff("EXIF", GPS), riff("XMP ", Buffer.from("xmp secret location")), riff("xmp ", Buffer.from("odd-case secret location"))]);
 const webpHead = Buffer.alloc(12); webpHead.write("RIFF", 0, "latin1"); webpHead.writeUInt32LE(4 + webpBody.length, 4); webpHead.write("WEBP", 8, "latin1");
 const cleanWebp = stripPhotoMetadata("image/webp", Buffer.concat([webpHead, webpBody]));
 assert.ok(cleanWebp && !has(cleanWebp, "secret location"), "WebP metadata gone");
