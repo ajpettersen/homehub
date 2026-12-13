@@ -3,15 +3,16 @@ package com.homehub.wall;
 /**
  * The battery's temperature, for a tablet that sits on its charger all day inside a picture frame.
  * Android reports it in tenths of a degree Celsius (BatteryManager.EXTRA_TEMPERATURE); people here
- * read Fahrenheit. The warning turns on at 113 °F (45 °C) and only goes away below 107 °F (about
- * 42 °C), so a battery hovering near the line doesn't make it blink on and off. Plain Java, no
+ * read Fahrenheit. The warning turns on at 113 °F (45 °C) and goes away once it's back below 111 °F
+ * (about 44 °C). The small margin is because it's a safety warning: a battery hovering at the
+ * line doesn't make it blink on and off, but one that has cooled off isn't kept warned about. Plain Java, no
  * Android classes, so it can be tested on its own. Nothing here leaves the tablet.
  */
 final class BatteryHeat {
     /** What Android's battery broadcast gives when it has no reading; pass this as the extra's default. */
     static final int UNKNOWN = Integer.MIN_VALUE;
     static final double HOT_F = 113.0;
-    static final double COOL_F = 107.0;
+    static final double COOL_F = 111.0;
 
     private BatteryHeat() {}
 

@@ -255,8 +255,11 @@ a browser signed in to the app. Railway env vars:
 - **Pop-ups** (`lib/kioskPopups.ts`, `components/kiosk/KioskPopups.tsx`):
   a thermostat alert, a routine starting, leaving for an event and rain
   coming each appear once at the top, chime once (never 10 pm–6 am), can be
-  dismissed, and leave at most a pill afterwards. What was shown is kept per
-  day in localStorage. The bus/leave countdown is still the full-screen
+  dismissed, and leave at most a pill afterwards. One whose thing is over
+  (alert cleared, rain started, everyone finished) closes at once, not after
+  its 5 minutes. What was shown is kept in localStorage until it has been
+  gone 3 minutes, so a reload doesn't repeat it but an alert that clears and
+  comes back pops up again. The bus/leave countdown is still the full-screen
   `DepartureTakeover`. The old "now" strip (`lib/kioskHomeNow.ts`) keeps only
   what to wear.
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
@@ -1341,8 +1344,13 @@ know:
   started in `index.ts` checks connected households every 10 minutes through
   the normal cache (so providers are still asked at most every 5 minutes) and
   backs off to hourly while a provider fails. An alert is raised once (one
-  active row per thermostat and kind) and clears only 2° back inside the
-  limit. "Not reporting" is tracked in memory, so a restart restarts that
+  active row per thermostat and kind) and clears as soon as the reading is
+  back inside the limit (owner, 2026-12-13: every alert goes away once things
+  are normal). Anti-flapping is on the raising side instead: for 45 minutes
+  after a clear (`REARM_MS`), the same kind comes back only 2°F past the
+  limit. The banner and the wall screen also drop a stored alert the cached
+  reading already shows is over (`stillHappening`), so a clear shows within
+  the 5-minute reading cache, not the 10-minute check. "Not reporting" is tracked in memory, so a restart restarts that
   4-hour clock. Alerts show as a banner on Home (`GET /api/thermostats/alerts`,
   parents only), in Home → Activity (`thermostat.*` kinds, adults only), and on the
   wall screen as temperature plus thermostat name. HomeHub sends no email or

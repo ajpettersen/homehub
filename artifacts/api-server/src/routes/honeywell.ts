@@ -21,8 +21,8 @@ import {
   HIGH_RANGE_F,
   LOW_RANGE_F,
   MIN_SPREAD_F,
-  activeThermostatAlerts,
   alertView,
+  liveThermostatAlerts,
   loadThermostatSettings,
   settingsOrDefaults,
 } from "../lib/thermostatAlerts";
@@ -154,7 +154,8 @@ router.get("/thermostats/alerts", async (req, res) => {
       res.json({ alerts: [] });
       return;
     }
-    const alerts = await activeThermostatAlerts(scope.householdId);
+    // Stored and still happening: one back in range is gone at once (lib/thermostatAlerts.ts).
+    const alerts = await liveThermostatAlerts(scope.householdId);
     res.json({
       alerts: alerts.map(alertView),
     });

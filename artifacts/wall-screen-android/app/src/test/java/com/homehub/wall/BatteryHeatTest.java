@@ -17,14 +17,15 @@ public class BatteryHeatTest {
     }
 
     @Test
-    public void warnsAt113AndClearsOnlyBelow107() {
+    public void warnsAt113AndClearsBelow111() {
         assertFalse(BatteryHeat.hot(false, 449)); // 112.8 °F
         assertTrue(BatteryHeat.hot(false, 450)); // 113 °F
         // Hovering between the two lines keeps whatever is showing.
-        assertTrue(BatteryHeat.hot(true, 430)); // 109.4 °F
-        assertFalse(BatteryHeat.hot(false, 430));
-        assertTrue(BatteryHeat.hot(true, 417)); // 107.06 °F
-        assertFalse(BatteryHeat.hot(true, 416)); // 106.88 °F
+        assertTrue(BatteryHeat.hot(true, 440)); // 111.2 °F
+        assertFalse(BatteryHeat.hot(false, 440));
+        // Back below 111 °F: it goes away (it used to wait for 107 °F).
+        assertFalse(BatteryHeat.hot(true, 438)); // 110.84 °F
+        assertFalse(BatteryHeat.hot(true, 430)); // 109.4 °F
     }
 
     @Test
