@@ -425,7 +425,7 @@ function SavingFor({ kid, rewards, onSaved }: { kid: ChildPoints; rewards: Rewar
               onError: err => setError(errorText(err, "Couldn't save. Please try again.")),
             });
           }}
-          className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+          className="min-h-11 min-w-0 flex-1 truncate rounded-lg border border-input bg-background px-2 text-sm text-foreground"
           aria-label={`What ${kid.name} is saving for`}
         >
           <option value="">Nothing yet</option>

@@ -267,6 +267,8 @@ function WhoStep({ kids, onPick }: { kids: KioskPointsKid[]; onPick: (kid: Kiosk
   // One row for up to three kids, then rows of two or three: tiles sized to
   // their content (shrinking on a short window), never stretched into empty glass.
   const cols = shown.length === 4 ? 2 : Math.max(1, Math.min(shown.length, 3));
+  // A kid without a goal keeps the bar's space, so names and stars line up across tiles.
+  const anyGoal = shown.some(kid => kid.goal);
   return (
     <div className="grid min-h-0 gap-3 overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: "minmax(0,12rem)" }}>
       {shown.map(kid => (
@@ -276,7 +278,7 @@ function WhoStep({ kids, onPick }: { kids: KioskPointsKid[]; onPick: (kid: Kiosk
           <span className="flex items-center gap-1.5 text-xl font-semibold tabular-nums text-muted-foreground">
             <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" /> {pts(kid.balance)}
           </span>
-          {kid.goal && <GoalBar kid={kid} className="h-2.5 w-3/4 shrink-0" />}
+          {kid.goal ? <GoalBar kid={kid} className="h-2.5 w-3/4 shrink-0" /> : anyGoal && <span className="block h-2.5 w-3/4 shrink-0" aria-hidden="true" />}
         </button>
       ))}
     </div>
