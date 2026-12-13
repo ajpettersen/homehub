@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BellOff, Minus, Plus, Timer, Trash2, Volume2, X } from "lucide-react";
 import { kioskAudioLocked, speak, startAlarm, stopAlarm, stopSpeaking } from "@/lib/kioskAudio";
-import { adjustTimer, canTakeOff } from "@/lib/kioskTimerMath";
+import { adjustTimer, canTakeOff, nextTimerNumber, timerAriaName, timerTitle } from "@/lib/kioskTimerMath";
 
 // Timers live only on this screen (in localStorage, so a reload keeps them).
 // Nothing about them goes to the server.
@@ -32,7 +32,7 @@ export function useKioskTimers() {
 
   const start = useCallback((minutes: number, label: string) => {
     const durationMs = Math.round(minutes * 60_000);
-    setTimers(current => [...current, { id: crypto.randomUUID(), label, durationMs, endsAt: Date.now() + durationMs }].slice(-MAX_TIMERS));
+    setTimers(current => [...current, { id: crypto.randomUUID(), label, durationMs, endsAt: Date.now() + durationMs, number: nextTimerNumber(current, label) }].slice(-MAX_TIMERS));
   }, []);
   const remove = useCallback((id: string) => setTimers(current => current.filter(timer => timer.id !== id)), []);
   /** Adds (or, with a negative `deltaMs`, takes off) time; see adjustTimer. */
@@ -68,7 +68,8 @@ function minutesLabel(ms: number): string {
 }
 
 function timerName(timer: KioskTimer): string {
-  return timer.label === "Timer" ? "Your timer" : `The ${timer.label.toLowerCase()} timer`;
+  if (timer.label === "Timer") return timer.number ? timerTitle(timer) : "Your timer";
+  return `The ${timerTitle(timer).toLowerCase()} timer`;
 }
 
 /** Fixed heights and the narrowest a card may get, for fitting timers on Home. */
@@ -120,7 +121,7 @@ export function TimerGrid({ timers, onRemove, onOpen, cols, size, shown, glass }
             key={timer.id}
             role="button"
             tabIndex={0}
-            aria-label={`${timer.label} timer: open it big`}
+            aria-label={`${timerAriaName(timer)}: open it big`}
             onClick={() => onOpen(timer.id)}
             onKeyDown={event => { if (event.key === "Enter" || event.key === " ") onOpen(timer.id); }}
             style={{ height: TIMER_CARD[size].height, containerType: "inline-size" }}
@@ -129,7 +130,7 @@ export function TimerGrid({ timers, onRemove, onOpen, cols, size, shown, glass }
             <div className="min-w-0 flex-1">
               <p className={`flex items-center gap-2 font-semibold uppercase tracking-[0.12em] text-muted-foreground ${big ? "text-sm" : "text-xs"}`}>
                 <Timer className={`shrink-0 text-primary ${big ? "h-5 w-5" : "h-4 w-4"}`} />
-                <span className="truncate">{timer.label}</span>
+                <span className="truncate">{timerTitle(timer)}</span>
               </p>
               {/* As big as the card's width allows beside the cancel button, so "1:05:00" fits too. */}
               <p
@@ -143,7 +144,7 @@ export function TimerGrid({ timers, onRemove, onOpen, cols, size, shown, glass }
               type="button"
               onClick={event => { event.stopPropagation(); onRemove(timer.id); }}
               className={`flex shrink-0 items-center justify-center rounded-full bg-muted/70 text-muted-foreground active:bg-muted ${big ? "h-14 w-14" : "h-12 w-12"}`}
-              aria-label={`Cancel ${timer.label} timer`}
+              aria-label={`Cancel ${timerAriaName(timer)}`}
             >
               <X className={big ? "h-7 w-7" : "h-6 w-6"} />
             </button>
@@ -178,15 +179,15 @@ export function TimerStrip({ timers, onRemove, onOpen, glass }: {
           key={timer.id}
           role="button"
           tabIndex={0}
-          aria-label={`${timer.label} timer: open it big`}
+          aria-label={`${timerAriaName(timer)}: open it big`}
           onClick={() => onOpen(timer.id)}
           onKeyDown={event => { if (event.key === "Enter" || event.key === " ") onOpen(timer.id); }}
           className={`flex h-14 min-w-0 max-w-xs flex-1 cursor-pointer items-center gap-2 rounded-full pl-4 pr-1 active:opacity-80 ${glass}`}
         >
           <Timer className="h-5 w-5 shrink-0 text-primary" />
-          <span className="min-w-0 flex-1 truncate text-base">{timer.label}</span>
+          <span className="min-w-0 flex-1 truncate text-base">{timerTitle(timer)}</span>
           <span className="shrink-0 font-serif text-xl font-medium tabular-nums">{timer.endsAt <= now ? "Done" : countdown(timer.endsAt - now)}</span>
-          <button type="button" onClick={event => { event.stopPropagation(); onRemove(timer.id); }} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted" aria-label={`Cancel ${timer.label} timer`}>
+          <button type="button" onClick={event => { event.stopPropagation(); onRemove(timer.id); }} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted" aria-label={`Cancel ${timerAriaName(timer)}`}>
             <X className="h-6 w-6" />
           </button>
         </li>
@@ -263,7 +264,7 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false }: {
       <div className="relative">
         <p className={`font-semibold uppercase tracking-[0.2em] opacity-85 ${compact ? "text-base" : "text-xl"}`}>Timer done</p>
         <p className={`font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>
-          {ringing.length === 1 ? ringing[0].label : `${ringing.length} timers`}
+          {ringing.length === 1 ? timerTitle(ringing[0]) : `${ringing.length} timers`}
         </p>
         <p className={`font-medium opacity-80 ${compact ? "mt-1 text-lg" : "mt-3 text-2xl"}`}>{ringing.map(timer => minutesLabel(timer.durationMs)).join(" · ")}</p>
         {kioskAudioLocked() && (
@@ -340,10 +341,10 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
   const sorted = [...timers].sort((a, b) => a.endsAt - b.endsAt);
   const button = `flex min-w-0 items-center justify-center gap-2 rounded-[1.75rem] font-semibold active:scale-[0.97] disabled:opacity-35 ${compact ? "min-h-16 text-2xl" : "min-h-24 text-3xl"}`;
   return (
-    <div className={`fixed inset-0 z-40 flex flex-col bg-background/95 text-foreground backdrop-blur-xl ${compact ? "gap-3 p-4" : "gap-5 p-6"}`} role="dialog" aria-modal="true" aria-label={`${timer.label} timer`}>
+    <div className={`fixed inset-0 z-40 flex flex-col bg-background/95 text-foreground backdrop-blur-xl ${compact ? "gap-3 p-4" : "gap-5 p-6"}`} role="dialog" aria-modal="true" aria-label={timerAriaName(timer)}>
       <header className="flex shrink-0 items-center gap-3">
         <Timer className="h-8 w-8 shrink-0 text-primary" aria-hidden="true" />
-        <p className={`min-w-0 flex-1 truncate font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>{timer.label}</p>
+        <p className={`min-w-0 flex-1 truncate font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>{timerTitle(timer)}</p>
         <button type="button" onClick={onClose} className={`flex shrink-0 items-center gap-2 rounded-full bg-muted/80 px-6 font-semibold active:bg-muted ${compact ? "min-h-14 text-xl" : "min-h-16 text-2xl"}`}>
           <X className="h-7 w-7" /> Close
         </button>
@@ -360,7 +361,7 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
                 className={`flex h-14 w-full items-center justify-center gap-2 rounded-full px-4 text-lg @max-[8rem]:px-2 ${item.id === id ? "bg-primary text-primary-foreground" : "bg-muted/70 active:bg-muted"}`}
               >
                 {/* A chip too narrow for a readable name (six timers on a portrait screen) shows just the time. */}
-                <span className="min-w-0 flex-1 truncate text-left @max-[8rem]:hidden">{item.label}</span>
+                <span className="min-w-0 flex-1 truncate text-left @max-[8rem]:hidden">{timerTitle(item)}</span>
                 <span className="shrink-0 font-serif text-xl font-medium tabular-nums @max-[8rem]:text-lg">{item.endsAt <= now ? "Done" : countdown(item.endsAt - now)}</span>
               </button>
             </li>
@@ -392,7 +393,7 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
         <button type="button" onClick={() => onAdjust(timer.id, 5 * 60_000)} className={`${button} bg-primary text-primary-foreground`} aria-label="Add 5 minutes">
           <Plus className="h-8 w-8 shrink-0" /> 5 min
         </button>
-        <button type="button" onClick={() => onRemove(timer.id)} className={`${button} border-4 border-destructive/60 text-destructive`} aria-label={`Cancel ${timer.label} timer`}>
+        <button type="button" onClick={() => onRemove(timer.id)} className={`${button} border-4 border-destructive/60 text-destructive`} aria-label={`Cancel ${timerAriaName(timer)}`}>
           <Trash2 className="h-8 w-8 shrink-0" /> Cancel
         </button>
       </div>

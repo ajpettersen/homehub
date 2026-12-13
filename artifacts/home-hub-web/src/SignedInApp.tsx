@@ -149,6 +149,7 @@ function AuthenticatedApp() {
           </Route>
           <Route path="/settings" component={Settings} />
           <Route path="/settings/:group" component={Settings} />
+          <Route path="/setup" component={SetupRerun} />
           <Route path="/kitchen-setup" component={KitchenSetup} />
           <Route path="/people" component={People} />
           <Route component={NotFound} />
