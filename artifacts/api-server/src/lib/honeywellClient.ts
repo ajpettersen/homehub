@@ -63,8 +63,8 @@ export class HoneywellError extends Error {
 
 export function honeywellProblemMessage(problem: HoneywellProblem): string {
   switch (problem) {
-    case "not_connected": return "Honeywell isn't connected yet. A parent can connect it in Settings → Thermostats.";
-    case "reconnect": return "Honeywell needs to be connected again. A parent can do that in Settings → Thermostats.";
+    case "not_connected": return "Honeywell isn't connected yet. A parent can connect it in Settings → Connections → Thermostats.";
+    case "reconnect": return "Honeywell needs to be connected again. A parent can do that in Settings → Connections → Thermostats.";
     case "rate_limited": return "Honeywell asked us to slow down. The thermostat will update in a few minutes.";
     case "refused": return "The Honeywell thermostat didn't accept that change.";
     case "unavailable": return "The Honeywell thermostat isn't available right now.";

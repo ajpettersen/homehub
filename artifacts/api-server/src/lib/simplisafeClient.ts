@@ -63,8 +63,8 @@ export function simplisafeProblemMessage(problem: SimplisafeProblem): string {
   switch (problem) {
     case "bad_code": return "SimpliSafe didn't accept that code. Codes work once and only for a few minutes; start again for a fresh one.";
     case "no_system": return "That SimpliSafe account has no active system.";
-    case "not_connected": return "SimpliSafe isn't connected yet. A parent can connect it in Settings → Cabin security.";
-    case "reconnect": return "SimpliSafe needs to be connected again. A parent can do that in Settings → Cabin security.";
+    case "not_connected": return "SimpliSafe isn't connected yet. A parent can connect it in Settings → Connections → Cabin security.";
+    case "reconnect": return "SimpliSafe needs to be connected again. A parent can do that in Settings → Connections → Cabin security.";
     case "rate_limited": return "SimpliSafe asked us to slow down. The status will update in a few minutes.";
     case "unavailable": return "SimpliSafe isn't answering right now. Check the SimpliSafe app.";
   }

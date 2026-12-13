@@ -48,7 +48,7 @@ export interface ConnectionProblem {
   problem: ConnectionProblemKind;
   /** One plain sentence for the banner. */
   message: string;
-  /** Settings section that fixes it (`/settings?section=<id>`). */
+  /** Where in Settings it's fixed: "<group>#<section>" (`/settings/<group>#<section>`, home-hub-web settingsRegistry.tsx). */
   settingsSection: string;
   /** The wall-screen feature this stops working, if any. */
   screenFeature: ScreenFeature | null;
@@ -95,7 +95,7 @@ async function needsReconnect(
 
 export const CONNECTION_CHECKS: ConnectionCheck[] = [
   {
-    id: "spotify", label: "Spotify", settingsSection: "music", screenFeature: "music",
+    id: "spotify", label: "Spotify", settingsSection: "music#spotify", screenFeature: "music",
     async check(householdId, _now, ex) {
       const [row] = await ex.select({ needsReconnect: spotifyConnectionsTable.needsReconnect, scopes: spotifyConnectionsTable.scopes })
         .from(spotifyConnectionsTable).where(eq(spotifyConnectionsTable.householdId, householdId)).limit(1);
@@ -109,11 +109,11 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
     },
   },
   {
-    id: "sonos", label: "Sonos", settingsSection: "music", screenFeature: "music",
+    id: "sonos", label: "Sonos", settingsSection: "music#sonos", screenFeature: "music",
     check: (householdId, _now, ex) => needsReconnect(sonosConnectionsTable, householdId, ex),
   },
   {
-    id: "sonos-relay", label: "Wall screen app", settingsSection: "music", screenFeature: null,
+    id: "sonos-relay", label: "Wall screen app", settingsSection: "music#sonos", screenFeature: null,
     async check(householdId, now, ex) {
       const relays = await ex.select({ lastSeenAt: sonosRelaysTable.lastSeenAt, pairedAt: sonosRelaysTable.pairedAt })
         .from(sonosRelaysTable)
@@ -125,24 +125,24 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
     },
   },
   {
-    id: "ecobee", label: "ecobee", settingsSection: "thermostats", screenFeature: "thermostats",
+    id: "ecobee", label: "ecobee", settingsSection: "connections#thermostats", screenFeature: "thermostats",
     check: (householdId, _now, ex) => needsReconnect(ecobeeConnectionsTable, householdId, ex),
   },
   {
-    id: "honeywell", label: "Honeywell", settingsSection: "thermostats", screenFeature: "thermostats",
+    id: "honeywell", label: "Honeywell", settingsSection: "connections#thermostats", screenFeature: "thermostats",
     check: (householdId, _now, ex) => needsReconnect(honeywellConnectionsTable, householdId, ex),
   },
   {
-    id: "simplisafe", label: "SimpliSafe", settingsSection: "security", screenFeature: "security",
+    id: "simplisafe", label: "SimpliSafe", settingsSection: "connections#security", screenFeature: "security",
     check: (householdId, _now, ex) => needsReconnect(simplisafeConnectionsTable, householdId, ex),
   },
   {
     // Not on the wall screen (yet), so it breaks nothing there.
-    id: "ring", label: "Ring", settingsSection: "ring", screenFeature: null,
+    id: "ring", label: "Ring", settingsSection: "connections#ring", screenFeature: null,
     check: (householdId, _now, ex) => needsReconnect(ringConnectionsTable, householdId, ex),
   },
   {
-    id: "hatch", label: "Hatch", settingsSection: "kids-alarms", screenFeature: "alarms",
+    id: "hatch", label: "Hatch", settingsSection: "connections#hatch", screenFeature: "alarms",
     async check(householdId, _now, ex) {
       const [row] = await ex.select({ householdId: hatchConnectionsTable.householdId }).from(hatchConnectionsTable)
         .where(eq(hatchConnectionsTable.householdId, householdId)).limit(1);
@@ -152,7 +152,7 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
     },
   },
   {
-    id: "calendars", label: "Calendars", settingsSection: "calendar-weather", screenFeature: "calendar",
+    id: "calendars", label: "Calendars", settingsSection: "calendar#calendars", screenFeature: "calendar",
     async check(householdId, now) {
       const { calendars, calendarsFromEnv } = await getKioskFeedConfig(householdId);
       if (calendarsFromEnv) return null;
@@ -165,7 +165,7 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
     },
   },
   {
-    id: "espn", label: "ESPN fantasy", settingsSection: "fantasy", screenFeature: "fantasy",
+    id: "espn", label: "ESPN fantasy", settingsSection: "connections#fantasy", screenFeature: "fantasy",
     check: (householdId, _now, ex) => needsReconnect(espnAccountsTable, householdId, ex),
   },
 ];
@@ -224,8 +224,20 @@ export function screenNeedsParent(problems: ConnectionProblem[], feature: Screen
   return problems.some(problem => problem.screenFeature === feature);
 }
 
+/** `section` is "<group>#<section>" from home-hub-web's components/settings/settingsRegistry.tsx. */
 export function settingsHref(section: string): string {
-  return `/settings?section=${encodeURIComponent(section)}`;
+  const [group, id] = section.split("#");
+  return `/settings/${encodeURIComponent(group)}${id ? `#${encodeURIComponent(id)}` : ""}`;
+}
+
+/**
+ * The same place, for links kept in the database: household_activity's link
+ * check (migration 0080) allows no "#", so these use `/settings?section=<id>`,
+ * which the Settings page sends on to the section's address.
+ */
+export function settingsStoredHref(section: string): string {
+  const [group, id] = section.split("#");
+  return `/settings?section=${encodeURIComponent(id || group)}`;
 }
 
 /**
@@ -259,7 +271,7 @@ export async function syncConnectionActivity(
           actorMemberId: null,
           actorLabel: problem.label.slice(0, 40),
           detail: problem.problem,
-          link: settingsHref(problem.settingsSection),
+          link: settingsStoredHref(problem.settingsSection),
           audience: "adults",
           groupKey: key,
         })));

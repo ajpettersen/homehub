@@ -6,6 +6,7 @@ import { useMusic, NOTHING_PLAYING, type Playlist, type SpeakerInfo } from "@/co
 import { Artwork, IconButton, SearchField, SearchResults } from "@/components/music/MusicPlayer";
 import { useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
 import { DEVICE_NAME } from "@/components/music/useWebPlayback";
+import { settingsLink } from "@/lib/settingsLinks";
 
 // The app's Music page: the wall screen's Music tab for the signed-in app.
 // Now playing, one list of places (Sonos rooms, Everywhere, other Spotify
@@ -116,10 +117,10 @@ export default function MusicPage() {
             <MusicIcon className="mx-auto mb-3 h-10 w-10 text-muted-foreground/50" />
             <p className="font-serif text-xl font-bold text-foreground">Spotify isn't connected yet</p>
             <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-              {music.canManageSpotify ? "Connect the household's Spotify in Settings → Wall screen." : "A household admin can connect Spotify in Settings."}
+              {music.canManageSpotify ? "Connect the household's Spotify in Settings → Music." : "A household admin can connect Spotify in Settings."}
             </p>
             {music.canManageSpotify && (
-              <Link href="/settings?section=music" className="mt-4 inline-flex min-h-10 items-center rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90">Open Settings</Link>
+              <Link href={settingsLink("music", "spotify")} className="mt-4 inline-flex min-h-10 items-center rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90">Open Settings</Link>
             )}
           </div>
         ) : (
@@ -226,12 +227,12 @@ export default function MusicPage() {
               </button>
             )}
             {reconnect && music.canManageSpotify && (
-              <Link href="/settings?section=music" className="mt-4 block text-sm font-semibold text-primary hover:underline">Reconnect Spotify in Settings</Link>
+              <Link href={settingsLink("music", "spotify")} className="mt-4 block text-sm font-semibold text-primary hover:underline">Reconnect Spotify in Settings</Link>
             )}
             {canPlayHere && !state.playerReady && !reconnect && !outage && (
               <p className="mt-4 text-xs text-muted-foreground">
                 {music.canManageSpotify
-                  ? <><Link href="/settings?section=music" className="font-semibold text-primary hover:underline">Reconnect Spotify</Link> to play on this computer.</>
+                  ? <><Link href={settingsLink("music", "spotify")} className="font-semibold text-primary hover:underline">Reconnect Spotify</Link> to play on this computer.</>
                   : "Reconnect Spotify to play on this computer (a household admin can, in Settings)."}
               </p>
             )}

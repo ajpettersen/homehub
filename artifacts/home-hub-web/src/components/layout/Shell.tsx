@@ -20,6 +20,7 @@ import { usePreferences } from "@/context/PreferencesContext";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 import { appBackgroundById } from "@/lib/appBackgrounds";
 import { hslTriple } from "@/lib/themes";
+import { settingsLink } from "@/lib/settingsLinks";
 
 interface NavItem {
   /** Shown when the household has any of these tabs turned on (empty: always). */
@@ -57,7 +58,7 @@ const TASKS_COMBINED: NavItem = { tabs: ["tasks", "properties"], href: "/tasks",
 const KIDS: NavItem = { tabs: ["chores"], href: "/kids?view=wallet", label: "Kids", icon: Smile, isActive: (path, view) => (path === "/kids" || path === "/chores") && isKidsExtra(view) };
 const WORKOUTS: NavItem = { tabs: ["workouts"], href: "/workouts", label: "Workouts", icon: Dumbbell, isActive: path => path === "/workouts" };
 // People is opened from Settings, so it keeps Settings highlighted.
-const SETTINGS: NavItem = { tabs: ["settings"], href: "/settings", label: "Settings", icon: Settings, isActive: path => path === "/settings" || path === "/people" };
+const SETTINGS: NavItem = { tabs: ["settings"], href: "/settings", label: "Settings", icon: Settings, isActive: path => path === "/settings" || path.startsWith("/settings/") || path === "/people" };
 
 const desktopAppOnly = [TODOS, MAINTENANCE, KIDS, WORKOUTS];
 // Ask sits right after the first four tabs (Home, Calendar, Chores, Meals), so it's always on the bar.
@@ -308,9 +309,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {/* The Assistant page fills this area exactly (its conversation scrolls, not the page), so it's a column. */}
         <div className={`flex-1 min-h-0 overflow-y-auto p-4 ${fillPage ? "flex flex-col" : ""} ${preferences.appearance.density === "compact" ? "md:p-5" : "md:p-8"}`}>
           <div className={`max-w-6xl mx-auto ${fillPage ? "flex w-full min-h-0 flex-1 flex-col" : ""}`}>
-            {location !== "/" && !fillPage && (
+            {/* A Settings group page has its own "← Settings". */}
+            {location !== "/" && !fillPage && !location.startsWith("/settings/") && (
               <Link
-                href={location === "/people" ? "/settings" : "/"}
+                href={location === "/people" ? settingsLink("family", "people") : "/"}
                 aria-label={location === "/people" ? "Back to Settings" : "Back to Home"}
                 className="mb-5 inline-flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-semibold text-muted-foreground shadow-sm transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary"
               >

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "wouter";
 import { AlertTriangle, BatteryLow, DoorOpen, Droplets, Flame, ShieldAlert, ShieldCheck, ShieldOff, Thermometer, WifiOff, Wrench } from "lucide-react";
+import { settingsLink } from "@/lib/settingsLinks";
 
 /** Read-only. HomeHub never arms or disarms the security system. */
 export type SecurityState = "off" | "home" | "away" | "arming" | "entry_delay" | "alarm" | "unknown";
@@ -155,7 +156,7 @@ export function HomeCabinSecurity({ className = "" }: { className?: string }) {
         <h2 className="flex items-center gap-2 text-2xl font-serif font-semibold">
           <ShieldCheck className="h-5 w-5 text-primary" /> Security
         </h2>
-        <Link href="/settings?section=security" className="text-sm font-semibold text-muted-foreground hover:text-foreground">Settings</Link>
+        <Link href={settingsLink("connections", "security")} className="text-sm font-semibold text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
       <SecurityList snapshot={snapshot} />
     </section>

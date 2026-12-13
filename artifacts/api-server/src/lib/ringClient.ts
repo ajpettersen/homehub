@@ -89,8 +89,8 @@ export function ringProblemMessage(problem: RingProblem): string {
     case "wrong_login": return "Ring didn't accept that email and password.";
     case "wrong_code": return "Ring didn't accept that code. Try the newest one.";
     case "too_many_codes": return "Ring has sent too many codes. Wait 10 minutes, then try again.";
-    case "not_connected": return "Ring isn't connected yet. A parent can connect it in Settings → Ring.";
-    case "reconnect": return "Ring needs to be connected again. A parent can do that in Settings → Ring.";
+    case "not_connected": return "Ring isn't connected yet. A parent can connect it in Settings → Connections → Ring.";
+    case "reconnect": return "Ring needs to be connected again. A parent can do that in Settings → Connections → Ring.";
     case "rate_limited": return "Ring asked us to slow down. It will update in a few minutes.";
     case "unavailable": return "Ring isn't available right now.";
   }

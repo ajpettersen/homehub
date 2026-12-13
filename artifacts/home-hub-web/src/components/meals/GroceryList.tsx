@@ -21,6 +21,7 @@ import { getMatchedInventoryNames } from "@/lib/inventory-utils";
 import { GroceryRequests } from "@/components/kitchen/GroceryRequests";
 import { ANY_STORE, StoreTabs, type StoreTab, type StoreTabInfo } from "@/components/grocery/StoreTabs";
 import { GroceryEstimateCard } from "@/components/grocery/GroceryEstimateCard";
+import { settingsLink } from "@/lib/settingsLinks";
 
 // The Meals page's Shopping List tab (moved out of pages/Kitchen.tsx unchanged).
 
@@ -370,7 +371,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
       <div className="flex flex-col items-center gap-3 text-muted-foreground py-12 justify-center">
         <Store className="w-8 h-8 opacity-50" />
         <p className="text-sm font-medium">No stores configured.</p>
-        <RouterLink href="/settings" className="px-4 py-2 bg-primary text-primary-foreground text-sm font-bold rounded-lg shadow-sm hover:bg-primary/90 transition-colors">
+        <RouterLink href={settingsLink("kitchen", "stores")} className="px-4 py-2 bg-primary text-primary-foreground text-sm font-bold rounded-lg shadow-sm hover:bg-primary/90 transition-colors">
           Add a Store in Settings
         </RouterLink>
       </div>

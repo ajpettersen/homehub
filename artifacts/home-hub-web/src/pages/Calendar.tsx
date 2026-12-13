@@ -7,13 +7,14 @@ import { calendarColors, type CalendarColor } from "@/components/kiosk/KioskCale
 import { addDays, layoutWeek, mondayOf, rangeLabel } from "@/components/calendar/week";
 import { DayList, WeekGrid, WeekLegend, useAppCalendar, useNow } from "@/components/calendar/AppWeek";
 import { getLocalDateOnly } from "@/lib/dateOnly";
+import { settingsLink } from "@/lib/settingsLinks";
 
 // The app's Calendar: the household's calendars as a week grid, like the wall
 // screen's Calendar tab (same server code via /api/app/calendar, same people
 // and Family colours, this week and next). Unlike the wall screen, it may
 // scroll. Phones get one card per day (components/calendar/AppWeek.tsx).
 
-const SETTINGS_HREF = "/settings?section=calendar-weather";
+const SETTINGS_HREF = settingsLink("calendar", "calendars");
 
 export default function CalendarPage() {
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });

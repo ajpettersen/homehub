@@ -14,6 +14,7 @@ import {
 import {
   ItemsStep, KidsStep, OrderStep, PersonalStep, PlanStep, RecipesStep, ReviewStep, StoresStep,
 } from "@/components/kitchen-setup/SetupSteps";
+import { settingsLink } from "@/lib/settingsLinks";
 
 /**
  * Meal & shopping setup (`/kitchen-setup`; Settings → Kitchen, or the card
@@ -132,7 +133,7 @@ export default function KitchenSetup() {
         <p className="text-sm font-bold text-muted-foreground" aria-live="polite">
           {index + 1} of {questionCount}
         </p>
-        <button type="button" onClick={() => navigate("/settings")} className="min-h-11 rounded-xl px-3 text-sm font-semibold text-muted-foreground hover:bg-muted">
+        <button type="button" onClick={() => navigate(settingsLink("kitchen"))} className="min-h-11 rounded-xl px-3 text-sm font-semibold text-muted-foreground hover:bg-muted">
           Finish later
         </button>
       </div>
