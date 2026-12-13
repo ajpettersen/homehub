@@ -42,14 +42,19 @@ export function dotLabels(people: DotPerson[]): Map<string, string> {
   for (const [shared, group] of groups) {
     if (group.length < 2) continue;
     const taken = new Set([...labels.values()].filter(label => label !== shared));
+    // Each rule settles whoever it tells apart; the rest try the next rule
+    // ("Mary Walsh"/"Mary Moore" get "MW"/"MM" even when "Mia"/"Mila" share
+    // their "M" and need the last rule).
+    let left = group;
     for (const rule of RULES) {
-      const tried = group.map(person => rule(person.name));
-      const distinct = tried.every(label => label) && new Set(tried).size === tried.length && tried.every(label => !taken.has(label));
-      if (distinct || rule === RULES[RULES.length - 1]) {
-        group.forEach((person, index) => labels.set(person.name, tried[index] || shared));
-        break;
-      }
+      const tried = left.map(person => rule(person.name));
+      const settled = left.filter((_, index) => tried[index] && tried.indexOf(tried[index]) === tried.lastIndexOf(tried[index]) && !taken.has(tried[index]));
+      for (const person of settled) { const label = tried[left.indexOf(person)]; labels.set(person.name, label); taken.add(label); }
+      left = left.filter(person => !settled.includes(person));
+      if (left.length < 2) break;
     }
+    // Anyone still left keeps the shared letters (their names differ only
+    // past what any rule looks at, e.g. two "Max"es with the same last initial).
   }
   return labels;
 }

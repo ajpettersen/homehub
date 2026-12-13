@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Loader2, PenLine, StickyNote, X } from "lucide-react";
 import { TileShell, type TileSize } from "./KioskHomeTiles";
 import { KIOSK_TEXT } from "./kioskSizes";
+import { personStyle } from "@/lib/personColors";
+import { useDotLabel } from "./personDots";
 
 // The family message board on the wall screen: a Home tile with the newest
 // note opens the board (up to 6 notes a page, newest first); anyone can write
@@ -34,9 +36,11 @@ export function noteAge(createdAt: string, now: Date): string {
 }
 
 function Dot({ name, initials, color, size }: { name: string | null; initials: string | null; color: string | null; size: string }) {
+  // Letters that tell people apart (personDots.ts), readable on any colour (personStyle).
+  const label = useDotLabel(name ?? "", initials);
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold text-white ${size}`} style={{ backgroundColor: color || "#9ca3af" }} aria-hidden="true">
-      {name ? (initials ?? name.charAt(0)) : "?"}
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size} ${name ? "" : "bg-muted text-muted-foreground"}`} style={name ? personStyle(color) : undefined} aria-hidden="true">
+      {name ? label : "?"}
     </span>
   );
 }

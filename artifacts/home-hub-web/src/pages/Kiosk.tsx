@@ -820,8 +820,9 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
           <span className={`block truncate ${value}`}>All done 🎉</span>
         ) : width < (size === "row" ? 60 : 130) + 64 * choresByPerson.length + (choresByPerson.some(person => person.anyone) ? 72 : 0) ? (
           // Not room for everyone's count: their faces, overlapping, and the total.
+          // Overlapping only a little: a dot can hold two letters ("Ke", personDots.ts).
           <span className="mt-0.5 flex min-w-0 items-center gap-2">
-            <span className="flex shrink-0 -space-x-2.5">
+            <span className="flex shrink-0 -space-x-1.5">
               {choresByPerson.slice(0, 3).map(person => (
                 <Avatar key={person.name} name={person.anyone ? null : person.name} initials={person.initials} color={person.color} size={`${avatar} ring-2 ring-white dark:ring-neutral-900`} />
               ))}

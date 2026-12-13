@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertCircle, BellPlus, Check, ChevronLeft, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { personStyle } from "@/lib/personColors";
 import { usePointsLineRoom } from "./KioskPoints";
+import { useDotLabel } from "./personDots";
 
 // Things a kid adds at the wall screen: their own reminder for a day in the
 // coming week, and a grocery request a parent approves in the app before it joins
@@ -97,9 +99,11 @@ function FailedNote({ item, iconOnly }: { item: OutboxItem; iconOnly: boolean })
 }
 
 function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
+  // Two letters when another kid shares the initial (personDots.ts); the text colour that reads on theirs.
+  const label = useDotLabel(kid.name, kid.initials);
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold text-white ${size}`} style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
-      {kid.initials ?? kid.name.charAt(0)}
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size}`} style={personStyle(kid.color)} aria-hidden="true">
+      {label}
     </span>
   );
 }
@@ -242,6 +246,10 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
   mode: Mode; kids: KioskKid[]; waiting: KioskGroceryRequest[]; compact: boolean; onClose: () => void; onDone: () => void;
 }) {
   const [step, setStep] = useState<Step>(() => kids.length === 1 ? { kind: "write", kid: kids[0] } : { kind: "who" });
+  // Why the server said no. It takes the title's place, so the sheet never grows
+  // or moves (and stays clear of the on-screen keyboard).
+  const [refused, setRefused] = useState<string | null>(null);
+  useEffect(() => setRefused(null), [step]);
 
   useEffect(() => {
     if (step.kind !== "done") return;
@@ -272,6 +280,12 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
               <ChevronLeft className="h-6 w-6" />
             </button>
           )}
+          {step.kind === "write" && refused ? (
+            <p role="alert" className="flex min-w-0 flex-1 items-center gap-3 text-lg font-semibold leading-7 text-destructive">
+              <AlertCircle className="h-9 w-9 shrink-0" aria-hidden="true" />
+              <span className="line-clamp-2 min-w-0">{refused}</span>
+            </p>
+          ) : (
           <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
             <Icon className={`h-9 w-9 shrink-0 ${mode === "reminder" ? "text-sky-600" : "text-emerald-600"}`} />
             {/* A long name gives way, never the words after it. */}
@@ -279,6 +293,7 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
               ? <span className="flex min-w-0"><span className="truncate">{step.kid.name}</span><span className="shrink-0 whitespace-pre">{suffix}</span></span>
               : <span className="truncate">{title}</span>}
           </h2>
+          )}
           <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
             <X className="h-6 w-6" />
           </button>
@@ -305,6 +320,7 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
             waiting={waiting.filter(request => request.personName === step.kid.name)}
             onDone={onDone}
             onSaved={(text, when) => setStep({ kind: "done", kid: step.kid, text, when })}
+            setRefused={setRefused}
           />
         )}
 
@@ -424,8 +440,10 @@ function whenLabel(offset: number, time: string): string {
   return `${day} at ${timeLabel(time)}`;
 }
 
-function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
+function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
   mode: Mode; kid: KioskKid; waiting: KioskGroceryRequest[]; onSaved: (text: string, when: string | null) => void; onDone: () => void;
+  /** Shows why the server said no in the sheet's title row (KidRequestSheet). */
+  setRefused: (reason: string | null) => void;
 }) {
   const [text, setText] = useState("");
   // Late in the evening, today is nearly over: start on tomorrow morning.
@@ -435,11 +453,11 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
   const speak = useSpeakToText(words => setText(words));
   const items = useOutbox();
   const trimmed = text.trim();
-  // Asks of this kid's still on their way show as waiting too.
-  const waitingNow = [...waiting.map(request => request.text), ...items.filter(item => item.mode === "grocery" && !item.failed && item.kidName === kid.name).map(item => item.text)];
-
   const [sending, setSending] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
+  // Asks of this kid's still on their way show as waiting too, except the one
+  // this sheet is sending (the button says so; listing it too would add a line
+  // and then take it away again if the server says no).
+  const waitingNow = [...waiting.map(request => request.text), ...items.filter(item => item.mode === "grocery" && !item.failed && item.kidName === kid.name && !(sending && item.text === trimmed)).map(item => item.text)];
   const shown = useRef(true);
   useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
 
@@ -505,7 +523,6 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
       )}
 
       {speak.error && <p role="alert" className="truncate text-lg font-semibold text-destructive">{speak.error}</p>}
-      {refused && !speak.error && <p role="alert" className="line-clamp-2 text-lg font-semibold text-destructive">{refused}</p>}
 
       {/* The time shares the last row with the button: a shorter sheet stays clear of the on-screen keyboard. */}
       <div className="flex items-center gap-3">
