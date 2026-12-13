@@ -24,6 +24,14 @@ export function dateInMaintenanceTimeZone(timeZone: string, now = new Date()): s
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
+/**
+ * Today's date where the household is, from a request's IANA `timezone`.
+ * Missing or not a real zone falls back to UTC, the old behaviour.
+ */
+export function localToday(timeZone: unknown, now = new Date()): string {
+  return dateInMaintenanceTimeZone(resolveMaintenanceTimeZone(timeZone) ?? "UTC", now);
+}
+
 /** Add calendar days without involving the server's local timezone. */
 export function addMaintenanceDays(dateOnly: string, days: number): string {
   const date = new Date(`${dateOnly}T00:00:00Z`);

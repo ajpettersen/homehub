@@ -24,6 +24,7 @@ import {
   weekLabel,
 } from "../lib/kitchenHistory";
 import { upsertMealPlanSlot } from "../lib/mealPlanSlots";
+import { localToday } from "../lib/maintenanceDates";
 
 /**
  * Kitchen history (migration 0081): clearing a grocery list or a week keeps a
@@ -68,7 +69,8 @@ router.post("/grocery-lists/:id/clear", async (req, res) => {
         ...(itemIds ? [inArray(groceryItemsTable.id, itemIds)] : []),
       )).orderBy(groceryItemsTable.createdAt);
       if (items.length === 0) return { cleared: 0, archiveId: null };
-      const today = new Date().toISOString().slice(0, 10);
+      // The household's own date: a US evening is already tomorrow in UTC.
+      const today = localToday(req.body?.timezone);
       const archiveId = await saveArchive(tx, {
         propertyId: list.propertyId,
         kind: "groceries",

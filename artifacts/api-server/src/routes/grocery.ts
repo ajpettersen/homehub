@@ -13,6 +13,8 @@ import { and, eq, sql, inArray } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { ensureGroceryCatalogSeeded } from "../lib/groceryCatalog";
 import { saveArchive, shortDate, toArchivedGroceryItems } from "../lib/kitchenHistory";
+import { localToday } from "../lib/maintenanceDates";
+import { checkGroceryItemUpdate } from "../lib/groceryItemUpdate";
 import { forgetStore, householdOfProperty, rememberStore, storeForNewItem } from "../lib/groceryStoreMemory";
 
 const router = Router();
@@ -262,7 +264,7 @@ router.delete("/grocery-lists/:id", async (req, res) => {
       await saveArchive(tx, {
         propertyId: list.propertyId,
         kind: "groceries",
-        label: `${list.name} · ${shortDate(new Date().toISOString().slice(0, 10))}`,
+        label: `${list.name} · ${shortDate(localToday(req.query.timezone))}`,
         entries: toArchivedGroceryItems(items),
       });
       await tx.delete(groceryListsTable).where(eq(groceryListsTable.id, listId));
@@ -435,6 +437,11 @@ router.put("/grocery-items/:id", async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) {
       res.status(400).json({ error: "Invalid item id" });
+      return;
+    }
+    const problem = checkGroceryItemUpdate(req.body);
+    if (problem) {
+      res.status(400).json({ error: problem });
       return;
     }
     const { name, quantity, category, checked, storeId } = req.body;

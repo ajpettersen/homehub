@@ -26,7 +26,8 @@ assert.equal(cleanReceiptName("x".repeat(200)).length, 60);
 
 // Dates: real, not in the future, within a year.
 assert.equal(cleanReceiptDate("2026-12-10", TODAY), "2026-12-10");
-assert.equal(cleanReceiptDate("2026-12-13", TODAY), "2026-12-13");
+assert.equal(cleanReceiptDate("2026-12-12", TODAY), "2026-12-12");
+assert.equal(cleanReceiptDate("2026-12-13", TODAY), null);
 assert.equal(cleanReceiptDate("2026-12-20", TODAY), null);
 assert.equal(cleanReceiptDate("2025-01-01", TODAY), null);
 assert.equal(cleanReceiptDate("2026-02-31", TODAY), null);

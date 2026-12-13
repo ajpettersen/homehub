@@ -71,6 +71,7 @@ const allowedTests = new Set([
     "espn-fantasy-settings.integration.ts",
     "chore-edit-rules.test.ts",
     "grocery-receipt.test.ts",
+    "grocery-rules.test.ts",
   "grocery-estimate.integration.ts",
     "member-merge.integration.ts",
     "grocery-store-memory.integration.ts",
