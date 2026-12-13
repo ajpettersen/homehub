@@ -141,7 +141,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         inArray(mealPlansTable.propertyId, scope.propertyIds),
         eq(mealPlansTable.weekStart, tomorrowWeekStart),
         eq(mealPlansTable.dayOfWeek, tomorrowDow),
-      )).orderBy(MEAL_TYPE_ORDER)
+      )).orderBy(MEAL_TYPE_ORDER).limit(20)
         .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load tomorrow's meals"); return []; });
     // A daily chore checked off yesterday (by the screen's own clock) is
     // today's chore again from midnight, even if nobody has opened the app's
