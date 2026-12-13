@@ -233,6 +233,11 @@ const weekly = chores.find(chore => chore.frequency === "weekly")!;
 assert.equal(weekly.dueDate, "2026-12-19", "weekly: the chore day (Saturday)");
 assert.equal(choreOf("make-bed", 1)?.points, 5);
 assert.equal(chores.every(chore => chore.rewardCents === 0), true, "points only: no money");
+const rank: Record<string, number> = { daily: 0, weekly: 1, biweekly: 2, monthly: 3 };
+for (const kid of kids) {
+  const order = chores.filter(chore => chore.memberId === kid.id).map(chore => rank[chore.frequency]);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), "each kid's list: daily, then weekly, then monthly");
+}
 
 const paid = proposeChores(kids, { ...empty, reward: "pointsAndPay" }, house, TODAY, []);
 assert.equal(paid.find(chore => chore.choreKey === "mow")?.rewardCents, 100);

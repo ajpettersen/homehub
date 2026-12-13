@@ -393,9 +393,11 @@ export async function addHomeSetup(
       const kidIds = kidRows.map(kid => kid.id);
       if (chores.some(chore => !kidIds.includes(chore.memberId))) throw new HomeSetupInputError("A chore is for someone who isn't one of your kids.");
       // Chores live on the main home (the first house), like the rest of the family's.
-      const homes = await tx.select({ id: propertiesTable.id, type: propertiesTable.type }).from(propertiesTable)
+      const homes = scope.propertyIds.length === 0 ? [] : await tx.select({ id: propertiesTable.id, type: propertiesTable.type }).from(propertiesTable)
         .where(inArray(propertiesTable.id, scope.propertyIds)).orderBy(propertiesTable.createdAt, propertiesTable.id);
-      const choreHome = (homes.find(home => home.type === "house") ?? homes[0]).id;
+      const choreHomeRow = homes.find(home => home.type === "house") ?? homes[0];
+      if (!choreHomeRow && chores.length > 0) throw new HomeSetupInputError("Add a home first: chores belong to a home.");
+      const choreHome = choreHomeRow?.id ?? 0;
       const current = await existingChores(kidIds, scope.propertyIds, tx);
       for (const chore of chores) {
         const theirs = current.filter(row => row.assigneeId === chore.memberId || row.assigneeId === null).map(row => row.title);

@@ -22,6 +22,7 @@ import { useActiveMember } from "@/context/ActiveMemberContext";
 import { usePreferences } from "@/context/PreferencesContext";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { useQueryClient } from "@tanstack/react-query";
+import { QuickSetupButton, QuickSetupCard, SHORT_LIST } from "@/components/home-setup/QuickSetupLinks";
 import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users, Gift } from "lucide-react";
 import { useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
@@ -1054,16 +1055,19 @@ export default function Chores() {
           <p className="text-muted-foreground mt-2 text-lg">Chores, points, allowance and wake-up alarms.</p>
         </div>
         {view === "chores" && (
-          <button
-            onClick={() => {
-              clearError("createChore");
-              setAddingFor(undefined);
-              setAdding(true);
-            }}
-            className="flex shrink-0 items-center justify-center gap-2 whitespace-nowrap px-5 py-3 min-h-11 rounded-xl bg-primary text-primary-foreground font-bold shadow-md shadow-primary/20 hover:bg-primary/90 transition-all hover:-translate-y-0.5"
-          >
-            <Plus className="w-5 h-5" /> New Chore
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {isParent && (isLoading || (chores ?? []).length >= SHORT_LIST) && <QuickSetupButton part="kids" />}
+            <button
+              onClick={() => {
+                clearError("createChore");
+                setAddingFor(undefined);
+                setAdding(true);
+              }}
+              className="flex shrink-0 items-center justify-center gap-2 whitespace-nowrap px-5 py-3 min-h-11 rounded-xl bg-primary text-primary-foreground font-bold shadow-md shadow-primary/20 hover:bg-primary/90 transition-all hover:-translate-y-0.5"
+            >
+              <Plus className="w-5 h-5" /> New Chore
+            </button>
+          </div>
         )}
       </div>
 
@@ -1179,6 +1183,7 @@ export default function Chores() {
       {view === "alarms" && <KidsAlarms />}
 
       {view === "chores" && (<>
+      {isParent && !isLoading && !isChoresError && (chores ?? []).length < SHORT_LIST && <QuickSetupCard part="kids" />}
       {/* Filters */}
       <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0" role="group" aria-label="Chore filters">
         <FilterPill id="all" label="All Open" count={stats.total} icon={CheckCircle2} />

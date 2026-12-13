@@ -136,6 +136,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     ) },
   { id: "chores", group: "kids", title: "Chores, points & rewards", description: "Set up chores and rewards on the Kids page",
     keywords: ["points", "rewards", "allowance", "goals", "jobs"], icon: ListChecks, show: tabVisible("chores"), href: "/chores", legacy: ["kids-chores"] },
+  { id: "chores-quick-setup", group: "kids", title: "Chores quick setup", description: "Answer a few questions, get chores for each kid by age",
+    keywords: ["chores", "setup", "questions", "routines", "age", "bulk"], icon: Sparkle, show: ctx => ctx.canManageNotificationSchedule, href: "/home-setup?part=kids" },
 
   // ── Wall screen
   { id: "open", group: "wall-screen", title: "Open the wall screen", description: "Open it here, or pair the tablet with your sign-in",
@@ -256,6 +258,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "properties", group: "account", title: "Properties", description: "Your homes and cabins",
     keywords: ["home", "cabin", "house", "maintenance", "address"], icon: Home, legacy: ["properties"],
     render: ctx => <PropertiesPanel canManageProperties={ctx.canManage} /> },
+  { id: "maintenance-quick-setup", group: "account", title: "Home maintenance setup", description: "Answer a few questions about the home, get its maintenance list",
+    keywords: ["maintenance", "filter", "furnace", "gutters", "setup", "questions", "bulk"], icon: Home, show: ctx => ctx.canManageNotificationSchedule, href: "/home-setup?part=home" },
   { id: "ai", group: "account", title: "AI memory", description: "What the assistant has learned about your family",
     keywords: ["assistant", "memory", "ai"], icon: Brain, legacy: ["ai"],
     render: () => (

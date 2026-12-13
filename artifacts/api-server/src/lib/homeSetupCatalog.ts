@@ -487,6 +487,8 @@ export interface ExistingChore { title: string; assigneeId: number | null }
  * The proposed chores. A kid's chore that looks like one they already have,
  * or one nobody is assigned (the family's shared chore), is skipped.
  */
+const FREQUENCY_ORDER: Record<string, number> = { daily: 0, weekly: 1, biweekly: 2, monthly: 3 };
+
 export function proposeChores(
   kids: readonly Kid[], answers: KidsAnswers, house: HouseFacts, today: string, existing: readonly ExistingChore[],
 ): ChoreProposal[] {
@@ -495,7 +497,10 @@ export function proposeChores(
   const choreDue = nextWeekday(today, answers.choreDay);
   for (const kid of kids) {
     const theirs = existing.filter(chore => chore.assigneeId === kid.id || chore.assigneeId === null).map(chore => chore.title);
-    for (const key of byKid.get(kid.id) ?? []) {
+    // Daily first, then weekly, then monthly; catalogue order within each.
+    const keys = [...(byKid.get(kid.id) ?? [])].sort((a, b) =>
+      FREQUENCY_ORDER[choreByKey.get(a)!.frequency] - FREQUENCY_ORDER[choreByKey.get(b)!.frequency]);
+    for (const key of keys) {
       const chore = choreByKey.get(key)!;
       const found = findExisting(chore, theirs);
       out.push({
