@@ -29,7 +29,7 @@ export interface VoiceCamera {
  * `cameras` empty with `offer`: nothing was opened; `offer` is the allowed
  * cameras' names, for the answer ("I can show the sport court…").
  */
-export type CameraVoiceAction = { type: "camera.show"; cameras: { key: string; name: string }[]; offer?: string[] };
+export type CameraVoiceAction = { type: "camera.show"; cameras: { key: string; name: string }[]; offer?: string[]; named?: boolean };
 
 /** "Okay, now show me…": words before the ask that mean nothing. */
 const LEAD = /^(?:(?:okay|ok|now|and|so|then|hey|please|well|alright|all right|um|uh) )+/;
@@ -51,6 +51,16 @@ const SAID_CAMERA = /\b(?:cameras?|cams?)\b/;
 const SAID_RING = /\b(?:ring|cameras?|cams?)\b/;
 const SAID_AGAIN = /\b(?:again|back|(?:1|one) more time|once more)\b/;
 const SMALL_WORDS = /\b(?:the|a|an|my|our|in|at|on|of|from|for|to|please|now|right|again|me|us|up|is|what's|whats|happening|going|out|outside|screen|back|1|one|once|more|time|there|here|with)\b/g;
+/**
+ * Places a camera looks at ("show me the driveway"): asked for with a "show
+ * me" cue but matching no allowed camera, they get "that camera isn't on the
+ * wall screen". A fixed list, never the household's other Ring cameras, so the
+ * answer is the same whether such a camera exists or not.
+ */
+const CAMERA_PLACE = /^(?:(?:cabin|house|home|lake|front|side|garage|basement|kids|baby's|babys|baby)\s)*(?:drive ?way|garage(?: door)?|yard|back ?yard|front yard|side yard|porch|deck|patio|(?:front|side|garage|patio|deck) door|door ?bell|gate|dock|lake ?side|lake|nursery|baby room|basement|garden|pool|shed|barn|mailbox|street|walkway|sidewalk|entry(?: ?way)?|mudroom|alley)$/;
+/** "Open the garage" isn't a request to look at it. */
+const LOOK = /^(?:show|pull up|bring up|put up|see|look at|check|view|watch|what|who|is )/;
+
 /** "Show it again": the one that was just up. */
 const IT = /^(?:it|that|that 1|that one|this|this 1|this one|them|same|same 1|same one|last 1|last one)?$/;
 
@@ -83,7 +93,7 @@ function fitOf(said: string, camera: VoiceCamera): "exact" | "partial" | null {
 
 const shown = (cameras: VoiceCamera[]): CameraVoiceAction => ({ type: "camera.show", cameras: cameras.map(({ key, name }) => ({ key, name })) });
 /** About a camera, but none that's allowed: say which ones are. */
-const none = (cameras: VoiceCamera[]): CameraVoiceAction => ({ type: "camera.show", cameras: [], offer: cameras.slice(0, 8).map(camera => camera.name) });
+const none = (cameras: VoiceCamera[], named = false): CameraVoiceAction => ({ type: "camera.show", cameras: [], offer: cameras.slice(0, 8).map(camera => camera.name), ...(named ? { named } : {}) });
 
 /**
  * `text` is a normalized transcript (lib/voiceCommands.ts). Returns null when
@@ -128,7 +138,9 @@ export function parseCameraPhrase(text: string, cameras: VoiceCamera[], lastKey:
     if (place === "" && saidAll) return cameras.length ? shown(cameras) : none(cameras);
     return null;
   }
-  if (cameras.length === 0) return saidCamera && match ? none(cameras) : null;
+  // "Show me the driveway" for a camera that isn't allowed here (or doesn't exist): say so, and how it's turned on.
+  const lookedFor = Boolean(match?.[1]) && LOOK.test(match?.[1] ?? "") && CAMERA_PLACE.test(place);
+  if (cameras.length === 0) return match && (saidCamera || lookedFor) ? none(cameras, place !== "") : null;
 
   // "The doorbell" and "the front door" mean the doorbell camera, whatever it's called.
   if (/^(?:door ?bell|front door ?bell)$/.test(place)) {
@@ -150,9 +162,9 @@ export function parseCameraPhrase(text: string, cameras: VoiceCamera[], lastKey:
     const heard = pickSoundAlike(place, cameras, camera => bare(camera.name));
     if (heard.kind === "match") return shown([heard.item]);
     if (heard.kind === "ambiguous") return shown(heard.options);
-    return none(cameras);
+    return none(cameras, true);
   }
-  return null;
+  return lookedFor ? none(cameras, true) : null;
 }
 
 const orList = (names: string[]) => names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
@@ -160,6 +172,10 @@ const orList = (names: string[]) => names.length <= 1 ? names.join("") : `${name
 export function cameraReply(action: CameraVoiceAction): string {
   if (action.cameras.length === 0) {
     const names = (action.offer ?? []).map(name => `the ${bare(name)}`);
+    if (action.named) {
+      const off = "That camera isn't on the wall screen. A parent can turn it on in the HomeHub app.";
+      return names.length ? `${off} I can show ${orList(names)}.` : off;
+    }
     if (names.length === 0) return "I can't show that camera here. A parent can allow cameras for this screen in the HomeHub app.";
     if (names.length === 1) return `I can show ${names[0]} here. Say "show me ${names[0]}".`;
     return `I can show ${orList(names)} here. Say "show me" and the one you want.`;
