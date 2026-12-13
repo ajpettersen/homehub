@@ -6,9 +6,11 @@ import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { routineIcon } from "./routineIcons";
 
 // Kids' routines on the wall screen (set up in Settings → Kids' routines).
-// Kids → Routines shows one card per kid's routine today; tapping one opens
+// Kids → Routines shows one card per kid's routine that's open now (not
+// tonight's bedtime at 8 am), plus "Next: Bedtime 7:30"; tapping a card opens
 // a full-screen view with one step at a time (big picture, big words, Done).
-// While a routine's window is open, Home shows a one-line summary.
+// When a routine's window opens the screen pops it up, and Home keeps a small
+// "Morning · 2 left" pill while it's open (lib/kioskPopups.ts).
 // Nothing scrolls: cards have a fixed height and page with Back/Next.
 
 export interface KioskRoutineStep { id: string; text: string; icon: string; done: boolean }
@@ -136,8 +138,20 @@ const CARD_HEIGHT = { normal: 148, compact: 120 } as const;
 const GAP = 12;
 const PAGER = 56;
 
+/** The next routine to open later today (the earliest start; several kids' share one line). */
+export function nextRoutine(routines: KioskRoutine[], now: Date): { name: string; startsAt: string } | null {
+  const minute = now.getHours() * 60 + now.getMinutes();
+  const later = routines.filter(routine => minutesOf(routine.startsAt) > minute).sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+  return later[0] ? { name: later[0].name, startsAt: later[0].startsAt } : null;
+}
+
+/** "Next: Bedtime 7:30 pm", one fixed line. */
+const NEXT_ROW = 48;
+
 export function RoutinesSection({ data, now, glass, compact, wide }: { data: KioskRoutines; now: Date; glass: string; compact: boolean; wide: boolean }) {
-  const list = useMemo(() => ordered(data.routines, now), [data.routines, now]);
+  // Only what's open now; the rest of the day is one "Next" line.
+  const list = useMemo(() => ordered(data.routines.filter(routine => routineOpen(routine, now)), now), [data.routines, now]);
+  const next = nextRoutine(data.routines, now);
   const [openId, setOpenId] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -153,8 +167,9 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
   const cardHeight = compact ? CARD_HEIGHT.compact : CARD_HEIGHT.normal;
   const cols = size.width >= 1100 ? 3 : size.width >= 640 || wide ? 2 : 1;
   const rowsFit = (height: number) => Math.max(1, Math.floor((height + GAP) / (cardHeight + GAP)));
-  const allFit = rowsFit(size.height) * cols >= list.length;
-  const perPage = allFit ? list.length : rowsFit(size.height - PAGER - GAP) * cols;
+  const space = size.height - (next ? NEXT_ROW + GAP : 0);
+  const allFit = rowsFit(space) * cols >= list.length;
+  const perPage = allFit ? list.length : rowsFit(space - PAGER - GAP) * cols;
   const pages = Math.max(1, Math.ceil(list.length / Math.max(1, perPage)));
   const [page, setPage] = useState(0);
   const shownPage = Math.min(page, pages - 1);
@@ -163,8 +178,17 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
 
   return (
     <div ref={box} className="flex h-full min-h-0 flex-col gap-3 overflow-hidden">
+      {next && (
+        <p className={`flex shrink-0 items-center gap-2 self-start rounded-full px-5 ${glass} ${KIOSK_TEXT.body}`} style={{ height: NEXT_ROW }}>
+          <span className="text-muted-foreground">Next:</span>
+          <span className="min-w-0 truncate font-medium">{next.name}</span>
+          <span className={`shrink-0 ${KIOSK_TEXT.meta}`}>{timeLabel(next.startsAt)}</span>
+        </p>
+      )}
       {list.length === 0 ? (
-        <p className={`shrink-0 rounded-3xl px-5 py-4 ${glass} ${KIOSK_TEXT.body} text-muted-foreground`}>No routines today. A parent can set them up in the HomeHub app.</p>
+        <p className={`shrink-0 rounded-3xl px-5 py-4 ${glass} ${KIOSK_TEXT.body} text-muted-foreground`}>
+          {data.routines.length === 0 ? "No routines today. A parent can set them up in the HomeHub app." : next ? "No routine right now." : "All done with routines for today."}
+        </p>
       ) : (
         <>
           <div className="grid min-h-0 content-start gap-3" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: cardHeight }}>

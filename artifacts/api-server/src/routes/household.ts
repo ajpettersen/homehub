@@ -47,7 +47,7 @@ import { explainMergeError, likelyDuplicates, mergeMembers, previewMemberMerge, 
 import { householdPeople, peopleAssigner } from "../lib/calendarPeopleService";
 import { CalendarFetchError, fetchCalendarEvents, forgetCalendarFailure, normalizeCalendarUrl, type CalendarProblem } from "../lib/kioskFeeds";
 import {
-  MAX_LUNCH_MENUS, RECESS_TIME, fetchLunchWeek, getSchoolSettings, nutrisliceWebUrl, parseNutrisliceUrl, saveLunchMenus, saveRecess, type SchoolSettings,
+  MAX_LUNCH_MENUS, RECESS_TIME, fetchLunchWeek, getSchoolSettings, nutrisliceWebUrl, parseNutrisliceUrl, saveLunchMenus, saveRecesses, MAX_RECESSES, type Recess, type SchoolSettings,
 } from "../lib/schoolLunch";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { saveSeriesSettings } from "../lib/calendarSeriesSettings";
@@ -958,6 +958,9 @@ const LUNCH_PROBLEM_MESSAGES: Record<CalendarProblem, string> = {
 function describeSchool(settings: SchoolSettings) {
   return {
     recess: settings.recess,
+    recesses: settings.recesses,
+    recessDefault: settings.recessDefault,
+    maxRecesses: MAX_RECESSES,
     lunchMenus: settings.lunchMenus.map(menu => {
       const parsed = parseNutrisliceUrl(menu.url);
       return { label: menu.label, url: parsed ? nutrisliceWebUrl(parsed) : menu.url, school: parsed?.school ?? null };
@@ -978,23 +981,33 @@ router.get("/household/kiosk-school", async (req, res) => {
   }
 });
 
-/** PUT /api/household/kiosk-school/recess {label, time: "HH:MM"} — or {time: null} to clear it. */
+/**
+ * PUT /api/household/kiosk-school/recess {recesses: [{label, time: "HH:MM"}, …]}
+ * (at most two; an empty list turns recess off). The older {label, time} and
+ * {time: null} bodies still work.
+ */
 router.put("/household/kiosk-school/recess", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
-    const time = req.body?.time;
-    if (time === null) {
-      await saveRecess(scope.householdId, null);
-      res.json({ ok: true });
+    const body = req.body ?? {};
+    const asked: unknown[] = Array.isArray(body.recesses) ? body.recesses : body.time === null ? [] : [{ label: body.label, time: body.time }];
+    if (asked.length > MAX_RECESSES) {
+      res.status(400).json({ error: `At most ${MAX_RECESSES} recess times.` });
       return;
     }
-    const label = typeof req.body?.label === "string" ? req.body.label.replace(/\s+/g, " ").trim().slice(0, 40) : "";
-    if (typeof time !== "string" || !RECESS_TIME.test(time)) {
-      res.status(400).json({ error: "Pick a time for recess." });
-      return;
+    const recesses: Recess[] = [];
+    for (const item of asked) {
+      const { label, time } = (item ?? {}) as { label?: unknown; time?: unknown };
+      if (typeof time !== "string" || !RECESS_TIME.test(time)) {
+        res.status(400).json({ error: "Pick a time for recess." });
+        return;
+      }
+      const name = typeof label === "string" ? label.replace(/\s+/g, " ").trim().slice(0, 40) : "";
+      recesses.push({ label: name || "Recess", time });
     }
-    await saveRecess(scope.householdId, { label: label || "Recess", time });
+    recesses.sort((a, b) => a.time.localeCompare(b.time));
+    await saveRecesses(scope.householdId, recesses);
     res.json({ ok: true });
   } catch (err) {
     req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to save the recess time");

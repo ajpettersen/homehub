@@ -4,12 +4,23 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 
+interface Recess { label: string; time: string }
 interface School {
-  recess: { label: string; time: string } | null;
+  recess: Recess | null;
+  /** Up to maxRecesses (older servers: missing, use `recess`). */
+  recesses?: Recess[];
+  /** Nothing saved: the 11:30 default is showing. */
+  recessDefault?: boolean;
+  maxRecesses?: number;
   lunchMenus: Array<{ label: string; url: string; school: string | null }>;
   maxLunchMenus: number;
 }
 interface LunchSample { date: string; entrees: string[] }
+
+/** Every recess the server has, from older servers too (one `recess`). */
+function recessesOf(school: School): Recess[] {
+  return school.recesses ?? (school.recess ? [school.recess] : []);
+}
 
 async function errorFrom(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null) as { error?: string } | null;
@@ -31,8 +42,8 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const [recessLabel, setRecessLabel] = useState("");
-  const [recessTime, setRecessTime] = useState("");
+  // One or two recess rows being edited; the second is optional.
+  const [recessRows, setRecessRows] = useState<Recess[]>([{ label: "", time: "11:30" }]);
   const [menuLabel, setMenuLabel] = useState("");
   const [menuUrl, setMenuUrl] = useState("");
 
@@ -42,8 +53,7 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
       if (!response.ok) throw new Error(await errorFrom(response, "Couldn't load the wall screen's school settings."));
       const body = await response.json() as School;
       setSchool(body);
-      setRecessLabel(body.recess?.label ?? "");
-      setRecessTime(body.recess?.time ?? "");
+      setRecessRows(recessesOf(body).length ? recessesOf(body).map(recess => ({ ...recess })) : [{ label: "", time: "11:30" }]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't load the wall screen's school settings.");
     }
@@ -69,8 +79,9 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   const saveRecess = (clear = false) => run("recess", () => fetch("/api/household/kiosk-school/recess", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(clear ? { time: null } : { label: recessLabel, time: recessTime }),
+    body: JSON.stringify({ recesses: clear ? [] : recessRows.filter(row => row.time).map(row => ({ label: row.label.trim(), time: row.time })) }),
   }), "Couldn't save the recess time.", () => { setSaved(clear ? "Recess weather is off." : "Saved."); });
+  const setRow = (index: number, change: Partial<Recess>) => setRecessRows(rows => rows.map((row, at) => at === index ? { ...row, ...change } : row));
 
   const addMenu = () => run("add", () => fetch("/api/household/kiosk-school/lunch", {
     method: "POST",
@@ -104,25 +115,50 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   );
 
   if (part === "recess") {
-    const changed = recessTime !== (school.recess?.time ?? "") || recessLabel.trim() !== (school.recess?.label ?? "");
+    const current = recessesOf(school);
+    const max = school.maxRecesses ?? 1;
+    const changed = school.recessDefault
+      || recessRows.length !== current.length
+      || recessRows.some((row, index) => row.time !== current[index]?.time || row.label.trim() !== (current[index]?.label ?? ""));
     return (
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          On school days the wall screen shows the weather at this time, with what to wear, like
-          "Recess (1 PM): 34°, Snow — wear snow pants". It needs a weather place above.
+          On school days the wall screen's forecast shows the weather at recess, like
+          "Recess · 11:30 · 34°, feels like 28°", until recess is over. It needs a weather place above.
         </p>
-        <form className="grid gap-2 sm:grid-cols-[1fr_10rem_auto]" onSubmit={event => { event.preventDefault(); void saveRecess(); }}>
-          <Input value={recessLabel} onChange={event => setRecessLabel(event.target.value)} placeholder="Name, like Brody's recess" aria-label="Recess name" maxLength={40} className="h-11" />
-          <Input type="time" value={recessTime} onChange={event => setRecessTime(event.target.value)} aria-label="Recess time" className="h-11" required />
-          <Button type="submit" className="h-11" disabled={busy !== null || !recessTime || !changed}>
-            {busy === "recess" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Timer className="mr-2 h-4 w-4" />} Save
-          </Button>
+        <form className="space-y-2" onSubmit={event => { event.preventDefault(); void saveRecess(); }}>
+          {recessRows.map((row, index) => (
+            <div key={index} className="grid gap-2 sm:grid-cols-[1fr_10rem_auto]">
+              <Input value={row.label} onChange={event => setRow(index, { label: event.target.value })} placeholder={index === 0 ? "Name, like Recess" : "Name, like Afternoon recess"} aria-label={`Recess ${index + 1} name`} maxLength={40} className="h-11" />
+              <Input type="time" value={row.time} onChange={event => setRow(index, { time: event.target.value })} aria-label={`Recess ${index + 1} time`} className="h-11" required />
+              {index > 0 ? (
+                <Button type="button" variant="ghost" className="h-11" onClick={() => setRecessRows(rows => rows.filter((_, at) => at !== index))} aria-label="Remove the second recess">
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              ) : <span className="hidden sm:block sm:w-11" />}
+            </div>
+          ))}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" className="h-11" disabled={busy !== null || recessRows.some(row => !row.time) || !changed}>
+              {busy === "recess" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Timer className="mr-2 h-4 w-4" />} Save
+            </Button>
+            {recessRows.length < max && (
+              <Button type="button" variant="outline" className="h-11" onClick={() => setRecessRows(rows => [...rows, { label: "", time: "13:30" }])}>
+                <Plus className="mr-2 h-4 w-4" /> Add a second recess
+              </Button>
+            )}
+          </div>
         </form>
-        {school.recess && (
+        {current.length > 0 ? (
           <div className="flex flex-wrap items-center gap-3 rounded-xl bg-muted/40 px-4 py-3">
-            <span className="flex-1 text-sm">Showing <strong>{school.recess.label}</strong> at <strong>{timeLabel(school.recess.time)}</strong></span>
+            <span className="flex-1 text-sm">
+              Showing {current.map((recess, index) => <span key={recess.time}>{index > 0 && " and "}<strong>{recess.label}</strong> at <strong>{timeLabel(recess.time)}</strong></span>)}
+              {school.recessDefault && " (the default, since school lunch menus are set)"}
+            </span>
             <Button type="button" variant="ghost" size="sm" onClick={() => void saveRecess(true)} disabled={busy !== null}>Turn off</Button>
           </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">Recess weather is off.</p>
         )}
         {messages}
       </div>

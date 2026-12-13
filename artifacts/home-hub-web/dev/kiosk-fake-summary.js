@@ -10,8 +10,9 @@
 //   window.__kioskFake = "loading" calendars still downloading (right after a server restart)
 //   window.__kioskFake = "partial" AJ loaded, Emily still downloading
 //   window.__kioskFakeTime = "08:15"  run the screen's clock at that time today (school-morning lunch, recess)
-//   window.__kioskFakeDay = "2026-12-12"  the screen's "today" (try a Saturday or Sunday); pair with a shifted Date for the clock
-// Busy and long include hourly weather (snow at recess), "Brody's recess" at 1 PM and Brody's school lunch.
+//   window.__kioskFakeDay = "2026-12-12"  the screen's "today" (try a Saturday or Sunday); with __kioskFakeTime the clock runs on that day too
+// Busy and long include hourly weather (snow at midday), recess at 11:30 and 1:30 PM and Brody's school lunch.
+//   window.__kioskFakeSky = "clear" (a calm day: the forecast folds away after recess) or "rain" (rain from the next hour)
 // It also fakes Home's Music tile (/api/kiosk/music: three kids' tagged playlists, something playing on the
 // Sport Court) and Temperature tile (/api/kiosk/thermostats), except in "empty". window.__kioskFakeCold = true
 // makes the cabin 48°, for Home's alert line. window.__kioskFakeSignIn = true adds the "Thermostats need a
@@ -30,7 +31,10 @@
   if (window.__kioskFakeTime && !window.__RealDate) {
     const RealDate = Date; window.__RealDate = RealDate;
     const [h, m] = window.__kioskFakeTime.split(":").map(Number);
-    const target = new RealDate(); target.setHours(h, m, 0, 0);
+    const target = new RealDate();
+    // With __kioskFakeDay too, the clock runs on that day (a school Monday from a Sunday).
+    if (window.__kioskFakeDay) { const [y, mo, d] = window.__kioskFakeDay.split("-").map(Number); target.setFullYear(y, mo - 1, d); }
+    target.setHours(h, m, 0, 0);
     const offset = target.getTime() - RealDate.now();
     window.Date = class extends RealDate {
       constructor(...args) { if (args.length === 0) super(RealDate.now() + offset); else super(...args); }
@@ -210,9 +214,22 @@
       isDay: h >= 7 && h < 17,
       snowDepthIn: 3,
     })));
+    // window.__kioskFakeSky = "clear": a calm, dry day with little swing (Home folds the forecast away after recess).
+    if (window.__kioskFakeSky === "clear") {
+      for (const hour of weather.hourly) { hour.code = hour.isDay ? 1 : 0; hour.tempF = 30 + Math.round(Math.min(6, Math.abs(12 - Number(hour.time.slice(11, 13))) / 2)); hour.feelsLikeF = hour.tempF - 6; }
+      weather.code = 1; weather.radar = false; weather.highF = 36; weather.lowF = 24;
+    } else if (window.__kioskFakeSky === "rain") {
+      // Dry now, rain from the next hour (the rain pop-up and the Radar button).
+      const next = new Date(); next.setHours(next.getHours() + 1, 0, 0, 0);
+      for (const hour of weather.hourly) { const h = Number(hour.time.slice(11, 13)); const d = hour.time.slice(0, 10); hour.code = d === day(0) && h >= next.getHours() && h <= next.getHours() + 3 ? 61 : 2; hour.tempF = 44; hour.feelsLikeF = 40; }
+      weather.code = 2; weather.radar = true; weather.temperatureF = 44;
+    }
     const lunchDay = (n, entrees, sides) => ({ date: day(n), entrees, sides, note: null });
+    // Recess at 11:30 (the default) and an afternoon one at 1:30; window.__kioskFakeRecess = "off" drops them.
+    const recesses = window.__kioskFakeRecess === "off" ? [] : [{ label: "Recess", time: "11:30" }, { label: "Afternoon recess", time: "13:30" }];
     const school = {
-      recess: { label: "Brody's recess", time: "13:00" },
+      recess: recesses[0] ?? null,
+      recesses,
       lunches: [{ label: "Brody", status: "ok", today: lunchDay(0, ["Beef Hot Dog", "Veggie Dog"], ["French Fries", "Steamed Green Beans", "Fresh Sliced Bell Peppers", "Fruit Choice"]),
         tomorrow: lunchDay(1, ["Cheese Tortellini"], ["Garlic Toast", "Steamed Broccoli"]) }],
     };
@@ -240,8 +257,8 @@
     const mode = window.__kioskFake || "busy";
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
-    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; school.recess.label = "Brody and Emma's afternoon recess"; for (const [i, l] of school.lunches.entries()) { l.label = i === 0 ? "Maximilian-Alexander" : `${l.label}-Josephine-Marie`; l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; if (l.tomorrow) l.tomorrow.entrees = ["Homestyle Chicken Alfredo with Garlic Breadstick", "Southwest Black Bean Quinoa Bowl with Lime"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
-    // Home's "now" strip reads routine progress from the summary (lib/kioskNowRoutines.ts).
+    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; if (school.recesses[1]) school.recesses[1].label = "Brody and Emma's afternoon recess"; for (const [i, l] of school.lunches.entries()) { l.label = i === 0 ? "Maximilian-Alexander" : `${l.label}-Josephine-Marie`; l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; if (l.tomorrow) l.tomorrow.entrees = ["Homestyle Chicken Alfredo with Garlic Breadstick", "Southwest Black Bean Quinoa Bowl with Lime"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
+    // Routine progress for the routine pop-up and Home's pill (lib/kioskPopups.ts).
     ensureFakeRoutines();
     const routines = routinesMode === "off" ? [] : window.__fakeRoutines.map(r => ({ id: r.id, name: r.name, kidName: r.kidName, startsAt: r.startsAt, endsAt: r.endsAt, finished: r.finished, done: r.steps.filter(x => x.done).length, total: r.steps.length }));
     const merged = { ...s, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],

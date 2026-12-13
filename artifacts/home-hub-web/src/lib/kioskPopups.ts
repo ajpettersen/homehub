@@ -1,0 +1,259 @@
+import { DEPARTURE_SOON_MIN, clockText, nextLeaveBy, type LeaveByEvent } from "../components/kiosk/departureTimes.ts";
+
+// ── Wall screen pop-ups and Home's small pills ──────────────────────────────
+//
+// Home stays a calm glance: anything time-bound arrives as a pop-up that
+// chimes once, can be closed, and goes away by itself (components/kiosk/
+// KioskPopups.tsx draws them and remembers what was said). Afterwards a few
+// things keep a small pill on Home's clock until they're over: a thermostat
+// that needs a look, a routine that's open, a "leave by" time.
+//
+// Everything here is pure (a summary and the screen's clock in, lines out),
+// so test/kiosk-popups.test.mjs can check it.
+
+export type PopupKind = "thermostat" | "routine" | "leave" | "rain";
+export type PopupTone = "amber" | "red" | "sky" | "primary";
+
+export interface PopupItem {
+  /** Unique and stable while it's the same thing ("routine:Morning:07:30:2026-12-14"). */
+  key: string;
+  kind: PopupKind;
+  tone: PopupTone;
+  title: string;
+  detail?: string;
+  /** Said once after the chime; none means a chime only. */
+  speak?: string;
+}
+
+export interface HomePill {
+  key: string;
+  kind: "thermostat" | "routine" | "leave";
+  tone: PopupTone;
+  /** Short: "48°", "Morning · 2 left", "Hockey 3:40". */
+  text: string;
+  /** For screen readers: the whole sentence. */
+  label: string;
+  /** The pop-up that says the same thing: the pill waits while that's up. */
+  popupKey?: string;
+}
+
+/** No chimes or speech from 10 pm to 6 am (the night clock is up then anyway). */
+export function isQuietHour(now: Date): boolean {
+  const hour = now.getHours();
+  return hour >= 22 || hour < 6;
+}
+
+/** A pop-up goes away by itself after this long; what it said stays as a pill where there is one. */
+export const POPUP_SHOW_MS = 5 * 60_000;
+/** A routine's pop-up only comes up in the first minutes of its window (not when the screen is opened mid-routine). */
+export const ROUTINE_POPUP_WITHIN_MIN = 15;
+/** "Leave by" pops up this many minutes before (a pill from an hour before). */
+export const LEAVE_POPUP_WITHIN_MIN = 15;
+/** Rain or snow starting within this many hours, while the server says rain is near (weather.radar). */
+export const RAIN_LOOKAHEAD_HOURS = 3;
+
+// ── Thermostats ─────────────────────────────────────────────────────────────
+
+export interface ThermostatAlertLike { name: string; place: string; kind: "low" | "high" | "offline"; temperature: number | null; unit: "F" | "C" }
+export interface ThermostatsLike { alerts: ThermostatAlertLike[]; needsParent?: boolean }
+
+const ALERT_ORDER = ["low", "high", "offline"] as const;
+export const THERMOSTAT_SIGN_IN_TEXT = "Thermostats need a parent to reconnect them in HomeHub";
+
+function degrees(value: number | null): string {
+  return value === null || !Number.isFinite(value) ? "–" : `${Math.round(value)}°`;
+}
+
+function sortedAlerts(data: ThermostatsLike): ThermostatAlertLike[] {
+  return [...(data.alerts ?? [])].sort((a, b) => ALERT_ORDER.indexOf(a.kind) - ALERT_ORDER.indexOf(b.kind));
+}
+
+function alertKey(alert: ThermostatAlertLike): string {
+  return `thermostat:${alert.place}:${alert.name}:${alert.kind}`;
+}
+
+export function thermostatPopups(data: ThermostatsLike | null | undefined): PopupItem[] {
+  if (!data) return [];
+  const items: PopupItem[] = sortedAlerts(data).map(alert => {
+    const where = `${alert.place} · ${alert.name}`;
+    const said = `${alert.place} ${alert.name}`.toLowerCase();
+    if (alert.kind === "offline") {
+      return { key: alertKey(alert), kind: "thermostat", tone: "amber", title: `${where} isn't reporting`, detail: "Tap to see the thermostats", speak: `Heads up: the ${said} thermostat isn't reporting.` };
+    }
+    const temp = degrees(alert.temperature);
+    const word = alert.kind === "low" ? "down" : "up";
+    return {
+      key: alertKey(alert), kind: "thermostat", tone: "red",
+      title: `${where} is ${word} to ${temp}`,
+      detail: alert.kind === "low" ? "Colder than it should be" : "Warmer than it should be",
+      speak: alert.temperature === null ? `Heads up: check the ${said} thermostat.` : `Heads up: the ${said} is ${word} to ${Math.round(alert.temperature)} degrees.`,
+    };
+  });
+  if (data.needsParent) items.push({ key: "thermostat:sign-in", kind: "thermostat", tone: "amber", title: THERMOSTAT_SIGN_IN_TEXT });
+  return items;
+}
+
+export function thermostatPill(data: ThermostatsLike | null | undefined): HomePill | null {
+  if (!data) return null;
+  const [first] = sortedAlerts(data);
+  if (first) {
+    const more = data.alerts.length - 1 + (data.needsParent ? 1 : 0);
+    const text = first.kind === "offline" ? first.place : degrees(first.temperature);
+    return {
+      key: "pill:thermostat", kind: "thermostat", tone: first.kind === "offline" ? "amber" : "red",
+      text: more > 0 ? `${text} +${more}` : text,
+      label: first.kind === "offline" ? `${first.place} · ${first.name} isn't reporting` : `${first.place} · ${first.name} is ${degrees(first.temperature)}`,
+      popupKey: alertKey(first),
+    };
+  }
+  if (data.needsParent) return { key: "pill:thermostat", kind: "thermostat", tone: "amber", text: "Sign in", label: THERMOSTAT_SIGN_IN_TEXT, popupKey: "thermostat:sign-in" };
+  return null;
+}
+
+// ── Kids' routines (summary.routines) ───────────────────────────────────────
+
+export interface RoutineLike { name: string; kidName: string; startsAt: string; endsAt: string; finished: boolean; done: number; total: number }
+
+function minutesOf(time: string): number {
+  const [hour, minute] = time.split(":").map(Number);
+  return hour * 60 + minute;
+}
+
+function isRoutine(value: unknown): value is RoutineLike {
+  const r = value as RoutineLike;
+  return !!r && typeof r.name === "string" && typeof r.kidName === "string" && typeof r.startsAt === "string" && typeof r.endsAt === "string";
+}
+
+/** Routines whose window is open now, grouped by name (one group per routine, every kid in it), soonest-ending first. */
+export function openRoutineGroups(routines: unknown, now: Date): Array<{ name: string; startsAt: string; endsAt: string; kids: RoutineLike[] }> {
+  const list = Array.isArray(routines) ? routines.filter(isRoutine) : [];
+  const minute = now.getHours() * 60 + now.getMinutes();
+  const groups = new Map<string, RoutineLike[]>();
+  for (const routine of list) {
+    if (minute < minutesOf(routine.startsAt) || minute >= minutesOf(routine.endsAt)) continue;
+    groups.set(routine.name, [...(groups.get(routine.name) ?? []), routine]);
+  }
+  return [...groups.entries()]
+    .map(([name, kids]) => ({
+      name, kids,
+      startsAt: kids.map(kid => kid.startsAt).sort()[0],
+      endsAt: kids.map(kid => kid.endsAt).sort().reverse()[0],
+    }))
+    .filter(group => !group.kids.every(kid => kid.finished))
+    .sort((a, b) => minutesOf(a.endsAt) - minutesOf(b.endsAt));
+}
+
+function routineName(name: string): string {
+  return /routine/i.test(name) ? name : `${name} routine`;
+}
+
+export function routinePopups(routines: unknown, now: Date, today: string): PopupItem[] {
+  const minute = now.getHours() * 60 + now.getMinutes();
+  return openRoutineGroups(routines, now)
+    .filter(group => minute - minutesOf(group.startsAt) < ROUTINE_POPUP_WITHIN_MIN)
+    .map(group => ({
+      key: `routine:${group.name}:${group.startsAt}:${today}`,
+      kind: "routine" as const,
+      tone: "primary" as const,
+      title: `Time for the ${routineName(group.name).toLowerCase()}`,
+      detail: `${group.kids.map(kid => kid.kidName).join(" · ")} · until ${clockText(group.endsAt)}`,
+      speak: `Time for the ${routineName(group.name).toLowerCase()}.`,
+    }));
+}
+
+export function routinePill(routines: unknown, now: Date, today: string): HomePill | null {
+  const [group] = openRoutineGroups(routines, now);
+  if (!group) return null;
+  const left = group.kids.filter(kid => !kid.finished).length;
+  return {
+    key: "pill:routine", kind: "routine", tone: "primary",
+    text: `${group.name} · ${left} left`,
+    label: `${routineName(group.name)}: ${left} ${left === 1 ? "kid" : "kids"} still going`,
+    popupKey: `routine:${group.name}:${group.startsAt}:${today}`,
+  };
+}
+
+// ── Leave by (calendar events with a travel time) ───────────────────────────
+
+function leaveKey(leave: { title: string; leaveAt: Date }): string {
+  return `leave:${leave.title}:${leave.leaveAt.getTime()}`;
+}
+
+function leaveClock(leaveAt: Date): string {
+  return clockText(`${String(leaveAt.getHours()).padStart(2, "0")}:${String(leaveAt.getMinutes()).padStart(2, "0")}`);
+}
+
+export function leavePopups(events: LeaveByEvent[] | undefined, now: Date): PopupItem[] {
+  const leave = nextLeaveBy(events ?? [], now);
+  if (!leave || leave.minutesLeft > LEAVE_POPUP_WITHIN_MIN) return [];
+  return [{
+    key: leaveKey(leave), kind: "leave", tone: leave.minutesLeft <= DEPARTURE_SOON_MIN ? "amber" : "primary",
+    title: leave.minutesLeft === 0 ? `Time to leave for ${leave.title}` : `Leave by ${leaveClock(leave.leaveAt)} for ${leave.title}`,
+    detail: leave.minutesLeft > 0 ? `in ${leave.minutesLeft} min` : undefined,
+    speak: `Leave in ${leave.minutesLeft} minutes for ${leave.title}.`,
+  }];
+}
+
+export function leavePill(events: LeaveByEvent[] | undefined, now: Date): HomePill | null {
+  const leave = nextLeaveBy(events ?? [], now);
+  if (!leave) return null;
+  return {
+    key: "pill:leave", kind: "leave", tone: leave.minutesLeft <= DEPARTURE_SOON_MIN ? "amber" : "primary",
+    text: leave.minutesLeft === 0 ? `Leave now · ${leave.title}` : `Leave ${leaveClock(leave.leaveAt)} · ${leave.title}`,
+    label: `Leave by ${leaveClock(leave.leaveAt)} for ${leave.title}`,
+    popupKey: leaveKey(leave),
+  };
+}
+
+// ── Rain or snow on the way ─────────────────────────────────────────────────
+
+export interface WeatherLike { radar?: boolean; hourly?: Array<{ time: string; code: number }> }
+
+/** Open-Meteo's weather codes: what falls, if anything. */
+export function precipitation(code: number): "rain" | "snow" | "storm" | null {
+  if (code >= 95) return "storm";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
+  if (code >= 51) return "rain";
+  return null;
+}
+
+function localHourKey(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:00`;
+}
+
+/** The first hour rain or snow starts within the lookahead, or null (also when it's already falling). */
+export function rainArriving(weather: WeatherLike | null | undefined, now: Date): { kind: "rain" | "snow" | "storm"; at: Date; minutes: number } | null {
+  if (!weather?.radar || !Array.isArray(weather.hourly)) return null;
+  const hours = new Map(weather.hourly.map(hour => [hour.time, hour.code]));
+  const thisHour = new Date(now); thisHour.setMinutes(0, 0, 0);
+  const current = hours.get(localHourKey(thisHour));
+  if (current !== undefined && precipitation(current)) return null;
+  for (let ahead = 1; ahead <= RAIN_LOOKAHEAD_HOURS; ahead++) {
+    const at = new Date(thisHour.getTime() + ahead * 3_600_000);
+    const code = hours.get(localHourKey(at));
+    const kind = code === undefined ? null : precipitation(code);
+    if (kind) return { kind, at, minutes: Math.max(1, Math.round((at.getTime() - now.getTime()) / 60_000)) };
+  }
+  return null;
+}
+
+const RAIN_WORD = { rain: "Rain", snow: "Snow", storm: "Storms" } as const;
+
+export function rainPopups(weather: WeatherLike | null | undefined, now: Date): PopupItem[] {
+  const coming = rainArriving(weather, now);
+  if (!coming) return [];
+  const word = RAIN_WORD[coming.kind];
+  // The forecast is by the hour, so "about": round to 10 minutes within the hour, else say the hour.
+  // Under 50 minutes as "in about 30 min"; later (or "about 60 min") as the hour.
+  const soon = coming.minutes < 50;
+  const rounded = Math.max(10, Math.round(coming.minutes / 10) * 10);
+  const hour = coming.at.getHours();
+  const atText = `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}`;
+  return [{
+    key: `rain:${localHourKey(coming.at)}`, kind: "rain", tone: "sky",
+    title: soon ? `${word} in about ${rounded} min` : `${word} around ${atText}`,
+    detail: coming.kind === "storm" ? "Thunderstorms on the way" : `${word === "Snow" ? "Snow" : "Rain"} on the way`,
+    speak: soon ? `Heads up: ${word.toLowerCase()} in about ${rounded} minutes.` : `Heads up: ${word.toLowerCase()} around ${atText}.`,
+  }];
+}

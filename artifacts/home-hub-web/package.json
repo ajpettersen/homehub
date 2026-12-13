@@ -19,7 +19,9 @@
     "test:workout-export": "node ./test/workout-export.test.mjs",
     "test:kiosk-hooks": "node ./test/kiosk-hooks.test.mjs",
     "test:kiosk-frame": "node ./test/kiosk-frame.test.mjs",
-    "test:kiosk-departures": "node ./test/kiosk-departures.test.mjs"
+    "test:kiosk-departures": "node ./test/kiosk-departures.test.mjs",
+    "test:kiosk-popups": "node ./test/kiosk-popups.test.mjs",
+    "test:kiosk-forecast": "node ./test/kiosk-forecast.test.mjs"
   },
   "devDependencies": {
     "@hookform/resolvers": "^3.10.0",

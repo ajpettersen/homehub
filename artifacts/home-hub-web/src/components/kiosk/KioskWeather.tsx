@@ -1,9 +1,11 @@
 /**
  * The wall screen's weather, made for kids to read: plain pictures (a sun, a
  * cloud, rain drops, snowflakes), one word, and the temperature. Home shows
- * it now, for the morning, midday and evening, and at recess with what to
- * wear. No percentages.
+ * it now, and for the morning, midday and evening, with recess in the middle
+ * on school days (forecastPlan.ts). No percentages.
  */
+import type { DayPart } from "./forecastPlan";
+export type { DayPart } from "./forecastPlan";
 
 export interface KioskWeatherHour { time: string; tempF: number; feelsLikeF: number; code: number; isDay: boolean; snowDepthIn: number }
 export interface KioskWeather {
@@ -142,8 +144,6 @@ const PARTS = [
   { name: "Evening", hour: 18, from: 15, to: 21 },
 ] as const;
 
-export interface DayPart { key: string; label: string; tempF: number; code: number; isDay: boolean; tomorrow: boolean }
-
 function hoursOf(weather: KioskWeather): Map<string, KioskWeatherHour> {
   return new Map((weather.hourly ?? []).map(hour => [hour.time, hour]));
 }
@@ -173,50 +173,6 @@ export function dayParts(weather: KioskWeather, today: string, tomorrow: string,
   return parts.slice(0, 3);
 }
 
-/** What to wear outside, from the temperature, the sky and snow on the ground (Minnesota rules of thumb). */
-export function whatToWear(hour: KioskWeatherHour): string {
-  const sky = skyOf(hour.code, true);
-  const feels = Math.min(hour.tempF, hour.feelsLikeF);
-  if (feels <= -10 || hour.tempF <= 0) return "maybe indoor recess; bundle up";
-  if (sky === "snow" || hour.snowDepthIn >= 1) return feels < 20 ? "wear snow pants, boots, hat and mittens" : "wear snow pants and boots";
-  if (feels < 20) return "wear a warm coat, hat and mittens";
-  if (feels < 35) return "wear a winter coat and mittens";
-  if (sky === "rain" || sky === "storm") return "bring a rain jacket";
-  if (feels < 50) return "wear a jacket";
-  if (feels < 62) return "bring a sweatshirt";
-  return "no jacket needed";
-}
-
-export interface RecessWeather { label: string; time: string; hour: KioskWeatherHour; advice: string; tomorrow: boolean }
-
-function timeLabel(time: string): string {
-  const [hours, minutes] = time.split(":").map(Number);
-  return `${hours % 12 || 12}${minutes ? `:${String(minutes).padStart(2, "0")}` : ""} ${hours < 12 ? "AM" : "PM"}`;
-}
-
-/**
- * Recess weather for today's recess while it's still ahead (or under way),
- * else tomorrow's, but only on school days.
- */
-export function recessWeather(
-  weather: KioskWeather, recess: { label: string; time: string } | null | undefined,
-  today: string, tomorrow: string, now: Date, isSchoolDay: (date: string) => boolean,
-): RecessWeather | null {
-  if (!recess) return null;
-  const [hours, minutes] = recess.time.split(":").map(Number);
-  const hourFor = (date: string) => hoursOf(weather).get(hourKey(date, minutes >= 30 ? Math.min(23, hours + 1) : hours));
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const todayStillAhead = nowMinutes <= hours * 60 + minutes + 30;
-  for (const [date, isTomorrow] of [[today, false], [tomorrow, true]] as const) {
-    if (!isTomorrow && !todayStillAhead) continue;
-    if (!isSchoolDay(date)) continue;
-    const hour = hourFor(date);
-    if (!hour) continue;
-    return { label: recess.label, time: timeLabel(recess.time), hour, advice: whatToWear(hour), tomorrow: isTomorrow };
-  }
-  return null;
-}
-
 // ---------------------------------------------------------------------------
 // Home's weather card
 // ---------------------------------------------------------------------------
@@ -224,11 +180,10 @@ export function recessWeather(
 const PARTS_HEIGHT = 128;
 /** Today's parts, a size up, in a stretched card. */
 const PARTS_HEIGHT_BIG = 164;
-const RECESS_HEIGHT = 60;
 const CHROME = 20;
 
-export function todayWeatherHeight(withRecess: boolean): number {
-  return CHROME + PARTS_HEIGHT + (withRecess ? RECESS_HEIGHT : 0);
+export function todayWeatherHeight(): number {
+  return CHROME + PARTS_HEIGHT;
 }
 
 /** The next days' row (weekday, picture, high and low) that a stretched forecast adds, at its smallest. */
@@ -236,9 +191,9 @@ export const NEXT_DAYS_HEIGHT = 120;
 /** What the bigger parts add to a stretched card, at their smallest. */
 export const FILL_PARTS_EXTRA = PARTS_HEIGHT_BIG - PARTS_HEIGHT;
 
-/** Morning, midday and evening (today's, then tomorrow's once they're over), and recess with what to wear. */
-export function TodayWeather({ parts, recess, glass, height, fill = false, days = [] }: {
-  parts: DayPart[]; recess: RecessWeather | null; glass: string;
+/** Morning, midday and evening (today's, then tomorrow's once they're over); on school days recess is the middle one. */
+export function TodayWeather({ parts, glass, height, fill = false, days = [] }: {
+  parts: DayPart[]; glass: string;
   /** Its own height, or the least it takes when it fills. */
   height: number;
   /** Stretch over the rest of the left column (landscape Home). */
@@ -254,28 +209,18 @@ export function TodayWeather({ parts, recess, glass, height, fill = false, days 
     <section className={`flex flex-col overflow-hidden rounded-[1.75rem] px-3 ${fill ? "min-h-0 flex-1 justify-evenly" : "shrink-0 justify-center"} ${big ? "py-2" : ""} ${glass}`} style={fill ? { minHeight: height, containerType: big ? "size" : undefined } : { height }} aria-label="Weather today">
       <ul className={`grid w-full gap-2 text-center ${big ? "" : "shrink-0"}`} style={{ ...(big ? { flex: "3 1 0", minHeight: PARTS_HEIGHT_BIG } : { height: PARTS_HEIGHT }), gridTemplateColumns: `repeat(${Math.max(1, parts.length)}, minmax(0, 1fr))` }}>
         {parts.map(part => (
-          <li key={part.key} className="flex min-w-0 flex-col items-center justify-center rounded-2xl">
+          // Recess stands out a little (a sky tint): it's what the kids look for.
+          <li key={part.key} className={`flex min-w-0 flex-col items-center justify-center rounded-2xl ${part.recess ? "bg-sky-500/12 ring-1 ring-sky-500/25 dark:bg-sky-400/15" : ""}`}>
             {/* Plain case, not spaced capitals: "Tomorrow morning" has to fit a third of a landscape column. */}
-            <p className={`w-full truncate font-medium leading-tight text-muted-foreground ${big ? "text-[clamp(1rem,3.2cqh,1.375rem)]" : "text-base"}`}>{part.label}</p>
+            <p className={`w-full truncate px-1 font-medium leading-tight ${part.recess ? "text-sky-800 dark:text-sky-200" : "text-muted-foreground"} ${big ? "text-[clamp(1rem,3.2cqh,1.375rem)]" : "text-base"}`}>{part.label}</p>
             <WeatherPicture code={part.code} isDay={part.isDay} className={big ? "my-1 h-[clamp(4rem,20cqh,7rem)] w-[clamp(4rem,20cqh,7rem)]" : "my-0.5 h-11 w-11"} />
             <p className={`font-serif font-medium leading-none tabular-nums ${big ? "text-[clamp(2.25rem,10cqh,4rem)]" : "text-2xl"}`}>{part.tempF}°</p>
-            <p className={`mt-1 w-full truncate ${big ? "text-[clamp(1.125rem,3.4cqh,1.5rem)]" : "text-base"}`}>{weatherWord(part.code, part.isDay)}</p>
+            <p className={`mt-1 w-full truncate px-1 ${big ? "text-[clamp(1.125rem,3.4cqh,1.5rem)]" : "text-base"}`}>
+              {part.recess && part.feelsLikeF !== undefined && part.feelsLikeF !== part.tempF ? `feels like ${part.feelsLikeF}°` : weatherWord(part.code, part.isDay)}
+            </p>
           </li>
         ))}
       </ul>
-      {recess && (
-        <div className="flex shrink-0 items-center gap-3 border-t border-border/60 px-2" style={{ height: RECESS_HEIGHT }}>
-          <WeatherPicture code={recess.hour.code} isDay={recess.hour.isDay} className="h-10 w-10" />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-base">
-              <span className="font-medium">{recess.label}{recess.tomorrow ? " tomorrow" : ""} ({recess.time}):</span>{" "}
-              <span className="tabular-nums">{recess.hour.tempF}°, {weatherWord(recess.hour.code, recess.hour.isDay)}</span>
-            </p>
-            {/* What to wear gets its own line: it's the point. */}
-            <p className="truncate text-lg font-medium text-sky-800 dark:text-sky-300">{recess.advice.charAt(0).toUpperCase() + recess.advice.slice(1)}</p>
-          </div>
-        </div>
-      )}
       {big && (
         <ul className="grid w-full gap-2 border-t border-border/60 pt-2 text-center" style={{ flex: "2 1 0", minHeight: NEXT_DAYS_HEIGHT, gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }} aria-label="Next days">
           {days.map(day => (

@@ -8,7 +8,12 @@ import { KIOSK_TEXT } from "./kioskSizes";
 
 export interface LunchDay { date: string; entrees: string[]; sides: string[]; note: string | null }
 export interface KioskLunch { label: string; status: "ok" | "pending" | "failed"; today: LunchDay | null; tomorrow: LunchDay | null }
-export interface KioskSchool { recess: { label: string; time: string } | null; lunches: KioskLunch[] }
+export interface KioskSchool {
+  recess: { label: string; time: string } | null;
+  /** Every recess (up to two), earliest first; older servers send only `recess`. */
+  recesses?: Array<{ label: string; time: string }>;
+  lunches: KioskLunch[];
+}
 
 /** Lunch shows until this time on the screen's clock (it's served around 11–12:30). */
 const LUNCH_UNTIL_MINUTES = 12 * 60 + 30;

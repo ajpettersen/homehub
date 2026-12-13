@@ -185,11 +185,36 @@ function TakeoverView({ active, compact, onClose: close }: { active: ActiveDepar
  * strip's line), while a dismissed departure's window is still open. Tap to
  * bring the full screen back.
  */
-export function DeparturePill({ departures, today, now, glass }: { departures: KioskDeparture[]; today: string; now: Date; glass: string }) {
+/** Whether Home's departure pill shows (a departure is on and its countdown was closed). */
+export function useDeparturePillShowing(departures: KioskDeparture[], today: string, now: Date): boolean {
+  const active = activeDeparture(departures, now);
+  const dismissed = useDismissed(today, active?.key ?? null);
+  return !!active && dismissed;
+}
+
+export function DeparturePill({ departures, today, now, glass, inline = false }: {
+  departures: KioskDeparture[]; today: string; now: Date; glass: string;
+  /** Home: just the pill, among the clock's other pills (no row of its own). */
+  inline?: boolean;
+}) {
   const active = activeDeparture(departures, now);
   const dismissed = useDismissed(today, active?.key ?? null);
   if (!active || !dismissed) return null;
   const urgent = active.state !== "later";
+  if (inline) {
+    return (
+      <button
+        type="button"
+        onClick={() => setDismissed(today, active.key, false)}
+        className={`flex h-12 max-w-[16rem] min-w-0 shrink-0 items-center gap-2 rounded-full px-4 text-lg font-medium [text-shadow:none] active:opacity-80 ${urgent ? "bg-amber-100/95 text-amber-900 dark:bg-amber-500/30 dark:text-amber-50" : `${glass} text-foreground`}`}
+        aria-label={`${departureText(active)}: show the countdown`}
+      >
+        <Bus className={`h-5 w-5 shrink-0 ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
+        <span className="min-w-0 truncate">{active.departure.name}</span>
+        <span className="shrink-0 tabular-nums">{active.state === "now" ? "now!" : `${active.minutesLeft} min`}</span>
+      </button>
+    );
+  }
   return (
     <div className="mx-4 mb-2 flex h-12 justify-center">
       <button
