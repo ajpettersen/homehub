@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RingDeviceList, RingEventList, RingProblem, useRing } from "@/components/ring/Ring";
 import { RingCameraSettings } from "@/components/ring/RingCameras";
+import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface RingConnection {
   canManage: boolean;
@@ -87,6 +88,7 @@ export function RingSection() {
       setEmail("");
       setDone(true);
       await Promise.all([load(), reload()]);
+      connectionsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't connect Ring.");
     } finally {
@@ -102,6 +104,7 @@ export function RingSection() {
       if (!response.ok) throw new Error("Couldn't disconnect Ring.");
       setDone(false);
       await Promise.all([load(), reload()]);
+      connectionsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't disconnect Ring.");
     } finally {
@@ -125,7 +128,8 @@ export function RingSection() {
 
         {connection && (
           <>
-            <p className="text-sm text-muted-foreground">{connection.connected ? "Connected." : "Not connected."}</p>
+            {/* "Connected." only when it really works: a sign-in Ring stopped accepting says so below instead. */}
+            {!connection.needsReconnect && <p className="text-sm text-muted-foreground">{connection.connected ? "Connected." : "Not connected."}</p>}
             {done && <p role="status" className="rounded-xl bg-emerald-500/10 px-4 py-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">Ring is connected.</p>}
             {connection.needsReconnect && (
               <p className="flex items-start gap-2 rounded-xl bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-800 dark:text-amber-300">

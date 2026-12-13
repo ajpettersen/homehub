@@ -3,6 +3,7 @@ import { AlertTriangle, ExternalLink, Loader2, ShieldCheck, Unplug } from "lucid
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SecurityList, useCabinSecurity } from "@/components/security/CabinSecurity";
+import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface SimplisafeConnection {
   canManage: boolean;
@@ -71,6 +72,7 @@ export function CabinSecuritySection() {
       setPending(null);
       setDone(true);
       await Promise.all([load(), reload()]);
+      connectionsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't connect SimpliSafe.");
     } finally {
@@ -86,6 +88,7 @@ export function CabinSecuritySection() {
       if (!response.ok) throw new Error("Couldn't disconnect SimpliSafe.");
       setDone(false);
       await Promise.all([load(), reload()]);
+      connectionsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't disconnect SimpliSafe.");
     } finally {

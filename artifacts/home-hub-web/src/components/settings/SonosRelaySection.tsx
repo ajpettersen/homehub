@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, Loader2, Plus, RefreshCw, Smartphone, Trash2, Wifi, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface Relay { id: number; name: string; paired: boolean; connected: boolean; lastSeenAt: string | null; createdAt: string }
 interface RelayState { relays: Relay[]; rooms: string[] }
@@ -55,6 +56,7 @@ export function SonosRelaySection() {
       if (!response.ok || !body?.code) throw new Error(body?.error ?? "Couldn't make a pairing code.");
       setCode(body);
       await load();
+      connectionsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't make a pairing code.");
     } finally {
@@ -71,6 +73,7 @@ export function SonosRelaySection() {
       if (!response.ok) throw new Error("Couldn't remove it.");
       if (code?.id === relay.id) setCode(null);
       await load();
+      connectionsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't remove it.");
     } finally {

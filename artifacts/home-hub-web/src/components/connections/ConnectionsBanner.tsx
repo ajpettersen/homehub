@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { AlertTriangle, X } from "lucide-react";
 import { getGetMeQueryKey, useGetMe } from "@workspace/api-client-react";
+import { CONNECTIONS_QUERY_KEY } from "@/lib/connectionHealth";
 
 /** One connection that needs a parent (GET /api/connections/health, routes/connections.ts). */
 export interface ConnectionProblem {
@@ -14,7 +15,7 @@ export interface ConnectionProblem {
   href: string;
 }
 
-export const CONNECTIONS_QUERY_KEY = ["connections-health"] as const;
+export { CONNECTIONS_QUERY_KEY };
 
 /**
  * Which linked services need a parent. Only parents and admins ask; the

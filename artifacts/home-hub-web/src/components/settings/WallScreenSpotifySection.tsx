@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Music, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface SpotifyConnection {
   appConfigured: boolean;
@@ -81,6 +82,7 @@ export function WallScreenSpotifySection() {
         throw new Error(body?.error ?? "Couldn't disconnect Spotify.");
       }
       await load();
+      connectionsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't disconnect Spotify.");
     } finally {

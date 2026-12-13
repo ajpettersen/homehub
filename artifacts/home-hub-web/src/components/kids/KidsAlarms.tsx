@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlarmClock, AlertTriangle, Loader2, Moon } from "lucide-react";
+import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface HatchAlarm { id: string; kind: "wake" | "bedtime"; name: string; enabled: boolean; wakeTime: string | null; days: string }
 interface HatchDevice { id: string; name: string; product: string; modelName: string | null; alarmsSupported: boolean; alarms: HatchAlarm[] }
@@ -88,6 +89,7 @@ function ConnectForm({ intro, submitLabel }: { intro: string; submitLabel: strin
     onSuccess: async () => {
       setPassword("");
       await queryClient.invalidateQueries({ queryKey: ["hatch-alarms"] });
+      connectionsChanged();
     },
   });
 
@@ -148,6 +150,7 @@ function ConnectionFooter({ email }: { email: string }) {
     onSuccess: async () => {
       setConfirming(false);
       await queryClient.invalidateQueries({ queryKey: ["hatch-alarms"] });
+      connectionsChanged();
     },
   });
 

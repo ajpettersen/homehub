@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AlertTriangle, Loader2, Thermometer, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface EcobeeConnection {
   canManage: boolean;
@@ -54,6 +55,7 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
     setEmail("");
     setDone(true);
     await load();
+    connectionsChanged();
     onChange();
   };
 
@@ -112,6 +114,7 @@ export function EcobeeConnectCard({ onChange }: { onChange: () => void }) {
       if (!response.ok) throw new Error("Couldn't disconnect ecobee.");
       setDone(false);
       await load();
+      connectionsChanged();
       onChange();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't disconnect ecobee.");
