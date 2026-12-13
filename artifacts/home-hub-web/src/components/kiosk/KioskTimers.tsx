@@ -264,7 +264,7 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false }: {
       <div className="relative">
         <p className={`font-semibold uppercase tracking-[0.2em] opacity-85 ${compact ? "text-base" : "text-xl"}`}>Timer done</p>
         <p className={`font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>
-          {ringing.length === 1 ? ringing[0].label : `${ringing.length} timers`}
+          {ringing.length === 1 ? timerTitle(ringing[0]) : `${ringing.length} timers`}
         </p>
         <p className={`font-medium opacity-80 ${compact ? "mt-1 text-lg" : "mt-3 text-2xl"}`}>{ringing.map(timer => minutesLabel(timer.durationMs)).join(" · ")}</p>
         {kioskAudioLocked() && (
@@ -361,7 +361,7 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
                 className={`flex h-14 w-full items-center justify-center gap-2 rounded-full px-4 text-lg @max-[8rem]:px-2 ${item.id === id ? "bg-primary text-primary-foreground" : "bg-muted/70 active:bg-muted"}`}
               >
                 {/* A chip too narrow for a readable name (six timers on a portrait screen) shows just the time. */}
-                <span className="min-w-0 flex-1 truncate text-left @max-[8rem]:hidden">{item.label}</span>
+                <span className="min-w-0 flex-1 truncate text-left @max-[8rem]:hidden">{timerTitle(item)}</span>
                 <span className="shrink-0 font-serif text-xl font-medium tabular-nums @max-[8rem]:text-lg">{item.endsAt <= now ? "Done" : countdown(item.endsAt - now)}</span>
               </button>
             </li>
