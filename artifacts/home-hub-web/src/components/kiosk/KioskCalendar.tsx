@@ -194,6 +194,19 @@ function isBar(event: KioskEvent): boolean {
   return !!event.end && new Date(event.end).getTime() - new Date(event.start).getTime() >= 24 * HOUR;
 }
 
+/**
+ * What an event's time column says on `day`, the same everywhere on the wall
+ * screen (Home and Calendar): a trip or all-day event says "All day", "Starts"
+ * or "Last day"; a timed one says "Now" while it's on, otherwise its start.
+ */
+export function eventWhen(event: KioskEvent, day: string, now: Date): string {
+  if (isBar(event)) {
+    const { first, last } = eventSpan(event);
+    return first === last ? "All day" : last === day ? "Last day" : first === day ? "Starts" : "All day";
+  }
+  return statusOf(event, now) === "now" ? "Now" : timeLabel(event.start);
+}
+
 function timeLabel(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
@@ -606,9 +619,7 @@ function Agenda({ weeks, colors, now, today, shape, loading, kit, onOpen }: {
           });
         };
         for (const bar of bars) {
-          const { first, last } = eventSpan(bar.event);
-          const when = first === last ? "All day" : last === day ? "Last day" : first === day ? "Starts" : "All day";
-          line(`b-${day}-${bar.event.id}`, bar.event, when, null);
+          line(`b-${day}-${bar.event.id}`, bar.event, eventWhen(bar.event, day, now), null);
         }
         for (const event of timed) {
           const status = statusOf(event, now);
@@ -718,8 +729,10 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
 // The tab
 // ---------------------------------------------------------------------------
 
-export function CalendarTab({ calendar, today, now, shape, kit }: {
+export function CalendarTab({ calendar, today, now, shape, kit, focusDay = null }: {
   calendar: KioskCalendar; today: string; now: Date; shape: Shape; kit: CalendarKit;
+  /** Open on the page with this day (Home's "+N more"); otherwise the usual first page. */
+  focusDay?: string | null;
 }) {
   const [ref, size] = useSize<HTMLElement>();
   const [openDay, setOpenDay] = useState<string | null>(null);
@@ -729,7 +742,8 @@ export function CalendarTab({ calendar, today, now, shape, kit }: {
   // opens on the coming week instead, with the weekend one tap Back.
   const weekend = today >= addDays(thisMonday, 5);
   const sundayEvening = today === addDays(thisMonday, 6) && now.getHours() >= 17;
-  const firstPage = sundayEvening ? 1 : 0;
+  // Next week's page holds anything from next Monday on.
+  const firstPage = focusDay ? (focusDay >= addDays(thisMonday, 7) ? 1 : 0) : sundayEvening ? 1 : 0;
   const [offset, setOffset] = useState(firstPage);
   useEffect(() => { setOffset(firstPage); setOpenDay(null); }, [today, firstPage]);
 

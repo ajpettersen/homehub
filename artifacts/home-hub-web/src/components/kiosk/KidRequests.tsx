@@ -538,7 +538,7 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
             />
           </label>
         )}
-        <button type="submit" disabled={!trimmed || sending || speak.state !== "idle"} className="flex min-h-14 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-xl font-semibold text-primary-foreground disabled:opacity-50">
+        <button type="submit" aria-label={mode === "reminder" ? "Add reminder" : "Ask a parent"} disabled={!trimmed || sending || speak.state !== "idle"} className="flex min-h-14 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-xl font-semibold text-primary-foreground disabled:opacity-50">
           {sending ? <Loader2 className="h-6 w-6 shrink-0 animate-spin" /> : <Check className="h-6 w-6 shrink-0" />}
           <span className="truncate">{sending ? "Sending…" : mode === "reminder" ? "Add reminder" : "Ask a parent"}</span>
         </button>

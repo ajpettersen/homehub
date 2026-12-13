@@ -37,6 +37,7 @@ import { GroceryAskLine, KID_BAR_HEIGHT, KidRequestSheet, KidRequestsBar, useGro
 import { UpForGrabsSheet, type KioskPosting } from "@/components/kiosk/UpForGrabs";
 import {
   CalendarTab, PeopleDots, WORK_TITLE, WorkMark, calendarColors, colorOf, isWorkEvent, type CalendarColor, type KioskCalendar, type KioskEvent,
+  eventWhen,
 } from "@/components/kiosk/KioskCalendar";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 import { FILL_PARTS_EXTRA, NEXT_DAYS_HEIGHT, TodayWeather, WeatherPicture, dayParts, recessWeather, todayWeatherHeight, weatherWord, type KioskWeather } from "@/components/kiosk/KioskWeather";
@@ -151,11 +152,6 @@ function dayHeading(dateOnly: string, today: string): string {
 function shortDay(dateOnly: string, today: string): string {
   if (dateOnly === today || dateOnly === addDays(today, 1)) return dayHeading(dateOnly, today);
   return new Date(`${dateOnly}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-}
-
-function eventTime(event: KioskEvent): string {
-  if (event.allDay) return "All day";
-  return new Date(event.start).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
 function eventsOnDay(events: KioskEvent[], day: string): KioskEvent[] {
@@ -509,7 +505,8 @@ type TodayItem =
   | { kind: "reminder"; key: string; sort: string; reminder: KioskReminder }
   | { kind: "maintenance"; key: string; sort: string; task: KioskMaintenance };
 
-function TodayRow({ item, now, today, colors, compact = false }: { item: TodayItem; now: Date; today: string; colors: Map<string, CalendarColor>; compact?: boolean }) {
+/** `day`: the day the row is listed under (today or tomorrow), for "Starts" / "Last day". */
+function TodayRow({ item, now, today, day = today, colors, compact = false }: { item: TodayItem; now: Date; today: string; day?: string; colors: Map<string, CalendarColor>; compact?: boolean }) {
   if (item.kind === "event") {
     const isPast = !item.event.allDay && new Date(item.event.end ?? item.event.start) <= now;
     const color = colorOf(colors, item.event);
@@ -517,7 +514,7 @@ function TodayRow({ item, now, today, colors, compact = false }: { item: TodayIt
     return (
       <div style={color.vars} className={`flex w-full items-center ${compact ? "gap-3" : "gap-4"} ${isPast ? "opacity-45" : ""}`}>
         <span className={`h-8 w-1.5 shrink-0 rounded-full ${color.dot} ${work ? "opacity-60" : ""}`} />
-        <span className={`shrink-0 ${KIOSK_TEXT.meta} ${compact ? "w-[5.25rem]" : "w-24"} ${color.text}`}>{eventTime(item.event)}</span>
+        <span className={`shrink-0 ${KIOSK_TEXT.meta} ${compact ? "w-[5.25rem]" : "w-24"} ${color.text}`}>{eventWhen(item.event, day, now)}</span>
         {work && <WorkMark className="h-5 w-5" />}
         <span className={`min-w-0 flex-1 truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} ${work ? WORK_TITLE : ""}`}>{item.event.title}</span>
         <PeopleDots event={item.event} className="h-3.5 w-3.5" />
@@ -608,11 +605,12 @@ function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { width: 
 /**
  * `heading`: a day name, never left alone at the bottom. `note`: text that
  * isn't an item (not counted in "+N more"). `work`: a work event, which only
- * gets a slot today once every family thing today has one.
+ * gets a slot once every family thing that day has one. `day`: the item's
+ * date, so "+N more" can open the Calendar page that has them.
  */
 /** `extra`: later in the week, only to fill space left over; never counted in "+N more". */
-interface HomeRow { key: string; height: number; heading?: boolean; note?: boolean; work?: boolean; today?: boolean; extra?: boolean; node: React.ReactNode }
-interface HomeFit { shown: HomeRow[]; hidden: number; hiddenWork: number; height: number }
+interface HomeRow { key: string; height: number; heading?: boolean; note?: boolean; work?: boolean; today?: boolean; day?: string; extra?: boolean; node: React.ReactNode }
+interface HomeFit { shown: HomeRow[]; hidden: number; hiddenWork: number; height: number; firstHiddenDay: string | null }
 
 const isHomeItem = (row: HomeRow) => !row.heading && !row.note;
 
@@ -632,24 +630,26 @@ function fitInOrder(rows: HomeRow[], space: number, maxItems: number): { shown: 
 }
 
 /**
- * What fits, family first: while one of today's family things doesn't fit,
- * today's last-shown work event gives up its slot. Hidden ones are counted
- * apart, so the card can say "+2 more · +3 work".
+ * What fits, family first: while a family thing on some day (today, tomorrow)
+ * doesn't fit, that day's last-shown work event gives up its slot. Hidden
+ * ones are counted apart, so the card can say "+2 more · +3 work".
  */
 function fitHomeRows(rows: HomeRow[], space: number, maxItems: number): HomeFit {
   let candidates = rows;
   let fit = fitInOrder(candidates, space, maxItems);
   for (;;) {
     const shownKeys = new Set(fit.shown.map(row => row.key));
-    const familyLeftOut = candidates.some(row => row.today && isHomeItem(row) && !row.work && !shownKeys.has(row.key));
-    const lastWork = [...fit.shown].reverse().find(row => row.today && row.work);
-    if (!familyLeftOut || !lastWork) break;
+    const daysMissingFamily = new Set(candidates
+      .filter(row => row.day && !row.extra && isHomeItem(row) && !row.work && !shownKeys.has(row.key))
+      .map(row => row.day));
+    const lastWork = [...fit.shown].reverse().find(row => row.work && !row.extra && row.day && daysMissingFamily.has(row.day));
+    if (!lastWork) break;
     candidates = candidates.filter(row => row !== lastWork);
     fit = fitInOrder(candidates, space, maxItems);
   }
   const shownKeys = new Set(fit.shown.map(row => row.key));
   const left = rows.filter(row => isHomeItem(row) && !row.extra && !shownKeys.has(row.key));
-  return { ...fit, hidden: left.filter(row => !row.work).length, hiddenWork: left.filter(row => row.work).length };
+  return { ...fit, hidden: left.filter(row => !row.work).length, hiddenWork: left.filter(row => row.work).length, firstHiddenDay: left.find(row => row.day)?.day ?? null };
 }
 
 /**
@@ -730,6 +730,12 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false }: {
   );
 }
 
+/** Who has chores, in one order on Home and Kids: kids oldest first (the server's order), then anyone else by name, then "Anyone". */
+function byKidOrder(kids: Array<{ name: string }>): (a: string, b: string) => number {
+  const age = (name: string) => { const index = kids.findIndex(kid => kid.name === name); return index < 0 ? kids.length : index; };
+  return (a, b) => (a === "Anyone" ? 1 : b === "Anyone" ? -1 : age(a) - age(b) || a.localeCompare(b));
+}
+
 interface HomeTileItem { key: string; node: (size: TileSize, width: number) => React.ReactNode }
 
 /** Home's own feeds (music, thermostats): true until their first answer comes back. */
@@ -803,7 +809,7 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
     entry.count += 1;
     return map.set(key, entry);
   }, new Map<string, { name: string; anyone: boolean; initials: string | null; color: string | null; count: number }>()).values()]
-    .sort((a, b) => (a.name === "Anyone" ? 1 : b.name === "Anyone" ? -1 : a.name.localeCompare(b.name)));
+    .sort((a, b) => (a.anyone ? 1 : b.anyone ? -1 : byKidOrder(summary.kids ?? [])(a.name, b.name)));
   const value = compact ? "text-base" : KIOSK_TEXT.value;
   const avatar = compact ? "h-7 w-7 text-xs" : "h-8 w-8 text-sm";
 
@@ -937,7 +943,10 @@ function HomeTileGrid({ items, size, cols, height, width }: { items: HomeTileIte
  */
 function HomeChores({ summary, height, onOpen }: { summary: KioskSummary; height: number; onOpen: (tab: Tab) => void }) {
   const fits = Math.max(1, Math.floor((height - HOME_CHORES_CHROME) / CHORE_ROW));
-  const shown = summary.chores.slice(0, fits);
+  // The Kids tab's order (kids oldest first, then anyone else, then "Anyone"); each person's chores keep the server's order.
+  const order = byKidOrder(summary.kids ?? []);
+  const chores = [...summary.chores].sort((a, b) => order(a.assigneeName ?? "Anyone", b.assigneeName ?? "Anyone"));
+  const shown = chores.slice(0, fits);
   const hidden = summary.chores.length - shown.length;
   return (
     <section className={`flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[1.75rem] px-5 pb-2 pt-2 ${GLASS}`} style={{ height }} aria-label="Chores today">
@@ -1016,19 +1025,20 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
       ...summary.reminders.filter(reminder => !reminder.doneToday)
         .map(reminder => ({ kind: "reminder" as const, key: `r${reminder.id}`, sort: reminder.time, reminder })),
     ].sort((a, b) => a.sort.localeCompare(b.sort));
-    const row = (item: TodayItem, isToday = true): HomeRow => ({
+    const row = (item: TodayItem, day: string): HomeRow => ({
       key: item.key,
       height: rowHeight,
-      today: isToday,
+      today: day === today,
+      day,
       work: item.kind === "event" && isWorkEvent(item.event),
-      node: <TodayRow item={item} now={now} today={today} colors={colors} compact={compact} />,
+      node: <TodayRow item={item} now={now} today={today} day={day} colors={colors} compact={compact} />,
     });
-    const result: HomeRow[] = upcoming.map(item => row(item));
+    const result: HomeRow[] = upcoming.map(item => row(item, today));
     const tomorrowEvents = eventsOnDay(summary.calendar.events, tomorrow);
     if (tomorrowEvents.length > 0) {
       if (result.length === 0) result.push({ key: "nothing-today", height: rowHeight, note: true, node: <p className={`text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing else today.</p> });
       result.push({ key: "h-tomorrow", height: HOME_DAY_HEADING, heading: true, node: <DayHeading>Tomorrow</DayHeading> });
-      result.push(...tomorrowEvents.map(event => row({ kind: "event", key: `t${event.id}`, sort: "", event }, false)));
+      result.push(...tomorrowEvents.map(event => row({ kind: "event", key: `t${event.id}`, sort: "", event }, tomorrow)));
     }
     // The rest of the week, so a quiet day's card is filled with what's next instead of empty glass.
     for (let n = 2; n <= 6; n++) {
@@ -1037,7 +1047,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
       if (dayEvents.length === 0) continue;
       if (result.length === 0) result.push({ key: "nothing-soon", height: rowHeight, note: true, node: <p className={`text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing else today.</p> });
       result.push({ key: `h-${day}`, height: HOME_DAY_HEADING, heading: true, extra: true, node: <DayHeading>{dayHeading(day, today)}</DayHeading> });
-      result.push(...dayEvents.map(event => ({ ...row({ kind: "event", key: `d${day}${event.id}`, sort: "", event }, false), extra: true })));
+      result.push(...dayEvents.map(event => ({ ...row({ kind: "event", key: `d${day}${event.id}`, sort: "", event }, day), extra: true })));
     }
     // Shown only when everything above fits: says the list is complete rather than leaving bare glass.
     if (result.length > 0) result.push({ key: "end", height: rowHeight, note: true, extra: true, node: <p className={`text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing else this week.</p> });
@@ -1124,7 +1134,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   let calendarTile = false;
   const fitComingUp = (space: number, maxItems: number) => {
     if (space < comingUpMin) return null;
-    return rows.length === 0 ? { shown: [], hidden: 0, hiddenWork: 0, height: 52 } : fitHomeRows(rows, space - chrome, maxItems);
+    return rows.length === 0 ? { shown: [], hidden: 0, hiddenWork: 0, height: 52, firstHiddenDay: null } : fitHomeRows(rows, space - chrome, maxItems);
   };
   if (wide) {
     // Two columns: a compact clock, the forecast, today's chores and dinner on the left; what's coming up on the right.
@@ -1184,7 +1194,14 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     const grow = Math.min(spare, Math.round(contentHeight * (HERO_TALL_SHARE.quiet - HERO_TALL_SHARE.busy)));
     left -= grow;
     comingUp = fitComingUp(left - HOME_GAP, Infinity);
-    if (comingUp) { heroHeight = baseHero + grow; comingUpFill = left - HOME_GAP; }
+    if (comingUp) {
+      heroHeight = baseHero + grow;
+      comingUpFill = left - HOME_GAP;
+      // Rows left over that the card can't fit whole (the next is a day heading plus its first row):
+      // the card ends at its last row and the clock takes the rest, rather than empty glass above "+N more".
+      const unused = comingUpFill - chrome - comingUp.height;
+      if (unused > 0 && (comingUp.hidden > 0 || comingUp.hiddenWork > 0)) { heroHeight += unused; comingUpFill -= unused; }
+    }
   } else {
     let left = contentHeight - heroMin;
     showLunch = lunches.length > 0 && left >= lunchHeight + HOME_GAP;
@@ -1205,7 +1222,8 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
         <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.primary}`}><CalendarDays className="h-[1.1rem] w-[1.1rem]" /></span>
         <span className="flex-1 truncate">Coming up</span>
         {(comingUp.hidden > 0 || comingUp.hiddenWork > 0) && (
-          <button type="button" onClick={() => onOpen("calendar")} className="-mr-2 flex h-12 shrink-0 items-center gap-1.5 rounded-2xl px-3 text-base font-semibold normal-case tracking-normal text-primary active:bg-primary/10">
+          // Opens the Calendar page with the first hidden day (on a weekend, Monday's are on next week's page).
+          <button type="button" onClick={() => onOpenTarget(comingUp.firstHiddenDay ? `calendar/${comingUp.firstHiddenDay}` : "calendar")} className="-mr-2 flex h-12 shrink-0 items-center gap-1.5 rounded-2xl px-3 text-base font-semibold normal-case tracking-normal text-primary active:bg-primary/10">
             {comingUp.hidden > 0 && <span>+{comingUp.hidden}{compact ? "" : " more"}</span>}
             {comingUp.hidden > 0 && comingUp.hiddenWork > 0 && <span className="text-muted-foreground">·</span>}
             {comingUp.hiddenWork > 0 && <span className="flex items-center gap-1 text-muted-foreground"><WorkMark className="h-4 w-4" />+{comingUp.hiddenWork}{compact ? "" : " work"}</span>}
@@ -1293,6 +1311,9 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
         )}
       </div>
       {sheetNode}
+      {/* Until Home's first paint (it waits for the window to stop resizing), the start-up splash stays up
+          over everything, so the screen goes straight from splash to the finished Home, never a blank page with a tab bar. */}
+      {!settled && <div className="fixed inset-0 z-[60]"><BrandedSplash wall label="Getting the house ready…" /></div>}
     </div>
   );
 }
@@ -1310,9 +1331,7 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
       const key = chore.assigneeName ?? "Anyone";
       byPerson.set(key, [...(byPerson.get(key) ?? []), chore]);
     }
-    // Kids oldest first (the server's order), then anyone else by name, then "Anyone".
-    const age = (name: string) => { const index = kids.findIndex(kid => kid.name === name); return index < 0 ? kids.length : index; };
-    const groups = [...byPerson.entries()].sort(([a], [b]) => (a === "Anyone" ? 1 : b === "Anyone" ? -1 : age(a) - age(b) || a.localeCompare(b)));
+    const groups = [...byPerson.entries()].sort(([a], [b]) => byKidOrder(kids)(a, b));
     // A short window can't spare a heading row per person: each chore shows its own avatar instead.
     if (shape.compact) {
       return groups.flatMap(([, chores]) => chores.map(chore => ({ key: chore.id, height: CHORE_ROW, node: <ChoreRow chore={chore} /> })));
@@ -1707,7 +1726,11 @@ function Notice({ title, children }: { title: string; children: React.ReactNode 
   );
 }
 
-function PairingScreen({ initialMessage, onPaired }: { initialMessage?: string; onPaired: () => void }) {
+function PairingScreen({ initialMessage, onPaired, linkKey }: {
+  initialMessage?: string; onPaired: () => void;
+  /** A key from a #key=… link (Kiosk takes it out of the address bar); a new object each time one arrives. */
+  linkKey: { key: string } | null;
+}) {
   const [key, setKey] = useState("");
   const [message, setMessage] = useState(initialMessage ?? "");
   const [busy, setBusy] = useState(false);
@@ -1732,14 +1755,13 @@ function PairingScreen({ initialMessage, onPaired }: { initialMessage?: string; 
     }
   }, [onPaired]);
 
-  // A link ending in #key=… pairs without typing. The part after # is never
-  // sent to the server or logged, and is removed from the address bar here.
+  // A link ending in #key=… pairs without typing (useKeyFromLink). Each key is tried once.
+  const triedLink = useRef<{ key: string } | null>(null);
   useEffect(() => {
-    const fromLink = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("key");
-    if (!fromLink) return;
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    void pair(fromLink);
-  }, [pair]);
+    if (!linkKey || triedLink.current === linkKey) return;
+    triedLink.current = linkKey;
+    void pair(linkKey.key);
+  }, [linkKey, pair]);
 
   // Back from signing in for "Use my HomeHub sign-in": finish pairing, then sign out here.
   const pairWithSignIn = useCallback(async (fromSignIn: boolean) => {
@@ -1825,7 +1847,30 @@ function useSignedInToApp(): { signedIn: boolean; checks: number } {
   return { signedIn, checks };
 }
 
+/**
+ * A link ending in #key=… pairs without typing. The part after # is never sent
+ * to the server or logged. It's taken out of the address bar at once, when the
+ * page opens and when only the # part changes in an open tab (hashchange), and
+ * kept in memory only for the pairing screen.
+ */
+function useKeyFromLink(): { key: string } | null {
+  const [linkKey, setLinkKey] = useState<{ key: string } | null>(null);
+  useEffect(() => {
+    const take = () => {
+      const key = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("key");
+      if (!key) return;
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      setLinkKey({ key });
+    };
+    take();
+    window.addEventListener("hashchange", take);
+    return () => window.removeEventListener("hashchange", take);
+  }, []);
+  return linkKey;
+}
+
 export default function Kiosk() {
+  const linkKey = useKeyFromLink();
   const [state, setState] = useState<LoadState>(() => {
     const saved = readSavedSummary();
     return saved ? { kind: "ready", summary: saved } : { kind: "loading" };
@@ -1856,6 +1901,10 @@ export default function Kiosk() {
   // checking scores isn't sent back to Chores on every tab switch); going back
   // to Home after a while untouched resets it to Chores.
   const [kidsSection, setKidsSection] = useState<KidsSection>("chores");
+  // A day Home's "+N more" asked Calendar to show (its page), or null for Calendar's own first page.
+  const [calendarFocus, setCalendarFocus] = useState<string | null>(null);
+  // Leaving Calendar forgets it: the tab bar opens Calendar on its usual page.
+  useEffect(() => { if (tab !== "calendar") setCalendarFocus(null); }, [tab]);
   // Crashes go to the server log: which tab, and errors that escape React.
   // Set while rendering (a plain assignment), so a crash on the first draw
   // already knows its tab. Kids names its section ("kids-teams"): the log
@@ -2029,8 +2078,16 @@ export default function Kiosk() {
    * opens nothing; otherwise Kids opens on its last section.
    */
   const openTarget = (target: string, strict = false) => {
-    const [nextTab, section] = target.split("/") as [Tab, KidsSection | undefined];
+    const [nextTab, part] = target.split("/") as [Tab, string | undefined];
     if (!tabs.some(item => item.id === nextTab)) return;
+    // "calendar/2026-12-14": the Calendar page with that day.
+    if (nextTab === "calendar") {
+      lastTouch.current = Date.now();
+      setCalendarFocus(part && /^\d{4}-\d{2}-\d{2}$/.test(part) ? part : null);
+      setTab("calendar");
+      return;
+    }
+    const section = part as KidsSection | undefined;
     const known = !!section && kidsSections.includes(section);
     if (section && !known && strict) return;
     lastTouch.current = Date.now();
@@ -2064,7 +2121,7 @@ export default function Kiosk() {
   useEffect(() => { applyTheme(themeId); }, [themeId]);
 
   if (state.kind === "loading") return <BrandedSplash wall label="Getting the house ready…" />;
-  if (state.kind === "needsPairing") return <PairingScreen initialMessage={state.message} onPaired={() => void load()} />;
+  if (state.kind === "needsPairing") return <PairingScreen initialMessage={state.message} onPaired={() => void load()} linkKey={linkKey} />;
   if (state.kind === "notConfigured") {
     return (
       <Notice title="This screen isn't set up yet">
@@ -2134,7 +2191,7 @@ export default function Kiosk() {
         {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} />}
         {tab === "calendar" && <div className="flex h-full min-h-0 flex-col gap-3">
           <CountdownStrip countdowns={summary.countdowns ?? []} glass={GLASS} />
-          <div className="min-h-0 flex-1"><CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} /></div>
+          <div className="min-h-0 flex-1"><CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} focusDay={calendarFocus} /></div>
         </div>}
         {tab === "kids" && (
           <KidsTab
@@ -2160,6 +2217,7 @@ export default function Kiosk() {
             key={id}
             type="button"
             onClick={() => setTab(id)}
+            aria-label={label}
             aria-current={tab === id ? "page" : undefined}
             className={`flex items-center justify-center rounded-[1.5rem] transition-colors ${NAV_BUTTON[shape.compact ? "compact" : "normal"]} ${tab === id ? "bg-primary text-primary-foreground shadow-md shadow-primary/30" : "text-muted-foreground active:bg-muted"}`}
           >

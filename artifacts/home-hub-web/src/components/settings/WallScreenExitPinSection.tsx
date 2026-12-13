@@ -88,7 +88,7 @@ export function WallScreenExitPinSection() {
           )}
         </form>
       )}
-      {isSet !== null && <p className="text-sm font-semibold">{isSet ? "An exit PIN is set." : "No exit PIN yet: the Exit button only shows on computers signed in to HomeHub."}</p>}
+      {isSet !== null && <p className="text-sm font-semibold">{isSet ? "An exit PIN is set." : "No exit PIN yet: holding the clock only leaves the wall screen on computers signed in to HomeHub."}</p>}
       {message && <p role={message.error ? "alert" : "status"} className={`text-sm font-semibold ${message.error ? "text-destructive" : "text-emerald-600"}`}>{message.text}</p>}
     </div>
   );
