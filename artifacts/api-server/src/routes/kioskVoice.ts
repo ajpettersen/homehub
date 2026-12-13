@@ -80,9 +80,11 @@ import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/
 import { kioskPoints } from "../lib/chorePoints";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { pickBestResult, searchMusic } from "../lib/musicSearch";
-import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
+import { SonosError, sonosConfig, sonosProblemMessage, type SonosProblem, type SonosRoom as SonosRoomState } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosState, runSonosCommand } from "../lib/kioskSonos";
+import { getSonosState, runSonosCommand, type SonosGroupState as SonosGroupStateT } from "../lib/kioskSonos";
+import { relayRooms } from "../lib/sonosRelay";
+import { missingRoomReply, rememberedSonosRooms } from "../lib/voiceSonosRooms";
 import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
 import { cameraReply, mightBeAboutCameras, type VoiceCamera } from "../lib/voiceCameras";
 import { lastCameraShown } from "../lib/voiceCameraMemory";
@@ -558,11 +560,28 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
   const unknownPlayer = !!state?.error && !musicBlockedBy(state.error.problem);
 
   if (action.type !== "music.status" && action.speaker) {
-    const sonos = await loadSonos(scope);
-    const place = placeForVoice(action.speaker, heard, sonos?.state.rooms ?? [], state && !state.error ? state.speakers : []);
+    const found = await loadSonosForPlace(scope);
+    const sonos = found.sonos;
+    const place = placeForVoice(action.speaker, heard, found.rooms, state && !state.error ? state.speakers : [],
+      spoken => missingRoomReply(spoken, rememberedSonosRooms(scope.householdId), found.rooms.length === 0 && found.down ? sonosDownReply(found.down) : null));
     // A place that might be a Spotify speaker we couldn't list: say the real problem.
     if (place.kind === "reply" && unknownPlayer && state?.error) return { done: false, reply: voiceMusicProblem(state.error.problem) };
     if (place.kind === "reply") return { done: false, reply: place.reply };
+    // Sonos out for a moment: the wall screen app's relay can still start music on rooms it reaches.
+    // Anything that needs Sonos itself says why it can't, rather than sending calls that will fail.
+    if (place.kind === "rooms" && !sonos && found.down && playsInRooms(action)) {
+      const relay = relayRooms(scope.householdId);
+      const starts = action.type === "music.playlist" || (action.type === "music.control" && action.command === "play");
+      if (!starts || !place.rooms.every(room => relay.some(item => item.uuid === room.id)) || !sonosConfig()) {
+        return { done: false, reply: sonosDownReply(found.down) };
+      }
+      return runMusicInRooms(action, place.rooms, found.groups, {
+        householdId: scope.householdId,
+        spotify,
+        sonos: { config: sonosConfig()!, store: sonosTokenStore },
+        allowExplicit: () => getAllowExplicit(scope.householdId),
+      });
+    }
     if (place.kind === "rooms" && sonos && playsInRooms(action)) {
       return runMusicInRooms(action, place.rooms, sonos.state.groups, {
         householdId: scope.householdId,
@@ -666,11 +685,38 @@ function shuffledReply(reply: string, shuffle: boolean): string {
   return shuffle ? reply.replace(/^Playing\b/, "Shuffling") : reply;
 }
 
+/** Why Sonos can't be used by voice right now, in words. */
+function sonosDownReply(problem: SonosProblem): string {
+  if (problem === "not_connected" || problem === "reconnect") return "Sonos needs a parent to connect it again in HomeHub Settings.";
+  return problem === "unavailable" || problem === "rate_limited"
+    ? "Sonos isn't answering right now, so I can't play there. Try again in a moment."
+    : sonosProblemMessage(problem);
+}
+
 async function loadSonos(scope: KioskScope) {
   const config = sonosConfig();
   if (!config) return null;
   const state = await getSonosState(scope.householdId, config, sonosTokenStore).catch(() => null);
   return state && !state.error ? { config, state } : null;
+}
+
+/**
+ * Sonos for finding a named place. Like loadSonos, but through a short Sonos outage or rate limit it
+ * still has the rooms Sonos listed last time (getSonosState keeps them), so a named room is found
+ * rather than "can't see" (lib/voiceSonosRooms.ts). `down`: why Sonos itself can't be used right now.
+ */
+async function loadSonosForPlace(scope: KioskScope): Promise<{
+  sonos: Awaited<ReturnType<typeof loadSonos>>;
+  rooms: SonosRoomState[];
+  groups: SonosGroupStateT[];
+  down: SonosProblem | null;
+}> {
+  const config = sonosConfig();
+  if (!config) return { sonos: null, rooms: [], groups: [], down: null };
+  const state = await getSonosState(scope.householdId, config, sonosTokenStore).catch(() => null);
+  if (!state) return { sonos: null, rooms: [], groups: [], down: "unavailable" };
+  if (!state.error) return { sonos: { config, state }, rooms: state.rooms, groups: state.groups, down: null };
+  return { sonos: null, rooms: state.rooms, groups: state.groups, down: state.error.problem };
 }
 
 /**
