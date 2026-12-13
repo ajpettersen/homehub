@@ -5,6 +5,7 @@ import { Link } from "wouter";
 import { AlertTriangle, Loader2, Settings as SettingsIcon, Trophy } from "lucide-react";
 import { useGetMe, getGetMeQueryKey } from "@workspace/api-client-react";
 import type { KioskFantasy, KioskFantasyEntry } from "@/components/kiosk/KioskFantasy";
+import { settingsLink } from "@/lib/settingsLinks";
 
 // The kids' ESPN fantasy teams, as the wall screen's Kids → Teams section shows them,
 // through /api/app/teams (read-only, same server code). The sidebar only
@@ -152,7 +153,7 @@ export default function TeamsPage() {
         </div>
         {canSetUp && (
           <Link
-            href="/settings?section=fantasy"
+            href={settingsLink("connections", "fantasy")}
             className="inline-flex min-h-10 items-center gap-2 self-start rounded-xl border border-border bg-card px-3 text-sm font-semibold text-muted-foreground shadow-sm transition-colors hover:border-primary/30 hover:text-primary sm:self-auto"
           >
             <SettingsIcon className="h-4 w-4" /> Team settings
@@ -168,7 +169,7 @@ export default function TeamsPage() {
         <div className="rounded-2xl border border-dashed border-border bg-card px-6 py-12 text-center">
           <Trophy className="mx-auto mb-3 h-10 w-10 text-muted-foreground/50" />
           <p className="font-serif text-xl font-bold text-foreground">No teams picked yet</p>
-          <p className="mt-1 text-sm text-muted-foreground">A household admin can pick each kid's team in Settings → Fantasy teams.</p>
+          <p className="mt-1 text-sm text-muted-foreground">A household admin can pick each kid's team in Settings → Connections → ESPN fantasy.</p>
         </div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">

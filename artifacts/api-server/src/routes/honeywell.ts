@@ -303,7 +303,7 @@ router.post("/honeywell/connection/start", (req, res) => {
 
 // Resideo sends the browser back here (the callback URL) after the parent says yes or no.
 router.get("/honeywell/callback", async (req, res) => {
-  const back = (result: string) => res.redirect(303, `/settings?section=thermostats&honeywell=${encodeURIComponent(result)}`);
+  const back = (result: string) => res.redirect(303, `/settings/connections?honeywell=${encodeURIComponent(result)}#thermostats`);
   const state = typeof req.query.state === "string" ? req.query.state : "";
   const entry = state ? pending.get(state) : undefined;
   if (state) pending.delete(state);

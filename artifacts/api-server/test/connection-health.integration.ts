@@ -17,7 +17,7 @@ import { activityText } from "../src/lib/householdActivity";
 const ids = CONNECTION_CHECKS.map(entry => entry.id);
 assert.equal(new Set(ids).size, ids.length, "ids are unique");
 for (const entry of CONNECTION_CHECKS) {
-  assert.match(settingsHref(entry.settingsSection), /^\/settings\?section=[a-z-]+$/, entry.id);
+  assert.match(settingsHref(entry.settingsSection), /^\/settings\/[a-z-]+#[a-z-]+$/, entry.id);
 }
 for (const id of ["spotify", "sonos", "sonos-relay", "ecobee", "honeywell", "simplisafe", "ring", "hatch", "calendars", "espn"]) {
   assert.ok(ids.includes(id), `${id} is checked`);
@@ -25,7 +25,7 @@ for (const id of ["spotify", "sonos", "sonos-relay", "ecobee", "honeywell", "sim
 
 // One check throwing never hides the others; messages fill in; "update" doesn't touch the screen.
 const fake = (id: string, result: Awaited<ReturnType<ConnectionCheck["check"]>> | Error, screenFeature: ConnectionCheck["screenFeature"] = "music"): ConnectionCheck => ({
-  id, label: id.toUpperCase(), settingsSection: "music", screenFeature,
+  id, label: id.toUpperCase(), settingsSection: "music#spotify", screenFeature,
   check: async () => { if (result instanceof Error) throw result; return result; },
 });
 const errors: string[] = [];
@@ -58,7 +58,7 @@ class Rollback extends Error {}
 const schemaName = `connhealth_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const migration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0080_household_activity.sql"), "utf8");
 const problem = (id: string, kind: ConnectionProblem["problem"] = "reconnect"): ConnectionProblem => ({
-  id, label: id === "spotify" ? "Spotify" : "Hatch", problem: kind, message: "", settingsSection: id === "spotify" ? "music" : "kids-alarms", screenFeature: null,
+  id, label: id === "spotify" ? "Spotify" : "Hatch", problem: kind, message: "", settingsSection: id === "spotify" ? "music#spotify" : "connections#hatch", screenFeature: null,
 });
 
 try {
@@ -81,7 +81,7 @@ try {
     assert.equal(now.length, 1, "no repeats while it stays broken");
     assert.equal(now[0].actorLabel, "Spotify");
     assert.equal(now[0].audience, "adults");
-    assert.equal(now[0].link, "/settings?section=music");
+    assert.equal(now[0].link, "/settings?section=spotify");
     assert.equal(now[0].detail, "reconnect");
     const firstId = now[0].id;
 
@@ -132,7 +132,7 @@ try {
     await tx.execute(sql.raw("UPDATE ecobee_connections SET needs_reconnect = true WHERE household_id = 1"));
     for (let i = 0; i < 3; i++) {
       const found = await thermostatRun();
-      assert.deepEqual(found.map(p => [p.id, p.problem, p.message, p.settingsSection]), [["ecobee", "reconnect", "ecobee needs you to sign in again", "thermostats"]]);
+      assert.deepEqual(found.map(p => [p.id, p.problem, p.message, p.settingsSection]), [["ecobee", "reconnect", "ecobee needs you to sign in again", "connections#thermostats"]]);
     }
     let thermostatRows = await rows();
     assert.equal(thermostatRows.length, 1, "a lost ecobee sign-in is exactly one alert, however often the check runs");

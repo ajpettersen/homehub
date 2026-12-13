@@ -115,7 +115,7 @@ const exposed = JSON.stringify([parseSubscriptions(SUBSCRIPTIONS).map(({ place, 
 for (const secret of ["aa11", "1234ABCD", "Lake Rd", "TRUSTME", "Grandma", "555-0100", "cam-1", "12345"]) {
   assert.ok(!exposed.includes(secret), `serials, addresses, the safe word, contacts, cameras and ids never leave the server: ${secret}`);
 }
-assert.match(simplisafeProblemMessage("reconnect"), /Settings → Cabin security/);
+assert.match(simplisafeProblemMessage("reconnect"), /Settings → Connections → Cabin security/);
 
 // ── the access token's account claim ──────────────────────────────────────────
 const jwt = (claims: object) => `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;

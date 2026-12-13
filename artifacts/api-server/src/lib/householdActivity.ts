@@ -64,8 +64,8 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "grocery.added": "/meals?view=shopping",
   "meal.planned": "/meals?view=meal-plan",
   "recipe.saved": "/meals?view=cookbook",
-  "reminder.voice": "/settings",
-  "reminder.kid": "/settings",
+  "reminder.voice": "/settings?section=reminders",
+  "reminder.kid": "/settings?section=reminders",
   "request.grocery": "/meals?view=shopping",
   "request.reward": "/kids?view=points",
   "camera.viewed": "/settings?section=ring",
@@ -235,7 +235,7 @@ export function activityText(item: {
     case "thermostat.low": return `${item.target ?? "a thermostat"} is down to ${item.detail ?? "a low temperature"}`;
     case "thermostat.high": return `${item.target ?? "a thermostat"} is up to ${item.detail ?? "a high temperature"}`;
     case "thermostat.offline": return item.detail === "sign-in"
-      ? `can't reach ${item.target ?? "the thermostats"}: reconnect in Settings → Thermostats`
+      ? `can't reach ${item.target ?? "the thermostats"}: reconnect in Settings → Connections → Thermostats`
       : `${item.target ?? "a thermostat"} hasn't reported for hours`;
     case "thermostat.ok": return `${item.target ?? "a thermostat"} is back to normal${item.detail ? ` (${item.detail})` : ""}`;
     // The actor is the service ("Spotify"); detail is the problem.

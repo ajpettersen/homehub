@@ -65,10 +65,10 @@ export function ecobeeProblemMessage(problem: EcobeeProblem): string {
     case "wrong_code": return "ecobee didn't accept that code. Try the newest one.";
     case "unsupported_mfa": return "Your ecobee account uses a two-step sign-in HomeHub can't answer (push or email). Switch it to an authenticator app or text message in the ecobee app, then try again.";
     case "login_changed": return "ecobee's sign-in page didn't work the way HomeHub expects. ecobee may have changed it; try again later.";
-    case "not_connected": return "ecobee isn't connected yet. A parent can connect it in Settings → Thermostats.";
-    case "reconnect": return "ecobee needs to be connected again. A parent can do that in Settings → Thermostats.";
+    case "not_connected": return "ecobee isn't connected yet. A parent can connect it in Settings → Connections → Thermostats.";
+    case "reconnect": return "ecobee needs to be connected again. A parent can do that in Settings → Connections → Thermostats.";
     case "rate_limited": return "ecobee asked us to slow down. The thermostat will update in a few minutes.";
-    case "read_only": return "ecobee was connected for reading only. A parent can reconnect it in Settings → Thermostats with \"Allow changing the temperature\" ticked.";
+    case "read_only": return "ecobee was connected for reading only. A parent can reconnect it in Settings → Connections → Thermostats with \"Allow changing the temperature\" ticked.";
     case "refused": return "The ecobee thermostat didn't accept that change.";
     case "unavailable": return "The ecobee thermostat isn't available right now.";
   }

@@ -281,7 +281,7 @@ export function FantasyTab({ fantasy, kit }: { fantasy: KioskFantasy; kit: Kiosk
   })), [entry, rowHeight]);
 
   if (!entry) {
-    return <section className={`rounded-[1.75rem] px-6 py-5 text-lg text-muted-foreground ${GLASS}`}>No teams yet. A parent can add them in HomeHub Settings → Fantasy teams.</section>;
+    return <section className={`rounded-[1.75rem] px-6 py-5 text-lg text-muted-foreground ${GLASS}`}>No teams yet. A parent can add them in HomeHub Settings → Connections → ESPN fantasy.</section>;
   }
 
   // Portrait: picker, scoreboard, then starters below. Landscape: picker and

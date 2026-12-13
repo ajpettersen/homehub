@@ -1321,7 +1321,7 @@ router.post("/admin/family-members/merge-adults", async (req, res) => {
       return;
     }
     if (result.status !== "ok") {
-      res.status(409).json({ error: result.status === "blocked" ? result.plan.blockers[0] : "Both adults now have a sign-in; use Settings → Merge duplicates" });
+      res.status(409).json({ error: result.status === "blocked" ? result.plan.blockers[0] : "Both adults now have a sign-in; use Settings → Family & people → Merge duplicates" });
       return;
     }
     res.json({

@@ -264,7 +264,7 @@ export function changeProblemMessage(problem: ChangeProblem): string {
     case "mode_changed": return "The thermostat's mode was changed since this page loaded. Reload and try again.";
     case "read_only": return ecobeeProblemMessage("read_only");
     case "refused": return "The thermostat didn't accept that change.";
-    case "reconnect": return "The thermostat needs to be connected again. A parent can do that in Settings → Thermostats.";
+    case "reconnect": return "The thermostat needs to be connected again. A parent can do that in Settings → Connections → Thermostats.";
     case "rate_limited": return "Too many changes. Wait a few minutes and try again.";
     case "unavailable": return "Couldn't reach the thermostat. Try again in a minute.";
   }

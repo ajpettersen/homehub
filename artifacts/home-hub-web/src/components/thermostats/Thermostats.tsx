@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { AlertTriangle, CalendarClock, Droplets, Loader2, Minus, Plus, Thermometer, WifiOff } from "lucide-react";
+import { settingsLink } from "@/lib/settingsLinks";
 
 /** One thermostat as /api/thermostats returns it. */
 export interface ThermostatReading {
@@ -287,7 +288,7 @@ export function HomeThermostats({ className = "" }: { className?: string }) {
         <h2 className="flex items-center gap-2 text-2xl font-serif font-semibold">
           <Thermometer className="h-5 w-5 text-primary" /> Thermostats
         </h2>
-        <Link href="/settings?section=thermostats" className="text-sm font-semibold text-muted-foreground hover:text-foreground">Settings</Link>
+        <Link href={settingsLink("connections", "thermostats")} className="text-sm font-semibold text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
       <ThermostatList snapshot={snapshot} onChanged={replaceReading} />
     </section>

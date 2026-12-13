@@ -148,6 +148,7 @@ function AuthenticatedApp() {
             <Redirect to="/tasks?view=maintenance&preview=1" />
           </Route>
           <Route path="/settings" component={Settings} />
+          <Route path="/settings/:group" component={Settings} />
           <Route path="/kitchen-setup" component={KitchenSetup} />
           <Route path="/people" component={People} />
           <Route component={NotFound} />
@@ -175,6 +176,7 @@ function AuthenticatedApp() {
             <Redirect to="/tasks?view=maintenance" />
           </Route>
           <Route path="/settings" component={Settings} />
+          <Route path="/settings/:group" component={Settings} />
           <Route path="/setup" component={SetupRerun} />
           <Route path="/kitchen-setup" component={KitchenSetup} />
           <Route path="/people" component={People} />

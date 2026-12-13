@@ -88,7 +88,7 @@ for (const secret of ["LCC-B82CA00245E5", "B82CA00245E5", "559589", "Lake Rd"]) 
 }
 assert.deepEqual(parseHoneywellLocations(null), []);
 assert.deepEqual(parseHoneywellLocations({ error: "x" }), []);
-assert.match(honeywellProblemMessage("reconnect"), /Settings → Thermostats/);
+assert.match(honeywellProblemMessage("reconnect"), /Settings → Connections → Thermostats/);
 
 // ── against a pretend Resideo server ──────────────────────────────────────────
 type Call = { method: string; path: string; query: URLSearchParams; auth: string | null; body: URLSearchParams | null };

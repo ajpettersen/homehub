@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { AlertTriangle, BellRing, Loader2, MonitorSmartphone, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { settingsLink } from "@/lib/settingsLinks";
 
 // Thermostat alerts in the signed-in app: a banner (Home), and Settings →
 // Thermostats for the limits and the wall screen's main thermostat. The server
@@ -72,7 +73,7 @@ export function ThermostatAlertBanner({ className = "" }: { className?: string }
           </li>
         ))}
       </ul>
-      <Link href="/settings?section=thermostats" className="mt-2 inline-block text-sm font-semibold text-destructive underline">Thermostats</Link>
+      <Link href={settingsLink("connections", "thermostats")} className="mt-2 inline-block text-sm font-semibold text-destructive underline">Thermostats</Link>
     </div>
   );
 }
