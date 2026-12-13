@@ -236,15 +236,27 @@ router.post("/rentals/calendars", async (req, res) => {
       res.status(400).json({ error: "HomeHub couldn't read that calendar.", problem: tried.problem });
       return;
     }
-    const [calendar] = await db.insert(rentalCalendarsTable).values({
-      householdId: scope.householdId,
-      propertyId,
-      label,
-      urlEncrypted: sealRentalLink({ householdId: scope.householdId, propertyId, url }),
-      sourceHost: sourceHostOf(url),
-      lastAttemptAt: new Date(),
-      lastSyncedAt: new Date(),
-    }).returning();
+    // Counted again under a per-property lock, so parallel adds can't pass the limit.
+    const calendar = await db.transaction(async tx => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`rental-calendars:${propertyId}`}))`);
+      const [{ value: now }] = await tx.select({ value: count() }).from(rentalCalendarsTable)
+        .where(eq(rentalCalendarsTable.propertyId, propertyId));
+      if (now >= MAX_CALENDARS_PER_PROPERTY) return null;
+      const [row] = await tx.insert(rentalCalendarsTable).values({
+        householdId: scope.householdId,
+        propertyId,
+        label,
+        urlEncrypted: sealRentalLink({ householdId: scope.householdId, propertyId, url }),
+        sourceHost: sourceHostOf(url),
+        lastAttemptAt: new Date(),
+        lastSyncedAt: new Date(),
+      }).returning();
+      return row;
+    });
+    if (!calendar) {
+      res.status(400).json({ error: `A property can have up to ${MAX_CALENDARS_PER_PROPERTY} calendars.` });
+      return;
+    }
     await applyStays(calendar, tried.stays, dateInMaintenanceTimeZone(timeZone));
     res.status(201).json({
       calendar: calendarStatus(calendar),
