@@ -131,7 +131,7 @@ final class Updates {
         PendingIntent tap = PendingIntent.getActivity(context, 2, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         manager.notify(2, new android.app.Notification.Builder(context, CHANNEL)
                 .setContentTitle("HomeHub update available")
-                .setContentText("Hold the volume-down button for 2 seconds, then tap Update.")
+                .setContentText("Hold the top-right corner of the screen for 5 seconds (or volume-down for 2), then tap Update.")
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentIntent(tap)
                 .setAutoCancel(true)
