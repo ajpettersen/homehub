@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Bus, CalendarClock, X } from "lucide-react";
 import { announce } from "@/lib/kioskAudio";
 import { personStyle } from "@/lib/personColors";
@@ -119,9 +119,25 @@ export function DepartureTakeover({ departures, today, now, compact = false }: {
   return <TakeoverView active={active} compact={compact} onClose={() => setDismissed(today, active.key, true)} />;
 }
 
-function TakeoverView({ active, compact, onClose }: { active: ActiveDeparture; compact: boolean; onClose: () => void }) {
+function TakeoverView({ active, compact, onClose: close }: { active: ActiveDeparture; compact: boolean; onClose: () => void }) {
   const urgent = active.state !== "later";
   const people = active.departure.people ?? [];
+  // It can open over a sheet someone is typing in (Notes, Grocery ask). Take the
+  // focus off that field so the tablet's keyboard drops and keys don't land in a
+  // hidden box, and hand it back when the countdown closes, text untouched.
+  const typingIn = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused !== document.body) {
+      typingIn.current = focused;
+      focused.blur();
+    }
+  }, []);
+  const onClose = () => {
+    close();
+    const field = typingIn.current;
+    if (field?.isConnected) field.focus({ preventScroll: true });
+  };
   return (
     <div
       role="dialog"
@@ -138,19 +154,20 @@ function TakeoverView({ active, compact, onClose }: { active: ActiveDeparture; c
       >
         <X className="h-6 w-6" aria-hidden="true" /> Close
       </button>
-      <div className={`flex max-w-full items-center gap-4 ${compact ? "text-3xl" : "text-5xl"} font-medium`}>
-        <Bus className={`shrink-0 ${compact ? "h-9 w-9" : "h-14 w-14"} ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
-        <span className="min-w-0 truncate">{active.departure.name}</span>
-      </div>
+      {/* A long name wraps to two lines at most (the icon flows with the first), never one cut-off line. */}
+      <p className={`line-clamp-2 max-w-full break-words leading-tight ${compact ? "text-3xl" : "text-5xl"} font-medium`}>
+        <Bus className={`mr-4 inline-block h-[1.1em] w-[1.1em] align-[-0.2em] ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
+        {active.departure.name}
+      </p>
       {/* Huge, but always inside the screen: sized from both the width and the height. */}
-      <p className="font-serif text-[min(24vw,36vh)] font-medium leading-none tabular-nums">
+      <p className="font-serif text-[min(30vw,36vh)] font-medium leading-none tabular-nums">
         {active.state === "now" ? "Now!" : countdownClock(active.msLeft)}
       </p>
       <p className={`${compact ? "text-xl" : "text-3xl"} ${urgent ? "" : "text-muted-foreground"}`}>
         {active.state === "now" ? `Time to go: ${clockText(active.departure.time)}` : `Leaves at ${clockText(active.departure.time)}`}
       </p>
       {people.length > 0 && (
-        <ul className="flex max-w-full flex-wrap justify-center gap-3 overflow-hidden" style={{ maxHeight: compact ? 44 : 56 }} aria-label="For">
+        <ul className="flex max-w-full flex-wrap justify-center gap-3 overflow-hidden" style={{ maxHeight: compact ? 44 * 2 + 12 : 56 * 2 + 12 }} aria-label="For">
           {people.map(person => (
             <li key={person.name} style={personStyle(person.color)} className={`flex shrink-0 items-center rounded-full px-5 ${compact ? "h-11 text-xl" : "h-14 text-2xl"}`}>
               <span className="max-w-[14rem] truncate">{person.name}</span>
@@ -178,11 +195,13 @@ export function DeparturePill({ departures, today, now, glass }: { departures: K
       <button
         type="button"
         onClick={() => setDismissed(today, active.key, false)}
-        className={`flex h-12 min-w-0 max-w-md items-center gap-3 rounded-full px-5 active:opacity-80 ${glass} ${urgent ? AMBER : ""}`}
+        className={`flex h-12 min-w-0 max-w-xl items-center gap-2 rounded-full px-5 active:opacity-80 ${glass} ${urgent ? AMBER : ""}`}
         aria-label={`${departureText(active)}: show the countdown`}
       >
         <Bus className={`h-5 w-5 shrink-0 ${urgent ? "" : "text-primary"}`} aria-hidden="true" />
-        <span className="min-w-0 truncate text-lg font-medium">{departureText(active)}</span>
+        {/* A long name is cut short; how long is left never is. */}
+        <span className="min-w-0 truncate text-lg font-medium">{active.departure.name}</span>
+        <span className="shrink-0 text-lg font-medium tabular-nums">{active.state === "now" ? "now!" : `in ${active.minutesLeft} min`}</span>
         <span className={`shrink-0 tabular-nums ${urgent ? "" : "text-muted-foreground"}`}>{clockText(active.departure.time)}</span>
       </button>
     </div>
