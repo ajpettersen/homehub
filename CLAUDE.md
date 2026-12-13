@@ -89,8 +89,17 @@ own. Things to know:
 
 ## Wall screen (`/kiosk`)
 
-A read-only, portrait, touch-first display for a screen mounted in the house
+A read-only, touch-first display for a screen mounted in the house
 (`pages/Kiosk.tsx`, `routes/kiosk.ts`, `lib/kioskAccess.ts`, `lib/kioskFeeds.ts`).
+The real one is a Lenovo Idea Tab Pro 12.7" in a wooden frame in the
+kitchen, used **in landscape** since 2026-12-11: design and review at
+1472×920 first, then portrait, laptop and monitor.
+**Keep it uncluttered.** The owner asked (2026-12-13) that the wall screen
+not get busy: new features go in the signed-in app unless he asks for them
+on the wall, something new should replace something rather than add to it,
+and time-bound things (leaving, a routine starting, rain, a thermostat
+alert) arrive as pop-ups that go away rather than living on Home. Say so
+before adding anything to the wall screen.
 It has no sign-in. It is "paired" once with a secret key, which hands the
 browser a signed, HttpOnly cookie that lasts a year. `/api/kiosk/*` is mounted
 *before* `requireApprovedHousehold`, so it must stay limited to showing things
@@ -156,6 +165,15 @@ a browser signed in to the app. Railway env vars:
   splits longer lists into pages with Back/Next. Rows have fixed heights for
   that, so keep them fixed (truncate text rather than wrap). The background
   photo or preset covers the whole screen behind frosted-glass cards.
+- **Tapping the tab you're on takes it back to its top view** (PR #155): the
+  tab is remounted (`KioskTabBoundary` key `${tab}:${tabReset}`), so Home
+  closes the thermostats view and the message board, Kids goes back to
+  Chores, Calendar to this week, Music to its Home page (the player lives
+  outside the tabs, so music keeps playing). The 2-minute idle timer runs on
+  Home too (`idleBackToHome` in `components/kiosk/kioskTabReset.ts`, test
+  `test:kiosk-tab-reset`). Any new sub-view must be reachable back this way;
+  a thermostat pop-up opens the view through `thermostatsWanted`, which Home
+  acknowledges, not a counter (a remount would reopen it).
 - **A tab that crashes stays in its tab** (`KioskTabBoundary`, around the
   tab content in `Kiosk.tsx`): a fixed-height "This didn't load. Tap to try
   again" card instead of a white screen. The one that happened (2026-12-12)
@@ -217,13 +235,30 @@ a browser signed in to the app. Railway env vars:
   and the screen shows work ones quieter (a briefcase, a muted title, the
   calendar's colour kept). Home gives today's family things its limited rows
   first; work fills in only if there's room, otherwise "+N work".
-- **Home is a glance that fills the screen** (`HomeTab` in `pages/Kiosk.tsx`):
-  clock, date and weather (`HomeHero`, sized in container units so a quiet
-  day gets a bigger clock instead of empty glass), running timers, "Coming
-  up" (today, then tomorrow), dinner and chores, the forecast. Heights are
-  fixed and handed out by priority in that order; whatever is left grows the
-  clock. Wide screens put the clock column beside "Coming up"; timers then
-  run along the bottom. Other tabs keep the slim `TopBar`.
+- **Home is a calm glance that fills the screen** (`HomeTab` in
+  `pages/Kiosk.tsx`; PRs #150 and #152, 2026-12-13). Landscape:
+  - left: clock, date and weather (`HomeHero`, sized in container units so
+    spare height grows the clock), the nearest countdown as one line under
+    it (`countdownLine`), at most two small pills (bus, routine, thermostat),
+    then the **Today** card: dinner as one line and today's chores with Done,
+    kids taking turns oldest first, "+N more" opening Kids;
+  - right: the **School today** card on school mornings (below), then
+    **Coming up** (today, then tomorrow) with as many fixed rows as fit
+    (`HOME_COMING_UP_MAX` is Infinity) down to the column's bottom; a reminder
+    that's due shows only in its banner, never also as a row;
+  - bottom: tiles sharing one row evenly; a lone tile sits under whichever
+    column has room. Music only while something is playing; the thermostat;
+    no grocery tile (grocery asks live in Kids).
+  The forecast card shows only when rain, snow or a big swing is coming.
+  An empty day stretches Today across the width. Other tabs keep the slim
+  `TopBar`. Nothing time-bound gets a permanent line any more: see pop-ups.
+- **Pop-ups** (`lib/kioskPopups.ts`, `components/kiosk/KioskPopups.tsx`):
+  a thermostat alert, a routine starting, leaving for an event and rain
+  coming each appear once at the top, chime once (never 10 pm–6 am), can be
+  dismissed, and leave at most a pill afterwards. What was shown is kept per
+  day in localStorage. The bus/leave countdown is still the full-screen
+  `DepartureTakeover`. The old "now" strip (`lib/kioskHomeNow.ts`) keeps only
+  what to wear.
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
   migration 0065): a second AI pass (same model, batches of 40 from one
   calendar, 12 calls a day per household, 100 server-wide) reads the title,
@@ -278,14 +313,33 @@ a browser signed in to the app. Railway env vars:
   are cached and upstream calls capped per minute for the whole server. Test:
   `test:kiosk-radar`.
 - Weather shows only on Home (pictures plus one word, no rain percentages),
-  by part of day, plus an optional recess time with what to wear
-  (`components/kiosk/KioskWeather.tsx`). School lunch comes from Nutrislice
+  by part of day (`components/kiosk/KioskWeather.tsx`).
+- **School today card** (`components/kiosk/schoolMorning.ts`,
+  `KioskSchoolMorning.tsx`): on school days only, from **1 hour before a
+  kid's morning departure until it leaves** (their own departure, else the
+  household's morning one; no morning departure means no card). It shows
+  today's lunch once per menu (a menu labelled with several kids, like
+  "Holden/Brody/Daphne", once; a menu named for one kid on that kid's row),
+  each kid's recess weather ("Recess 11:30 · 30°, feels like 24°"), and what
+  to wear in its header. Recess times are per kid, up to two each
+  (Settings → Calendar & weather, `kiosk_school_settings.kid_recesses`,
+  migration 0099, `PUT /api/household/kiosk-school/kid-recesses`); a kid
+  with none uses the household's older single recess time. Outside the
+  window lunch is off Home (the Meals tab and voice still have it).
+- **School days** are decided in one place, `isSchoolDay`
+  (`components/kiosk/KioskLunch.tsx`): a weekday, no all-day "no school" or
+  break event on the family calendar, the school calendar's dates (below),
+  and, when a lunch menu is read, lunch on the menu. Use it for anything
+  school-day-only.
+- School lunch comes from Nutrislice
   (`lib/schoolLunch.ts`, `kiosk_school_settings`, migration 0066): a parent
   pastes a `<district>.nutrislice.com/menu/<school>/lunch` link, and only
   `*.api.nutrislice.com` week JSON is ever fetched, through the same
   `fetchPublicText` as calendars. Nutrislice weeks run Sunday to Saturday, and
-  a no-school day comes back with no items. The screen shows today's lunch
-  until 12:30 on school days (`components/kiosk/KioskLunch.tsx`).
+  a no-school day comes back with no items. Only `entree` items count as
+  main dishes, so a **breakfast** link reads as "no lunches": adding a
+  non-lunch menu says it's the breakfast menu and offers that school's lunch
+  link. On Home, lunch is on the School today card only.
   The Meals tab shows a "School lunch" line above the week on school days
   (`components/kiosk/KioskMealsLunch.tsx`): today's until 1 PM, then
   tomorrow's. Talk answers "what's for lunch at school" for free
@@ -374,16 +428,20 @@ Read-only on the wall screen: it gets them through `/api/kiosk/summary`.
   (again at 5 minutes), then flips to a full-screen minutes:seconds countdown
   (`DepartureTakeover`, z-[45]: under a ringing timer, the PIN pad and the
   camera view), amber at 5, "Now!" at 0, closing itself 3 minutes after. A
-  tap closes it for that departure; a pill (other tabs) or Home's now-strip
-  line brings it back. Said and dismissed are kept per day in localStorage.
+  tap closes it for that departure; a pill brings it back. Said and
+  dismissed are kept per day in localStorage.
+- **The school calendar** moves or skips departures that follow it (below,
+  "School calendar"): none on a no-school day, shifted on a late start with
+  a stated delay, skipped on a late start without one. A special date the
+  parent typed always wins.
 - **Leave by**: a parent's travel minutes per event series
   (`calendar_series_settings`, Settings → Calendar & weather list). Nothing
   is guessed: no travel time, no "Leave by". Events gain `travelMinutes`.
-  A now-strip line, not full-screen. No maps or traffic.
+  A pop-up on Home, not full-screen. No maps or traffic.
 - **Countdowns** (`kiosk_countdowns`, up to 30, past ones hidden and deleted
   on the next add) plus calendar events marked "count down to this" (same
-  series setting): the nearest as a now-strip line on Home, all of them in a
-  strip on Calendar. Calendar countdowns only reach events the feed already
+  series setting): the nearest as one line under Home's clock, all of them
+  in a strip on Calendar. Calendar countdowns only reach events the feed already
   has (14 days); further off, add a countdown by hand.
 - Voice: "when's the bus" / "when do we need to leave" is a free pattern
   (`departuresReply`); anything more ("…for hockey") goes to the AI, which
@@ -527,6 +585,41 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
 - General questions can be switched off in Settings → Voice
   (`kiosk_voice_settings`, migration 0048; until it's applied the default,
   on, is used).
+- **Online lookups, answer-only** (`lib/voiceWebLookup.ts`, PRs #149 and
+  #153; switch "Let Homie look things up online", `kiosk_voice_settings.web_lookups`,
+  migration 0100, on by default, works only while general questions are on).
+  The voice model gets a `look_up_online` tool that takes only a question;
+  the search is a **separate** OpenAI call whose only tool is the built-in
+  `web_search` (`search_context_size: "low"`), so nothing on a web page can
+  reach an action tool. Once a lookup is asked for, nothing else in that
+  request runs (enforced in `runVoiceAi`, not the prompt), and a web answer
+  is remembered for follow-ups only as a fixed placeholder, so the next
+  request can't act on web text either. Before it leaves: family names,
+  links, domains, emails and long numbers are stripped, and words from
+  calendar titles, reminders or chores that nobody said; no lookup after a
+  household read in the same request; only the date and an approximate town
+  go with it. Answers are one to three sentences, moderated like every
+  reply. Caps: `WEB_LOOKUP_LIMITS` (30 a day per household, 150 server-wide)
+  on top of `AI_LIMITS`, no retries, 15 s for the search inside a 20 s
+  request budget (7 s was too short: two-search questions like a team's
+  roster take 5.6–11 s). When a search starts, `/command` answers at once
+  with "Let me look that up." and an id; the screen says it, then fetches
+  the answer from `/api/kiosk/voice/lookup` (one use, same household,
+  expires in a minute), queued after the filler. A timeout says "That one's
+  taking too long to find. Try asking a simpler way." Logs carry `web` and
+  `webMs` only, never the question or answer.
+- **Reading more of the app** (`household_info` read tool,
+  `lib/voiceHouseholdReads.ts`): loaded only when a question needs it, at
+  most 3 reads a request, each limited to the screen's household with named
+  columns. It covers the grocery list, maintenance due in 14 days per
+  property, the cookbook (titles, plus ingredients and steps for tonight's
+  dinner or a recipe by name), rental stay dates and whether the cleaning is
+  done, wall-screen notes, Hatch alarms, kids' points and reward goals,
+  routines, and two weeks of school days. **Never**: babysitter contacts or
+  door/alarm codes, adults' own to-dos and workouts, cameras or Ring,
+  accounts, logins, emails, money or Settings (tested). Anyone in the kitchen
+  can ask when rental guests arrive, which tells them when the cabin is
+  empty: the owner chose to keep that (2026-12-13). No new action tools.
 - The screen speaks (replies, reminders, timers) in an OpenAI voice picked
   in Settings → Voice (`speech_voice`, migration 0054; `lib/voiceSpeech.ts`,
   `routes/kioskSpeech.ts`, `lib/kioskAudio.ts`). OpenAI's read-aloud models
@@ -737,9 +830,17 @@ as project manager; the helpers live in `.claude/agents/`:
 Ground rules: one agent at a time edits `pages/Kiosk.tsx`. Every agent works
 on its own branch and ends with a pull request; nobody merges or applies
 production migrations except the owner, or the project manager on the
-owner's say-so.
+owner's say-so. His standing say-so (2026-12-12): the project manager may
+merge reviewed pull requests that build cleanly, apply their additive
+migrations and release the tablet app without asking each time, and
+report afterwards. New wall-screen powers, privacy trade-offs, destructive
+or non-additive database changes, anything that could lock someone out,
+and anything a reviewer calls the owner's decision still go to him first.
 
 ## Hatch alarms (Kids → Alarms)
+
+The wall screen's summary no longer carries alarms (it never showed them;
+removed in PR #150). Homie can read them through `household_info`.
 
 Read-only so far. Hatch has no public API; `lib/hatchClient.ts` is a port of the
 community library `dahlb/hatch_rest_api` (check it first if Hatch changes
@@ -1660,6 +1761,89 @@ One shopping list covers every store: each item has a store
   list's store"), so an empty store can come to mean "Any store". It does the
   seed and that backfill only when it creates the table; a rerun changes
   nothing.
+
+## Quick setup: maintenance and chores (`/home-setup`)
+
+A question-driven setup any household can run at any time (`pages/HomeSetup.tsx`,
+`components/home-setup/`, `routes/homeSetup.ts`, `lib/homeSetup*.ts`,
+`home_setup_answers`, migration 0096; PR #146). Reached from a Quick setup
+button on Maintenance and Chores and from Settings. Parents only.
+
+- Tap-to-choose questions about each home (type, age, heating and cooling
+  with filter sizes, water heater, well or septic, outdoor jobs, appliances,
+  detectors, cars with the main home) and each kid (age-appropriate chores
+  pre-ticked, how often, points or pay). A **cabin** step asks whether the
+  place is opened and closed each year, about propane, dock or boat lift,
+  roof snow and mice, and whether it's rented out; answering "another
+  place" creates a cabin property once (never two).
+- Answers become a list from a built-in catalogue (`homeSetupCatalog.ts`):
+  how often, the season or month, a category, adjusted for climate. A
+  review screen groups it by area; items can be unticked or edited, and one
+  button adds them, each on its own property. Anything the household
+  already has (similar title, `homeSetupMatch.ts`) is skipped and shown.
+- Adding is one transaction and safe to retry (`last_add_request_id`), like
+  `routes/onboarding.ts`. No AI. Turnover cleanings are left to rental
+  calendars; the only cleaning item is an optional deep clean.
+- Tests: `test:home-setup` (catalogue and answers) and the Postgres
+  integration test.
+
+## Rental calendars and turnover cleanings (Maintenance → a cabin)
+
+A rental listing's calendar export (Airbnb, VRBO, any iCal link) tells
+HomeHub when guests check in and out; each guest stay gets a turnover
+cleaning on its checkout day (`routes/rentals.ts`, `lib/rentalCalendar.ts`,
+`lib/rentalTurnovers.ts`, `components/rentals/`, migration 0097; PR #145).
+**Signed-in app only, never the wall screen** (Homie can read stay dates,
+see Voice). Airbnb's host API is partner-only: never scrape it or sign in to it.
+
+- Settings → Connections → Rental calendars (parents only): up to 5 links
+  per property, each read once before it's saved; arrival and departure
+  times (default 4 pm / 11 am, since exports are dates only); a checklist
+  for every cleaning.
+- The link is a secret: stored encrypted (purpose `rental-calendar-link-v1`),
+  bound to its household and property, never sent back or logged; only its
+  host is kept in the clear. Fetched only through the calendar feeds' safe
+  fetcher. Kept per stay: dates, reserved or blocked, and a hash of the
+  event's UID. **Never** the reservation code, link or guest phone digits.
+- Maintenance → the cabin shows a Turnover cleanings card: overdue, today
+  and upcoming, each with when the next guests arrive, same-day turnovers
+  flagged, Mark done with an optional "who cleaned it", Undo, the checklist,
+  and the coming stays. The app's Home shows one line per rental when a
+  cleaning is due within a week.
+- A moved reservation moves its cleaning; a cancelled one drops it unless
+  it was already done. A failing read keeps the last good copy, shows why,
+  and after 6 hours raises the usual "sign in again" banner.
+- Cleaner accounts get nothing yet (403). Test: `test:rental-calendar`.
+
+## School calendar (Settings → Calendar & weather)
+
+The kids' school calendars decide which days have no school, a late start
+or an early release (`routes/schoolCalendar.ts`, `lib/schoolCalendar.ts`,
+`lib/schoolCalendars.ts`, `school_calendars`, migration 0098; PR #147).
+They are **never shown** on the wall screen; they only decide school days.
+
+- Up to 4 iCal or webcal links (one per school). Help text says where
+  district sites keep the Subscribe/iCal link; a pasted web page gets "that's
+  a page, not a calendar link". Never scrape HTML.
+- Stored and fetched like the wall screen's own calendars (encrypted, own
+  key purpose, never sent back, safe fetcher). The last good copy keeps only
+  dates and kinds, never titles. Settings previews what was understood
+  ("No school: Dec 21 – Jan 1…") so a parent can spot a miss.
+- The wall screen gets only `school.days` (date, kind, time, delay) from
+  yesterday to two weeks ahead; `isSchoolDay` uses them.
+- Departures named school, bus, carpool or drop-off follow it unless a
+  parent switches one (`departure_rules`): none on a no-school day, shifted
+  by a stated late-start delay, skipped on a late start without one; early
+  release changes nothing; a typed special date wins.
+- Voice: "is there school tomorrow?" is a free pattern (topic `school_day`),
+  and the AI sees today's and tomorrow's school status.
+- Repeating events: `lib/icalRepeats.ts` (shared with `lib/kioskFeeds.ts`,
+  PR #148) refuses events that repeat hourly or several times a day before
+  expanding them, skips events with more than 1,000 excluded dates, and
+  expands at most 2,000 repeating events per read. It reads both rule
+  formats node-ical has used, so a library upgrade can't quietly switch the
+  check off (that happened once). An event like "Meds" at 8 and 8 no longer
+  shows on the wall screen.
 
 ## Meal & shopping setup (`/kitchen-setup`)
 
