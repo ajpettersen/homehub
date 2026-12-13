@@ -27,7 +27,7 @@ import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { EXPLICIT_LIMITS, forgetSearchCache } from "../lib/musicSearch";
 import { clearNotes, deleteNote, listNotes, notesEnabled, notesNeedMigration, setNotesEnabled } from "../lib/kioskNotes";
-import { VoiceSettingsNeedMigration, getVoiceSettings, saveVoiceGeneralQuestions, saveVoiceSpeechVoice } from "../lib/kioskVoiceSettings";
+import { VoiceSettingsNeedMigration, WebLookupsNeedMigration, getVoiceSettings, saveVoiceGeneralQuestions, saveVoiceSpeechVoice, saveVoiceWebLookups } from "../lib/kioskVoiceSettings";
 import { SAMPLE_LINE, SPEECH_VOICES, isSpeechVoice } from "../lib/voiceSpeech";
 import { SPEECH_SAMPLE_LIMITS } from "../lib/voiceLimits";
 import { sendSpeech, speakLine } from "./kioskSpeech";
@@ -739,7 +739,7 @@ router.get("/household/kiosk-voice", async (req, res) => {
   }
 });
 
-/** PUT /api/household/kiosk-voice {generalQuestions?, speechVoice?} — the wall screen's voice choices (admin only). */
+/** PUT /api/household/kiosk-voice {generalQuestions?, webLookups?, speechVoice?, defaultPlace?} — the wall screen's voice choices (admin only). */
 router.put("/household/kiosk-voice", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
@@ -747,20 +747,27 @@ router.put("/household/kiosk-voice", async (req, res) => {
     const generalQuestions = req.body?.generalQuestions;
     const speechVoice = req.body?.speechVoice;
     const hasGeneral = generalQuestions !== undefined;
+    const webLookups = req.body?.webLookups;
+    const hasWeb = webLookups !== undefined;
     const hasVoice = speechVoice !== undefined;
     const hasPlace = req.body?.defaultPlace !== undefined;
     const defaultPlace = hasPlace ? cleanPlaceName(req.body.defaultPlace) : null;
-    if ((!hasGeneral && !hasVoice && !hasPlace) || (hasGeneral && typeof generalQuestions !== "boolean") || (hasVoice && !isSpeechVoice(speechVoice)) || defaultPlace === undefined) {
-      res.status(400).json({ error: "Send { generalQuestions: true or false }, { speechVoice: one of the listed voices } and/or { defaultPlace: a room name or null }." });
+    if ((!hasGeneral && !hasWeb && !hasVoice && !hasPlace) || (hasGeneral && typeof generalQuestions !== "boolean") || (hasWeb && typeof webLookups !== "boolean") || (hasVoice && !isSpeechVoice(speechVoice)) || defaultPlace === undefined) {
+      res.status(400).json({ error: "Send { generalQuestions: true or false }, { webLookups: true or false }, { speechVoice: one of the listed voices } and/or { defaultPlace: a room name or null }." });
       return;
     }
     if (hasGeneral) await saveVoiceGeneralQuestions(scope.householdId, generalQuestions);
+    if (hasWeb) await saveVoiceWebLookups(scope.householdId, webLookups);
     if (hasVoice) await saveVoiceSpeechVoice(scope.householdId, speechVoice);
     if (hasPlace) await saveDefaultPlace(scope.householdId, defaultPlace);
     res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES, defaultPlace: await getDefaultPlace(scope.householdId) });
   } catch (err) {
     if (err instanceof DefaultPlaceNeedsMigration) {
       res.status(503).json({ error: "A default room needs a database update (migration 0062) first." });
+      return;
+    }
+    if (err instanceof WebLookupsNeedMigration) {
+      res.status(503).json({ error: "Looking things up online needs a database update (migration 0100) first." });
       return;
     }
     if (err instanceof VoiceSettingsNeedMigration) {

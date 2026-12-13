@@ -4,7 +4,8 @@ import { propertiesTable } from "./properties";
 
 // Rental turnovers (migration 0097): a rental listing's calendar export
 // (Airbnb, VRBO…) says when guests come and go; each guest stay carries its
-// turnover cleaning. Signed-in app only, never the wall screen.
+// turnover cleaning. Signed-in app only, except that the wall screen's voice
+// can read stay dates and whether cleaning is done (lib/voiceHouseholdReads.ts).
 
 /** Per property: arrival/departure times, its time zone, and the per-stay checklist. */
 export const rentalPropertiesTable = pgTable("rental_properties", {

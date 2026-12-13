@@ -4,7 +4,7 @@ import { Switch } from "@/components/ui/switch";
 import { WallScreenWakeSection } from "./WallScreenWakeSection";
 import { WallScreenDefaultPlace } from "./WallScreenDefaultPlace";
 
-type VoiceSettings = { generalQuestions: boolean; speechVoice: string; voices: string[] };
+type VoiceSettings = { generalQuestions: boolean; webLookups?: boolean; speechVoice: string; voices: string[] };
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
@@ -25,6 +25,7 @@ const VOICE_NOTES: Record<string, string> = {
 /** Settings → Voice (Wall screen group): the screen's speaking voice, and whether Talk answers general questions with AI. */
 export function WallScreenVoiceSection() {
   const [generalQuestions, setGeneralQuestions] = useState<boolean | null>(null);
+  const [webLookups, setWebLookups] = useState<boolean>(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [voices, setVoices] = useState<string[]>([]);
@@ -59,6 +60,7 @@ export function WallScreenVoiceSection() {
         const body = await response.json() as VoiceSettings;
         if (cancelled) return;
         setGeneralQuestions(body.generalQuestions);
+        setWebLookups(body.webLookups !== false);
         setVoices(Array.isArray(body.voices) ? body.voices : []);
         setSpeechVoice(body.speechVoice ?? null);
         savedVoice.current = body.speechVoice ?? null;
@@ -69,21 +71,25 @@ export function WallScreenVoiceSection() {
     return () => { cancelled = true; };
   }, []);
 
-  const change = async (value: boolean) => {
-    const before = generalQuestions;
-    setGeneralQuestions(value);
+  const change = async (field: "generalQuestions" | "webLookups", value: boolean) => {
+    const set = field === "generalQuestions" ? setGeneralQuestions : setWebLookups;
+    const before = field === "generalQuestions" ? generalQuestions : webLookups;
+    set(value);
     setBusy(true);
     setError(null);
     try {
       const response = await fetch("/api/household/kiosk-voice", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ generalQuestions: value }),
+        body: JSON.stringify({ [field]: value }),
       });
-      if (!response.ok) throw new Error();
-    } catch {
-      setGeneralQuestions(before);
-      setError("Couldn't save that. Please try again.");
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        throw new Error(response.status === 503 && body?.error ? body.error : "");
+      }
+    } catch (err) {
+      if (before !== null) set(before);
+      setError((err as Error).message || "Couldn't save that. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -245,8 +251,10 @@ export function WallScreenVoiceSection() {
       <p className="text-sm text-muted-foreground">
         Tap Talk on the wall screen to set timers, play music, check off chores, add a reminder or ask about the week.
         Simple commands are handled on their own. Anything else goes to AI, which sees the week's calendar, meals, chores,
-        reminders, weather and music, so it can answer things like "do we need to leave soon?". It can only do those same
-        wall screen actions. What people say is only remembered for two minutes, for follow-up questions.
+        reminders, weather and music, so it can answer things like "do we need to leave soon?". When asked, it can also read
+        the grocery list, maintenance due soon, the cookbook, rental guests' dates, the message board, Hatch alarms, kids'
+        points and routines. It never sees babysitter info, codes, anyone's own to-dos or workouts, cameras, accounts or money.
+        It can only do those same wall screen actions. What people say is only remembered for two minutes, for follow-up questions.
       </p>
       {generalQuestions === null && !error
         ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
@@ -255,17 +263,35 @@ export function WallScreenVoiceSection() {
             <span className="flex-1 space-y-1">
               <span className="block text-sm font-semibold">Answer general questions</span>
               <span className="block text-xs text-muted-foreground">
-                Short, kid-friendly answers to things like "how do you spell necessary" or "how many ounces in a cup". No web browsing; anything unsuitable is politely refused.
+                Short, kid-friendly answers to things like "how do you spell necessary" or "how many ounces in a cup". Anything unsuitable is politely refused.
               </span>
             </span>
             <Switch
               checked={generalQuestions}
               disabled={busy}
               aria-label="Answer general questions"
-              onCheckedChange={value => void change(value)}
+              onCheckedChange={value => void change("generalQuestions", value)}
             />
           </label>
         )}
+      {generalQuestions !== null && (
+        <label className="flex items-start gap-4 rounded-xl border border-border p-4">
+          <span className="flex-1 space-y-1">
+            <span className="block text-sm font-semibold">Let Homie look things up online</span>
+            <span className="block text-xs text-muted-foreground">
+              {generalQuestions
+                ? "For questions that need today's facts, like store hours, scores or how long to boil eggs. It only answers: nothing from the web can start a timer, play music or change anything. Short, kid-friendly answers; family names are never searched."
+                : "Needs \"Answer general questions\" on."}
+            </span>
+          </span>
+          <Switch
+            checked={webLookups && generalQuestions}
+            disabled={busy || !generalQuestions}
+            aria-label="Let Homie look things up online"
+            onCheckedChange={value => void change("webLookups", value)}
+          />
+        </label>
+      )}
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
       </section>
 
