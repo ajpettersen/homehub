@@ -26,6 +26,7 @@
     "test:passwords": "node ./test/run-test.mjs passwords.test.ts",
     "test:reminders": "node ./test/run-test.mjs reminders.test.ts",
     "test:voice-commands": "node ./test/run-test.mjs voice-commands.test.ts",
+    "test:voice-reminder-check": "node ./test/run-test.mjs voice-reminder-check.test.ts",
     "test:voice-ai": "node ./test/run-test.mjs voice-ai.test.ts",
     "test:voice-speech": "node ./test/run-test.mjs voice-speech.test.ts",
     "test:voice-duck": "node ./test/run-test.mjs voice-duck.test.ts",

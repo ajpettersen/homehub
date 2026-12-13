@@ -19,7 +19,7 @@ import { duckMusic, restoreMusic, type DuckOps } from "../lib/voiceDuck";
 import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
@@ -59,8 +59,9 @@ import {
   voiceNeedsAi,
   weatherWords,
 } from "../lib/voiceCommands";
-import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_GROCERY_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
-import { requestGroceryItem } from "../lib/kidScreenRequests";
+import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_GROCERY_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { checkVoiceReminderTitle } from "../lib/voiceReminderCheck";
+import { cleanScreenText, requestGroceryItem } from "../lib/kidScreenRequests";
 import { markChoreComplete } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
 import { countLiveReminders } from "./reminders";
@@ -371,7 +372,7 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
   }
 }
 
-async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }>, scope: KioskScope, today: string) {
+async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }>, scope: KioskScope, today: string, fromAi: boolean) {
   // One-off, today up to a week ahead; anything else never reaches the database.
   if (!Number.isInteger(action.day) || action.day < 0 || action.day > REMINDER_DAYS_AHEAD) {
     return { ok: false as const, reply: "From the wall screen I can set one-off reminders for the next week." };
@@ -380,10 +381,15 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
   // Same checks as a reminder added in Settings, always one-off and for everyone.
   const parsed = parseReminderInput({ title: action.title, time: action.time, onDate, days: 0, familyMemberId: null }, null);
   if (!parsed.ok) return { ok: false as const, reply: `Sorry, I couldn't add that reminder. ${parsed.error}` };
-  // Anyone at the screen can do this, so voice gets its own small daily allowance.
-  if (!takeVoiceSlot(VOICE_REMINDER_LIMITS, scope.householdId)) {
-    return { ok: false as const, reply: "That's enough new reminders from the wall screen for today. A parent can add more in the HomeHub app." };
-  }
+  // The title goes on the screen for everyone: moderated like a kid's typed one
+  // (the AI's own titles already were), and the day's allowance is used only
+  // once moderation has answered. Nothing is saved otherwise.
+  const checked = await checkVoiceReminderTitle(parsed.value.title, scope.householdId, texts => isFlagged(voiceAiClient, texts), {
+    alreadyModerated: fromAi,
+    // parseReminderInput already capped the length; this is cleanScreenText's links/markup/emoji check.
+    isPlain: title => cleanScreenText(title, title.length + 1) !== null,
+  });
+  if (!checked.ok) return { ok: false as const, reply: checked.reply };
   const existing = await countLiveReminders(scope.householdId, today);
   if (existing >= MAX_REMINDERS) {
     return { ok: false as const, reply: `There are already ${MAX_REMINDERS} reminders. Remove some in the HomeHub app first.` };
@@ -880,7 +886,7 @@ function remember(householdId: number, turn: VoiceTurn, now = Date.now()) {
 type Done = { action: Record<string, unknown>; reply: string; ok: boolean };
 
 /** Carries out one allowed action, with all its usual checks. */
-async function runOne(action: VoiceAction, scope: KioskScope, today: string, timeZone: string, nowTime: string, heard: string, lastPlace: string | null = null): Promise<Done> {
+async function runOne(action: VoiceAction, scope: KioskScope, today: string, timeZone: string, nowTime: string, heard: string, lastPlace: string | null = null, fromAi = false): Promise<Done> {
   switch (action.type) {
     case "timer.start":
     case "timer.cancel":
@@ -889,7 +895,8 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       // screen knows how much time is left, so it writes the reply itself.
       return { action, reply: timerReply(action), ok: true };
     case "reminder.add": {
-      const result = await addReminder(action, scope, today);
+      // fromAi: the AI step already moderated its title (lib/voiceAi.ts) before asking for this.
+      const result = await addReminder(action, scope, today, fromAi);
       return {
         action: result.ok ? { ...action, done: true, reminderId: result.id, onDate: result.onDate } : { ...action, done: false },
         reply: result.reply,
@@ -1164,7 +1171,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           if (action.type === "timer.start" && screenTimers >= MAX_SCREEN_TIMERS) {
             return { ok: false, result: "Not done: the screen already has the most timers it can run." };
           }
-          const outcome = await runOne(action, scope, today, timeZone, nowTime, heard, lastPlace);
+          const outcome = await runOne(action, scope, today, timeZone, nowTime, heard, lastPlace, true);
           if (action.type === "timer.start") screenTimers++;
           if (action.type === "timer.cancel") screenTimers = action.all ? 0 : Math.max(0, screenTimers - 1);
           done.push(outcome);
