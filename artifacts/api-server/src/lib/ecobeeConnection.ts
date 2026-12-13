@@ -1,4 +1,5 @@
 import { db, ecobeeConnectionsTable } from "@workspace/db";
+import { nullIfMissingTable, readStoredLogin } from "./dbErrors";
 import { and, eq } from "drizzle-orm";
 import { ECOBEE_TOKEN_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import type { EcobeeTokenStore } from "./ecobeeClient";
@@ -17,11 +18,12 @@ export interface EcobeeConnectionInfo {
 
 /** What Settings shows. Never includes the token. */
 export async function getEcobeeConnectionInfo(householdId: number): Promise<EcobeeConnectionInfo | null> {
-  const [row] = await db.select({
+  // Before the migration that adds this table: not connected, not an error.
+  const [row] = (await nullIfMissingTable(db.select({
     needsReconnect: ecobeeConnectionsTable.needsReconnect,
     allowChanges: ecobeeConnectionsTable.allowChanges,
     updatedAt: ecobeeConnectionsTable.updatedAt,
-  }).from(ecobeeConnectionsTable).where(eq(ecobeeConnectionsTable.householdId, householdId)).limit(1);
+  }).from(ecobeeConnectionsTable).where(eq(ecobeeConnectionsTable.householdId, householdId)).limit(1))) ?? [];
   return row ?? null;
 }
 
@@ -50,12 +52,13 @@ function sameLogin(householdId: number, version: unknown) {
 /** The database-backed token store the ecobee session uses. */
 export const ecobeeTokenStore: EcobeeTokenStore = {
   async load(householdId) {
-    const [row] = await db.select({
+  // Before the migration that adds this table: not connected, not an error.
+  const [row] = (await readStoredLogin(db.select({
       encryptedRefreshToken: ecobeeConnectionsTable.encryptedRefreshToken,
       needsReconnect: ecobeeConnectionsTable.needsReconnect,
       allowChanges: ecobeeConnectionsTable.allowChanges,
       updatedAt: ecobeeConnectionsTable.updatedAt,
-    }).from(ecobeeConnectionsTable).where(eq(ecobeeConnectionsTable.householdId, householdId)).limit(1);
+    }).from(ecobeeConnectionsTable).where(eq(ecobeeConnectionsTable.householdId, householdId)).limit(1))) ?? [];
     if (!row) return null;
     const refreshToken = decryptSecret(row.encryptedRefreshToken, sessionSecret(), ECOBEE_TOKEN_PURPOSE);
     // A token that won't decrypt (SESSION_SECRET changed) is as good as revoked.
