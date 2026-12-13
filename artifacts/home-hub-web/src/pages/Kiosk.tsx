@@ -13,6 +13,7 @@ import { presetFor, themeBackdropStyle, presetStyle, type KioskBackground } from
 import { applyTheme, themeById } from "@/lib/themes";
 import { kioskIsDark, type KioskDisplay } from "@/lib/kioskTheme";
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
+import { KioskRadarButton } from "@/components/kiosk/KioskRadar";
 import { KioskModeBar } from "@/components/kiosk/KioskModeBar";
 import { KIOSK_NAV, KIOSK_ROW, KIOSK_TAP, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
@@ -665,11 +666,14 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false }: {
 }) {
   const { weather } = summary;
   const canExit = useContext(ExitContext) !== undefined;
-  const label = modeLabel && <KioskModeBar exitHint={canExit} inHero />;
+  const label = modeLabel && <KioskModeBar exitHint={canExit} inHero={stacked ? "top" : "bottom"} />;
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
   // With no weather beside it, the clock can take more of the width.
   // Capped well below the old 18rem: big enough to read across the kitchen, not a poster.
-  const clock = stacked ? "min(47cqh, 30cqw, 9rem)" : `min(55cqh, ${weather ? 24 : 30}cqw, 10rem)`;
+  // The Radar button (fixed, ~114 px) beside the temperature takes width the clock would use: without the
+  // extra cap, "12:58 PM" and "-12°" on a 1280×600 window ran the clock under the weather.
+  const radarWidth = weather?.radar ? "calc(26cqw - 3rem), " : "";
+  const clock = stacked ? "min(47cqh, 30cqw, 9rem)" : `min(55cqh, ${weather ? 24 : 30}cqw, ${radarWidth}10rem)`;
   const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   const clockText = (
     <HoldToExit>
@@ -690,6 +694,8 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false }: {
               <WeatherPicture code={weather.code} isDay={weather.isDay} className="h-[2.6em] w-[2.6em] drop-shadow-md" />
               <span className="font-serif text-[2.4em] font-medium leading-none tabular-nums">{weather.temperatureF}°</span>
               <span className="min-w-0 truncate font-medium leading-snug">Now: {weatherWord(weather.code, weather.isDay)}<br />High {weather.highF}° · Low {weather.lowF}°</span>
+              {/* Only when the server says rain or storms are near; gone when the hero is too short for it. */}
+              <KioskRadarButton show={weather.radar} className="ml-[0.5em] [@container(max-height:180px)]:hidden" />
             </div>
           )}
         </div>
@@ -709,6 +715,8 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false }: {
               <div className="flex items-center gap-[0.4em]">
                 <WeatherPicture code={weather.code} isDay={weather.isDay} className="h-[3em] w-[3em] drop-shadow-md" />
                 <span className="font-serif text-[3.4em] font-medium leading-none tabular-nums">{weather.temperatureF}°</span>
+                {/* Beside the temperature (48 px, fits whenever the weather shows); only when rain or storms are near. */}
+                <KioskRadarButton show={weather.radar} className="ml-[0.6em]" />
               </div>
               <p className="mt-[0.3em] font-medium">Now: {weatherWord(weather.code, weather.isDay)}</p>
               <p className="font-medium text-white/85">High {weather.highF}° · Low {weather.lowF}°</p>
