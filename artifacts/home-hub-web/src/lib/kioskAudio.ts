@@ -105,10 +105,11 @@ interface AlarmPattern { everyMs: number; wave: OscillatorType; peak: number; be
 const ALARM_PATTERNS: Record<TimerAlarmSound, AlarmPattern> = {
   // What the alarm always was: four sharp beeps every 1.4 s.
   beep: { everyMs: 1_400, wave: "square", peak: 0.9, notes: [2093, 1760, 2093, 1760].map((frequency, index) => ({ at: index * 0.2, length: 0.14, frequency })) },
+  // Bell sounds: note plus its 0.25 overtone stays under the old beep's 0.9 peak (each strike fades fast, so overlaps add little).
   // A bright rising triad, every 2 s.
-  chime: { everyMs: 2_000, wave: "sine", peak: 0.9, bell: true, notes: [1046.5, 1318.51, 1567.98].map((frequency, index) => ({ at: index * 0.22, length: 1.1, frequency })) },
+  chime: { everyMs: 2_000, wave: "sine", peak: 0.72, bell: true, notes: [1046.5, 1318.51, 1567.98].map((frequency, index) => ({ at: index * 0.22, length: 1.1, frequency })) },
   // Two soft bell strikes with long tails, every 3 s.
-  bells: { everyMs: 3_000, wave: "sine", peak: 0.75, bell: true, notes: [{ at: 0, length: 2.2, frequency: 1318.51 }, { at: 0.6, length: 2.2, frequency: 1046.5 }] },
+  bells: { everyMs: 3_000, wave: "sine", peak: 0.68, bell: true, notes: [{ at: 0, length: 2.2, frequency: 1318.51 }, { at: 0.6, length: 2.2, frequency: 1046.5 }] },
   // A tone sliding up an octave and a half, twice.
   rising: { everyMs: 2_000, wave: "triangle", peak: 0.85, notes: [0, 0.8].map(at => ({ at, length: 0.65, frequency: 523.25, to: 1567.98 })) },
 };
