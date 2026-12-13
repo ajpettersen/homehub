@@ -6,8 +6,8 @@ const context = { summary: { today: "2026-12-13" }, now: new Date(), openTab: ()
 const Icon = () => null;
 const line = (key, priority) => ({ key, priority, Icon, text: key });
 
-// Nothing plugged in yet: no lines, no height.
-assert.deepEqual(HOME_NOW_SOURCES, []);
+// With nothing in the summary, no source has a line: no lines, no height.
+for (const source of HOME_NOW_SOURCES) assert.ok(Array.isArray(source(context)), "every source returns a list");
 assert.deepEqual(homeNowItems(context, 2), []);
 assert.equal(homeNowHeight(0, 12), 0);
 assert.equal(homeNowHeight(2, 12), 2 * HOME_NOW_ROW + 8 + 12);

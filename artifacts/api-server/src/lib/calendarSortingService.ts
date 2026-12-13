@@ -13,6 +13,7 @@ import { DEFAULT_THEME_ID, THEME_FAMILY_COLORS } from "./householdTheme";
 import { householdPeople, peopleAssigner, type HouseholdPerson } from "./calendarPeopleService";
 import { CALENDAR_WAIT_MS, getKioskCalendar, type KioskCalendarEvent } from "./kioskFeeds";
 import type { CalendarSource } from "./kioskFeedSettings";
+import { loadSeriesSettings, type SeriesSettings } from "./calendarSeriesSettings";
 
 /** How long the wall screen waits for the AI; later answers are used on its next refresh. */
 const SCREEN_SORT_WAIT_MS = 1_500;
@@ -197,6 +198,10 @@ export interface ScreenCalendarEvent {
   kind: EventKind;
   /** Who it's for, in their colours; empty for everyone or unknown. */
   people: EventPerson[];
+  /** A parent's travel time for this event's series ("Leave by 3:40"); null = none set. */
+  travelMinutes: number | null;
+  /** A parent marked this event's series "count down to this". */
+  countDown: boolean;
 }
 
 /**
@@ -214,11 +219,13 @@ export async function getWallScreenCalendar(
   waitMs = CALENDAR_WAIT_MS,
 ): Promise<{ events: ScreenCalendarEvent[]; errors: string[]; pending: string[] }> {
   const started = Date.now();
-  const [calendar, familyOnly, people, familyColor] = await Promise.all([
+  const [calendar, familyOnly, people, familyColor, seriesSettings] = await Promise.all([
     getKioskCalendar(sources, days, waitMs),
     getFamilyOnly(householdId),
     householdPeople(householdId).catch(() => [] as HouseholdPerson[]),
     getFamilyColor(householdId).catch(() => THEME_FAMILY_COLORS[DEFAULT_THEME_ID]),
+    // Travel times and countdowns are extras: without them the calendar still shows.
+    loadSeriesSettings(householdId).catch(() => new Map<string, SeriesSettings>()),
   ]);
   const remaining = () => waitMs - (Date.now() - started);
   // Stay inside the screen's overall wait where possible (PR #19: never sit on Loading).
@@ -234,6 +241,11 @@ export async function getWallScreenCalendar(
     .catch(() => shown.map(() => ({ memberIds: [] as number[], by: "none" as AssignedBy })));
 
   // "AJ" and "AJ Pettersen" show as one person until a parent merges them.
+  // Each shown event's series settings, by event id (merged events keep the first's id).
+  const settingsById = new Map(shown.flatMap(result => {
+    const found = seriesSettings.get(result.event.seriesKey);
+    return found ? [[result.event.id, found] as const] : [];
+  }));
   const shownPeople = collapseDuplicateParents(people);
   const byId = new Map(shownPeople.people.map(person => [person.id, person]));
   const merged = mergeDuplicates(shown.map((result, index) => ({
@@ -256,6 +268,8 @@ export async function getWallScreenCalendar(
     calendar: event.calendar,
     calendars: event.calendars,
     kind: event.kind,
+    travelMinutes: settingsById.get(event.id)?.travelMinutes ?? null,
+    countDown: settingsById.get(event.id)?.countDown ?? false,
     // The whole family shows once, in the Family colour; otherwise the main person comes first.
     people: isWholeFamily(event.people, shownPeople.people)
       ? [{ id: "family", name: "Family", color: familyColor, initials: "F" }]
@@ -279,6 +293,9 @@ export interface SortedEventSummary {
   seriesKey: string;
   people: number[];
   peopleBy: AssignedBy;
+  /** The series' travel time and countdown (calendarSeriesSettings.ts). */
+  travelMinutes: number | null;
+  countDown: boolean;
 }
 
 /** For Settings: how the next two weeks' events were sorted, one row per title and calendar. */
@@ -298,7 +315,10 @@ export async function listSortedEvents(householdId: number, sources: CalendarSou
   await Promise.all(hiddenFirst.filter(result => result.by === "parent").map(({ event }) =>
     calendarSorter.rememberExample(householdId, event.sortKey, { title: event.title, calendar: event.calendar })
       .catch(err => console.warn("Couldn't keep a corrected title", (err as { code?: string })?.code ?? (err as Error)?.name))));
-  const people = await householdPeople(householdId).catch(() => [] as HouseholdPerson[]);
+  const [people, seriesSettings] = await Promise.all([
+    householdPeople(householdId).catch(() => [] as HouseholdPerson[]),
+    loadSeriesSettings(householdId).catch(() => new Map<string, SeriesSettings>()),
+  ]);
   const kindOf = new Map(hiddenFirst.map(result => [result.event, result.kind]));
   const assigned = await peopleAssigner.assign(householdId, people, hiddenFirst.map(result => result.event), SETTINGS_WAIT_MS, event => kindOf.get(event) === "family")
     .catch(() => hiddenFirst.map(() => ({ memberIds: [] as number[], by: "none" as AssignedBy })));
@@ -306,6 +326,8 @@ export async function listSortedEvents(householdId: number, sources: CalendarSou
     events: hiddenFirst.map(({ event, kind, by }, index) => ({
       key: event.sortKey, title: event.title, start: event.start, allDay: event.allDay, calendar: event.calendar, kind, by,
       seriesKey: event.seriesKey, people: assigned[index]?.memberIds ?? [], peopleBy: assigned[index]?.by ?? "none",
+      travelMinutes: seriesSettings.get(event.seriesKey)?.travelMinutes ?? null,
+      countDown: seriesSettings.get(event.seriesKey)?.countDown ?? false,
     })),
     pending: calendar.pending,
     errors: calendar.errors,

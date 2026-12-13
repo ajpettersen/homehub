@@ -66,7 +66,11 @@ export interface AiEvent {
   work?: boolean;
   /** Who it's for (lib/calendarPeople.ts): family members' names. */
   people?: string[];
+  /** When to leave, from a travel time a parent set for this event ("3:40 PM"); never guessed. */
+  leaveBy?: string | null;
 }
+/** A school-run departure a parent set ("School bus" at "07:10"). */
+export interface AiDeparture { day: "today" | "tomorrow"; name: string; time: string }
 export interface AiChore { title: string; person: string | null; waitingForApproval: boolean }
 export interface AiMeal { dayLabel: string; mealType: string; meal: string }
 export interface AiReminder { day: "today" | "tomorrow"; title: string; time: string; person: string | null; done: boolean }
@@ -103,6 +107,8 @@ export interface VoiceAiContext {
   /** Due today or earlier and not finished. */
   chores: AiChore[];
   reminders: AiReminder[];
+  /** School-run departures today and tomorrow (Settings → Wall Screen). */
+  departures?: AiDeparture[];
   /** null = weather not set up or not reachable. */
   weather: AiWeather | null;
   music: AiMusic;
@@ -143,7 +149,7 @@ export function describeHousehold(context: VoiceAiContext): string {
     lines.push("Calendar, next 7 days:");
     for (const event of context.events.slice(0, 40)) {
       const when = event.allDay || !event.start ? "all day" : event.end ? `${event.start} to ${event.end}` : event.start;
-      lines.push(`- ${event.dayLabel}, ${when}: ${clip(event.title)}${event.calendar ? ` [${clip(event.calendar, 30)}]` : ""}${event.work ? " (work)" : ""}${event.people?.length ? ` (for ${event.people.slice(0, 6).map(name => clip(name, 30)).join(", ")})` : ""}`);
+      lines.push(`- ${event.dayLabel}, ${when}: ${clip(event.title)}${event.calendar ? ` [${clip(event.calendar, 30)}]` : ""}${event.work ? " (work)" : ""}${event.people?.length ? ` (for ${event.people.slice(0, 6).map(name => clip(name, 30)).join(", ")})` : ""}${event.leaveBy ? ` (leave by ${clip(event.leaveBy, 12)})` : ""}`);
     }
   }
 
@@ -159,6 +165,10 @@ export function describeHousehold(context: VoiceAiContext): string {
   for (const reminder of context.reminders.slice(0, 30)) {
     lines.push(`- ${reminder.day} ${speakTime(reminder.time)}: ${clip(reminder.title)}${reminder.person ? ` (for ${clip(reminder.person, 40)})` : ""}${reminder.done ? ", done" : ""}`);
   }
+
+  const departures = context.departures ?? [];
+  lines.push(departures.length === 0 ? "School-run departures today and tomorrow: none." : "School-run departures (leave the house at these times):");
+  for (const item of departures.slice(0, 12)) lines.push(`- ${item.day} ${speakTime(item.time)}: ${clip(item.name, 40)}`);
 
   if (!context.weather) lines.push("Weather: not available.");
   else {

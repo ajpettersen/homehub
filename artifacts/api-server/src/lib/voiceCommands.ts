@@ -15,7 +15,7 @@ import { pickSoundAlike } from "./soundAlike";
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
-export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date";
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type MusicControl = "play" | "pause" | "next" | "previous";
 /** What kind of thing someone asked to hear, when they said ("the album…", "songs by…"). Same names as lib/musicSearch.ts. */
@@ -804,6 +804,15 @@ function parseRead(text: string): VoiceAction | null {
   }
   const day = /\btomorrow('?s)?\b/.test(text) ? "tomorrow" as const : "today" as const;
 
+  // "When's the bus", "when do we need to leave", "how long until carpool": the
+  // school-run departures and "leave by" times parents set in the app.
+  if (!/\bremind/.test(text) && day === "today" && (
+    /^(when|when's|whens|what time|how long|how many minutes)\b.*\b(bus|carpool|car pool|departure|departures|leave|leaving|head out)\b/.test(text)
+    || /^(is it|is it time) (time )?to (leave|go|head out)\b/.test(text)
+  )) {
+    return { type: "read", topic: "departures", mealType: null };
+  }
+
   if (/\b(weather|temperature|forecast|degrees|outside|rain|raining|snow|snowing|sunny|cold|hot|warm|jacket|coat|umbrella)\b/.test(text)) {
     return { type: "read", topic: "weather", mealType: null };
   }
@@ -897,6 +906,12 @@ const PLAIN_READ_WORDS = new Set([
   "meal", "meals", "menu",
   "be", "gonna", "it's", "its", "doing", "looking", "look", "up", "please", "can", "you", "know", "again",
 ]);
+/** Plain for the departures read-out: anything more ("for hockey", "soon") goes to the AI, which sees the same times. */
+const DEPARTURE_WORDS = new Set([
+  "when", "when's", "whens", "what", "time", "how", "long", "many", "minutes", "until", "till", "til", "is", "it",
+  "the", "school", "bus", "carpool", "car", "pool", "departure", "departures", "do", "does", "we", "i", "need", "have",
+  "got", "to", "leave", "leaving", "head", "out", "go", "coming", "come", "get", "here", "today", "next", "our", "my",
+]);
 /** Also plain for a read-out that has a tomorrow answer (meals, calendar). */
 const TOMORROW_WORDS = new Set(["tomorrow", "tomorrow's", "tomorrows"]);
 
@@ -918,6 +933,7 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   // What to wear: the screen's own rules answer it, so voice and screen always agree (lib/weatherWear.ts).
   if (action.topic === "wear") return false;
   const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
+  if (action.topic === "departures") return words.some(word => !DEPARTURE_WORDS.has(word));
   const tomorrowOk = action.topic === "meals" || action.topic === "calendar";
   return words.some(word => !PLAIN_READ_WORDS.has(word) && !(tomorrowOk && TOMORROW_WORDS.has(word)));
 }
@@ -1094,6 +1110,44 @@ export function stripWakeName(heard: string, wakeName: string | null | undefined
   const pattern = new RegExp(`^\\s*(?:(?:hey|hi|ok|okay)[\\s,.!-]+)?(?:${name}|${last})\\b[\\s,.!?-]*`, "i");
   const stripped = heard.replace(pattern, "");
   return stripped.trim() ? stripped.trim() : heard;
+}
+
+export interface SpokenDeparture { name: string; time: string }
+/** An event today with a parent's travel time: leave at `leaveBy` ("HH:MM") for `title`. */
+export interface SpokenLeave { title: string; leaveBy: string }
+
+/** How long until a time today, said plainly: "now", "in 12 minutes", "at 7:10". */
+function untilPhrase(minutesLeft: number, time: string): string {
+  if (minutesLeft <= 0) return "now";
+  if (minutesLeft === 1) return "in 1 minute";
+  if (minutesLeft < 60) return `in ${minutesLeft} minutes, at ${speakTime(time)}`;
+  return `at ${speakTime(time)}`;
+}
+
+/**
+ * "When's the bus" / "when do we need to leave": today's departures still to
+ * come (a few minutes' grace after one is due) and "leave by" times for
+ * today's events a parent set a travel time for. `configured` is false when
+ * the household has no departures and no travel times at all.
+ */
+export function departuresReply(departures: SpokenDeparture[], leaves: SpokenLeave[], nowTime: string | null, configured: boolean): string {
+  const now = nowTime ? toMinutes(nowTime) : null;
+  const left = (time: string) => (toMinutes(time) ?? 0) - (now ?? 0);
+  const upcoming = departures.filter(item => now === null || left(item.time) >= -3).sort((a, b) => a.time.localeCompare(b.time));
+  const leaving = leaves.filter(item => now === null || left(item.leaveBy) >= -3).sort((a, b) => a.leaveBy.localeCompare(b.leaveBy));
+  if (upcoming.length === 0 && leaving.length === 0) {
+    return configured ? "There's nothing to leave for on the schedule for the rest of today."
+      : "No departure times are set up yet. A parent can add them in the HomeHub app.";
+  }
+  const sentences = upcoming.slice(0, 3).map(item => {
+    const when = untilPhrase(left(item.time), item.time);
+    return when === "now" ? `${item.name}: it's time to go now.` : `${item.name} is ${when}.`;
+  });
+  for (const item of leaving.slice(0, 2)) {
+    const minutes = left(item.leaveBy);
+    sentences.push(minutes <= 0 ? `Time to leave for ${item.title}.` : `Leave by ${speakTime(item.leaveBy)} for ${item.title}${minutes < 60 ? `, in ${minutes} minute${minutes === 1 ? "" : "s"}` : ""}.`);
+  }
+  return sentences.join(" ");
 }
 
 export function remindersReply(reminders: SpokenReminder[], nowTime: string | null): string {

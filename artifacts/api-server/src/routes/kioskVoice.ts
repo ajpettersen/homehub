@@ -2,7 +2,7 @@ import { WALL_SCREEN, recordActivity } from "../lib/householdActivity";
 import express, { Router, type NextFunction, type Request, type Response } from "express";
 import { MEAL_TYPE_ORDER, mealTypeRank } from "../lib/mealPlanSlots";
 import { cleanPlaceName } from "../lib/musicPlaces";
-import { db, choresTable, familyMembersTable, kioskRemindersTable, mealPlansTable } from "@workspace/db";
+import { db, choresTable, familyMembersTable, kioskDeparturesTable, kioskRemindersTable, mealPlansTable } from "@workspace/db";
 import { and, desc, eq, inArray, isNotNull, isNull, lte } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { AUDIO_MIME, AUDIO_UPLOAD_MAX_BYTES, checkVoiceClip } from "../lib/voiceAudio";
@@ -24,6 +24,8 @@ import { anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../l
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
+import { departureTimeOn } from "../lib/departures";
+import { loadSeriesSettings } from "../lib/calendarSeriesSettings";
 import {
   MAX_TIMER_SECONDS,
   VOICE_TEXT_MAX,
@@ -43,6 +45,7 @@ import {
   reminderReply,
   REMINDER_DAYS_AHEAD,
   remindersReply,
+  departuresReply,
   timerReply,
   todayReply,
   pointsReply,
@@ -223,6 +226,20 @@ async function loadMeals(scope: KioskScope, today: string) {
   )).orderBy(MEAL_TYPE_ORDER);
 }
 
+/** The departures that run on `date` (household-local), and whether the household has any at all. Before migration 0092: none. */
+async function loadDepartures(scope: KioskScope, date: string): Promise<{ any: boolean; today: Array<{ name: string; time: string }> }> {
+  const rows = await db.select().from(kioskDeparturesTable)
+    .where(and(eq(kioskDeparturesTable.householdId, scope.householdId), eq(kioskDeparturesTable.enabled, true)))
+    .catch(() => []);
+  return {
+    any: rows.length > 0,
+    today: rows.flatMap(row => {
+      const time = departureTimeOn(row, date);
+      return time ? [{ name: row.name, time }] : [];
+    }),
+  };
+}
+
 async function loadReminders(scope: KioskScope, today: string) {
   const rows = await db.select({
     title: kioskRemindersTable.title,
@@ -243,7 +260,11 @@ async function loadReminders(scope: KioskScope, today: string) {
   }));
 }
 
-interface DayEvent { date: string; title: string; allDay: boolean; start: string | null; end: string | null; calendar: string; work: boolean; people: string[] }
+interface DayEvent {
+  date: string; title: string; allDay: boolean; start: string | null; end: string | null; calendar: string; work: boolean; people: string[];
+  /** With a parent's travel time for the series: when to leave, "HH:MM" (24-hour) and spoken. */
+  leaveBy?: { time: string; spoken: string } | null;
+}
 
 /**
  * Events from today through `days - 1` days ahead, from the calendars set in
@@ -257,6 +278,7 @@ async function loadCalendar(scope: KioskScope, today: string, timeZone: string, 
   const dates = Array.from({ length: days }, (_, index) => addMaintenanceDays(today, index));
   const timeFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone });
   const speak = (date: Date) => timeFormat.format(date).replace(":00", "");
+  const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
   return events.flatMap((event): DayEvent[] => {
     if (event.allDay) {
       // All-day ends are exclusive dates.
@@ -269,7 +291,10 @@ async function loadCalendar(scope: KioskScope, today: string, timeZone: string, 
     const date = dateInMaintenanceTimeZone(timeZone, start);
     if (!dates.includes(date)) return [];
     const end = event.end ? new Date(event.end) : null;
-    return [{ date, title: event.title, allDay: false, start: speak(start), end: end && !Number.isNaN(end.getTime()) ? speak(end) : null, calendar: event.calendar, work: event.kind === "work", people: event.people.map(person => person.name) }];
+    // "Leave by" only from a travel time a parent set; nothing is guessed.
+    const leave = event.travelMinutes ? new Date(start.getTime() - event.travelMinutes * 60_000) : null;
+    const leaveBy = leave && dateInMaintenanceTimeZone(timeZone, leave) === date ? { time: clock.format(leave), spoken: speak(leave) } : null;
+    return [{ date, title: event.title, allDay: false, start: speak(start), end: end && !Number.isNaN(end.getTime()) ? speak(end) : null, calendar: event.calendar, work: event.kind === "work", people: event.people.map(person => person.name), leaveBy }];
   });
 }
 
@@ -312,6 +337,16 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
       return dateReply(new Date(), timeZone);
     case "reminders":
       return remindersReply(await loadReminders(scope, today), nowTime);
+    case "departures": {
+      const [departures, events, series] = await Promise.all([
+        loadDepartures(scope, today).catch(() => ({ any: false, today: [] })),
+        loadCalendar(scope, today, timeZone, 1).catch(() => null),
+        loadSeriesSettings(scope.householdId).catch(() => new Map()),
+      ]);
+      const leaves = (events ?? []).flatMap(event => event.leaveBy ? [{ title: event.title, leaveBy: event.leaveBy.time }] : []);
+      const configured = departures.any || [...series.values()].some(setting => setting.travelMinutes !== null);
+      return departuresReply(departures.today, leaves, nowTime, configured);
+    }
     case "weather":
       return weatherReply(await loadWeather(scope).catch(() => null));
     case "wear":
@@ -688,7 +723,7 @@ function forgetAiData(householdId: number) {
 async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
   const tomorrow = addMaintenanceDays(today, 1);
   const config = spotifyConfig();
-  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos] = await Promise.all([
+  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos, departuresToday, departuresTomorrow] = await Promise.all([
     loadFamily(scope).catch(() => []),
     loadCalendar(scope, today, timeZone, 7).catch(() => null),
     loadWeekMeals(scope, today).catch(() => []),
@@ -701,8 +736,10 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
     // Read-only ESPN fantasy scores; an ESPN problem just leaves them out.
     loadKioskFantasy(scope.householdId).then(fantasyVoiceLines).catch(() => []),
     loadSonos(scope),
+    loadDepartures(scope, today).then(found => found.today).catch(() => []),
+    loadDepartures(scope, tomorrow).then(found => found.today).catch(() => []),
   ]);
-  return { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos };
+  return { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos, departuresToday, departuresTomorrow };
 }
 
 function musicStatus(config: unknown, music: { error: SpotifyError | null } | null): AiMusic["status"] {
@@ -716,7 +753,7 @@ function musicStatus(config: unknown, music: { error: SpotifyError | null } | nu
 }
 
 async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
-  const { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos } = await aiDataFor(scope, today, timeZone);
+  const { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos, departuresToday, departuresTomorrow } = await aiDataFor(scope, today, timeZone);
   return {
     dateLabel: new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone }).format(now),
     localTime: nowTime,
@@ -730,7 +767,12 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
       calendar: event.calendar || null,
       work: event.work,
       people: event.people,
+      leaveBy: event.leaveBy?.spoken ?? null,
     })) ?? null,
+    departures: [
+      ...departuresToday.map(item => ({ day: "today" as const, name: item.name, time: item.time })),
+      ...departuresTomorrow.map(item => ({ day: "tomorrow" as const, name: item.name, time: item.time })),
+    ],
     meals: meals.map(meal => ({ dayLabel: dayLabel(meal.date, today), mealType: meal.mealType, meal: meal.meal })),
     chores: chores.map(chore => ({ title: chore.title, person: chore.assigneeName, waitingForApproval: chore.status === "pending" })),
     reminders: [

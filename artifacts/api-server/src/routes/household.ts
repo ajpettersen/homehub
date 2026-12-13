@@ -48,6 +48,8 @@ import {
   MAX_LUNCH_MENUS, RECESS_TIME, fetchLunchWeek, getSchoolSettings, nutrisliceWebUrl, parseNutrisliceUrl, saveLunchMenus, saveRecess, type SchoolSettings,
 } from "../lib/schoolLunch";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
+import { saveSeriesSettings } from "../lib/calendarSeriesSettings";
+import { parseTravelMinutes } from "../lib/departures";
 import {
   MAX_CALENDARS,
   getKioskFeedConfig,
@@ -1184,6 +1186,37 @@ router.put("/household/kiosk-calendar-sorting/events/:key", async (req, res) => 
     // Never log `err` itself: it could carry the event's key in a query, and nothing more is needed.
     req.log.error({ code: (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? (err as Error)?.name },
       "Failed to save a calendar correction");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * PUT /api/household/kiosk-calendar-series/:key {travelMinutes, countDown} —
+ * a parent's travel time for an event series ("Leave by 3:40 for Hockey";
+ * null = none, nothing is guessed) and "count down to this". Only current
+ * events' series.
+ */
+router.put("/household/kiosk-calendar-series/:key", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const key = String(req.params.key);
+    const travel = parseTravelMinutes(req.body?.travelMinutes);
+    const countDown = req.body?.countDown ?? false;
+    if (!PEOPLE_KEY_PATTERN.test(key) || !travel.ok || typeof countDown !== "boolean") {
+      res.status(400).json({ error: travel.ok ? "Invalid request" : travel.error });
+      return;
+    }
+    const config = await getKioskFeedConfig(scope.householdId);
+    if (!(await isCurrentSeriesKey(config.calendars, key))) {
+      res.status(404).json({ error: "That event isn't on the calendar anymore." });
+      return;
+    }
+    await saveSeriesSettings(scope.householdId, key, { travelMinutes: travel.value, countDown });
+    res.json({ travelMinutes: travel.value, countDown });
+  } catch (err) {
+    req.log.error({ code: (err as { code?: string; cause?: { code?: string } })?.cause?.code ?? (err as { code?: string })?.code ?? (err as Error)?.name },
+      "Failed to save a calendar series setting");
     res.status(500).json({ error: "Internal server error" });
   }
 });
