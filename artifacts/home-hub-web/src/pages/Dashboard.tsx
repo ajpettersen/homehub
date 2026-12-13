@@ -14,6 +14,7 @@ import { HomeWeek } from "@/components/calendar/HomeWeek";
 import { HomeActivity } from "@/components/activity/HomeActivity";
 import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
 import { HomeRing } from "@/components/ring/Ring";
+import { HomeRentalCleanings } from "@/components/rentals/HomeRentalCleanings";
 import { CheckCircle2, Clock, Utensils, AlertTriangle, CheckSquare } from "lucide-react";
 import { formatDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 
@@ -161,6 +162,7 @@ export default function Dashboard() {
 
       {/* Who did what lately (chores, groceries, meals…); family accounts only. */}
       {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <ThermostatAlertBanner className="order-first" />}
+      {me?.role === "family" && <HomeRentalCleanings className="order-2" />}
       {me?.role === "family" && <HomeActivity className="order-3" />}
 
       {me?.role === "family" && <HomeWeek className="order-3" />}

@@ -3,7 +3,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
-  AlarmClock, Baby, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CloudSun, Contact, Frame, GitMerge, Home, Image, KeyRound,
+  AlarmClock, Baby, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Plug, Sandwich, ShieldCheck, ShoppingBasket, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -14,6 +14,7 @@ import { WallScreenSpotifySection } from "@/components/settings/WallScreenSpotif
 import { ThermostatsSection } from "@/components/settings/ThermostatsSection";
 import { CabinSecuritySection } from "@/components/settings/CabinSecuritySection";
 import { RingSection } from "@/components/settings/RingSection";
+import { RentalCalendarsSection } from "@/components/settings/RentalCalendarsSection";
 import { WallScreenFantasySection } from "@/components/settings/WallScreenFantasySection";
 import { WallScreenMusicSettings } from "@/components/settings/WallScreenMusicSettings";
 import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylistTags";
@@ -23,6 +24,7 @@ import { KidRoutinesSection } from "@/components/settings/KidRoutinesSection";
 import { CountdownsSection, DeparturesSection } from "@/components/settings/WallScreenDeparturesSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenSchoolSection } from "@/components/settings/WallScreenSchoolSection";
+import { SchoolCalendarSection } from "@/components/settings/SchoolCalendarSection";
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
 import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
 import { WallScreenBabysitterSection } from "@/components/settings/WallScreenBabysitterSection";
@@ -58,10 +60,10 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   { id: "family", title: "Family & people", description: "Who's in the family, who can sign in, colours", icon: Users },
   { id: "kids", title: "Kids", description: "Routines, chores, points and rewards", icon: Smile },
   { id: "wall-screen", title: "Wall screen", description: "Pairing, exit PIN, message board, reminders, leaving, voice", icon: Monitor },
-  { id: "calendar", title: "Calendar & weather", description: "Calendars, the forecast, recess and school lunch", icon: CalendarDays },
+  { id: "calendar", title: "Calendar & weather", description: "Calendars, the forecast, school days, recess and lunch", icon: CalendarDays },
   { id: "kitchen", title: "Kitchen", description: "Stores and meal planning", icon: Store },
   { id: "music", title: "Music", description: "Spotify, Sonos speakers and playlists", icon: Music },
-  { id: "connections", title: "Connections", description: "Thermostats, Ring, cabin security, Hatch, ESPN", icon: Plug },
+  { id: "connections", title: "Connections", description: "Thermostats, Ring, cabin security, rentals, Hatch, ESPN", icon: Plug },
   { id: "account", title: "Account & household", description: "Your profile, look & feel, notifications, properties", icon: UserRound },
 ];
 
@@ -197,6 +199,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "weather", group: "calendar", title: "Weather", description: "The town for the forecast",
     keywords: ["forecast", "town", "place", "temperature", "radar"], icon: CloudSun, show: familyAdmin,
     render: () => <AccordionSection icon={<CloudSun className="w-4 h-4" />} title="Weather"><WallScreenFeedsSection part="weather" /></AccordionSection> },
+  { id: "school-calendar", group: "calendar", title: "School calendar", description: "Days with no school, late starts and early releases",
+    keywords: ["school", "no school", "snow day", "late start", "early release", "ical", "district", "break"], icon: GraduationCap, show: familyAdmin,
+    render: () => <AccordionSection icon={<GraduationCap className="w-4 h-4" />} title="School calendar"><SchoolCalendarSection /></AccordionSection> },
   { id: "recess", group: "calendar", title: "Recess weather", description: "Whether recess will be outside",
     keywords: ["recess", "outside", "school"], icon: Timer, show: familyAdmin,
     render: () => <AccordionSection icon={<Timer className="w-4 h-4" />} title="Recess weather"><WallScreenSchoolSection part="recess" /></AccordionSection> },
@@ -238,6 +243,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: ["simplisafe", "alarm", "cabin"], icon: ShieldCheck, show: ctx => family(ctx) && (!!ctx.me?.isAdmin || canEdit(ctx)),
     problems: ["simplisafe"], legacy: ["security"],
     render: () => <AccordionSection icon={<ShieldCheck className="w-4 h-4" />} title="Cabin security"><CabinSecuritySection /></AccordionSection> },
+  { id: "rental-calendars", group: "connections", title: "Rental calendars", description: "Airbnb or VRBO bookings, for cleanings between guests",
+    keywords: ["airbnb", "vrbo", "rental", "guests", "cleaning", "turnover", "cabin", "booking", "ical"], icon: CalendarRange,
+    show: ctx => family(ctx) && (!!ctx.me?.isAdmin || canEdit(ctx)), problems: ["rental-calendars"],
+    render: () => <AccordionSection icon={<CalendarRange className="w-4 h-4" />} title="Rental calendars"><RentalCalendarsSection /></AccordionSection> },
   { id: "hatch", group: "connections", title: "Wake-up alarms (Hatch)", description: "Connect the kids' Hatch lights",
     keywords: ["hatch", "alarm", "wake up", "night light"], icon: AlarmClock, show: ctx => family(ctx) && tabVisible("chores")(ctx),
     href: "/kids?view=alarms", problems: ["hatch"], legacy: ["kids-alarms"] },

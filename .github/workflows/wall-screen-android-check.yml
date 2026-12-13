@@ -53,6 +53,13 @@ jobs:
           disable-animations: true
           script: |
             mkdir -p shots
+            # On the google_apis image, Play Services' persistent process restarts itself once,
+            # 45-80 s after boot, and Android then kills every app using its font provider: the
+            # WebView does, so the wall app died mid-check and the launcher was left in front
+            # (logcat: "depends on provider ...FontsProvider in dying proc"). Wait for that
+            # restart (at most 3 minutes) before starting the app.
+            G=$(adb shell pidof com.google.android.gms.persistent); for i in $(seq 1 90); do N=$(adb shell pidof com.google.android.gms.persistent); [ -z "$G" ] && G=$N; [ -n "$N" ] && [ "$N" != "$G" ] && break; sleep 2; done; echo "Play Services persistent: $G -> $N after about $((i*2)) s" | tee shots/0-play-services.txt
+            sleep 10
             adb install -r -g artifacts/wall-screen-android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -n com.homehub.wall/.MainActivity
             sleep 12

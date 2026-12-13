@@ -129,6 +129,22 @@ export function parseNutrisliceWeek(body: unknown): LunchDay[] {
   });
 }
 
+/**
+ * What a week read says, for Settings: main dishes on some day ("mains"),
+ * food but no main dishes ("no_mains": a breakfast menu, or a menu HomeHub
+ * reads wrong), or nothing at all ("empty": no school, or not published yet).
+ */
+export function lunchWeekKind(days: LunchDay[]): "mains" | "no_mains" | "empty" {
+  if (days.some(day => day.entrees.length > 0)) return "mains";
+  if (days.some(day => day.sides.length > 0)) return "no_mains";
+  return "empty";
+}
+
+/** The same school's lunch menu, for a link to another of its menus (breakfast). */
+export function lunchMenuOf(menu: NutrisliceMenu): NutrisliceMenu {
+  return { ...menu, menuType: "lunch" };
+}
+
 const weekCache = new Map<string, { at: number; days: LunchDay[] }>();
 const weekFetches = new Map<string, Promise<LunchDay[]>>();
 const weekFailures = new Map<string, { at: number; error: unknown }>();
