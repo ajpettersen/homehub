@@ -7,7 +7,7 @@
 /**
  * A reply that asks something or offers something: "Which room?", "Want me
  * to start it?". The question needn't be last: the pattern matcher's own
- * "Who's asking? Say it again with your name, like …" asks too.
+ * "Who's asking? Just say your name." asks too.
  */
 const ASKS = /\?["”')]*(?:\s|$)/;
 const OFFERS = /\b(?:want me to|would you like(?: me)? to|should i|shall i|do you want)\b/i;

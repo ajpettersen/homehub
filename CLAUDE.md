@@ -578,11 +578,16 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     goes to `/command` with `followUp: true`, where words nothing
     understands (pattern or AI, including its "unclear") and the AI's own
     `say` kind `not_for_me` come back as `not_for_me` with an empty reply:
-    nothing moderated, said or remembered. In a follow-up the AI's last user
+    nothing moderated, said or remembered. If those words needed the AI and
+    it couldn't run (down, or the day's cap), it says "Sorry, I can't answer
+    that right now" instead, since it may have been a real question. A
+    follow-up that transcribes to nothing (a clatter) closes quietly too.
+    In a follow-up the AI's last user
     message starts with a fixed note that it was heard without the name.
     `not_for_me` next to an action that ran says the action's results.
     "Who's asking?" answered with just a name ("Holden") is the grocery ask
-    again with that name (`answerToWhosAsking`), pattern only.
+    again with that name (`answerToWhosAsking`), pattern only; the question
+    is "Who's asking? Just say your name."
   - **The sheet gets out of the way.** A reply goes into the follow-up
     listen, shown only as the Talk button glowing "I'm listening" plus the
     reply on a small card for 2–5 s. With no follow-up (music started, a

@@ -460,8 +460,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       const inFollowUp = followUps.current > 0;
       // How the turn after a wake went, for the "woke too often" pause (only false wakes count).
       const wakeTurn = (outcome: "false" | "real") => { if (fromWake.current && !inFollowUp) wakeTurnWas(outcome); };
-      if (!text && fromWake.current && followUps.current === 0) {
-        // Woken by mistake, and what followed wasn't words: go quiet.
+      if (!text && (inFollowUp || fromWake.current)) {
+        // Woken by mistake, or a clatter in the follow-up listen, and what followed wasn't words: go quiet.
         wakeTurn("false");
         closeRef.current();
         return;

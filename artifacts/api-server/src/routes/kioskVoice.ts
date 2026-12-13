@@ -24,7 +24,7 @@ import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { answerToWhosAsking, expectsReply } from "../lib/voiceConversation";
 import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
 import { anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
@@ -1261,7 +1261,8 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       cameras, lastCameraKey: lastCameraShown(scope.householdId),
     });
 
-    if (voiceNeedsAi(matched, plain) && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
+    const aiWanted = voiceNeedsAi(matched, plain);
+    if (aiWanted && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
       const started = Date.now();
       const done: Done[] = [];
       try {
@@ -1373,10 +1374,15 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
       }
     }
 
-    // In a follow-up, words nothing understood most likely weren't for the screen: end quietly.
+    // In a follow-up, words nothing understood most likely weren't for the
+    // screen: end quietly. Unless they needed the AI and it couldn't run (down,
+    // or the day's cap): then it may have been a real question ("what about
+    // tomorrow"), so say so rather than going silent.
     if (followUp && matched.type === "not_understood") {
-      req.log.info({ screen, matched: matched.type, followUp }, "Wall screen voice command");
-      res.json({ heard, action: { type: "not_for_me" }, reply: "", expectsReply: false });
+      req.log.info({ screen, matched: matched.type, followUp, aiWanted }, "Wall screen voice command");
+      res.json(aiWanted
+        ? { heard, action: { type: "not_understood" }, reply: AI_UNAVAILABLE_REPLY, expectsReply: false }
+        : { heard, action: { type: "not_for_me" }, reply: "", expectsReply: false });
       return;
     }
     const matchedStarted = Date.now();
