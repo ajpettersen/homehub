@@ -49,6 +49,7 @@ import { HOME_NOW_MAX_ROWS, homeNowHeight, homeNowItems } from "@/lib/kioskHomeN
 import { RoutinesSection, openRoutinesLeft, useKioskRoutines, type KioskRoutines } from "@/components/kiosk/KioskRoutines";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { LunchCard, isSchoolDay, lunchCardHeight, lunchesToShow, type KioskSchool } from "@/components/kiosk/KioskLunch";
+import { MealsLunchStrip, mealsTabLunch } from "@/components/kiosk/KioskMealsLunch";
 
 interface KioskChore {
   id: string; title: string; assigneeName: string | null; assigneeColor: string | null;
@@ -1475,7 +1476,19 @@ function MealName({ meal, className, onCook }: { meal: KioskMeal | undefined; cl
   );
 }
 
-function MealsTab({ summary, wide, onCook }: { summary: KioskSummary; wide: boolean; onCook: (meal: KioskMeal) => void }) {
+/** The week's meals, with school lunch above them on school days (components/kiosk/KioskMealsLunch.tsx). */
+function MealsTab({ summary, wide, now, onCook }: { summary: KioskSummary; wide: boolean; now: Date; onCook: (meal: KioskMeal) => void }) {
+  const lunch = mealsTabLunch(summary.school, summary.today, addDays(summary.today, 1), now, date => isSchoolDay(date, summary.calendar.events, summary.school));
+  if (!lunch) return <MealsWeek summary={summary} wide={wide} onCook={onCook} />;
+  return (
+    <div className="flex h-full flex-col gap-3">
+      <MealsLunchStrip lunch={lunch} glass={GLASS} />
+      <div className="min-h-0 flex-1"><MealsWeek summary={summary} wide={wide} onCook={onCook} /></div>
+    </div>
+  );
+}
+
+function MealsWeek({ summary, wide, onCook }: { summary: KioskSummary; wide: boolean; onCook: (meal: KioskMeal) => void }) {
   const todayDow = new Date(`${summary.today}T12:00:00`).getDay();
   const [ref, height] = useHeight<HTMLElement>();
   const { types, lines } = mealsFit(height, wide);
@@ -2149,7 +2162,7 @@ export default function Kiosk() {
             now={now}
           />
         )}
-        {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} onCook={meal => setCooking({ id: meal.id, meal: meal.meal })} />}
+        {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} now={now} onCook={meal => setCooking({ id: meal.id, meal: meal.meal })} />}
         {tab === "sitter" && babysitter.on && <BabysitterTab babysitter={babysitter} kit={{ GLASS, PagedList }} />}
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
         </KioskTabBoundary>

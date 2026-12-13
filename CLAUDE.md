@@ -286,6 +286,12 @@ a browser signed in to the app. Railway env vars:
   `fetchPublicText` as calendars. Nutrislice weeks run Sunday to Saturday, and
   a no-school day comes back with no items. The screen shows today's lunch
   until 12:30 on school days (`components/kiosk/KioskLunch.tsx`).
+  The Meals tab shows a "School lunch" line above the week on school days
+  (`components/kiosk/KioskMealsLunch.tsx`): today's until 1 PM, then
+  tomorrow's. Talk answers "what's for lunch at school" for free
+  (`lib/voiceSchoolLunch.ts`, topic `school_lunch`, before "hot" means
+  weather) and the voice AI sees each menu's main dishes. Tests read a stored
+  copy of a real week (`test/fixtures/nutrislice-*.json`), never Nutrislice.
 
 Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
 `components/kiosk/`, `lib/kioskAudio.ts`):
