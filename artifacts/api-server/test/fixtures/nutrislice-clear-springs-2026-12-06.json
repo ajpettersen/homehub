@@ -1,0 +1,679 @@
+{
+ "_note": "Trimmed from Nutrislice's public week JSON for Minnetonka Clear Springs lunch, week of 2026-12-06 (fetched 2026-12-13). Only the fields lib/schoolLunch.ts reads are kept; values unchanged.",
+ "start_date": "2026-12-07",
+ "days": [
+  {
+   "date": "2026-12-06",
+   "menu_items": []
+  },
+  {
+   "date": "2026-12-07",
+   "menu_items": [
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "French Toast Sticks",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "Yogurt Parfait Bento Box",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "other",
+     "food": {
+      "name": "Turkey Sausage Link",
+      "food_category": "other"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "Seasoned Potatoes",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "Fresh Carrot Sticks",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "fruit",
+     "food": {
+      "name": "Fruit Choice",
+      "food_category": "fruit"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "beverage",
+     "food": {
+      "name": "Skim Milk",
+      "food_category": "beverage"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "beverage",
+     "food": {
+      "name": "1% Milk",
+      "food_category": "beverage"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "condiment",
+     "food": {
+      "name": "Syrup Cup",
+      "food_category": "condiment"
+     }
+    }
+   ]
+  },
+  {
+   "date": "2026-12-08",
+   "menu_items": [
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "Zoo Crew Chicken Nuggets",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "Plant-Based Kickin' Nuggets",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "grain",
+     "food": {
+      "name": "Sunchips - Original",
+      "food_category": "grain"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "Baked Beans",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "Edamame",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "fruit",
+     "food": {
+      "name": "Fruit Choice",
+      "food_category": "fruit"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "beverage",
+     "food": {
+      "name": "Skim Milk",
+      "food_category": "beverage"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "beverage",
+     "food": {
+      "name": "1% Milk",
+      "food_category": "beverage"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "condiment",
+     "food": {
+      "name": "Ketchup",
+      "food_category": "condiment"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "condiment",
+     "food": {
+      "name": "BBQ Sauce",
+      "food_category": "condiment"
+     }
+    }
+   ]
+  },
+  {
+   "date": "2026-12-09",
+   "menu_items": [
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "Skipper Bento",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "Pizzaioli Beef Pepperoni Pizza",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "Pizzaioli Cheese Pizza",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "Pizzaioli Veggie Pizza",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "grain",
+     "food": {
+      "name": "Garlic Breadstick",
+      "food_category": "grain"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "Steamed Green Beans",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "Romaine Lettuce w/ Ranch",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "fruit",
+     "food": {
+      "name": "Fruit Choice",
+      "food_category": "fruit"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "fruit",
+     "food": {
+      "name": "Black Cherry Frozen Fruit Treat",
+      "food_category": "fruit"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "beverage",
+     "food": {
+      "name": "Skim Milk",
+      "food_category": "beverage"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "beverage",
+     "food": {
+      "name": "1% Milk",
+      "food_category": "beverage"
+     }
+    }
+   ]
+  },
+  {
+   "date": "2026-12-10",
+   "menu_items": [
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "Cheese Tortellini",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "other",
+     "food": {
+      "name": "Alfredo Sauce",
+      "food_category": "other"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "grain",
+     "food": {
+      "name": "Garlic Toast",
+      "food_category": "grain"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "Steamed Broccoli",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "Fresh Cucumber Slices",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "fruit",
+     "food": {
+      "name": "Fruit Choice",
+      "food_category": "fruit"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "beverage",
+     "food": {
+      "name": "Skim Milk",
+      "food_category": "beverage"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "beverage",
+     "food": {
+      "name": "1% Milk",
+      "food_category": "beverage"
+     }
+    }
+   ]
+  },
+  {
+   "date": "2026-12-11",
+   "menu_items": [
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "Beef Hot Dog",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "on",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "grain",
+     "food": {
+      "name": "Hot Dog Bun",
+      "food_category": "grain"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "entree",
+     "food": {
+      "name": "Veggie Dog",
+      "food_category": "entree"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "on",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "grain",
+     "food": {
+      "name": "Hot Dog Bun",
+      "food_category": "grain"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "French Fries",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "Steamed Green Beans",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "vegetable",
+     "food": {
+      "name": "Fresh Sliced Bell Peppers",
+      "food_category": "vegetable"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "fruit",
+     "food": {
+      "name": "Fruit Choice",
+      "food_category": "fruit"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "beverage",
+     "food": {
+      "name": "Skim Milk",
+      "food_category": "beverage"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "beverage",
+     "food": {
+      "name": "1% Milk",
+      "food_category": "beverage"
+     }
+    },
+    {
+     "is_section_title": true,
+     "is_holiday": false,
+     "text": "",
+     "category": "",
+     "food": null
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "condiment",
+     "food": {
+      "name": "Ketchup",
+      "food_category": "condiment"
+     }
+    },
+    {
+     "is_section_title": false,
+     "is_holiday": false,
+     "text": "",
+     "category": "condiment",
+     "food": {
+      "name": "Mustard",
+      "food_category": "condiment"
+     }
+    }
+   ]
+  },
+  {
+   "date": "2026-12-12",
+   "menu_items": []
+  }
+ ]
+}
