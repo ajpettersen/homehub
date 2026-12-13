@@ -1245,7 +1245,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const wakeName = await getWakeSettings(scope.householdId).then(settings => settings.wakeName).catch(() => null);
     // "Who's asking?" answered with just a name: the grocery ask again, with it.
     const lastTurn = followUp ? recentTurns(scope.householdId).at(-1) : undefined;
-    const plain = stripWakeName(answerToWhosAsking(lastTurn, heard, GROCERY_WHO_REPLY) ?? heard, wakeName);
+    const rewritten = answerToWhosAsking(lastTurn, heard, GROCERY_WHO_REPLY);
+    // Only ever a grocery ask: the earlier words are never reused for anything else.
+    const asGroceryAsk = rewritten !== null && parseVoiceCommand(stripWakeName(rewritten, wakeName), { localTime: nowTime }).type === "grocery.ask";
+    const plain = stripWakeName(asGroceryAsk ? rewritten : heard, wakeName);
     const sonos = mightBeAboutRooms(plain) ? await aiDataFor(scope, today, timeZone).then(data => data.sonos).catch(() => loadSonos(scope)) : null;
     // The household's day of the week (today is its local date), for "remind me Friday".
     const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
