@@ -1,4 +1,5 @@
 import { db, honeywellConnectionsTable } from "@workspace/db";
+import { nullIfMissingTable } from "./dbErrors";
 import { and, eq } from "drizzle-orm";
 import { HONEYWELL_TOKEN_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import type { HoneywellTokenStore } from "./honeywellClient";
@@ -16,10 +17,11 @@ export interface HoneywellConnectionInfo {
 
 /** What Settings shows. Never includes the token. */
 export async function getHoneywellConnectionInfo(householdId: number): Promise<HoneywellConnectionInfo | null> {
-  const [row] = await db.select({
+  // Before the migration that adds this table: not connected, not an error.
+    const [row] = (await nullIfMissingTable(db.select({
     needsReconnect: honeywellConnectionsTable.needsReconnect,
     updatedAt: honeywellConnectionsTable.updatedAt,
-  }).from(honeywellConnectionsTable).where(eq(honeywellConnectionsTable.householdId, householdId)).limit(1);
+  }).from(honeywellConnectionsTable).where(eq(honeywellConnectionsTable.householdId, householdId)).limit(1))) ?? [];
   return row ?? null;
 }
 
@@ -47,11 +49,12 @@ function sameLogin(householdId: number, version: unknown) {
 /** The database-backed token store the Honeywell session uses. */
 export const honeywellTokenStore: HoneywellTokenStore = {
   async load(householdId) {
-    const [row] = await db.select({
+    // Before the migration that adds this table: not connected, not an error.
+    const [row] = (await nullIfMissingTable(db.select({
       encryptedRefreshToken: honeywellConnectionsTable.encryptedRefreshToken,
       needsReconnect: honeywellConnectionsTable.needsReconnect,
       updatedAt: honeywellConnectionsTable.updatedAt,
-    }).from(honeywellConnectionsTable).where(eq(honeywellConnectionsTable.householdId, householdId)).limit(1);
+    }).from(honeywellConnectionsTable).where(eq(honeywellConnectionsTable.householdId, householdId)).limit(1))) ?? [];
     if (!row) return null;
     const refreshToken = decryptSecret(row.encryptedRefreshToken, sessionSecret(), HONEYWELL_TOKEN_PURPOSE);
     // A token that won't decrypt (SESSION_SECRET changed) is as good as revoked.

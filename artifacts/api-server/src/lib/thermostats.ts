@@ -13,6 +13,7 @@
 // device's own, and only then calls the provider.
 
 import { createHmac, randomBytes } from "node:crypto";
+import { sqlState } from "./dbErrors";
 import {
   HoneywellError,
   fetchHoneywellDevices,
@@ -94,6 +95,12 @@ interface ProviderReader {
   explain: (error: unknown) => { problem: string; message: string };
 }
 
+/** Settings only: Home shows nothing for a provider that isn't connected (connected is false). */
+const SERVER_ERROR_MESSAGE: Record<ThermostatProvider, string> = {
+  ecobee: "HomeHub couldn't load the ecobee connection just now. Try again in a few minutes.",
+  honeywell: "HomeHub couldn't load the Honeywell connection just now. Try again in a few minutes.",
+};
+
 function disconnected(provider: ThermostatProvider): ProviderStatus {
   return { provider, connected: false, problem: null, problemMessage: null, readAt: null };
 }
@@ -111,6 +118,18 @@ async function readProvider(householdId: number, reader: ProviderReader, now: ()
       const devices = await reader.read();
       return { expiresAt: at + READING_TTL_MS, devices, status: { provider: reader.provider, connected: true, problem: null, problemMessage: null, readAt: new Date(at).toISOString() } };
     } catch (error) {
+      // HomeHub's own database, not the provider: never "isn't answering". A
+      // table not there yet (its migration) is simply "not connected".
+      const state = sqlState(error);
+      if (state === "42P01") return { expiresAt: at + FAILURE_TTL_MS, devices: [], status: disconnected(reader.provider) };
+      if (state) {
+        console.error("Couldn't read the thermostat connection", reader.provider, state);
+        return {
+          expiresAt: at + FAILURE_TTL_MS,
+          devices: [],
+          status: { provider: reader.provider, connected: false, problem: "server_error", problemMessage: SERVER_ERROR_MESSAGE[reader.provider], readAt: null },
+        };
+      }
       const { problem, message } = reader.explain(error);
       if (problem === "not_connected") return { expiresAt: at + FAILURE_TTL_MS, devices: [], status: disconnected(reader.provider) };
       // Keep showing the last good readings (marked stale by readAt) while the provider is down.

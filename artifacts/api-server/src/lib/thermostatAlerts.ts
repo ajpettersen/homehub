@@ -13,6 +13,7 @@
 // HomeHub sends no email or push, so nothing reaches a phone yet.
 
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import { isMissingTable, nullIfMissingTable, sqlState } from "./dbErrors";
 import { db, ecobeeConnectionsTable, honeywellConnectionsTable, thermostatAlertsTable, thermostatSettingsTable } from "@workspace/db";
 import { recordActivity, type ActivityKind } from "./householdActivity";
 import { connectionProblems, featureNeedsParent, syncConnectionActivity } from "./connectionHealth";
@@ -97,13 +98,15 @@ export function evaluateThermostat(
 // ── storage ──────────────────────────────────────────────────────────────────
 
 export async function loadThermostatSettings(householdId: number): Promise<Map<string, AlertSettings>> {
-  const rows = await db.select().from(thermostatSettingsTable).where(eq(thermostatSettingsTable.householdId, householdId));
+  // Before migration 0087: every thermostat on its defaults.
+  const rows = await nullIfMissingTable(db.select().from(thermostatSettingsTable).where(eq(thermostatSettingsTable.householdId, householdId))) ?? [];
   return new Map(rows.map(row => [row.thermostatKey, settingsOrDefaults(row)]));
 }
 
 export async function activeThermostatAlerts(householdId: number) {
-  return db.select().from(thermostatAlertsTable)
-    .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt)));
+  // Before migration 0087: no alerts (and the check can't raise any).
+  return await nullIfMissingTable(db.select().from(thermostatAlertsTable)
+    .where(and(eq(thermostatAlertsTable.householdId, householdId), isNull(thermostatAlertsTable.clearedAt)))) ?? [];
 }
 
 const ACTIVITY_FOR: Record<AlertKind, ActivityKind> = { low: "thermostat.low", high: "thermostat.high", offline: "thermostat.offline" };
@@ -227,12 +230,14 @@ export async function runThermostatChecks(report: (what: string, name: string | 
         const wait = failed ? Math.min(MAX_BACKOFF_MS, (plan?.wait ?? CHECK_EVERY_MS / 2) * 2) : CHECK_EVERY_MS;
         nextCheck.set(householdId, { at: now + wait - 30_000, wait });
       } catch (err) {
-        report("Thermostat alert check failed", err instanceof Error ? err.name : undefined);
-        nextCheck.set(householdId, { at: now + MAX_BACKOFF_MS / 2, wait: MAX_BACKOFF_MS / 2 });
+        // Before migration 0087 there's nowhere to keep alerts: wait quietly and look again in an hour.
+        if (!isMissingTable(err)) report("Thermostat alert check failed", sqlState(err) ?? (err instanceof Error ? err.name : undefined));
+        const wait = isMissingTable(err) ? MAX_BACKOFF_MS : MAX_BACKOFF_MS / 2;
+        nextCheck.set(householdId, { at: now + wait, wait });
       }
     }
   } catch (err) {
-    report("Thermostat alert check couldn't list households", err instanceof Error ? err.name : undefined);
+    if (!isMissingTable(err)) report("Thermostat alert check couldn't list households", sqlState(err) ?? (err instanceof Error ? err.name : undefined));
   } finally {
     running = false;
   }

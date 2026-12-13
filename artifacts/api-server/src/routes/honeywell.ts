@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { isMissingTable } from "../lib/dbErrors";
 import { Router, type Response } from "express";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import type { PropertyAuthorizationScope } from "../lib/propertyAuthorization";
@@ -259,6 +260,10 @@ router.put("/thermostats/settings", async (req, res) => {
     });
     res.json(next);
   } catch (err) {
+    if (isMissingTable(err)) {
+      res.status(503).json({ error: "Thermostat alerts need a database update before limits can be saved. Ask whoever runs HomeHub to apply migration 0087." });
+      return;
+    }
     req.log.error({ reason: reason(err) }, "Failed to save thermostat settings");
     res.status(500).json({ error: "Couldn't save the thermostat settings." });
   }
