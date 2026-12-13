@@ -1859,11 +1859,12 @@ export function useQuickMusic(enabled = true): QuickMusic {
   const places = state && !state.problem ? placesFrom(rooms, groups, speakers, false) : [];
   const failed = failedNow();
   const usable = (place: Place | undefined) => (place && !failed.has(place.key) ? place : undefined);
-  // Where music is now: a Sonos group that's playing, else Spotify's active speaker.
-  const playingGroup = groups.find(group => group.playback === "playing") ?? null;
+  // The Music tab's rule (./musicNow.ts): a paused Sonos group shows paused, so the button offers Play.
+  const { sourceGroup, shown: nowPlaying } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name });
+  // Where music is now: the group Play/Pause controls (playing, or paused with music on it), else Spotify's active speaker.
   const roomOfSpeaker = activeSpeaker ? rooms.find(room => placeName(room.name) === placeName(activeSpeaker.name)) : undefined;
   const speakerGroup = roomOfSpeaker ? groups.find(group => group.roomIds.includes(roomOfSpeaker.id)) ?? null : null;
-  const current: Place | undefined = playingGroup ? groupPlace(playingGroup, rooms)
+  const current: Place | undefined = sourceGroup ? groupPlace(sourceGroup, rooms)
     : speakerGroup ? groupPlace(speakerGroup, rooms)
     : activeSpeaker ? places.find(place => place.deviceId === activeSpeaker.id) : undefined;
   const defaultName = state?.defaultPlace ? placeName(state.defaultPlace) : null;
@@ -1873,8 +1874,6 @@ export function useQuickMusic(enabled = true): QuickMusic {
     ?? (places.length === 1 ? usable(places[0]) : undefined)
     ?? null;
 
-  // The Music tab's rule (./musicNow.ts): a paused Sonos group shows paused, so the button offers Play.
-  const { sourceGroup, shown: nowPlaying } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name });
 
   // Tagged playlists, a person at a time: everyone's first one before anyone's second.
   const byPerson = new Map<string, QuickPlaylist[]>();
