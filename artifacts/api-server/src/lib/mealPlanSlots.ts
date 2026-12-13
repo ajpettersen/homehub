@@ -71,3 +71,16 @@ const MEAL_TYPE_RANK: Record<string, number> = { breakfast: 0, lunch: 1, dinner:
 export function mealTypeRank(mealType: string): number {
   return MEAL_TYPE_RANK[mealType] ?? 4;
 }
+
+/**
+ * "Monday Dec 14 dinner", for Home → Activity, so plans for two different
+ * Mondays don't read the same. dayOfWeek is 0 = Sunday (getUTCDay()), inside
+ * a Monday-based week.
+ */
+export function mealSlotLabel(weekStart: string, dayOfWeek: number, mealType: string): string {
+  const date = new Date(`${weekStart}T00:00:00Z`);
+  if (Number.isNaN(date.getTime()) || !Number.isInteger(dayOfWeek)) return mealType;
+  date.setUTCDate(date.getUTCDate() + (dayOfWeek + 6) % 7);
+  const day = date.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" }).replace(",", "");
+  return `${day} ${mealType}`;
+}
