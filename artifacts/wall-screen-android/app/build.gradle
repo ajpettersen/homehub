@@ -57,3 +57,8 @@ android {
         abortOnError false
     }
 }
+
+dependencies {
+    // Plain-Java unit tests only (app/src/test); nothing here goes into the APK.
+    testImplementation "junit:junit:4.13.2"
+}

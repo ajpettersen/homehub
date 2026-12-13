@@ -83,6 +83,12 @@ volume panel); holding volume-down for 2 seconds still opens the status screen.
   settings were open, a battery saver, the hidden power button), the app
   turns it back on after 15 seconds. From 10 pm to 6 am the backlight dims
   (it doesn't turn off) until someone touches the screen, for 2 minutes.
+- **Battery heat.** The status screen shows the battery's temperature in °F,
+  its charge and whether it's charging. If the battery reaches 113 °F (45 °C),
+  a small amber banner appears at the top of the wall screen ("Tablet is
+  running hot… check airflow behind the frame"). It goes away once the battery
+  is below 107 °F, and taps go straight through it. The reading stays on the
+  tablet: nothing is sent to HomeHub.
 - **After a power cut or an Android update** the tablet starts HomeHub by
   itself, because it's the Home app (step 7) and the relay starts at boot.
 

@@ -24,6 +24,7 @@ import android.webkit.WebViewClient;
  * tablet sound, restart) opens by holding volume-down for 2 seconds, or, with no
  * buttons in reach (the tablet is framed), by holding the top-right corner of
  * the screen still for 5 seconds; that asks for the exit PIN when one is set.
+ * A small amber banner warns when the battery runs hot (113 °F and over).
  */
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 1;
@@ -72,7 +73,13 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> answerPermission(request));
             }
         });
-        setContentView(web);
+        // The wall screen, with the heat warning drawn on top of it (hidden unless the battery runs hot).
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.addView(web, new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        heatBanner = makeHeatBanner();
+        frame.addView(heatBanner);
+        setContentView(frame);
         Immersive.setUp(this);
         // No power button in reach: show over the lock screen and turn the screen on when the wall screen opens.
         setShowWhenLocked(true);
@@ -137,6 +144,8 @@ public class MainActivity extends Activity {
             return;
         }
         Immersive.hide(this);
+        // Android sends this whenever the battery's reading changes (and hands back the latest at once): no polling.
+        onBattery(registerReceiver(batteryWatch, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)));
         handler.removeCallbacks(nightTick);
         handler.post(nightTick);
         web.onResume();
@@ -158,6 +167,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        try {
+            unregisterReceiver(batteryWatch);
+        } catch (IllegalArgumentException notRegistered) {
+            // onResume returned early (restarting the page) before registering it.
+        }
         handler.removeCallbacks(nightTick);
         stopCornerHold();
         if (!webGone) web.onPause();
@@ -177,6 +191,101 @@ public class MainActivity extends Activity {
         Bundle state = new Bundle();
         web.saveState(state);
         outState.putBundle("web", state);
+    }
+
+    // --- Battery heat: the tablet charges all day inside a frame ---
+
+    private android.widget.TextView heatBanner;
+    private boolean batteryHot;
+    private final android.content.BroadcastReceiver batteryWatch = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(android.content.Context context, Intent intent) {
+            onBattery(intent);
+        }
+    };
+
+    /**
+     * Shows the warning at 113 °F and over, hides it again below 107 °F (BatteryHeat). The reading
+     * stays on the tablet: nothing is sent or logged.
+     */
+    private void onBattery(Intent intent) {
+        if (intent == null || heatBanner == null) return;
+        int tenthsC = intent.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, BatteryHeat.UNKNOWN);
+        batteryHot = BatteryHeat.hot(batteryHot, tenthsC);
+        if (batteryHot && BatteryHeat.known(tenthsC)) heatBanner.setText(BatteryHeat.warning(tenthsC));
+        heatBanner.setVisibility(batteryHot ? android.view.View.VISIBLE : android.view.View.GONE);
+    }
+
+    /**
+     * A small banner along the top middle, clear of the status-screen corner. Dark text on amber, bold, so it
+     * still reads with the backlight at night's 12%. It takes no touches: taps under it reach the page.
+     */
+    private android.widget.TextView makeHeatBanner() {
+        float density = getResources().getDisplayMetrics().density;
+        android.widget.TextView banner = new android.widget.TextView(this);
+        banner.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18);
+        banner.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        banner.setTextColor(android.graphics.Color.rgb(28, 18, 0));
+        banner.setSingleLine(true);
+        banner.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        int padH = Math.round(18 * density);
+        int padV = Math.round(8 * density);
+        banner.setPadding(padH, padV, padH, padV);
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(android.graphics.Color.rgb(255, 184, 28));
+        shape.setCornerRadius(20 * density);
+        banner.setBackground(shape);
+        banner.setElevation(6 * density);
+        banner.setClickable(false);
+        banner.setFocusable(false);
+        banner.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        banner.setVisibility(android.view.View.GONE);
+        android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+        params.topMargin = Math.round(12 * density);
+        // Keep clear of both top corners (the right one opens the status screen).
+        params.leftMargin = Math.round(96 * density);
+        params.rightMargin = Math.round(96 * density);
+        banner.setLayoutParams(params);
+        return banner;
+    }
+
+    /** The status screen's battery line, read from Android's latest battery broadcast. */
+    static String batteryLine(android.content.Context context) {
+        Intent battery = context.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (battery == null) return BatteryHeat.statusLine(BatteryHeat.UNKNOWN, -1, "");
+        int tenthsC = battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, BatteryHeat.UNKNOWN);
+        int level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+        int scale = battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1);
+        int percent = level >= 0 && scale > 0 ? Math.round(level * 100f / scale) : -1;
+        int status = battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, android.os.BatteryManager.BATTERY_STATUS_UNKNOWN);
+        int plugged = battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
+        String source = plugged == android.os.BatteryManager.BATTERY_PLUGGED_AC ? "charger"
+                : plugged == android.os.BatteryManager.BATTERY_PLUGGED_USB ? "USB"
+                : plugged == android.os.BatteryManager.BATTERY_PLUGGED_WIRELESS ? "wireless" : "";
+        String charging;
+        switch (status) {
+            case android.os.BatteryManager.BATTERY_STATUS_CHARGING:
+                charging = "charging";
+                break;
+            case android.os.BatteryManager.BATTERY_STATUS_FULL:
+                charging = "full";
+                break;
+            case android.os.BatteryManager.BATTERY_STATUS_NOT_CHARGING:
+                // Plugged in but holding (many tablets stop at a set level to spare the battery).
+                charging = "plugged in, not charging";
+                break;
+            case android.os.BatteryManager.BATTERY_STATUS_DISCHARGING:
+                charging = plugged != 0 ? "plugged in, not charging" : "on battery";
+                break;
+            default:
+                charging = "";
+        }
+        if (!source.isEmpty() && (status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL)) {
+            charging += " (" + source + ")";
+        }
+        return BatteryHeat.statusLine(tenthsC, percent, charging);
     }
 
     // --- No buttons: the corner hold, and the screen dimmed (never off) at night ---

@@ -47,6 +47,9 @@ jobs:
       - name: Debug build
         run: gradle -p artifacts/wall-screen-android assembleDebug --no-daemon
 
+      - name: Unit tests
+        run: gradle -p artifacts/wall-screen-android testDebugUnitTest --no-daemon
+
       - name: Release build (signed)
         id: release
         env:
