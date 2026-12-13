@@ -15,7 +15,12 @@ interface SortedEvent {
   key: string; title: string; start: string; allDay: boolean; calendar: string; kind: EventKind; by: SortedBy;
   /** Who it's for (missing from older servers). */
   seriesKey?: string; people?: number[]; peopleBy?: PeopleBy;
+  /** A parent's travel time for the series ("Leave by 3:40" on the wall screen) and "count down to this". */
+  travelMinutes?: number | null; countDown?: boolean;
 }
+/** Travel times a parent can pick; 0 = none, so the wall screen never guesses. */
+const TRAVEL_CHOICES = [0, 5, 10, 15, 20, 25, 30, 40, 45, 60, 75, 90, 120];
+
 interface Person { id: number; name: string; color: string; initials: string }
 interface Sorting { familyOnly: boolean; events: SortedEvent[]; pending: string[]; errors: string[]; people?: Person[]; familyColor?: string }
 
@@ -98,6 +103,10 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
     if (id === FAMILY_ID) return setPeople(event, (event.people ?? []).includes(FAMILY_ID) ? [] : [FAMILY_ID]);
     return setPeople(event, current.includes(id) ? current.filter(other => other !== id) : [...current, id]);
   };
+  // Travel time and countdown are one series setting; each change sends both.
+  const setSeries = (event: SortedEvent, change: { travelMinutes?: number | null; countDown?: boolean }) =>
+    save(`series-${event.seriesKey}`, `/api/household/kiosk-calendar-series/${encodeURIComponent(event.seriesKey ?? "")}`,
+      { travelMinutes: event.travelMinutes ?? null, countDown: event.countDown ?? false, ...change }, "Couldn't save that.");
   const correct = (event: SortedEvent, kind: EventKind | null) =>
     save(event.key, `/api/household/kiosk-calendar-sorting/events/${encodeURIComponent(event.key)}`, { kind }, "Couldn't save that.");
 
@@ -188,11 +197,39 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
                       {busy === `people-${event.seriesKey}` && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
                     </div>
                   )}
+                  {event.kind === "family" && event.seriesKey && (
+                    <div className="flex basis-full flex-wrap items-center gap-x-4 gap-y-2 pl-7 text-xs text-muted-foreground">
+                      <label className="flex items-center gap-2">
+                        Travel time
+                        <select
+                          className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                          value={event.travelMinutes ?? 0}
+                          disabled={busy !== null}
+                          aria-label={`Travel time to "${event.title}"`}
+                          onChange={change => void setSeries(event, { travelMinutes: Number(change.target.value) || null })}
+                        >
+                          {TRAVEL_CHOICES.map(minutes => <option key={minutes} value={minutes}>{minutes ? `${minutes} min` : "None"}</option>)}
+                        </select>
+                      </label>
+                      <label className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4"
+                          checked={event.countDown ?? false}
+                          disabled={busy !== null}
+                          onChange={change => void setSeries(event, { countDown: change.target.checked })}
+                        />
+                        Count down to this
+                      </label>
+                      {busy === `series-${event.seriesKey}` && <Loader2 className="h-4 w-4 animate-spin" />}
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ul>
           <p className="text-xs text-muted-foreground">
+            With a travel time, the wall screen shows "Leave by" for that event, every time it repeats.
             A correction covers every event with that name on that calendar, and always wins. Who an event is for covers every
             time it repeats, and sticks when it's edited. The AI sees titles, times, a short piece of the description and
             attendees' names, never the calendar links or email addresses.

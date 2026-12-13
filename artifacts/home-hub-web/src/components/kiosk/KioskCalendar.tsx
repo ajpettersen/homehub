@@ -26,6 +26,10 @@ export interface EventPerson { id: string; name: string; color: string; initials
 export interface KioskEvent {
   id: string; title: string; start: string; end: string | null; allDay: boolean; calendar: string;
   kind?: "family" | "work"; people?: EventPerson[]; calendars?: string[];
+  /** A parent's travel time for the series ("Leave by 3:40"); missing or null = none. */
+  travelMinutes?: number | null;
+  /** A parent marked the series "count down to this" (the server lists it in `countdowns`). */
+  countDown?: boolean;
 }
 
 export function isWorkEvent(event: KioskEvent): boolean {

@@ -55,6 +55,8 @@ import {
   ShoppingBasket,
   AlertTriangle,
   ListOrdered,
+  Bus,
+  CalendarClock,
 } from "lucide-react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { YourProfile } from "@/components/settings/YourProfile";
@@ -70,6 +72,7 @@ import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylist
 import { WallScreenSonosSection } from "@/components/settings/WallScreenSonosSection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { KidRoutinesSection } from "@/components/settings/KidRoutinesSection";
+import { CountdownsSection, DeparturesSection } from "@/components/settings/WallScreenDeparturesSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenSchoolSection } from "@/components/settings/WallScreenSchoolSection";
 import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSection";
@@ -352,6 +355,22 @@ export default function Settings() {
       show: me?.role === "family",
       icon: <ListOrdered className="h-6 w-6" />, tone: TILE_TONES.amber, content: <>
       {me?.role === "family" && <KidRoutinesSection members={familyMembers ?? []} canEdit={!!me.linkedFamilyMemberId} />}
+      </> },
+    { id: "leaving", group: "Wall screen", title: "Leaving & countdowns", description: "Bus countdowns and days until big events",
+      show: me?.role === "family",
+      icon: <Bus className="h-6 w-6" />, tone: TILE_TONES.amber, content: <>
+      {me?.role === "family" && (
+        <>
+          <AccordionSection icon={<Bus className="w-4 h-4" />} title="School departures"
+            summary={<span className="text-xs text-muted-foreground">"Bus in 12 min" on the wall screen</span>} defaultOpen>
+            <DeparturesSection canEdit={!!me.linkedFamilyMemberId} members={familyMembers ?? []} />
+          </AccordionSection>
+          <AccordionSection icon={<CalendarClock className="w-4 h-4" />} title="Countdowns"
+            summary={<span className="text-xs text-muted-foreground">"Disney in 23 days"</span>} defaultOpen>
+            <CountdownsSection canEdit={!!me.linkedFamilyMemberId} />
+          </AccordionSection>
+        </>
+      )}
       </> },
     { id: "voice", group: "Voice & music", title: "Voice", description: "Wake name, how it sounds and what Talk can answer",
       show: me?.role === "family" && !!me?.isAdmin,
