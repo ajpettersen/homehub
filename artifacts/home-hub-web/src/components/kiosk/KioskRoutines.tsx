@@ -211,7 +211,8 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
             <div className="mt-auto flex shrink-0 items-center justify-between gap-3" style={{ height: PAGER }}>
               <button type="button" disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)} style={{ minHeight: KIOSK_TAP }}
                 className={`flex items-center gap-1 rounded-2xl px-4 ${glass} ${KIOSK_TEXT.button} disabled:opacity-40`}><ChevronLeft className="h-5 w-5" /> Back</button>
-              <span className={`${KIOSK_TEXT.meta} text-white/90`}>{shownPage + 1} of {pages}</span>
+              {/* Straight on the photo: the wall screen's ON_PHOTO shadow keeps it readable on a bright picture. */}
+              <span className={`${KIOSK_TEXT.meta} tabular-nums text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.45)]`}>{shownPage + 1} of {pages}</span>
               <button type="button" disabled={shownPage >= pages - 1} onClick={() => setPage(shownPage + 1)} style={{ minHeight: KIOSK_TAP }}
                 className={`flex items-center gap-1 rounded-2xl px-4 ${glass} ${KIOSK_TEXT.button} disabled:opacity-40`}>Next <ChevronRight className="h-5 w-5" /></button>
             </div>
@@ -236,7 +237,11 @@ function RoutineCard({ routine, now, glass, compact, onOpen }: { routine: KioskR
         <KidDot name={routine.kidName} color={routine.kidColor} size={compact ? 36 : 44} />
         <div className="min-w-0 flex-1">
           <p className={`truncate ${compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row} font-semibold`}>{routine.kidName}</p>
-          <p className={`truncate ${KIOSK_TEXT.meta} text-muted-foreground`}>{routine.name} · {timeLabel(routine.startsAt)}–{timeLabel(routine.endsAt)}</p>
+          {/* A long routine name truncates; the window after it always shows. */}
+          <p className={`flex min-w-0 whitespace-nowrap ${KIOSK_TEXT.meta} text-muted-foreground`}>
+            <span className="truncate">{routine.name}</span>
+            <span className="shrink-0">&nbsp;· {timeLabel(routine.startsAt)}–{timeLabel(routine.endsAt)}</span>
+          </p>
         </div>
         {routine.streak > 0 && (
           <span className={`flex shrink-0 items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-orange-700 dark:bg-orange-500/20 dark:text-orange-200 ${KIOSK_TEXT.meta}`} aria-label={`${routine.streak} days in a row`}>
@@ -316,14 +321,15 @@ export function RoutineSteps({ routine, mark, compact, onClose }: {
       {finishedView ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-center">
           <PartyPopper className={`${iconSize} animate-bounce text-amber-500`} aria-hidden="true" />
-          <p className="text-5xl font-bold">{celebrate ? `You did it, ${routine.kidName}!` : "All done for today!"}</p>
+          <p className="line-clamp-2 px-6 text-5xl font-bold leading-tight">{celebrate ? `You did it, ${routine.kidName}!` : "All done for today!"}</p>
           {celebrate && celebrate.points > 0 && <p className="text-3xl font-semibold text-emerald-600 dark:text-emerald-400">+{celebrate.points} points</p>}
           {routine.streak > 1 && <p className="flex items-center gap-2 text-2xl text-muted-foreground"><Flame className="h-7 w-7 text-orange-500" aria-hidden="true" /> {routine.streak} days in a row</p>}
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 text-center">
           <Icon className={`${iconSize} shrink-0 text-primary`} aria-hidden="true" />
-          <p className={`line-clamp-2 max-w-4xl font-bold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>{current!.text}</p>
+          {/* Up to three lines: a long step ("Brush your teeth for two whole minutes, top and bottom") needs three on a portrait screen. */}
+          <p className={`line-clamp-3 max-w-4xl font-bold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>{current!.text}</p>
           <button type="button" onClick={() => void done()} disabled={busy}
             className={`flex items-center gap-3 rounded-full bg-emerald-600 px-12 font-bold text-white shadow-lg active:scale-95 disabled:opacity-60 ${compact ? "h-16 text-2xl" : "h-20 text-3xl"}`}>
             <Check className="h-9 w-9" aria-hidden="true" /> Done
