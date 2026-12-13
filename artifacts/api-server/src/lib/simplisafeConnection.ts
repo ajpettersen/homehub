@@ -1,5 +1,5 @@
 import { db, simplisafeConnectionsTable } from "@workspace/db";
-import { nullIfMissingTable } from "./dbErrors";
+import { nullIfMissingTable, readStoredLogin } from "./dbErrors";
 import { and, eq } from "drizzle-orm";
 import { SIMPLISAFE_TOKEN_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import type { SimplisafeTokenStore } from "./simplisafeClient";
@@ -18,7 +18,7 @@ export interface SimplisafeConnectionInfo {
 /** What Settings shows. Never includes the token. */
 export async function getSimplisafeConnectionInfo(householdId: number): Promise<SimplisafeConnectionInfo | null> {
   // Before the migration that adds this table: not connected, not an error.
-    const [row] = (await nullIfMissingTable(db.select({
+  const [row] = (await nullIfMissingTable(db.select({
     needsReconnect: simplisafeConnectionsTable.needsReconnect,
     updatedAt: simplisafeConnectionsTable.updatedAt,
   }).from(simplisafeConnectionsTable).where(eq(simplisafeConnectionsTable.householdId, householdId)).limit(1))) ?? [];
@@ -61,8 +61,8 @@ function sameLogin(householdId: number, version: unknown) {
 /** The database-backed token store the SimpliSafe session uses. */
 export const simplisafeTokenStore: SimplisafeTokenStore = {
   async load(householdId) {
-    // Before the migration that adds this table: not connected, not an error.
-    const [row] = (await nullIfMissingTable(db.select({
+  // Before the migration that adds this table: not connected, not an error.
+  const [row] = (await readStoredLogin(db.select({
       encryptedRefreshToken: simplisafeConnectionsTable.encryptedRefreshToken,
       simplisafeUserId: simplisafeConnectionsTable.simplisafeUserId,
       needsReconnect: simplisafeConnectionsTable.needsReconnect,

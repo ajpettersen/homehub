@@ -1,5 +1,5 @@
 import { db, honeywellConnectionsTable } from "@workspace/db";
-import { nullIfMissingTable } from "./dbErrors";
+import { nullIfMissingTable, readStoredLogin } from "./dbErrors";
 import { and, eq } from "drizzle-orm";
 import { HONEYWELL_TOKEN_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import type { HoneywellTokenStore } from "./honeywellClient";
@@ -18,7 +18,7 @@ export interface HoneywellConnectionInfo {
 /** What Settings shows. Never includes the token. */
 export async function getHoneywellConnectionInfo(householdId: number): Promise<HoneywellConnectionInfo | null> {
   // Before the migration that adds this table: not connected, not an error.
-    const [row] = (await nullIfMissingTable(db.select({
+  const [row] = (await nullIfMissingTable(db.select({
     needsReconnect: honeywellConnectionsTable.needsReconnect,
     updatedAt: honeywellConnectionsTable.updatedAt,
   }).from(honeywellConnectionsTable).where(eq(honeywellConnectionsTable.householdId, householdId)).limit(1))) ?? [];
@@ -49,8 +49,8 @@ function sameLogin(householdId: number, version: unknown) {
 /** The database-backed token store the Honeywell session uses. */
 export const honeywellTokenStore: HoneywellTokenStore = {
   async load(householdId) {
-    // Before the migration that adds this table: not connected, not an error.
-    const [row] = (await nullIfMissingTable(db.select({
+  // Before the migration that adds this table: not connected, not an error.
+  const [row] = (await readStoredLogin(db.select({
       encryptedRefreshToken: honeywellConnectionsTable.encryptedRefreshToken,
       needsReconnect: honeywellConnectionsTable.needsReconnect,
       updatedAt: honeywellConnectionsTable.updatedAt,

@@ -13,7 +13,7 @@
 // device's own, and only then calls the provider.
 
 import { createHmac, randomBytes } from "node:crypto";
-import { sqlState } from "./dbErrors";
+import { isHomeHubDataError, sqlState } from "./dbErrors";
 import {
   HoneywellError,
   fetchHoneywellDevices,
@@ -122,8 +122,8 @@ async function readProvider(householdId: number, reader: ProviderReader, now: ()
       // table not there yet (its migration) is simply "not connected".
       const state = sqlState(error);
       if (state === "42P01") return { expiresAt: at + FAILURE_TTL_MS, devices: [], status: disconnected(reader.provider) };
-      if (state) {
-        console.error("Couldn't read the thermostat connection", reader.provider, state);
+      if (isHomeHubDataError(error)) {
+        console.error("Couldn't read the thermostat connection", reader.provider, state ?? "no_code");
         return {
           expiresAt: at + FAILURE_TTL_MS,
           devices: [],

@@ -3,7 +3,7 @@
 // failure is remembered for a minute. Read-only: see lib/simplisafeClient.ts.
 
 import { SimplisafeError, fetchSimplisafeSystems, simplisafeProblemMessage, type SecuritySystem, type SimplisafeTokenStore } from "./simplisafeClient";
-import { sqlState } from "./dbErrors";
+import { isHomeHubDataError, sqlState } from "./dbErrors";
 
 export const SECURITY_TTL_MS = 2 * 60_000;
 export const SECURITY_FAILURE_TTL_MS = 60_000;
@@ -45,8 +45,8 @@ export async function getCabinSecurity(householdId: number, store: SimplisafeTok
       // not there yet (its migration) is simply "not connected"; anything else
       // is a plain "couldn't load", in Settings only (Home hides it: not connected).
       const state = sqlState(error);
-      if (state) {
-        if (state !== "42P01") console.error("Couldn't read the SimpliSafe connection", state);
+      if (isHomeHubDataError(error)) {
+        if (state !== "42P01") console.error("Couldn't read the SimpliSafe connection", state ?? "no_code");
         return {
           expiresAt: at + SECURITY_FAILURE_TTL_MS,
           snapshot: {

@@ -1,5 +1,5 @@
 import { db, ecobeeConnectionsTable } from "@workspace/db";
-import { nullIfMissingTable } from "./dbErrors";
+import { nullIfMissingTable, readStoredLogin } from "./dbErrors";
 import { and, eq } from "drizzle-orm";
 import { ECOBEE_TOKEN_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import type { EcobeeTokenStore } from "./ecobeeClient";
@@ -19,7 +19,7 @@ export interface EcobeeConnectionInfo {
 /** What Settings shows. Never includes the token. */
 export async function getEcobeeConnectionInfo(householdId: number): Promise<EcobeeConnectionInfo | null> {
   // Before the migration that adds this table: not connected, not an error.
-    const [row] = (await nullIfMissingTable(db.select({
+  const [row] = (await nullIfMissingTable(db.select({
     needsReconnect: ecobeeConnectionsTable.needsReconnect,
     allowChanges: ecobeeConnectionsTable.allowChanges,
     updatedAt: ecobeeConnectionsTable.updatedAt,
@@ -52,8 +52,8 @@ function sameLogin(householdId: number, version: unknown) {
 /** The database-backed token store the ecobee session uses. */
 export const ecobeeTokenStore: EcobeeTokenStore = {
   async load(householdId) {
-    // Before the migration that adds this table: not connected, not an error.
-    const [row] = (await nullIfMissingTable(db.select({
+  // Before the migration that adds this table: not connected, not an error.
+  const [row] = (await readStoredLogin(db.select({
       encryptedRefreshToken: ecobeeConnectionsTable.encryptedRefreshToken,
       needsReconnect: ecobeeConnectionsTable.needsReconnect,
       allowChanges: ecobeeConnectionsTable.allowChanges,

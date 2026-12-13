@@ -12,7 +12,7 @@ process.env.SESSION_SECRET ??= "provider-status-test-secret-provider-status";
 const logged: unknown[][] = [];
 console.error = (...args: unknown[]) => { logged.push(args); };
 
-const { isMissingTable, nullIfMissingTable, sqlState } = await import("../src/lib/dbErrors");
+const { isMissingTable, nullIfMissingTable, readStoredLogin, sqlState } = await import("../src/lib/dbErrors");
 const { forgetThermostatCache, getThermostats } = await import("../src/lib/thermostats");
 const { forgetSecurityCache, getCabinSecurity } = await import("../src/lib/cabinSecurity");
 
@@ -58,6 +58,14 @@ assert.match(broken.problemMessage ?? "", /HomeHub couldn't load/);
 assert.doesNotMatch(broken.problemMessage ?? "", /isn't available|isn't answering/);
 assert.deepEqual(logged.at(-1), ["Couldn't read the thermostat connection", "ecobee", "57P01"], "logged: the code, nothing else");
 
+// The database unreachable (no SQLSTATE at all): the stored-login read says it was HomeHub's, not ecobee's.
+forgetThermostatCache(104);
+const unreachable = (await getThermostats(104, { ecobeeStore: { load: () => readStoredLogin(Promise.reject(new Error("Connection terminated unexpectedly"))) as Promise<never>, saveRefreshToken: noop, markNeedsReconnect: noop }, honeywellStore, env }))
+  .providers.find(status => status.provider === "ecobee")!;
+assert.equal(unreachable.problem, "server_error");
+assert.equal(unreachable.connected, false);
+assert.equal(await readStoredLogin(Promise.reject(pgError("42P01", true))), null, "missing table: not connected");
+
 // The provider itself failing still says so.
 const down = await ecobeeStatus(103, new TypeError("fetch failed"));
 assert.equal(down.connected, true);
@@ -73,6 +81,9 @@ const securityBroken = await getCabinSecurity(202, simplisafe(pgError("08006", t
 assert.equal(securityBroken.connected, false);
 assert.equal(securityBroken.problem, "server_error");
 assert.match(securityBroken.problemMessage ?? "", /HomeHub couldn't load the SimpliSafe connection/);
+forgetSecurityCache(204);
+const securityUnreachable = await getCabinSecurity(204, { load: () => readStoredLogin(Promise.reject(new Error("timeout exceeded when trying to connect"))) as Promise<never>, saveRefreshToken: noop, markNeedsReconnect: noop });
+assert.equal(securityUnreachable.problem, "server_error");
 forgetSecurityCache(203);
 const securityDown = await getCabinSecurity(203, simplisafe(new TypeError("fetch failed")));
 assert.equal(securityDown.connected, true);
@@ -81,7 +92,8 @@ assert.equal(securityDown.problem, "unavailable");
 // --- Every stored-login lookup and the alert lists treat a missing table as nothing set up ---
 for (const file of ["lib/ecobeeConnection.ts", "lib/honeywellConnection.ts", "lib/simplisafeConnection.ts"]) {
   const source = readFileSync(path.join(src, file), "utf8");
-  assert.equal((source.match(/nullIfMissingTable\(db\.select/g) ?? []).length, 2, `${file}: connection info and token load`);
+  assert.equal((source.match(/nullIfMissingTable\(db\.select/g) ?? []).length, 1, `${file}: connection info`);
+  assert.equal((source.match(/readStoredLogin\(db\.select/g) ?? []).length, 1, `${file}: token load`);
 }
 const alerts = readFileSync(path.join(src, "lib/thermostatAlerts.ts"), "utf8");
 assert.equal((alerts.match(/nullIfMissingTable\(db\.select\(\)\.from\(thermostat(Settings|Alerts)Table\)/g) ?? []).length, 2);

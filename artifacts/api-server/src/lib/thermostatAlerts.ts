@@ -187,8 +187,9 @@ export async function checkHousehold(householdId: number, now = Date.now()): Pro
   }
   // A thermostat that is gone (disconnected, removed) can't be watched: drop its alerts quietly.
   const goneKeys = goneAlertKeys(active, seen, { failed, needsReconnect });
-  // Forget "not reporting since" for thermostats this household no longer has.
-  for (const memoryKey of offlineSince.keys()) {
+  // Forget "not reporting since" for thermostats this household no longer has
+  // (not while a provider or the database failed: they're only out of sight).
+  if (!failed) for (const memoryKey of offlineSince.keys()) {
     if (memoryKey.startsWith(`${householdId}:`) && !seen.has(memoryKey.slice(String(householdId).length + 1))) offlineSince.delete(memoryKey);
   }
   if (goneKeys.length > 0) {

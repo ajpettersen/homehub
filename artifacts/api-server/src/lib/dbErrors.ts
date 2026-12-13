@@ -27,3 +27,30 @@ export async function nullIfMissingTable<T>(read: Promise<T>): Promise<T | null>
     throw err;
   }
 }
+
+/**
+ * HomeHub couldn't read a stored login (a database problem, even one with no
+ * SQLSTATE, like the database being unreachable). Readers report it as
+ * "couldn't load", never as the provider not answering.
+ */
+export class StoredLoginReadError extends Error {
+  constructor(cause: unknown) {
+    super("stored login read failed", { cause });
+    this.name = "StoredLoginReadError";
+  }
+}
+
+/** A stored-login read: null while its table's migration hasn't run, StoredLoginReadError for any other failure. */
+export async function readStoredLogin<T>(read: Promise<T>): Promise<T | null> {
+  try {
+    return await read;
+  } catch (err) {
+    if (isMissingTable(err)) return null;
+    throw new StoredLoginReadError(err);
+  }
+}
+
+/** HomeHub's own database failed (not a provider): a SQLSTATE, or a stored login that couldn't be read. */
+export function isHomeHubDataError(err: unknown): boolean {
+  return err instanceof StoredLoginReadError || sqlState(err) !== null;
+}
