@@ -1,3 +1,5 @@
+import { getResolvedTimeZone } from "@/lib/dateOnly";
+
 // The shopping list's cost estimate (routes/groceryEstimate.ts on the
 // server). Adults only: for anyone else the read answers 403 and the list
 // shows nothing about cost.
@@ -123,7 +125,7 @@ export async function readReceipt(imageDataUrl: string): Promise<ReceiptReading>
   const response = await fetch("/api/grocery-receipt/read", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image: imageDataUrl }),
+    body: JSON.stringify({ image: imageDataUrl, timezone: getResolvedTimeZone() }),
   });
   const body = await readJson(response);
   if (!response.ok) throw new EstimateError(body?.error ?? "We couldn't read that receipt. Please try again.", response.status);
@@ -134,7 +136,7 @@ export async function saveReceiptPrices(input: { storeId: string | null; boughtO
   const response = await fetch("/api/grocery-prices/receipt", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...input, timezone: getResolvedTimeZone() }),
   });
   const body = await readJson(response);
   if (!response.ok) throw new EstimateError(body?.error ?? "Couldn't save those prices.", response.status);

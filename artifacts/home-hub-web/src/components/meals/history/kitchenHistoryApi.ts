@@ -1,3 +1,5 @@
+import { getResolvedTimeZone } from "@/lib/dateOnly";
+
 /**
  * Kitchen history (server: routes/kitchenHistory.ts, table kitchen_archives,
  * migration 0081). Clearing a list or a week keeps a copy; any copy, or any
@@ -37,7 +39,7 @@ export function loadHistory(propertyId: string, kind: "groceries" | "meals", cur
 
 /** Clears these items (the ones the screen hid behind Undo), keeping a copy in history. */
 export function clearGroceryList(listId: string, body: { itemIds: string[]; only?: "checked" }) {
-  return post<{ cleared: number; archiveId: string | null }>(`/api/grocery-lists/${encodeURIComponent(listId)}/clear`, body);
+  return post<{ cleared: number; archiveId: string | null }>(`/api/grocery-lists/${encodeURIComponent(listId)}/clear`, { ...body, timezone: getResolvedTimeZone() });
 }
 
 export function reuseGroceryList(archiveId: string, listId: string) {

@@ -11,6 +11,7 @@ import {
 import { RECEIPT_LIMITS, askModelAboutReceipt } from "../lib/groceryReceipt";
 import { cleanConfirmedLines, cleanReceipt, cleanReceiptDate } from "../lib/groceryReceiptRules";
 import { takeVoiceSlot } from "../lib/voiceLimits";
+import { localToday } from "../lib/maintenanceDates";
 import { parseRecipeImage } from "./ai";
 
 // The shopping list's cost estimate and the prices it learns from. Adults
@@ -153,8 +154,6 @@ router.post("/grocery-prices", async (req, res) => {
   }
 });
 
-const todayUtc = () => new Date().toISOString().slice(0, 10);
-
 // Read a receipt photo into item + price lines for a parent to check. The
 // photo goes to the model and is dropped; nothing is saved by this call.
 router.post("/grocery-receipt/read", async (req, res) => {
@@ -172,7 +171,7 @@ router.post("/grocery-receipt/read", async (req, res) => {
   try {
     const stores = await householdStoreIds(scope.householdId);
     const raw = await askModelAboutReceipt(image.dataUrl);
-    const reading = cleanReceipt(raw, [...stores].map(([id, name]) => ({ id, name })), todayUtc());
+    const reading = cleanReceipt(raw, [...stores].map(([id, name]) => ({ id, name })), localToday(req.body?.timezone));
     if (!reading) {
       res.status(422).json({ error: "We couldn't read prices from that picture. Try a flatter, closer photo of the receipt." });
       return;
@@ -202,7 +201,7 @@ router.post("/grocery-prices/receipt", async (req, res) => {
   }
   const rawStore = req.body?.storeId;
   const rawDate = req.body?.boughtOn;
-  const boughtOn = rawDate === undefined || rawDate === null || rawDate === "" ? null : cleanReceiptDate(rawDate, todayUtc());
+  const boughtOn = rawDate === undefined || rawDate === null || rawDate === "" ? null : cleanReceiptDate(rawDate, localToday(req.body?.timezone));
   if (rawDate && !boughtOn) {
     res.status(400).json({ error: "That date doesn't look right." });
     return;

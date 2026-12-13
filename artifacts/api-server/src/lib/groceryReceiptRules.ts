@@ -42,8 +42,8 @@ export function cleanReceiptDate(value: unknown, today: string): string | null {
   if (!Number.isFinite(time) || !Number.isFinite(now)) return null;
   if (new Date(time).toISOString().slice(0, 10) !== value) return null;
   const day = 24 * 60 * 60_000;
-  // A day of slack for time zones.
-  return time <= now + day && time >= now - 366 * day ? value : null;
+  // `today` is the household's own date (the request's time zone), so no slack.
+  return time <= now && time >= now - 366 * day ? value : null;
 }
 
 /**
