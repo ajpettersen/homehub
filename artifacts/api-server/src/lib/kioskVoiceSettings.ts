@@ -7,6 +7,8 @@ export interface VoiceSettings {
   generalQuestions: boolean;
   /** The voice the screen speaks in. */
   speechVoice: SpeechVoice;
+  /** Whether voice may look things up online (only with general questions on). On unless turned off. */
+  webLookups: boolean;
 }
 
 function errorCode(err: unknown): string | undefined {
@@ -20,10 +22,23 @@ function logReadError(err: unknown) {
 
 export async function getVoiceSettings(householdId: number): Promise<VoiceSettings> {
   const where = eq(kioskVoiceSettingsTable.householdId, householdId);
-  const row = await db.select({ generalQuestions: kioskVoiceSettingsTable.generalQuestions, speechVoice: kioskVoiceSettingsTable.speechVoice })
+  const row: { generalQuestions: boolean; speechVoice: string | null; webLookups?: boolean } | null = await db.select({
+    generalQuestions: kioskVoiceSettingsTable.generalQuestions,
+    speechVoice: kioskVoiceSettingsTable.speechVoice,
+    webLookups: kioskVoiceSettingsTable.webLookups,
+  })
     .from(kioskVoiceSettingsTable).where(where)
     .then(rows => rows[0] ?? null)
     .catch(async err => {
+      // Before migration 0100 there's no web_lookups column (the default, on, applies).
+      if (errorCode(err) === "42703") {
+        const withVoice = await db.select({ generalQuestions: kioskVoiceSettingsTable.generalQuestions, speechVoice: kioskVoiceSettingsTable.speechVoice })
+          .from(kioskVoiceSettingsTable).where(where)
+          .then(rows => rows[0] ?? null)
+          .catch(inner => ({ failed: inner as unknown }));
+        if (!withVoice || !("failed" in withVoice)) return withVoice;
+        err = withVoice.failed;
+      }
       // Before migration 0054 there's no speech_voice column: read what there is.
       if (errorCode(err) === "42703") {
         return db.select({ generalQuestions: kioskVoiceSettingsTable.generalQuestions })
@@ -41,6 +56,7 @@ export async function getVoiceSettings(householdId: number): Promise<VoiceSettin
   return {
     generalQuestions: row?.generalQuestions ?? true,
     speechVoice: isSpeechVoice(row?.speechVoice) ? row.speechVoice : DEFAULT_SPEECH_VOICE,
+    webLookups: row?.webLookups ?? true,
   };
 }
 
@@ -69,3 +85,16 @@ export async function saveVoiceSpeechVoice(householdId: number, speechVoice: Spe
       throw err;
     });
 }
+
+export async function saveVoiceWebLookups(householdId: number, webLookups: boolean): Promise<void> {
+  await db.execute(sql`
+    INSERT INTO kiosk_voice_settings (household_id, web_lookups, updated_at)
+    VALUES (${householdId}, ${webLookups}, now())
+    ON CONFLICT (household_id) DO UPDATE SET web_lookups = EXCLUDED.web_lookups, updated_at = now()`)
+    .catch(err => {
+      if (errorCode(err) === "42703") throw new WebLookupsNeedMigration("Migration 0100 hasn't been applied");
+      throw err;
+    });
+}
+
+export class WebLookupsNeedMigration extends Error {}

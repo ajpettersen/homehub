@@ -110,6 +110,20 @@ export const AI_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(200, DAY), perHousehold: false },
 ];
 
+// Online lookups by voice (lib/voiceWebLookup.ts), on top of AI_LIMITS (a
+// lookup is always inside an AI request, so those still count it). One
+// lookup is one gpt-6.1-terra call with OpenAI's web_search tool: a search
+// is billed per call (about a cent; check current pricing) plus the search
+// results it reads as input tokens (low context size, at most 2 searches,
+// 500 output tokens), never retried. Roughly 1–3 cents each: at most about
+// $0.90 a day per household and $4.50 for the whole server.
+export const WEB_LOOKUP_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(4, MINUTE), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(30, DAY), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(15, MINUTE), perHousehold: false },
+  { limiter: new SlidingWindowLimiter(150, DAY), perHousehold: false },
+];
+
 // Speaking (lib/voiceSpeech.ts): one line read aloud by gpt-realtime-2.1-mini,
 // $20 per million audio output tokens. A usual reply (a few seconds) is
 // roughly half a cent, and repeated lines (reminders, "Done.") come from the

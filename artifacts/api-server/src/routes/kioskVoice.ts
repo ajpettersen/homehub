@@ -11,7 +11,10 @@ import { getKioskWeather } from "../lib/kioskFeeds";
 import { localNow, wearAdvice, wearReply } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
-import { getVoiceGeneralQuestions } from "../lib/kioskVoiceSettings";
+import { getVoiceSettings } from "../lib/kioskVoiceSettings";
+import { cleanWebQuestion, runWebLookup, WEB_LOOKUP_TIMEOUT_MS, type WebLookupClient } from "../lib/voiceWebLookup";
+import { readHouseholdTopic } from "../lib/voiceHouseholdData";
+import { formatSchoolAhead } from "../lib/voiceHouseholdReads";
 import { noteIssuedLine } from "../lib/voiceSpeech";
 import { prepareSpeech, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
@@ -26,7 +29,7 @@ import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZo
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
 import { departureTimeWithSchool, followsSchool } from "../lib/departures";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
-import { schoolDayOn, schoolDayReply, type SchoolDay } from "../lib/schoolCalendar";
+import { schoolDayOn, schoolDayRanges, schoolDayReply, type SchoolDay } from "../lib/schoolCalendar";
 import { loadSeriesSettings } from "../lib/calendarSeriesSettings";
 import {
   MAX_TIMER_SECONDS,
@@ -61,7 +64,7 @@ import {
   voiceNeedsAi,
   weatherWords,
 } from "../lib/voiceCommands";
-import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_GROCERY_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { AI_LIMITS, COMMAND_LIMITS, TRANSCRIBE_LIMITS, VOICE_GROCERY_LIMITS, WEB_LOOKUP_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { checkVoiceReminderTitle } from "../lib/voiceReminderCheck";
 import { cleanScreenText, requestGroceryItem } from "../lib/kidScreenRequests";
 import { markChoreComplete } from "./chores";
@@ -232,8 +235,8 @@ async function loadMeals(scope: KioskScope, today: string) {
 }
 
 /** The school calendar's days from today to a week ahead (lib/schoolCalendars.ts), or null days when none is set up. */
-async function loadSchool(scope: KioskScope, today: string, timeZone: string) {
-  return loadSchoolCalendar(scope.householdId, timeZone, today, addMaintenanceDays(today, 7))
+async function loadSchool(scope: KioskScope, today: string, timeZone: string, daysAhead = 7) {
+  return loadSchoolCalendar(scope.householdId, timeZone, today, addMaintenanceDays(today, daysAhead))
     .catch(() => ({ days: null as SchoolDay[] | null, departureRules: {} as Record<string, boolean> }));
 }
 
@@ -767,7 +770,7 @@ function forgetAiData(householdId: number) {
 async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
   const tomorrow = addMaintenanceDays(today, 1);
   const config = spotifyConfig();
-  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos, departuresToday, departuresTomorrow, schoolLunch, schoolDays] = await Promise.all([
+  const [family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, voiceSettings, fantasy, sonos, departuresToday, departuresTomorrow, schoolLunch, schoolDays] = await Promise.all([
     loadFamily(scope).catch(() => []),
     loadCalendar(scope, today, timeZone, 7).catch(() => null),
     loadWeekMeals(scope, today).catch(() => []),
@@ -776,7 +779,7 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
     loadReminders(scope, tomorrow).catch(() => []),
     loadWeather(scope).catch(() => null),
     config ? getMusicState(scope.householdId, config, spotifyTokenStore).catch(() => null) : Promise.resolve(null),
-    getVoiceGeneralQuestions(scope.householdId),
+    getVoiceSettings(scope.householdId),
     // Read-only ESPN fantasy scores; an ESPN problem just leaves them out.
     loadKioskFantasy(scope.householdId).then(fantasyVoiceLines).catch(() => []),
     loadSonos(scope),
@@ -785,11 +788,13 @@ async function fetchAiData(scope: KioskScope, today: string, timeZone: string) {
     // Read-only school lunch menus; a Nutrislice problem just leaves them out.
     loadLunches(scope, today).then(schoolLunchVoiceLines).catch(() => []),
     // Whether there's school today and tomorrow (the school calendar): dates and kinds only.
-    loadSchool(scope, today, timeZone).then(school => school.days
-      ? `Today: ${schoolDayReply(school.days, today, "today")} Tomorrow: ${schoolDayReply(school.days, tomorrow, "tomorrow")}`
+    // Two weeks of it, so "is there school next Friday?" has an answer.
+    loadSchool(scope, today, timeZone, 14).then(school => school.days
+      ? `Today: ${schoolDayReply(school.days, today, "today")} Tomorrow: ${schoolDayReply(school.days, tomorrow, "tomorrow")} ${formatSchoolAhead(schoolDayRanges(school.days.filter(day => day.date > tomorrow)), today)}`
       : null),
   ]);
-  return { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos, departuresToday, departuresTomorrow, schoolLunch, schoolDays };
+  const { generalQuestions, webLookups } = voiceSettings;
+  return { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolLunch, schoolDays };
 }
 
 function musicStatus(config: unknown, music: { error: SpotifyError | null } | null): AiMusic["status"] {
@@ -803,7 +808,7 @@ function musicStatus(config: unknown, music: { error: SpotifyError | null } | nu
 }
 
 async function buildAiContext(scope: KioskScope, today: string, timeZone: string, nowTime: string, now: Date, timers: ScreenTimer[]): Promise<VoiceAiContext> {
-  const { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, fantasy, sonos, departuresToday, departuresTomorrow, schoolLunch, schoolDays } = await aiDataFor(scope, today, timeZone);
+  const { family, events, meals, chores, remindersToday, remindersTomorrow, weather, music, generalQuestions, webLookups, fantasy, sonos, departuresToday, departuresTomorrow, schoolLunch, schoolDays } = await aiDataFor(scope, today, timeZone);
   return {
     dateLabel: new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone }).format(now),
     localTime: nowTime,
@@ -876,6 +881,7 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
     })),
     timers,
     generalQuestions,
+    webLookups,
     fantasy,
     schoolLunch,
     schoolDays,
@@ -893,6 +899,17 @@ const voiceAiClient: VoiceAiClient = {
   },
   moderations: { create: (body, options) => openai.moderations.create(body, options) },
 };
+// The online lookup's own call (lib/voiceWebLookup.ts): web_search is its only tool.
+const webLookupClient: WebLookupClient = {
+  responses: {
+    create: (body, options) => openai.responses.create(
+      body as unknown as Parameters<typeof openai.responses.create>[0] & { stream?: false },
+      options,
+    ) as unknown as Promise<{ output?: Array<Record<string, unknown>> }>,
+  },
+};
+/** The whole AI request's budget for a lookup to fit in, so the screen never waits too long. */
+const WEB_LOOKUP_DEADLINE_MS = 14_000;
 
 // The AI step's model (VOICE_BRAIN, lib/voiceBrain.ts): OpenAI's unless set
 // to "claude" with an Anthropic key. Decided once at start.
@@ -1222,6 +1239,17 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           return { ok: outcome.ok, result: outcome.reply };
         }, {
           brain: voiceBrain,
+          // More of the app, read-only (lib/voiceHouseholdReads.ts lists what, and what never).
+          readHousehold: (topic, name) => readHouseholdTopic(scope, topic, name, today),
+          // Answer-only online lookups: the switch, the caps, and the question without family names.
+          lookUpOnline: async raw => {
+            const question = cleanWebQuestion(raw, context.family);
+            if (!question) return { kind: "failed" };
+            if (!takeVoiceSlot(WEB_LOOKUP_LIMITS, scope.householdId)) return { kind: "limit" };
+            const timeLeft = Math.min(WEB_LOOKUP_TIMEOUT_MS, WEB_LOOKUP_DEADLINE_MS - (Date.now() - started));
+            if (timeLeft < 2_000) return { kind: "failed" };
+            return runWebLookup(webLookupClient, question, { dateLabel: context.dateLabel, localTime: nowTime, timeZone, town: context.weather?.place ?? null }, timeLeft);
+          },
           onDraft: (draft, passes) => {
             // Start the answer's audio while moderation checks it; none of it is heard or kept unless it passes.
             if (speakAhead) void prepareSpeech(scope.householdId, draft, true, passes);
@@ -1231,6 +1259,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
         req.log.info({
           ms: Date.now() - started, screen, contextMs, modelMs: result.timings.model, moderationMs: result.timings.moderation,
           actionMs: result.timings.actions, rounds: result.rounds, actions: result.actions.length, type: result.type, brain: brainName,
+          reads: result.reads, readMs: result.timings.reads, web: result.web, webMs: result.timings.web,
         }, "Wall screen voice AI");
         if (done.some(item => item.ok)) forgetAiData(scope.householdId);
         remember(scope.householdId, { heard, reply: result.reply });

@@ -172,7 +172,7 @@ check("the request: allowed tools only, data as quoted user content, no retries,
   assert.deepEqual(body.reasoning, { effort: "none" });
   assert.deepEqual(options, { timeout: 6000, maxRetries: 0 });
   const names = (body.tools as typeof VOICE_AI_TOOLS).map(tool => tool.name).sort();
-  assert.deepEqual(names, ["add_reminder", "cancel_timer", "complete_chore", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
+  assert.deepEqual(names, ["add_reminder", "cancel_timer", "complete_chore", "household_info", "look_up_online", "music_control", "music_rooms", "music_volume", "play_music", "play_playlist", "say", "start_timer"]);
   for (const tool of VOICE_AI_TOOLS) {
     assert.equal(tool.strict, true, tool.name);
     assert.equal(tool.parameters.additionalProperties, false, tool.name);

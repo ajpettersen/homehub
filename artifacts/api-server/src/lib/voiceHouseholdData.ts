@@ -1,0 +1,211 @@
+// Loads what the wall screen's voice model asks for with `household_info`
+// (lib/voiceAi.ts), for the paired screen's own household only, and hands it
+// to the formatters in lib/voiceHouseholdReads.ts. Every query names its
+// columns: nothing here selects a whole row. See voiceHouseholdReads.ts for
+// what must never be added; test:voice-ai checks this file's imports.
+
+import {
+  db,
+  groceryItemsTable,
+  groceryListsTable,
+  householdStoresTable,
+  maintenanceTasksTable,
+  mealPlansTable,
+  propertiesTable,
+  recipesTable,
+  rentalStaysTable,
+} from "@workspace/db";
+import { and, asc, eq, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
+import type { KioskScope } from "./kioskAccess";
+import { addMaintenanceDays } from "./maintenanceDates";
+import { screenBoard } from "./kioskNotes";
+import { kioskPoints } from "./chorePoints";
+import { kioskRoutines } from "./kidRoutines";
+import { loadHatchAccount } from "./hatchCredentials";
+import { getHatchSnapshot } from "./hatchClient";
+import {
+  CABIN_DAYS_AHEAD,
+  COOKBOOK_TITLES_MAX,
+  GROCERY_ITEMS_MAX,
+  MAINTENANCE_DAYS_AHEAD,
+  formatCabinStays,
+  formatCookbook,
+  formatGroceryList,
+  formatHatchAlarms,
+  formatMaintenance,
+  formatNotes,
+  formatPoints,
+  formatRecipe,
+  formatRoutines,
+  type VoiceReadTopic,
+} from "./voiceHouseholdReads";
+
+/** Hatch's cloud can be slow; the answer goes without rather than wait. */
+const HATCH_WAIT_MS = 3_000;
+
+function within<T, F>(work: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<F>(resolve => { timer = setTimeout(() => resolve(fallback), ms); timer.unref?.(); });
+  work.catch(() => undefined);
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/** `like` pattern for a name, with its own wildcards escaped. */
+function likePattern(text: string): string {
+  return `%${text.replace(/[\\%_]/g, char => `\\${char}`)}%`;
+}
+
+function mondayOf(dateOnly: string): string {
+  const day = new Date(`${dateOnly}T00:00:00Z`).getUTCDay();
+  return addMaintenanceDays(dateOnly, day === 0 ? -6 : 1 - day);
+}
+
+async function groceryList(scope: KioskScope) {
+  if (scope.propertyIds.length === 0) return formatGroceryList([]);
+  const rows = await db.select({
+    name: groceryItemsTable.name,
+    quantity: groceryItemsTable.quantity,
+    list: groceryListsTable.name,
+    store: householdStoresTable.name,
+  }).from(groceryItemsTable)
+    .innerJoin(groceryListsTable, eq(groceryItemsTable.listId, groceryListsTable.id))
+    .leftJoin(householdStoresTable, eq(householdStoresTable.id, sql`coalesce(${groceryItemsTable.storeId}, ${groceryListsTable.storeId})`))
+    .where(and(inArray(groceryListsTable.propertyId, scope.propertyIds), eq(groceryItemsTable.checked, false)))
+    .orderBy(asc(groceryListsTable.id), asc(groceryItemsTable.id))
+    .limit(GROCERY_ITEMS_MAX + 40);
+  return formatGroceryList(rows);
+}
+
+async function maintenance(scope: KioskScope, today: string) {
+  if (scope.propertyIds.length === 0) return formatMaintenance([], today);
+  const rows = await db.select({
+    title: maintenanceTasksTable.title,
+    dueDate: maintenanceTasksTable.nextDueDate,
+    property: propertiesTable.name,
+  }).from(maintenanceTasksTable)
+    .leftJoin(propertiesTable, eq(maintenanceTasksTable.propertyId, propertiesTable.id))
+    .where(and(
+      inArray(maintenanceTasksTable.propertyId, scope.propertyIds),
+      lte(maintenanceTasksTable.nextDueDate, addMaintenanceDays(today, MAINTENANCE_DAYS_AHEAD)),
+      // The same rule as the wall screen's summary: a finished one-off is gone.
+      or(ne(maintenanceTasksTable.scheduleType, "one-time"), eq(maintenanceTasksTable.isCompleted, false)),
+    ))
+    .orderBy(asc(maintenanceTasksTable.nextDueDate))
+    .limit(40);
+  return formatMaintenance(rows, today);
+}
+
+async function cookbook(scope: KioskScope) {
+  if (scope.propertyIds.length === 0) return formatCookbook([]);
+  const rows = await db.select({ name: recipesTable.name }).from(recipesTable)
+    .where(inArray(recipesTable.propertyId, scope.propertyIds))
+    .orderBy(asc(recipesTable.name))
+    .limit(COOKBOOK_TITLES_MAX + 1);
+  return formatCookbook(rows.map(row => row.name));
+}
+
+const RECIPE_COLUMNS = {
+  name: recipesTable.name,
+  servings: recipesTable.servings,
+  prepMinutes: recipesTable.prepMinutes,
+  cookMinutes: recipesTable.cookMinutes,
+  ingredients: recipesTable.ingredients,
+  steps: recipesTable.instructions,
+};
+
+/** Tonight's planned dinner (or a recipe by name): ingredients and steps, never notes, ratings or the source link. */
+async function recipe(scope: KioskScope, today: string, name: string | null) {
+  const asked = name?.trim() ? name.trim().slice(0, 80) : "tonight";
+  if (scope.propertyIds.length === 0) return formatRecipe(null, asked, null);
+  let wanted = asked;
+  let tonightsMeal: string | null = null;
+  if (asked === "tonight" || /^(?:tonight'?s?|dinner|tonight'?s dinner|today'?s dinner)$/i.test(asked)) {
+    const dayOfWeek = new Date(`${today}T12:00:00Z`).getUTCDay();
+    const [meal] = await db.select({ meal: mealPlansTable.meal }).from(mealPlansTable)
+      .where(and(
+        inArray(mealPlansTable.propertyId, scope.propertyIds),
+        eq(mealPlansTable.weekStart, mondayOf(today)),
+        eq(mealPlansTable.dayOfWeek, dayOfWeek),
+        eq(mealPlansTable.mealType, "dinner"),
+      ))
+      .limit(1);
+    if (!meal) return formatRecipe(null, "tonight", null);
+    tonightsMeal = meal.meal;
+    wanted = meal.meal;
+  }
+  const key = wanted.trim().toLowerCase();
+  const inScope = inArray(recipesTable.propertyId, scope.propertyIds);
+  const [exact] = await db.select(RECIPE_COLUMNS).from(recipesTable)
+    .where(and(inScope, eq(sql`lower(btrim(${recipesTable.name}))`, key))).limit(1);
+  const found = exact ?? (await db.select(RECIPE_COLUMNS).from(recipesTable)
+    .where(and(inScope, sql`${recipesTable.name} ilike ${likePattern(key)}`))
+    .orderBy(sql`length(${recipesTable.name})`).limit(1))[0];
+  return formatRecipe(found ? { ...found, ingredients: found.ingredients ?? [], steps: found.steps ?? [] } : null, tonightsMeal ? "tonight" : asked, tonightsMeal);
+}
+
+/** Rental guests: reserved stays' dates and whether the turnover cleaning is done. Never who cleaned, the checklist or the booking. */
+async function cabinStays(scope: KioskScope, today: string) {
+  if (scope.propertyIds.length === 0) return formatCabinStays([], today);
+  const rows = await db.select({
+    property: propertiesTable.name,
+    checkIn: rentalStaysTable.checkIn,
+    checkOut: rentalStaysTable.checkOut,
+    cleanedAt: rentalStaysTable.cleanedAt,
+  }).from(rentalStaysTable)
+    .leftJoin(propertiesTable, eq(rentalStaysTable.propertyId, propertiesTable.id))
+    .where(and(
+      eq(rentalStaysTable.householdId, scope.householdId),
+      inArray(rentalStaysTable.propertyId, scope.propertyIds),
+      eq(rentalStaysTable.kind, "reserved"),
+      isNull(rentalStaysTable.cancelledAt),
+      // Still to clean (or cleaned in the last week), and starting within the window.
+      gte(rentalStaysTable.checkOut, addMaintenanceDays(today, -7)),
+      lte(rentalStaysTable.checkIn, addMaintenanceDays(today, CABIN_DAYS_AHEAD)),
+    ))
+    .orderBy(asc(rentalStaysTable.checkIn))
+    .limit(20);
+  const current = rows.filter(row => row.checkOut >= today || row.cleanedAt === null);
+  return formatCabinStays(current.map(row => ({ property: row.property, checkIn: row.checkIn, checkOut: row.checkOut, cleaned: row.cleanedAt !== null })), today);
+}
+
+async function hatchAlarms(scope: KioskScope) {
+  const found = await loadHatchAccount(scope.householdId).catch(() => null);
+  if (!found) return formatHatchAlarms(null);
+  const snapshot = await within(getHatchSnapshot(found.account), HATCH_WAIT_MS, null).catch(() => null);
+  if (!snapshot) return formatHatchAlarms("unavailable");
+  return formatHatchAlarms(snapshot.devices.map(device => ({
+    name: device.name,
+    alarms: device.alarms.map(alarm => ({ kind: alarm.kind, name: alarm.name, enabled: alarm.enabled, wakeTime: alarm.wakeTime, days: alarm.days })),
+  })));
+}
+
+/**
+ * Reads one topic for the voice model. Throws on a database problem (the
+ * caller tells the model it couldn't be read); a migration that isn't
+ * applied yet reads as nothing there.
+ */
+export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopic, name: string | null, today: string): Promise<string> {
+  switch (topic) {
+    case "grocery_list": return groceryList(scope);
+    case "maintenance": return maintenance(scope, today);
+    case "cookbook": return cookbook(scope);
+    case "recipe": return recipe(scope, today, name);
+    case "cabin_stays": return cabinStays(scope, today);
+    case "notes": return formatNotes(await screenBoard(scope.householdId));
+    case "hatch_alarms": return hatchAlarms(scope);
+    case "points": {
+      const points = await kioskPoints(scope.householdId);
+      return formatPoints({
+        kids: points.kids.map(kid => ({ name: kid.name, balance: kid.balance, available: kid.available, goal: kid.goal ? { title: kid.goal.title, cost: kid.goal.cost } : null })),
+        rewards: points.rewards.map(reward => ({ title: reward.title, cost: reward.cost })),
+      });
+    }
+    case "routines": {
+      const routines = await kioskRoutines(db, scope.householdId, today);
+      return formatRoutines(routines.map(routine => ({
+        name: routine.name, kidName: routine.kidName, startsAt: routine.startsAt, endsAt: routine.endsAt, finished: routine.finished,
+        steps: routine.steps.map(step => ({ text: step.text, done: step.done })),
+      })));
+    }
+  }
+}
