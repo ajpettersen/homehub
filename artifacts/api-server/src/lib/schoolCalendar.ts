@@ -143,10 +143,22 @@ export function looksLikeWebPage(text: string): boolean {
   return /^\s*(<!doctype html|<html|<head|<body|<\?xml[^>]*>\s*<html)/i.test(text.slice(0, 1024));
 }
 
-/** HOURLY and faster repeats: never a school calendar's. */
-function tooFrequent(event: VEvent): boolean {
-  const freq = (event.rrule as unknown as { options?: { freq?: number } } | undefined)?.options?.freq;
-  return typeof freq === "number" && freq >= 4;
+/**
+ * HOURLY and faster repeats, or a rule that repeats within a day (several
+ * BYHOUR/BYMINUTE/BYSECOND values): never a school calendar's. Checked before
+ * expanding, since node-ical builds every instance before any cap applies
+ * (a DAILY rule with BYMINUTE=0..59 over this window is ~800,000 of them).
+ */
+export function tooFrequent(event: Pick<VEvent, "rrule">): boolean {
+  // node-ical's rrule options: freq as a word ("DAILY") and camelCase keys
+  // (byHour) today; older versions used rrule.js's numbers (HOURLY = 4) and
+  // lowercase keys. Both are checked.
+  const options = (event.rrule as unknown as { options?: Record<string, unknown> } | undefined)?.options;
+  if (!options) return false;
+  const freq = options.freq;
+  if (typeof freq === "number" ? freq >= 4 : typeof freq === "string" && /^(HOURLY|MINUTELY|SECONDLY)$/i.test(freq)) return true;
+  const many = (value: unknown) => Array.isArray(value) && value.length > 1;
+  return ["byHour", "byMinute", "bySecond", "byhour", "byminute", "bysecond"].some(key => many(options[key]));
 }
 
 /**

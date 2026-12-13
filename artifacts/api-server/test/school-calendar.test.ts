@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  classifySchoolTitle, cleanMark, combineSchoolDays, delayInTitle, looksLikeIcal, looksLikeWebPage, parseSchoolCalendar,
+  classifySchoolTitle, cleanMark, tooFrequent, combineSchoolDays, delayInTitle, looksLikeIcal, looksLikeWebPage, parseSchoolCalendar,
   schoolDayOn, schoolDayRanges, schoolDayReply, schoolDaysFrom, timeInTitle, type SchoolDay,
 } from "../src/lib/schoolCalendar";
 import { departureTimeWithSchool, followsSchool } from "../src/lib/departures";
@@ -77,6 +77,18 @@ assert.equal(on("2027-03-08"), null);
 assert.equal(on("2027-06-10"), null, "the last day of school is a school day");
 for (const date of ["2027-06-11", "2027-07-15", "2027-09-06"]) assert.equal(on(date)?.kind, "off", `summer ${date}`);
 assert.equal(on("2027-09-07"), null, "first day back");
+
+// A rule that repeats within a day is refused before it's expanded (it would build ~800,000 instances).
+{
+  const flood = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:flood@example.test\r\nSUMMARY:No School\r\nDTSTART:20261214T000000Z\r\nDTEND:20261214T000100Z\r\nRRULE:FREQ=DAILY;BYHOUR=${Array.from({ length: 24 }, (_, i) => i).join(",")};BYMINUTE=${Array.from({ length: 60 }, (_, i) => i).join(",")}\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:weekly@example.test\r\nSUMMARY:No School\r\nDTSTART;VALUE=DATE:20270104\r\nDTEND;VALUE=DATE:20270105\r\nRRULE:FREQ=WEEKLY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+  const started = Date.now();
+  const floodMarks = parseSchoolCalendar(flood, new Date("2026-12-13T12:00:00Z"));
+  assert(Date.now() - started < 1_000, "refused without expanding");
+  assert.equal(floodMarks.length, 2, "only the ordinary weekly event");
+  assert(tooFrequent({ rrule: { options: { freq: "HOURLY" } } } as never), "node-ical's word form");
+  assert(tooFrequent({ rrule: { options: { freq: 4 } } } as never), "rrule.js's number form");
+  assert(!tooFrequent({ rrule: { options: { freq: "WEEKLY", byDay: ["WE"] } } } as never));
+}
 
 // Settings' preview: a break is one line across weekends.
 const ranges = schoolDayRanges(days);
