@@ -2,6 +2,8 @@
 // page has been touched once (Fully Kiosk Browser can skip that with its
 // autoplay setting), so `unlockKioskAudio` runs on every tap.
 
+import { TIMER_ALARM_DEFAULTS, type TimerAlarmSound, type TimerAlarmVolume } from "@/lib/kioskTimerAlarm";
+
 let context: AudioContext | null = null;
 
 function audioContext(): AudioContext | null {
@@ -91,12 +93,28 @@ export function playChime(kind: keyof typeof NOTES): Promise<void> {
   return new Promise(resolve => window.setTimeout(resolve, lengthMs));
 }
 
-// The timer alarm: loud, repeating beeps (like an alarm clock) until
-// stopAlarm(), and never longer than `maxMs`. While sound is still locked it
-// keeps trying, so the first tap on the screen lets it be heard.
+// The timer alarm: a repeating sound (Settings → Wall screen → Timer alarm;
+// the default is loud beeps, like an alarm clock) until stopAlarm(), and
+// never longer than `maxMs`. While sound is still locked it keeps trying, so
+// the first tap on the screen lets it be heard.
 
-const ALARM_EVERY_MS = 1_400;
-const ALARM_BEEPS = [2093, 1760, 2093, 1760];
+/** One note of an alarm pattern: when it starts (s), how long it sounds (s), and its pitch (Hz, `to` for a slide). */
+interface AlarmNote { at: number; length: number; frequency: number; to?: number }
+interface AlarmPattern { everyMs: number; wave: OscillatorType; peak: number; bell?: boolean; notes: AlarmNote[] }
+
+const ALARM_PATTERNS: Record<TimerAlarmSound, AlarmPattern> = {
+  // What the alarm always was: four sharp beeps every 1.4 s.
+  beep: { everyMs: 1_400, wave: "square", peak: 0.9, notes: [2093, 1760, 2093, 1760].map((frequency, index) => ({ at: index * 0.2, length: 0.14, frequency })) },
+  // A bright rising triad, every 2 s.
+  chime: { everyMs: 2_000, wave: "sine", peak: 0.9, bell: true, notes: [1046.5, 1318.51, 1567.98].map((frequency, index) => ({ at: index * 0.22, length: 1.1, frequency })) },
+  // Two soft bell strikes with long tails, every 3 s.
+  bells: { everyMs: 3_000, wave: "sine", peak: 0.75, bell: true, notes: [{ at: 0, length: 2.2, frequency: 1318.51 }, { at: 0.6, length: 2.2, frequency: 1046.5 }] },
+  // A tone sliding up an octave and a half, twice.
+  rising: { everyMs: 2_000, wave: "triangle", peak: 0.85, notes: [0, 0.8].map(at => ({ at, length: 0.65, frequency: 523.25, to: 1567.98 })) },
+};
+
+const ALARM_VOLUME: Record<TimerAlarmVolume, number> = { quiet: 0.15, normal: 0.4, loud: 1 };
+
 let alarmTimer: number | null = null;
 let alarmStopAt = 0;
 let alarmOut: AudioNode | null = null;
@@ -113,37 +131,54 @@ function alarmOutput(ctx: AudioContext): AudioNode {
   return compressor;
 }
 
-function alarmBurst(ctx: AudioContext): void {
+function alarmBurst(ctx: AudioContext, pattern: AlarmPattern, volume: number): void {
   const out = alarmOutput(ctx);
   const start = ctx.currentTime + 0.02;
-  ALARM_BEEPS.forEach((frequency, index) => {
+  const peak = Math.max(0.0002, pattern.peak * volume);
+  const play = (note: AlarmNote, frequency: number, level: number) => {
     const oscillator = ctx.createOscillator();
     const gain = ctx.createGain();
-    oscillator.type = "square";
-    oscillator.frequency.value = frequency;
-    const at = start + index * 0.2;
+    oscillator.type = pattern.wave;
+    const at = start + note.at;
+    const end = at + note.length;
+    oscillator.frequency.setValueAtTime(frequency, at);
+    if (note.to) oscillator.frequency.exponentialRampToValueAtTime(note.to * (frequency / note.frequency), end);
     gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(0.9, at + 0.01);
-    gain.gain.setValueAtTime(0.9, at + 0.12);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.14);
+    gain.gain.exponentialRampToValueAtTime(level, at + 0.01);
+    if (pattern.bell) {
+      // Struck: straight up, then a long fade.
+      gain.gain.exponentialRampToValueAtTime(0.0001, end);
+    } else {
+      gain.gain.setValueAtTime(level, end - 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, end);
+    }
     oscillator.connect(gain).connect(out);
     alarmNodes.add(oscillator);
     oscillator.onended = () => alarmNodes.delete(oscillator);
     oscillator.start(at);
-    oscillator.stop(at + 0.15);
-  });
+    oscillator.stop(end + 0.01);
+  };
+  for (const note of pattern.notes) {
+    play(note, note.frequency, peak);
+    // A quiet partial above the note makes it ring like a bell.
+    if (pattern.bell) play({ ...note, length: note.length * 0.6 }, note.frequency * 2.76, Math.max(0.0001, peak * 0.25));
+  }
 }
 
-export function startAlarm(maxMs = 5 * 60_000): void {
+export interface AlarmSound { sound: TimerAlarmSound; volume: TimerAlarmVolume }
+
+export function startAlarm(maxMs = 5 * 60_000, choice: AlarmSound = TIMER_ALARM_DEFAULTS): void {
   alarmStopAt = Date.now() + maxMs;
   if (alarmTimer !== null) return;
+  const pattern = ALARM_PATTERNS[choice.sound] ?? ALARM_PATTERNS.beep;
+  const volume = ALARM_VOLUME[choice.volume] ?? ALARM_VOLUME.loud;
   const ring = () => {
     if (Date.now() > alarmStopAt) { stopAlarm(); return; }
     const ctx = audioContext();
-    if (ctx && ctx.state === "running") alarmBurst(ctx);
+    if (ctx && ctx.state === "running") alarmBurst(ctx, pattern, volume);
   };
   ring();
-  alarmTimer = window.setInterval(ring, ALARM_EVERY_MS);
+  alarmTimer = window.setInterval(ring, pattern.everyMs);
 }
 
 export function stopAlarm(): void {
@@ -153,6 +188,40 @@ export function stopAlarm(): void {
     try { node.stop(); } catch { /* already stopped */ }
   }
   alarmNodes.clear();
+}
+
+/**
+ * Settings' Preview: a few seconds of the chosen alarm in this browser, after
+ * "Your timer is done." in the browser's own voice if that's on (nothing goes
+ * to the server). Call it from a click. Resolves when it has finished or was
+ * stopped with stopAlarm().
+ */
+let previewRun = 0;
+export async function previewTimerAlarm(choice: AlarmSound & { sayDone: boolean }, ringMs = 6_000): Promise<void> {
+  stopTimerAlarmPreview();
+  const run = previewRun;
+  const ctx = audioContext();
+  if (ctx && ctx.state !== "running") await ctx.resume().catch(() => undefined);
+  if (choice.sayDone) await speakOnDevice("Your timer is done.", "alarm-preview");
+  if (run !== previewRun) return;
+  startAlarm(ringMs, choice);
+  const timer = alarmTimer;
+  await new Promise<void>(resolve => {
+    const check = window.setInterval(() => {
+      if (alarmTimer !== timer || Date.now() > alarmStopAt) {
+        window.clearInterval(check);
+        if (alarmTimer === timer) stopAlarm();
+        resolve();
+      }
+    }, 200);
+  });
+}
+
+/** Stops a Preview, whether it's still talking or already ringing. */
+export function stopTimerAlarmPreview(): void {
+  previewRun++;
+  stopSpeaking("alarm-preview");
+  stopAlarm();
 }
 
 // Speech goes through the server first, in the voice picked in Settings →
