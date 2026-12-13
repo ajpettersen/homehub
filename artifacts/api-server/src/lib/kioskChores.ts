@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { choresTable } from "@workspace/db";
 
 /**
@@ -23,6 +23,23 @@ export function choreOnScreenBy(today: string): SQL {
       lte(choresTable.dueDate, today),
       eq(choresTable.frequency, "once"),
     ),
+  )!;
+}
+
+/**
+ * "Chores left today", the one count the app's Home and the wall screen's
+ * Home both show: open chores due today or earlier, or with no date (a
+ * repeating chore made without one is still today's job). Not a chore
+ * already done and waiting for a parent's approval, not an up-for-grabs
+ * posting, and not a one-off whose deadline is still to come (the Kids tab
+ * lists those so a kid can get ahead, but they aren't today's). Callers add
+ * their own scope and `completed_at IS NULL`.
+ */
+export function choreLeftToday(today: string): SQL {
+  return and(
+    eq(choresTable.upForGrabs, false),
+    ne(choresTable.status, "pending"),
+    or(isNull(choresTable.dueDate), lte(choresTable.dueDate, today)),
   )!;
 }
 

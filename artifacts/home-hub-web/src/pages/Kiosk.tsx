@@ -944,7 +944,17 @@ function DayHeading({ children }: { children: React.ReactNode }) {
   return <p className={`w-full pt-2 text-muted-foreground ${KIOSK_TEXT.label}`}>{children}</p>;
 }
 
-function HomeTab({ summary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered }: {
+/**
+ * "Chores left today", the same count as the app's Home (api-server
+ * lib/kioskChores.ts choreLeftToday): due today or earlier, or undated; not
+ * one waiting for a parent's approval, and not a one-off due later (Kids →
+ * Chores still lists those, so a kid can get ahead).
+ */
+function choresLeftToday(chores: KioskChore[], today: string): KioskChore[] {
+  return chores.filter(chore => !chore.awaitingApproval && (!chore.dueDate || chore.dueDate <= today));
+}
+
+function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
   /** A tab or a Kids section ("kids/teams"), for the "now" strip's lines. */
   onOpenTarget: (target: string) => void;
@@ -954,6 +964,8 @@ function HomeTab({ summary, now, onOpen, onOpenTarget, shape, timers, onRemoveTi
   /** Both feeds really answered (not just waited out): only then is what Home shows worth remembering. */
   answered: boolean;
 }) {
+  // Home shows and counts only today's chores (Kids → Chores lists them all).
+  const summary = useMemo(() => ({ ...fullSummary, chores: choresLeftToday(fullSummary.chores, fullSummary.today) }), [fullSummary]);
   const [memory] = useState(readHomeLayout);
   const remembered = useMemo(() => new Set(memory.tiles), [memory]);
   const [sheet, setSheet] = useState<"grocery" | "thermostats" | "notes" | null>(null);

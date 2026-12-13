@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, pool, choresTable } from "@workspace/db";
-import { SCREEN_CHORE_ORDER, choreOnScreenBy } from "../src/lib/kioskChores";
+import { SCREEN_CHORE_ORDER, choreLeftToday, choreOnScreenBy } from "../src/lib/kioskChores";
 import { grabChore, grabsFor, openPostings, parseGrabFields } from "../src/lib/choreGrabs";
 
 // Reading what a parent sends to post a chore up for grabs.
@@ -60,6 +60,23 @@ try {
       "Clean room (made in the app, no date)",
       "Feed the dog (daily, no date)",
     ]);
+
+    // "Chores left today" (the app's Home and the wall screen's Home): the
+    // undated weekly "Take out trash" counts; a one-off due later, a chore
+    // waiting for a parent's approval and a posting don't.
+    await tx.insert(choresTable).values({ title: "Take out trash (weekly, no date)", propertyId: 1, frequency: "weekly", dueDate: null });
+    await tx.insert(choresTable).values({ title: "Vacuum (done, waiting for approval)", propertyId: 1, frequency: "once", dueDate: today, status: "pending", rewardCents: 100 });
+    const leftToday = await tx.select({ title: choresTable.title }).from(choresTable)
+      .where(and(isNull(choresTable.completedAt), choreLeftToday(today)))
+      .orderBy(...SCREEN_CHORE_ORDER);
+    assert.deepEqual(leftToday.map(row => row.title), [
+      "Trash (overdue)",
+      "Dishes (due today)",
+      "Clean room (made in the app, no date)",
+      "Feed the dog (daily, no date)",
+      "Take out trash (weekly, no date)",
+    ]);
+    await tx.execute(sql.raw("DELETE FROM chores WHERE title IN ('Take out trash (weekly, no date)', 'Vacuum (done, waiting for approval)')"));
 
     // Grabbing: two spots, one per kid, only kids of this household.
     await tx.execute(sql.raw(`INSERT INTO family_members (id, household_id, name, role) VALUES

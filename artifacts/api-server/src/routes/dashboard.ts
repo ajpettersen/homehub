@@ -11,6 +11,8 @@ import {
 } from "@workspace/db";
 import { eq, and, lt, lte, isNull, ne, or, sql, inArray } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
+import { choreLeftToday } from "../lib/kioskChores";
+import { reopenDueChoresIn } from "./chores";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 
 const router = Router();
@@ -59,27 +61,34 @@ router.get("/dashboard", async (req, res) => {
     const maintenanceScope = inArray(maintenanceTasksTable.propertyId, propertyIds);
     const mealScope = inArray(mealPlansTable.propertyId, propertyIds);
 
-    // Chores due today (dueDate = today and not completed)
+    // A repeating chore that's due again today reopens first (as the wall
+    // screen does), or it would be missing from the count until someone
+    // opened the chores list. A failure here only leaves the count stale.
+    await reopenDueChoresIn(propertyIds, timeZone).catch(() => undefined);
+
+    // Chores left today, the same count as the wall screen's Home
+    // (lib/kioskChores.ts choreLeftToday): overdue ones included.
     const [{ choresToday }] = await db
       .select({ choresToday: sql<number>`count(*)::int` })
       .from(choresTable)
       .where(
         and(
           choreScope,
-          eq(choresTable.dueDate, todayStr),
           isNull(choresTable.completedAt),
+          choreLeftToday(todayStr),
         ),
       );
 
-    // Overdue chores
+    // The overdue part of those.
     const [{ choresOverdue }] = await db
       .select({ choresOverdue: sql<number>`count(*)::int` })
       .from(choresTable)
       .where(
         and(
           choreScope,
-          lt(choresTable.dueDate, todayStr),
           isNull(choresTable.completedAt),
+          choreLeftToday(todayStr),
+          lt(choresTable.dueDate, todayStr),
         ),
       );
 
