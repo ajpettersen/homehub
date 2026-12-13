@@ -8,6 +8,25 @@ import { addMaintenanceDays, dateInMaintenanceTimeZone } from "./maintenanceDate
 //   monthly: the same day of the next month, or that month's last day when it
 //     is shorter (done Jan 31 → due again Feb 28/29).
 // A one-off never comes back.
+//
+// The zone comes from the caller (the wall screen's or the app's clock), and
+// nothing stores the household's own yet. So that a caller can't pick a zone
+// whose midnight has just passed and reopen a chore over and over (each new
+// check-off earns its points again), two limits apply: only named IANA zones
+// count (offsets like "+13:59" are read as UTC), and a chore stays done for
+// at least MIN_DONE_HOURS after it was checked off. A bedtime chore done at
+// 9 pm is back by 3 am; at most about 4 check-offs a day can be forced.
+
+/** Least time a checked-off chore stays done, whatever zone is asked for. */
+export const MIN_DONE_HOURS: Record<string, number> = { daily: 6, weekly: 6 * 24, biweekly: 13 * 24, monthly: 27 * 24 };
+const MIN_DONE_HOURS_OTHER = 6;
+
+let namedZones: Set<string> | null = null;
+/** A real zone name from the IANA list ("America/Chicago"), else "UTC". */
+export function namedTimeZoneOrUtc(timeZone: string): string {
+  namedZones ??= new Set(Intl.supportedValuesOf("timeZone"));
+  return namedZones.has(timeZone) ? timeZone : "UTC";
+}
 
 /** The local day ("YYYY-MM-DD") a chore checked off on `doneDay` is due again, or null for a one-off. */
 export function choreDueAgainOn(frequency: string, doneDay: string): string | null {
@@ -28,8 +47,11 @@ export function choreDueAgain(
   now: Date = new Date(),
 ): boolean {
   if (!chore.completedAt) return false;
-  const dueOn = choreDueAgainOn(chore.frequency, dateInMaintenanceTimeZone(timeZone, chore.completedAt));
-  return dueOn !== null && dateInMaintenanceTimeZone(timeZone, now) >= dueOn;
+  const minHours = MIN_DONE_HOURS[chore.frequency] ?? MIN_DONE_HOURS_OTHER;
+  if (now.getTime() - chore.completedAt.getTime() < minHours * 3_600_000) return false;
+  const zone = namedTimeZoneOrUtc(timeZone);
+  const dueOn = choreDueAgainOn(chore.frequency, dateInMaintenanceTimeZone(zone, chore.completedAt));
+  return dueOn !== null && dateInMaintenanceTimeZone(zone, now) >= dueOn;
 }
 
 function sameDayNextMonth(day: string): string {

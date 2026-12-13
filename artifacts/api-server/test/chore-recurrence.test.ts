@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { choreDueAgain, choreDueAgainOn, choresToReopen } from "../src/lib/choreRecurrence";
+import { choreDueAgain, choreDueAgainOn, choresToReopen, namedTimeZoneOrUtc } from "../src/lib/choreRecurrence";
 
 // Repeating chores come back in the household's own calendar days, never after a fixed number of hours.
 const CHI = "America/Chicago"; // December: UTC-6
@@ -12,17 +12,38 @@ const done = (frequency: string, completedAt: string) => ({ frequency, completed
 {
   const chore = done("daily", "2026-12-15T03:00:00Z"); // Mon Dec 14, 9:00 pm Chicago
   assert.equal(choreDueAgain(chore, CHI, at("2026-12-15T05:59:59Z")), false, "11:59:59 pm Monday: still done");
-  assert.equal(choreDueAgain(chore, CHI, at("2026-12-15T06:00:00Z")), true, "midnight Tuesday Chicago: back");
+  // Local midnight has passed, but it stays done 6 hours (see the farming check below).
+  assert.equal(choreDueAgain(chore, CHI, at("2026-12-15T06:00:00Z")), false, "midnight: not yet, under 6 hours");
+  assert.equal(choreDueAgain(chore, CHI, at("2026-12-15T08:59:00Z")), false, "2:59 am: not yet");
+  assert.equal(choreDueAgain(chore, CHI, at("2026-12-15T09:00:00Z")), true, "3 am Tuesday: back");
   assert.equal(choreDueAgain(chore, CHI, at("2026-12-15T13:00:00Z")), true, "7 am Tuesday: on the wall for the morning");
 }
 // 11:30 pm Chicago is already the next day in UTC: same answer.
 {
   const chore = done("daily", "2026-12-15T05:30:00Z"); // Mon Dec 14, 11:30 pm Chicago
   assert.equal(choreDueAgain(chore, CHI, at("2026-12-15T05:45:00Z")), false, "11:45 pm Monday: still done");
-  assert.equal(choreDueAgain(chore, CHI, at("2026-12-15T06:00:00Z")), true, "midnight Chicago, not midnight UTC");
+  assert.equal(choreDueAgain(chore, CHI, at("2026-12-15T11:29:00Z")), false, "5:29 am: under 6 hours");
+  assert.equal(choreDueAgain(chore, CHI, at("2026-12-15T11:30:00Z")), true, "5:30 am Tuesday Chicago: back, before anyone is up");
   // Read in UTC it would wrongly stay done all Tuesday Chicago; the zone matters.
   assert.equal(choreDueAgain(chore, "UTC", at("2026-12-15T13:00:00Z")), false);
 }
+// A bedtime chore done at 9 pm, read the next morning: on the wall for the morning.
+assert.equal(choreDueAgain(done("daily", "2026-12-15T03:00:00Z"), CHI, at("2026-12-15T12:00:00Z")), true, "6 am");
+
+// ── a caller can't force a reopen by choosing a zone ────────────────────────
+// Whatever zone is sent, a daily chore stays done 6 hours: at most ~4 forced check-offs a day, not ~1,400.
+{
+  const checkedOff = at("2026-12-15T15:00:00Z");
+  const zones = ["Pacific/Kiritimati", "Pacific/Pago_Pago", "Asia/Kathmandu", "Australia/Eucla", "+13:59", "-11:01", "+00:07", CHI, "UTC"];
+  for (let minute = 1; minute < 6 * 60; minute += 7) {
+    const now = new Date(checkedOff.getTime() + minute * 60_000);
+    for (const zone of zones) assert.equal(choreDueAgain({ frequency: "daily", completedAt: checkedOff }, zone, now), false, `${zone} after ${minute} min`);
+  }
+  assert.equal(namedTimeZoneOrUtc("+13:59"), "UTC", "offsets count as UTC");
+  assert.equal(namedTimeZoneOrUtc("America/Chicago"), "America/Chicago");
+  assert.equal(namedTimeZoneOrUtc("Not/AZone"), "UTC");
+}
+
 // Done just after midnight: stays done the rest of that day.
 assert.equal(choreDueAgain(done("daily", "2026-12-15T06:05:00Z"), CHI, at("2026-12-16T05:00:00Z")), false);
 // "custom" and unknown frequencies behave like daily, as before.
