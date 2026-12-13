@@ -122,6 +122,8 @@ export interface VoiceAiContext {
   fantasy?: string[];
   /** School lunch from Nutrislice, one line per menu (lib/voiceSchoolLunch.ts). */
   schoolLunch?: string[];
+  /** Whether there's school today and tomorrow, from the school calendar (dates and kinds only), or null when none is set up. */
+  schoolDays?: string | null;
   /** Names of the cameras a parent allowed on this screen. The model can't open one; it can only say how to ask. */
   cameras?: string[];
 }
@@ -217,6 +219,7 @@ export function describeHousehold(context: VoiceAiContext): string {
     lines.push("School lunch (the school's menu, main dishes; read-only):");
     for (const line of context.schoolLunch.slice(0, 3)) lines.push(`- ${clip(line, 300)}`);
   }
+  if (context.schoolDays) lines.push(`School (the school calendar): ${clip(context.schoolDays, 300)}`);
   if (context.cameras?.length) {
     lines.push(`Cameras this screen can show (only when the person says "show me the" and one of these names): ${context.cameras.slice(0, 8).map(name => clip(name, 60)).join("; ")}.`);
   }

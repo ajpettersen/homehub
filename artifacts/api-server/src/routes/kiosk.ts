@@ -45,7 +45,9 @@ import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
 import { grabChore, openPostings } from "../lib/choreGrabs";
 import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { reminderIsOn } from "../lib/reminders";
-import { departureTimeOn, screenCountdowns } from "../lib/departures";
+import { departureTimeWithSchool, followsSchool, screenCountdowns } from "../lib/departures";
+import { loadSchoolCalendar } from "../lib/schoolCalendars";
+import { schoolDayOn } from "../lib/schoolCalendar";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { frameForScreen, getFramePhoto, getFrameSettings } from "../lib/kioskFrameSettings";
@@ -181,10 +183,17 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load grocery requests"); return []; });
     // Recess time and school lunch menus (Settings → Calendar & weather). Like
     // the photo, a problem here never takes the screen down.
+    // The school calendar (lib/schoolCalendars.ts): only dates and kinds (no
+    // school, late start, early release), yesterday to two weeks ahead; never
+    // titles or the link. It decides school days; nothing of it is shown.
+    const schoolCalendar = loadSchoolCalendar(scope.householdId, timeZone, addMaintenanceDays(today, -1), addMaintenanceDays(today, 14))
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the school calendar"); return { days: null, departureRules: {} }; });
     const school = getSchoolSettings(scope.householdId)
       .then(async settings => ({
         recess: settings.recess,
         lunches: settings.lunchMenus.length ? await getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1)) : [],
+        // Absent when no school calendar is set up (the screen keeps its old rules).
+        ...((await schoolCalendar).days ? { days: (await schoolCalendar).days! } : {}),
       }))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
     // The family message board (lib/kioskNotes.ts). Like the photo, a problem here never takes the screen down.
@@ -284,6 +293,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       db.select().from(kioskCountdownsTable).where(and(eq(kioskCountdownsTable.householdId, scope.householdId), gte(kioskCountdownsTable.onDate, today)))
         .catch(err => { req.log.warn({ code: (err as { code?: string })?.code ?? (err as { cause?: { code?: string } })?.cause?.code }, "Couldn't load countdowns"); return []; }),
     ]);
+    const { days: schoolDays, departureRules: schoolRules } = await schoolCalendar;
+    const schoolToday = schoolDays ? schoolDayOn(schoolDays, today).day : null;
     // Calendar events a parent marked "count down to this": the next one of each.
     const calendarCountdowns = (calendar?.events ?? []).filter(event => event.countDown).map(event => ({
       id: `calendar:${event.id}`,
@@ -391,7 +402,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       }),
       // Today's departures; the screen counts down from its own clock.
       departures: departureRows.flatMap(row => {
-        const time = departureTimeOn(row, today);
+        const time = departureTimeWithSchool(row, today, schoolToday, followsSchool(row, schoolRules));
         // Who it's for, in their colours (members since removed are skipped).
         const people = (row.memberIds ?? []).flatMap(id => {
           const member = memberById.get(id);

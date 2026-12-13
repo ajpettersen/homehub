@@ -1,0 +1,380 @@
+// The kids' school calendar (Settings → Calendar & weather → School calendar):
+// which days there's no school, a late start or an early release. Pure (no
+// database, no network), so it can be unit tested; lib/schoolCalendars.ts
+// fetches and stores. Event titles are only read here, never kept: what
+// leaves this file is dates and kinds.
+
+import ical, { type VEvent } from "node-ical";
+import { addMaintenanceDays, dateInMaintenanceTimeZone } from "./maintenanceDates";
+
+export type SchoolDayKind = "off" | "late" | "early";
+
+/**
+ * One school calendar event that matters, with its title already dropped.
+ * `first`/`last` are the first and last day of a school year (the summer
+ * between them is off).
+ */
+export interface SchoolMark {
+  kind: SchoolDayKind | "first" | "last";
+  allDay: boolean;
+  /** YYYY-MM-DD for all-day events, else an ISO timestamp. */
+  start: string;
+  /** Exclusive, like iCal's DTEND. Null when the event has none. */
+  end: string | null;
+  /** "HH:MM" said in the title ("Early release at 1:15"), else the event's own start for a timed one. */
+  time: string | null;
+  /** "2 hour late start" → 120. */
+  delayMinutes: number | null;
+}
+
+/** What the wall screen gets: a weekday with no school, a late start or an early release. Nothing else. */
+export interface SchoolDay {
+  date: string;
+  kind: SchoolDayKind;
+  time: string | null;
+  delayMinutes: number | null;
+}
+
+export const MAX_SCHOOL_MARKS = 600;
+/** VEVENTs looked at per calendar; district calendars carry every game and concert too. */
+const MAX_EVENTS_SCANNED = 8_000;
+const MAX_INSTANCES_PER_EVENT = 120;
+/** How far back events are read (so a "last day of school" before today still starts the summer) and ahead. */
+export const MARKS_PAST_DAYS = 150;
+export const MARKS_AHEAD_DAYS = 400;
+/** The longest gap between a last and a first day of school counted as summer. */
+const MAX_SUMMER_DAYS = 120;
+
+// ---------------------------------------------------------------------------
+// Reading a title
+
+/** Only part of the school is off: kindergarten, preschool, some grades. Not a day off for everyone. */
+const PARTIAL = /\b(kindergarten|kinder|preschool|pre-?k|ecfe|ece|early childhood|seniors?|grades? ?\d|\d(st|nd|rd|th) grade|middle school only|high school only|elementary only)\b/i;
+const ALL_GRADES = /\bk ?[-–] ?12\b|\ball (grades|students|schools)\b/i;
+/** Days that look like days off but are school days. */
+const NOT_OFF = /\bmake[- ]?up\b|\b(school|classes) (is |are )?in session\b/i;
+
+const OFF = new RegExp([
+  String.raw`\bno school\b`, String.raw`\bno classes\b`, String.raw`\bno students\b`, String.raw`\bnon[- ]?student day\b`,
+  String.raw`\bschools? (is |are )?closed\b`, String.raw`\bschool closure\b`, String.raw`\bclosed for\b`,
+  String.raw`\b(winter|spring|christmas|holiday|thanksgiving|fall|autumn|mid-?winter|summer|february|mid-?term|easter|semester) (break|vacation|recess|holidays?)\b`,
+  String.raw`\bteacher (work|prep|planning|in-?service|workshop|development|professional|duty|records)`, String.raw`\bstaff (development|work|in-?service)\b`,
+  String.raw`\bprofessional (development|learning) day\b`, String.raw`\b(pd|p\.d\.) day\b`, String.raw`\bworkshop day\b`,
+  String.raw`\bnon[- ]?school day\b`, String.raw`\bsnow day\b`, String.raw`\bweather (day|closure|cancellation)\b`,
+  String.raw`\be-?learning day\b`, String.raw`\bdistance learning day\b`, String.raw`\bschool holiday\b`,
+  String.raw`\b(labor|memorial|presidents'?|president's|independence|new year'?s|christmas|thanksgiving) day\b`,
+  String.raw`\bmartin luther king\b`, String.raw`\bmlk\b`, String.raw`\bjuneteenth\b`, String.raw`\bgood friday\b`,
+].join("|"), "i");
+
+const LATE = /\blate[- ]?start\b|\bdelayed (start|opening)\b|\blate arrival\b|\b(\d+(\.\d+)?|one|two|three)[- ]?(hours?|hrs?)[- ]?(late|delay(ed)?)\b/i;
+const EARLY = /\bearly (release|dismissal|out|out day)\b|\bhalf[- ]?day\b|\b(1\/2|½)[- ]?day\b|\bshortened day\b|\bearly (school )?closing\b/i;
+const FIRST = /\bfirst day (of|for) (school|students|classes|the school year|grades? (k|1)[- –]?12)\b/i;
+const LAST = /\blast day (of|for) (school|students|classes|the school year|grades? (k|1)[- –]?12)\b/i;
+const STAFF_ONLY = /\b(teachers?|staff)\b/i;
+
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3 };
+
+/** "1:15 pm", "10:10am", "1 pm", or a bare "1:15" (school hours: 7–11 is morning, 12–6 afternoon). */
+export function timeInTitle(title: string): string | null {
+  const match = /\b(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)?(?![\d:])/gi;
+  for (const found of title.matchAll(match)) {
+    const [, hourText, minuteText, meridiem] = found;
+    if (!minuteText && !meridiem) continue;
+    let hour = Number(hourText);
+    if (hour < 1 || hour > 12) continue;
+    const pm = meridiem ? /^p/i.test(meridiem) : hour >= 12 || hour <= 6;
+    if (pm && hour !== 12) hour += 12;
+    if (!pm && hour === 12) hour = 0;
+    return `${String(hour).padStart(2, "0")}:${minuteText ?? "00"}`;
+  }
+  return null;
+}
+
+/** "2 hour late start", "two-hour delay", "90 minute late start" → minutes. */
+export function delayInTitle(title: string): number | null {
+  const found = /\b(\d+(?:\.\d+)?|one|two|three)[- ]?(hours?|hrs?|minutes?|mins?)\b/i.exec(title);
+  if (!found) return null;
+  const amount = NUMBER_WORDS[found[1].toLowerCase()] ?? Number(found[1]);
+  const minutes = Math.round(/^h/i.test(found[2]) ? amount * 60 : amount);
+  return minutes > 0 && minutes <= 240 ? minutes : null;
+}
+
+/** What a school calendar event's title says about the day (none, one or two of these). */
+export function classifySchoolTitle(raw: string): Array<{ kind: SchoolMark["kind"]; time: string | null; delayMinutes: number | null }> {
+  const title = raw.replace(/\s+/g, " ").trim();
+  if (!title) return [];
+  const kinds: Array<{ kind: SchoolMark["kind"]; time: string | null; delayMinutes: number | null }> = [];
+  const studentDay = !STAFF_ONLY.test(title) || /\bstudents?\b/i.test(title);
+  if (FIRST.test(title) && studentDay) kinds.push({ kind: "first", time: null, delayMinutes: null });
+  if (LAST.test(title) && studentDay) kinds.push({ kind: "last", time: null, delayMinutes: null });
+  const partial = PARTIAL.test(title) && !ALL_GRADES.test(title);
+  if (partial) return kinds;
+  if (LATE.test(title)) {
+    kinds.push({ kind: "late", time: timeInTitle(title), delayMinutes: delayInTitle(title) });
+  } else if (EARLY.test(title)) {
+    kinds.push({ kind: "early", time: timeInTitle(title), delayMinutes: null });
+  } else if (OFF.test(title) && !NOT_OFF.test(title)) {
+    kinds.push({ kind: "off", time: null, delayMinutes: null });
+  }
+  return kinds;
+}
+
+// ---------------------------------------------------------------------------
+// Reading a calendar
+
+function textOf(value: unknown): string {
+  if (typeof value === "string") return value;
+  const val = (value as { val?: unknown } | null)?.val;
+  return typeof val === "string" ? val : "";
+}
+
+/** The server's own date for an all-day event (node-ical gives local midnight), as lib/kioskFeeds.ts does. */
+function localDateOnly(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+/** True when the text is an iCal calendar (not a web page). */
+export function looksLikeIcal(text: string): boolean {
+  return text.slice(0, 4096).includes("BEGIN:VCALENDAR");
+}
+
+/** True when the text is an HTML page, so Settings can say "that's a web page". */
+export function looksLikeWebPage(text: string): boolean {
+  return /^\s*(<!doctype html|<html|<head|<body|<\?xml[^>]*>\s*<html)/i.test(text.slice(0, 1024));
+}
+
+/** HOURLY and faster repeats: never a school calendar's. */
+function tooFrequent(event: VEvent): boolean {
+  const freq = (event.rrule as unknown as { options?: { freq?: number } } | undefined)?.options?.freq;
+  return typeof freq === "number" && freq >= 4;
+}
+
+/**
+ * The marks in an iCal calendar, from MARKS_PAST_DAYS back to MARKS_AHEAD_DAYS
+ * ahead of `now`. The timed events' own times are read in `timeZone` later
+ * (see schoolDaysFrom); here they stay ISO timestamps.
+ */
+export function parseSchoolCalendar(text: string, now = new Date()): SchoolMark[] {
+  const from = new Date(now.getTime() - MARKS_PAST_DAYS * 86_400_000);
+  const to = new Date(now.getTime() + MARKS_AHEAD_DAYS * 86_400_000);
+  const parsed = ical.parseICS(text);
+  const marks: SchoolMark[] = [];
+  let scanned = 0;
+  for (const item of Object.values(parsed)) {
+    if (!item || item.type !== "VEVENT") continue;
+    if (++scanned > MAX_EVENTS_SCANNED || marks.length >= MAX_SCHOOL_MARKS) break;
+    const event = item as VEvent;
+    if (tooFrequent(event)) continue;
+    // Cancelled events and free-busy blocks say nothing about school.
+    if (String((event as { status?: unknown }).status ?? "").toUpperCase() === "CANCELLED") continue;
+    const kinds = classifySchoolTitle(textOf(event.summary));
+    if (kinds.length === 0) continue;
+    const instances = event.rrule
+      ? ical.expandRecurringEvent(event, { from, to }).slice(0, MAX_INSTANCES_PER_EVENT)
+      : [{ start: event.start, end: event.end, isFullDay: event.datetype === "date" }];
+    for (const instance of instances) {
+      const start = instance.start as Date | undefined;
+      if (!(start instanceof Date) || Number.isNaN(start.getTime()) || start > to) continue;
+      const rawEnd = instance.end as Date | undefined;
+      const end = rawEnd instanceof Date && !Number.isNaN(rawEnd.getTime()) ? rawEnd : null;
+      if ((end ?? start) < from) continue;
+      const allDay = Boolean((instance as { isFullDay?: boolean }).isFullDay);
+      for (const kind of kinds) {
+        if (marks.length >= MAX_SCHOOL_MARKS) break;
+        marks.push({
+          kind: kind.kind,
+          allDay,
+          start: allDay ? localDateOnly(start) : start.toISOString(),
+          end: end ? (allDay ? localDateOnly(end) : end.toISOString()) : null,
+          time: kind.time,
+          delayMinutes: kind.delayMinutes,
+        });
+      }
+    }
+  }
+  return marks;
+}
+
+/** A mark as read back from storage, or null if it isn't one. */
+export function cleanMark(value: unknown): SchoolMark | null {
+  const mark = value as Partial<SchoolMark> | null;
+  if (!mark || typeof mark !== "object") return null;
+  if (!["off", "late", "early", "first", "last"].includes(mark.kind as string)) return null;
+  if (typeof mark.start !== "string" || (mark.end !== null && typeof mark.end !== "string")) return null;
+  return {
+    kind: mark.kind as SchoolMark["kind"],
+    allDay: mark.allDay === true,
+    start: mark.start.slice(0, 40),
+    end: mark.end ? mark.end.slice(0, 40) : null,
+    time: typeof mark.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(mark.time) ? mark.time : null,
+    delayMinutes: Number.isInteger(mark.delayMinutes) && mark.delayMinutes! > 0 && mark.delayMinutes! <= 240 ? mark.delayMinutes! : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Days
+
+function isWeekday(dateOnly: string): boolean {
+  const day = new Date(`${dateOnly}T12:00:00Z`).getUTCDay();
+  return day !== 0 && day !== 6;
+}
+
+function timeIn(timeZone: string, iso: string): string | null {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
+  const hour = parts.find(part => part.type === "hour")?.value;
+  const minute = parts.find(part => part.type === "minute")?.value;
+  return hour && minute ? `${hour}:${minute}` : null;
+}
+
+/** The household-local dates a mark covers (first and last, inclusive). */
+function markDates(mark: SchoolMark, timeZone: string): { first: string; last: string } | null {
+  if (mark.allDay) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(mark.start)) return null;
+    const last = mark.end && /^\d{4}-\d{2}-\d{2}$/.test(mark.end) && mark.end > mark.start ? addMaintenanceDays(mark.end, -1) : mark.start;
+    return { first: mark.start, last };
+  }
+  const start = new Date(mark.start);
+  if (Number.isNaN(start.getTime())) return null;
+  const first = dateInMaintenanceTimeZone(timeZone, start);
+  const end = mark.end ? new Date(mark.end) : null;
+  // An event ending at midnight doesn't take in the next day.
+  const last = end && !Number.isNaN(end.getTime()) && end > start ? dateInMaintenanceTimeZone(timeZone, new Date(end.getTime() - 1)) : first;
+  return { first, last: last < first ? first : last };
+}
+
+/**
+ * The weekdays from `from` to `to` (household-local, inclusive) with no
+ * school, a late start or an early release. A day off beats a late start,
+ * which beats an early release. A last day of school and the next first day
+ * (within MAX_SUMMER_DAYS) make the weekdays between them off.
+ */
+export function schoolDaysFrom(marks: SchoolMark[], timeZone: string, from: string, to: string): SchoolDay[] {
+  const byDate = new Map<string, SchoolDay>();
+  const rank: Record<SchoolDayKind, number> = { off: 3, late: 2, early: 1 };
+  const put = (date: string, day: SchoolDay) => {
+    if (date < from || date > to || !isWeekday(date)) return;
+    const current = byDate.get(date);
+    if (!current || rank[day.kind] > rank[current.kind]) byDate.set(date, day);
+  };
+  const firsts: string[] = [];
+  const lasts: string[] = [];
+  for (const mark of marks) {
+    const dates = markDates(mark, timeZone);
+    if (!dates) continue;
+    if (mark.kind === "first") { firsts.push(dates.first); continue; }
+    if (mark.kind === "last") { lasts.push(dates.last); continue; }
+    // A long timed "Late start" block shouldn't take a week; cap any span at 6 weeks.
+    const last = dates.last > addMaintenanceDays(dates.first, 42) ? addMaintenanceDays(dates.first, 42) : dates.last;
+    const time = mark.time ?? (!mark.allDay && mark.kind !== "off" ? timeIn(timeZone, mark.start) : null);
+    for (let date = dates.first; date <= last; date = addMaintenanceDays(date, 1)) {
+      if (date > to) break;
+      put(date, { date, kind: mark.kind, time: mark.kind === "off" ? null : time, delayMinutes: mark.kind === "late" ? mark.delayMinutes : null });
+    }
+  }
+  firsts.sort();
+  for (const lastDay of [...new Set(lasts)]) {
+    const next = firsts.find(first => first > lastDay);
+    if (!next) continue;
+    const limit = addMaintenanceDays(lastDay, MAX_SUMMER_DAYS);
+    if (next > limit) continue;
+    for (let date = addMaintenanceDays(lastDay, 1); date < next; date = addMaintenanceDays(date, 1)) {
+      if (date > to) break;
+      if (date >= from) put(date, { date, kind: "off", time: null, delayMinutes: null });
+    }
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * Several school calendars (a kid each) as one list: a day is off only when
+ * every calendar says so (someone still has school otherwise), and a late
+ * start or early release counts only when no calendar has an ordinary day.
+ */
+export function combineSchoolDays(calendars: SchoolDay[][]): SchoolDay[] {
+  if (calendars.length === 0) return [];
+  if (calendars.length === 1) return calendars[0];
+  const maps = calendars.map(days => new Map(days.map(day => [day.date, day])));
+  const dates = [...new Set(calendars.flat().map(day => day.date))].sort();
+  return dates.flatMap(date => {
+    const entries = maps.map(map => map.get(date));
+    if (entries.some(entry => !entry)) return [];
+    const list = entries as SchoolDay[];
+    if (list.every(entry => entry.kind === "off")) return [list[0]];
+    return [list.find(entry => entry.kind === "late") ?? list.find(entry => entry.kind !== "off")!];
+  });
+}
+
+/** Whether `date` (household-local) has school by the calendars, and what kind of day. Weekends: no school. */
+export function schoolDayOn(days: SchoolDay[] | null, date: string): { school: boolean; day: SchoolDay | null } {
+  if (!isWeekday(date)) return { school: false, day: null };
+  const day = days?.find(entry => entry.date === date) ?? null;
+  return { school: day?.kind !== "off", day };
+}
+
+export interface SchoolDayRange { kind: SchoolDayKind; from: string; to: string; time: string | null; delayMinutes: number | null }
+
+/**
+ * For Settings' preview: runs of the same kind next to each other (a weekend
+ * in between doesn't break a run, so a two-week break is one line).
+ */
+export function schoolDayRanges(days: SchoolDay[]): SchoolDayRange[] {
+  const ranges: SchoolDayRange[] = [];
+  for (const day of days) {
+    const last = ranges[ranges.length - 1];
+    const adjacent = last && last.kind === day.kind && last.time === day.time && last.delayMinutes === day.delayMinutes
+      && nextWeekday(last.to) === day.date;
+    if (adjacent) last.to = day.date;
+    else ranges.push({ kind: day.kind, from: day.date, to: day.date, time: day.time, delayMinutes: day.delayMinutes });
+  }
+  return ranges;
+}
+
+function nextWeekday(dateOnly: string): string {
+  let next = addMaintenanceDays(dateOnly, 1);
+  while (!isWeekday(next)) next = addMaintenanceDays(next, 1);
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Voice: "is there school tomorrow?"
+
+/**
+ * Asked whether there's school ("is there school tomorrow", "do we have
+ * school today", "is tomorrow a late start"), not about school lunch. Text is
+ * already normalized (lowercase, no punctuation) by lib/voiceCommands.ts.
+ */
+export const SCHOOL_DAY_PHRASE = new RegExp([
+  String.raw`^(is|are|will) (there|we|they|the kids|kids)( be| having| have)?( any)? (school|no school)\b(?! lunch)`,
+  String.raw`^(do|does|will|did) (we|they|i|you|the kids|kids|[a-z]+) (have|has|got)( any)? (school|no school)\b(?! lunch)`,
+  String.raw`^(is|will) (it|today|tomorrow)( be)? an? (school day|snow day|day off|late start|early release|early dismissal)\b`,
+  String.raw`^(is|will) (there|it) (be )?an? (late start|early release|early dismissal|snow day)\b`,
+  String.raw`^(any )?(school|no school) (today|tomorrow)$`,
+].join("|"));
+
+/** Words a school-day question may use and still get the free answer. */
+export const SCHOOL_DAY_WORDS = new Set(["school", "no", "any", "a", "an", "be", "will", "it", "they", "kids", "day", "off", "snow", "late", "start", "early", "release", "dismissal", "having", "got", "did", "does", "you", "i"]);
+
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+function spokenTime(time: string): string {
+  const [hour, minute] = time.split(":").map(Number);
+  return `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, "0")}` : ""} ${hour < 12 ? "AM" : "PM"}`;
+}
+
+/** The free spoken answer. `days` null = no school calendar set up (weekends are still answered). */
+export function schoolDayReply(days: SchoolDay[] | null, date: string, day: "today" | "tomorrow"): string {
+  const when = day;
+  const weekday = WEEKDAY_NAMES[new Date(`${date}T12:00:00Z`).getUTCDay()];
+  if (!isWeekday(date)) return `No school ${when}, it's ${weekday}.`;
+  if (days === null) return "I don't have the school calendar. A parent can add it in Settings, under Calendar & weather.";
+  const { school, day: info } = schoolDayOn(days, date);
+  if (!school) return `No school ${when}.`;
+  if (info?.kind === "late") {
+    const detail = info.delayMinutes ? ` (${info.delayMinutes % 60 === 0 ? `${info.delayMinutes / 60} hour${info.delayMinutes === 60 ? "" : "s"}` : `${info.delayMinutes} minutes`})` : info.time ? `, starting at ${spokenTime(info.time)}` : "";
+    return `Yes, school ${when}, but it's a late start${detail}.`;
+  }
+  if (info?.kind === "early") return `Yes, school ${when}, with early release${info.time ? ` at ${spokenTime(info.time)}` : ""}.`;
+  return `Yes, there's school ${when}.`;
+}

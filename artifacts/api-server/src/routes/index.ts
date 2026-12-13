@@ -59,6 +59,7 @@ import ringRouter from "./ring";
 import remindersRouter from "./reminders";
 import departuresRouter from "./departures";
 import rentalsRouter from "./rentals";
+import schoolCalendarRouter from "./schoolCalendar";
 import { requireApprovedHousehold } from "../middlewares/requireApprovedHousehold";
 
 const router: IRouter = Router();
@@ -108,6 +109,7 @@ router.use(sonosRelayRouter);
 router.use(remindersRouter);
 router.use(routinesRouter);
 router.use(departuresRouter);
+router.use(schoolCalendarRouter);
 router.use(groceryRouter);
 router.use(kitchenHistoryRouter);
 router.use(storesRouter);

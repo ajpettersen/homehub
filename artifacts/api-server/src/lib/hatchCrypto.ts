@@ -25,6 +25,8 @@ export const RING_TOKEN_PURPOSE = "ring-refresh-token-v1";
 export const CALENDAR_SORT_EXAMPLES_PURPOSE = "calendar-sort-examples-v1";
 /** A rental listing's calendar export link (Airbnb, VRBO…): whoever holds it sees the bookings. */
 export const RENTAL_CALENDAR_PURPOSE = "rental-calendar-link-v1";
+/** The kids' school calendar links (lib/schoolCalendars.ts). */
+export const SCHOOL_CALENDARS_PURPOSE = "school-calendar-links-v1";
 
 function keyFor(secret: string, purpose: string): Buffer {
   // The salt stays "homehub-hatch" so Hatch passwords saved before this was shared still decrypt.
