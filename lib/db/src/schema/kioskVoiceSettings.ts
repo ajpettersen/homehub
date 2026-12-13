@@ -10,5 +10,7 @@ export const kioskVoiceSettingsTable = pgTable("kiosk_voice_settings", {
   generalQuestions: boolean("general_questions").notNull().default(true),
   // The voice the screen speaks in (lib/voiceSpeech.ts SPEECH_VOICES); null means the default. Migration 0054.
   speechVoice: text("speech_voice"),
+  // Whether voice may look things up online (lib/voiceWebLookup.ts). Migration 0100.
+  webLookups: boolean("web_lookups").notNull().default(true),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

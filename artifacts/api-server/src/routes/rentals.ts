@@ -17,7 +17,9 @@ import {
 // Rental turnovers (Properties → a cabin's guest stays and cleanings,
 // Settings → Connections → Rental calendars). Signed-in app only: nothing
 // here is reachable from the wall screen, and the calendar link never leaves
-// the server once saved.
+// the server once saved. The one exception, approved by the owner: the wall
+// screen's voice can read reserved stays' dates and whether the turnover
+// cleaning is done (`cabin_stays` in lib/voiceHouseholdReads.ts), nothing else.
 //
 // Family accounts see stays and cleanings. Parents (household admins and
 // adults linked to a parent record) connect calendars, change the settings

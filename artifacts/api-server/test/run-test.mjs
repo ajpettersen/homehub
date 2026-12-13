@@ -42,6 +42,7 @@ const allowedTests = new Set([
     "voice-commands.test.ts",
     "voice-reminder-check.test.ts",
     "voice-ai.test.ts",
+    "voice-lookups.test.ts",
     "voice-speech.test.ts",
     "voice-duck.test.ts",
     "wake-word.test.ts",
@@ -89,6 +90,8 @@ const allowedTests = new Set([
     "member-merge.integration.ts",
     "grocery-store-memory.integration.ts",
     "kitchen-setup.test.ts",
+    "home-setup.test.ts",
+    "home-setup-add.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

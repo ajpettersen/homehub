@@ -2,6 +2,7 @@ import { lookup } from "node:dns";
 import { request } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import ical, { type VEvent } from "node-ical";
+import { MAX_REPEATS_EXPANDED, tooFrequent, tooManyExdates } from "./icalRepeats";
 import { eventSortKey } from "./calendarSorting";
 import { attendeeName, contentKey, seriesKey, type EventDetails } from "./calendarPeople";
 
@@ -286,11 +287,6 @@ export function fetchPublicText(url: string, options: PublicFetchOptions, deadli
   });
 }
 
-/** rrule's frequencies: HOURLY = 4, MINUTELY = 5, SECONDLY = 6. A family calendar never needs those. */
-function tooFrequent(event: VEvent): boolean {
-  const freq = (event.rrule as unknown as { options?: { freq?: number } } | undefined)?.options?.freq;
-  return typeof freq === "number" && freq >= 4;
-}
 
 function localDateOnly(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -335,14 +331,28 @@ async function readCalendarEvents(label: string, url: string, from: Date, to: Da
   if (!normalizeCalendarUrl(url)) throw new CalendarFetchError("blocked", `Calendar "${label}" has a link HomeHub won't fetch`);
   const text = await fetchCalendarText(url);
   if (!text.slice(0, 2048).includes("BEGIN:VCALENDAR")) throw new CalendarFetchError("not_ical", `Calendar "${label}" isn't an iCal calendar`);
+  const events = parseCalendarEvents(label, url, text, from, to);
+  if (calendarCache.size >= 50) calendarCache.delete(calendarCache.keys().next().value!);
+  calendarCache.set(url, { at: Date.now(), events });
+  return events;
+}
+
+/**
+ * The events in an iCal calendar's text between `from` and `to`, at most
+ * MAX_EVENTS_PER_CALENDAR. Repeats faster than daily are skipped before
+ * they're expanded (lib/icalRepeats.ts). Exported for tests.
+ */
+export function parseCalendarEvents(label: string, url: string, text: string, from: Date, to: Date): KioskCalendarEvent[] {
   const parsed = ical.parseICS(text);
 
   const events: KioskCalendarEvent[] = [];
+  let expanded = 0;
   for (const item of Object.values(parsed)) {
     if (!item || item.type !== "VEVENT") continue;
     const event = item as VEvent;
     if (events.length >= MAX_EVENTS_PER_CALENDAR) break;
-    if (tooFrequent(event)) continue;
+    if (tooFrequent(event) || tooManyExdates(event)) continue;
+    if (event.rrule && ++expanded > MAX_REPEATS_EXPANDED) continue;
     const details = detailsOf(event);
     const uid = typeof event.uid === "string" && event.uid ? event.uid : textOf(event.summary);
     const instances = event.rrule
@@ -371,8 +381,6 @@ async function readCalendarEvents(label: string, url: string, from: Date, to: Da
       });
     }
   }
-  if (calendarCache.size >= 50) calendarCache.delete(calendarCache.keys().next().value!);
-  calendarCache.set(url, { at: Date.now(), events });
   return events;
 }
 

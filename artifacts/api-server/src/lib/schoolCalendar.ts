@@ -6,6 +6,9 @@
 
 import ical, { type VEvent } from "node-ical";
 import { addMaintenanceDays, dateInMaintenanceTimeZone } from "./maintenanceDates";
+import { MAX_REPEATS_EXPANDED, tooFrequent, tooManyExdates } from "./icalRepeats";
+
+export { tooFrequent };
 
 export type SchoolDayKind = "off" | "late" | "early";
 
@@ -144,24 +147,6 @@ export function looksLikeWebPage(text: string): boolean {
 }
 
 /**
- * HOURLY and faster repeats, or a rule that repeats within a day (several
- * BYHOUR/BYMINUTE/BYSECOND values): never a school calendar's. Checked before
- * expanding, since node-ical builds every instance before any cap applies
- * (a DAILY rule with BYMINUTE=0..59 over this window is ~800,000 of them).
- */
-export function tooFrequent(event: Pick<VEvent, "rrule">): boolean {
-  // node-ical's rrule options: freq as a word ("DAILY") and camelCase keys
-  // (byHour) today; older versions used rrule.js's numbers (HOURLY = 4) and
-  // lowercase keys. Both are checked.
-  const options = (event.rrule as unknown as { options?: Record<string, unknown> } | undefined)?.options;
-  if (!options) return false;
-  const freq = options.freq;
-  if (typeof freq === "number" ? freq >= 4 : typeof freq === "string" && /^(HOURLY|MINUTELY|SECONDLY)$/i.test(freq)) return true;
-  const many = (value: unknown) => Array.isArray(value) && value.length > 1;
-  return ["byHour", "byMinute", "bySecond", "byhour", "byminute", "bysecond"].some(key => many(options[key]));
-}
-
-/**
  * The marks in an iCal calendar, from MARKS_PAST_DAYS back to MARKS_AHEAD_DAYS
  * ahead of `now`. The timed events' own times are read in `timeZone` later
  * (see schoolDaysFrom); here they stay ISO timestamps.
@@ -172,15 +157,17 @@ export function parseSchoolCalendar(text: string, now = new Date()): SchoolMark[
   const parsed = ical.parseICS(text);
   const marks: SchoolMark[] = [];
   let scanned = 0;
+  let expanded = 0;
   for (const item of Object.values(parsed)) {
     if (!item || item.type !== "VEVENT") continue;
     if (++scanned > MAX_EVENTS_SCANNED || marks.length >= MAX_SCHOOL_MARKS) break;
     const event = item as VEvent;
-    if (tooFrequent(event)) continue;
+    if (tooFrequent(event) || tooManyExdates(event)) continue;
     // Cancelled events and free-busy blocks say nothing about school.
     if (String((event as { status?: unknown }).status ?? "").toUpperCase() === "CANCELLED") continue;
     const kinds = classifySchoolTitle(textOf(event.summary));
     if (kinds.length === 0) continue;
+    if (event.rrule && ++expanded > MAX_REPEATS_EXPANDED) continue;
     const instances = event.rrule
       ? ical.expandRecurringEvent(event, { from, to }).slice(0, MAX_INSTANCES_PER_EVENT)
       : [{ start: event.start, end: event.end, isFullDay: event.datetype === "date" }];

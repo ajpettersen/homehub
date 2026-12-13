@@ -28,6 +28,7 @@
     "test:voice-commands": "node ./test/run-test.mjs voice-commands.test.ts",
     "test:voice-reminder-check": "node ./test/run-test.mjs voice-reminder-check.test.ts",
     "test:voice-ai": "node ./test/run-test.mjs voice-ai.test.ts",
+    "test:voice-lookups": "node ./test/run-test.mjs voice-lookups.test.ts",
     "test:voice-speech": "node ./test/run-test.mjs voice-speech.test.ts",
     "test:voice-duck": "node ./test/run-test.mjs voice-duck.test.ts",
     "test:kiosk-background": "node ./test/run-test.mjs kiosk-background.test.ts",
@@ -89,7 +90,9 @@
     "test:school-lunch": "node ./test/run-test.mjs school-lunch.test.ts",
     "test:school-calendar": "node ./test/run-test.mjs school-calendar.test.ts",
     "test:grocery-store-memory": "node ./test/run-test.mjs grocery-store-memory.integration.ts",
-    "test:kitchen-setup": "node ./test/run-test.mjs kitchen-setup.test.ts"
+    "test:kitchen-setup": "node ./test/run-test.mjs kitchen-setup.test.ts",
+    "test:home-setup": "node ./test/run-test.mjs home-setup.test.ts",
+    "test:home-setup-add": "node ./test/run-test.mjs home-setup-add.integration.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
