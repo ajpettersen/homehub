@@ -705,14 +705,23 @@ function failedNow(): Set<string> {
   return new Set(failedPlaces.keys());
 }
 
+/**
+ * The last answer, so the tab drawn again (its own button tapped, or coming
+ * back to Music) shows the bar at once instead of a spinner until the next one.
+ */
+let lastMusicState: MusicState | null = null;
+
 export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } = {}) {
-  const [state, setState] = useState<MusicState | null>(null);
+  const [state, setState] = useState<MusicState | null>(() => lastMusicState);
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   /** The Sonos room whose one-time Spotify set-up steps are open ("Fix Sport Court"). */
   const [fixRoom, setFixRoom] = useState<string | null>(null);
-  const [volume, setVolume] = useState<number | null>(null);
+  const [volume, setVolume] = useState<number | null>(() => {
+    const speaker = lastMusicState?.nowPlaying?.speaker ?? lastMusicState?.speakers.find(s => s.isActive) ?? null;
+    return speaker?.volumePercent ?? null;
+  });
   const [section, setSection] = useState<Section>("home");
   const [picker, setPicker] = useState<Picker | null>(null);
   /** The full now-playing view, opened by tapping the bar. */
@@ -749,6 +758,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       const response = await fetch("/api/kiosk/music", { cache: "no-store" });
       if (!response.ok) throw new Error(String(response.status));
       const next = await response.json() as MusicState;
+      lastMusicState = next;
       setState(next);
       setOffline(false);
       if (!draggingVolume.current) {
