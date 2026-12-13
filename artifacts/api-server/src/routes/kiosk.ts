@@ -48,6 +48,7 @@ import { reminderIsOn } from "../lib/reminders";
 import { departureTimeOn, screenCountdowns } from "../lib/departures";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
+import { frameForScreen, getFramePhoto, getFrameSettings } from "../lib/kioskFrameSettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
@@ -160,6 +161,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
 
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
     const display = getDisplaySettings(scope.householdId);
+    // The picture frame (Settings → Wall screen → Picture frame): null unless it has a photo and
+    // something that brings it up. Never takes the summary down.
+    const frame = getFrameSettings(scope.householdId).then(frameForScreen).catch(() => null);
     const theme = getHouseholdTheme(scope.householdId);
     // Kids' points and the rewards they can ask for. Before migration 0058 is
     // applied (or on any failure) the screen just shows no points.
@@ -324,6 +328,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.
       display: await display,
+      // The picture frame: after idleMinutes untouched and/or on its schedule, the frame photo (null: never).
+      frame: await frame,
       theme: await theme,
       // Changes whenever the photo does, so the screen can cache it by URL.
       background: resolveKioskBackground(photo?.background, !!photo?.found),
@@ -823,6 +829,24 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
     else req.log.warn({ action: command.kind, problem: `spotify:${known}` }, "Music command failed");
     res.json({ ok: false, problem: known, error: problemMessage(known) });
+  }
+});
+
+// The picture frame's photo. Read-only, paired screens only, like /kiosk/photo.
+router.get("/kiosk/frame-photo", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const found = await getFramePhoto(scope.householdId);
+    if (!found) {
+      res.status(404).end();
+      return;
+    }
+    // The screen asks for ?v=<frame.photoVersion>, so a new photo gets a new URL.
+    res.set({ "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" });
+    res.type(found.mimeType).send(found.photo);
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to load kiosk frame photo");
+    res.status(500).end();
   }
 });
 
