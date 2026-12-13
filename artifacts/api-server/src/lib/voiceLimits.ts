@@ -60,8 +60,11 @@ const DAY = 24 * 60 * MINUTE;
 // It holds because the call never retries and WAV must be plain PCM or float.
 // With the daily caps below that is at most about $1.70 a day per household
 // and $5 a day for the whole server. Normal use costs cents.
+// 15 a minute (not 10): a turn can use up to 3 (two early tries thrown away when
+// someone pauses mid-sentence, then the clip), so a quick conversation fits.
+// The daily caps, which bound the cost above, are unchanged.
 export const TRANSCRIBE_LIMITS: LimitRule[] = [
-  { limiter: new SlidingWindowLimiter(10, MINUTE), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(15, MINUTE), perHousehold: true },
   { limiter: new SlidingWindowLimiter(100, DAY), perHousehold: true },
   { limiter: new SlidingWindowLimiter(30, MINUTE), perHousehold: false },
   { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },

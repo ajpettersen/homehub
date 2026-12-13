@@ -63,3 +63,19 @@ export function speechGate() {
     line: () => line,
   };
 }
+
+/** Quiet this long after talking sends the clip so far for an early transcription. */
+export const EARLY_CHECK_MS = 350;
+/** Only once there's been this much talking. */
+export const EARLY_MIN_SPEECH_MS = 400;
+/**
+ * Early tries a turn. Talking again throws a try away; the second covers
+ * the pause mid-sentence that wake turns often have (see KioskVoice).
+ */
+export const EARLY_TRIES = 2;
+
+/** Is it time for an early transcription? Never two at once, never more than EARLY_TRIES. */
+export function earlyTryDue(state: { now: number; lastLoud: number; firstLoud: number; tries: number; inFlight: boolean }): boolean {
+  return !state.inFlight && state.tries < EARLY_TRIES && state.firstLoud > 0
+    && state.now - state.lastLoud >= EARLY_CHECK_MS && state.lastLoud - state.firstLoud >= EARLY_MIN_SPEECH_MS;
+}

@@ -38,6 +38,11 @@ const LOUD_MUSIC = process.env.WAKE_EVAL_LOUD_MUSIC === "1";
 // kitchen running behind it (fan hum, clatter), at levels the browser's own
 // gain control may or may not have brought up.
 const VERY_FAR = process.env.WAKE_EVAL_FAR === "1";
+// WAKE_EVAL_KIDS=1 tests children instead of adults: natural voices raised
+// 4, 6 and 7 semitones (which also raises the formants and speeds speech up,
+// as children's voices are), plus the Junior voice as is, close, quiet, far
+// and shouted ("Homie!" with the level driven into clipping).
+const KIDS = process.env.WAKE_EVAL_KIDS === "1";
 // WAKE_EVAL_SPEAKERS=real keeps only the natural-sounding voices.
 const REAL_ONLY = process.env.WAKE_EVAL_SPEAKERS === "real";
 
@@ -136,8 +141,27 @@ const song = music(8);
 const kitchen = (() => { const n = 6 * R, out = new Float32Array(n); let lp = 0;
   for (let i = 0; i < n; i++) { lp = lp * 0.95 + (rnd() - 0.5) * 0.05; const t = i / R; out[i] = lp * 2 + Math.sin(2 * Math.PI * 120 * t) * 0.01 + (rnd() < 0.0004 ? (rnd() - 0.5) * 0.6 : 0); }
   return out; })();
+/** Faster and higher by `factor` (1.26 ≈ 4 semitones): pitch and formants together, like a smaller voice. */
+function childlike(a, factor) {
+  const out = new Float32Array(Math.floor(a.length / factor));
+  for (let i = 0; i < out.length; i++) { const t = i * factor, j = Math.floor(t), f = t - j; out[i] = a[j] * (1 - f) + (a[j + 1] ?? 0) * f; }
+  return out;
+}
+const shout = a => { const p = peakTo(a, 1); return p.map(x => Math.tanh(x * 3) * 0.9); };
 const trials = [];
-for (const v of VOICES) for (const r of RATES) {
+if (KIDS) for (const v of ["Samantha", "Karen", "Shelley", "Flo", "Sandy", "Junior"]) for (const factor of v === "Junior" ? [1] : [1.26, 1.41, 1.5]) for (const r of [185, 220]) {
+  // WAKE_EVAL_KIDS_BY=shift labels results by how far the voice was raised instead of by condition.
+  const tag = process.env.WAKE_EVAL_KIDS_BY === "shift" ? (factor === 1 ? "junior" : `+${Math.round(12 * Math.log2(factor))}st`) : null;
+  const base = pad(childlike(say(v, r, `${NAME}, what time is it?`), factor), 1.2, 0.8);
+  const shouted = pad(childlike(say(v, r, `${NAME}! What time is it?`), factor), 1.2, 0.8);
+  trials.push({ cond: tag ?? "kid", a: peakTo(base, 0.5) });
+  trials.push({ cond: tag ?? "kid-quiet", a: peakTo(base, 0.05) });
+  trials.push({ cond: tag ?? "kid-far", a: peakTo(far(base), 0.12) });
+  trials.push({ cond: tag ?? "kid-shout", a: peakTo(shout(shouted), 0.6) });
+  if (LOUD_MUSIC) trials.push({ cond: tag ?? "kid-music0", a: mix(peakTo(base, 0.3), song, 0) });
+  if (VERY_FAR) trials.push({ cond: tag ?? "kid-vfar", a: peakTo(far(far(base)), 0.03) });
+}
+if (!KIDS) for (const v of VOICES) for (const r of RATES) {
   const base = pad(say(v, r, `${NAME}, what time is it?`), 1.2, 0.8);
   trials.push({ cond: "clean", a: peakTo(base, 0.5) });
   trials.push({ cond: "quiet", a: peakTo(base, 0.05) });

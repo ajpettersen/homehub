@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
-import { micStopped, noteChunkGap, noteMicSettings, noteWakeHeard, noteWakeLoad, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
+import { wakeNote } from "@/lib/kioskWakeNote";
+import { micStopped, noteChunkGap, noteMicSettings, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 
 // The wake word: the wall screen listens for the name a parent set in
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
@@ -15,7 +16,15 @@ export type WakeStatus =
   | { kind: "starting"; name: string }
   | { kind: "listening"; name: string }
   | { kind: "paused"; name: string }
-  | { kind: "error"; name: string; message: string };
+  | {
+      kind: "error"; name: string; message: string;
+      /** Paused after too many wakes: listening comes back by itself at this time (ms). */
+      resumesAt?: number;
+      /** The microphone or listener failed: the next try by itself (ms). */
+      retryAt?: number;
+      /** Start the listener again now (only after a failure that may have cleared). */
+      retry?: () => void;
+    };
 
 interface WakeConfig {
   enabled: boolean;
@@ -35,6 +44,8 @@ const CONFIG_EVERY_MS = 5 * 60_000;
 const WAKE_COOLDOWN_MS = 2_500;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 5 * 60_000;
+/** How long the amber dot's note stays after a new reason starts or an empty spot is tapped. */
+const NOTE_SHOW_MS = 8_000;
 /**
  * Too many wakes (a TV saying something like the name) pause listening, so
  * false wakes can't use up the day's Talk budget and a tap still works.
@@ -92,6 +103,8 @@ export function useWakeWord({ busy, onWake, paired = true }: {
   /** Audio is still paused until someone taps the screen. */
   const [locked, setLocked] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  /** When the next try after a failure happens by itself. */
+  const [retryAt, setRetryAt] = useState(0);
   /** Failures in a row, for the back-off. */
   const failures = useRef(0);
   const busyRef = useRef(busy);
@@ -194,6 +207,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
       // Try again later, waiting longer each time (the microphone may come back).
       const wait = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.min(failures.current, 6));
       failures.current += 1;
+      setRetryAt(Date.now() + wait);
       retryTimer = window.setTimeout(() => setAttempt(n => n + 1), wait);
     };
 
@@ -255,6 +269,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
       const node = new AudioWorkletNode(context, "homehub-wake-capture");
       const rate = context.sampleRate;
       noteMicSettings(media.getAudioTracks()[0], rate);
+      prepareClipEncoding(rate);
       // The audio thread hands chunks straight to the worker (capture.js), so
       // nothing the page does can hold the listener up; the page only says
       // when to skip them. If that can't be set up, chunks go through here.
@@ -321,9 +336,15 @@ export function useWakeWord({ busy, onWake, paired = true }: {
 
   if (!config?.enabled || !config.name) return { kind: "off" };
   const name = config.name;
-  if (pausedUntil > 0) return { kind: "error", name, message: "Paused for 15 minutes: it woke too often. Tap Talk instead." };
+  if (pausedUntil > 0) return { kind: "error", name, message: "It woke too often. Tap Talk instead.", resumesAt: pausedUntil };
   if (quiet) return { kind: "quiet", name };
-  if (error) return { kind: "error", name, message: error };
+  if (error) {
+    // "This browser can't…" never gets better by trying again.
+    const canRetry = shouldListen && running === null && retryAt > 0;
+    return canRetry
+      ? { kind: "error", name, message: error, retryAt, retry: () => { setRetryAt(0); setAttempt(n => n + 1); } }
+      : { kind: "error", name, message: error };
+  }
   if (locked && running === "listening") return { kind: "error", name, message: "Tap the screen once so it can listen." };
   if (busy && running === "listening") return { kind: "paused", name };
   if (running === "listening") return { kind: "listening", name };
@@ -340,19 +361,86 @@ export function wakeLabel(status: WakeStatus): string | null {
       : `Getting ready to listen for “${status.name}”`);
 }
 
-/** A small, calm sign that the screen is listening for its name. */
+/**
+ * A small, calm sign that the screen is listening for its name, and when it
+ * can't (amber), a short line above the Talk button saying why, plus "Try
+ * again" after a failure. Drawn beside the Talk button, not inside it.
+ */
 export function WakeIndicator({ status, compact = false }: { status: WakeStatus; compact?: boolean }) {
+  const [now, setNow] = useState(() => Date.now());
+  const counting = status.kind === "error" && !!(status.resumesAt || status.retryAt);
+  useEffect(() => {
+    if (!counting) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [counting]);
+  // The note sits over the bottom of the screen's last card (Home's Music
+  // tile and its play button in portrait, the Music tab's volume and place
+  // buttons), so it shows for a few seconds when a new reason starts, then
+  // fades, leaving the amber dot. A tap on an empty part of the screen (not a
+  // button) shows it again; using the screen's controls never does, so it
+  // can't land under a finger mid-use. Retries that fail the same way don't
+  // bring it back until listening has worked once.
+  const reason = status.kind === "error" ? status.message : "";
+  const [noteShown, setNoteShown] = useState(false);
+  const hideTimer = useRef<number | undefined>(undefined);
+  const lastShown = useRef("");
+  const listeningNow = status.kind === "listening";
+  useEffect(() => { if (listeningNow) lastShown.current = ""; }, [listeningNow]);
+  useEffect(() => {
+    if (!reason) { setNoteShown(false); return; }
+    const show = () => {
+      setNoteShown(true);
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = window.setTimeout(() => setNoteShown(false), NOTE_SHOW_MS);
+    };
+    if (reason !== lastShown.current) { lastShown.current = reason; show(); }
+    const onTap = (event: PointerEvent) => {
+      const target = event.target as Element | null;
+      if (!target?.closest?.("button, a, input, textarea, select, [role=button]")) show();
+    };
+    window.addEventListener("pointerdown", onTap, { capture: true });
+    return () => {
+      window.removeEventListener("pointerdown", onTap, { capture: true });
+      window.clearTimeout(hideTimer.current);
+    };
+  }, [reason]);
   if (status.kind === "off") return null;
   const label = wakeLabel(status) ?? "";
   const dot =
     status.kind === "listening" ? "bg-emerald-400"
       : status.kind === "error" ? "bg-amber-400"
       : "bg-white/50";
+  const note = wakeNote(status, now);
   return (
-    <span
-      aria-hidden
-      title={label}
-      className={`pointer-events-none absolute right-3 top-3 ${compact ? "h-2.5 w-2.5" : "h-3 w-3"} rounded-full ring-2 ring-white/70 ${dot}`}
-    />
+    <>
+      <span
+        aria-hidden
+        title={label}
+        className={`pointer-events-none absolute right-3 top-3 ${compact ? "h-2.5 w-2.5" : "h-3 w-3"} rounded-full ring-2 ring-white/70 ${dot}`}
+      />
+      {note && (
+        <div
+          role="status"
+          aria-hidden={!noteShown}
+          data-kiosk-wake-note=""
+          className={`pointer-events-none absolute bottom-full right-0 z-10 mb-2 flex w-max max-w-[min(22rem,80vw)] items-center gap-2 rounded-2xl bg-amber-50/95 py-1.5 pl-3 pr-1.5 text-sm leading-snug text-amber-950 shadow-md ring-1 ring-amber-300/70 backdrop-blur transition-opacity duration-500 dark:bg-amber-950/90 dark:text-amber-50 dark:ring-amber-700/60 ${noteShown ? "opacity-100" : "opacity-0"}`}
+        >
+          <span className="line-clamp-2 min-w-0 py-1">{note}</span>
+          {status.kind === "error" && status.retry && (
+            <button
+              type="button"
+              onClick={status.retry}
+              tabIndex={noteShown ? 0 : -1}
+              // 40px to look at, 48px to hit (the extra stays inside the note's padding).
+              className={`relative min-h-10 shrink-0 rounded-xl bg-amber-500 px-3 text-sm font-semibold text-amber-950 before:absolute before:-inset-1 before:content-[''] active:bg-amber-600 ${noteShown ? "pointer-events-auto" : ""}`}
+            >
+              Try again
+            </button>
+          )}
+        </div>
+      )}
+    </>
   );
 }
