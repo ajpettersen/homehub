@@ -1045,7 +1045,8 @@ router.get("/household/kiosk-calendar-sorting", async (req, res) => {
     if (!scope) return;
     const [familyOnly, config] = await Promise.all([getFamilyOnly(scope.householdId), getKioskFeedConfig(scope.householdId)]);
     const [sorted, people] = await Promise.all([
-      listSortedEvents(scope.householdId, config.calendars),
+      // The household's own day decides which all-day events are still to come; a missing or bad zone is UTC.
+      listSortedEvents(scope.householdId, config.calendars, resolveMaintenanceTimeZone(req.query.timezone) ?? "UTC"),
       householdPeople(scope.householdId).catch(() => []),
     ]);
     res.setHeader("Cache-Control", "no-store");

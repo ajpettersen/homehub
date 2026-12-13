@@ -5,7 +5,7 @@
 import { db, calendarEventSortsTable, kioskCalendarFilterTable } from "@workspace/db";
 import { and, eq, sql } from "drizzle-orm";
 import { openai } from "@workspace/integrations-openai-ai-server";
-import { createCalendarSorter, type EventKind, type SortExample, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
+import { createCalendarSorter, isStillUpcoming, type EventKind, type SortExample, type SortStore, type SortedBy, type SortingClient, type StoredSort } from "./calendarSorting";
 import { CALENDAR_SORT_EXAMPLES_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import { collapseDuplicateParents, collapseIds, isWholeFamily, mergeDuplicates, type AssignedBy } from "./calendarPeople";
 import { getFamilyColor } from "./familyColor";
@@ -282,14 +282,12 @@ export interface SortedEventSummary {
 }
 
 /** For Settings: how the next two weeks' events were sorted, one row per title and calendar. */
-export async function listSortedEvents(householdId: number, sources: CalendarSource[]): Promise<{ events: SortedEventSummary[]; pending: string[]; errors: string[] }> {
+export async function listSortedEvents(householdId: number, sources: CalendarSource[], timeZone = "UTC"): Promise<{ events: SortedEventSummary[]; pending: string[]; errors: string[] }> {
   if (sources.length === 0) return { events: [], pending: [], errors: [] };
   const calendar = await getKioskCalendar(sources, 14, SETTINGS_WAIT_MS);
   const now = Date.now();
-  const today = new Date(now).toISOString().slice(0, 10);
-  const upcoming = calendar.events.filter(event => event.allDay
-    ? (event.end ?? event.start) > today || event.start === today
-    : new Date(event.end ?? event.start).getTime() >= now);
+  // "Today" is the household's day (Settings sends its time zone), not the server's.
+  const upcoming = calendar.events.filter(event => isStillUpcoming(event, now, timeZone));
   const seen = new Set<string>();
   const unique = upcoming.filter(event => !seen.has(event.sortKey) && seen.add(event.sortKey));
   const sorted = await calendarSorter.sort(householdId, sources, unique, SETTINGS_WAIT_MS);

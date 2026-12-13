@@ -21,6 +21,7 @@
 // titles.
 import { createHash } from "node:crypto";
 import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "./voiceLimits";
+import { dateInMaintenanceTimeZone } from "./maintenanceDates";
 
 export type CalendarKind = "family" | "work" | "mixed";
 export type EventKind = "family" | "work";
@@ -74,6 +75,18 @@ export function eventSortKey(url: string, title: string): string {
 }
 
 export const SORT_KEY_PATTERN = /^[0-9a-f]{12}\.[0-9a-f]{24}$/;
+
+/**
+ * Whether an event is still to come, for Settings' list. All-day events end
+ * on the day after (an exclusive end date), so they're compared with the
+ * household's own day, not the server's: on a US evening UTC is already
+ * tomorrow, and today's all-day event would vanish from the list.
+ */
+export function isStillUpcoming(event: { start: string; end: string | null; allDay: boolean }, now: number, timeZone: string): boolean {
+  if (!event.allDay) return new Date(event.end ?? event.start).getTime() >= now;
+  const today = dateInMaintenanceTimeZone(timeZone, new Date(now));
+  return (event.end ?? event.start) > today || event.start === today;
+}
 
 export interface SortableEvent {
   sortKey: string;
