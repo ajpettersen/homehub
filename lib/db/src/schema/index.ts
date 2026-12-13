@@ -54,6 +54,7 @@ export * from "./kioskDepartures";
 export * from "./kioskSettings";
 export * from "./kioskVoiceSettings";
 export * from "./kioskSchoolSettings";
+export * from "./schoolCalendars";
 export * from "./kioskWakeSettings";
 export * from "./kioskExitPins";
 export * from "./espnFantasy";

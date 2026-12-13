@@ -113,6 +113,44 @@ export function departureTimeOn(departure: Pick<DepartureInput, "time" | "days" 
   return (departure.days & dayBit(dateOnly)) !== 0 ? departure.time : null;
 }
 
+/** Departures that sound like the school run follow the school calendar unless a parent said otherwise. */
+const SCHOOL_RUN = /\b(school|bus|carpool|car pool|drop[- ]?off|class|classes)\b/i;
+
+/** Whether a departure's countdown follows the school calendar (Settings → School calendar). */
+export function followsSchool(departure: { id: number; name: string }, rules: Record<string, boolean> | null | undefined): boolean {
+  const rule = rules?.[String(departure.id)];
+  return typeof rule === "boolean" ? rule : SCHOOL_RUN.test(departure.name);
+}
+
+/** "HH:MM" plus minutes, or null past midnight. */
+function addMinutes(time: string, minutes: number): string | null {
+  const [hour, minute] = time.split(":").map(Number);
+  const total = hour * 60 + minute + minutes;
+  return total < 24 * 60 ? `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}` : null;
+}
+
+/**
+ * departureTimeOn, plus the school calendar for a departure that follows it:
+ * no countdown on a day with no school; on a late start it moves by the
+ * delay ("2 hour late start": 7:10 → 9:10), or, when the calendar doesn't
+ * say how late, doesn't run at all (a countdown to the wrong time is worse
+ * than none). An early release changes nothing (it's about pick-up, not
+ * leaving). A special date a parent typed always wins over the calendar.
+ */
+export function departureTimeWithSchool(
+  departure: Pick<DepartureInput, "time" | "days" | "exceptions" | "enabled">,
+  dateOnly: string,
+  schoolDay: { kind: "off" | "late" | "early"; delayMinutes: number | null } | null,
+  follows: boolean,
+): string | null {
+  const time = departureTimeOn(departure, dateOnly);
+  if (!time || !follows || !schoolDay) return time;
+  if ((departure.exceptions ?? []).some(item => item.date === dateOnly)) return time;
+  if (schoolDay.kind === "off") return null;
+  if (schoolDay.kind === "late") return schoolDay.delayMinutes ? addMinutes(time, schoolDay.delayMinutes) : null;
+  return time;
+}
+
 /** Special dates already gone are dropped when a departure is saved, so the list stays short. */
 export function pruneExceptions(exceptions: DepartureException[], today: string): DepartureException[] {
   const yesterday = addMaintenanceDays(today, -1);

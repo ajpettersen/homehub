@@ -33,6 +33,7 @@ const allowedTests = new Set([
     "photo-metadata.test.ts",
     "kiosk-display-settings.test.ts",
     "school-lunch.test.ts",
+    "school-calendar.test.ts",
     "hatch-client.test.ts",
     "hatch-crypto.test.ts",
     "passwords.test.ts",
