@@ -363,6 +363,13 @@ Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
   `lib/kioskAudio.ts` beeps loudly every 1.4 s over a full-screen "Timer
   done" overlay on whatever tab is open, until someone taps Stop or 5
   minutes pass.
+- That alarm's sound, volume, length and the "is done" line are a household
+  setting: Settings → Wall screen → Timer alarm (admins,
+  `/api/household/kiosk-timer-alarm`, `kiosk_timer_alarms`, migration 0101,
+  `lib/kioskTimerAlarm.ts` on both sides). The screen gets it read-only in
+  `/api/kiosk/summary` as `timerAlarm`. Sounds are a fixed list synthesized
+  in `kioskAudio.ts` (no uploads or URLs); 5 minutes and "loud" stay the
+  ceiling. The defaults are the old alarm, also before the migration.
 - Browsers keep sound off until the page is tapped once. Fully Kiosk
   Browser's autoplay setting avoids that; otherwise the screen shows "Sound is
   off" until someone taps it.
