@@ -1,6 +1,6 @@
 // The "woke too often" pause counts only false wakes (src/lib/kioskWakeBurst.ts).
 import assert from "node:assert/strict";
-import { onFalseWake, resetWakeBurst, wakeHeard, wakePauseDue, wakeTurnWas } from "../src/lib/kioskWakeBurst.ts";
+import { ANY_WAKE_BURST, onFalseWake, resetWakeBurst, wakeHeard, wakePauseDue, wakeTurnWas } from "../src/lib/kioskWakeBurst.ts";
 
 const MIN = 60_000;
 const WINDOW = 10 * MIN;
@@ -14,24 +14,29 @@ function run(turns, limit) {
     now += gapMs;
     if (pausedAt !== null) break;
     wakeHeard(now);
+    // The backstop, checked on every wake (KioskWake).
+    if (wakePauseDue(Number.POSITIVE_INFINITY, WINDOW, now)) { pausedAt = now; break; }
     if (outcome) wakeTurnWas(outcome);
   }
   stop();
   return pausedAt;
 }
 
-// A family really talking to Homie: 30 wakes in 15 minutes, all real. Never paused (it was, before).
-assert.equal(run(Array.from({ length: 30 }, () => [30_000, "real"]), 4), null);
-assert.equal(run(Array.from({ length: 30 }, () => [30_000, "real"]), 6), null);
+// A family really talking to Homie: a wake a minute for an hour, all real. Never paused (before, the 4th or 6th did it).
+assert.equal(run(Array.from({ length: 60 }, () => [MIN, "real"]), 4), null);
+assert.equal(run(Array.from({ length: 60 }, () => [MIN, "real"]), 6), null);
+// Real use with the odd false wake (a kid says the name and wanders off): still never.
+assert.equal(run(Array.from({ length: 60 }, (_, i) => [MIN, i % 5 === 0 ? "false" : "real"]), 4), null);
 
 // A TV: false wakes a minute apart. Sensitivity 10 pauses on the 6th, Eager on the 4th.
 assert.equal(run(Array.from({ length: 10 }, () => [MIN, "false"]), 6), 6 * MIN);
 assert.equal(run(Array.from({ length: 10 }, () => [MIN, "false"]), 4), 4 * MIN);
 
-// Real use in between clears the false ones: TV wakes, then someone asks something, then more TV.
-const mixed = [[MIN, "false"], [MIN, "false"], [MIN, "false"], [MIN, "real"], [MIN, "false"], [MIN, "false"], [MIN, "false"]];
-assert.equal(run(mixed, 4), null, "three false, a real one, three false: no pause");
-assert.equal(run([...mixed, [MIN, "false"]], 4), 8 * MIN, "a fourth false one since the real one: paused");
+// A TV whose words sometimes get answered still trips it: answered wakes don't wipe the false ones.
+const mixed = [[MIN, "false"], [MIN, "false"], [MIN, "real"], [MIN, "false"], [MIN, "real"], [MIN, "false"]];
+assert.equal(run(mixed, 4), 6 * MIN, "four false wakes among answered ones: paused");
+// The backstop: wakes every 15 s, all answered, pause on the 20th.
+assert.equal(run(Array.from({ length: 40 }, () => [15_000, "real"]), 4), ANY_WAKE_BURST * 15_000);
 
 // False wakes spread out more than the window apart never add up.
 assert.equal(run(Array.from({ length: 10 }, () => [4 * MIN, "false"]), 4), null);

@@ -55,6 +55,12 @@ const FOLLOW_UP_MS = 4_500;
 const FOLLOW_UP_ASKS_MS = 7_000;
 /** Follow-ups in a row before it goes quiet and waits for the name again: enough for a real back-and-forth. */
 const MAX_FOLLOW_UPS = 20;
+/**
+ * Past this many, it listens again only after a reply that asked something:
+ * a long chain of plain answers is more likely a TV being answered than a
+ * person, and each turn is a paid transcription and AI request.
+ */
+const MAX_PLAIN_FOLLOW_UPS = 8;
 /** Starting or moving music: don't hold it down waiting for more, just let it play (unless the reply asks). */
 const STARTS_MUSIC = /^(music\.(playlist|more)|rooms\.)/;
 /** In a follow-up, this much loud sound counts as someone talking (a door bang doesn't). */
@@ -346,7 +352,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         || (item.type === "music.control" && (item.command === "play" || item.command === "resume")));
       lastAsked.current = next.kind === "result" && next.expects === true;
       // Nor while a camera is up: whatever the room says next isn't for the screen, and the view stays.
-      if (next.kind === "result" && (!startedMusic || next.expects) && !kioskCameraOpen() && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
+      if (next.kind === "result" && (!startedMusic || next.expects) && !kioskCameraOpen() && followUps.current < (next.expects ? MAX_FOLLOW_UPS : MAX_PLAIN_FOLLOW_UPS) && !kioskAudioLocked()) {
         // Let the room's echo of the last word die down first.
         while (kioskMakingSound()) await new Promise(resolve => window.setTimeout(resolve, 100));
         if (cancelled.current || run.current !== myRun) return;
@@ -467,8 +473,10 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       if (stale()) return;
       // "Thanks", "got it", "good night": the conversation is over. Nothing to send.
       // ("Pause the music, thanks" is a command; after a question a bare "okay" is an answer.)
-      // (Neither a false nor a real wake: transcription makes "Thank you." of noise.)
       if (closesConversation(text, inFollowUp && lastAsked.current)) {
+        // Only a goodbye right after the name: no request. Counts as a false
+        // wake, since transcription makes "Thank you." of a TV or noise.
+        wakeTurn("false");
         closeRef.current();
         void playChime("bye");
         return;

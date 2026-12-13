@@ -555,8 +555,10 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     that trailed off: `expectsReply` on every `/command` answer,
     `lib/voiceConversation.ts`; the screen falls back to "ends in ?").
     **Silence closes it**, quietly, so one question with no quick follow-up
-    ends right after the answer. Talking keeps it going, up to 20 follow-ups
-    (`MAX_FOLLOW_UPS`); a follow-up needs 0.25 s of unbroken talking before
+    ends right after the answer. Talking keeps it going: up to 8 follow-ups,
+    then only after replies that ask something, up to 20 (`MAX_FOLLOW_UPS`;
+    a long run of plain answers is more likely a TV being answered, and each
+    turn is a paid transcription and AI request); a follow-up needs 0.25 s of unbroken talking before
     anything is sent. Starting or moving music doesn't listen again (the
     music would stay lowered), unless the reply asks; nor while a camera is
     up. A first version of this listened only after questions; real
@@ -804,10 +806,13 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   since TV talk after a false wake is transcribed and answered like any
   request. Only false wakes count (`lib/kioskWakeBurst.ts`, test
   `test:kiosk-wake-burst`): nobody spoke, what followed wasn't words, the
-  TV's transcription noise, or nothing understood it (`not_understood`,
-  `not_for_me`). A wake that became a real request clears them: counting
-  every wake paused the owner's family mid-use (2026-12-13). A goodbye or a
-  failed request counts as neither. Browsers signed in to HomeHub (a parent's computer) never listen.
+  TV's transcription noise or only a goodbye ("Thank you." is what
+  transcription makes of noise), or nothing understood it
+  (`not_understood`, `not_for_me`). Counting every wake paused the owner's
+  family mid-use (2026-12-13). A real request doesn't count, but doesn't
+  clear the false ones either: a TV whose lines sometimes get answered
+  would then never trip it. Backstop: 20 wakes of any kind in 10 minutes
+  pause it for 15. A failed request counts as neither. Browsers signed in to HomeHub (a parent's computer) never listen.
 - Its settings (`GET /api/kiosk/voice/wake`) are asked for once the screen
   is paired (`paired` on `useWakeWord`), again the moment it pairs without a
   reload (the Android app's first run got a 401 before pairing and then

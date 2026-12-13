@@ -50,8 +50,8 @@ const NOTE_SHOW_MS = 8_000;
 /**
  * Too many false wakes (a TV saying something like the name) pause
  * listening, so they can't use up the day's Talk budget; a tap still works.
- * Only false wakes count (lib/kioskWakeBurst.ts): a wake that became a real
- * request clears them, so a family talking to Homie never trips it.
+ * Only false wakes count (lib/kioskWakeBurst.ts), so a family talking to
+ * Homie never trips it; 20 wakes of any kind in 10 minutes still do.
  */
 const WAKE_BURST = 6;
 const WAKE_BURST_WINDOW_MS = 10 * 60_000;
@@ -250,6 +250,10 @@ export function useWakeWord({ busy, onWake, paired = true }: {
           if (busyRef.current || kioskRingingOrChiming() || Date.now() < quietUntil) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
           wakeHeard();
+          // The backstop (lib/kioskWakeBurst.ts: so many wakes of any kind) is checked on every wake.
+          if (wakePauseDue(Number.POSITIVE_INFINITY, WAKE_BURST_WINDOW_MS)) {
+            setPausedUntil(Date.now() + WAKE_BURST_PAUSE_MS);
+          }
           // Checked once Talk says how this wake went (a false one may tip it).
           burstLift.current = lift;
           // Chime first, before anything else happens.
