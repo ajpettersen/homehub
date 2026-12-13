@@ -1188,11 +1188,11 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     // Portrait: the clock and (while it matters) the forecast at the top, the cards at the bottom, photo between.
     const baseHero = Math.max(heroMin, Math.round(contentHeight * HERO_TALL_SHARE.busy));
     let left = contentHeight - baseHero;
-    showToday = left >= todayMin + HOME_GAP + comingUpMin + HOME_GAP;
-    if (showToday) { todayHeight = todayMin; left -= todayHeight + HOME_GAP; }
-    // Lunch first on school mornings: it's what the kids look for.
+    // Lunch first on school mornings: it's what the kids look for (a small portrait screen drops the Today card before it).
     showLunch = !!morning && left >= lunchHeight + HOME_GAP + comingUpMin + HOME_GAP;
     if (showLunch) left -= lunchHeight + HOME_GAP;
+    showToday = left >= todayMin + HOME_GAP + comingUpMin + HOME_GAP;
+    if (showToday) { todayHeight = todayMin; left -= todayHeight + HOME_GAP; }
     showTiles = portraitTiles.length > 0 && left >= portraitTilesHeight + HOME_GAP + comingUpMin + HOME_GAP;
     if (showTiles) left -= portraitTilesHeight + HOME_GAP;
     // The forecast only if "Coming up" still gets a few rows.
