@@ -660,7 +660,8 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   property, the cookbook (titles, plus ingredients and steps for tonight's
   dinner or a recipe by name), rental stay dates and whether the cleaning is
   done, wall-screen notes, Hatch alarms, kids' points and reward goals,
-  routines, and two weeks of school days. **Never**: babysitter contacts or
+  routines, two weeks of school days, and the shared House projects list
+  (titles, due dates, steps left). **Never**: babysitter contacts or
   door/alarm codes, adults' own to-dos and workouts, cameras or Ring,
   accounts, logins, emails, money or Settings (tested). Anyone in the kitchen
   can ask when rental guests arrive, which tells them when the cabin is
@@ -2063,6 +2064,35 @@ never takes a temperature alert down. Things to know:
 - It doesn't send phone notifications yet. Web push exists (Settings →
   Notifications, `notifications.ts` + `notificationPlanner.ts`), but nothing
   plans a push for a broken connection. Test: `test:connection-health`.
+
+## Tasks: projects, to-dos, maintenance, kids' chores (`/tasks`)
+
+One page, three tabs (`pages/Tasks.tsx`, `?view=todos|maintenance|chores`),
+each shown only when its `visibleTabs` entry is on (`tasks`, `properties`,
+`chores`). Kids' chores is the Chores screen embedded (`ChoresView
+isEmbedded` in `pages/Chores.tsx`); points, wallet and alarms stay on the
+Kids page. The sidebar label stays "Tasks". Nothing here is on the wall
+screen.
+
+- **House projects** (`lib/houseProjects.ts`, `components/tasks/Projects.tsx`,
+  migration 0102): every household gets one ready-made "House projects"
+  to-do list, made the first time `GET /todo-lists` runs and never again
+  (`todo_project_lists`, one row per household, plus an advisory lock). The
+  list always comes first and can't be deleted (409). Its items are projects:
+  name, optional due date, optional owner (a household parent only, checked
+  on the server), notes and steps, with "3 of 5 steps" progress.
+- Steps (`todo_item_steps`, at most 50 per item, 200 characters each) and
+  notes (`todo_item_notes`, 4,000 characters) work on any to-do item ("Add
+  steps" on ordinary lists). They live in their own tables so `todo_lists` and
+  `todo_items` are unchanged: before 0102 is applied the page works as before,
+  with no House projects list, and step/notes writes answer 503. Routes:
+  `/todo-items/:id/project`, `/todo-items/:id/notes`, `/todo-items/:id/steps`,
+  `/todo-steps/:id`, same access rule as items (household, plus the list's
+  property). Test: `test:house-projects`.
+- Homie reads projects through the `household_info` topic `projects`
+  (`houseProjectsForVoice`): open projects on the House projects list only,
+  with titles, due dates and steps left. Never notes, owners or any other
+  list, so adults' own to-dos stay out. Read-only, no new voice actions.
 
 ## Data model gotchas
 

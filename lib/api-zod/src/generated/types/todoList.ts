@@ -12,6 +12,8 @@ export interface TodoList {
   assigneeId?: string | null;
   assigneeName?: string | null;
   propertyId?: string | null;
+  /** house_projects for the household's ready-made House projects list (can't be deleted); null for any other list. */
+  kind?: string | null;
   itemCount: number;
   completedCount: number;
   createdAt: Date;

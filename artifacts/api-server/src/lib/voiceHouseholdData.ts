@@ -23,6 +23,7 @@ import { kioskPoints } from "./chorePoints";
 import { kioskRoutines } from "./kidRoutines";
 import { loadHatchAccount } from "./hatchCredentials";
 import { getHatchSnapshot } from "./hatchClient";
+import { houseProjectsForVoice } from "./houseProjects";
 import {
   CABIN_DAYS_AHEAD,
   COOKBOOK_TITLES_MAX,
@@ -35,6 +36,7 @@ import {
   formatMaintenance,
   formatNotes,
   formatPoints,
+  formatProjects,
   formatRecipe,
   formatRoutines,
   type VoiceReadTopic,
@@ -200,6 +202,8 @@ export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopi
         rewards: points.rewards.map(reward => ({ title: reward.title, cost: reward.cost })),
       });
     }
+    // The shared House projects list only, never anyone's own lists or notes.
+    case "projects": return formatProjects(await houseProjectsForVoice(scope.householdId), today);
     case "routines": {
       const routines = await kioskRoutines(db, scope.householdId, today);
       return formatRoutines(routines.map(routine => ({

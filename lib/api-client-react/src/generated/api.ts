@@ -45,6 +45,7 @@ import type {
   CreateRecipeInput,
   CreateTodoItemInput,
   CreateTodoListInput,
+  CreateTodoStepInput,
   CreateWalletTransactionInput,
   CreateWorkoutInput,
   CreatedHouseholdInvite,
@@ -136,6 +137,8 @@ import type {
   TodoItemBulkInput,
   TodoItemBulkResult,
   TodoList,
+  TodoProject,
+  TodoStep,
   UpdateChoreInput,
   UpdateContractorInput,
   UpdateFamilyMemberInput,
@@ -149,6 +152,8 @@ import type {
   UpdatePropertyInput,
   UpdateRecipeInput,
   UpdateTodoItemInput,
+  UpdateTodoNotesInput,
+  UpdateTodoStepInput,
   UpdateUserProfile200,
   UpdateUserProfileRequest,
   UpdateWorkoutInput,
@@ -7602,6 +7607,370 @@ export const useDeleteTodoItem = <TError = ErrorType<unknown>,
         TContext
       > => {
       return useMutation(getDeleteTodoItemMutationOptions(options));
+    }
+
+export const getGetTodoProjectUrl = (id: string,) => {
+
+
+
+
+  return `/api/todo-items/${id}/project`
+}
+
+/**
+ * @summary Get a to-do item's notes and steps
+ */
+export const getTodoProject = async (id: string, options?: RequestInit): Promise<TodoProject> => {
+
+  return customFetch<TodoProject>(getGetTodoProjectUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetTodoProjectQueryKey = (id: string,) => {
+    return [
+    `/api/todo-items/${id}/project`
+    ] as const;
+    }
+
+
+export const getGetTodoProjectQueryOptions = <TData = Awaited<ReturnType<typeof getTodoProject>>, TError = ErrorType<unknown>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getTodoProject>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTodoProjectQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTodoProject>>> = ({ signal }) => getTodoProject(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTodoProject>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetTodoProjectQueryResult = NonNullable<Awaited<ReturnType<typeof getTodoProject>>>
+export type GetTodoProjectQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Get a to-do item's notes and steps
+ */
+
+export function useGetTodoProject<TData = Awaited<ReturnType<typeof getTodoProject>>, TError = ErrorType<unknown>>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getTodoProject>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetTodoProjectQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateTodoNotesUrl = (id: string,) => {
+
+
+
+
+  return `/api/todo-items/${id}/notes`
+}
+
+/**
+ * @summary Save or clear a to-do item's notes
+ */
+export const updateTodoNotes = async (id: string,
+    updateTodoNotesInput: UpdateTodoNotesInput, options?: RequestInit): Promise<TodoProject> => {
+
+  return customFetch<TodoProject>(getUpdateTodoNotesUrl(id),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(updateTodoNotesInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateTodoNotesMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTodoNotes>>, TError,{id: string;data: BodyType<UpdateTodoNotesInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateTodoNotes>>, TError,{id: string;data: BodyType<UpdateTodoNotesInput>}, TContext> => {
+
+const mutationKey = ['updateTodoNotes'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateTodoNotes>>, {id: string;data: BodyType<UpdateTodoNotesInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateTodoNotes(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateTodoNotesMutationResult = NonNullable<Awaited<ReturnType<typeof updateTodoNotes>>>
+    export type UpdateTodoNotesMutationBody = BodyType<UpdateTodoNotesInput>
+    export type UpdateTodoNotesMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Save or clear a to-do item's notes
+ */
+export const useUpdateTodoNotes = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTodoNotes>>, TError,{id: string;data: BodyType<UpdateTodoNotesInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateTodoNotes>>,
+        TError,
+        {id: string;data: BodyType<UpdateTodoNotesInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateTodoNotesMutationOptions(options));
+    }
+
+export const getAddTodoStepUrl = (id: string,) => {
+
+
+
+
+  return `/api/todo-items/${id}/steps`
+}
+
+/**
+ * @summary Add a step to a to-do item
+ */
+export const addTodoStep = async (id: string,
+    createTodoStepInput: CreateTodoStepInput, options?: RequestInit): Promise<TodoStep> => {
+
+  return customFetch<TodoStep>(getAddTodoStepUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(createTodoStepInput)
+  }
+);}
+
+
+
+
+
+export const getAddTodoStepMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addTodoStep>>, TError,{id: string;data: BodyType<CreateTodoStepInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof addTodoStep>>, TError,{id: string;data: BodyType<CreateTodoStepInput>}, TContext> => {
+
+const mutationKey = ['addTodoStep'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof addTodoStep>>, {id: string;data: BodyType<CreateTodoStepInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  addTodoStep(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AddTodoStepMutationResult = NonNullable<Awaited<ReturnType<typeof addTodoStep>>>
+    export type AddTodoStepMutationBody = BodyType<CreateTodoStepInput>
+    export type AddTodoStepMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Add a step to a to-do item
+ */
+export const useAddTodoStep = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof addTodoStep>>, TError,{id: string;data: BodyType<CreateTodoStepInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof addTodoStep>>,
+        TError,
+        {id: string;data: BodyType<CreateTodoStepInput>},
+        TContext
+      > => {
+      return useMutation(getAddTodoStepMutationOptions(options));
+    }
+
+export const getUpdateTodoStepUrl = (id: string,) => {
+
+
+
+
+  return `/api/todo-steps/${id}`
+}
+
+/**
+ * @summary Rename, check off or move a step
+ */
+export const updateTodoStep = async (id: string,
+    updateTodoStepInput: UpdateTodoStepInput, options?: RequestInit): Promise<TodoStep> => {
+
+  return customFetch<TodoStep>(getUpdateTodoStepUrl(id),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(updateTodoStepInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateTodoStepMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTodoStep>>, TError,{id: string;data: BodyType<UpdateTodoStepInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateTodoStep>>, TError,{id: string;data: BodyType<UpdateTodoStepInput>}, TContext> => {
+
+const mutationKey = ['updateTodoStep'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateTodoStep>>, {id: string;data: BodyType<UpdateTodoStepInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateTodoStep(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateTodoStepMutationResult = NonNullable<Awaited<ReturnType<typeof updateTodoStep>>>
+    export type UpdateTodoStepMutationBody = BodyType<UpdateTodoStepInput>
+    export type UpdateTodoStepMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Rename, check off or move a step
+ */
+export const useUpdateTodoStep = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTodoStep>>, TError,{id: string;data: BodyType<UpdateTodoStepInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateTodoStep>>,
+        TError,
+        {id: string;data: BodyType<UpdateTodoStepInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateTodoStepMutationOptions(options));
+    }
+
+export const getDeleteTodoStepUrl = (id: string,) => {
+
+
+
+
+  return `/api/todo-steps/${id}`
+}
+
+/**
+ * @summary Delete a step
+ */
+export const deleteTodoStep = async (id: string, options?: RequestInit): Promise<void> => {
+
+  return customFetch<void>(getDeleteTodoStepUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteTodoStepMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteTodoStep>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteTodoStep>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['deleteTodoStep'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteTodoStep>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  deleteTodoStep(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteTodoStepMutationResult = NonNullable<Awaited<ReturnType<typeof deleteTodoStep>>>
+
+    export type DeleteTodoStepMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Delete a step
+ */
+export const useDeleteTodoStep = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteTodoStep>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof deleteTodoStep>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getDeleteTodoStepMutationOptions(options));
     }
 
 export const getGetWorkoutsUrl = (params?: GetWorkoutsParams,) => {

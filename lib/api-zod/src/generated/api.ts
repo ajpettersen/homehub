@@ -2232,6 +2232,7 @@ export const GetTodoListsResponseItem = zod.object({
   "assigneeId": zod.string().nullish(),
   "assigneeName": zod.string().nullish(),
   "propertyId": zod.string().nullish(),
+  "kind": zod.string().nullish().describe('house_projects for the household\'s ready-made House projects list (can\'t be deleted); null for any other list.'),
   "itemCount": zod.number(),
   "completedCount": zod.number(),
   "createdAt": zod.coerce.date()
@@ -2254,6 +2255,7 @@ export const CreateTodoListResponse = zod.object({
   "assigneeId": zod.string().nullish(),
   "assigneeName": zod.string().nullish(),
   "propertyId": zod.string().nullish(),
+  "kind": zod.string().nullish().describe('house_projects for the household\'s ready-made House projects list (can\'t be deleted); null for any other list.'),
   "itemCount": zod.number(),
   "completedCount": zod.number(),
   "createdAt": zod.coerce.date()
@@ -2295,6 +2297,9 @@ export const GetTodoItemsResponseItem = zod.object({
   "dueDate": zod.coerce.date().nullish(),
   "assigneeId": zod.string().nullish(),
   "assigneeName": zod.string().nullish(),
+  "stepCount": zod.number().optional().describe('How many steps the item has (an item with steps is shown as a project).'),
+  "stepsDone": zod.number().optional(),
+  "hasNotes": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 })
 export const GetTodoItemsResponse = zod.array(GetTodoItemsResponseItem)
@@ -2321,6 +2326,9 @@ export const AddTodoItemResponse = zod.object({
   "dueDate": zod.coerce.date().nullish(),
   "assigneeId": zod.string().nullish(),
   "assigneeName": zod.string().nullish(),
+  "stepCount": zod.number().optional().describe('How many steps the item has (an item with steps is shown as a project).'),
+  "stepsDone": zod.number().optional(),
+  "hasNotes": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 })
 
@@ -2356,6 +2364,9 @@ export const BulkAddTodoItemsResponse = zod.object({
   "dueDate": zod.coerce.date().nullish(),
   "assigneeId": zod.string().nullish(),
   "assigneeName": zod.string().nullish(),
+  "stepCount": zod.number().optional().describe('How many steps the item has (an item with steps is shown as a project).'),
+  "stepsDone": zod.number().optional(),
+  "hasNotes": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 }))
 })
@@ -2383,6 +2394,9 @@ export const UpdateTodoItemResponse = zod.object({
   "dueDate": zod.coerce.date().nullish(),
   "assigneeId": zod.string().nullish(),
   "assigneeName": zod.string().nullish(),
+  "stepCount": zod.number().optional().describe('How many steps the item has (an item with steps is shown as a project).'),
+  "stepsDone": zod.number().optional(),
+  "hasNotes": zod.boolean().optional(),
   "createdAt": zod.coerce.date()
 })
 
@@ -2395,6 +2409,112 @@ export const DeleteTodoItemParams = zod.object({
 })
 
 export const DeleteTodoItemResponse = zod.void()
+
+
+/**
+ * @summary Get a to-do item's notes and steps
+ */
+export const GetTodoProjectParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const GetTodoProjectResponse = zod.object({
+  "itemId": zod.string(),
+  "available": zod.boolean(),
+  "notes": zod.string().nullable(),
+  "steps": zod.array(zod.object({
+  "id": zod.string(),
+  "itemId": zod.string(),
+  "content": zod.string(),
+  "completed": zod.boolean()
+}))
+}).describe('A to-do item\'s notes and steps. available is false until the server\'s projects migration has run.')
+
+
+/**
+ * @summary Save or clear a to-do item's notes
+ */
+export const UpdateTodoNotesParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const updateTodoNotesBodyNotesMax = 4000;
+
+
+
+export const UpdateTodoNotesBody = zod.object({
+  "notes": zod.string().max(updateTodoNotesBodyNotesMax).nullable()
+})
+
+export const UpdateTodoNotesResponse = zod.object({
+  "itemId": zod.string(),
+  "available": zod.boolean(),
+  "notes": zod.string().nullable(),
+  "steps": zod.array(zod.object({
+  "id": zod.string(),
+  "itemId": zod.string(),
+  "content": zod.string(),
+  "completed": zod.boolean()
+}))
+}).describe('A to-do item\'s notes and steps. available is false until the server\'s projects migration has run.')
+
+
+/**
+ * @summary Add a step to a to-do item
+ */
+export const AddTodoStepParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const addTodoStepBodyContentMax = 200;
+
+
+
+export const AddTodoStepBody = zod.object({
+  "content": zod.string().min(1).max(addTodoStepBodyContentMax)
+})
+
+export const AddTodoStepResponse = zod.object({
+  "id": zod.string(),
+  "itemId": zod.string(),
+  "content": zod.string(),
+  "completed": zod.boolean()
+})
+
+
+/**
+ * @summary Rename, check off or move a step
+ */
+export const UpdateTodoStepParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const updateTodoStepBodyContentMax = 200;
+
+
+
+export const UpdateTodoStepBody = zod.object({
+  "content": zod.string().min(1).max(updateTodoStepBodyContentMax).optional(),
+  "completed": zod.boolean().optional(),
+  "move": zod.enum(['up', 'down']).optional()
+})
+
+export const UpdateTodoStepResponse = zod.object({
+  "id": zod.string(),
+  "itemId": zod.string(),
+  "content": zod.string(),
+  "completed": zod.boolean()
+})
+
+
+/**
+ * @summary Delete a step
+ */
+export const DeleteTodoStepParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const DeleteTodoStepResponse = zod.void()
 
 
 /**

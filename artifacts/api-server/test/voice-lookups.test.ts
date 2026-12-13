@@ -41,6 +41,7 @@ import {
   formatMaintenance,
   formatNotes,
   formatPoints,
+  formatProjects,
   formatRecipe,
   formatRoutines,
   formatSchoolAhead,
@@ -338,7 +339,7 @@ check("while searching, the screen gets the filler and an id; the answer is coll
 // Household reads
 
 check("the read topics are exactly the approved ones, and the tool offers only those", () => {
-  assert.deepEqual([...VOICE_READ_TOPICS].sort(), ["cabin_stays", "cookbook", "grocery_list", "hatch_alarms", "maintenance", "notes", "points", "recipe", "routines"]);
+  assert.deepEqual([...VOICE_READ_TOPICS].sort(), ["cabin_stays", "cookbook", "grocery_list", "hatch_alarms", "maintenance", "notes", "points", "projects", "recipe", "routines"]);
   const tool = VOICE_AI_TOOLS.find(item => item.name === "household_info")!;
   const topic = (tool.parameters.properties as Record<string, { enum?: string[] }>).topic!;
   assert.deepEqual(topic.enum, [...VOICE_READ_TOPICS]);
@@ -402,6 +403,11 @@ check("formatters: each topic reads right", () => {
   assert.match(formatHatchAlarms(null), /isn't connected/);
   assert.match(formatPoints({ kids: [{ name: "Emmy", balance: 40, available: 30, goal: { title: "Movie night", cost: 100 } }], rewards: [{ title: "Movie night", cost: 100 }] }), /Emmy: 40 points \(30 free to spend\); saving for Movie night \(100 points, 70 to go\)/);
   assert.match(formatRoutines([{ name: "Morning", kidName: "Sam", startsAt: "07:00", endsAt: "08:00", finished: false, steps: [{ text: "Brush teeth", done: true }, { text: "Make bed", done: false }] }]), /Sam's Morning \(07:00–08:00\): 1 of 2 done; left: Make bed/);
+  const frame = { title: "Build the wall-screen frame", dueDate: "2026-12-20", steps: [{ text: "Buy wood", done: true }, { text: "Cut", done: true }, { text: "Stain", done: false }, { text: "Mount the tablet", done: false }] };
+  assert.match(formatProjects({ open: [frame], doneCount: 1 }, TODAY), /House projects still open \(1; 1 done\):\n- Build the wall-screen frame, due Sun Dec 20: 2 of 4 steps done; left: Stain, Mount the tablet/);
+  assert.match(formatProjects({ open: [{ ...frame, dueDate: "2026-12-01" }], doneCount: 0 }, TODAY), /overdue since Tue Dec 1/);
+  assert.match(formatProjects({ open: [{ title: "Paint", dueDate: null, steps: [] }], doneCount: 0 }, TODAY), /- Paint: no steps listed/);
+  assert.equal(formatProjects({ open: [], doneCount: 0 }, TODAY), "House projects: none.");
   assert.match(formatSchoolAhead([{ kind: "off", from: "2026-12-21", to: "2027-01-01", time: null }], TODAY) ?? "", /no school Mon Dec 21 to Fri Jan 1/);
 });
 
@@ -421,6 +427,7 @@ check("extra fields on loaded rows never reach the model's input", async () => {
     hatch_alarms: formatHatchAlarms([leaky({ name: "Hatch", alarms: [leaky({ kind: "wake" as const, name: "", enabled: true, wakeTime: "06:00", days: "Weekdays" })] })]),
     points: formatPoints(leaky({ kids: [leaky({ name: "Emmy", balance: 1, available: 1, goal: null })], rewards: [] })),
     routines: formatRoutines([leaky({ name: "Morning", kidName: "Sam", startsAt: "07:00", endsAt: "08:00", finished: true, steps: [] })]),
+    projects: formatProjects(leaky({ open: [leaky({ title: "Build the frame", dueDate: TODAY, assigneeName: SECRET, steps: [leaky({ text: "Cut", done: false })] })], doneCount: 0 }), TODAY),
   };
   for (const topic of VOICE_READ_TOPICS) {
     const { client, seen } = fakeClient([[{ name: "household_info", args: { topic, name: null } }], [say("Ok.")]]);
@@ -440,6 +447,17 @@ check("the read loaders only touch allowed tables and name their columns", () =>
   const code = loaders.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
   for (const pattern of forbidden) assert.doesNotMatch(code, pattern, `voiceHouseholdData.ts mentions ${pattern}`);
   assert.doesNotMatch(code, /\.select\(\)/, "every query names its columns");
+  // Projects: only the House projects list, through one loader that never touches notes or owners.
+  assert.match(code, /import \{ houseProjectsForVoice \} from "\.\/houseProjects";/);
+  const projects = src("lib/houseProjects.ts");
+  const voiceLoader = projects.slice(projects.indexOf("export async function houseProjectsForVoice"));
+  assert.ok(voiceLoader.length > 0 && voiceLoader.length < projects.length);
+  assert.match(voiceLoader, /houseProjectsListId\(householdId/, "reads the House projects list only");
+  assert.match(voiceLoader, /eq\(todoItemsTable\.listId, listId\)/);
+  assert.match(voiceLoader, /eq\(todoListsTable\.householdId, householdId\)/);
+  for (const pattern of [/todoItemNotesTable/, /familyMembers/, /assignee/i, /\.select\(\)/, /ensureHouseProjectsList/]) {
+    assert.doesNotMatch(voiceLoader, pattern, `houseProjectsForVoice mentions ${pattern}`);
+  }
   for (const file of ["lib/voiceHouseholdReads.ts", "lib/voiceWebLookup.ts"]) {
     const other = src(file).replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
     assert.doesNotMatch(other, /from "@workspace\/db"|drizzle-orm/, `${file} stays pure`);
