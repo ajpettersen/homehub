@@ -40,6 +40,13 @@ const ALL_CATEGORIES: Record<string, { label: string }> = {
   other:     { label: "Other" },
 };
 
+// Aisle order for a family with no stores yet: the list still works, in
+// this order, until a store (with its own aisle order) is added.
+const DEFAULT_DEPARTMENTS = Object.entries(ALL_CATEGORIES).map(([categoryKey, { label }]) => ({
+  categoryKey,
+  displayName: label,
+}));
+
 const GROCERY_CATEGORIES = Object.entries(ALL_CATEGORIES).map(([key, { label }]) => ({
   key,
   label,
@@ -149,10 +156,10 @@ function GroceryItemStoreButton({ item, stores, onChange }: { item: any; stores:
 
 function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; meals: MealForShopping[]; recipes: RecipeForShopping[]; inventory: KitchenInventoryItem[] }) {
   const queryClient = useQueryClient();
-  const { data: stores, isLoading: storesLoading } = useGetStores({ query: { queryKey: getGetStoresQueryKey() } });
+  const { data: storeList, isLoading: storesLoading } = useGetStores({ query: { queryKey: getGetStoresQueryKey() } });
 
-  const activeStoreId = list.storeId ?? stores?.find(s => s.isDefault)?.id ?? stores?.[0]?.id;
-  const store = stores?.find(s => s.id === activeStoreId);
+  const activeStoreId = list.storeId ?? storeList?.find(s => s.isDefault)?.id ?? storeList?.[0]?.id;
+  const store = storeList?.find(s => s.id === activeStoreId) ?? storeList?.[0];
 
   const { data: allItems } = useGetGroceryItems(list.id, { query: { queryKey: getGetGroceryItemsQueryKey(list.id) } });
   // Items cleared a moment ago stay hidden while the Undo bar shows.
@@ -293,8 +300,8 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
       });
       setNewItem("");
       setNewQty("");
-      const placedAt = (stores ?? []).find(s => s.id === saved?.storeId)?.name;
-      const where = (stores ?? []).length > 1 ? ` under ${placedAt ?? ANY_STORE}` : "";
+      const placedAt = (storeList ?? []).find(s => s.id === saved?.storeId)?.name;
+      const where = (storeList ?? []).length > 1 ? ` under ${placedAt ?? ANY_STORE}` : "";
       setAddItemMessage(
         existing?.checked
           ? `${name.trim()} moved back to your active list.`
@@ -366,17 +373,10 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
     );
   }
 
-  if (!stores || stores.length === 0 || !store) {
-    return (
-      <div className="flex flex-col items-center gap-3 text-muted-foreground py-12 justify-center">
-        <Store className="w-8 h-8 opacity-50" />
-        <p className="text-sm font-medium">No stores configured.</p>
-        <RouterLink href={settingsLink("kitchen", "stores")} className="px-4 py-2 bg-primary text-primary-foreground text-sm font-bold rounded-lg shadow-sm hover:bg-primary/90 transition-colors">
-          Add a Store in Settings
-        </RouterLink>
-      </div>
-    );
-  }
+  // A new family has no stores (onboarding never asks), and the list must
+  // still work: one list in the default aisle order, no store tabs or tags.
+  const stores = storeList ?? [];
+  const noStores = stores.length === 0;
 
   // One list, many stores. An item belongs to its own store; one with no
   // store (or a store that's gone) is "Any store". A store's tab shows that
@@ -387,12 +387,13 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
   const unchecked = allUnchecked.filter(onTab);
   const checked   = (items?.filter(i => i.checked) ?? []).filter(onTab);
 
-  const storeDepartments = store.departments ?? [];
+  const departmentsOf = (s: typeof store) => (s?.departments?.length ? s.departments : DEFAULT_DEPARTMENTS);
+  const storeDepartments = departmentsOf(store);
   const tabStore = stores.find(s => s.id === tab) ?? store;
 
   const sortedStores = [...stores].sort((a, b) => {
-    if (a.id === store.id) return -1;
-    if (b.id === store.id) return 1;
+    if (a.id === store?.id) return -1;
+    if (b.id === store?.id) return 1;
     return a.name.localeCompare(b.name);
   });
   const countAt = (place: string) => allUnchecked.filter(item => placeOf(item) === place).length;
@@ -407,7 +408,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
     const groupStore = stores.find(s => s.id === place);
     const groupItems = unchecked.filter(item => placeOf(item) === place);
     // Any-store items follow the walking order of the store being shopped.
-    const groupDepartments = (groupStore ?? tabStore).departments ?? [];
+    const groupDepartments = departmentsOf(groupStore ?? tabStore);
     const orderedKeys = groupDepartments.map(d => d.categoryKey);
 
     const bySection = groupDepartments
@@ -600,7 +601,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
                   </button>
                 ))}
               </div>
-              {buyAt === "auto" && <p className="text-xs text-muted-foreground">Goes where you usually buy it, else {store.name}.</p>}
+              {buyAt === "auto" && <p className="text-xs text-muted-foreground">Goes where you usually buy it, else {store?.name ?? "your main store"}.</p>}
             </div>
           )}
           <details>
@@ -642,7 +643,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
 
       {unchecked.length === 0 && checked.length === 0 && (
         <p className="text-muted-foreground text-sm text-center py-8 italic">
-          {tab === "all" ? "List is empty — add items above or plan your meals first." : `Nothing to buy at ${tab === "any" ? "any store" : tabStore.name} yet.`}
+          {tab === "all" ? "List is empty — add items above or plan your meals first." : `Nothing to buy at ${tab === "any" || !tabStore ? "any store" : tabStore.name} yet.`}
         </p>
       )}
 
@@ -687,6 +688,16 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
           ))}
         </div>
       ))}
+
+      {noStores && (items ?? []).length > 0 && (
+        <p className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground" data-testid="grocery-add-stores-hint">
+          <Store className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            <RouterLink href={settingsLink("kitchen", "stores")} className="font-semibold text-primary hover:underline">Add your stores</RouterLink>
+            {" "}for your own aisle order and store prices.
+          </span>
+        </p>
+      )}
 
       <GroceryEstimateCard
         listId={String(list.id)}
