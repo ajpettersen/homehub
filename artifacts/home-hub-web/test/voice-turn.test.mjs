@@ -16,3 +16,29 @@ for (const text of finished) assert.equal(turnEnd(text), "finished", text);
 for (const text of unfinished) assert.equal(turnEnd(text), "unfinished", text);
 for (const text of unsure) assert.equal(turnEnd(text), "unsure", JSON.stringify(text));
 console.log("voice turn tests passed");
+
+// Talking or quiet, against the room (speechGate).
+{
+  const { speechGate, FIXED_SPEECH_LEVEL } = await import("../src/lib/kioskTurn.ts");
+  const run = (levels, ms = 20) => { const gate = speechGate(); let t = 0; return levels.map(level => gate.loud(level, ms, (t += ms))); };
+  const repeat = (level, count) => Array(count).fill(level);
+  // A quiet kitchen, then a voice from across the room (0.02): heard, though it's under the old fixed line.
+  let heard = run([...repeat(0.004, 40), ...repeat(0.02, 30)]);
+  assert.ok(0.02 < FIXED_SPEECH_LEVEL);
+  assert.equal(heard.slice(40).filter(Boolean).length, 30, "a far voice in a quiet room is talking");
+  assert.equal(heard.slice(0, 40).filter(Boolean).length, 0, "the room itself isn't");
+  // A loud fan (0.05, above the old line): speech over it is heard, and when it stops the fan alone is quiet.
+  heard = run([...repeat(0.05, 40), ...repeat(0.2, 40), ...repeat(0.05, 60)]);
+  assert.ok(heard.slice(40, 80).every(Boolean), "a voice over the fan");
+  assert.equal(heard.slice(100).filter(Boolean).length, 0, "the fan alone ends the turn (the old line called it talking forever)");
+  // Gaps between words keep the line low through a whole sentence.
+  const sentence = []; for (let i = 0; i < 6; i++) sentence.push(...repeat(0.1, 15), ...repeat(0.006, 5));
+  heard = run([...repeat(0.006, 20), ...sentence]);
+  assert.ok(heard.slice(20).filter(Boolean).length >= 6 * 15 - 2, "every word of a sentence");
+  // Never below the floor: hiss in a silent room isn't talking.
+  heard = run([...repeat(0.0005, 50), ...repeat(0.008, 20)]);
+  assert.equal(heard.filter(Boolean).length, 0);
+  // Before it knows the room: the old fixed line.
+  assert.equal(speechGate().line(), FIXED_SPEECH_LEVEL);
+  console.log("speech gate checks passed");
+}

@@ -19,3 +19,47 @@ export function turnEnd(text: string): TurnEnd {
   return "finished";
 }
 
+
+/** The old fixed line between talking and quiet (a sound level, 0–1). */
+export const FIXED_SPEECH_LEVEL = 0.035;
+/** Never call anything quieter than this talking: room hiss in a silent kitchen. */
+const MIN_SPEECH_LEVEL = 0.012;
+/** Nor need more than this: music right next to the tablet. */
+const MAX_SPEECH_LEVEL = 0.15;
+/** Talking is this many times louder than the room's quietest moments lately. */
+const ABOVE_ROOM = 2.5;
+/** How far back "lately" goes: long enough to include the gaps between words. */
+const ROOM_WINDOW_MS = 1_500;
+/** Until this much sound has been heard, the room is unknown: use the old fixed line. */
+const ROOM_LEARN_MS = 300;
+
+/**
+ * Is someone talking? Not a fixed level any more: a fan, a dishwasher or
+ * lowered music never dropped below the old line, so the recording ran to
+ * its 10 s cap, and a voice from across the room never got above it. The
+ * line follows the quietest moments of the last 1.5 s (the room between
+ * words) and sits 2.5 times above them, within 0.012–0.15.
+ */
+export function speechGate() {
+  const recent: { at: number; level: number }[] = [];
+  let heardMs = 0;
+  let line = FIXED_SPEECH_LEVEL;
+  return {
+    /** One reading (ms of sound it covers, at: a clock in ms). True when it's talking. */
+    loud(level: number, ms: number, at: number): boolean {
+      // Judged against the room as it was before this reading, so a word can't raise its own bar.
+      const talking = level > line;
+      recent.push({ at, level });
+      while (recent.length && at - recent[0].at > ROOM_WINDOW_MS) recent.shift();
+      heardMs += ms;
+      if (heardMs >= ROOM_LEARN_MS) {
+        let room = Infinity;
+        for (const reading of recent) room = Math.min(room, reading.level);
+        line = Math.min(MAX_SPEECH_LEVEL, Math.max(MIN_SPEECH_LEVEL, room * ABOVE_ROOM));
+      }
+      return talking;
+    },
+    /** The current line, for tests and numbers. */
+    line: () => line,
+  };
+}
