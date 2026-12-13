@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { personColor, personStyle } from "@/lib/personColors";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
+import { getResolvedTimeZone } from "@/lib/dateOnly";
 
 type EventKind = "family" | "work";
 type SortedBy = "parent" | "calendar" | "ai" | "title" | "unsorted";
@@ -62,7 +63,8 @@ export function WallScreenCalendarSorting({ version }: { version: string }) {
 
   const load = useCallback(async () => {
     try {
-      const response = await fetch("/api/household/kiosk-calendar-sorting", { cache: "no-store" });
+      // The household's own day decides which of today's all-day events are still listed.
+      const response = await fetch(`/api/household/kiosk-calendar-sorting?${new URLSearchParams({ timezone: getResolvedTimeZone() })}`, { cache: "no-store" });
       if (!response.ok) throw new Error(await errorFrom(response, "Couldn't load how events were sorted."));
       setSorting(await response.json() as Sorting);
     } catch (err) {

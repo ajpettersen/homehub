@@ -7,6 +7,7 @@ import {
   createCalendarSorter,
   eventSortKey,
   eventsForScreen,
+  isStillUpcoming,
   pickExamples,
   SORTING_EXAMPLE_MAX,
   type SortStore,
@@ -484,6 +485,25 @@ const mixed = [{ url: MIXED_URL, kind: "mixed" }];
   await sorter.sort(1, mixed, [aiOnly], 1_000);
   await sorter.rememberExample(1, aiOnly.sortKey, { title: aiOnly.title, calendar: aiOnly.calendar });
   assert.equal(rows.get(`1:${aiOnly.sortKey}`)?.example ?? null, null, "AI sorts never keep a title");
+}
+
+// Settings' list uses the household's day: 8 pm in Chicago is already tomorrow in UTC.
+{
+  const eightPmChicago = Date.parse("2026-12-13T02:00:00Z"); // Sat Dec 12, 8:00 pm CST
+  const today = { start: "2026-12-12", end: "2026-12-13", allDay: true }; // one day, exclusive end
+  assert.equal(isStillUpcoming(today, eightPmChicago, "America/Chicago"), true, "today's all-day event stays listed in the evening");
+  assert.equal(isStillUpcoming(today, eightPmChicago, "UTC"), false, "the old UTC day dropped it (the bug)");
+  const yesterday = { start: "2026-12-11", end: "2026-12-12", allDay: true };
+  assert.equal(isStillUpcoming(yesterday, eightPmChicago, "America/Chicago"), false, "yesterday's is gone");
+  const tomorrow = { start: "2026-12-13", end: "2026-12-14", allDay: true };
+  assert.equal(isStillUpcoming(tomorrow, eightPmChicago, "America/Chicago"), true);
+  const noEnd = { start: "2026-12-12", end: null, allDay: true };
+  assert.equal(isStillUpcoming(noEnd, eightPmChicago, "America/Chicago"), true, "no end: today counts");
+  // Timed events compare instants, whatever the zone.
+  const at7pm = { start: "2026-12-13T00:00:00Z", end: "2026-12-13T01:00:00Z", allDay: false };
+  assert.equal(isStillUpcoming(at7pm, eightPmChicago, "America/Chicago"), false, "a timed event that ended an hour ago");
+  const at9pm = { start: "2026-12-13T03:00:00Z", end: null, allDay: false };
+  assert.equal(isStillUpcoming(at9pm, eightPmChicago, "UTC"), true);
 }
 
 console.log("calendar sorting tests passed");
