@@ -15,7 +15,7 @@ import { pickSoundAlike } from "./soundAlike";
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
-export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "reminders" | "fantasy" | "points" | "time" | "date";
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type MusicControl = "play" | "pause" | "next" | "previous";
 /** What kind of thing someone asked to hear, when they said ("the album…", "songs by…"). Same names as lib/musicSearch.ts. */
@@ -776,6 +776,10 @@ export function pointsReply(kids: Array<{ name: string; balance: number }>, pers
 const NOT_NAMES = new Set(["what", "who", "how", "that", "it", "let", "there", "here", "where", "when", "today", "everyone", "everybody", "somebody", "someone"]);
 
 function parseRead(text: string): VoiceAction | null {
+  // First, and also for "should I…" (not otherwise a question start). "What should I wear?", "do I need a coat?": lib/weatherWear.ts, the same line the screen shows.
+  if (/\bwhat (should|do|can|will|could) (i|we|he|she|they|you|the kids|my kids|[a-z]+) wear\b|\bwhat to wear\b|\b(should|do) (i|we|he|she|they|the kids) (wear|need|bring) (a|an|my|their|his|her)? ?(coat|jacket|hat|gloves|mittens|boots|umbrella|shorts|sweatshirt)\b|\b(need|wear|bring) (a|an|my) (coat|jacket|rain jacket|umbrella)\b/.test(text)) {
+    return { type: "read", topic: "wear", mealType: null, day: /\btomorrow('?s)?\b/.test(text) ? "tomorrow" : "today" };
+  }
   const asks = /^(what|what's|whats|what are|what is|which|who|when|is|are|do|does|will|how|any|read|tell|list|give|show|say|check|today's|todays|good morning|morning|brief|briefing|my day|today)\b/.test(text)
     || /\?$/.test(text);
   if (!asks) return null;
@@ -911,6 +915,8 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   if (action.type !== "read") return false;
   // Fantasy scores have a fixed, free answer (lib/espnFantasyLeagues.ts).
   if (action.topic === "fantasy" || action.topic === "points" || action.topic === "time" || action.topic === "date") return false;
+  // What to wear: the screen's own rules answer it, so voice and screen always agree (lib/weatherWear.ts).
+  if (action.topic === "wear") return false;
   const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
   const tomorrowOk = action.topic === "meals" || action.topic === "calendar";
   return words.some(word => !PLAIN_READ_WORDS.has(word) && !(tomorrowOk && TOMORROW_WORDS.has(word)));

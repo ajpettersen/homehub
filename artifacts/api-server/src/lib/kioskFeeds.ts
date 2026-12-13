@@ -60,6 +60,8 @@ export interface KioskWeather {
    * for the wall screen's morning / midday / evening and recess. Missing from older servers.
    */
   hourly?: KioskWeatherHour[];
+  /** The forecast place's offset from UTC, so "now" there can be worked out (what to wear, radar). */
+  utcOffsetSeconds?: number;
 }
 
 export interface KioskWeatherHour {
@@ -70,6 +72,11 @@ export interface KioskWeatherHour {
   isDay: boolean;
   /** Snow on the ground, in inches (Open-Meteo's model; rough). */
   snowDepthIn: number;
+  /** Chance of rain or snow that hour, 0–100 (null when Open-Meteo has none). */
+  precipChancePct?: number | null;
+  /** New snow that hour, in inches. */
+  snowfallIn?: number;
+  windMph?: number;
 }
 
 const CACHE_MS = 10 * 60_000;
@@ -438,7 +445,7 @@ async function readKioskWeather(latitude: number, longitude: number): Promise<Ki
     url.searchParams.set("latitude", String(latitude));
     url.searchParams.set("longitude", String(longitude));
     url.searchParams.set("current", "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day");
-    url.searchParams.set("hourly", "temperature_2m,apparent_temperature,weather_code,is_day,snow_depth");
+    url.searchParams.set("hourly", "temperature_2m,apparent_temperature,weather_code,is_day,snow_depth,precipitation_probability,snowfall,wind_speed_10m");
     url.searchParams.set("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,cloud_cover_mean,sunrise,sunset");
     url.searchParams.set("temperature_unit", "fahrenheit");
     url.searchParams.set("wind_speed_unit", "mph");
@@ -459,7 +466,9 @@ async function readKioskWeather(latitude: number, longitude: number): Promise<Ki
       hourly?: {
         time: string[]; temperature_2m: Array<number | null>; apparent_temperature: Array<number | null>;
         weather_code: Array<number | null>; is_day: Array<number | null>; snow_depth: Array<number | null>;
+        precipitation_probability?: Array<number | null>; snowfall?: Array<number | null>; wind_speed_10m?: Array<number | null>;
       };
+      utc_offset_seconds?: number;
     };
     const twoDays = new Set(data.daily.time.slice(0, 2));
     const hourly: KioskWeatherHour[] = [];
@@ -475,6 +484,10 @@ async function readKioskWeather(latitude: number, longitude: number): Promise<Ki
         isDay: data.hourly!.is_day[index] === 1,
         // Metres to inches, one decimal.
         snowDepthIn: Math.round((data.hourly!.snow_depth[index] ?? 0) * 39.37 * 10) / 10,
+        precipChancePct: typeof data.hourly!.precipitation_probability?.[index] === "number" ? Math.round(data.hourly!.precipitation_probability[index]!) : null,
+        // Centimetres to inches, one decimal.
+        snowfallIn: Math.round((data.hourly!.snowfall?.[index] ?? 0) / 2.54 * 10) / 10,
+        windMph: Math.round(data.hourly!.wind_speed_10m?.[index] ?? 0),
       });
     });
     const forecast = data.daily.time.map((date, index) => ({
@@ -498,6 +511,7 @@ async function readKioskWeather(latitude: number, longitude: number): Promise<Ki
       sunset: data.daily.sunset[0] ?? null,
       forecast,
       hourly,
+      utcOffsetSeconds: typeof data.utc_offset_seconds === "number" ? data.utc_offset_seconds : undefined,
     };
     weatherCache = { at: Date.now(), key, value };
     return value;

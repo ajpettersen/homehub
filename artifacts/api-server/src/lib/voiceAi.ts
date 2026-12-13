@@ -74,6 +74,8 @@ export interface AiForecastDay { dayLabel: string; highF: number; lowF: number; 
 export interface AiWeather {
   place: string | null;
   temperatureF: number; feelsLikeF: number; windMph: number; conditions: string;
+  /** The wall screen's rule-based "what to wear" for 7 am–4 pm (lib/weatherWear.ts). */
+  whatToWear?: string | null;
   sunrise: string | null; sunset: string | null;
   forecast: AiForecastDay[];
 }

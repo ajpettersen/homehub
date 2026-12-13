@@ -173,7 +173,7 @@ expectType("finish all the chores", "not_understood");
 // --- Reading things out --------------------------------------------------------
 expectAction("What's the weather?", { type: "read", topic: "weather" });
 expectAction("Is it going to rain today?", { type: "read", topic: "weather" });
-expectAction("do I need a jacket", { type: "read", topic: "weather" });
+expectAction("do I need a jacket", { type: "read", topic: "wear" });
 expectAction("What's for dinner?", { type: "read", topic: "meals", mealType: "dinner" });
 expectAction("what are we having for lunch", { type: "read", topic: "meals", mealType: "lunch" });
 expectAction("What are today's meals", { type: "read", topic: "meals", mealType: null });
@@ -630,8 +630,12 @@ console.log("voice command tests passed");
   const tomorrow = parse("what's for dinner tomorrow");
   assert.equal(tomorrow.type === "read" && tomorrow.day, "tomorrow");
   // Still the AI's: a question the fixed answer can't really answer.
-  for (const phrase of ["do I need a jacket", "what's the weather tomorrow", "is it time to leave for soccer"]) {
+  for (const phrase of ["what's the weather tomorrow", "is it time to leave for soccer"]) {
     assert.equal(needsAi(parse(phrase), phrase), true, phrase);
+  }
+  // What to wear has a fixed, rule-based answer: the same line the screen shows.
+  for (const phrase of ["do I need a jacket", "what should I wear tomorrow"]) {
+    assert.equal(needsAi(parse(phrase), phrase), false, phrase);
   }
   console.log("faster/smarter voice checks passed");
 }
