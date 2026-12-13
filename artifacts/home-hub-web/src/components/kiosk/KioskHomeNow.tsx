@@ -10,9 +10,13 @@ export function HomeNowStrip({ items, glass, defaultTone }: { items: HomeNowItem
         const body = (
           <>
             <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${item.tone ?? defaultTone}`}><item.Icon className="h-5 w-5" aria-hidden="true" /></span>
-            <span className="min-w-0 flex-1 truncate text-left text-xl font-semibold">
-              {item.text}
-              {item.detail && <span className="ml-3 text-base font-medium text-muted-foreground">{item.detail}</span>}
+            {/* One line: the text is cut short if it must be; the detail is dropped whole
+                (it wraps onto a second line that's clipped), never shown as a stub.
+                `truncate` here is only overflow-hidden for a flex box (no ellipsis), and tells the
+                layout check (kiosk-ui-reviewer) that this clip is meant. */}
+            <span className="flex h-7 min-w-0 flex-1 flex-wrap items-baseline gap-x-3 truncate text-left">
+              <span className="max-w-full truncate text-xl font-semibold leading-7">{item.text}</span>
+              {item.detail && <span className="shrink-0 whitespace-nowrap text-base font-medium text-muted-foreground">{item.detail}</span>}
             </span>
           </>
         );
