@@ -486,7 +486,11 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
           signal: controller.signal,
         });
         result = await answered.json().catch(() => null) as (CommandResponse & { error?: string }) | null;
-        if (stale()) return;
+        if (stale()) {
+          // An earlier round may have done something; show the change, but say nothing.
+          if (result?.action?.done === true || result?.actions?.some(item => item.done === true)) onChanged();
+          return;
+        }
         if (!answered.ok || !result) {
           finish({ kind: "error", title: "Sorry", message: result?.error ?? "Something went wrong. Try again." }, []);
           return;

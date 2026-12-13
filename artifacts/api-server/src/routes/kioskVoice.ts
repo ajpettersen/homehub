@@ -1312,8 +1312,12 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
           // Searching: answer now with the filler; the screen says it and collects the answer from /kiosk/voice/lookup.
           const answer = finished.catch(err => {
             req.log.warn({ errName: (err as Error)?.name }, "Wall screen voice lookup failed after it started");
-            noteIssuedLine(scope.householdId, WEB_FAILED_REPLY);
-            return { heard, action: { type: "refused", general: false }, actions: done.map(item => item.action), reply: WEB_FAILED_REPLY };
+            // Like the step failing before the filler: actions from an earlier round still say they happened.
+            const reply = done.length > 0 ? "Done." : WEB_FAILED_REPLY;
+            noteIssuedLine(scope.householdId, reply);
+            return done.length > 0
+              ? { heard, action: { type: "done", done: done.every(item => item.ok) }, actions: done.map(item => item.action), reply }
+              : { heard, action: { type: "refused", general: false }, actions: [], reply };
           });
           noteIssuedLine(scope.householdId, LOOKUP_FILLER);
           if (speakAhead) void prepareSpeech(scope.householdId, LOOKUP_FILLER, true);
