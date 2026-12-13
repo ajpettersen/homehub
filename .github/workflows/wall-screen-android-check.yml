@@ -2,7 +2,10 @@ name: Wall screen app (emulator check)
 
 # Installs the debug wall screen app on a landscape tablet emulator and takes
 # screenshots: the pairing screen, the wall screen, and the wall screen after
-# a swipe from the top edge (the bars must hide again). No secrets in this job.
+# a swipe from the top edge (the bars must hide again). Then the no-buttons
+# paths: the top-right corner hold opens the status screen, "Restart app"
+# starts a new process, and the screen turns itself back on after it's put to
+# sleep. No secrets in this job.
 
 on:
   workflow_dispatch:
@@ -12,6 +15,9 @@ on:
       - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/Immersive.java"
       - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/MainActivity.java"
       - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/PairActivity.java"
+      - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/ExitPin.java"
+      - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/RestartActivity.java"
+      - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/ScreenKeeper.java"
       - ".github/workflows/wall-screen-android-check.yml"
 
 permissions:
@@ -67,6 +73,30 @@ jobs:
             sleep 6
             adb exec-out screencap -p > shots/4-after-swipe-settled.png
             adb shell dumpsys window windows | grep -iE "mCurrentFocus|InsetsSource.*(statusBar|navigationBar)|visible=" | head -20 > shots/4-insets.txt || true
+            adb shell input swipe 2545 15 2545 15 5800
+            sleep 6
+            adb exec-out screencap -p > shots/5-status-screen-from-corner.png
+            adb shell dumpsys window | grep -m1 mCurrentFocus | tee shots/5-focus.txt
+            grep -q PairActivity shots/5-focus.txt
+            adb shell pidof com.homehub.wall | tee shots/6-pid-before.txt
+            adb shell uiautomator dump /sdcard/ui.xml
+            adb pull /sdcard/ui.xml shots/5-ui.xml
+            adb shell input tap $(grep -o 'text="Restart app"[^>]*bounds="[^"]*"' shots/5-ui.xml | grep -o '[0-9][0-9]*' | tail -4 | tr '\n' ' ' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}')
+            sleep 20
+            adb shell pidof com.homehub.wall | tee shots/7-pid-after.txt
+            adb shell dumpsys window | grep -m1 mCurrentFocus | tee shots/7-focus.txt
+            adb exec-out screencap -p > shots/7-after-restart.png
+            test -s shots/7-pid-after.txt
+            ! cmp -s shots/6-pid-before.txt shots/7-pid-after.txt
+            grep -q MainActivity shots/7-focus.txt
+            adb shell input keyevent KEYCODE_SLEEP
+            sleep 3
+            adb shell dumpsys power | grep -m1 "mWakefulness=" | tee shots/8-just-after-sleep.txt
+            sleep 25
+            adb shell dumpsys power | grep -m1 "mWakefulness=" | tee shots/9-after-waiting.txt
+            adb exec-out screencap -p > shots/9-screen-back-on.png
+            grep -q Asleep shots/8-just-after-sleep.txt
+            grep -q Awake shots/9-after-waiting.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:

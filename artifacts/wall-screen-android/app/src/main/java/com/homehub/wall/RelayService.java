@@ -103,6 +103,7 @@ public class RelayService extends Service {
         multicastLock = wifi.createMulticastLock("homehub:sonos");
         multicastLock.setReferenceCounted(false);
         multicastLock.acquire();
+        ScreenKeeper.start(this);
     }
 
     @Override
