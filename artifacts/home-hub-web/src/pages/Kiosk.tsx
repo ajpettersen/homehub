@@ -1077,7 +1077,8 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   // left grows the clock and weather.
   // A thin line for something that needs a look (a cold cabin) comes first, above everything.
   // Then the "now" strip: time-bound lines features plug in (lib/kioskHomeNow.ts). Its data comes in the summary, so Home still paints once.
-  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"]);
+  // With the alert line up, the strip keeps one line: alert + two lines cost Home a tile (chores, temperature or the forecast).
+  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, HOME_NOW_MAX_ROWS[compact || showAlertLine || reserveAlertLine ? "compact" : "normal"]);
   const alertHeight = (showAlertLine || reserveAlertLine ? KIOSK_TAP + HOME_GAP : 0) + homeNowHeight(nowItems.length, HOME_GAP);
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - alertHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileSet = homeTileItems({

@@ -19,7 +19,7 @@ import { wearNowSource } from "./kioskNowWear.ts";
 //   3. Add it to HOME_NOW_SOURCES below (one line), in its own file if it's
 //      more than a few lines.
 //
-// Home shows at most HOME_NOW_MAX_ROWS lines (1 on a short window), highest
+// Home shows at most HOME_NOW_MAX_ROWS lines (1 on a short window or under the alert line), highest
 // `priority` first, each one fixed-height (HOME_NOW_ROW) with its text cut
 // short rather than wrapped. A line can be tapped (open a tab, a sheet).
 
