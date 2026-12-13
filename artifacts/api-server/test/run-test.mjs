@@ -29,6 +29,8 @@ const allowedTests = new Set([
     "todo-bulk-validation.test.ts",
     "store-management.test.ts",
     "kiosk-photo.test.ts",
+    "kiosk-frame.test.ts",
+    "photo-metadata.test.ts",
     "kiosk-display-settings.test.ts",
     "school-lunch.test.ts",
     "hatch-client.test.ts",

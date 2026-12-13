@@ -42,6 +42,8 @@ import {
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 import { FILL_PARTS_EXTRA, NEXT_DAYS_HEIGHT, TodayWeather, WeatherPicture, dayParts, recessWeather, todayWeatherHeight, weatherWord, type KioskWeather } from "@/components/kiosk/KioskWeather";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
+import { KioskFrame, useFrameSleep } from "@/components/kiosk/KioskFrame";
+import { frameScheduledNow, type KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
 import { DotLabels, dotLabels, useDotLabel } from "@/components/kiosk/personDots";
 import { NotesSheet, NotesTile, type KioskNotesBoard } from "@/components/kiosk/KioskNotes";
@@ -74,6 +76,8 @@ interface KioskSummary {
   background?: KioskBackground;
   /** When the screen is light or dark. Missing from servers older than migration 0067's setting. */
   display?: KioskDisplay;
+  /** The picture frame (Settings → Wall screen → Picture frame): idle timing and/or schedule. Null when off; missing before migration 0095's server. */
+  frame?: KioskFrameSettings | null;
   /** The household's colour theme id (lib/themes.ts); the screen wears it like the app. */
   theme?: string;
   meals: KioskMeal[];
@@ -1965,6 +1969,8 @@ export default function Kiosk() {
   const now = useNow(15_000);
   const loadedDay = useRef<string | null>(null);
   const lastTouch = useRef(Date.now());
+  /** The last real touch, 0 until the first (the picture frame's schedule doesn't count the page loading as one). */
+  const lastTap = useRef(0);
   const timeZone = useMemo(() => getResolvedTimeZone(), []);
   const { timers, start: startTimer, remove: removeTimer, adjust: adjustTimer } = useKioskTimers();
   // The timer shown big (TimerFocus), by id; closes when that timer is gone.
@@ -2047,7 +2053,7 @@ export default function Kiosk() {
     return () => window.clearInterval(timer);
   }, [tab]);
 
-  const touch = () => { lastTouch.current = Date.now(); };
+  const touch = () => { lastTouch.current = Date.now(); lastTap.current = lastTouch.current; };
 
   /** Checks a chore off, then refreshes. Returns a message if it didn't work. */
   const completeChore = useCallback(async (id: string): Promise<string | null> => {
@@ -2133,6 +2139,22 @@ export default function Kiosk() {
   const themeId = state.kind === "ready" ? state.summary.theme : undefined;
   useEffect(() => { applyTheme(themeId); }, [themeId]);
 
+  // The picture frame: one photo in a mat, after a while untouched and/or on a schedule (lib/kioskFrame.ts).
+  // Anything that has to stay on screen keeps it away and wakes it.
+  const frame = state.kind === "ready" ? state.summary.frame ?? null : null;
+  // A frame photo that won't load: the dashboard (and at night the night clock) instead of an empty mat.
+  const [brokenFrame, setBrokenFrame] = useState<string | null>(null);
+  const frameUsable = frame && brokenFrame !== frame.photoVersion ? frame : null;
+  const nightHours = now.getHours() >= 22 || now.getHours() < 6;
+  const frameBlocked = dueReminders.length > 0 || timers.length > 0 || voice.phase.kind !== "idle" || !!cooking || pinPadOpen || !!openTimer;
+  const { asleep: frameAsleep, wake: wakeFrame } = useFrameSleep({ frame: frameUsable, blocked: frameBlocked, lastTouch: lastTap, night: nightHours });
+  // Waking shows Home, not whatever tab was left open.
+  useEffect(() => {
+    if (!frameAsleep) return;
+    setTab("home");
+    setKidsSection("chores");
+  }, [frameAsleep]);
+
   if (state.kind === "loading") return <BrandedSplash wall label="Getting the house ready…" />;
   if (state.kind === "needsPairing") return <PairingScreen initialMessage={state.message} onPaired={() => void load()} linkKey={linkKey} />;
   if (state.kind === "notConfigured") {
@@ -2149,7 +2171,9 @@ export default function Kiosk() {
   const isNight = hour >= 22 || hour < 6;
   // A reminder or timer wakes the screen up, even at night.
   // So does talking to it: the clock never takes over mid-sentence.
-  if (isNight && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle" && !cooking) {
+  // During the picture frame's scheduled hours the frame replaces the night clock.
+  const frameHours = !!frameUsable && frameScheduledNow(frameUsable.schedule, now);
+  if (isNight && !frameHours && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle" && !cooking) {
     return <NightClock now={now} onWake={() => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); }} />;
   }
 
@@ -2272,6 +2296,7 @@ export default function Kiosk() {
       <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />
+      {frameUsable && <KioskFrame frame={frameUsable} asleep={frameAsleep} dim={isDark} onWake={() => { wakeFrame(); unlockKioskAudio(); }} onBroken={setBrokenFrame} />}
     </div>
     </ExitContext.Provider>
     </CompleteChoreContext.Provider>

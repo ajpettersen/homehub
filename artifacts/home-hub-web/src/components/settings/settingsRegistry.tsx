@@ -3,7 +3,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
-  AlarmClock, Baby, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CloudSun, Contact, GitMerge, Home, Image, KeyRound,
+  AlarmClock, Baby, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CloudSun, Contact, Frame, GitMerge, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Plug, Sandwich, ShieldCheck, ShoppingBasket, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -27,6 +27,7 @@ import { WallScreenVoiceSection } from "@/components/settings/WallScreenVoiceSec
 import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPinSection";
 import { WallScreenBabysitterSection } from "@/components/settings/WallScreenBabysitterSection";
 import { WallScreenDisplaySection } from "@/components/settings/WallScreenDisplaySection";
+import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
 import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSection";
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
 import { MergeDuplicatesSection } from "@/components/settings/MergeDuplicatesSection";
@@ -143,6 +144,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "background", group: "wall-screen", title: "Background", description: "The photo or colour behind the wall screen",
     keywords: ["photo", "picture", "wallpaper"], icon: Image, show: familyAdmin,
     render: () => <AccordionSection icon={<Image className="w-4 h-4" />} title="Background"><WallScreenPhotoSection /></AccordionSection> },
+  { id: "frame", group: "wall-screen", title: "Picture frame", description: "A photo in a mat when no one's using it, or on a schedule",
+    keywords: ["frame", "photo", "picture", "art", "idle", "screensaver", "screen saver", "schedule", "mat", "frame tv"], icon: Frame, show: familyAdmin,
+    render: () => <AccordionSection icon={<Frame className="w-4 h-4" />} title="Picture frame"><WallScreenFrameSection /></AccordionSection> },
   { id: "display", group: "wall-screen", title: "Light & dark", description: "When the wall screen goes dark",
     keywords: ["night", "dark mode", "sunset"], icon: SunMoon, show: familyAdmin,
     render: () => <AccordionSection icon={<SunMoon className="w-4 h-4" />} title="Light & dark"><WallScreenDisplaySection /></AccordionSection> },

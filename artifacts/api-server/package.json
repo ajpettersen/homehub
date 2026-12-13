@@ -32,6 +32,8 @@
     "test:voice-duck": "node ./test/run-test.mjs voice-duck.test.ts",
     "test:kiosk-background": "node ./test/run-test.mjs kiosk-background.test.ts",
     "test:kiosk-display-settings": "node ./test/run-test.mjs kiosk-display-settings.test.ts",
+    "test:kiosk-frame": "node ./test/run-test.mjs kiosk-frame.test.ts",
+    "test:photo-metadata": "node ./test/run-test.mjs photo-metadata.test.ts",
     "test:kiosk-feeds": "node ./test/run-test.mjs kiosk-feeds.test.ts",
     "test:kiosk-calendar-wait": "node ./test/run-test.mjs kiosk-calendar-wait.test.ts",
     "test:kiosk-exit-pin": "node ./test/run-test.mjs kiosk-exit-pin.test.ts",

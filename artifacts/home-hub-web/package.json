@@ -18,6 +18,7 @@
     "test:contact-import": "node ./test/contact-import.test.mjs",
     "test:workout-export": "node ./test/workout-export.test.mjs",
     "test:kiosk-hooks": "node ./test/kiosk-hooks.test.mjs",
+    "test:kiosk-frame": "node ./test/kiosk-frame.test.mjs",
     "test:kiosk-departures": "node ./test/kiosk-departures.test.mjs"
   },
   "devDependencies": {

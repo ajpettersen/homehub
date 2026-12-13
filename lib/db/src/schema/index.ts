@@ -65,3 +65,4 @@ export * from "./householdThemes";
 export * from "./sonosRelays";
 export * from "./householdActivity";
 export * from "./kioskNotes";
+export * from "./kioskFrames";
