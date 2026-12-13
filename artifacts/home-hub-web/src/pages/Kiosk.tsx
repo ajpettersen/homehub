@@ -663,11 +663,14 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false }: {
 }) {
   const { weather } = summary;
   const canExit = useContext(ExitContext) !== undefined;
-  const label = modeLabel && <KioskModeBar exitHint={canExit} inHero />;
+  const label = modeLabel && <KioskModeBar exitHint={canExit} inHero={stacked ? "top" : "bottom"} />;
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
   // With no weather beside it, the clock can take more of the width.
   // Capped well below the old 18rem: big enough to read across the kitchen, not a poster.
-  const clock = stacked ? "min(47cqh, 30cqw, 9rem)" : `min(55cqh, ${weather ? 24 : 30}cqw, 10rem)`;
+  // The Radar button (fixed, ~114 px) beside the temperature takes width the clock would use: without the
+  // extra cap, "12:58 PM" and "-12°" on a 1280×600 window ran the clock under the weather.
+  const radarWidth = weather?.radar ? "calc(26cqw - 3rem), " : "";
+  const clock = stacked ? "min(47cqh, 30cqw, 9rem)" : `min(55cqh, ${weather ? 24 : 30}cqw, ${radarWidth}10rem)`;
   const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   const clockText = (
     <HoldToExit>

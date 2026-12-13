@@ -16,9 +16,12 @@ export function KioskModeBar({ exitHint, inHero = false }: {
   /**
    * Landscape Home: the top centre is where the right column's first card
    * starts (its icon and title), so Home draws the label inside the clock's
-   * box instead, on its empty right side, in two short lines.
+   * box instead, in its right corner, in two short lines. "top" when the
+   * weather sits under the clock (its row, and the Radar button, run along
+   * the bottom); "bottom" when the weather is beside the clock (the Radar
+   * button is beside the temperature, at the top of the weather).
    */
-  inHero?: boolean;
+  inHero?: false | "top" | "bottom";
 }) {
   const [shown, setShown] = useState(true);
   const hideTimer = useRef<number | undefined>(undefined);
@@ -40,7 +43,7 @@ export function KioskModeBar({ exitHint, inHero = false }: {
   const fade = `pointer-events-none transition-opacity duration-500 ${shown ? "opacity-100" : "opacity-0"}`;
   if (inHero) {
     return (
-      <div className={`absolute right-2 top-1/2 z-10 -translate-y-1/2 ${fade}`} aria-hidden={!shown}>
+      <div className={`absolute right-2 z-10 ${inHero === "top" ? "top-2" : "bottom-2"} ${fade}`} aria-hidden={!shown}>
         <span className="flex flex-col items-end gap-0.5 rounded-2xl bg-black/45 px-3 py-1.5 text-right text-xs font-medium text-white/85 backdrop-blur-md">
           <span className="flex items-center gap-2 uppercase tracking-[0.14em]"><span className="h-1.5 w-1.5 rounded-full bg-white/70" aria-hidden="true" />Kiosk mode</span>
           {exitHint && <span className="text-white/75">Hold the clock to exit</span>}
