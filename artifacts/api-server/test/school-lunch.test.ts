@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { nutrisliceWeekUrl, nutrisliceWebUrl, parseNutrisliceUrl, parseNutrisliceWeek, type ScreenLunch } from "../src/lib/schoolLunch";
+import { lunchMenuOf, lunchWeekKind, nutrisliceWeekUrl, nutrisliceWebUrl, parseNutrisliceUrl, parseNutrisliceWeek, type ScreenLunch } from "../src/lib/schoolLunch";
 import { schoolLunchReply, schoolLunchVoiceLines } from "../src/lib/voiceSchoolLunch";
 import { parseVoiceCommand, voiceNeedsAi } from "../src/lib/voiceCommands";
 
@@ -70,6 +70,23 @@ assert.deepEqual(realWeek[4].entrees, ["Cheese Tortellini"]);
 assert.deepEqual(realWeek[5].entrees, ["Beef Hot Dog", "Veggie Dog"], "the buns after \"on\" aren't entrees");
 assert(!realWeek[5].sides.includes("Hot Dog Bun"), "nor sides");
 assert(realWeek[3].entrees.includes("Pizzaioli Cheese Pizza"));
+
+// A breakfast menu (the owner pasted one): grain, fruit and "other", no entree category.
+{
+  const breakfastLink = parseNutrisliceUrl("https://minnetonka.nutrislice.com/menu/clear-springs/breakfast");
+  assert.deepEqual(breakfastLink, { district: "minnetonka", school: "clear-springs", menuType: "breakfast" });
+  assert.equal(nutrisliceWebUrl(lunchMenuOf(breakfastLink!)), "https://minnetonka.nutrislice.com/menu/clear-springs/lunch", "the same school's lunch menu");
+  const item = (name: string, category: string) => ({ food: { name, food_category: category } });
+  const breakfast = parseNutrisliceWeek({ days: [
+    { date: "2026-12-13", menu_items: [] },
+    { date: "2026-12-14", menu_items: [item("Cinnamon Toast Crunch", "grain"), item("Apple Juice", "fruit"), item("String Cheese", "other")] },
+    { date: "2026-12-15", menu_items: [item("Mini Pancakes", "grain"), item("Banana", "fruit")] },
+  ] });
+  assert.deepEqual(breakfast.map(day => day.entrees.length), [0, 0, 0], "no main dishes on a breakfast menu");
+  assert.equal(lunchWeekKind(breakfast), "no_mains", "read, but no main dishes: not the same as no lunch this week");
+  assert.equal(lunchWeekKind(breakfast.slice(0, 1)), "empty", "nothing at all this week");
+}
+assert.equal(lunchWeekKind(realWeek), "mains");
 
 // Voice: "what's for lunch at school" is school lunch, not the family's meal plan.
 for (const said of ["what's for lunch at school", "what's the school lunch today", "what's for hot lunch", "what's school lunch tomorrow", "what's Brody having for lunch at school"]) {
