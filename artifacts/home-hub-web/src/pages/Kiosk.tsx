@@ -939,8 +939,10 @@ function DayHeading({ children }: { children: React.ReactNode }) {
   return <p className={`w-full pt-2 text-muted-foreground ${KIOSK_TEXT.label}`}>{children}</p>;
 }
 
-function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered }: {
+function HomeTab({ summary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
+  /** A tab or a Kids section ("kids/teams"), for the "now" strip's lines. */
+  onOpenTarget: (target: string) => void;
   timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onOpenTimer: (id: string) => void; onRefresh: () => void;
   /** Home's feeds live in Kiosk, so coming back to Home doesn't start them over. */
   music: QuickMusic; thermostats: KioskThermostatsData; cameras: RingViewCamera[]; pending: HomePending;
@@ -1045,7 +1047,7 @@ function HomeTab({ summary, now, onOpen, shape, timers, onRemoveTimer, onOpenTim
   // left grows the clock and weather.
   // A thin line for something that needs a look (a cold cabin) comes first, above everything.
   // Then the "now" strip: time-bound lines features plug in (lib/kioskHomeNow.ts). Its data comes in the summary, so Home still paints once.
-  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: tab => onOpen(tab as Tab) }, HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"]);
+  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"]);
   const alertHeight = (showAlertLine || reserveAlertLine ? KIOSK_TAP + HOME_GAP : 0) + homeNowHeight(nowItems.length, HOME_GAP);
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - alertHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileSet = homeTileItems({
@@ -1979,19 +1981,28 @@ export default function Kiosk() {
     }
   }, [load, timeZone]);
 
+  /**
+   * Opens a tab, or a section of Kids: "calendar", "kids/teams". Voice and
+   * Home's "now" strip use it. `strict`: a section this screen doesn't have
+   * opens nothing; otherwise Kids opens on its last section.
+   */
+  const openTarget = (target: string, strict = false) => {
+    const [nextTab, section] = target.split("/") as [Tab, KidsSection | undefined];
+    if (!tabs.some(item => item.id === nextTab)) return;
+    const known = !!section && kidsSections.includes(section);
+    if (section && !known && strict) return;
+    lastTouch.current = Date.now();
+    if (known) setKidsSection(section!);
+    setTab(nextTab);
+  };
+
   const voice = useKioskVoice({
     timeZone,
     timerControls: { timers, start: startTimer, remove: removeTimer, max: MAX_TIMERS },
     onChanged: () => void load(),
     // After a voice command, show what it did (music, chores…), if this screen has that tab.
-    onShowTab: next => {
-      const [nextTab, section] = next.split("/") as [Tab, KidsSection | undefined];
-      if (!tabs.some(item => item.id === nextTab)) return;
-      if (section && !kidsSections.includes(section)) return;
-      lastTouch.current = Date.now();
-      if (section) setKidsSection(section);
-      setTab(nextTab);
-    },
+    // A section this screen doesn't have (fantasy off): stay put rather than land somewhere else.
+    onShowTab: next => openTarget(next, true),
   });
   // Hearing its name opens Talk, like tapping it. Not while Talk, the PIN pad or a ringing timer is up.
   const ringing = timers.some(timer => timer.endsAt <= now.getTime());
@@ -2068,7 +2079,7 @@ export default function Kiosk() {
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
         {/* One tab's crash stays in that tab, never a white screen. */}
         <KioskTabBoundary key={tab} glass={GLASS}>
-        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} />}
+        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} />}
         {tab === "calendar" && <CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} />}
         {tab === "kids" && (
           <KidsTab

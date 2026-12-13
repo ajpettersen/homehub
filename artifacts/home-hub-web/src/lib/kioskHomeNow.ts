@@ -41,7 +41,7 @@ export interface HomeNowContext {
   summary: Record<string, unknown> & { today: string };
   /** The screen's clock (it ticks every 15 seconds). */
   now: Date;
-  /** Open one of the wall screen's tabs: "home", "calendar", "kids", "meals", "music". */
+  /** Open a tab ("home", "calendar", "kids", "meals", "music") or a section of Kids ("kids/teams"; a section the screen doesn't have opens Kids as it was). */
   openTab: (tab: string) => void;
 }
 
