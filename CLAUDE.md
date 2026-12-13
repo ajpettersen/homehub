@@ -657,7 +657,9 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   behind it is the real fix beyond that.
 - Six wakes within 10 minutes pause it for 15 (a TV saying something like
   the name), so false wakes can't spend the day's Talk budget; a tap still
-  works. Browsers signed in to HomeHub (a parent's computer) never listen.
+  works. Eager is tighter (4 in 10 minutes pause it for 30), since TV talk
+  after a false wake is transcribed and answered like any request: a TV on
+  all evening still costs about 6 wakes an hour of the daily Talk limits. Browsers signed in to HomeHub (a parent's computer) never listen.
 - Its settings (`GET /api/kiosk/voice/wake`) are asked for once the screen
   is paired (`paired` on `useWakeWord`), again the moment it pairs without a
   reload (the Android app's first run got a 401 before pairing and then

@@ -143,7 +143,7 @@ export function WallScreenWakeSection() {
         />
         <p className="text-xs text-muted-foreground">
           {sensitivity === EAGER
-            ? "Hears the name from across the room and over music, and sometimes wakes when nobody called it. When nobody talks after a false wake, it goes quiet without saying anything."
+            ? "Hears the name from across the room and over music, and sometimes wakes when nobody called it. When nobody talks after a false wake, it goes quiet without saying anything; if the TV is talking, it may answer the TV. If it wakes 4 times in 10 minutes, it stops listening for half an hour (tapping Talk still works)."
             : "If it wakes when nobody called it, move this left. If it misses the name, move it right."}
         </p>
       </div>
