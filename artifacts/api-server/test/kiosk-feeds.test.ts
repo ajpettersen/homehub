@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { isPublicAddress, normalizeCalendarUrl } from "../src/lib/kioskFeeds";
+import { isPublicAddress, normalizeCalendarUrl, parseCalendarEvents } from "../src/lib/kioskFeeds";
+import { tooFrequent } from "../src/lib/icalRepeats";
 import { roundCoordinate, validLocation } from "../src/lib/kioskFeedSettings";
 
 // Links a parent might paste.
@@ -39,3 +40,29 @@ assert.equal(validLocation(91, 0), false);
 assert.equal(validLocation("44", -93), false);
 
 console.log("kiosk feeds tests passed");
+
+// A crafted feed: events that repeat many times a day are skipped before
+// they're expanded (node-ical builds every instance before any cap).
+{
+  const hours = Array.from({ length: 24 }, (_, i) => i).join(",");
+  const minutes = Array.from({ length: 60 }, (_, i) => i).join(",");
+  const event = (uid: string, rule: string, summary = "Flood") =>
+    `BEGIN:VEVENT\r\nUID:${uid}@example.test\r\nSUMMARY:${summary}\r\nDTSTART:20261214T000000Z\r\nDTEND:20261214T000100Z\r\nRRULE:${rule}\r\nEND:VEVENT\r\n`;
+  const feed = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"
+    + event("minutes", `FREQ=DAILY;BYHOUR=${hours};BYMINUTE=${minutes}`)
+    + event("seconds", `FREQ=DAILY;BYHOUR=${hours};BYMINUTE=${minutes};BYSECOND=${minutes}`)
+    + event("hourly", "FREQ=HOURLY")
+    + event("minutely", "FREQ=MINUTELY")
+    + event("weekly", "FREQ=WEEKLY;COUNT=3", "Swim lessons")
+    + event("twice", "FREQ=DAILY;COUNT=2;BYHOUR=7", "Walk the dog")
+    + "END:VCALENDAR\r\n";
+  const started = Date.now();
+  const events = parseCalendarEvents("Test", "https://calendar.example.test/x.ics", feed, new Date("2026-12-06T00:00:00Z"), new Date("2026-12-28T00:00:00Z"));
+  assert(Date.now() - started < 1_000, "refused without expanding");
+  assert.deepEqual(events.map(item => item.title), ["Swim lessons", "Swim lessons", "Swim lessons", "Walk the dog", "Walk the dog"], "ordinary repeats still come through");
+  assert(tooFrequent({ rrule: { options: { freq: "HOURLY" } } } as never), "node-ical's word form");
+  assert(tooFrequent({ rrule: { options: { freq: 5 } } } as never), "rrule.js's number form");
+  assert(tooFrequent({ rrule: { options: { freq: 3, byhour: [7, 8] } } } as never), "lowercase keys");
+  assert(!tooFrequent({ rrule: { options: { freq: "DAILY", byHour: [7] } } } as never), "one time a day is fine");
+  assert(!tooFrequent({} as never));
+}
