@@ -598,6 +598,8 @@ const HERO_TALL_SHARE = { busy: 0.22, quiet: 0.34 };
 const FORECAST_MIN_WIDTH = 400;
 /** Wide screens: a column at least this wide puts the weather beside the clock rather than under it. */
 const HERO_SIDE_BY_SIDE_MIN_WIDTH = 560;
+/** The hero height that fits two rows of pills plus the "Kiosk mode" label in its corner (48 + 8 + 48 + 8 + 28, py-2); its "hold the clock" line adds 16. */
+const HERO_CORNER_THREE_ROWS = 156;
 
 /** Width and height of an element, kept current. */
 function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { width: number; height: number }] {
@@ -691,11 +693,16 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false, pills }: {
   const label = modeLabel && <KioskModeBar exitHint={canExit} inHero="inline" />;
   // Its own column beside the clock (not laid over it), so a short hero can never put a pill on the Radar button.
   // Beside the clock, the Radar button joins that column too, so the clock keeps the width it had.
+  // A short hero (a short window's 108 px) has room for two rows in its corner and nothing more. There the rows
+  // fill from the top, pills first (they're the urgent things; the forecast card and the rain pop-up also say
+  // rain), so a third row is cut off whole below the hero instead of a pill being cut off at its top
+  // (two 48 px rows and their gap fill 104 of the 108 px, hence the slimmer padding).
+  const short = !stacked && height !== undefined && height < HERO_CORNER_THREE_ROWS + (canExit ? 16 : 0);
   const radarInCorner = !stacked && !!(label || pills) && !!weather?.radar;
   const corner = (label || pills) && (
     // Beside the clock the hero is short, so its items wrap into rows (width for height) rather than one tall column.
-    <div className={`z-20 flex max-w-[45%] shrink-0 gap-2 py-2 ${atTop ? "flex-col items-end self-start" : "flex-wrap content-end items-end justify-end self-stretch"}`}>
-      {atTop ? <>{label}{pills}</> : <>{radarInCorner && <KioskRadarButton show />}{pills}{label}</>}
+    <div className={`z-20 flex max-w-[45%] shrink-0 gap-2 ${short ? "py-0.5" : "py-2"} ${atTop ? "flex-col items-end self-start" : short ? "flex-wrap content-start items-start justify-end self-stretch" : "flex-wrap content-end items-end justify-end self-stretch"}`}>
+      {atTop ? <>{label}{pills}</> : short ? <>{pills}{radarInCorner && <KioskRadarButton show />}{label}</> : <>{radarInCorner && <KioskRadarButton show />}{pills}{label}</>}
     </div>
   );
   // The clock and weather size themselves against what the corner leaves (container units).
@@ -1090,7 +1097,11 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   // screen); slots without a tile are photo.
   const rowSlots = width >= HOME_FIVE_TILES_MIN_WIDTH && tileItems.length >= 5 ? 5 : 4;
   const rowTiles = shape.wide ? tileItems.slice(0, rowSlots) : [];
-  const showRow = rowTiles.length > 0 && height - stripHeight >= heroMin + rowTileHeight + HOME_GAP * 2 + comingUpMin;
+  // On a school morning the School today card comes before the tiles: a short window drops the row rather than the card.
+  const schoolNeeds = wide && morning ? lunchHeight + HOME_GAP + comingUpMin : 0;
+  const columnsWithoutRow = height - stripHeight - (timerLayout ? timerLayout.height + HOME_GAP : 0);
+  const rowCrowdsSchool = schoolNeeds > 0 && columnsWithoutRow >= schoolNeeds && columnsWithoutRow - rowTileHeight - HOME_GAP < schoolNeeds;
+  const showRow = rowTiles.length > 0 && height - stripHeight >= heroMin + rowTileHeight + HOME_GAP * 2 + comingUpMin && !rowCrowdsSchool;
   const contentHeight = height - stripHeight - (timerLayout ? timerLayout.height + HOME_GAP : 0) - (showRow ? rowTileHeight + HOME_GAP : 0);
   // Portrait: slim tiles two across, two rows (three on a tall screen), only the ones there are.
   const portraitRows = !shape.wide ? (compact ? 1 : contentHeight >= 1000 ? 3 : 2) : 0;
@@ -2147,7 +2158,7 @@ export default function Kiosk() {
     <DotLabels.Provider value={dotPeople}>
     <CompleteChoreContext.Provider value={completeChore}>
     <ExitContext.Provider value={onExit}>
-    <div className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
+    <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
       {/* Floats over the top and fades away a few seconds after a tap: the screen is full-bleed. */}
       {!(tab === "home" && shape.wide) && <KioskModeBar exitHint={!!onExit} />}

@@ -1,7 +1,7 @@
 import { Backpack, Sandwich, Shirt } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
 import { KIOSK_TEXT } from "./kioskSizes";
-import { recessText, type SchoolMorning } from "./schoolMorning";
+import { recessText, type RecessWeather, type SchoolMorning } from "./schoolMorning";
 
 // Home's school morning card (schoolMorning.ts decides what's on it): lunch
 // and each kid's recess weather, plus what to wear, while the kids get dressed.
@@ -50,19 +50,36 @@ export function SchoolMorningCard({ morning, glass, compact, height }: { morning
                   <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: personStyle(row.color).backgroundColor }} aria-hidden />
                   <span className="min-w-0 truncate text-base font-medium">{row.name}</span>
                 </span>
+                {/* A kid's own lunch: the sandwich (as on the shared row) instead of the word, and never squeezed
+                    below a quarter of the row; the recess text gives way first (its end is the second recess). */}
                 {row.entrees && (
-                  <span className={`min-w-0 flex-1 truncate ${text}`}>
-                    <span className="text-orange-700 dark:text-orange-300">Lunch </span>{or(row.entrees)}
+                  <span className={`flex min-w-[25%] flex-1 basis-0 items-center gap-2 ${text}`}>
+                    <Sandwich className="h-4 w-4 shrink-0 text-orange-700 dark:text-orange-300" aria-label="Lunch" />
+                    <span className="min-w-0 truncate">{or(row.entrees)}</span>
                   </span>
                 )}
-                {row.recess.length > 0 && (
-                  <span className={`truncate tabular-nums ${text} ${row.entrees ? "ml-auto max-w-[70%] shrink-0 text-right" : "min-w-0 flex-1"}`}>{recessText(row.recess)}</span>
-                )}
+                {row.recess.length > 0 && <RecessLine recess={row.recess} text={text} beside={!!row.entrees} />}
               </>
             )}
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+/**
+ * "Recess 11:30 · 30°, feels like 24° · 1:30 · 33°" on one line (h-7: text-lg and text-xl both have a 1.75rem
+ * line). A later recess that doesn't fit wraps onto the hidden second line whole, rather than being cut
+ * mid-time ("· 1:3…"); only the first one ever truncates.
+ */
+function RecessLine({ recess, text, beside }: { recess: RecessWeather[]; text: string; beside: boolean }) {
+  const first = recessText(recess.slice(0, 1));
+  const rest = recessText(recess).slice(first.length);
+  return (
+    <span className={`flex h-7 min-w-0 flex-wrap overflow-hidden tabular-nums ${text} ${beside ? "ml-auto justify-end" : "flex-1"}`}>
+      <span className="min-w-0 truncate">{first}</span>
+      {rest && <span className="shrink-0 whitespace-pre">{rest}</span>}
+    </span>
   );
 }

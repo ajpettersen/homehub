@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, BellPlus, Check, ChevronLeft, Ellipsis, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { personStyle } from "@/lib/personColors";
@@ -565,13 +566,20 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
  * clipping can't cut it off; tapping outside closes it.
  */
 function KidMoreButton({ onOpen, grabs, onGrab, inline }: { onOpen: (mode: Mode) => void; grabs: number; onGrab?: () => void; inline: boolean }) {
-  const [menu, setMenu] = useState<{ top: number; right: number } | null>(null);
+  const [menu, setMenu] = useState<{ top: number; left?: number; right?: number; host: Element } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const failed = useOutbox().filter(item => item.failed && item.mode !== "grocery").slice(-1)[0];
   const showGrabs = grabs > 0 && !!onGrab;
   const open = () => {
     const box = button.current?.getBoundingClientRect();
-    if (box) setMenu({ top: box.bottom + 8, right: Math.max(8, window.innerWidth - box.right) });
+    // Drawn on the wall screen's own root (it keeps the night look): inside the frosted card, `fixed` would be
+    // measured from the card (backdrop-filter makes it the containing block) and the menu landed far below the button.
+    const host = button.current?.closest("[data-kiosk-root]") ?? document.body;
+    // Lined up with the button's outer edge: its right edge on the right of the screen (the wide toolbar), its
+    // left edge on the left (portrait, where it has a line of its own), so the menu never runs off the screen.
+    if (box) setMenu(box.left + box.width / 2 > window.innerWidth / 2
+      ? { top: box.bottom + 8, right: Math.max(8, window.innerWidth - box.right), host }
+      : { top: box.bottom + 8, left: Math.max(8, box.left), host });
   };
   const item = "flex min-h-14 w-full items-center gap-3 whitespace-nowrap rounded-2xl px-4 text-left text-lg font-semibold";
   return (
@@ -582,9 +590,9 @@ function KidMoreButton({ onOpen, grabs, onGrab, inline }: { onOpen: (mode: Mode)
         <Ellipsis className="h-6 w-6 shrink-0" aria-hidden="true" /> More
         {showGrabs && <span className="shrink-0 rounded-full bg-amber-500/20 px-2.5 text-base tabular-nums text-amber-900 dark:text-amber-100" aria-label={`${grabs} up for grabs`}>{grabs}</span>}
       </button>
-      {menu && (
+      {menu && createPortal(
         <div className="fixed inset-0 z-40" onClick={() => setMenu(null)}>
-          <div role="menu" onClick={event => event.stopPropagation()} className="absolute flex w-72 flex-col gap-1 rounded-3xl bg-background p-2 shadow-2xl ring-1 ring-border" style={{ top: menu.top, right: menu.right }}>
+          <div role="menu" onClick={event => event.stopPropagation()} className="absolute flex w-72 flex-col gap-1 rounded-3xl bg-background p-2 shadow-2xl ring-1 ring-border" style={{ top: menu.top, left: menu.left, right: menu.right }}>
             <button type="button" role="menuitem" onClick={() => { setMenu(null); onOpen("reminder"); }} className={`${item} text-sky-900 active:bg-sky-100 dark:text-sky-100 dark:active:bg-sky-500/20`}>
               <BellPlus className="h-6 w-6 shrink-0" aria-hidden="true" /> My reminder
             </button>
@@ -595,7 +603,8 @@ function KidMoreButton({ onOpen, grabs, onGrab, inline }: { onOpen: (mode: Mode)
               </button>
             )}
           </div>
-        </div>
+        </div>,
+        menu.host,
       )}
     </div>
   );
