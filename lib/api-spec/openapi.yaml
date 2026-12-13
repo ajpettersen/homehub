@@ -826,6 +826,41 @@ paths:
         "403":
           description: Approved linked adult required
 
+  /points/{memberId}/goal:
+    put:
+      operationId: setRewardGoal
+      tags: [points]
+      summary: Sets (or with null clears) the reward a kid is saving for
+      parameters:
+        - name: memberId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RewardGoalInput"
+      responses:
+        "200":
+          description: The kid's goal now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  goal:
+                    nullable: true
+                    allOf:
+                      - $ref: "#/components/schemas/RewardGoal"
+                required: [goal]
+        "403":
+          description: Approved linked adult required
+        "404":
+          description: That kid or reward isn't in this household
+
   /points/value:
     put:
       operationId: setPointValue
@@ -4377,7 +4412,32 @@ components:
         pendingPoints:
           type: integer
           description: Points that waiting requests would spend if approved
-      required: [memberId, name, color, balance, pendingPoints]
+        goal:
+          description: What this kid is saving for, or null
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RewardGoal"
+      required: [memberId, name, color, balance, pendingPoints, goal]
+
+    RewardGoal:
+      type: object
+      description: The reward a kid is saving for
+      properties:
+        rewardId:
+          type: string
+        title:
+          type: string
+        cost:
+          type: integer
+      required: [rewardId, title, cost]
+
+    RewardGoalInput:
+      type: object
+      properties:
+        rewardId:
+          type: string
+          nullable: true
+      required: [rewardId]
 
     Reward:
       type: object

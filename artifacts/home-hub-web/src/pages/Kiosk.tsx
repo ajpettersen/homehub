@@ -1262,7 +1262,8 @@ function HomeTab({ summary, now, onOpen, onOpenTarget, shape, timers, onRemoveTi
 }
 
 function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape: ScreenShape; onRefresh: () => void }) {
-  const [rewardsOpen, setRewardsOpen] = useState(false);
+  // false = closed; otherwise which kid's stars were tapped (null = the Rewards button).
+  const [rewardsOpen, setRewardsOpen] = useState<false | string | null>(false);
   const [kidSheet, setKidSheet] = useState<"reminder" | "grocery" | "grab" | null>(null);
   const postings = summary.upForGrabs ?? [];
   const points = summary.points?.kids.length ? summary.points : null;
@@ -1297,8 +1298,8 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
     ]);
   }, [summary.chores, shape.compact, kids]);
 
-  const sheet = rewardsOpen && points ? (
-    <RewardsSheet points={points} compact={shape.compact} onClose={() => setRewardsOpen(false)} onRequested={onRefresh} />
+  const sheet = rewardsOpen !== false && points ? (
+    <RewardsSheet points={points} kidId={rewardsOpen} compact={shape.compact} onClose={() => setRewardsOpen(false)} onRequested={onRefresh} />
   ) : kidSheet === "grab" && kids.length && postings.length ? (
     <UpForGrabsSheet postings={postings} kids={kids} compact={shape.compact} onClose={() => setKidSheet(null)} onDone={onRefresh} />
   ) : (kidSheet === "reminder" || kidSheet === "grocery") && kids.length ? (
@@ -1314,12 +1315,12 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
         {/* Wide screens have room across: points and the kids' buttons share one line, leaving the height to chores. */}
         {points && kids.length > 0 && shape.wide ? (
           <div className="flex shrink-0 items-center gap-4 border-b border-border/60">
-            <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={() => setRewardsOpen(true)} /></div>
+            <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={kidId => setRewardsOpen(kidId ?? null)} /></div>
             <KidRequestsBar inline grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />
           </div>
         ) : (
           <>
-            {points && <PointsBar points={points} onOpen={() => setRewardsOpen(true)} />}
+            {points && <PointsBar points={points} onOpen={kidId => setRewardsOpen(kidId ?? null)} />}
             {kids.length > 0 && <KidRequestsBar grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />}
           </>
         )}

@@ -169,6 +169,30 @@ export const householdPointSettingsTable = pgTable(
   ],
 );
 
+/**
+ * The reward a kid is saving for (one per kid), picked from the household's
+ * rewards in the app. Shown with a progress bar; asking for it is an
+ * ordinary reward request. Deleting the reward clears the goal.
+ */
+export const kidRewardGoalsTable = pgTable(
+  "kid_reward_goals",
+  {
+    memberId: integer("member_id").primaryKey(),
+    householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+    rewardId: integer("reward_id").notNull().references(() => rewardsTable.id, { onDelete: "cascade" }),
+    setBy: text("set_by").notNull(),
+    setAt: timestamp("set_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [
+    foreignKey({
+      columns: [table.memberId, table.householdId],
+      foreignColumns: [familyMembersTable.id, familyMembersTable.householdId],
+      name: "kid_reward_goals_member_household_fk",
+    }).onDelete("cascade"),
+    index("kid_reward_goals_household_idx").on(table.householdId),
+  ],
+);
+
 export type PointTransaction = typeof pointTransactionsTable.$inferSelect;
 export type Reward = typeof rewardsTable.$inferSelect;
 export type RewardRequest = typeof rewardRequestsTable.$inferSelect;

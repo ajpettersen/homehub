@@ -1359,6 +1359,15 @@ export interface PointTransaction {
   canTakeBack: boolean;
 }
 
+/**
+ * The reward a kid is saving for
+ */
+export interface RewardGoal {
+  rewardId: string;
+  title: string;
+  cost: number;
+}
+
 export interface ChildPoints {
   memberId: string;
   name: string;
@@ -1366,6 +1375,12 @@ export interface ChildPoints {
   balance: number;
   /** Points that waiting requests would spend if approved */
   pendingPoints: number;
+  /** What this kid is saving for, or null */
+  goal: RewardGoal | null;
+}
+
+export interface RewardGoalInput {
+  rewardId: string | null;
 }
 
 export interface Reward {
@@ -2397,6 +2412,10 @@ propertyId?: string;
  * IANA timezone used to decide which chores are overdue; defaults to UTC for legacy clients.
  */
 timezone?: string;
+};
+
+export type SetRewardGoal200 = {
+  goal: RewardGoal | null;
 };
 
 export type SearchGroceryCatalogParams = {

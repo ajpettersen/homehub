@@ -16,9 +16,10 @@
 // Sport Court) and Temperature tile (/api/kiosk/thermostats), except in "empty". window.__kioskFakeCold = true
 // makes the cabin 48°, for Home's alert line. window.__kioskFakeSignIn = true adds the "Thermostats need a
 // parent to reconnect them" line (a lost ecobee/Honeywell sign-in), alone or with the cold cabin.
-// Kids' routines (/api/kiosk/routines, Kids → Routines and Home's line): three kids' morning routines open
+// Kids' routines (/api/kiosk/routines, Kids → Routines): three kids' morning routines open
 // from an hour ago to an hour from now, and bedtime ones tonight, except in "empty". Ticking steps works (in
 // this tab only). window.__kioskFakeRoutines = "many" gives 9 routines (paging); = "off" none; long names in "long".
+// Kids' reward goals ("saving for"): on by default in busy and long; window.__kioskFakeGoals = "off" drops them.
 // Reload the page to go back to real data.
 (() => {
   if (window.__kioskFakeTime && !window.__RealDate) {
@@ -178,6 +179,12 @@
     const rewardTitles = ["15 min screen time", "Pick the movie", "Stay up 15 min late", "Pick dinner", "Ice cream trip", "Skip a chore", "Friend sleepover", "New book", "Trip to the trampoline park", "$5 at the toy store", "Breakfast in bed", "Choose the weekend outing"];
     const points = { kids: people.map(([name, color, initials], i) => ({ memberId: `k${i}`, name, color, initials, balance: [240, 35, 1280][i], available: [190, 35, 1280][i], waiting: i === 0 })),
       rewards: rewardTitles.map((title, i) => ({ id: `w${i}`, title, cost: [25, 40, 50, 100, 120, 150, 300, 200, 500, 400, 75, 250][i] })).sort((a, b) => a.cost - b.cost) };
+    // Reward goals: the first kid is saving toward one (190 of 400), the third has enough for theirs; the second has none.
+    // window.__kioskFakeGoals = "off" drops them.
+    if (window.__kioskFakeGoals !== "off") {
+      const goalOf = (cost) => { const r = points.rewards.find(x => x.cost === cost); return r ? { rewardId: r.id, title: r.title, cost: r.cost } : null; };
+      points.kids[0].goal = goalOf(400); points.kids[1].goal = null; points.kids[2].goal = goalOf(500);
+    }
     // Kids oldest first (Noah, Emma, Liam): chores group in that order. Two grocery asks waiting.
     const kids = [people[2], people[0], people[1]].map(([name, color, initials], i) => ({ id: `k${[2, 0, 1][i]}`, name, color, initials }));
     const groceryRequests = [{ id: "g1", text: "Goldfish crackers", personName: "Emma" }, { id: "g2", text: "Strawberry yogurt tubes", personName: "Liam" }];
@@ -205,7 +212,7 @@
     const mode = window.__kioskFake || "busy";
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
-    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; school.recess.label = "Brody and Emma's afternoon recess"; for (const l of school.lunches) { l.label = "Maximilian-Alexander"; l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
+    if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; school.recess.label = "Brody and Emma's afternoon recess"; for (const l of school.lunches) { l.label = "Maximilian-Alexander"; l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
     const merged = { ...s, weather, school, meals, chores, reminders, points, kids, groceryRequests, upForGrabs, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }

@@ -22,6 +22,7 @@ import {
   choresTable,
   familyMembersTable,
   householdPointSettingsTable,
+  kidRewardGoalsTable,
   walletTransactionsTable,
   pointTransactionsTable,
   rewardRequestsTable,
@@ -414,18 +415,62 @@ export async function redeemReward(
   });
 }
 
+export interface RewardGoal { rewardId: string; title: string; cost: number }
+
+/** Each kid's reward goal (what they're saving for), by member id. */
+export async function rewardGoals(ex: Executor, householdId: number): Promise<Map<number, RewardGoal>> {
+  const rows = await ex.select({
+    memberId: kidRewardGoalsTable.memberId,
+    rewardId: rewardsTable.id,
+    title: rewardsTable.title,
+    cost: rewardsTable.cost,
+  }).from(kidRewardGoalsTable)
+    .innerJoin(rewardsTable, and(eq(rewardsTable.id, kidRewardGoalsTable.rewardId), eq(rewardsTable.householdId, householdId)))
+    .where(eq(kidRewardGoalsTable.householdId, householdId));
+  return new Map(rows.map(row => [row.memberId, { rewardId: String(row.rewardId), title: row.title, cost: row.cost }]));
+}
+
+/**
+ * Sets (or with `rewardId` null, clears) the reward a kid is saving for.
+ * Only a kid of this household, and only one of this household's rewards.
+ */
+export async function setRewardGoal(
+  ex: Executor,
+  args: { householdId: number; memberId: number; rewardId: number | null; by: string },
+): Promise<{ kind: "ok"; goal: RewardGoal | null } | { kind: "missing" }> {
+  const child = await findChild(ex, args.householdId, args.memberId, false);
+  if (!child) return { kind: "missing" };
+  if (args.rewardId === null) {
+    await ex.delete(kidRewardGoalsTable).where(and(
+      eq(kidRewardGoalsTable.memberId, child.id),
+      eq(kidRewardGoalsTable.householdId, args.householdId),
+    ));
+    return { kind: "ok", goal: null };
+  }
+  const [reward] = await ex.select().from(rewardsTable).where(and(
+    eq(rewardsTable.id, args.rewardId),
+    eq(rewardsTable.householdId, args.householdId),
+  )).limit(1);
+  if (!reward) return { kind: "missing" };
+  await ex.insert(kidRewardGoalsTable).values({ memberId: child.id, householdId: args.householdId, rewardId: reward.id, setBy: args.by })
+    .onConflictDoUpdate({ target: kidRewardGoalsTable.memberId, set: { rewardId: reward.id, setBy: args.by, setAt: new Date() } });
+  return { kind: "ok", goal: { rewardId: String(reward.id), title: reward.title, cost: reward.cost } };
+}
+
 /**
  * What the wall screen shows: each kid's balance and what they could still
- * ask for (balance less waiting requests), and the household's rewards.
+ * ask for (balance less waiting requests), what they're saving for, and the
+ * household's rewards.
  */
 export async function kioskPoints(householdId: number) {
-  const [kids, rewards] = await Promise.all([
+  const [kids, rewards, goals] = await Promise.all([
     childPointSummaries(db, householdId),
     db.select({ id: rewardsTable.id, title: rewardsTable.title, cost: rewardsTable.cost })
       .from(rewardsTable)
       .where(eq(rewardsTable.householdId, householdId))
       .orderBy(rewardsTable.cost, rewardsTable.id)
       .limit(50),
+    rewardGoals(db, householdId),
   ]);
   return {
     kids: kids.map(kid => ({
@@ -435,6 +480,7 @@ export async function kioskPoints(householdId: number) {
       balance: kid.balance,
       available: Math.max(0, kid.balance - kid.pendingPoints),
       waiting: kid.pendingPoints > 0,
+      goal: goals.get(kid.memberId) ?? null,
     })),
     rewards: rewards.map(reward => ({ id: String(reward.id), title: reward.title, cost: reward.cost })),
   };
