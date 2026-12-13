@@ -20,6 +20,8 @@ import {
 } from "../src/lib/voiceAi";
 import { AI_LIMITS, SlidingWindowLimiter, takeVoiceSlot } from "../src/lib/voiceLimits";
 import { chooseBrain, claudeBrain, claudeSchema, type MessagesClient } from "../src/lib/voiceBrain";
+import { answerToWhosAsking, expectsReply, replyInvitesAnswer, soundsUnfinished } from "../src/lib/voiceConversation";
+import { GROCERY_WHO_REPLY } from "../src/lib/voiceCommands";
 
 let failures = 0;
 const pending: Array<Promise<void>> = [];
@@ -686,6 +688,94 @@ check("a busy or slow Spotify never reads as 'not connected', and the music tool
   }
   assert.match(describeHousehold({ ...context, music: { status: "not_connected", nowPlaying: null, speakers: [], playlists: [] } }), /isn't connected/);
   assert.match(describeHousehold({ ...context, music: { status: "reconnect", nowPlaying: null, speakers: [], playlists: [] } }), /reconnect/);
+});
+
+
+// ---------------------------------------------------------------------------
+// When the conversation ends (lib/voiceConversation.ts)
+
+check("only replies that ask or offer keep the screen listening", () => {
+  for (const reply of ["Who's asking?", "Which room, the kitchen or the patio?", "Did you mean Kitchen or Kitchen 2?", "Want me to start the dinner playlist.", "Should I set one for 10 minutes?", "Where should it play?\u201d", "Who's asking? Say it again with your name, like \"add milk to the grocery list for Sam\"."]) {
+    assert.equal(replyInvitesAnswer(reply), true, reply);
+  }
+  for (const reply of ["It's 28 degrees and cloudy.", "Okay, 10 minutes for the pasta.", "Tacos tonight.", "Playing Dinner Jazz in the kitchen.", "", "Done."]) {
+    assert.equal(replyInvitesAnswer(reply), false, reply);
+  }
+});
+
+check("trailing off ('…and also') keeps it listening; a finished sentence doesn't", () => {
+  assert.equal(soundsUnfinished("set a timer for the pasta and"), true);
+  assert.equal(soundsUnfinished("remind me to feed the dog and also"), true);
+  assert.equal(soundsUnfinished("add a timer for 10 minutes, then"), true);
+  assert.equal(soundsUnfinished("what's the weather"), false);
+  assert.equal(soundsUnfinished("play the band"), false, "a word that only ends in 'and'");
+  assert.equal(expectsReply("Okay, 10 minutes.", "set a timer for 10 minutes and"), true);
+  assert.equal(expectsReply("Okay, 10 minutes.", "set a timer for 10 minutes"), false);
+  assert.equal(expectsReply("Okay.", "x", true), true, "the AI's flag");
+  assert.equal(expectsReply("", "and", true), false, "nothing said: nothing to answer");
+});
+
+check("a name answering 'Who's asking?' finishes the grocery ask", () => {
+  const last = { heard: "add Takis to the grocery list.", reply: GROCERY_WHO_REPLY };
+  assert.equal(answerToWhosAsking(last, "Holden", GROCERY_WHO_REPLY), "add Takis to the grocery list for Holden");
+  assert.equal(answerToWhosAsking(last, "It's Holden.", GROCERY_WHO_REPLY), "add Takis to the grocery list for Holden");
+  assert.equal(answerToWhosAsking(last, "Holden is asking", GROCERY_WHO_REPLY), "add Takis to the grocery list for Holden");
+  assert.equal(answerToWhosAsking(last, "Mom, can I have a snack?", GROCERY_WHO_REPLY), null);
+  assert.equal(answerToWhosAsking({ heard: "x", reply: "Tacos tonight." }, "Holden", GROCERY_WHO_REPLY), null, "only after that question");
+  assert.equal(answerToWhosAsking(undefined, "Holden", GROCERY_WHO_REPLY), null);
+  const action = parseVoiceCommand(answerToWhosAsking(last, "Holden", GROCERY_WHO_REPLY)!, { localTime: "16:00" });
+  assert.equal(action.type, "grocery.ask");
+});
+
+check("the say tool has expects_reply and not_for_me", () => {
+  const sayTool = VOICE_AI_TOOLS.find(item => item.name === "say")!;
+  const props = sayTool.parameters.properties as Record<string, { enum?: string[]; type?: unknown }>;
+  assert.equal(props.expects_reply.type, "boolean");
+  assert.ok(props.kind.enum!.includes("not_for_me"));
+  assert.deepEqual(sayTool.parameters.required, ["reply", "kind", "expects_reply"]);
+});
+
+check("expects_reply comes through as asks", async () => {
+  const asked = fakeClient({ rounds: [[{ name: "say", args: { reply: "Want me to play the dinner playlist?", kind: "household", expects_reply: true } }]] });
+  const result = await runVoiceAi(asked.client, "what should we listen to", context, [], runner().run);
+  assert.equal(result.asks, true);
+  const told = fakeClient({ rounds: [[{ name: "say", args: { reply: "It's 28 and cloudy.", kind: "household", expects_reply: false } }]] });
+  assert.equal((await runVoiceAi(told.client, "how cold is it", context, [], runner().run)).asks, false);
+});
+
+check("in a follow-up, not_for_me ends quietly: nothing said, nothing moderated", async () => {
+  const { client, seen } = fakeClient({ rounds: [[{ name: "say", args: { reply: "", kind: "not_for_me", expects_reply: false } }]] });
+  const result = await runVoiceAi(client, "mom can I have a snack", { ...context, followUp: true }, [], runner().run);
+  assert.equal(result.type, "not_for_me");
+  assert.equal(result.reply, "");
+  assert.equal(seen.moderation.length, 0);
+  const input = (seen.requests[0].body.input as Array<{ role?: string; content?: unknown }>).filter(item => item.role === "user");
+  assert.match(String(input.at(-1)!.content), /^\(Heard in the few seconds after your last reply/);
+});
+
+check("not_for_me on a fresh turn (the name or a tap) still says it didn't understand", async () => {
+  const { client, seen } = fakeClient({ rounds: [[{ name: "say", args: { reply: "", kind: "not_for_me", expects_reply: false } }]] });
+  const result = await runVoiceAi(client, "blah blah", context, [], runner().run);
+  assert.equal(result.type, "not_understood");
+  assert.equal(result.reply, NOT_UNDERSTOOD_REPLY);
+  const input = (seen.requests[0].body.input as Array<{ role?: string; content?: unknown }>).filter(item => item.role === "user");
+  assert.equal(input.at(-1)!.content, "blah blah", "no follow-up note");
+});
+
+check("in a follow-up, 'unclear' is quiet too", async () => {
+  const { client } = fakeClient({ rounds: [[say("Sorry, can you say that again?", "unclear")]] });
+  const result = await runVoiceAi(client, "so then the", { ...context, followUp: true }, [], runner().run);
+  assert.equal(result.type, "not_for_me");
+  assert.equal(result.reply, "");
+});
+
+check("not_for_me next to an action that ran: the action is reported", async () => {
+  const { client } = fakeClient({ rounds: [[{ name: "start_timer", args: { seconds: 600, label: "pasta" } }, { name: "say", args: { reply: "", kind: "not_for_me", expects_reply: false } }]] });
+  const { run, ran } = runner();
+  const result = await runVoiceAi(client, "set a timer for 10 minutes for the pasta", { ...context, followUp: true }, [], run);
+  assert.equal(ran.length, 1);
+  assert.equal(result.type, "done");
+  assert.ok(result.reply.length > 0);
 });
 
 check("the AI has its own per-household and server-wide limits", () => {

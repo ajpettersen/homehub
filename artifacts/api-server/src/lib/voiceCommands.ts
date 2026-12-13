@@ -299,7 +299,8 @@ function resolveClockTime(clock: ClockTime, day: "today" | "tomorrow", nowMinute
 
 export const GROCERY_ASK_MAX = 60;
 export const GROCERY_HELP_REPLY = "I can't change the grocery list from here, but I can ask a parent. Say it like \"add milk to the grocery list for\" and your name.";
-export const GROCERY_WHO_REPLY = "Who's asking? Say it again with your name, like \"add milk to the grocery list for Sam\".";
+// Answered with just a name in the follow-up listen (answerToWhosAsking in lib/voiceConversation.ts).
+export const GROCERY_WHO_REPLY = "Who's asking? Just say your name.";
 
 const GROCERY_LIST = String.raw`(?:the |our |my |a )?(?:grocery|groceries|shopping) list`;
 const GROCERY_PATTERNS: Array<[RegExp, (m: RegExpExecArray) => { item: string; person: string | null }]> = [

@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 export const PENDING_LOOKUP_MS = 60_000;
 export const PENDING_LOOKUP_MAX = 50;
 
-export type CommandBody = { heard: string; action: Record<string, unknown>; actions?: unknown[]; reply: string };
+export type CommandBody = { heard: string; action: Record<string, unknown>; actions?: unknown[]; reply: string; expectsReply?: boolean };
 
 const pending = new Map<string, { householdId: number; at: number; body: Promise<CommandBody> }>();
 

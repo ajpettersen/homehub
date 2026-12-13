@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
 import { wakeNote } from "@/lib/kioskWakeNote";
+import { onFalseWake, wakeHeard, wakePauseDue } from "@/lib/kioskWakeBurst";
 import { micStopped, noteChunkGap, noteMicSettings, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 
 // The wake word: the wall screen listens for the name a parent set in
@@ -47,8 +48,10 @@ const RETRY_MAX_MS = 5 * 60_000;
 /** How long the amber dot's note stays after a new reason starts or an empty spot is tapped. */
 const NOTE_SHOW_MS = 8_000;
 /**
- * Too many wakes (a TV saying something like the name) pause listening, so
- * false wakes can't use up the day's Talk budget and a tap still works.
+ * Too many false wakes (a TV saying something like the name) pause
+ * listening, so they can't use up the day's Talk budget; a tap still works.
+ * Only false wakes count (lib/kioskWakeBurst.ts), so a family talking to
+ * Homie never trips it; 20 wakes of any kind in 10 minutes still do.
  */
 const WAKE_BURST = 6;
 const WAKE_BURST_WINDOW_MS = 10 * 60_000;
@@ -112,9 +115,15 @@ export function useWakeWord({ busy, onWake, paired = true }: {
   const wakeRef = useRef(onWake);
   wakeRef.current = onWake;
   const nameRef = useRef<string | null>(null);
-  /** When recent wakes happened, for the burst pause. */
-  const recentWakes = useRef<number[]>([]);
   const [pausedUntil, setPausedUntil] = useState(0);
+  /** The latest wake's lift (above 1 is Eager, with the tighter burst rule). */
+  const burstLift = useRef(1);
+  useEffect(() => onFalseWake(() => {
+    const eager = burstLift.current > 1;
+    if (wakePauseDue(eager ? EAGER_WAKE_BURST : WAKE_BURST, WAKE_BURST_WINDOW_MS)) {
+      setPausedUntil(Date.now() + (eager ? EAGER_WAKE_BURST_PAUSE_MS : WAKE_BURST_PAUSE_MS));
+    }
+  }), []);
 
   // What to listen for. Rechecked every few minutes, so Settings changes
   // arrive without a reload; a failed check (401 before pairing, offline, a
@@ -240,13 +249,13 @@ export function useWakeWord({ busy, onWake, paired = true }: {
         } else if (message.type === "wake") {
           if (busyRef.current || kioskRingingOrChiming() || Date.now() < quietUntil) return;
           quietUntil = Date.now() + WAKE_COOLDOWN_MS;
-          const now = Date.now();
-          recentWakes.current = [...recentWakes.current.filter(at => now - at < WAKE_BURST_WINDOW_MS), now];
-          const eager = lift > 1;
-          if (recentWakes.current.length >= (eager ? EAGER_WAKE_BURST : WAKE_BURST)) {
-            recentWakes.current = [];
-            setPausedUntil(now + (eager ? EAGER_WAKE_BURST_PAUSE_MS : WAKE_BURST_PAUSE_MS));
+          wakeHeard();
+          // The backstop (lib/kioskWakeBurst.ts: so many wakes of any kind) is checked on every wake.
+          if (wakePauseDue(Number.POSITIVE_INFINITY, WAKE_BURST_WINDOW_MS)) {
+            setPausedUntil(Date.now() + WAKE_BURST_PAUSE_MS);
           }
+          // Checked once Talk says how this wake went (a false one may tip it).
+          burstLift.current = lift;
           // Chime first, before anything else happens.
           const heardAt = performance.now();
           void playChime("wake");

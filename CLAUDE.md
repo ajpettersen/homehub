@@ -550,19 +550,54 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     turned, regrouped or moved meanwhile; a volume or move from the Music tab
     forgets it (`forgetDuck`). A failed put-back is tried once more.
     A speaker whose volume can't be set is paused, as before.
-  - **A conversation**: after every reply it listens for the next thing
-    without the name, 5 s after an answer (or a reply that asks something),
-    3 s after an action (timer, reminder, chore), up to 5 turns; a follow-up
-    needs 0.25 s of unbroken talking before anything is sent. Nobody speaks:
-    it goes quiet and the sheet is gone. Starting or moving music doesn't
-    listen again (the music would stay lowered), unless the reply asks.
-  - **The sheet gets out of the way.** An action's sheet closes when its
-    confirmation has been said (1.5 s with sound off); an answer's goes into
-    the follow-up listen, shown only as the Talk button glowing "Anything
-    else?" plus the answer on a small card for 2–5 s; something that didn't
-    work stays about 4 s. Errors close after 7 s (microphone fixes 30 s) or a
-    tap anywhere. "Thanks", "that's all", "never mind" close everything with
-    a soft chime and send nothing.
+  - **A conversation, like a voice assistant in a car** (the owner's ask,
+    2026-12-13). After every reply, answer or action, it listens without
+    the name for 4.5 s counted from when it finished speaking, 7 s when the
+    reply asked or offered something ("Which room?", "Want me to…?", "Who's
+    asking? Say it again…", the AI's `say` with `expects_reply`, or words
+    that trailed off: `expectsReply` on every `/command` answer,
+    `lib/voiceConversation.ts`; the screen falls back to "ends in ?").
+    **Silence closes it**, quietly, so one question with no quick follow-up
+    ends right after the answer. Talking keeps it going: up to 8 follow-ups,
+    then only after replies that ask something, up to 20 (`MAX_FOLLOW_UPS`;
+    a long run of plain answers is more likely a TV being answered, and each
+    turn is a paid transcription and AI request); a follow-up needs 0.25 s of unbroken talking before
+    anything is sent. Starting or moving music doesn't listen again (the
+    music would stay lowered), unless the reply asks; nor while a camera is
+    up. A first version of this listened only after questions; real
+    follow-ups ("what about tomorrow") were then lost. On 17 scripted
+    exchanges (`dev/voice-conversation-sim.mjs`): main listened 72 s and
+    answered 7 room or TV lines aloud; this listens 87 s, answers none, and
+    hears all 6 real follow-ups.
+  - **Ending quietly.** Closing words (`closesConversation`,
+    `lib/kioskConversation.ts`: "thanks", "got it", "good night", "that's
+    it", "nope", "no thanks"…) close everything with a soft chime and send
+    nothing. A bare "ok", "cool" or "perfect" closes too, except right after
+    a reply that asked something, where it's an answer and goes to the server. "Stop" is not a
+    closing word (it stops the music). In a follow-up, talk plainly for
+    someone else ("Mom, …", "Dad!") or a TV's transcription noise ("thanks
+    for watching") closes with nothing sent (`notForScreen`, also right
+    after a wake); anything else
+    goes to `/command` with `followUp: true`, where words nothing
+    understands (pattern or AI, including its "unclear") and the AI's own
+    `say` kind `not_for_me` come back as `not_for_me` with an empty reply:
+    nothing moderated, said or remembered. If those words needed the AI and
+    it couldn't run (down, or the day's cap), it says "Sorry, I can't answer
+    that right now" instead, since it may have been a real question. A
+    follow-up that transcribes to nothing (a clatter) closes quietly too.
+    In a follow-up the AI's last user
+    message starts with a fixed note that it was heard without the name.
+    `not_for_me` next to an action that ran says the action's results.
+    "Who's asking?" answered with just a name ("Holden") is the grocery ask
+    again with that name (`answerToWhosAsking`), pattern only; the question
+    is "Who's asking? Just say your name."
+  - **The sheet gets out of the way.** A reply goes into the follow-up
+    listen, shown only as the Talk button glowing "I'm listening" plus the
+    reply on a small card for 2–5 s. With no follow-up (music started, a
+    camera up, sound locked), an action's sheet closes when its confirmation
+    has been said (1.5 s with sound off), an answer's 2 s after; something
+    that didn't work stays about 4 s. Errors close after 7 s (microphone
+    fixes 30 s) or a tap anywhere.
   - **Then it shows what it did.** When the conversation is over and the
     sheet has closed, the screen switches to the tab for the last thing that
     worked (`lib/kioskVoiceTab.ts`): music and rooms → Music, timers and
@@ -773,11 +808,19 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   core). 10 and more woke on TV lines ("a homie of mine") 2–7 times in
   30 minutes whatever the threshold. A model trained with music and talk
   behind it is the real fix beyond that.
-- Six wakes within 10 minutes pause it for 15 (a TV saying something like
-  the name), so false wakes can't spend the day's Talk budget; a tap still
-  works. Eager is tighter (4 in 10 minutes pause it for 30), since TV talk
-  after a false wake is transcribed and answered like any request: a TV on
-  all evening still costs about 6 wakes an hour of the daily Talk limits. Browsers signed in to HomeHub (a parent's computer) never listen.
+- Six **false** wakes within 10 minutes pause it for 15 (a TV saying
+  something like the name), so they can't spend the day's Talk budget; a
+  tap still works. Eager is tighter (4 in 10 minutes pause it for 30),
+  since TV talk after a false wake is transcribed and answered like any
+  request. Only false wakes count (`lib/kioskWakeBurst.ts`, test
+  `test:kiosk-wake-burst`): nobody spoke, what followed wasn't words, the
+  TV's transcription noise or only a goodbye ("Thank you." is what
+  transcription makes of noise), or nothing understood it
+  (`not_understood`, `not_for_me`). Counting every wake paused the owner's
+  family mid-use (2026-12-13). A real request doesn't count, but doesn't
+  clear the false ones either: a TV whose lines sometimes get answered
+  would then never trip it. Backstop: 20 wakes of any kind in 10 minutes
+  pause it for 15. A failed request counts as neither. Browsers signed in to HomeHub (a parent's computer) never listen.
 - Its settings (`GET /api/kiosk/voice/wake`) are asked for once the screen
   is paired (`paired` on `useWakeWord`), again the moment it pairs without a
   reload (the Android app's first run got a 401 before pairing and then

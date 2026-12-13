@@ -17,6 +17,8 @@
     "test:kiosk-opus": "node ./test/kiosk-opus.test.mjs",
     "test:kiosk-wake-note": "node ./test/kiosk-wake-note.test.mjs",
     "test:voice-tab": "node ./test/voice-tab.test.mjs",
+    "test:kiosk-conversation": "node ./test/kiosk-conversation.test.mjs",
+    "test:kiosk-wake-burst": "node ./test/kiosk-wake-burst.test.mjs",
     "test:contact-import": "node ./test/contact-import.test.mjs",
     "test:workout-export": "node ./test/workout-export.test.mjs",
     "test:kiosk-hooks": "node ./test/kiosk-hooks.test.mjs",
