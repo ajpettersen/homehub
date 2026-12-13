@@ -1,4 +1,4 @@
-// House projects (Tasks → Projects & to-dos; migration 0101).
+// House projects (Tasks → Projects & to-dos; migration 0102).
 //
 // Every household gets one ready-made "House projects" to-do list, made the
 // first time the Tasks page asks for its lists and never again
@@ -38,7 +38,7 @@ export const VOICE_PROJECTS_MAX = 15;
 /** The migration hasn't been applied: steps and notes can't be saved yet. */
 export class ProjectsNeedMigration extends Error {
   constructor() {
-    super("Migration 0101 hasn't been applied");
+    super("Migration 0102 hasn't been applied");
     this.name = "ProjectsNeedMigration";
   }
 }

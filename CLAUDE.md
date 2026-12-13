@@ -2075,7 +2075,7 @@ Kids page. The sidebar label stays "Tasks". Nothing here is on the wall
 screen.
 
 - **House projects** (`lib/houseProjects.ts`, `components/tasks/Projects.tsx`,
-  migration 0101): every household gets one ready-made "House projects"
+  migration 0102): every household gets one ready-made "House projects"
   to-do list, made the first time `GET /todo-lists` runs and never again
   (`todo_project_lists`, one row per household, plus an advisory lock). The
   list always comes first and can't be deleted (409). Its items are projects:
@@ -2084,7 +2084,7 @@ screen.
 - Steps (`todo_item_steps`, at most 50 per item, 200 characters each) and
   notes (`todo_item_notes`, 4,000 characters) work on any to-do item ("Add
   steps" on ordinary lists). They live in their own tables so `todo_lists` and
-  `todo_items` are unchanged: before 0101 is applied the page works as before,
+  `todo_items` are unchanged: before 0102 is applied the page works as before,
   with no House projects list, and step/notes writes answer 503. Routes:
   `/todo-items/:id/project`, `/todo-items/:id/notes`, `/todo-items/:id/steps`,
   `/todo-steps/:id`, same access rule as items (household, plus the list's

@@ -1,4 +1,4 @@
-// House projects (migration 0101, lib/houseProjects.ts): which list is the
+// House projects (migration 0102, lib/houseProjects.ts): which list is the
 // household's ready-made "House projects" list, plus steps and notes on any
 // to-do item. Kept in their own tables so todo_lists/todo_items are unchanged.
 import { pgTable, serial, text, integer, boolean, timestamp } from "drizzle-orm/pg-core";

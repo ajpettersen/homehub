@@ -1,7 +1,7 @@
 // House projects (src/lib/houseProjects.ts), against a real Postgres: a
 // throwaway schema built inside a transaction that is rolled back, so the
 // database the test points at is left untouched. Covers the page working
-// before migration 0101, the ready-made list made once, steps and notes, the
+// before migration 0102, the ready-made list made once, steps and notes, the
 // access rules the routes use, a project owner being an adult, and the voice
 // read seeing the House projects list only.
 // Run: pnpm --filter @workspace/api-server run test:house-projects
@@ -35,7 +35,7 @@ import { formatProjects } from "../src/lib/voiceHouseholdReads";
 
 class Rollback extends Error {}
 const schemaName = `house_projects_test_${crypto.randomUUID().replaceAll("-", "")}`;
-const migration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0101_house_projects.sql"), "utf8");
+const migration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0102_house_projects.sql"), "utf8");
 const TODAY = "2026-12-13";
 
 try {

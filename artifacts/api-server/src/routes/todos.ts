@@ -548,7 +548,7 @@ router.delete("/todo-items/:id", async (req, res) => {
 
 // ---------------------------------------------------------------------------
 // Projects: steps and notes on a to-do item (lib/houseProjects.ts, migration
-// 0101). The same access rule as the item itself: its list is in the
+// 0102). The same access rule as the item itself: its list is in the
 // household and, when it has a property, that property is the person's.
 
 const NEEDS_MIGRATION = { error: "Projects aren't set up on this server yet. Try again after the next update." };
