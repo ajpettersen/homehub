@@ -6,14 +6,15 @@
 // often doesn't list a Sonos room that hasn't played lately, so "play music in
 // the Sport Court" got "I can't see the Sport Court right now."
 //
-// Now: the rooms Sonos listed last time (getSonosState keeps them through an
-// outage), plus the rooms the wall screen app's relay sees on the home network
-// (same Sonos player ids). And when a room still isn't there, voice says why,
-// plainly: the room is off or asleep (Sonos listed it before), or Sonos
-// couldn't be reached at all.
+// Now voice matches the place against the rooms Sonos listed last time
+// (getSonosState keeps them through an outage); while Sonos is out it plays
+// there only through the wall screen app's relay, and otherwise says Sonos
+// isn't answering. When a room still isn't there, voice says why, plainly: the
+// room is off or asleep (Sonos listed it before), or Sonos can't be reached.
+// Only Sonos's own room names are used: the relay's names come from the tablet
+// and are shown only in Settings.
 
 import { placeFit, spokenPlace } from "./musicPlaces";
-import type { SonosGroupState, SonosState } from "./kioskSonos";
 
 /** How long a room Sonos once listed is remembered (in memory only), to say "off or asleep" rather than "can't see". */
 const REMEMBER_MS = 30 * 24 * 60 * 60_000;
@@ -40,32 +41,14 @@ export function forgetSonosRooms(householdId: number): void {
 }
 
 /**
- * Sonos's rooms, plus any the relay sees that Sonos's list doesn't have (each on its own, idle:
- * that's all that's known about it). The relay's room ids are Sonos's own player ids.
- */
-export function withRelayRooms(state: SonosState, relay: Array<{ uuid: string; name: string }>): SonosState {
-  const missing = relay.filter(room => !state.rooms.some(known => known.id === room.uuid || known.name.toLowerCase() === room.name.toLowerCase()));
-  if (missing.length === 0) return state;
-  const groups: SonosGroupState[] = missing.map(room => ({
-    id: room.uuid, name: room.name, coordinatorId: room.uuid, roomIds: [room.uuid],
-    playback: "idle", volume: null, nowPlaying: null, playModes: null,
-  }));
-  return {
-    rooms: [...state.rooms, ...missing.map(room => ({ id: room.uuid, name: room.name, groupId: room.uuid }))],
-    groups: [...state.groups, ...groups],
-  };
-}
-
-/**
  * What to say when a place someone named isn't among the rooms and speakers right now, if there's
  * something better than "I can't see it": a room Sonos listed before is off or asleep; with no
- * answer from Sonos at all, say that. Null: nothing better to say.
+ * room list from Sonos, why (`sonosDown`: not answering, or a parent must reconnect). Null: nothing better.
  */
-export function missingRoomReply(spoken: string, remembered: string[], sonosReached: boolean): string | null {
+export function missingRoomReply(spoken: string, remembered: string[], sonosDown: string | null): string | null {
   const room = remembered.find(name => placeFit(spoken, name) === "exact");
   if (room) return `${capitalize(spokenPlace([room]))} speaker is off or asleep right now. Check that it has power and Wi-Fi, then try again.`;
-  if (!sonosReached) return "I couldn't reach Sonos just now, so I can't find that room. Try again in a moment.";
-  return null;
+  return sonosDown;
 }
 
 function capitalize(text: string): string {

@@ -30,7 +30,7 @@ import { spotifySpeakerForRoom } from "./musicPlaces";
 import { forgetSpotifySpeakers, rememberSpotifySpeakers, rememberedSpeakerFor } from "./spotifySpeakerMemory";
 import { noteVoiceNames } from "./voiceVocabulary";
 import { mergeRelayGroups, noteRelayPlayModes, relayGroups } from "./sonosRelayNowPlaying";
-import { rememberSonosRooms } from "./voiceSonosRooms";
+import { forgetSonosRooms, rememberSonosRooms } from "./voiceSonosRooms";
 
 const STATE_FRESH_MS = 3_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
@@ -605,6 +605,7 @@ export function forgetSpotifyWake(householdId: number): void {
 
 export function forgetRoomSpeakers(householdId: number): void {
   forgetSpotifySpeakers(householdId);
+  forgetSonosRooms(householdId);
 }
 
 /** Why the last wake didn't make Spotify see the room (for the reply and the logs; no names). */
