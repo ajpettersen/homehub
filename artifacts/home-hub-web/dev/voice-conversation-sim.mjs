@@ -25,6 +25,8 @@ const SCRIPTS = [
   { name: "'Which room?' → room", heard: "play the Moana soundtrack", reply: "Which room, the kitchen or the patio?", doing: false, next: { say: "The kitchen", for: "screen" } },
   { name: "'Did you mean…?' → kid to dad", heard: "play holey's playlist", reply: "Did you mean Hailey's or Holden's?", doing: false, next: { say: "Dad, where's my shoe?", for: "room" } },
   { name: "'Which room?' → TV", heard: "play some music", reply: "Which room?", doing: false, next: { say: "the forecast calls for snow on Tuesday", for: "room", ai: "not_for_me" } },
+  { name: "answer, real follow-up question", heard: "what's for dinner", reply: "Tacos tonight.", doing: false, next: { say: "what about tomorrow", for: "screen" } },
+  { name: "timer, then another", heard: "set a timer for 10 minutes", reply: "Okay, 10 minutes.", doing: true, next: { say: "and one for 20 minutes for the rice", for: "screen" } },
   { name: "cut off mid-request", heard: "set a timer for the pasta and", reply: "Okay, a timer for the pasta.", doing: true, next: { say: "a reminder to drain it at 6", for: "screen" } },
 ];
 
@@ -44,13 +46,25 @@ function oldRule(script) {
   return out;
 }
 
-function newRule(script) {
+function asksOnlyRule(script) {
+  // #157 as first written: listen only when the reply asks or offers something.
   const listens = expectsReply(script.reply, script.heard) && !(script.startsMusic && !/\?\s*$/.test(script.reply));
-  const out = { window: listens ? 5 : 0, answeredRoom: 0, paid: 0, keptReal: 0, closedQuietly: 0 };
+  return follow(script, listens ? 5 : 0, listens);
+}
+
+function carRule(script) {
+  // Now: after every reply (not when music just started, unless it asks), 4.5 s, 7 s after a question.
+  const asks = expectsReply(script.reply, script.heard);
+  const listens = !script.startsMusic || asks;
+  return follow(script, listens ? (asks ? 7 : 4.5) : 0, listens, asks);
+}
+
+function follow(script, window, listens, asks = true) {
+  const out = { window, answeredRoom: 0, paid: 0, keptReal: 0, closedQuietly: 0 };
   if (!listens || !script.next) return out;
   const { say, for: target, ai } = script.next;
   out.paid += 1; // transcription
-  if (closesConversation(say, true) || notForScreen(say)) { out.closedQuietly = target !== "screen" ? 1 : 0; return out; }
+  if (closesConversation(say, asks) || notForScreen(say)) { out.closedQuietly = target !== "screen" ? 1 : 0; return out; }
   out.paid += 1; // /command
   if (target === "screen") out.keptReal = 1;
   else if (ai === "not_for_me") out.closedQuietly = 1; // the server's AI or "not understood in a follow-up": nothing said
@@ -59,16 +73,19 @@ function newRule(script) {
 }
 
 const sum = rows => rows.reduce((total, row) => Object.fromEntries(Object.keys(row).map(key => [key, (total[key] ?? 0) + row[key]])), {});
-console.log("script".padEnd(34), "old: window s / room answered / paid", "  new: window s / room answered / paid");
-const oldRows = [], newRows = [];
+const RULES = [["main (every reply)", oldRule], ["#157 v1 (asks only)", asksOnlyRule], ["car-style (now)", carRule]];
+console.log("window s / room answered / paid calls / real answers heard / closed quietly");
+console.log("script".padEnd(34), ...RULES.map(([name]) => name.padEnd(22)));
+const rows = RULES.map(() => []);
 for (const script of SCRIPTS) {
-  const o = oldRule(script), n = newRule(script);
-  oldRows.push(o); newRows.push(n);
-  console.log(script.name.padEnd(34), `${o.window} / ${o.answeredRoom} / ${o.paid}`.padEnd(38), `${n.window} / ${n.answeredRoom} / ${n.paid}`);
+  const cells = RULES.map(([, rule], i) => { const r = rule(script); rows[i].push(r); return `${r.window} / ${r.answeredRoom} / ${r.paid} / ${r.keptReal} / ${r.closedQuietly}`.padEnd(22); });
+  console.log(script.name.padEnd(34), ...cells);
 }
-const o = sum(oldRows), n = sum(newRows);
 const realAnswers = SCRIPTS.filter(script => script.next?.for === "screen").length;
-console.log(`\n${SCRIPTS.length} exchanges. Mic open after replies: old ${o.window} s, new ${n.window} s.`);
-console.log(`Room talk or TV answered out loud: old ${o.answeredRoom}, new ${n.answeredRoom}.`);
-console.log(`Paid calls after the reply (transcription + command): old ${o.paid}, new ${n.paid}.`);
-console.log(`Real answers to the screen's question still heard: old ${o.keptReal}/${realAnswers}, new ${n.keptReal}/${realAnswers}.`);
+console.log(`\n${SCRIPTS.length} exchanges (${realAnswers} with a real follow-up).`);
+for (const [i, [name]] of RULES.entries()) {
+  const t = sum(rows[i]);
+  console.log(`${name.padEnd(22)} mic open ${t.window} s, room/TV answered aloud ${t.answeredRoom}, paid calls ${t.paid}, real follow-ups heard ${t.keptReal}/${realAnswers}`);
+}
+// A long back-and-forth (someone keeps talking): turns before it stops listening without the name.
+console.log(`A 12-turn back-and-forth: main stops after 6 turns (5 follow-ups), #157 v1 after the first reply that doesn't ask, car-style after 21 (20 follow-ups).`);

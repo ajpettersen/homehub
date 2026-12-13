@@ -6,6 +6,7 @@ import { earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
 import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { closesConversation, notForScreen, replyExpectsAnswer } from "@/lib/kioskConversation";
+import { wakeTurnWas } from "@/lib/kioskWakeBurst";
 import { noteTurnStart, noteWakeTiming, openMicrophone, recentWake, recordSharedMic, sharedMicLive, wakeStats } from "@/lib/kioskMic";
 import { KioskCameraHost, kioskCameraOpen, showCameraFromVoice } from "./KioskCameraView";
 
@@ -39,18 +40,23 @@ const RESULT_CLOSE_MS = 8_000;
 const ACTION_CLOSE_MS = 1_500;
 /** After an answer is spoken: a moment to read it. */
 const ANSWER_LINGER_MS = 2_000;
-// A conversation: after a reply that asks or offers something ("Which
-// room?", "Want me to…?"), or when they trailed off ("…and also"), it keeps
-// listening a few seconds for the answer, no wake name needed. A complete
-// answer or an action that worked ends it: the name or a tap starts a new one.
-// It also ends, quietly, on closing words ("thanks", "got it"), on talk that
-// isn't for it, when nobody speaks, or after MAX_FOLLOW_UPS turns.
-// (lib/kioskConversation.ts; the server's lib/voiceConversation.ts decides
-// whether a reply expects an answer.)
-/** After a reply that expects an answer: how long to wait for someone to speak. */
-const FOLLOW_UP_MS = 5_000;
-/** Follow-ups in a row before it goes quiet and waits for the name again. */
-const MAX_FOLLOW_UPS = 5;
+// A conversation, like a voice assistant in a car: after every reply it
+// listens a few seconds more, no wake name needed, counted from when it
+// finished speaking. Silence closes it quietly, so one question with no quick
+// follow-up ends right after the answer; talking keeps it going (the server
+// keeps the last exchanges). Goodbyes ("thanks", "bye", "good night") close
+// it with a soft chime, and talk in the window that isn't for the screen
+// (people talking to each other, the TV) closes it quietly instead of being
+// answered (lib/kioskConversation.ts; the server's lib/voiceConversation.ts
+// says whether a reply asked something, which gets a longer window).
+/** After a reply: how long to wait for someone to speak. */
+const FOLLOW_UP_MS = 4_500;
+/** After a reply that asks or offers something ("Which room?", "Want me to…?"): a little longer to answer. */
+const FOLLOW_UP_ASKS_MS = 7_000;
+/** Follow-ups in a row before it goes quiet and waits for the name again: enough for a real back-and-forth. */
+const MAX_FOLLOW_UPS = 20;
+/** Starting or moving music: don't hold it down waiting for more, just let it play (unless the reply asks). */
+const STARTS_MUSIC = /^(music\.(playlist|more)|rooms\.)/;
 /** In a follow-up, this much loud sound counts as someone talking (a door bang doesn't). */
 const FOLLOW_UP_SPEECH_MS = 250;
 /** "Turn it off in 20 minutes": when the screen pauses the music (ms since the epoch). */
@@ -247,6 +253,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
   /** Everything done in this conversation, so a paused song isn't restarted over a new one. */
   const conversationActions = useRef<VoiceAction[]>([]);
   const followUps = useRef(0);
+  /** The last reply asked or offered something, so a bare "okay" now is an answer. */
+  const lastAsked = useRef(false);
   const listenRef = useRef<(options?: { followUp?: string; windowMs?: number }) => Promise<void>>(async () => undefined);
   const closeRef = useRef<() => void>(() => undefined);
   const timers = useRef(timerControls);
@@ -331,16 +339,19 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     void said.then(async () => {
       // Started over (the name again, a tap) or closed meanwhile: that takes over.
       if (cancelled.current || run.current !== myRun) return;
-      // A conversation: listen a few seconds more, no name needed, only when
-      // the reply asked or offered something (or they trailed off). A complete
-      // answer or a finished action ends it, so the room's talk isn't answered.
-      // Never while a camera is up: whatever the room says next isn't for the screen, and the view stays.
-      if (next.kind === "result" && next.expects && !kioskCameraOpen() && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
+      // A conversation: after every reply, listen a few seconds more (from
+      // when it finished speaking), no name needed; silence ends it.
+      // Not after music starts (unless it asks something): that's the point, let it play.
+      const startedMusic = actions.some(item => STARTS_MUSIC.test(item.type)
+        || (item.type === "music.control" && (item.command === "play" || item.command === "resume")));
+      lastAsked.current = next.kind === "result" && next.expects === true;
+      // Nor while a camera is up: whatever the room says next isn't for the screen, and the view stays.
+      if (next.kind === "result" && (!startedMusic || next.expects) && !kioskCameraOpen() && followUps.current < MAX_FOLLOW_UPS && !kioskAudioLocked()) {
         // Let the room's echo of the last word die down first.
         while (kioskMakingSound()) await new Promise(resolve => window.setTimeout(resolve, 100));
         if (cancelled.current || run.current !== myRun) return;
         followUps.current += 1;
-        await listenRef.current({ followUp: next.reply, windowMs: FOLLOW_UP_MS });
+        await listenRef.current({ followUp: next.reply, windowMs: next.expects ? FOLLOW_UP_ASKS_MS : FOLLOW_UP_MS });
         return;
       }
       if (next.kind === "result") {
@@ -441,8 +452,11 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       const text = (transcript?.text ?? "").trim();
       // Heard without the name, right after a reply that asked something.
       const inFollowUp = followUps.current > 0;
+      // How the turn after a wake went, for the "woke too often" pause (only false wakes count).
+      const wakeTurn = (outcome: "false" | "real") => { if (fromWake.current && !inFollowUp) wakeTurnWas(outcome); };
       if (!text && fromWake.current && followUps.current === 0) {
         // Woken by mistake, and what followed wasn't words: go quiet.
+        wakeTurn("false");
         closeRef.current();
         return;
       }
@@ -453,14 +467,17 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       if (stale()) return;
       // "Thanks", "got it", "good night": the conversation is over. Nothing to send.
       // ("Pause the music, thanks" is a command; after a question a bare "okay" is an answer.)
-      if (closesConversation(text, inFollowUp)) {
+      // (Neither a false nor a real wake: transcription makes "Thank you." of noise.)
+      if (closesConversation(text, inFollowUp && lastAsked.current)) {
         closeRef.current();
         void playChime("bye");
         return;
       }
       // In a follow-up, talk that's plainly for someone else ("Mom, can I…") or
       // the TV: end it quietly, nothing sent, nothing said.
-      if (inFollowUp && notForScreen(text)) {
+      // Right after a wake too: a TV's "thanks for watching" isn't a request.
+      if ((inFollowUp || fromWake.current) && notForScreen(text)) {
+        wakeTurn("false");
         closeRef.current();
         return;
       }
@@ -487,9 +504,12 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       }
       // Not for the screen (the server or its AI decided, in a follow-up): end quietly.
       if (result.action.type === "not_for_me") {
+        wakeTurn("false");
         closeRef.current();
         return;
       }
+      // Nothing understood it: after a wake, most likely a false one. Anything else was a real request.
+      wakeTurn(result.action.type === "not_understood" ? "false" : "real");
       // Looking something up online: say "Let me look that up" now, then wait
       // for the answer, which is said after it (speak() queues), never over it.
       if (result.action.type === "lookup" && typeof result.action.pending === "string") {
@@ -667,6 +687,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       if (gaveUp.current || !clip) {
         kept?.controller.abort();
         // Nobody followed up, or nobody spoke after the name (a false wake): go quiet, like a smart speaker does.
+        if (wake && !followUp) wakeTurnWas("false");
         if (followUp || wake) {
           setPhase({ kind: "idle" });
           showPendingTab();
