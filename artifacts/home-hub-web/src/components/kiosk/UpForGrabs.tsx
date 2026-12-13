@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Hand, Loader2, Star, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import type { KioskKid } from "./KidRequests";
+import { personStyle } from "@/lib/personColors";
+import { useDotLabel } from "./personDots";
 
 // "Up for grabs": bonus chores a parent posted in the app. A kid taps one and
 // picks their name, and the server gives them their own copy, due today, to
@@ -41,9 +43,11 @@ type Step =
   | { kind: "done"; posting: KioskPosting; kid: KioskKid };
 
 function KidDot({ kid }: { kid: KioskKid }) {
+  // Letters that tell kids apart (personDots.ts), readable on any colour (personStyle).
+  const label = useDotLabel(kid.name, kid.initials);
   return (
-    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-xl font-semibold text-white" style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
-      {kid.initials ?? kid.name.charAt(0)}
+    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-xl font-semibold" style={personStyle(kid.color)} aria-hidden="true">
+      {label}
     </span>
   );
 }

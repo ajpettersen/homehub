@@ -3,8 +3,9 @@
  * reminder for today or tomorrow, and a grocery request that joins a real
  * list only when a parent approves it in the app. The kid picks their name;
  * the server checks that the name is a child of this household, that the text
- * is short plain words, that OpenAI moderation passes (failing closed), and
- * the daily caps.
+ * is short plain words, that OpenAI moderation passes (failing closed: when it
+ * can't answer, nothing is saved and the screen hears "try again in a bit",
+ * never "different words"), and the daily caps.
  */
 import { and, count, eq, gte, inArray, sql } from "drizzle-orm";
 import {
@@ -19,7 +20,7 @@ import { openai } from "@workspace/integrations-openai-ai-server";
 import { addMaintenanceDays } from "./maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput } from "./reminders";
 import { countLiveReminders } from "../routes/reminders";
-import { SCREEN_REQUEST_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot, type LimitRule } from "./voiceLimits";
+import { SCREEN_REQUEST_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot, voiceSlotFree, type LimitRule } from "./voiceLimits";
 import { isFlagged, type VoiceAiClient } from "./voiceAi";
 import { REMINDER_DAYS_AHEAD } from "./voiceCommands";
 import { householdOfProperty, storeForNewItem } from "./groceryStoreMemory";
@@ -56,20 +57,29 @@ export function cleanScreenText(value: unknown, max: number): string | null {
   return text;
 }
 
+/** True when moderation flags the text. Throws when moderation can't answer. */
 export type Moderator = (texts: string[]) => Promise<boolean>;
 
-/** OpenAI moderation (free). Any failure counts as flagged: nothing unchecked is saved. */
-export const moderateScreenText: Moderator = async texts => {
-  try {
-    const client: Pick<VoiceAiClient, "moderations"> = {
-      moderations: { create: (body, options) => openai.moderations.create(body, options) },
-    };
-    // Only moderation is used here; the Responses half is never called.
-    return await isFlagged(client as VoiceAiClient, texts);
-  } catch {
-    return true;
-  }
+/**
+ * OpenAI moderation (free). A failure throws: the caller saves nothing and
+ * says "try again in a bit" (as the message board does, lib/kioskNotes.ts),
+ * rather than blaming the kid's words.
+ */
+export const moderateScreenText: Moderator = texts => {
+  const client: Pick<VoiceAiClient, "moderations"> = {
+    moderations: { create: (body, options) => openai.moderations.create(body, options) },
+  };
+  // Only moderation is used here; the Responses half is never called.
+  return isFlagged(client as VoiceAiClient, texts);
 };
+
+/** Moderation's answer, or null when it couldn't give one. */
+function moderated(moderate: Moderator, texts: string[]): Promise<boolean | null> {
+  // Through a promise first, so even an error thrown before moderation starts is "couldn't answer".
+  return Promise.resolve().then(() => moderate(texts)).then(flagged => flagged === true, () => null);
+}
+
+const CANT_CHECK = "The screen can't check words right now. Try again in a little while.";
 
 async function findKid(ex: Executor, householdId: number, memberId: number, anyRole = false) {
   // anyRole: a parent or a child (voice asks); otherwise children only.
@@ -108,6 +118,8 @@ export async function addKidReminder(
   args: { householdId: number; memberId: number; title: unknown; day: unknown; time: unknown; today: string },
   moderate: Moderator = moderateScreenText,
   limits: LimitRule[] = SCREEN_REQUEST_LIMITS,
+  ex: Executor = db,
+  daily: LimitRule[] = VOICE_REMINDER_LIMITS,
 ): Promise<KidReminderResult> {
   const offset = kidReminderDayOffset(args.day);
   if (offset === null) return { ok: false, status: 400, error: "Pick a day this week." };
@@ -116,28 +128,35 @@ export async function addKidReminder(
   const onDate = addMaintenanceDays(args.today, offset);
   const parsed = parseReminderInput({ title, time: args.time, onDate, days: 0, familyMemberId: args.memberId }, null);
   if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
-  // Every attempt counts, flagged or not, before the (paid-account) moderation
-  // call, so a screen can't loop it. Shares voice's 10-a-day reminder allowance.
+  // Every attempt counts against the screen's limits, before the
+  // (paid-account) moderation call, so a screen can't loop it.
   if (!takeVoiceSlot(limits, args.householdId)) {
     return { ok: false, status: 429, error: "Slow down a little and try again in a minute." };
   }
-  if (!takeVoiceSlot(VOICE_REMINDER_LIMITS, args.householdId)) {
+  // The day's allowance (shared with voice, 10 a day) is checked now but only
+  // used once moderation has answered: a moderation outage doesn't eat it.
+  if (!voiceSlotFree(daily, args.householdId)) {
     return { ok: false, status: 429, error: "That's enough new reminders for today. A parent can add more in the app." };
   }
   // Moderation is the slow part (a call to OpenAI): the database checks run
   // alongside it rather than one after another. Nothing is saved until all
   // of them pass.
   const [flagged, kid, live] = await Promise.all([
-    moderate([title]),
-    findKid(db, args.householdId, args.memberId),
-    countLiveReminders(args.householdId, args.today),
+    moderated(moderate, [title]),
+    findKid(ex, args.householdId, args.memberId),
+    countLiveReminders(args.householdId, args.today, ex),
   ]);
   if (!kid) return { ok: false, status: 404, error: "Pick your name again." };
+  if (flagged === null) return { ok: false, status: 503, error: CANT_CHECK };
+  // A flagged try uses the allowance too, so words can't be probed for free.
+  if (!takeVoiceSlot(daily, args.householdId)) {
+    return { ok: false, status: 429, error: "That's enough new reminders for today. A parent can add more in the app." };
+  }
   if (flagged) return { ok: false, status: 422, error: "That one can't go on the screen. Try different words." };
   if (live >= MAX_REMINDERS) {
     return { ok: false, status: 409, error: "The reminder list is full. Ask a parent to clear some." };
   }
-  const [created] = await db.insert(kioskRemindersTable)
+  const [created] = await ex.insert(kioskRemindersTable)
     .values({ ...parsed.value, householdId: args.householdId, source: "screen" })
     .returning({ id: kioskRemindersTable.id });
   return { ok: true, id: created.id, onDate, title };
@@ -161,8 +180,10 @@ export async function requestGroceryItem(
     return { ok: false, status: 429, error: "Slow down a little and try again in a minute." };
   }
   // The kid lookup runs alongside moderation (the slow, paid call).
-  const [flagged, kid] = await Promise.all([moderate([text]), findKid(ex, args.householdId, args.memberId, args.anyMember === true)]);
+  const [flagged, kid] = await Promise.all([moderated(moderate, [text]), findKid(ex, args.householdId, args.memberId, args.anyMember === true)]);
   if (!kid) return { ok: false, status: 404, error: "Pick your name again." };
+  // Moderation couldn't answer: nothing saved, so the day's asks aren't used.
+  if (flagged === null) return { ok: false, status: 503, error: CANT_CHECK };
   if (flagged) return { ok: false, status: 422, error: "That one can't go on the list. Try different words." };
   // Count and insert under a per-household lock, so requests sent at once
   // can't all pass the caps.

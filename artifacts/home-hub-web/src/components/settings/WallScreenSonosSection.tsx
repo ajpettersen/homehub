@@ -3,6 +3,7 @@ import { AlertTriangle, Loader2, Speaker, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SonosSpotifyCheck } from "./SonosSpotifyCheck";
 import { SonosRelaySection } from "./SonosRelaySection";
+import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface SonosConnection {
   appConfigured: boolean;
@@ -75,6 +76,7 @@ export function WallScreenSonosSection() {
         throw new Error(body?.error ?? "Couldn't disconnect Sonos.");
       }
       await load();
+      connectionsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't disconnect Sonos.");
     } finally {

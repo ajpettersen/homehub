@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ThermostatList, useThermostats } from "@/components/thermostats/Thermostats";
 import { ThermostatAlertSettings } from "@/components/thermostats/ThermostatAlerts";
 import { EcobeeConnectCard } from "@/components/settings/EcobeeConnectCard";
+import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface HoneywellConnection {
   appConfigured: boolean;
@@ -76,6 +77,7 @@ export function ThermostatsSection() {
         throw new Error(body?.error ?? "Couldn't disconnect Honeywell.");
       }
       await Promise.all([load(), reload()]);
+      connectionsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't disconnect Honeywell.");
     } finally {

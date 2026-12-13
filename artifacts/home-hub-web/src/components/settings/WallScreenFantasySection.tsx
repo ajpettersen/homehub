@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, KeyRound, Link as LinkIcon, Loader2, Plus, Search, Trash2, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface FantasyTeamOption { id: number; name: string; abbrev: string; owners: string[] }
 interface FantasyLeague {
@@ -29,6 +30,8 @@ async function send(url: string, method: string, body?: unknown): Promise<{ ok: 
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  // Any change to the ESPN account can clear (or raise) the reconnect banner.
+  if (response.ok && method !== "GET") connectionsChanged();
   return { ok: response.ok, body: await response.json().catch(() => null) as Record<string, unknown> | null };
 }
 

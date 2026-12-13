@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertCircle, BellPlus, Check, ChevronLeft, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { personStyle } from "@/lib/personColors";
 import { usePointsLineRoom } from "./KioskPoints";
+import { useDotLabel } from "./personDots";
 
 // Things a kid adds at the wall screen: their own reminder for a day in the
 // coming week, and a grocery request a parent approves in the app before it joins
@@ -23,13 +25,14 @@ type Mode = "reminder" | "grocery";
 const DAYS_AHEAD = 6;
 const FAILED_SHOWN_MS = 60_000;
 
-// ── Sending without waiting ────────────────────────────────────────────────
+// ── Sending ────────────────────────────────────────────────────────────────
 // The server moderates every request (a call to OpenAI) before saving it,
-// which takes a second or two. The kid shouldn't wait for that: the sheet
-// says "Sent!" at once, a grocery ask counts as waiting straight away, and
-// the request finishes in the background. Only if the server says no does a
-// quiet note appear (reminders on the Kids tab's Chores line, grocery asks on
-// its Grocery line).
+// which takes a second or two. The sheet waits for that ("Sending…") and says
+// "Sent!" only once it's saved; if the server says no, the reason shows in the
+// sheet so the kid can change it or try again. A grocery ask counts as waiting
+// while it's on its way. If the sheet was closed before the answer came, a
+// refusal becomes a quiet note instead (reminders on the Kids tab's Chores
+// line, grocery asks on its Grocery line).
 
 interface OutboxItem { id: number; mode: Mode; kidName: string; text: string; failed: string | null }
 let outbox: OutboxItem[] = [];
@@ -49,14 +52,21 @@ function dropFromOutbox(id: number) {
   setOutbox(outbox.filter(item => item.id !== id));
 }
 
-function sendKidRequest(mode: Mode, kid: KioskKid, text: string, body: Record<string, unknown>, onSent: () => void) {
+/**
+ * Sends a request and resolves with null once it's saved, or the reason it
+ * wasn't. `stillShown()` says whether the sheet is there to show the reason;
+ * when it isn't, the refusal becomes a quiet note.
+ */
+function sendKidRequest(mode: Mode, kid: KioskKid, text: string, body: Record<string, unknown>, onSent: () => void, stillShown: () => boolean): Promise<string | null> {
   const id = nextOutboxId++;
   setOutbox([...outbox, { id, mode, kidName: kid.name, text, failed: null }]);
   const fail = (message: string) => {
+    if (stillShown()) { dropFromOutbox(id); return message; }
     setOutbox(outbox.map(item => (item.id === id ? { ...item, failed: message } : item)));
     window.setTimeout(() => dropFromOutbox(id), FAILED_SHOWN_MS);
+    return message;
   };
-  fetch(mode === "reminder" ? "/api/kiosk/kid-reminders" : "/api/kiosk/grocery-requests", {
+  return fetch(mode === "reminder" ? "/api/kiosk/kid-reminders" : "/api/kiosk/grocery-requests", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -64,10 +74,10 @@ function sendKidRequest(mode: Mode, kid: KioskKid, text: string, body: Record<st
     if (response.ok) {
       dropFromOutbox(id);
       onSent();
-      return;
+      return null;
     }
     const answer = await response.json().catch(() => null) as { error?: string } | null;
-    fail(answer?.error ?? "Couldn't save. Try again.");
+    return fail(answer?.error ?? "Couldn't save. Try again.");
   }).catch(() => fail("No connection. Try again in a moment."));
 }
 
@@ -89,9 +99,11 @@ function FailedNote({ item, iconOnly }: { item: OutboxItem; iconOnly: boolean })
 }
 
 function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
+  // Two letters when another kid shares the initial (personDots.ts); the text colour that reads on theirs.
+  const label = useDotLabel(kid.name, kid.initials);
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold text-white ${size}`} style={{ backgroundColor: kid.color || "#9ca3af" }} aria-hidden="true">
-      {kid.initials ?? kid.name.charAt(0)}
+    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size}`} style={personStyle(kid.color)} aria-hidden="true">
+      {label}
     </span>
   );
 }
@@ -234,6 +246,10 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
   mode: Mode; kids: KioskKid[]; waiting: KioskGroceryRequest[]; compact: boolean; onClose: () => void; onDone: () => void;
 }) {
   const [step, setStep] = useState<Step>(() => kids.length === 1 ? { kind: "write", kid: kids[0] } : { kind: "who" });
+  // Why the server said no. It takes the title's place, so the sheet never grows
+  // or moves (and stays clear of the on-screen keyboard).
+  const [refused, setRefused] = useState<string | null>(null);
+  useEffect(() => setRefused(null), [step]);
 
   useEffect(() => {
     if (step.kind !== "done") return;
@@ -264,6 +280,12 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
               <ChevronLeft className="h-6 w-6" />
             </button>
           )}
+          {step.kind === "write" && refused ? (
+            <p role="alert" className="flex min-w-0 flex-1 items-center gap-3 text-lg font-semibold leading-7 text-destructive">
+              <AlertCircle className="h-9 w-9 shrink-0" aria-hidden="true" />
+              <span className="line-clamp-2 min-w-0">{refused}</span>
+            </p>
+          ) : (
           <h2 className={`flex min-w-0 flex-1 items-center gap-3 font-serif font-semibold ${compact ? "text-2xl" : "text-3xl"}`}>
             <Icon className={`h-9 w-9 shrink-0 ${mode === "reminder" ? "text-sky-600" : "text-emerald-600"}`} />
             {/* A long name gives way, never the words after it. */}
@@ -271,6 +293,7 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
               ? <span className="flex min-w-0"><span className="truncate">{step.kid.name}</span><span className="shrink-0 whitespace-pre">{suffix}</span></span>
               : <span className="truncate">{title}</span>}
           </h2>
+          )}
           <button type="button" onClick={onClose} className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full active:bg-muted" aria-label="Close">
             <X className="h-6 w-6" />
           </button>
@@ -297,6 +320,7 @@ export function KidRequestSheet({ mode, kids, waiting, compact, onClose, onDone 
             waiting={waiting.filter(request => request.personName === step.kid.name)}
             onDone={onDone}
             onSaved={(text, when) => setStep({ kind: "done", kid: step.kid, text, when })}
+            setRefused={setRefused}
           />
         )}
 
@@ -416,8 +440,10 @@ function whenLabel(offset: number, time: string): string {
   return `${day} at ${timeLabel(time)}`;
 }
 
-function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
+function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
   mode: Mode; kid: KioskKid; waiting: KioskGroceryRequest[]; onSaved: (text: string, when: string | null) => void; onDone: () => void;
+  /** Shows why the server said no in the sheet's title row (KidRequestSheet). */
+  setRefused: (reason: string | null) => void;
 }) {
   const [text, setText] = useState("");
   // Late in the evening, today is nearly over: start on tomorrow morning.
@@ -427,17 +453,29 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
   const speak = useSpeakToText(words => setText(words));
   const items = useOutbox();
   const trimmed = text.trim();
-  // Asks of this kid's still on their way show as waiting too.
-  const waitingNow = [...waiting.map(request => request.text), ...items.filter(item => item.mode === "grocery" && !item.failed && item.kidName === kid.name).map(item => item.text)];
+  const [sending, setSending] = useState(false);
+  // Asks of this kid's still on their way show as waiting too, except the one
+  // this sheet is sending (the button says so; listing it too would add a line
+  // and then take it away again if the server says no).
+  const waitingNow = [...waiting.map(request => request.text), ...items.filter(item => item.mode === "grocery" && !item.failed && item.kidName === kid.name && !(sending && item.text === trimmed)).map(item => item.text)];
+  const shown = useRef(true);
+  useEffect(() => { shown.current = true; return () => { shown.current = false; }; }, []);
 
-  // Says "Sent!" straight away; the server's checks finish in the background.
+  // Says "Sent!" only once the server has saved it; otherwise shows why not.
   const save = () => {
-    if (!trimmed) return;
+    if (!trimmed || sending) return;
     const body = mode === "reminder"
       ? { memberId: kid.id, title: trimmed, day, time, timezone: getResolvedTimeZone() }
       : { memberId: kid.id, text: trimmed };
-    sendKidRequest(mode, kid, trimmed, body, onDone);
-    onSaved(trimmed, mode === "reminder" ? whenLabel(day, time) : null);
+    const when = mode === "reminder" ? whenLabel(day, time) : null;
+    setSending(true);
+    setRefused(null);
+    void sendKidRequest(mode, kid, trimmed, body, onDone, () => shown.current).then(problem => {
+      if (!shown.current) return;
+      setSending(false);
+      if (problem) setRefused(problem);
+      else onSaved(trimmed, when);
+    });
   };
 
   const segment = (active: boolean) => `min-h-14 min-w-0 rounded-2xl px-2 text-base font-semibold ${active ? "bg-foreground text-background" : "bg-muted text-foreground active:bg-muted-foreground/20"}`;
@@ -451,7 +489,7 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
           value={text}
           maxLength={TEXT_MAX}
           enterKeyHint="done"
-          onChange={event => setText(event.target.value)}
+          onChange={event => { setText(event.target.value); setRefused(null); }}
           placeholder={mode === "reminder" ? "Pack my swim bag" : "Goldfish crackers"}
           className="min-h-14 min-w-0 flex-1 rounded-2xl border-2 border-border bg-background px-5 text-xl focus:border-primary focus:outline-none"
         />
@@ -500,9 +538,9 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone }: {
             />
           </label>
         )}
-        <button type="submit" disabled={!trimmed || speak.state !== "idle"} className="flex min-h-14 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-xl font-semibold text-primary-foreground disabled:opacity-50">
-          <Check className="h-6 w-6 shrink-0" />
-          <span className="truncate">{mode === "reminder" ? "Add reminder" : "Ask a parent"}</span>
+        <button type="submit" disabled={!trimmed || sending || speak.state !== "idle"} className="flex min-h-14 min-w-0 flex-1 items-center justify-center gap-3 rounded-full bg-primary px-6 text-xl font-semibold text-primary-foreground disabled:opacity-50">
+          {sending ? <Loader2 className="h-6 w-6 shrink-0 animate-spin" /> : <Check className="h-6 w-6 shrink-0" />}
+          <span className="truncate">{sending ? "Sending…" : mode === "reminder" ? "Add reminder" : "Ask a parent"}</span>
         </button>
       </div>
     </form>

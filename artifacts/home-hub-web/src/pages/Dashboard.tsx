@@ -106,7 +106,7 @@ export default function Dashboard() {
           <Card className="bg-primary/10 border-primary/20 shadow-sm relative overflow-hidden transition-all hover:-translate-y-0.5 hover:shadow-md cursor-pointer">
             <div className="absolute -right-4 -top-4 opacity-10"><CheckCircle2 className="h-20 w-20 lg:h-32 lg:w-32" /></div>
             <CardHeader className="p-3 pb-1 sm:p-4 sm:pb-2 lg:p-6 lg:pb-2">
-              <CardTitle className="text-primary text-[11px] leading-tight sm:text-xs lg:text-sm uppercase tracking-wider font-sans">Chores Due Today</CardTitle>
+              <CardTitle className="text-primary text-[11px] leading-tight sm:text-xs lg:text-sm uppercase tracking-wider font-sans">Chores Left Today</CardTitle>
             </CardHeader>
             <CardContent className="p-3 pt-0 sm:p-4 sm:pt-0 lg:p-6 lg:pt-0">
               <div className="text-3xl sm:text-4xl lg:text-5xl font-serif font-bold text-primary">{dashboard.choresToday}</div>

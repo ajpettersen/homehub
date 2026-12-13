@@ -6,7 +6,7 @@ import crypto from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { db, pool, groceryItemsTable, groceryRequestsTable, pointTransactionsTable, walletTransactionsTable } from "@workspace/db";
+import { db, pool, groceryItemsTable, groceryRequestsTable, kioskRemindersTable, pointTransactionsTable, walletTransactionsTable } from "@workspace/db";
 import {
   adjustPoints,
   balanceOf,
@@ -17,12 +17,15 @@ import {
 } from "../src/lib/chorePoints";
 import {
   GROCERY_REQUESTS_PER_DAY,
+  addKidReminder,
   approveGroceryRequest,
   cleanScreenText,
   declineGroceryRequest,
   kidReminderDayOffset,
   requestGroceryItem,
 } from "../src/lib/kidScreenRequests";
+
+import { SlidingWindowLimiter } from "../src/lib/voiceLimits";
 
 class Rollback extends Error {}
 
@@ -60,6 +63,8 @@ const [points0058, kids0064, routines0093] = await Promise.all([
 ]);
 const pass = async () => false;
 const flagAll = async () => true;
+// Moderation is down: OpenAI didn't answer.
+const moderationDown = async (): Promise<boolean> => { throw new Error("moderation unavailable"); };
 
 try {
   await db.transaction(async tx => {
@@ -173,6 +178,31 @@ try {
     assert.equal((await requestGroceryItem({ householdId: 1, memberId: 5, text: "http://x.io" }, pass, tx, [])).ok, false);
     const flagged = await requestGroceryItem({ householdId: 1, memberId: 5, text: "Something rude" }, flagAll, tx, []);
     assert.equal(!flagged.ok && flagged.status, 422);
+    // Moderation down: "try again in a bit" (503), never "different words", and nothing saved.
+    const requestsBefore = (await tx.select().from(groceryRequestsTable)).length;
+    const down = await requestGroceryItem({ householdId: 1, memberId: 5, text: "Pretzels" }, moderationDown, tx, []);
+    assert.equal(!down.ok && down.status, 503);
+    assert.match(!down.ok ? down.error : "", /try again/i);
+    assert.equal((await tx.select().from(groceryRequestsTable)).length, requestsBefore);
+
+    // --- A kid's reminder when moderation is down ---------------------------
+    {
+      const daily = [{ limiter: new SlidingWindowLimiter(1, 24 * 60 * 60 * 1000), perHousehold: true }];
+      const reminder = { householdId: 1, memberId: 5, title: "Pack my swim bag", day: 0, time: "16:00", today: "2026-12-14" };
+      const remindersBefore = (await tx.select().from(kioskRemindersTable)).length;
+      const outage = await addKidReminder(reminder, moderationDown, [], tx, daily);
+      assert.equal(!outage.ok && outage.status, 503);
+      assert.match(!outage.ok ? outage.error : "", /try again/i);
+      assert.equal((await tx.select().from(kioskRemindersTable)).length, remindersBefore, "nothing saved");
+      // The day's allowance (1 here) wasn't used by the outage…
+      assert.equal(daily[0].limiter.allows("household:1"), true);
+      // …but a flagged try does use it, so words can't be probed for free.
+      const rude = await addKidReminder(reminder, flagAll, [], tx, daily);
+      assert.equal(!rude.ok && rude.status, 422);
+      assert.equal(daily[0].limiter.allows("household:1"), false);
+      const full = await addKidReminder(reminder, pass, [], tx, daily);
+      assert.equal(!full.ok && full.status, 429);
+    }
     // Nothing joins a list until a parent approves.
     assert.equal((await tx.select().from(groceryItemsTable)).length, 0);
     const requestId = asked.ok ? asked.id : 0;

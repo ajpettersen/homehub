@@ -3,6 +3,7 @@ import { CalendarDays, CloudSun, Loader2, MapPin, Plus, Search, Trash2 } from "l
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { WallScreenCalendarSorting } from "./WallScreenCalendarSorting";
+import { connectionsChanged } from "@/lib/connectionHealth";
 
 type CalendarKind = "family" | "work" | "mixed";
 const KIND_OPTIONS: Array<{ value: CalendarKind; label: string }> = [
@@ -57,6 +58,7 @@ export function WallScreenFeedsSection({ part }: { part: "calendars" | "weather"
       if (!response.ok) throw new Error(await errorFrom(response, fallback));
       after?.();
       await load();
+      connectionsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : fallback);
     } finally {

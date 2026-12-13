@@ -36,8 +36,12 @@ async function memberIsInHousehold(memberId: number | null, householdId: number)
  * again, so it shouldn't stop anyone adding a new one. `today` defaults to
  * yesterday in UTC, which is never later than the household's own today.
  */
-export function countLiveReminders(householdId: number, today = addMaintenanceDays(dateInMaintenanceTimeZone("UTC"), -1)): Promise<number> {
-  return db.$count(kioskRemindersTable, and(
+export function countLiveReminders(
+  householdId: number,
+  today = addMaintenanceDays(dateInMaintenanceTimeZone("UTC"), -1),
+  ex: Pick<typeof db, "$count"> = db,
+): Promise<number> {
+  return ex.$count(kioskRemindersTable, and(
     eq(kioskRemindersTable.householdId, householdId),
     or(gt(kioskRemindersTable.days, 0), isNull(kioskRemindersTable.onDate), gte(kioskRemindersTable.onDate, today)),
   ));

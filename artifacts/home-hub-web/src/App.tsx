@@ -8,6 +8,7 @@ import { lazyPage, reloadForNewBuild } from '@/lib/lazyPage';
 import { themeBackdropStyle } from '@/lib/kioskBackgrounds';
 import { cachedThemeId, themeById } from '@/lib/themes';
 import { Route, Switch, Router as WouterRouter } from 'wouter';
+import { setConnectionsClient } from '@/lib/connectionHealth';
 
 // Each entry point is its own chunk: the wall screen (/kiosk) downloads only
 // itself, and the signed-in app never downloads the wall screen. A chunk that
@@ -25,6 +26,7 @@ const SetPasswordPage = lazyPage(() => import('@/pages/AuthPages').then(module =
 const Invite = lazyPage(() => import('@/pages/Invite'));
 
 const queryClient = new QueryClient();
+setConnectionsClient(queryClient);
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 function ProfileInitializer() {
