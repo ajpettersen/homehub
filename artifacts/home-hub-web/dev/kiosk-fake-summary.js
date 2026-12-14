@@ -213,7 +213,9 @@
     const chores = Array.from({ length: 13 }, (_, i) => { const p = people[i % 3]; return { id: `c${i}`, title: choreTitles[i % 6], assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: s.today, isOverdue: i === 2, points: 1, awaitingApproval: i === 4 }; });
     const meals = [];
     for (let dow = 0; dow < 7; dow++) for (const t of ["breakfast", "lunch", "dinner"]) if ((dow + t.length) % 4) meals.push({ id: `${dow}${t}`, dayOfWeek: dow, mealType: t, meal: t === "dinner" ? "Sheet-pan chicken fajitas with peppers" : t === "lunch" ? "Turkey wraps" : "Oatmeal & berries" });
-    const weather = { temperatureF: 34, feelsLikeF: 28, windMph: 9, humidityPct: 70, code: 3, isDay: true, highF: 38, lowF: 22, rainChancePct: 20, sunrise: null, sunset: null,
+    // window.__kioskFakeSky = "snow" (code 73) or "raining" (63) makes it snow or rain now (the falling snow and rain behind Home).
+    const skyCode = window.__kioskFakeSky === "snow" ? 73 : window.__kioskFakeSky === "raining" ? 63 : 3;
+    const weather = { temperatureF: 34, feelsLikeF: 28, windMph: 9, humidityPct: 70, code: skyCode, isDay: true, highF: 38, lowF: 22, rainChancePct: 20, sunrise: null, sunset: null,
       forecast: [0,1,2,3,4].map(n => ({ date: day(n), highF: 38 - n, lowF: 22 + n, code: [3, 71, 0, 61, 2][n], rainChancePct: [20, 60, 0, 45, 10][n] })) };
     const reminders = [{ id: "r1", title: "Take vitamins", time: "07:30", personName: null, personColor: null, personInitials: null, doneToday: true, days: 127, onDate: null },
                        { id: "r2", title: "Pack swim bag", time: "15:00", personName: "Emma", personColor: "#e11d48", personInitials: "E", doneToday: false, days: 127, onDate: null }];

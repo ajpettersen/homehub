@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { isWallScreenApp } from "@/lib/wallScreen";
 import { CHECK_EVERY_MS, alertUpFrom, readBridge, shouldReport, warnFrom, type LastReport } from "@/lib/tabletBattery";
 import { appChannel, onAppMessage } from "@/lib/wallAppBridge";
-import { isWarm, setTabletWarm } from "@/lib/tabletWarm";
+import { isWarm, setTabletWarm, tabletWarm } from "@/lib/tabletWarm";
 
 // Reads the wall tablet's battery from the HomeHub wall screen app and reports
 // it (rules in lib/tabletBattery.ts), and passes the parents' warning
@@ -44,7 +44,7 @@ export function useTabletBatteryReport(paired: boolean) {
       try {
         const reading = readBridge(await askBattery());
         // Optional extras (the falling snow behind Home) stop while the battery is warm.
-        if (reading) setTabletWarm(isWarm(reading.temperatureF, warnF));
+        if (reading) setTabletWarm(isWarm(reading.temperatureF, warnF, tabletWarm()));
         const now = Date.now();
         if (!reading || !shouldReport(last, reading, now, warnF, alertUp)) return;
         // Counted as sent either way, so a failing server is asked at most once a minute.
