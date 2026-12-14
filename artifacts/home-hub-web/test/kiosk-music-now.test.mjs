@@ -47,4 +47,17 @@ now = run([group("g1", ["r1"], "playing", null)]);
 assert.deepEqual([now.shown.title, now.shown.subtitle, now.shown.isPlaying], ["Playing", "Sport Court", true]);
 
 assert.equal(musicPlaceName("Sport Court + 2"), "sport court");
+// A phone's old, paused Spotify session while a Sonos group is paused from here: the group shows, and Play goes to it.
+{
+  const stale = { isPlaying: false, title: "Old phone song", subtitle: "", imageUrl: null, speaker: { id: "p1", name: "Emily's iPhone" } };
+  const paused = [group("g1", ["r1"], "paused"), group("g2", ["r2"], "idle", null)];
+  const before = whatsPlaying({ spotifyNow: stale, activeSpeaker: stale.speaker, rooms, groups: paused, groupName });
+  assert.equal(before.sourceGroup, null, "without the last place, the phone's session (as before)");
+  const after = whatsPlaying({ spotifyNow: stale, activeSpeaker: stale.speaker, rooms, groups: paused, groupName, lastRoomIds: ["r1"] });
+  assert.equal(after.sourceGroup.id, "g1", "the group last played here wins over the phone's old session");
+  assert.equal(after.shown.title, "Song", "and its song shows, not the phone's");
+  assert.equal(after.shown.isPlaying, false);
+  const empty = whatsPlaying({ spotifyNow: stale, activeSpeaker: stale.speaker, rooms, groups: [group("g1", ["r1"], "paused", null)], groupName, lastRoomIds: ["r1"] });
+  assert.deepEqual([empty.shown.title, empty.shown.subtitle, empty.shown.isPlaying], ["Paused", "Sport Court", false], "no title from Sonos: where it's paused");
+}
 console.log("kiosk music now: ok");

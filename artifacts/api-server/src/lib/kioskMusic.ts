@@ -142,6 +142,11 @@ export function forgetPlaylistList(householdId: number): void {
   playlistCache.delete(householdId);
 }
 
+/** Drops only what's-playing's short cache, so the next look asks Spotify. */
+export function forgetPlayerCache(householdId: number): void {
+  playerCache.delete(householdId);
+}
+
 export function forgetMusicCache(householdId: number): void {
   bumpPlaylists(householdId);
   playerCache.delete(householdId);

@@ -866,7 +866,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   // Spotify playing on a speaker that's a Sonos room means those Sonos rooms;
   // with Spotify quiet, a Sonos group playing something of its own.
   // What the buttons control and what shows: one rule for this tab, Home's tile and the server (./musicNow.ts).
-  const { spotifyGroup, sourceGroup, sonosOwn, shown } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name });
+  const { spotifyGroup, sourceGroup, sonosOwn, shown } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name, lastRoomIds: sonos.state?.lastRoomIds });
   const sonosOnlyGroup = !activeSpeaker
     ? groups.find(group => group.playback === "playing") ?? groups.find(group => group.playback === "paused" && group.nowPlaying) ?? null
     : null;
@@ -1860,7 +1860,7 @@ export function useQuickMusic(enabled = true): QuickMusic {
   const failed = failedNow();
   const usable = (place: Place | undefined) => (place && !failed.has(place.key) ? place : undefined);
   // The Music tab's rule (./musicNow.ts): a paused Sonos group shows paused, so the button offers Play.
-  const { sourceGroup, shown: nowPlaying } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name });
+  const { sourceGroup, shown: nowPlaying } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name, lastRoomIds: sonos.state?.lastRoomIds });
   // Where music is now: the group Play/Pause controls (playing, or paused with music on it), else Spotify's active speaker.
   const roomOfSpeaker = activeSpeaker ? rooms.find(room => placeName(room.name) === placeName(activeSpeaker.name)) : undefined;
   const speakerGroup = roomOfSpeaker ? groups.find(group => group.roomIds.includes(roomOfSpeaker.id)) ?? null : null;

@@ -3,8 +3,11 @@
 // the server uses to pick where a pause or play goes (api-server
 // lib/musicControl.ts): a Sonos group that's playing (music started from the
 // Sonos app included), unless Spotify is playing on a speaker that isn't a
-// Sonos room (a phone, a TV); with nothing playing, the paused group that has
-// music on it. Spotify can still report an old or other session while Sonos plays.
+// Sonos room (a phone, a TV); with nothing playing, the group that last played
+// or was last controlled here (the server's lastRoomIds), even over a paused
+// Spotify session on another device, which is often hours old; else the paused
+// group that has music on it. Spotify can still report an old or other session
+// while Sonos plays.
 
 export interface NowSpeaker { id: string; name: string }
 export interface NowSpotify { isPlaying: boolean; title: string; subtitle: string; imageUrl: string | null; speaker: NowSpeaker | null }
@@ -28,27 +31,35 @@ export function whatsPlaying<G extends NowGroup>(input: {
   groups: G[];
   /** Where a group plays, for a group playing with no title yet. */
   groupName: (group: G) => string;
+  /** The rooms that last played or were last controlled here (GET /api/kiosk/sonos lastRoomIds). */
+  lastRoomIds?: string[];
 }): { spotifyGroup: G | null; sourceGroup: G | null; sonosOwn: G | null; shown: Shown | null } {
-  const { spotifyNow, activeSpeaker, rooms, groups, groupName } = input;
+  const { spotifyNow, activeSpeaker, rooms, groups, groupName, lastRoomIds = [] } = input;
   const roomOfSpeaker = (speaker: NowSpeaker) => rooms.find(room => musicPlaceName(room.name) === musicPlaceName(speaker.name));
   const groupOfSpeaker = (speaker: NowSpeaker) => { const room = roomOfSpeaker(speaker); return room ? groups.find(group => group.roomIds.includes(room.id)) ?? null : null; };
   const spotifyGroup = activeSpeaker ? groupOfSpeaker(activeSpeaker) : null;
   const spotifyOutside = !!spotifyNow?.speaker && !roomOfSpeaker(spotifyNow.speaker);
+  const last = lastRoomIds.length ? groups.find(group => group.playback !== "idle" && group.roomIds.some(id => lastRoomIds.includes(id))) ?? null : null;
+  const anyPlaying = groups.some(group => group.playback === "playing");
   const sourceGroup: G | null = spotifyOutside && spotifyNow?.isPlaying ? null
-    : (spotifyGroup?.playback === "playing" ? spotifyGroup : null)
-      ?? groups.find(group => group.playback === "playing")
-      ?? (spotifyOutside ? null
-        : (spotifyGroup?.playback === "paused" && spotifyGroup.nowPlaying ? spotifyGroup : null)
-          ?? groups.find(group => group.playback === "paused" && group.nowPlaying) ?? null);
+    : anyPlaying
+      ? (spotifyGroup?.playback === "playing" ? spotifyGroup : null)
+        ?? (last?.playback === "playing" ? last : null)
+        ?? groups.find(group => group.playback === "playing") ?? null
+    : last?.playback === "paused" ? last
+    : spotifyOutside ? null
+    : (spotifyGroup?.playback === "paused" && spotifyGroup.nowPlaying ? spotifyGroup : null)
+      ?? groups.find(group => group.playback === "paused" && group.nowPlaying) ?? null;
   // What shows: what the Sonos group plays by itself, else Spotify's view.
   // Playing or paused comes from the group the buttons control, if any.
   const spotifyOnSource = !!sourceGroup && !!spotifyNow && spotifyGroup?.id === sourceGroup.id;
   // A group playing with no title yet (Sonos hasn't said what) still shows, by where it plays.
-  const sonosOwn = sourceGroup && !spotifyOnSource && (sourceGroup.nowPlaying || sourceGroup.playback === "playing") ? sourceGroup : null;
+  // So does the group while Spotify's own view is of another device (a phone's old, paused session).
+  const sonosOwn = sourceGroup && !spotifyOnSource && (sourceGroup.nowPlaying || sourceGroup.playback === "playing" || spotifyOutside) ? sourceGroup : null;
   const shown: Shown | null = sonosOwn?.nowPlaying
     ? { title: sonosOwn.nowPlaying.title, subtitle: sonosOwn.nowPlaying.subtitle, imageUrl: sonosOwn.nowPlaying.imageUrl, isPlaying: sonosOwn.playback === "playing" }
     : sonosOwn
-      ? { title: "Playing", subtitle: groupName(sonosOwn), imageUrl: null, isPlaying: true }
+      ? { title: sonosOwn.playback === "playing" ? "Playing" : "Paused", subtitle: groupName(sonosOwn), imageUrl: null, isPlaying: sonosOwn.playback === "playing" }
     : spotifyNow
       ? { title: spotifyNow.title, subtitle: spotifyNow.subtitle, imageUrl: spotifyNow.imageUrl, isPlaying: spotifyOnSource ? sourceGroup!.playback === "playing" : spotifyNow.isPlaying }
       : null;

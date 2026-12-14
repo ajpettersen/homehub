@@ -2,7 +2,8 @@
 // the rule on its own, then against the fake Sonos with a stubbed Spotify that
 // reports an old session (the owner's "pauses for a second, then keeps playing").
 import assert from "node:assert/strict";
-import { controlPlayback, controlProblem, pickPlaybackSource } from "../src/lib/musicControl";
+import { controlFailedMessage, controlPlayback, controlProblem, pickPlaybackSource, type ControlTrace } from "../src/lib/musicControl";
+import { forgetSonosPlace } from "../src/lib/lastSonosPlace";
 import { forgetMusicCache } from "../src/lib/kioskMusic";
 import { forgetSonosCache, getSonosState } from "../src/lib/kioskSonos";
 import { SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
@@ -69,6 +70,14 @@ await test("play resumes a paused Sonos group with music on it; nothing paused a
 await test("nothing on Sonos: Spotify, as before", () => {
   assert.deepEqual(pickPlaybackSource({ kind: "pause" }, { nowPlaying: now(true, "Kitchen") as never, speakers: [] }, { rooms, groups: [] }), { via: "spotify" });
   assert.deepEqual(pickPlaybackSource({ kind: "pause" }, null, null), { via: "spotify" });
+});
+
+await test("a refused control says what really went wrong", () => {
+  assert.match(controlFailedMessage({ kind: "pause" }, new SonosError("failed", "x"))!, /wouldn't pause/);
+  assert.doesNotMatch(controlFailedMessage({ kind: "pause" }, new SonosError("failed", "x"))!, /Pick some music/);
+  assert.match(controlFailedMessage({ kind: "play" }, new SonosError("failed", "x"))!, /nothing paused/);
+  assert.match(controlFailedMessage({ kind: "volume", percent: 3 }, new SpotifyError("restricted", "x"))!, /fixed/);
+  assert.equal(controlFailedMessage({ kind: "pause" }, new SonosError("unavailable", "x")), null, "other problems keep their own message");
 });
 
 await test("log codes say which side and why, nothing else", () => {
@@ -152,6 +161,35 @@ try {
     forgetSonosCache(1);
     await controlPlayback(1, { kind: "volume", percent: 12 }, { spotify, sonos });
     assert.equal(sportGroup().volume, 12);
+  });
+
+  await test("a phone's old, paused Spotify session: Pause and then Play both reach the Sonos group (the owner's bug)", async () => {
+    fresh();
+    forgetSonosPlace(1);
+    player = { ...(player as object), is_playing: false, device: { id: "phone", name: "AJ's phone", type: "Smartphone", is_active: true, volume_percent: 50 } };
+    await getSonosState(1, sonos.config, sonos.store); // the screen's polling sees the group playing
+    const trace: ControlTrace = {};
+    assert.equal((await controlPlayback(1, { kind: "pause" }, { spotify, sonos }, trace)).via, "sonos");
+    assert.deepEqual(trace, { via: "sonos", why: "playing_group", outcome: "ok" });
+    assert.equal(sportGroup().playback, "PLAYBACK_STATE_PAUSED");
+    fresh();
+    const again: ControlTrace = {};
+    assert.equal((await controlPlayback(1, { kind: "play" }, { spotify, sonos }, again)).via, "sonos", "not the phone");
+    assert.equal(again.why, "last_group");
+    assert.equal(sportGroup().playback, "PLAYBACK_STATE_PLAYING");
+    assert.ok(!spotifyCalls.some(call => call.startsWith("PUT /me/player/play")), "Spotify's play isn't sent");
+  });
+
+  await test("Pause with nothing playing anywhere: it's paused already, nothing is sent", async () => {
+    fresh();
+    forgetSonosPlace(1);
+    await controlPlayback(1, { kind: "pause" }, { spotify, sonos });
+    fresh();
+    const trace: ControlTrace = {};
+    await controlPlayback(1, { kind: "pause" }, { spotify, sonos }, trace);
+    assert.equal(trace.outcome, "already_paused");
+    assert.ok(!spotifyCalls.includes("PUT /me/player/pause"));
+    assert.equal(sportGroup().playback, "PLAYBACK_STATE_PAUSED");
   });
 
   await test("nothing on Sonos and Spotify refusing: the error comes back, nothing is pretended", async () => {
