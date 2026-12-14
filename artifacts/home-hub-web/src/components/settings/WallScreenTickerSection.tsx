@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 
 // Settings → Wall screen → Ticker: the one-line strip that shows scores,
@@ -98,9 +98,13 @@ export function WallScreenTickerSection() {
     return () => { cancelled = true; };
   }, [league]);
 
+  // A tap while a save is going isn't lost: the newest choice is saved as soon as the last save ends.
+  const queued = useRef<TickerSettings | null>(null);
+  const saving = useRef(false);
   const save = async (next: TickerSettings) => {
-    if (busy) return;
     setSettings(next);
+    if (saving.current) { queued.current = next; return; }
+    saving.current = true;
     setBusy(true);
     setMessage(null);
     try {
@@ -113,13 +117,18 @@ export function WallScreenTickerSection() {
       if (!response.ok || !body) throw new Error(body?.error ?? "Couldn't save that. Please try again.");
       const found = settingsFrom(body) ?? next;
       setSaved(found);
-      setSettings(found);
+      // A newer tap is waiting: keep showing it, not what this save sent.
+      if (!queued.current) setSettings(found);
       setMessage({ error: false, text: "Saved. The wall screen picks it up within a few minutes." });
     } catch (err) {
-      setSettings(saved);
+      if (!queued.current) setSettings(saved);
       setMessage({ error: true, text: (err as Error).message });
     } finally {
+      saving.current = false;
       setBusy(false);
+      const after = queued.current;
+      queued.current = null;
+      if (after) void save(after);
     }
   };
 
@@ -162,7 +171,7 @@ export function WallScreenTickerSection() {
             {KINDS.map(([kind, label]) => {
               const on = settings.kinds[kind] !== false;
               return (
-                <button key={kind} type="button" role="switch" aria-checked={on} disabled={busy}
+                <button key={kind} type="button" role="switch" aria-checked={on}
                   onClick={() => void save({ ...settings, kinds: { ...settings.kinds, [kind]: !on } })} className={chip(on)}>
                   {label}
                 </button>
@@ -185,7 +194,7 @@ export function WallScreenTickerSection() {
               <li key={`${team.league}:${team.id}`} className="flex min-h-11 items-center gap-1 rounded-lg border border-border bg-background pl-3 text-sm">
                 <span className="font-semibold">{team.name}</span>
                 <span className="text-muted-foreground">· {leagueLabel(team.league)}</span>
-                <button type="button" disabled={busy} aria-label={`Remove ${team.name} (${leagueLabel(team.league)})`}
+                <button type="button" aria-label={`Remove ${team.name} (${leagueLabel(team.league)})`}
                   onClick={() => void save({ ...settings, teams: settings.teams.filter(entry => entry !== team) })}
                   className="flex h-11 w-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted">
                   <X className="h-4 w-4" />
@@ -215,8 +224,10 @@ export function WallScreenTickerSection() {
               <button type="button" disabled={busy || settings.teams.length >= 12} onClick={() => setAdding(true)} className={`${chip(false)} inline-flex items-center gap-1`}>
                 <Plus className="h-4 w-4" /> Add a team
               </button>
-              <button type="button" disabled={busy} onClick={() => void save({ ...settings, teams: MINNESOTA })} className={chip(false)}>
-                Use the Minnesota teams
+              <button type="button" disabled={MINNESOTA.every(team => settings.teams.some(entry => entry.league === team.league && entry.id === team.id))}
+                onClick={() => void save({ ...settings, teams: [...settings.teams, ...MINNESOTA.filter(team => !settings.teams.some(entry => entry.league === team.league && entry.id === team.id))].slice(0, 12) })}
+                className={chip(false)}>
+                Add the Minnesota teams
               </button>
             </div>
           )}

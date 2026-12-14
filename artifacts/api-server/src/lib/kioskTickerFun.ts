@@ -237,7 +237,7 @@ export async function funItems(date: string, options: { onThisDay?: typeof onThi
   const [setup, punchline] = jokeOfTheDay(date);
   const items: RankedItem[] = [
     { id: `joke:${date}`, kind: "fun", icon: "joke", text: setup, detail: punchline, rank: RANK.fun, at: 2 },
-    { id: `fact:${date}`, kind: "fun", icon: "fact", text: `Fun fact: ${factOfTheDay(date)}`, detail: factOfTheDay(date), rank: RANK.fun, at: 1 },
+    { id: `fact:${date}`, kind: "fun", icon: "fact", text: `Fun fact: ${factOfTheDay(date)}`, detail: null, rank: RANK.fun, at: 1 },
   ];
   const history = await (options.onThisDay ?? onThisDayFor)(date).catch(() => null);
   if (history) {
