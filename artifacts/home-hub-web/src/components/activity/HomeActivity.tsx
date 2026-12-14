@@ -122,37 +122,44 @@ export function HomeActivity({ className = "" }: { className?: string }) {
     },
   });
 
-  // One item marked read: off Home at once, with a short Undo. Per account
-  // (the server keeps it in household_activity_item_reads).
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
-  const [undo, setUndo] = useState<{ id: string; failed?: boolean } | null>(null);
+  // Items marked read one at a time: off Home at once, with a short Undo
+  // that brings back every one marked in the last few seconds. Per account
+  // (the server keeps it in household_activity_item_reads). Hidden by id and
+  // time, so a grouped item that grows meanwhile shows again.
+  const [hidden, setHidden] = useState<ReadonlyMap<string, string>>(new Map());
+  const [undo, setUndo] = useState<{ ids: string[]; failed?: boolean } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(undoTimer.current), []);
-  const showUndo = (next: { id: string; failed?: boolean } | null) => {
+  const showUndo = (next: { ids: string[]; failed?: boolean } | null) => {
     clearTimeout(undoTimer.current);
     setUndo(next);
     if (next) undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
   };
-  const setHiddenId = (id: string, on: boolean) => setHidden(before => {
-    const next = new Set(before);
-    if (on) next.add(id); else next.delete(id);
+  const hide = (item: ActivityItem, on: boolean) => setHidden(before => {
+    const next = new Map(before);
+    if (on) next.set(item.id, item.at); else next.delete(item.id);
     return next;
   });
   const markOne = (item: ActivityItem) => {
-    setHiddenId(item.id, true);
-    showUndo({ id: item.id });
+    hide(item, true);
+    const ids = [...(undo && !undo.failed ? undo.ids : []), item.id];
+    showUndo({ ids });
     markItem(item.id, true).catch(() => {
-      setHiddenId(item.id, false);
-      showUndo({ id: item.id, failed: true });
+      hide(item, false);
+      showUndo({ ids: [item.id], failed: true });
     });
   };
-  const undoOne = (id: string) => {
+  const undoAll = (ids: string[]) => {
     showUndo(null);
-    setHiddenId(id, false);
-    void markItem(id, false).catch(() => setHiddenId(id, true)).finally(() => void queryClient.invalidateQueries({ queryKey }));
+    setHidden(before => {
+      const next = new Map(before);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+    void Promise.allSettled(ids.map(id => markItem(id, false))).finally(() => void queryClient.invalidateQueries({ queryKey }));
   };
 
-  const items = (data?.items ?? []).filter(item => !hidden.has(item.id));
+  const items = (data?.items ?? []).filter(item => hidden.get(item.id) !== item.at);
   const unread = items.filter(item => item.unread).length;
   const canMark = data?.canMarkItems === true;
   const shown = expanded ? items : items.slice(0, SHOWN_AT_FIRST);
@@ -213,17 +220,6 @@ export function HomeActivity({ className = "" }: { className?: string }) {
         )}
       </div>
 
-      {undo && (
-        <p className="flex min-h-10 items-center justify-between gap-3 rounded-xl bg-muted px-4 text-sm text-foreground" role="status">
-          {undo.failed ? "Couldn’t mark that read. Try again in a moment." : "Marked read."}
-          {!undo.failed && (
-            <button type="button" onClick={() => undoOne(undo.id)} className="min-h-10 rounded-lg px-2 font-semibold text-primary hover:bg-primary/10">
-              Undo
-            </button>
-          )}
-        </p>
-      )}
-
       {isLoading ? (
         <div className="space-y-3 rounded-2xl border border-border bg-card p-4" aria-hidden>
           {[0, 1].map(i => <div key={i} className="hh-bone h-10 rounded-lg" />)}
@@ -237,7 +233,9 @@ export function HomeActivity({ className = "" }: { className?: string }) {
         </div>
       ) : items.length === 0 ? (
         // Caught up: one quiet line, not an empty card.
-        data?.hasEarlier ? (
+        undo ? (
+          <div className="overflow-hidden rounded-2xl border border-border bg-card"><UndoLine undo={undo} onUndo={undoAll} first /></div>
+        ) : data?.hasEarlier ? (
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border border-border bg-card px-4 py-2 text-sm">
             <span className="inline-flex items-center gap-2 text-muted-foreground">
               <CircleCheck className="h-4 w-4 text-primary" aria-hidden /> You’re all caught up.
@@ -253,9 +251,10 @@ export function HomeActivity({ className = "" }: { className?: string }) {
         <div className="overflow-hidden rounded-2xl border border-border bg-card">
           <ul className="divide-y divide-border">
             {shown.map(item => (
-              <ActivityRow key={item.id} item={item} onDone={canMark && !item.needsAction ? () => markOne(item) : undefined} />
+              <ActivityRow key={item.id} item={item} onDone={canMark && !item.needsAction ? () => markOne(item) : undefined} keepSpace={canMark} />
             ))}
           </ul>
+          {undo && <UndoLine undo={undo} onUndo={undoAll} />}
           {items.length > SHOWN_AT_FIRST && (
             <button
               type="button"
@@ -275,11 +274,25 @@ export function HomeActivity({ className = "" }: { className?: string }) {
   );
 }
 
+/** "Marked read. Undo" under the list, so the rows above never move under a second tap. */
+function UndoLine({ undo, onUndo, first = false }: { undo: { ids: string[]; failed?: boolean }; onUndo: (ids: string[]) => void; first?: boolean }) {
+  return (
+    <p className={`flex min-h-11 items-center justify-between gap-3 bg-muted/60 px-4 text-sm text-foreground ${first ? "" : "border-t border-border"}`} role="status">
+      {undo.failed ? "Couldn’t mark that read. Try again in a moment." : undo.ids.length > 1 ? `Marked ${undo.ids.length} read.` : "Marked read."}
+      {!undo.failed && (
+        <button type="button" onClick={() => onUndo(undo.ids)} className="min-h-10 rounded-lg px-2 font-semibold text-primary hover:bg-primary/10">
+          Undo
+        </button>
+      )}
+    </p>
+  );
+}
+
 /**
  * One Activity line. With `onDone` (Home, not "Needs a look" items) it has a
  * check button, and on a phone a swipe left does the same.
  */
-export function ActivityRow({ item, onDone }: { item: ActivityItem; onDone?: () => void }) {
+export function ActivityRow({ item, onDone, keepSpace = false }: { item: ActivityItem; onDone?: () => void; keepSpace?: boolean }) {
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const body = (
     <div className={`flex min-h-14 items-center gap-3 py-2.5 pl-4 ${onDone ? "pr-2" : "pr-4"}`}>
@@ -315,7 +328,8 @@ export function ActivityRow({ item, onDone }: { item: ActivityItem; onDone?: () 
       </Link>
     )
     : <div className="min-w-0 flex-1">{body}</div>;
-  if (!onDone) return <li>{main}</li>;
+  // A "Needs a look" row has no check; keep its time and dot in line with the others.
+  if (!onDone) return keepSpace ? <li className="flex items-center">{main}<span className="mr-2 w-10 shrink-0" aria-hidden /></li> : <li>{main}</li>;
   return (
     <li
       className="flex items-center"
@@ -336,11 +350,13 @@ export function ActivityRow({ item, onDone }: { item: ActivityItem; onDone?: () 
       <button
         type="button"
         onClick={onDone}
-        className="mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        className="mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary [&:hover>span]:border-primary [&:hover>span]:bg-primary/10"
         aria-label={`Mark read: ${item.mine ? "You" : item.actorName} ${item.text}`}
         title="Mark read"
       >
-        <Check className="h-4 w-4" aria-hidden />
+        <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-border transition-colors">
+          <Check className="h-3.5 w-3.5" aria-hidden />
+        </span>
       </button>
     </li>
   );
