@@ -8,6 +8,7 @@ import { addDays, layoutWeek, mondayOf, rangeLabel } from "@/components/calendar
 import { DayList, WeekGrid, WeekLegend, useAppCalendar, useNow } from "@/components/calendar/AppWeek";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 import { settingsLink } from "@/lib/settingsLinks";
+import { TabSection } from "@/components/settings/TabSection";
 
 // The app's Calendar: the household's calendars as a week grid, like the wall
 // screen's Calendar tab (same server code via /api/app/calendar, same people
@@ -118,6 +119,20 @@ export default function CalendarPage() {
             </>
           )}
         </>
+      )}
+
+      {/* The family's own times, kept here rather than in Settings (which keeps links): what the
+          wall screen says out loud, the school-morning "leave in 12 min", and countdowns. */}
+      {me?.role === "family" && (
+        <section aria-labelledby="calendar-times" className="space-y-4 pt-6">
+          <div>
+            <h2 id="calendar-times" className="font-serif text-2xl font-bold text-foreground">Reminders, leaving times & countdowns</h2>
+            <p className="mt-1 text-muted-foreground">These show on the wall screen.</p>
+          </div>
+          <TabSection id="reminders" />
+          <TabSection id="departures" />
+          <TabSection id="countdowns" />
+        </section>
       )}
     </div>
   );
