@@ -11,6 +11,7 @@ import { getKioskWeather } from "../lib/kioskFeeds";
 import { localNow, wearAdvice, wearReply } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
+import { getWeatherAlerts, weatherAlertsReply } from "../lib/weatherAlerts";
 import { getVoiceSettings } from "../lib/kioskVoiceSettings";
 import { getColoringSettings } from "../lib/coloringPages";
 import { holdLookup, takeLookup, type CommandBody } from "../lib/voiceLookupWait";
@@ -357,8 +358,26 @@ async function loadEvents(scope: KioskScope, today: string, timeZone: string): P
 async function loadWeather(scope: KioskScope) {
   const { location } = await getKioskFeedConfig(scope.householdId);
   if (!location) return null;
-  const weather = await getKioskWeather(location.latitude, location.longitude);
-  return weather ? { ...weather, place: location.name } : null;
+  const [weather, alerts] = await Promise.all([
+    getKioskWeather(location.latitude, location.longitude),
+    loadAlertsAt(location),
+  ]);
+  return weather ? { ...weather, place: location.name, alerts } : null;
+}
+
+/** National Weather Service alerts (lib/weatherAlerts.ts, cached), never waiting more than 2 s; null = couldn't read. */
+function loadAlertsAt(location: { latitude: number; longitude: number }) {
+  return Promise.race([
+    getWeatherAlerts(location.latitude, location.longitude),
+    new Promise<null>(resolve => setTimeout(() => resolve(null), 2_000).unref()),
+  ]);
+}
+
+/** "Is there a weather warning?": the alerts, or why not. */
+async function loadAlertsReply(scope: KioskScope, timeZone: string): Promise<string> {
+  const { location } = await getKioskFeedConfig(scope.householdId);
+  if (!location) return weatherAlertsReply(null, false);
+  return weatherAlertsReply(await loadAlertsAt(location).catch(() => null), true, timeZone);
 }
 
 /** The household's Nutrislice lunches for today and tomorrow (cached in lib/schoolLunch.ts), or null when none is set. */
@@ -418,6 +437,8 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
       return weatherReply(await loadWeather(scope).catch(() => null));
     case "wear":
       return wearReply(await loadWeather(scope).catch(() => null), action.day);
+    case "weather_alerts":
+      return loadAlertsReply(scope, timeZone).catch(() => weatherAlertsReply(null, true));
     case "tablet_heat": {
       const heat = await getTabletHeat(scope.householdId).catch(() => null);
       return heat ? tabletHeatReply(heat.reading, heat.warnF, Date.now(), heat.alert !== null) : "Sorry, I couldn't check the tablet's temperature just now.";
@@ -918,6 +939,8 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
       conditions: weatherWords(weather.code),
       // The screen's own rule-based line, so a spoken answer can't disagree with it.
       whatToWear: (() => { const now = localNow(weather); return now ? wearAdvice(weather.hourly ?? [], now)?.line ?? null : null; })(),
+      // National Weather Service alerts in one spoken line, or null when there are none / couldn't check.
+      alerts: weather.alerts && weather.alerts.length > 0 ? weatherAlertsReply(weather.alerts, true, timeZone) : null,
       sunrise: clockFromLocal(weather.sunrise),
       sunset: clockFromLocal(weather.sunset),
       forecast: weather.forecast.map(day => ({

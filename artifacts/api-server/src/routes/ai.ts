@@ -1852,7 +1852,7 @@ router.post("/ai/chat", async (req, res) => {
       getPeopleContext(scope.propertyIds),
       db.select({ content: aiMemoriesTable.content }).from(aiMemoriesTable)
         .where(visibleMemoryWhere(scope.householdId, scope.linkedFamilyMemberId)),
-      getLiveHouseholdSnapshot(scope.propertyIds, snapshotNow),
+      getLiveHouseholdSnapshot(scope.propertyIds, snapshotNow, scope),
       db
         .select({
           id: groceryListsTable.id,
