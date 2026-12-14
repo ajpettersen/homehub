@@ -101,13 +101,13 @@ export function FamilyLinkingSection({ familyMembers }: { familyMembers: any[] }
   return (
     <AccordionSection
       icon={<LinkIcon className="h-4 w-4" />}
-      title="Family Linking"
+      title="Family linking"
       summary={<span className="text-xs text-muted-foreground">{pendingRequests.length} pending request{pendingRequests.length === 1 ? "" : "s"}</span>}
       defaultOpen={pendingRequests.length > 0}
     >
       <div className="space-y-6">
         <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Invite Links</h3>
+          <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Invite links</h3>
           <p className="mt-1 text-xs text-muted-foreground">Create secure links to let family adults join your household instantly.</p>
           
           <div className="mt-3 space-y-3">
@@ -280,7 +280,7 @@ export function PasswordSection() {
   return (
     <AccordionSection
       icon={<KeyRound className="h-4 w-4" />}
-      title="Sign-in & Password"
+      title="Sign-in & password"
       summary={email ? <span className="text-xs text-muted-foreground">Signed in as {email}</span> : undefined}
       defaultOpen={false}
     >
@@ -492,7 +492,7 @@ export function AccountsAndAccessSection({ familyMembers }: { familyMembers: any
   return (
     <AccordionSection
       icon={<UserCog className="h-4 w-4" />}
-      title="Household Roles & Access"
+      title="Household roles & access"
       summary={<span className="text-xs text-muted-foreground">{active.length} active account{active.length === 1 ? "" : "s"}</span>}
       defaultOpen={false}
     >

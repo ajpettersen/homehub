@@ -4,7 +4,7 @@ import { householdsTable } from "./households";
 /** A sports team the ticker follows: ESPN's league slug and team id, plus its name for Settings. */
 export interface TickerTeam { league: string; id: string; name: string }
 
-// The wall screen's news ticker settings (migration 0106). Its own table so a
+// The wall screen's news ticker settings (migration 0109). Its own table so a
 // deploy before the migration only falls back to the defaults.
 export const kioskTickerSettingsTable = pgTable("kiosk_ticker_settings", {
   householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),

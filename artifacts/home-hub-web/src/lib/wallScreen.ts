@@ -27,6 +27,12 @@ interface OpenWallScreenOptions {
  */
 export async function openWallScreen({ signOutAfter = false, signInIfNeeded = false }: OpenWallScreenOptions = {}): Promise<string | null> {
   try {
+    // Already paired (any screen): just open it, so each click isn't a new
+    // screen in Settings → Wall screen → Screens.
+    if (!signOutAfter && await alreadyPaired()) {
+      window.location.assign(wallScreenPath());
+      return null;
+    }
     const response = await fetch("/api/household/kiosk-pair", { method: "POST" });
     if (!response.ok) {
       const body = await response.json().catch(() => null) as { error?: string } | null;
@@ -49,6 +55,15 @@ export async function openWallScreen({ signOutAfter = false, signInIfNeeded = fa
     // A blip right after signing in: still don't leave a parent signed in on the wall tablet.
     if (signOutAfter) await signOut();
     return "Couldn't reach HomeHub. Check the connection and try again.";
+  }
+}
+
+async function alreadyPaired(): Promise<boolean> {
+  try {
+    const response = await fetch("/api/kiosk/screen", { credentials: "include", cache: "no-store" });
+    return response.ok;
+  } catch {
+    return false;
   }
 }
 

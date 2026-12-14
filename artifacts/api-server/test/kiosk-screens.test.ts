@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createKioskCookieValue, legacyScreenId, readKioskCookie } from "../src/lib/kioskAccess";
+
+const key = "a-pairing-key-of-16+";
+const otherKey = "another-pairing-key!";
+const now = 1_800_000_000_000;
+
+// Old cookies (before screens had ids) still pair, as the home screen.
+const legacy = createKioskCookieValue(key, null, now);
+assert.deepEqual(readKioskCookie(key, legacy, now), { screenId: null });
+// A screen's cookie carries its id, signed.
+const screenId = "AbCdEfGhIjKlMnOpQrStUvWx";
+const screen = createKioskCookieValue(key, screenId, now);
+assert.deepEqual(readKioskCookie(key, screen, now), { screenId });
+// Changing the key un-pairs every screen, old and new.
+assert.equal(readKioskCookie(otherKey, legacy, now), null);
+assert.equal(readKioskCookie(otherKey, screen, now), null);
+// Expired.
+assert.equal(readKioskCookie(key, screen, now + 366 * 24 * 60 * 60 * 1000), null);
+// Swapping the id (to become another screen) breaks the signature.
+const [, , expiry, signature] = screen.split(".");
+assert.equal(readKioskCookie(key, `s.ZZZZZZZZZZZZZZZZZZZZZZZZ.${expiry}.${signature}`, now), null);
+// A screen signature can't be passed off as an old cookie or the other way round.
+assert.equal(readKioskCookie(key, `${expiry}.${signature}`, now), null);
+const [legacyExpiry, legacySignature] = legacy.split(".");
+assert.equal(readKioskCookie(key, `s.${screenId}.${legacyExpiry}.${legacySignature}`, now), null);
+// Junk.
+for (const junk of [undefined, "", "x", "s.short.1.2", `s.${screenId}.${expiry}`, `${screen}.extra`, `s.bad/id!!!!!!!!!!!!!.${expiry}.${signature}`]) {
+  assert.equal(readKioskCookie(key, junk, now), null, String(junk));
+}
+assert.throws(() => createKioskCookieValue(key, "no/good", now));
+
+// Every wall-screen route goes through a role check. Home routes use
+// requireKioskPairing (home only); only the routes listed here may use another.
+const routesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/routes");
+const OTHER_GATES: Record<string, string> = {
+  "GET /kiosk/screen": "requireAnyKioskScreen",
+  "POST /kiosk/client-error": "requireAnyKioskScreen",
+  "GET /kiosk/workout/today": "requireWorkoutScreen",
+  "POST /kiosk/workout/:id/complete": "requireWorkoutScreen",
+  "POST /kiosk/workout/:id/reopen": "requireWorkoutScreen",
+};
+const UNGATED = new Set(["POST /kiosk/pair"]);
+let seen = 0;
+for (const file of readdirSync(routesDir).filter(name => name.endsWith(".ts"))) {
+  const source = readFileSync(path.join(routesDir, file), "utf8");
+  for (const match of source.matchAll(/router\.(get|post|put|patch|delete|use)\(\s*"([^"]+)"\s*,\s*([A-Za-z]+)?/g)) {
+    const [, method, route, gate] = match;
+    if (!route.startsWith("/kiosk")) continue;
+    seen += 1;
+    const name = `${method.toUpperCase()} ${route}`;
+    if (UNGATED.has(name)) continue;
+    assert.equal(gate, OTHER_GATES[name] ?? "requireKioskPairing", `${file}: ${name} uses ${gate}`);
+  }
+}
+assert.ok(seen > 40, `found only ${seen} kiosk routes`);
+// No router mounts a whole /kiosk prefix without a gate.
+for (const file of readdirSync(routesDir).filter(name => name.endsWith(".ts"))) {
+  assert.ok(!/router\.use\(\s*"\/kiosk/.test(readFileSync(path.join(routesDir, file), "utf8")), file);
+}
+
+// An old cookie's derived screen id is stable, fits the table's id rule, and
+// differs per cookie and per key.
+{
+  const a = legacyScreenId("k".repeat(20), "123.abc");
+  assert.equal(a, legacyScreenId("k".repeat(20), "123.abc"));
+  assert.match(a, /^[A-Za-z0-9_-]{16,64}$/);
+  assert.notEqual(a, legacyScreenId("k".repeat(20), "124.abc"));
+  assert.notEqual(a, legacyScreenId("j".repeat(20), "123.abc"));
+}
+
+console.log("kiosk screens tests passed");

@@ -74,7 +74,7 @@ assert.ok(base.outside.includes("snow") && base.outside.includes("gutters"));
 assert.equal(defaultHomeAnswers("cabin", cold).homeType, "cabin");
 const cleaned = cleanHomeAnswers({
   homeType: "castle", own: "yes", systems: ["furnace", "rocket"], filterSizes: ["16x25x1", "16X25X1", "nope", "20x20x1", "14x20x1", "12x12x1"],
-  water: "softener", vehicles: [{ name: "<script>Van</script>", winterTires: true }, {}, {}, {}, {}, {}], smokeDetectors: 900,
+  water: "softener", vehicles: [{ name: "<script>Van</script>", winterTires: true }, {}, {}, {}, {}, {}], detectors: 900,
 }, base);
 assert.equal(cleaned.homeType, "house", "unknown home type keeps the default");
 assert.equal(cleaned.own, true);
@@ -84,7 +84,15 @@ assert.deepEqual(cleaned.water, [], "not a list: nothing");
 assert.equal(cleaned.vehicles.length, 4);
 assert.equal(cleaned.vehicles[0].name, "scriptVan/script");
 assert.equal(cleaned.vehicles[1].name, "Car 2");
-assert.equal(cleaned.smokeDetectors, base.smokeDetectors);
+assert.equal(cleaned.detectors, base.detectors);
+// Answers saved before the combo question: the larger of the two old counts.
+assert.equal(cleanHomeAnswers({ smokeDetectors: 5, coDetectors: 2 }, base).detectors, 5);
+assert.equal(cleanHomeAnswers({ smokeDetectors: 1, coDetectors: 3 }, base).detectors, 3);
+assert.equal(cleanHomeAnswers({ coDetectors: 2 }, base).detectors, 2, "only the old CO count");
+assert.equal(cleanHomeAnswers({ smokeDetectors: "x", coDetectors: 900 }, base).detectors, base.detectors, "old counts out of range: the default");
+assert.equal(cleanHomeAnswers({ detectors: 6, smokeDetectors: 9 }, base).detectors, 6, "the new count wins");
+assert.equal(cleanHomeAnswers({ detectors: 0 }, base).detectors, 0);
+assert.ok(!("coDetectors" in cleanHomeAnswers({ smokeDetectors: 5, coDetectors: 2 }, base)), "old fields aren't kept");
 assert.deepEqual(cleanHomeAnswers({ outside: [] }, base).outside, [], "an empty pick stays empty");
 assert.deepEqual(cleanHomeAnswers({}, base).outside, base.outside, "a missing pick keeps the default");
 
@@ -132,6 +140,11 @@ assert.ok(byKey.has("faucets-off"), "cold winters: outdoor faucets");
 assert.ok(byKey.has("snowblower") && byKey.has("chimney") && byKey.has("humidifier-pad"));
 assert.ok(byKey.has("winter-on:0") && byKey.get("oil:0")?.title === "Van: oil change");
 assert.equal(byKey.get("detector-test")?.title, "Test smoke and carbon monoxide detectors");
+assert.match(byKey.get("detector-test")?.description ?? "", /^4 combo smoke and CO detectors\./);
+assert.match(byKey.get("detector-batteries")?.description ?? "", /^4 combo smoke and CO detectors\./);
+assert.match(proposeMaintenance({ ...minnesota, detectors: 1 }, TODAY, []).find(item => item.key === "detector-test")?.description ?? "", /^1 combo smoke and CO detector\./);
+assert.equal(proposeMaintenance(minnesota, TODAY, ["Test smoke and carbon monoxide detectors"]).find(item => item.key === "detector-test")?.existing,
+  "Test smoke and carbon monoxide detectors", "the existing task is found, not duplicated");
 assert.equal(byKey.get("septic-pump")?.frequencyDays, 1095);
 assert.equal(byKey.get("fertilize")?.checked, false, "optional jobs start unticked");
 assert.equal(byKey.get("hvac-filter:16x25x1")?.checked, true);
@@ -161,7 +174,7 @@ assert.equal(renter.find(item => item.key === "furnace-service")?.checked, false
 assert.equal(renter.find(item => item.key === "hvac-filter:16x25x1")?.checked, true, "filters are the tenant's");
 assert.ok(!proposeMaintenance({ ...minnesota, homeType: "condo" }, TODAY, []).some(item => item.key === "roof"));
 // Nothing ticked anywhere: a short list, still sensible.
-const bare = proposeMaintenance({ ...base, systems: [], waterHeater: "none", water: [], outside: [], inside: [], smokeDetectors: 0, coDetectors: 0, extinguishers: false, vehicles: [] }, TODAY, []);
+const bare = proposeMaintenance({ ...base, systems: [], waterHeater: "none", water: [], outside: [], inside: [], detectors: 0, extinguishers: false, vehicles: [] }, TODAY, []);
 assert.ok(bare.length > 0 && bare.length < 8);
 assert.ok(!bare.some(item => item.key.startsWith("detector")));
 

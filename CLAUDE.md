@@ -76,7 +76,7 @@ own. Things to know:
   is true only for emails imported from Clerk. The bootstrap owner
   (`HOMEHUB_BOOTSTRAP_EMAIL`) needs a verified email, or a database with no
   household admin yet. Forgotten passwords are handled by a household admin
-  making a single-use, 7-day link (Settings → Household Roles & Access), or by
+  making a single-use, 7-day link (Settings → Family & people → Sign-in & access), or by
   `pnpm --filter @workspace/api-server run auth password-link <email>`
   (prefix `railway run --service homehub` for production).
 - `auth import-clerk-users` copied existing people's emails and names out of
@@ -488,11 +488,11 @@ A one-line strip at the top of Home (first in the top band, above the "now"
 lines; 48 px, 44 compact, counted in `stripHeight` before Home draws), one line at a time, fading to
 the next every 6 s (10 s and no fade with reduced motion); tap for a detail
 card (`components/kiosk/KioskTicker.tsx`, `routes/kioskTicker.ts`,
-`lib/kioskTicker*.ts`, `lib/kioskTickerFeed.ts`, migration 0106 `kiosk_ticker_settings`). Approved by
+`lib/kioskTicker*.ts`, `lib/kioskTickerFeed.ts`, migration 0109 `kiosk_ticker_settings`). Approved by
 the owner (2026-12-14, "All of them"). Showing only. It renders nothing when
 there's nothing to say, or when the weather alert banner (same place, wins)
 passes `hidden` (then Home doesn't count its height). Settings → Wall screen → Ticker (admins): on/off, which
-kinds, teams, garbage night. Before 0106 it reads the defaults (on, Minnesota
+kinds, teams, garbage night. Before 0109 it reads the defaults (on, Minnesota
 teams) and saving answers 503. Test: `test:kiosk-ticker`.
 
 - The lines come in `GET /api/kiosk/summary` as `ticker: {items: [{id, kind,
@@ -1062,6 +1062,49 @@ migration 0103 `kiosk_tablet_battery`). Nothing new shows on the wall screen.
   the AI can read it as `household_info` `tablet_battery`.
 - Tests: `test:tablet-heat` (api-server), `test:tablet-battery` (web),
   `BatteryHeatTest` (Android, CI).
+
+## Screens with roles, and the gym's workout screen
+
+Each paired screen has an id and a role (`kiosk_screens`, migration 0106,
+`lib/kioskScreens.ts`, `lib/kioskAccess.ts`): `home` (the kitchen wall
+screen) or `workout` (a tablet in the gym). Things to know:
+
+- **The pairing cookie carries a screen id, never a role**:
+  `s.<id>.<expiry>.<signature>`, signed with `KIOSK_PAIRING_KEY` (changing
+  the key still un-pairs every screen). The role is read from the table on
+  every request. Old cookies (`<expiry>.<signature>`) still work as `home`;
+  `GET /api/kiosk/screen` gives them a row and a new cookie, with an id
+  derived from the old cookie (`legacyScreenId`) so asking twice can't make
+  two, and an old cookie follows that row's role even if the browser never
+  kept the new cookie. Removing a screen in Settings → Wall screen → Screens
+  un-pairs it for good: the row is marked `removed_at`, not deleted, so
+  neither cookie can bring it back (kept 400 days, past every cookie's
+  expiry). At most 10 screens per household, counting only screens seen in
+  the last 30 days (a reinstall or a new pairing key leaves old rows
+  behind). Before 0106 is applied, pairing falls back to the old cookie and
+  everything is `home`.
+- **Every `/api/kiosk/*` route checks the role.** `requireKioskPairing` now
+  means home only; `requireWorkoutScreen` is the gym's
+  (`routes/kioskWorkout.ts`); `requireAnyKioskScreen` is only for
+  `/kiosk/screen` and `/kiosk/client-error`. `test:kiosk-screens` fails if
+  a kiosk route uses anything else, so a new home route can't leak to the
+  gym screen, and adults' workouts never reach the kitchen screen or Homie.
+- `/kiosk` opens `pages/KioskEntry.tsx`, which asks `/api/kiosk/screen` and
+  shows `Kiosk.tsx` or `WorkoutScreen.tsx` (rechecked every minute, and on
+  a 403 from the gym routes). `openWallScreen` skips pairing when the
+  browser is already paired, because the sign-in pairing route can't see
+  the kiosk cookie (its path is `/api/kiosk`) and would make a new screen.
+- **The workout screen** shows today's workouts (the household's workout
+  timezone) for the parents picked for that screen: exercises, the current
+  and next one in big type, and an interval / rest timer that runs on the
+  screen (`lib/workoutTimer.ts`, state in localStorage per day and workout,
+  `test:workout-timer`). Sets are only tracked on the screen; the server
+  is told only "checked off" or "undo" for a planned workout dated today
+  (30 changes a day per screen). Workout notes stay in the app; exercise
+  notes show. The workout picked and a no-exercise workout's stopwatch are
+  kept for the day too. Leaving it is holding the clock, only on a browser
+  signed in to HomeHub (no exit PIN there yet). Nothing is logged about
+  workout contents. No voice or music there yet.
 
 ## Hatch alarms (Kids → Alarms)
 
@@ -2278,6 +2321,34 @@ screen.
   hear project titles and steps (never notes): the owner chose to keep that
   (2026-12-13), as with guest dates.
 
+## Settings page (`/settings`)
+
+Drawn entirely from `components/settings/settingsRegistry.tsx`: add a
+section as one entry there, never in `pages/Settings.tsx`.
+
+- **Groups**: Family & people, Kids, Wall screen (with small headings: Start
+  here, What it shows, How it looks, The tablet; a section's `subgroup`),
+  Voice, Calendars & weather, Music, Kitchen, Home & devices (id still
+  `connections`), You & this device (id `account`), Advanced. Never rename a
+  group or section id; moving a section to another group is safe, since
+  `/settings/<old group>#<id>` is sent on to the new one. Titles in sentence
+  case, descriptions one plain line.
+- **Search** (`lib/settingsSearch.ts`, test `test:settings-search`) runs in
+  the browser over titles, descriptions, keywords and each section's
+  `items`: single settings, whose `find` text (else label) is highlighted
+  when picked. If that text isn't on the page, the whole section lights up,
+  so keep `find` equal to a visible label when you rename one.
+- **"Not set up yet"** (`components/settings/SettingsSuggestions.tsx`,
+  `GET /api/settings/suggestions`, `lib/settingsSuggestions.ts`): yes/no
+  facts from HomeHub's own tables only (never a provider call, never a
+  link, name or code); admin-only suggestions only for admins, cleaners
+  get none, kid ones only with a child in the family. "push" is this
+  device's notifications, checked in the browser without registering
+  anything. Hiding one is per person (`settings_suggestion_dismissals`,
+  migration 0107; localStorage until it's applied). A new suggestion is an
+  id in `SUGGESTION_IDS` (server), a fact in `loadHouseholdSetupFacts`, and
+  an entry in `SUGGESTIONS` (web). Test: `test:settings-suggestions`.
+
 ## Data model gotchas
 
 - **Duplicate family members.** Before 2026-12-11 the first owner's sign-in
@@ -2358,6 +2429,4 @@ screen.
 
 - The frontend ships as a single ~1MB JS bundle (no code-splitting) and
   `Kitchen.tsx` is 2,500+ lines. Nothing urgent, but worth splitting if it
-  becomes a real pain point. (`Settings.tsx` was split: it now only lists the
-  sections, grouped by `SETTINGS_GROUPS`; each group's pieces live in
-  `components/settings/`. Add a section as one entry in its group.)
+  becomes a real pain point. (`Settings.tsx` was split: see "Settings page" above.)

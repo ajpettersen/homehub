@@ -73,4 +73,6 @@ export * from "./homeSetup";
 export * from "./kioskTimerAlarms";
 export * from "./kioskTabletBattery";
 export * from "./kioskColoring";
+export * from "./kioskScreens";
+export * from "./settingsSuggestions";
 export * from "./kioskTicker";

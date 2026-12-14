@@ -332,16 +332,13 @@ export function maintenanceJobs(a: HomeAnswers): Job[] {
   }
 
   // Safety
-  if (a.smokeDetectors > 0 || a.coDetectors > 0) {
-    const counts = [
-      a.smokeDetectors ? `${a.smokeDetectors} smoke` : "",
-      a.coDetectors ? `${a.coDetectors} CO` : "",
-    ].filter(Boolean).join(" and ");
-    const what = a.coDetectors && a.smokeDetectors ? "smoke and carbon monoxide detectors" : a.coDetectors ? "carbon monoxide detectors" : "smoke detectors";
-    add({ key: "detector-test", area: "safety", category: "seasonal", title: `Test ${what}`, days: 180,
-      description: `${counts}. Press each one's test button.`, aliases: ["Test smoke detectors", "Test smoke and CO detectors", "Test smoke and carbon monoxide detectors"] });
+  if (a.detectors > 0) {
+    // Combination smoke and CO detectors, one count for both.
+    const counted = `${a.detectors} combo smoke and CO ${a.detectors === 1 ? "detector" : "detectors"}`;
+    add({ key: "detector-test", area: "safety", category: "seasonal", title: "Test smoke and carbon monoxide detectors", days: 180,
+      description: `${counted}. Press each one's test button.`, aliases: ["Test smoke detectors", "Test smoke and CO detectors", "Test smoke and carbon monoxide detectors"] });
     add({ key: "detector-batteries", area: "safety", category: "seasonal", title: "Replace smoke and CO detector batteries", days: 365, seasons: ["lateFall"],
-      description: "When the clocks change in the fall is an easy time to remember.", aliases: ["Change smoke detector batteries", "Replace smoke detector batteries"] });
+      description: `${counted}. When the clocks change in the fall is an easy time to remember.`, aliases: ["Change smoke detector batteries", "Replace smoke detector batteries"] });
   }
   if (a.extinguishers) {
     add({ key: "extinguishers", area: "safety", category: "seasonal", title: "Check fire extinguishers", days: 365,
