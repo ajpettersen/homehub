@@ -76,3 +76,4 @@ export * from "./kioskColoring";
 export * from "./kioskSchoolMorning";
 export * from "./kioskScreens";
 export * from "./settingsSuggestions";
+export * from "./maintenanceSupplies";

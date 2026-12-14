@@ -1986,6 +1986,34 @@ One shopping list covers every store: each item has a store
   seed and that backfill only when it creates the table; a rerun changes
   nothing.
 
+## Maintenance supplies (Maintenance → Supplies)
+
+Filters, softener salt, batteries kept on hand, tied to the tasks that use
+them (`lib/maintenanceSupplies.ts`, `routes/maintenanceSupplies.ts`,
+`components/maintenance/MaintenanceSupplies.tsx`, migration 0108). App only:
+never the wall screen or voice.
+
+- A supply has a name, size or part number, a count with a unit, a low point
+  (default 1, empty = never), an optional http(s) store link and an optional
+  place (none = the whole household, which cleaners don't see). Only family
+  accounts add, edit, link or delete.
+- A task uses at most one supply, N each time (`maintenance_task_supplies`).
+  Marking it done in the app asks "how many now?", prefilled with count − N,
+  with Skip; the count rides on `POST /maintenance-tasks/:id/complete` as
+  `supplyCount`, and the server picks the supply from the link, never the
+  request. Completing from elsewhere (Home, the AI) leaves the count alone.
+- A count lowered to the low point or below goes on the household's shopping
+  list, household section: the supply's place's Groceries/Shopping list, else
+  its oldest, else another place's, else a new "Shopping List". Any of the
+  household's lists, so a cleaner using the cabin's last filter puts it where
+  the family shops. Already on the list unchecked = nothing added. Never ordered.
+- "Count filters for this?" on tasks whose title plainly uses a supply
+  (`suggestSupplyForTask`: filters, salt, batteries, bulbs; "clean the … filter"
+  isn't one). "No thanks" is stored per task.
+- The AI assistant sees supplies in its live snapshot (read-only, no tool).
+- Before 0108 is applied the section is hidden and completing works as before.
+  Test: `test:maintenance-supplies`.
+
 ## Quick setup: maintenance and chores (`/home-setup`)
 
 A question-driven setup any household can run at any time (`pages/HomeSetup.tsx`,
