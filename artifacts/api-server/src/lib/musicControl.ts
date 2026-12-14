@@ -111,6 +111,10 @@ export interface ControlDeps {
 /** What a control did, for the one log line per control (codes only). */
 export interface ControlTrace { via?: "sonos" | "spotify"; why?: PickReason | "fallback"; outcome?: "ok" | "already_paused" }
 
+const RECHECK_GAP_MS = 2_000;
+/** When a "paused already" Pause last re-read the speakers, per household (one number each). */
+const recheckedAt = new Map<number, number>();
+
 async function readStates(householdId: number, deps: ControlDeps) {
   return Promise.all([
     deps.spotify ? getMusicState(householdId, deps.spotify.config, deps.spotify.store).then(state => (state.error ? null : state), () => null) : null,
@@ -128,8 +132,10 @@ function nothingPlaying(spotify: SpotifyView, sonos: SonosView): boolean {
  */
 export async function controlPlayback(householdId: number, control: PlaybackControl, deps: ControlDeps, trace: ControlTrace = {}): Promise<ControlResult> {
   let [spotify, sonos] = await readStates(householdId, deps);
-  if (control.kind === "pause" && nothingPlaying(spotify, sonos)) {
+  if (control.kind === "pause" && nothingPlaying(spotify, sonos) && Date.now() - (recheckedAt.get(householdId) ?? 0) >= RECHECK_GAP_MS) {
     // Looks paused already: look again without the short caches (music may have started a moment ago).
+    // At most once every 2 s per household, so repeated Pause taps can't hammer Spotify or Sonos.
+    recheckedAt.set(householdId, Date.now());
     forgetPlayerCache(householdId);
     if (deps.sonos) forgetSonosStateCache(householdId);
     [spotify, sonos] = await readStates(householdId, deps);
