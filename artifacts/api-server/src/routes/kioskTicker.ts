@@ -47,7 +47,7 @@ tickerSettingsRouter.put("/household/kiosk-ticker", async (req, res) => {
     res.json({ ok: true, ...settings });
   } catch (err) {
     if (err instanceof TickerNeedsMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0109)." });
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0110)." });
       return;
     }
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to save wall screen ticker settings");

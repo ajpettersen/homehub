@@ -488,11 +488,11 @@ A one-line strip at the top of Home (first in the top band, above the "now"
 lines; 48 px, 44 compact, counted in `stripHeight` before Home draws), one line at a time, fading to
 the next every 6 s (10 s and no fade with reduced motion); tap for a detail
 card (`components/kiosk/KioskTicker.tsx`, `routes/kioskTicker.ts`,
-`lib/kioskTicker*.ts`, `lib/kioskTickerFeed.ts`, migration 0109 `kiosk_ticker_settings`). Approved by
+`lib/kioskTicker*.ts`, `lib/kioskTickerFeed.ts`, migration 0110 `kiosk_ticker_settings`). Approved by
 the owner (2026-12-14, "All of them"). Showing only. It renders nothing when
 there's nothing to say, or when the weather alert banner (same place, wins)
 passes `hidden` (then Home doesn't count its height). Settings → Wall screen → Ticker (admins): on/off, which
-kinds, teams, garbage night. Before 0109 it reads the defaults (on, Minnesota
+kinds, teams, garbage night. Before 0110 it reads the defaults (on, Minnesota
 teams) and saving answers 503. Test: `test:kiosk-ticker`.
 
 - The lines come in `GET /api/kiosk/summary` as `ticker: {items: [{id, kind,
