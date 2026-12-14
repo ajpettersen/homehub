@@ -23,6 +23,7 @@ import {
   type LocalNow,
 } from "../src/lib/kioskTicker";
 import { MORNING_ENDS_HOUR, gameItem, inTickerWindow, parseTeamGame, ttlFor, LIVE_TTL_MS, QUIET_TTL_MS } from "../src/lib/kioskTickerSports";
+import { NEWS_ITEMS, mixNews, newsLeagues, parseNews, resetSportsNews, sportsNews } from "../src/lib/kioskSportsNews";
 import { FACTS, JOKES, factOfTheDay, funItems, jokeOfTheDay, kidSafeCandidates, onThisDayFor, resetOnThisDay } from "../src/lib/kioskTickerFun";
 
 const at = (date: string, hour: number): LocalNow => ({ date, hour, weekday: new Date(`${date}T00:00:00Z`).getUTCDay(), ms: Date.parse(`${date}T${String(hour).padStart(2, "0")}:00:00Z`) });
@@ -327,6 +328,57 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.equal(inTickerWindow(game("post", lastNight), twoPm, tz), false);
   assert.equal(inTickerWindow(game("pre", "2026-12-16T01:00Z"), twoPm, tz), false);
   assert.equal(MORNING_ENDS_HOUR, 12);
+}
+
+// ── the morning screen's sports news ────────────────────────────────────────
+{
+  const article = (id: number, headline: string, description = "A short line.", extra: Record<string, unknown> = {}) =>
+    ({ id, headline, description, premium: false, links: { web: { href: "https://espn.com/x" } }, images: [{ url: "https://a.espncdn.com/x.jpg" }], ...extra });
+  const nfl = { articles: [
+    article(1, "Vikings clinch a playoff spot <b>with</b> a late field goal &amp; more"),
+    article(2, "Star receiver arrested after traffic stop"), // word list
+    article(3, "Betting odds for Sunday's games"), // gambling
+    article(4, "Plus story", "x", { premium: true }), // ESPN+
+    article(5, "Rookie of the year race heats up", "Rookie of the year race heats up"), // same as headline: no description
+    article(6, "Flagged by moderation"),
+    article(7, "Week 16 power rankings"),
+  ] };
+  const parsed = parseNews(nfl, "nfl");
+  assert.deepEqual(parsed.map(i => i.headline), ["Vikings clinch a playoff spot with a late field goal & more", "Rookie of the year race heats up", "Flagged by moderation", "Week 16 power rankings"]);
+  assert.equal(parsed[1].description, null);
+  assert.equal(parsed[0].league, "NFL");
+  // Words only: no links or pictures leave the parser.
+  assert.ok(!JSON.stringify(parsed).includes("http"));
+  assert.deepEqual(parseNews("<html>", "nfl"), []);
+  assert.deepEqual(parseNews({ articles: "x" }, "nfl"), []);
+  // Long descriptions are cut on a word.
+  assert.ok(parseNews({ articles: [article(9, "Long", "word ".repeat(80))] }, "nfl")[0].description!.length <= 160);
+
+  assert.deepEqual(newsLeagues([{ league: "nhl", id: "30", name: "Wild" }, { league: "nhl", id: "1", name: "x" }, { league: "nfl", id: "16", name: "Vikings" }]), ["nhl", "nfl"]);
+  assert.deepEqual(newsLeagues([]), ["nfl"]);
+  assert.equal(newsLeagues(DEFAULT_TEAMS).length <= 3, true);
+
+  const a = (h: string) => ({ id: h, league: "NFL", icon: "football" as const, headline: h, description: null });
+  assert.deepEqual(mixNews([[a("a1"), a("a2"), a("a3")], [a("b1"), a("A1")]]).map(i => i.headline), ["a1", "b1", "a2", "a3"]);
+  assert.equal(mixNews([[a("1"), a("2"), a("3"), a("4"), a("5"), a("6")]]).length, NEWS_ITEMS);
+
+  resetSportsNews();
+  const asked: string[] = [];
+  const news = await sportsNews([{ league: "nfl", id: "16", name: "Vikings" }], {
+    moderate: async texts => texts[0].startsWith("Flagged"),
+    fetchNews: async path => { asked.push(path); return nfl; },
+  });
+  assert.deepEqual(news.map(i => i.headline), ["Vikings clinch a playoff spot with a late field goal & more", "Rookie of the year race heats up", "Week 16 power rankings"]);
+  assert.deepEqual(asked, ["football/nfl/news?limit=20"]);
+  // Cached for every household: no second fetch.
+  await sportsNews([{ league: "nfl", id: "1", name: "x" }], { moderate: async () => false, fetchNews: async path => { asked.push(path); return nfl; } });
+  assert.equal(asked.length, 1);
+  // Moderation down: nothing (fails closed). ESPN saying no: nothing.
+  resetSportsNews();
+  assert.deepEqual(await sportsNews([], { moderate: async () => { throw new Error("down"); }, fetchNews: async () => nfl }), []);
+  resetSportsNews();
+  assert.deepEqual(await sportsNews([], { moderate: async () => false, fetchNews: async () => null }), []);
+  resetSportsNews();
 }
 
 console.log("kiosk ticker tests passed");

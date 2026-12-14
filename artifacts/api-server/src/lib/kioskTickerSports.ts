@@ -58,6 +58,23 @@ function noteSuccess(): void {
   backoffMs = 0;
   backoffUntil = 0;
 }
+/**
+ * A GET to ESPN's site API under the same backoff as the teams (the morning
+ * screen's headlines, lib/kioskSportsNews.ts). Null while ESPN is saying no,
+ * or on any failure; never retried around a block.
+ */
+export async function espnJsonOrNull(path: string, maxBytes: number): Promise<unknown | null> {
+  if (Date.now() < backoffUntil) return null;
+  try {
+    const raw = await getJson(`${tickerEspnBase()}/${path}`, maxBytes);
+    noteSuccess();
+    return raw;
+  } catch (err) {
+    if (!(err instanceof TickerEspnError && err.kind === "not_found")) noteFailure();
+    return null;
+  }
+}
+
 /** For tests. */
 export function resetTickerSports(): void {
   backoffMs = 0;
