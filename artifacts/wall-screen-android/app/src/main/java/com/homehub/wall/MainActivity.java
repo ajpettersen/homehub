@@ -87,6 +87,8 @@ public class MainActivity extends Activity {
         ScreenKeeper.start(this);
         cornerPx = 64 * getResources().getDisplayMetrics().density;
         slopPx = 24 * getResources().getDisplayMetrics().density;
+        // Read-only battery numbers for the page, and the parents' warning temperature back (see WallBridge).
+        web.addJavascriptInterface(new WallBridge(), "HomeHubWall");
         if (savedInstanceState != null && savedInstanceState.containsKey("web")) {
             web.restoreState(savedInstanceState.getBundle("web"));
         } else {
@@ -204,14 +206,58 @@ public class MainActivity extends Activity {
         }
     };
 
+    static final String HEAT_PREFS = "battery_heat";
+    private static final String KEY_WARN_F = "warn_f";
+
+    /** The warning temperature a parent picked in HomeHub (the page passes it on), else 113 °F. */
+    static double warnF(android.content.Context context) {
+        return BatteryHeat.warnOrDefault(context.getSharedPreferences(HEAT_PREFS, MODE_PRIVATE).getFloat(KEY_WARN_F, (float) BatteryHeat.HOT_F));
+    }
+
+    private static Intent stickyBattery(android.content.Context context) {
+        return context.getApplicationContext().registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+    }
+
     /**
-     * Shows the warning at 113 °F and over, hides it again below 111 °F (BatteryHeat). The reading
-     * stays on the tablet: nothing is sent or logged.
+     * What the wall screen page may ask the app, as window.HomeHubWall (only methods marked
+     * @JavascriptInterface are reachable, and only HomeHub's own address ever loads here). battery()
+     * gives the battery's temperature, charge and charging state, nothing else; the page sends it to
+     * HomeHub for parents' heat alert and "how hot is the tablet?". setHeatWarning() takes the
+     * warning temperature parents set (a whole 104–122 °F; anything else is ignored).
+     */
+    private final class WallBridge {
+        @android.webkit.JavascriptInterface
+        public String battery() {
+            Intent battery = stickyBattery(MainActivity.this);
+            if (battery == null) return "";
+            int tenthsC = battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, BatteryHeat.UNKNOWN);
+            int level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+            int scale = battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1);
+            int percent = level >= 0 && scale > 0 ? Math.round(level * 100f / scale) : -1;
+            String charging = BatteryHeat.chargingCode(
+                    battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, android.os.BatteryManager.BATTERY_STATUS_UNKNOWN),
+                    battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0));
+            return BatteryHeat.bridgeJson(tenthsC, percent, charging);
+        }
+
+        @android.webkit.JavascriptInterface
+        public void setHeatWarning(int warnF) {
+            if (warnF < BatteryHeat.MIN_WARN_F || warnF > BatteryHeat.MAX_WARN_F) return;
+            if (warnF(MainActivity.this) == warnF) return;
+            getSharedPreferences(HEAT_PREFS, MODE_PRIVATE).edit().putFloat(KEY_WARN_F, warnF).apply();
+            // Called on the WebView's own thread: look at the banner again on the main one.
+            handler.post(() -> onBattery(stickyBattery(MainActivity.this)));
+        }
+    }
+
+    /**
+     * Shows the warning at the warning temperature (113 °F unless a parent picked another) and over,
+     * hides it again 2 °F under it (BatteryHeat).
      */
     private void onBattery(Intent intent) {
         if (intent == null || heatBanner == null) return;
         int tenthsC = intent.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, BatteryHeat.UNKNOWN);
-        batteryHot = BatteryHeat.hot(batteryHot, tenthsC);
+        batteryHot = BatteryHeat.hot(batteryHot, tenthsC, warnF(this));
         if (batteryHot && BatteryHeat.known(tenthsC)) heatBanner.setText(BatteryHeat.warning(tenthsC));
         heatBanner.setVisibility(batteryHot ? android.view.View.VISIBLE : android.view.View.GONE);
     }
@@ -253,7 +299,7 @@ public class MainActivity extends Activity {
 
     /** The status screen's battery line, read from Android's latest battery broadcast. */
     static String batteryLine(android.content.Context context) {
-        Intent battery = context.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        Intent battery = stickyBattery(context);
         if (battery == null) return BatteryHeat.statusLine(BatteryHeat.UNKNOWN, -1, "");
         int tenthsC = battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, BatteryHeat.UNKNOWN);
         int level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
@@ -285,7 +331,7 @@ public class MainActivity extends Activity {
         if (!source.isEmpty() && (status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL)) {
             charging += " (" + source + ")";
         }
-        return BatteryHeat.statusLine(tenthsC, percent, charging);
+        return BatteryHeat.statusLine(tenthsC, percent, charging, warnF(context));
     }
 
     // --- No buttons: the corner hold, and the screen dimmed (never off) at night ---

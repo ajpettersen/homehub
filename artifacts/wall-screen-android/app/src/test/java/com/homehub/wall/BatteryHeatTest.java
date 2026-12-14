@@ -43,4 +43,34 @@ public class BatteryHeatTest {
         assertEquals("Battery 113 °F · 80% · charging. Running hot: check airflow behind the frame.",
                 BatteryHeat.statusLine(450, 80, "charging"));
     }
+
+    @Test
+    public void followsAParentsWarningTemperature() {
+        assertFalse(BatteryHeat.hot(false, 411, 106)); // 105.98 °F
+        assertTrue(BatteryHeat.hot(false, 412, 106)); // 106.16 °F
+        assertTrue(BatteryHeat.hot(true, 400, 106)); // 104 °F: not below 104
+        assertFalse(BatteryHeat.hot(true, 399, 106)); // 103.82 °F
+        assertEquals(113.0, BatteryHeat.warnOrDefault(113), 0);
+        assertEquals(104.0, BatteryHeat.warnOrDefault(104), 0);
+        assertEquals(113.0, BatteryHeat.warnOrDefault(103), 0);
+        assertEquals(113.0, BatteryHeat.warnOrDefault(123), 0);
+        assertEquals(113.0, BatteryHeat.warnOrDefault(110.5), 0);
+        assertEquals(113.0, BatteryHeat.warnOrDefault(Double.NaN), 0);
+        assertEquals("Battery 106 °F · 80% · charging. Running hot: check airflow behind the frame.",
+                BatteryHeat.statusLine(412, 80, "charging", 106));
+    }
+
+    @Test
+    public void whatThePageReads() {
+        assertEquals("{\"temperatureF\":97.0,\"percent\":100,\"charging\":\"charging\"}", BatteryHeat.bridgeJson(361, 100, "charging"));
+        assertEquals("{\"temperatureF\":113.0}", BatteryHeat.bridgeJson(450, -1, ""));
+        assertEquals("{\"temperatureF\":113.0}", BatteryHeat.bridgeJson(450, 101, "\"},\"x\":\""));
+        assertEquals("", BatteryHeat.bridgeJson(BatteryHeat.UNKNOWN, 50, "charging"));
+        assertEquals("charging", BatteryHeat.chargingCode(2, 1));
+        assertEquals("full", BatteryHeat.chargingCode(5, 1));
+        assertEquals("not_charging", BatteryHeat.chargingCode(4, 1));
+        assertEquals("not_charging", BatteryHeat.chargingCode(3, 1));
+        assertEquals("on_battery", BatteryHeat.chargingCode(3, 0));
+        assertEquals("", BatteryHeat.chargingCode(1, 0));
+    }
 }
