@@ -2,7 +2,7 @@
 // that has rooms (lib/sonosHouseholdPick.ts), and the Settings check says so instead of an empty list.
 import assert from "node:assert/strict";
 import { forgetSonosCache, getSonosState } from "../src/lib/kioskSonos";
-import { REPICK_EVERY_MS, forgetHouseholdPick, pickHouseholdWithRooms } from "../src/lib/sonosHouseholdPick";
+import { GONE_CONFIRM_MS, REPICK_EVERY_MS, forgetHouseholdPick, pickHouseholdWithRooms } from "../src/lib/sonosHouseholdPick";
 import { sonosSession, type SonosTokenStore } from "../src/lib/sonosClient";
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, startFakeSonos } from "./fake-sonos.mjs";
 
@@ -32,10 +32,23 @@ try {
   assert.deepEqual(quiet.rooms, [], "no switch to another system on a hunch");
   assert.deepEqual(saved, []);
 
-  // The stored system is gone from the account (every read fails): the one with rooms is used and kept.
+  // The stored system is gone from the account (every read fails): after two looks 3+ minutes apart both
+  // say so, the one with rooms is used and kept. One look alone never switches.
   forgetSonosCache(31);
   row = { ...row, sonosHouseholdId: "Sonos_gone.9" };
-  const state = await getSonosState(31, config, store);
+  const once = await getSonosState(31, config, store);
+  assert.notEqual(once.error, null, "first look: not yet");
+  assert.deepEqual(saved, [], "one odd answer never moves the screen");
+  const realNow = Date.now;
+  Date.now = () => realNow() + GONE_CONFIRM_MS + 1_000;
+  let state;
+  try {
+    const { forgetSonosStateCache } = await import("../src/lib/kioskSonos");
+    forgetSonosStateCache(31);
+    state = await getSonosState(31, config, store);
+  } finally {
+    Date.now = realNow;
+  }
   assert.equal(state.error, null);
   assert.deepEqual(state.rooms.map(room => room.name).sort(), ["Sport Court", "Sport Court 2"], "the system with rooms is used");
   assert.deepEqual(saved, [FAKE_HOUSEHOLD], "and kept from then on");
@@ -52,7 +65,21 @@ try {
   fakeState.emptyHouseholds = [EMPTY, "Sonos_other.2"];
   assert.equal(await pickHouseholdWithRooms(33, session, FAKE_HOUSEHOLD, [], 1_000_000), null, "the others are empty");
   assert.equal(await pickHouseholdWithRooms(33, session, "Sonos_gone.9", [], 1_000_000 + REPICK_EVERY_MS - 1), null, "throttled");
-  assert.equal((await pickHouseholdWithRooms(33, session, "Sonos_gone.9", [], 1_000_000 + REPICK_EVERY_MS))?.sonosHouseholdId, FAKE_HOUSEHOLD, "looks again after 10 minutes");
+  const t = 1_000_000 + REPICK_EVERY_MS;
+  assert.equal(await pickHouseholdWithRooms(33, session, "Sonos_gone.9", [], t), null, "looks again after 10 minutes: gone once, not yet");
+  assert.equal(await pickHouseholdWithRooms(33, session, "Sonos_gone.9", [], t + GONE_CONFIRM_MS - 1), null, "the confirming look waits 3 minutes");
+  assert.equal((await pickHouseholdWithRooms(33, session, "Sonos_gone.9", [], t + GONE_CONFIRM_MS))?.sonosHouseholdId, FAKE_HOUSEHOLD, "gone twice: switch");
+  forgetHouseholdPick(33);
+
+  // A hiccup: missing on one look, listed again on the next: forgotten, and a later miss starts over.
+  const gone = "Sonos_flaky.1";
+  fakeState.emptyHouseholds = [EMPTY];
+  assert.equal(await pickHouseholdWithRooms(37, session, gone, [], 0), null, "missing once");
+  fakeState.emptyHouseholds = [EMPTY, gone];
+  assert.equal(await pickHouseholdWithRooms(37, session, gone, [], GONE_CONFIRM_MS), null, "back on the list");
+  fakeState.emptyHouseholds = [EMPTY];
+  assert.equal(await pickHouseholdWithRooms(37, session, gone, [], GONE_CONFIRM_MS + REPICK_EVERY_MS), null, "missing again counts as a first time");
+  assert.equal((await pickHouseholdWithRooms(37, session, gone, [], GONE_CONFIRM_MS * 2 + REPICK_EVERY_MS))?.sonosHouseholdId, FAKE_HOUSEHOLD);
   forgetHouseholdPick(33);
 
   // Two systems with rooms: the one whose speakers the relay found wins over a bigger one; else the bigger one.
@@ -71,7 +98,8 @@ try {
   };
   assert.equal((await pickHouseholdWithRooms(34, stub, "Sonos_a.1", [SPORT], 0))?.sonosHouseholdId, "Sonos_court.1", "the relay's system");
   assert.equal(await pickHouseholdWithRooms(35, stub, "Sonos_a.1", [], 0), null, "a bigger system alone isn't clear enough (it may be the cabin)");
-  assert.equal((await pickHouseholdWithRooms(36, stub, "Sonos_gone.1", [], 0))?.sonosHouseholdId, "Sonos_big.1", "stored one gone: the most rooms");
+  assert.equal(await pickHouseholdWithRooms(36, stub, "Sonos_gone.1", [], 0), null, "stored one gone once: wait");
+  assert.equal((await pickHouseholdWithRooms(36, stub, "Sonos_gone.1", [], GONE_CONFIRM_MS))?.sonosHouseholdId, "Sonos_big.1", "gone twice: the most rooms");
 
   console.log("sonos-household-pick: ok");
 } finally {
