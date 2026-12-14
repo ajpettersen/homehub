@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { eq, sql } from "drizzle-orm";
-import { db, pool, householdActivityTable } from "@workspace/db";
+import { db, pool, householdActivityItemReadsTable, householdActivityTable } from "@workspace/db";
 import { ACTIVITY_KINDS, ACTIVITY_LINKS, WALL_SCREEN, activityText, recordActivity } from "../src/lib/householdActivity";
 
 // The words after the person's name.
@@ -31,6 +31,7 @@ for (const kind of ACTIVITY_KINDS) {
 class Rollback extends Error {}
 const schemaName = `activity_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const migration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0080_household_activity.sql"), "utf8");
+const itemReadsMigration = await readFile(path.resolve(process.cwd(), "../../lib/db/migrations/0113_activity_item_reads.sql"), "utf8");
 
 try {
   await db.transaction(async tx => {
@@ -84,6 +85,21 @@ try {
     await tx.execute(sql.raw("SAVEPOINT bad_link"));
     await assert.rejects(tx.execute(sql.raw("INSERT INTO household_activity (household_id, kind, link) VALUES (1, 'chore.done', 'https://evil.example')")));
     await tx.execute(sql.raw("ROLLBACK TO SAVEPOINT bad_link"));
+
+    // One item marked read (0113): per account, and pruned with its item.
+    await tx.execute(sql.raw(itemReadsMigration));
+    await tx.execute(sql.raw(itemReadsMigration)); // safe to run twice
+    await tx.insert(householdActivityItemReadsTable).values([
+      { householdId: 1, clerkId: "aj", activityId: recipe.id },
+      { householdId: 1, clerkId: "emily", activityId: recipe.id },
+      { householdId: 1, clerkId: "aj", activityId: newest.id },
+    ]);
+    await tx.execute(sql.raw("SAVEPOINT twice"));
+    await assert.rejects(tx.insert(householdActivityItemReadsTable).values({ householdId: 1, clerkId: "aj", activityId: recipe.id }));
+    await tx.execute(sql.raw("ROLLBACK TO SAVEPOINT twice"));
+    await tx.delete(householdActivityTable).where(eq(householdActivityTable.id, recipe.id));
+    const left = await tx.select().from(householdActivityItemReadsTable);
+    assert.deepEqual(left.map(row => [row.clerkId, row.activityId]), [["aj", newest.id]]);
 
     // A feed problem never throws into the action that recorded it, and
     // doesn't abort the caller's transaction either.

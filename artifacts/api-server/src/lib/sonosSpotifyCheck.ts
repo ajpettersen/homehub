@@ -154,7 +154,12 @@ export async function checkSonosAndSpotify(
   else if (missing.length) cause = "not_added";
   const first = missing[0]?.room ?? null;
   const accountName = account ? `HomeHub's Spotify account (${account})` : "HomeHub's Spotify account";
-  const summary = cause === "none" ? null
+  // No rooms at all: nothing below can say anything useful, and an empty list looked like "all fine".
+  const noRooms = state.rooms.length === 0
+    ? (state.error ? "HomeHub couldn't read your Sonos rooms just now. Try again in a minute."
+      : "Sonos shows no rooms in the Sonos system HomeHub is connected to. If your speakers are in the Sonos app, disconnect Sonos here and connect again, signing in with the Sonos account those speakers are on.")
+    : null;
+  const summary = noRooms ? noRooms : cause === "none" ? null
     : cause === "not_used" ? `Spotify sees your other Sonos speakers but not ${missing.map(item => item.room).join(", ")} yet; HomeHub plays there through ${missing[0].through ?? "another room"} until it does.`
     : cause === "other_account" ? `Your Sonos plays Spotify with a different account than ${accountName}, so Spotify can't reach ${first} for HomeHub.`
     : cause === "not_added" ? `Spotify doesn't see any of your Sonos speakers, so Spotify probably isn't added in the Sonos app with ${accountName}.`

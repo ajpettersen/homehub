@@ -38,3 +38,18 @@ export const householdActivityReadsTable = pgTable(
   },
   table => [primaryKey({ columns: [table.householdId, table.clerkId] })],
 );
+
+/** One item a person marked read on its own (migration 0113, routes/activity.ts). */
+export const householdActivityItemReadsTable = pgTable(
+  "household_activity_item_reads",
+  {
+    householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+    clerkId: text("clerk_id").notNull(),
+    activityId: integer("activity_id").notNull().references(() => householdActivityTable.id, { onDelete: "cascade" }),
+    readAt: timestamp("read_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  table => [
+    primaryKey({ columns: [table.householdId, table.clerkId, table.activityId] }),
+    index("household_activity_item_reads_activity").on(table.activityId),
+  ],
+);
