@@ -73,6 +73,7 @@ export function flipPlayback<G extends NowGroup>(groups: G[], sourceGroupId: str
 
 const LAST_ROOMS_KEY = "homehub.kiosk.lastSonosRooms";
 const LAST_ROOMS_KEEP_MS = 12 * 60 * 60_000;
+let lastWritten = { key: "", at: 0 };
 
 /**
  * The rooms Play goes back to: the server's lastRoomIds, kept on this screen too, because the server
@@ -83,7 +84,12 @@ export function lastRoomsFor(fromServer: string[] | undefined, now = Date.now())
   try {
     if (typeof localStorage === "undefined") return fromServer ?? [];
     if (fromServer?.length) {
-      localStorage.setItem(LAST_ROOMS_KEY, JSON.stringify({ at: now, roomIds: fromServer.slice(0, 32) }));
+      // Written when it changes, or once a minute to keep it fresh: this runs on every render.
+      const key = fromServer.slice(0, 32).join(",");
+      if (key !== lastWritten.key || now - lastWritten.at > 60_000) {
+        localStorage.setItem(LAST_ROOMS_KEY, JSON.stringify({ at: now, roomIds: fromServer.slice(0, 32) }));
+        lastWritten = { key, at: now };
+      }
       return fromServer;
     }
     const kept = JSON.parse(localStorage.getItem(LAST_ROOMS_KEY) ?? "null") as { at?: number; roomIds?: unknown } | null;
