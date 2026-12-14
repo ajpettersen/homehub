@@ -32,6 +32,11 @@
 // Weather alerts (summary.weatherAlerts, the "breaking news" banner on Home): window.__kioskFakeAlert =
 //   "warning" (Winter Storm Warning until tomorrow) · "watch" · "advisory" · "two" (a warning and an advisory) ·
 //   "long" (a warning with a very long text) · "ending" (an advisory that ends 1 minute from now). Any mode.
+// School morning view (components/kiosk/KioskSchoolMorningView.tsx): window.__kioskFakeMorning = "on" turns it on with a
+// Hatch wake-up 30 minutes ago and a school breakfast; "time" uses a start time instead ("06:00"); unset: off, as an
+// older server. It needs a school-day morning: set __kioskFakeDay to a weekday and __kioskFakeTime before noon, and a
+// morning departure (__kioskFakeLeave "school" or "bus"). Leaving it with Home is remembered for the day
+// (localStorage homehub.kiosk.schoolMorning.away; .popped remembers it popped up); clear both to see it pop up again.
 // Reload the page to go back to real data.
 (() => {
   // Weather alerts as the server sends them (api-server lib/weatherAlerts.ts), or null.
@@ -48,7 +53,8 @@
     if (kind === "watch") return [watch];
     if (kind === "advisory") return [advisory];
     if (kind === "two") return [storm, advisory];
-    if (kind === "ending") return [{ ...advisory, endsAt: at(1) }];
+    // Ends 1 minute after the first summary (kept across refreshes, so it really ends).
+    if (kind === "ending") { window.__fakeAlertEnds ||= at(1); return [{ ...advisory, endsAt: window.__fakeAlertEnds }]; }
     if (kind === "long") return [{ ...storm, event: "Winter Storm Warning", description: Array.from({ length: 4 }, () => storm.description).join("\n\n"), instruction: [storm.instruction, storm.instruction, storm.instruction].join("\n\n") }];
     return [storm];
   };
@@ -305,13 +311,19 @@
       chores.splice(5);
       countdowns.splice(2);
     }
-    if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (mode === "empty") return new Response(JSON.stringify({ ...s, weatherAlerts: fakeAlerts(), weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; for (const [i, l] of school.lunches.entries()) { l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; if (l.tomorrow) l.tomorrow.entrees = ["Homestyle Chicken Alfredo with Garlic Breadstick", "Southwest Black Bean Quinoa Bowl with Lime"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const r of school.kidRecesses) if (r.name === "Noah") r.name = kids[0].name; for (const l of school.lunches) l.label = l.label.replace("Noah", kids[0].name); for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
     // Routine progress for the routine pop-up and Home's pill (lib/kioskPopups.ts).
     ensureFakeRoutines();
     const routines = routinesMode === "off" ? [] : window.__fakeRoutines.map(r => ({ id: r.id, name: r.name, kidName: r.kidName, startsAt: r.startsAt, endsAt: r.endsAt, finished: r.finished, done: r.steps.filter(x => x.done).length, total: r.steps.length }));
-    const merged = { ...s, weatherAlerts: fakeAlerts(), weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const morningMode = window.__kioskFakeMorning;
+    const schoolMorning = morningMode === "on" || morningMode === "time"
+      ? { enabled: true, startTime: morningMode === "time" ? "06:00" : null, hatchWake: morningMode === "on" ? hhmm(-30) : null,
+        breakfasts: mode === "long" ? [{ label: "Lincoln Elementary breakfast", items: ["Whole Grain Mini Maple Pancakes with Syrup", "Cinnamon Toast Crunch Cereal Bowl", "Strawberry Yogurt Cup", "Apple Juice"] }]
+          : [{ label: "Breakfast", items: ["Mini Pancakes", "Yogurt Cup", "Apple Juice"] }] }
+      : null;
+    const merged = { ...s, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };

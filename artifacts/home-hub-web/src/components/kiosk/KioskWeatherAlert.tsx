@@ -16,12 +16,17 @@ import { activeWeatherAlerts, alertUntil, type KioskWeatherAlert } from "./weath
 //
 // The banner is one slot in Home's top band (with the "now" lines), so a
 // news ticker could share that band later without moving anything else.
+//
+// The full-text sheet is drawn into the wall screen's own element at the
+// ordinary sheet layer (z-40), so "Timer done", the PIN pad and the bus
+// countdown still come up over it.
 
 export const WEATHER_ALERT_HEIGHT = { normal: 76, compact: 60 } as const;
 
 const LOOK = {
   warning: { bar: "bg-red-600 text-white", tag: "bg-white text-red-700", word: "Warning" },
-  watch: { bar: "bg-orange-700 text-white", tag: "bg-white text-orange-800", word: "Watch" },
+  // Orange with dark text, so a watch never reads as a warning's red at a glance.
+  watch: { bar: "bg-orange-500 text-orange-950", tag: "bg-orange-950 text-orange-100", word: "Watch" },
   advisory: { bar: "bg-yellow-300 text-yellow-950", tag: "bg-yellow-950 text-yellow-200", word: "Advisory" },
 } as const;
 
@@ -33,6 +38,8 @@ export function WeatherAlertBanner({ alerts, now, compact }: { alerts: KioskWeat
   const top = active[0];
   const look = LOOK[top.level];
   const until = alertUntil(top, now);
+  // Portrait (narrow): the event name gets the room; the tag is just its icon and "until …" goes under the name.
+  const narrow = window.innerWidth < 1000;
   return (
     <>
       <button
@@ -43,12 +50,21 @@ export function WeatherAlertBanner({ alerts, now, compact }: { alerts: KioskWeat
         className={`flex w-full shrink-0 items-center gap-4 overflow-hidden rounded-[1.25rem] px-4 text-left shadow-lg active:brightness-95 ${look.bar}`}
         data-testid="kiosk-weather-alert"
       >
-        <span className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-1.5 text-sm font-bold uppercase tracking-[0.14em] ${look.tag}`}>
+        <span className={`flex shrink-0 items-center gap-2 rounded-xl py-1.5 text-sm font-bold uppercase tracking-[0.14em] ${narrow ? "px-2" : "px-3"} ${look.tag}`}>
           <AlertTriangle className="h-5 w-5" aria-hidden />
-          {compact ? "Alert" : "Weather alert"}
+          {narrow ? null : compact ? "Alert" : "Weather alert"}
         </span>
-        <span className={`min-w-0 truncate font-bold ${compact ? "text-2xl" : "text-3xl"}`}>{top.event}</span>
-        {until && <span className={`shrink-0 whitespace-nowrap font-medium opacity-90 ${compact ? "text-lg" : "text-xl"}`}>{until}</span>}
+        {narrow ? (
+          <span className="flex min-w-0 flex-col leading-tight">
+            <span className={`truncate font-bold ${compact ? "text-xl" : "text-2xl"}`}>{top.event}</span>
+            {until && <span className="truncate text-base font-medium opacity-90">{until}</span>}
+          </span>
+        ) : (
+          <>
+            <span className={`min-w-0 truncate font-bold ${compact ? "text-2xl" : "text-3xl"}`}>{top.event}</span>
+            {until && <span className={`shrink-0 whitespace-nowrap font-medium opacity-90 ${compact ? "text-lg" : "text-xl"}`}>{until}</span>}
+          </>
+        )}
         <span className="ml-auto flex shrink-0 items-center gap-1 text-lg font-semibold">
           {active.length > 1 && <span className="whitespace-nowrap">+{active.length - 1} more</span>}
           <ChevronRight className="h-6 w-6" aria-hidden />
@@ -60,8 +76,30 @@ export function WeatherAlertBanner({ alerts, now, compact }: { alerts: KioskWeat
 }
 
 const CLOSE_AFTER_MS = 2 * 60_000;
-/** Text steps the sheet tries, largest first, until the alert's text fits without scrolling. */
-const TEXT_STEPS = ["text-2xl leading-snug", "text-xl leading-snug", "text-lg leading-snug", "text-base leading-snug", "text-sm leading-snug"];
+/**
+ * What the sheet tries, in order, until the alert fits without scrolling: smaller text first, then (side by side)
+ * the text flowing in two columns with "What to do" under it, then smaller again.
+ */
+const STEPS = [
+  { text: "text-2xl leading-snug", flow: false },
+  { text: "text-xl leading-snug", flow: false },
+  { text: "text-lg leading-snug", flow: false },
+  { text: "text-lg leading-snug", flow: true },
+  { text: "text-base leading-snug", flow: true },
+  { text: "text-sm leading-snug", flow: true },
+];
+
+/** Calls `onClose` after `ms` counted from opening (a parent redrawing every second doesn't restart it), or on Escape. */
+function useCloseAfter(onClose: () => void, ms: number) {
+  const latest = useRef(onClose);
+  latest.current = onClose;
+  useEffect(() => {
+    const timer = window.setTimeout(() => latest.current(), ms);
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") latest.current(); };
+    window.addEventListener("keydown", onKey);
+    return () => { window.clearTimeout(timer); window.removeEventListener("keydown", onKey); };
+  }, [ms]);
+}
 
 /** The full text of each alert, one at a time (Back / Next with several), over the screen. Nothing scrolls: long text gets smaller. */
 export function WeatherAlertSheet({ alerts, now, onClose }: { alerts: KioskWeatherAlert[]; now: Date; onClose: () => void }) {
@@ -71,15 +109,15 @@ export function WeatherAlertSheet({ alerts, now, onClose }: { alerts: KioskWeath
   const [fit, setFit] = useState({ index: 0, step: 0 });
   const step = fit.index === index ? fit.step : 0;
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const timer = window.setTimeout(onClose, CLOSE_AFTER_MS);
-    return () => window.clearTimeout(timer);
-  }, [onClose]);
+  useCloseAfter(onClose, CLOSE_AFTER_MS);
   // The alert ended while it was open: close.
-  useEffect(() => { if (active.length === 0) onClose(); }, [active.length, onClose]);
+  const gone = active.length === 0;
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => { if (gone) closeRef.current(); }, [gone]);
   useLayoutEffect(() => {
     const body = bodyRef.current;
-    if (!body || step >= TEXT_STEPS.length - 1) return;
+    if (!body || step >= STEPS.length - 1) return;
     const over = [body, ...Array.from(body.children)].some(element => element.scrollHeight > (element === body ? body.clientHeight : body.clientHeight) + 1);
     if (over) setFit({ index, step: step + 1 });
   });
@@ -87,13 +125,17 @@ export function WeatherAlertSheet({ alerts, now, onClose }: { alerts: KioskWeath
   const alert = active[Math.min(index, active.length - 1)];
   const look = LOOK[alert.level];
   const until = alertUntil(alert, now);
-  const dark = !!document.querySelector("[data-kiosk-root].dark");
   // Portrait (or any narrow screen): "What to do" goes under the text rather than beside it.
-  const stacked = window.innerWidth < 1000;
+  const narrow = window.innerWidth < 1000;
+  const { text, flow } = STEPS[step];
+  const stacked = narrow || flow;
+  const paragraphs = alert.description
+    ? alert.description.split("\n\n").map((paragraph, i) => <p key={i}>{paragraph}</p>)
+    : <p>{alert.headline ?? alert.event}</p>;
   return createPortal(
-    <div className={`fixed inset-0 z-[55] flex items-center justify-center bg-black/45 p-6 backdrop-blur-sm ${dark ? "dark" : ""}`}
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-6 backdrop-blur-sm"
       role="dialog" aria-modal="true" aria-label={alert.event} onClick={onClose}>
-      <div className={`flex h-full w-[min(78rem,100%)] ${stacked ? "" : "max-h-[52rem]"} flex-col overflow-hidden rounded-[2rem] bg-background text-foreground shadow-2xl`}
+      <div className={`flex h-full w-[min(78rem,100%)] ${narrow ? "" : "max-h-[52rem]"} flex-col overflow-hidden rounded-[2rem] bg-background text-foreground shadow-2xl`}
         onClick={event => event.stopPropagation()}>
         <div className={`flex shrink-0 items-center gap-4 px-6 py-4 ${look.bar}`}>
           <AlertTriangle className="h-8 w-8 shrink-0" aria-hidden />
@@ -106,15 +148,24 @@ export function WeatherAlertSheet({ alerts, now, onClose }: { alerts: KioskWeath
             <X className="h-5 w-5" aria-hidden /> Close
           </button>
         </div>
-        <div ref={bodyRef} className={`grid min-h-0 flex-1 gap-8 overflow-hidden px-6 py-5 ${alert.instruction && !stacked ? "grid-cols-[3fr_2fr]" : "grid-cols-1 content-start"} ${TEXT_STEPS[step]}`}>
-          <div className="min-w-0 space-y-3 whitespace-pre-line">
-            {alert.description ? alert.description.split("\n\n").map((paragraph, i) => <p key={i}>{paragraph}</p>) : <p>{alert.headline ?? alert.event}</p>}
-          </div>
-          {alert.instruction && (
-            <div className="min-w-0 space-y-3 rounded-2xl bg-muted/60 p-4">
-              <p className={`${KIOSK_TEXT.label} text-muted-foreground`}>What to do</p>
-              {alert.instruction.split("\n\n").map((paragraph, i) => <p key={i}>{paragraph}</p>)}
+        <div ref={bodyRef} className={`grid min-h-0 flex-1 gap-8 overflow-hidden px-6 py-5 ${alert.instruction && !stacked ? "grid-cols-[3fr_2fr]" : "grid-cols-1 content-start"} ${text}`}>
+          {flow && !narrow ? (
+            // Two flowing columns: the text, then "What to do", in one run, so nothing waits below a cut.
+            <div className="min-w-0 columns-2 gap-8 whitespace-pre-line [&>*]:mb-3 [&>*]:break-inside-avoid-column">
+              {paragraphs}
+              {alert.instruction && <p className={`${KIOSK_TEXT.label} text-muted-foreground`}>What to do</p>}
+              {alert.instruction?.split("\n\n").map((paragraph, i) => <p key={`do${i}`} className="rounded-xl bg-muted/60 px-3 py-2">{paragraph}</p>)}
             </div>
+          ) : (
+            <>
+              <div className="min-w-0 space-y-3 whitespace-pre-line">{paragraphs}</div>
+              {alert.instruction && (
+                <div className="min-w-0 space-y-3 rounded-2xl bg-muted/60 p-4">
+                  <p className={`${KIOSK_TEXT.label} text-muted-foreground`}>What to do</p>
+                  {alert.instruction.split("\n\n").map((paragraph, i) => <p key={i}>{paragraph}</p>)}
+                </div>
+              )}
+            </>
           )}
         </div>
         <div className="flex shrink-0 items-center gap-3 border-t border-border/60 px-6 py-3 text-base text-muted-foreground">
@@ -135,6 +186,6 @@ export function WeatherAlertSheet({ alerts, now, onClose }: { alerts: KioskWeath
         </div>
       </div>
     </div>,
-    document.body,
+    document.querySelector<HTMLElement>("[data-kiosk-root]") ?? document.body,
   );
 }

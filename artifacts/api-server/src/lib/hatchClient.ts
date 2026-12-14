@@ -39,6 +39,8 @@ export interface HatchAlarm {
   wakeTime: string | null;
   /** "Weekdays", "Every day", "Mon, Wed" … or "Once". */
   days: string;
+  /** Hatch's own day bits (Sunday = 1, Monday = 2 … Saturday = 64); 0 means once. */
+  daysMask: number;
 }
 
 export interface HatchDevice {
@@ -70,6 +72,10 @@ export interface HatchAccount {
   key: string;
   email: string;
   password: string;
+}
+
+function maskOf(daysOfWeek: number | null | undefined): number {
+  return typeof daysOfWeek === "number" && Number.isInteger(daysOfWeek) ? daysOfWeek & ALL_DAYS_MASK : 0;
 }
 
 export function daysOfWeekLabel(daysOfWeek: number | null | undefined): string {
@@ -258,6 +264,7 @@ export function buildDevice(raw: RawDevice, routines: RawAlarm[] | null): HatchD
       enabled: routine.enabled === true,
       wakeTime: wakeTimeOf(routine),
       days: daysOfWeekLabel(routine.daysOfWeek),
+      daysMask: maskOf(routine.daysOfWeek),
     }));
   // Rest models list the same bedtime more than once (one per sound); show each time and days once.
   const seenBedtimes = new Set<string>();
@@ -277,6 +284,7 @@ export function buildDevice(raw: RawDevice, routines: RawAlarm[] | null): HatchD
       enabled: routine.enabled === true,
       wakeTime: wakeTimeOf(routine),
       days: daysOfWeekLabel(routine.daysOfWeek),
+      daysMask: maskOf(routine.daysOfWeek),
     }));
   return {
     id: Buffer.from(raw.macAddress).toString("base64url"),
@@ -338,11 +346,15 @@ async function fetchSnapshot(account: HatchAccount, state: AccountState, log?: H
   return { devices, fetchedAt: new Date().toISOString(), stale: false };
 }
 
-/** Returns Hatch devices and alarms, or null when there's no login or Hatch can't be reached and nothing is cached. */
-export async function getHatchSnapshot(account: HatchAccount | null, log?: HatchDiagnostics): Promise<HatchSnapshot | null> {
+/**
+ * Returns Hatch devices and alarms, or null when there's no login or Hatch can't be reached and nothing is cached.
+ * `freshMs` lets a caller that only needs schedules (the wall screen's school morning) take an older copy
+ * rather than ask Hatch again every 5 minutes.
+ */
+export async function getHatchSnapshot(account: HatchAccount | null, log?: HatchDiagnostics, options: { freshMs?: number } = {}): Promise<HatchSnapshot | null> {
   if (!account) return null;
   const state = stateFor(account);
-  if (state.snapshot && Date.now() - state.snapshot.at < ALARMS_FRESH_MS) return state.snapshot.value;
+  if (state.snapshot && Date.now() - state.snapshot.at < Math.max(ALARMS_FRESH_MS, options.freshMs ?? 0)) return state.snapshot.value;
   if (!state.refreshInFlight) {
     state.refreshInFlight = fetchSnapshot(account, state, log)
       .then(value => { state.snapshot = { value, at: Date.now() }; return value; })

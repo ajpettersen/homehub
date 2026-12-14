@@ -7,13 +7,16 @@ import { build } from "esbuild";
 const [testFile] = process.argv.slice(2);
 const allowedTests = new Set([
   "provider-status.test.ts",
+  "school-morning.test.ts",
   "chore-recurrence.test.ts",
   "kid-routines.integration.ts",
   "reward-goals.integration.ts",
   "weather-wear.test.ts",
   "kiosk-radar.test.ts",
+  "kiosk-screens.test.ts",
   "tablet-heat.test.ts",
   "weather-alerts.test.ts",
+  "activity-feed.test.ts",
   "settings-suggestions.test.ts",
   "ai-context.integration.ts",
   "household-migration.integration.ts",

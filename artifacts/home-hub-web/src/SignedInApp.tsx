@@ -10,6 +10,7 @@ import Onboarding from '@/pages/Onboarding';
 import AssistantPage from "@/pages/Assistant";
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
 import Dashboard from '@/pages/Dashboard';
+import ActivityHistory from '@/pages/ActivityHistory';
 import Chores from '@/pages/Chores';
 import Kitchen from '@/pages/Kitchen';
 import Tasks from '@/pages/Tasks';
@@ -136,6 +137,7 @@ function AuthenticatedApp() {
         <KitchenSetupPrompt />
         <Switch>
           <Route path="/" component={Dashboard} />
+          <Route path="/activity" component={ActivityHistory} />
           <Route path="/chores" component={Chores} />
           <Route path="/kids" component={Chores} />
           <Route path="/meals" component={Kitchen} />
@@ -166,6 +168,7 @@ function AuthenticatedApp() {
         <KitchenSetupPrompt />
         <Switch>
           <Route path="/" component={Dashboard} />
+          <Route path="/activity" component={ActivityHistory} />
           <Route path="/chores" component={Chores} />
           <Route path="/kids" component={Chores} />
           <Route path="/meals" component={Kitchen} />

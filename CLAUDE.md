@@ -1013,6 +1013,49 @@ migration 0103 `kiosk_tablet_battery`). Nothing new shows on the wall screen.
 - Tests: `test:tablet-heat` (api-server), `test:tablet-battery` (web),
   `BatteryHeatTest` (Android, CI).
 
+## Screens with roles, and the gym's workout screen
+
+Each paired screen has an id and a role (`kiosk_screens`, migration 0106,
+`lib/kioskScreens.ts`, `lib/kioskAccess.ts`): `home` (the kitchen wall
+screen) or `workout` (a tablet in the gym). Things to know:
+
+- **The pairing cookie carries a screen id, never a role**:
+  `s.<id>.<expiry>.<signature>`, signed with `KIOSK_PAIRING_KEY` (changing
+  the key still un-pairs every screen). The role is read from the table on
+  every request. Old cookies (`<expiry>.<signature>`) still work as `home`;
+  `GET /api/kiosk/screen` gives them a row and a new cookie, with an id
+  derived from the old cookie (`legacyScreenId`) so asking twice can't make
+  two, and an old cookie follows that row's role even if the browser never
+  kept the new cookie. Removing a screen in Settings → Wall screen → Screens
+  un-pairs it for good: the row is marked `removed_at`, not deleted, so
+  neither cookie can bring it back (kept 400 days, past every cookie's
+  expiry). At most 10 screens per household, counting only screens seen in
+  the last 30 days (a reinstall or a new pairing key leaves old rows
+  behind). Before 0106 is applied, pairing falls back to the old cookie and
+  everything is `home`.
+- **Every `/api/kiosk/*` route checks the role.** `requireKioskPairing` now
+  means home only; `requireWorkoutScreen` is the gym's
+  (`routes/kioskWorkout.ts`); `requireAnyKioskScreen` is only for
+  `/kiosk/screen` and `/kiosk/client-error`. `test:kiosk-screens` fails if
+  a kiosk route uses anything else, so a new home route can't leak to the
+  gym screen, and adults' workouts never reach the kitchen screen or Homie.
+- `/kiosk` opens `pages/KioskEntry.tsx`, which asks `/api/kiosk/screen` and
+  shows `Kiosk.tsx` or `WorkoutScreen.tsx` (rechecked every minute, and on
+  a 403 from the gym routes). `openWallScreen` skips pairing when the
+  browser is already paired, because the sign-in pairing route can't see
+  the kiosk cookie (its path is `/api/kiosk`) and would make a new screen.
+- **The workout screen** shows today's workouts (the household's workout
+  timezone) for the parents picked for that screen: exercises, the current
+  and next one in big type, and an interval / rest timer that runs on the
+  screen (`lib/workoutTimer.ts`, state in localStorage per day and workout,
+  `test:workout-timer`). Sets are only tracked on the screen; the server
+  is told only "checked off" or "undo" for a planned workout dated today
+  (30 changes a day per screen). Workout notes stay in the app; exercise
+  notes show. The workout picked and a no-exercise workout's stopwatch are
+  kept for the day too. Leaving it is holding the clock, only on a browser
+  signed in to HomeHub (no exit PIN there yet). Nothing is logged about
+  workout contents. No voice or music there yet.
+
 ## Hatch alarms (Kids → Alarms)
 
 The wall screen's summary no longer carries alarms (it never showed them;
@@ -2156,6 +2199,21 @@ wallet money, reward approvals and kids' requests. Things to know:
 - Kept 30 days (pruned when the feed is read). "Mark all read" is per
   account (`household_activity_reads`); your own actions never show as new.
   Test: `test:household-activity`.
+- **Home shows only what you haven't read** (`lib/activityFeed.ts`, owner's
+  ask 2026-12-14), plus anything still waiting on a parent ("Needs a look":
+  a kid's pending grocery or reward ask, the tablet still hot, an active
+  thermostat alert, a broken connection), until it's dealt with. Read is
+  still the one read-up-to time per account, no per-item state: once the
+  card has been on screen 1.5 s with every new item showing (not folded
+  behind "Show more") it posts `/activity/read {upTo}`, but the
+  screen sends back the read time it started the visit with (`keepFrom`),
+  so nothing vanishes while it's looked at; it's archived on the next
+  visit, or at once after "Mark all read". Caught up is one quiet line.
+  Everything (30 days, read or not) is at `/activity`
+  (`GET /api/activity/history`, 25 a page, cursor on millisecond
+  `updated_at` + id). A new kind that can need action goes in
+  `ACTIONABLE_KINDS` and `stillNeedsAction`, read from HomeHub's own
+  tables only. Test: `test:activity-feed`.
 
 ## Connections health ("sign in again")
 

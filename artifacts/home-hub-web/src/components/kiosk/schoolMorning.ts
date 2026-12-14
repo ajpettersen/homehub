@@ -84,10 +84,13 @@ export function schoolMorning(input: {
   kids: KidLike[]; kidRecesses: KidRecessTimes[] | undefined;
   lunches: LunchLike[]; departures: DepartureLike[];
   hourly: HourLike[] | undefined; wear: { line: string; day: string } | null | undefined;
+  /** Every kid, whatever the time (the School morning view decides its own window). */
+  always?: boolean;
 }): SchoolMorning | null {
   const { schoolDay, today, now, kids, departures } = input;
   if (!schoolDay) return null;
   const open = (name: string) => {
+    if (input.always) return true;
     const departure = morningDepartureFor(name, departures);
     return !!departure && inSchoolMorningWindow(departure.time, now);
   };

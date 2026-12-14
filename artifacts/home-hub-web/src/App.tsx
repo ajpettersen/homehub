@@ -14,10 +14,15 @@ import { setConnectionsClient } from '@/lib/connectionHealth';
 // itself, and the signed-in app never downloads the wall screen. A chunk that
 // fails to load (an old tab after a deploy) reloads the page once
 // (lib/lazyPage.ts); if that doesn't help, ChunkErrorScreen offers a reload.
-const loadKiosk = () => import('@/pages/Kiosk');
+// /kiosk picks its page by the screen's role (pages/KioskEntry.tsx): the
+// kitchen wall screen, or a gym's workout screen.
+const loadKiosk = () => import('@/pages/KioskEntry');
 const isWallScreenPath = /\/kiosk\/?$/.test(window.location.pathname);
 // Start the wall screen's download at once, not when React first draws it.
-if (isWallScreenPath) void loadKiosk().catch(() => undefined);
+if (isWallScreenPath) {
+  void loadKiosk().catch(() => undefined);
+  void import('@/pages/Kiosk').catch(() => undefined);
+}
 const Kiosk = lazyPage(loadKiosk);
 const SignedInApp = lazyPage(() => import('@/SignedInApp'));
 const SignInPage = lazyPage(() => import('@/pages/AuthPages').then(module => ({ default: module.SignInPage })));
