@@ -72,3 +72,5 @@ export * from "./kioskNotes";
 export * from "./kioskFrames";
 export * from "./homeSetup";
 export * from "./kioskTimerAlarms";
+export * from "./kioskTabletBattery";
+export * from "./kioskColoring";

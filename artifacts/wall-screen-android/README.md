@@ -87,8 +87,12 @@ volume panel); holding volume-down for 2 seconds still opens the status screen.
   its charge and whether it's charging. If the battery reaches 113 °F (45 °C),
   a small amber banner appears at the top of the wall screen ("Tablet is
   running hot… check airflow behind the frame"). It goes away once the battery
-  is back below 111 °F, and taps go straight through it. The reading stays on the
-  tablet: nothing is sent to HomeHub.
+  is back below 111 °F, and taps go straight through it. From app 8, the wall
+  screen page reads the temperature, charge and charging state (nothing else)
+  and sends them to HomeHub, so parents get an alert in the app and the wall
+  screen can answer "how hot is the tablet?". A parent can change the warning
+  temperature in HomeHub (Settings → Wall screen → Tablet heat, 104–122 °F);
+  the banner then follows it, clearing 2 °F below.
 - **After a power cut or an Android update** the tablet starts HomeHub by
   itself, because it's the Home app (step 7) and the relay starts at boot.
 
@@ -120,6 +124,20 @@ reboot Android; that takes device-owner powers, which need a factory reset.
   Then pin HomeHub instead (step 8).
 - **Fully's "Enable Microphone Access"** doesn't matter any more. This app
   asks Android for the microphone itself.
+
+## Printing coloring pages
+
+Kids → Coloring's **Print** button opens Android's print dialog with the page
+(fitted to one portrait sheet). The app only prints HomeHub's own coloring
+pages, by id, fetched from HomeHub itself. For it to find the printer:
+
+- The printer is on the same Wi-Fi as the tablet.
+- Android Settings → Connected devices → Connection preferences → Printing →
+  **Default Print Service** is on (it handles most Wi-Fi printers; some
+  brands, like HP or Epson, print better with their own plugin from the Play
+  Store).
+- Print once by hand from the dialog to pick the printer and paper size;
+  Android remembers them.
 
 ## Updates
 

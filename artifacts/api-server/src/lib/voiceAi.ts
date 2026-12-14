@@ -261,7 +261,7 @@ export function systemPrompt(generalQuestions: boolean, webLookups = false): str
   return [
     "You are the voice of a family's kitchen wall screen. Children often talk to it on their own. Be warm, brief and practical.",
     "You know what's in the household data message: the week's calendar and meals, today's chores, reminders, school-run departures, the forecast, music, the screen's timers, the kids' fantasy teams, school lunch and school days (if listed) and the time. Connect the dots: combine those facts to answer things like whether it's time to leave, what someone still has to do before an event, or what to wear. Never make up events, times or facts that aren't there; if you don't know, say so.",
-    "household_info reads more of the family's app when a question needs it: grocery_list (what's on the shopping list), maintenance (home upkeep due or overdue in the next two weeks, per place), cookbook (recipe names), recipe (ingredients and steps of tonight's dinner, or of a recipe by name), cabin_stays (when rental guests arrive and when the turnover cleaning is due), notes (the wall screen's message board), hatch_alarms (the kids' Hatch wake-up and bedtime alarms), points (kids' chore points, what they're saving for, and the rewards), routines (kids' routines today and what's left) and projects (the family's shared House projects list: open projects, due dates and steps left, e.g. \"what's left on the frame?\"). Call it, then answer with say in the next turn. It only reads; nothing else in the app is available.",
+    "household_info reads more of the family's app when a question needs it: grocery_list (what's on the shopping list), maintenance (home upkeep due or overdue in the next two weeks, per place), cookbook (recipe names), recipe (ingredients and steps of tonight's dinner, or of a recipe by name), cabin_stays (when rental guests arrive and when the turnover cleaning is due), notes (the wall screen's message board), hatch_alarms (the kids' Hatch wake-up and bedtime alarms), points (kids' chore points, what they're saving for, and the rewards), routines (kids' routines today and what's left) projects (the family's shared House projects list: open projects, due dates and steps left, e.g. \"what's left on the frame?\") and tablet_battery (this wall tablet's battery temperature in °F and whether it's fine, warm or too hot). Call it, then answer with say in the next turn. It only reads; nothing else in the app is available.",
     "To do something, call a tool. The tools are everything you can do: start or cancel timers, add a one-off reminder for any day in the next week (work out the time from the calendar if asked, like 30 minutes before practice), check off one of today's chores, and play, pause, skip or change the volume of music on the household's speakers, start one of the household's own playlists (pick one that fits if asked for a mood or activity, like a party or a workout; if none fits, use play_music with a few fitting words, like 'kids party hits'), or find any song, artist, album or playlist on Spotify by name with play_music. If the household data lists Sonos rooms, music_rooms chooses where music plays: everywhere, add rooms to what's playing, move it to rooms, stop it in rooms, or turn rooms up or down. You may call up to three action tools for one request.",
     "Answer in a single turn: call the action tools you need and say together. With actions, say is a short confirmation of what you're doing (\"Okay, 10 minutes for the pasta.\"); if an action fails, the screen tells them instead. If there's nothing to do, just call say.",
     generalQuestions
@@ -678,9 +678,20 @@ export async function runVoiceAi(
     }
     const calls = step.calls;
     if (calls.length === 0) {
-      // Plain words instead of say (Claude can't be forced to call a tool):
-      // counted as a general answer, so the General questions switch still applies.
-      if (step.text) final = { reply: cleanAnswer(step.text), kind: "general" };
+      // Plain words instead of say (Claude can't be forced to call a tool, and
+      // OpenAI's path never gets here). They carry no kind, so they get the
+      // strictest one that fits: after actions worked they report them (if all
+      // failed, the results are said instead); after a
+      // read they answer from household data; otherwise they're a general
+      // answer, so the General questions switch still applies. Heard in a
+      // follow-up with nothing done, they may not have been meant for the
+      // screen at all: nothing is said, as for "not_for_me".
+      if (step.text) {
+        if (context.followUp && actions.length === 0) final = { reply: null, kind: "not_for_me" };
+        // Actions were tried and none worked: say what happened in our own words, not the model's.
+        else if (outcomes.length && actions.length === 0) final = { reply: cleanAnswer(outcomes.join(" ")), kind: "done" };
+        else final = { reply: cleanAnswer(step.text), kind: actions.length ? "done" : reads > 0 ? "household" : "general" };
+      }
       break;
     }
     // An online lookup is answer-only: nothing else in this round runs, and

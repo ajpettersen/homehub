@@ -227,8 +227,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
       {/* ── Main content ── */}
       <main className="flex-1 flex flex-col h-[100dvh] min-h-0 overflow-hidden">
 
-        {/* Mobile top bar */}
-        <header className={`md:hidden flex items-center justify-between px-4 ${preferences.appearance.density === "compact" ? "py-2" : "py-3"} bg-card/80 backdrop-blur-xl border-b border-border shrink-0`}>
+        {/* Mobile top bar. It sits above the page (z-30) so the member picker's menu, which
+            hangs below the bar, can be tapped where it overlaps the page. The frosted
+            background is a layer of its own: a backdrop-filter on the header itself would
+            trap the picker's full-screen "tap outside to close" layer inside the bar. */}
+        <header className={`relative z-30 md:hidden flex items-center justify-between px-4 ${preferences.appearance.density === "compact" ? "py-2" : "py-3"} border-b border-border shrink-0`}>
+          <div className="pointer-events-none absolute inset-0 -z-10 bg-card/80 backdrop-blur-xl" aria-hidden="true" />
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground font-serif font-bold text-base shadow-sm rotate-[-3deg]">
               H

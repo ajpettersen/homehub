@@ -113,7 +113,9 @@ a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), ticking a
 step of a kid's routine (`routes/kioskRoutines.ts`; a finished routine pays
 its points once a day, no approval: the owner chose that), tapping
-Done on today's reminder, controlling music playback, and, by voice only,
+Done on today's reminder, making a coloring page to print (Kids → Coloring,
+owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
+pages" below), controlling music playback, and, by voice only,
 adding a one-off reminder for today or any of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
 "My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`).
@@ -424,6 +426,54 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
   (Before that, sharing the line with these buttons silently hid the last kid
   by age, and a parent thought he'd been deleted.)
 
+## Coloring pages (wall screen → Kids → Coloring)
+
+Emily's idea, approved by the owner 2026-12-13: a kid types or says a subject
+("a dragon playing hockey"), HomeHub draws a black-and-white coloring page and
+they print it on the home printer (`lib/coloringPages.ts`,
+`routes/kioskColoring.ts`, `components/kiosk/KioskColoring.tsx`, migration
+0104). In the Kids tab, not Home, to keep the screen uncluttered.
+
+- **Off by default.** Settings → Wall screen → Coloring pages
+  (`kiosk_coloring_settings`, admins): on/off and pages a day (1–30, default
+  10). Until 0104 is applied it reads as off and saving answers 503.
+- `POST /api/kiosk/coloring {subject}`: plain words (`cleanScreenText`, 60),
+  OpenAI moderation (fails closed), then `gpt-image-1-mini`, 1024×1536,
+  medium quality (about $0.015 a page), one call, never retried, 60 s
+  timeout. The server writes the prompt; the subject goes in last, quoted,
+  as only what to draw. The finished picture goes through moderation (image
+  input) before it's saved or shown; if that can't answer, it's thrown away.
+- Limits: the household's pages a day are counted in the database per the
+  screen's local day (`kiosk_coloring_usage`, one atomic upsert just before
+  the paid call, used even if it then fails), so a deploy doesn't reset
+  what Settings promises. In memory, like voice: 4 tries a minute and 40 a
+  day per household (every try, before moderation), 120 pages a day for the
+  whole server (about $1.80), one page at a time per household.
+- Pages (`kiosk_coloring_pages`, PNG bytes, 32-hex random id) are kept 24 h,
+  the newest 6 per household, for printing again; older ones are deleted on
+  each new page and hourly. Turning the feature off hides kept pages too.
+  **The subject is never stored or logged**: the
+  log line has the outcome and milliseconds only.
+- Voice: "make a coloring page of …" / "a dinosaur coloring page"
+  (`parseColoring` in `lib/voiceCommands.ts`; "coloring page/sheet/picture"
+  is the cue). The voice route only checks it's on; the action carries the
+  subject back to the screen, which opens Kids → Coloring and asks the
+  route above, with all its checks. The AI step has no coloring tool.
+- **Printing.** In the wall screen app, `window.HomeHubWallPrint
+  .printColoringPage(id)` (`ColoringPrinter.java`): the app checks the id's
+  shape and that the WebView is on HomeHub, fetches
+  `https://<HOMEHUB_HOST>/api/kiosk/coloring/<id>.png` itself with the
+  screen's cookie (PNG only, 4 MB cap), and prints it with Android's
+  `PrintManager` (one page, fitted, portrait). It never takes a URL or image
+  data from the page. One print at a time, 10 per 10 minutes; pictures over
+  4096 px a side aren't decoded. The bridge is visible to every frame in the
+  WebView: if a third-party iframe ever goes on the kiosk, check the calling
+  frame's origin too (or move to `addWebMessageListener` with an allow-list).
+  Moderation of a picture covers sexual, violent and self-harm content, not
+  hate symbols; those rest on the words check. In a plain
+  browser, Print prints only the picture (a hidden frame). The tablet needs
+  a Wi-Fi printer and Android's Default Print Service (Mopria) on.
+
 ## Leaving & countdowns (wall screen → Home)
 
 Settings → Wall screen → Leaving & countdowns (`routes/departures.ts`,
@@ -493,15 +543,45 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   the above) or `claude`: Anthropic's Messages API through the official SDK,
   `claude-haiku-5-5` unless `VOICE_CLAUDE_MODEL=claude-sonnet-5-5`, needs
   `ANTHROPIC_API_KEY` (otherwise OpenAI, with a warning at start). Only the
-  model rounds differ: same `VOICE_AI_TOOLS` (strict; nullable types become
-  `anyOf`), cue words, quoted household data, OpenAI moderation, caps.
-  Claude can't be forced to call a tool on the newer models, so plain words
-  count as a general answer, and a refusal or a call cut off at
-  `max_tokens` never acts. Thinking is off and the tools + system prompt are
-  cached. The SDK needs `@opentelemetry/api` installed (a required peer the
+  model rounds differ; everything else is the shared loop in `voiceAi.ts`:
+  same `VOICE_AI_TOOLS` (strict; nullable types become `anyOf`), cue words,
+  read limit, answer-only lookups (`look_up_online` still runs on OpenAI's
+  web search), `say`'s kind and `expects_reply`, quoted household data,
+  OpenAI moderation, caps. `test:voice-brain-parity` runs the same scripted
+  cases through both brains and fails if they act or answer differently;
+  keep it passing when either side changes. Claude request: no `thinking`
+  field (adaptive, both models' default) with `effort: "low"` (Haiku 5.5
+  defaults to `medium`; low thinks little or not at all on simple asks,
+  which is what voice wants; Anthropic advises lowering effort over turning
+  thinking off, which can make a model skip or mistype a tool call, and
+  Sonnet 5.5 refuses `disabled`), `tool_choice: auto` (forcing a tool is
+  refused on Sonnet 5.5), `max_tokens` 2,000 (thinking counts toward it),
+  tools + system prompt cached (identical bytes every round; the system
+  prompt gets one extra line asking for `say`), assistant turns passed back
+  whole so thinking blocks stay valid, no retries. Where Claude can do what
+  OpenAI's forced tool use can't, it does less: plain words get the
+  strictest kind that fits (general; after an action, a report; after a
+  read, household; in a follow-up with nothing done, silence), and only a
+  normal stop (`tool_use`, `end_turn`) can act: a refusal, `max_tokens` or
+  any other stop never does. No refusal fallback: Haiku 5.5 has no
+  server-side one, and a declined request gets the fixed "ask a grown-up"
+  reply. The SDK needs `@opentelemetry/api` installed (a required peer the
   bundle leaves external), or the server won't start. The log line's
   `brain` says which answered. A Realtime speech-to-speech brain isn't
   built: it only saves time with a streaming `/command`, a bigger change.
+- **Switching to Claude** (owner + project manager): the owner adds
+  `ANTHROPIC_API_KEY` in Railway directly (never pasted in chat), then
+  `VOICE_BRAIN_LIVE=1 railway run --service homehub npx --yes pnpm@12.3.4
+  --filter @workspace/api-server run test:voice-brain-live` (about a dozen real
+  Haiku requests, well under a cent; prints each round's time, tokens and
+  cache reads, fails only on safety, and lists judgement calls as
+  "differs"), then set `VOICE_BRAIN=claude`. Compare `modelMs` on the
+  "Wall screen voice AI" log line before and after (OpenAI's AI round was
+  ~1.45 s typical, 1.2–2.7 s). A round that thinks long enough to pass
+  the 6 s round timeout falls back like any failed AI step, so watch for
+  those too. Worst case per request is 3 rounds of 2,000 output tokens
+  (about a third of a cent on Haiku; the daily caps still bound the total).
+  To undo, remove `VOICE_BRAIN`.
 - Follow-ups ("make it 15") use the last two exchanges, kept only in the
   server's memory for two minutes, never in the database or logs.
 - **Speed.** The household data the AI step reads (calendar, Spotify, Sonos,
@@ -933,6 +1013,40 @@ migrations and release the tablet app without asking each time, and
 report afterwards. New wall-screen powers, privacy trade-offs, destructive
 or non-additive database changes, anything that could lock someone out,
 and anything a reviewer calls the owner's decision still go to him first.
+
+## Tablet heat (wall tablet's battery)
+
+The wall tablet charges all day inside a frame. The wall screen app (8 and
+later) shows its own amber banner at the warning temperature, and hands the
+page its battery reading; parents get an alert in the app
+(`lib/tabletHeat.ts` rule, `lib/tabletHeatStore.ts`, `routes/kioskTablet.ts`,
+`routes/tabletHeat.ts`, `components/kiosk/useTabletBatteryReport.ts`,
+`lib/tabletBattery.ts` on the web, `components/tablet/TabletHeat.tsx`,
+migration 0103 `kiosk_tablet_battery`). Nothing new shows on the wall screen.
+
+- **How the reading travels.** After each HomeHub page load the app posts one
+  end of a `MessageChannel` to the main frame, addressed to HomeHub's own
+  origin (`WebView.postWebMessage`; never `addJavascriptInterface`, which
+  reaches every iframe). The page takes it only from a message with no source
+  window, asks `battery` (temperature °F, percent, charging word: nothing
+  else) and sends `warn:N` back. It posts `POST /api/kiosk/tablet-battery`
+  at most once a minute: on a 1 °F change, a charging change, every 10
+  minutes, or every minute near the warning.
+- **The kiosk write route** is three checked numbers, 1 KB, one per paired
+  screen (hash of its pairing cookie) per 45 s plus 4 a minute per
+  household, answers only `{warnF, clearBelowF}`, and logs nothing about the
+  reading. Only the latest reading and the alert's state are stored.
+- **The rule.** Raised once readings stay at or above the warning (default
+  113 °F, Settings → Wall screen → Tablet heat, 104–122) for 2 minutes;
+  cleared once they stay below warning − 2 °F for 2 minutes (so one forged or
+  glitchy report can't clear a real one). Within 30 minutes of a clear it
+  needs 1 °F more; at most 6 raises a day. Activity `tablet.hot` / `tablet.ok`
+  (adults only, grouped) and a banner on Home, for parents.
+- **Voice.** "How hot is the tablet?" is a free pattern
+  (`isTabletHeatQuestion`, topic `tablet_heat`, before weather takes "hot");
+  the AI can read it as `household_info` `tablet_battery`.
+- Tests: `test:tablet-heat` (api-server), `test:tablet-battery` (web),
+  `BatteryHeatTest` (Android, CI).
 
 ## Hatch alarms (Kids → Alarms)
 

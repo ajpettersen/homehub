@@ -34,6 +34,8 @@ export const ACTIVITY_KINDS = [
   "request.grocery", "request.reward",
   "camera.viewed",
   "thermostat.low", "thermostat.high", "thermostat.offline", "thermostat.ok",
+  // The wall tablet's battery heat (lib/tabletHeatStore.ts).
+  "tablet.hot", "tablet.ok",
   // Written only by lib/connectionHealth.ts: one row per break, deleted on reconnect.
   "connection.broken",
 ] as const;
@@ -47,6 +49,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "camera.viewed",
   // Whether a house is cold, hot or not reporting can say it's empty.
   "thermostat.low", "thermostat.high", "thermostat.offline", "thermostat.ok",
+  // Like the thermostats: parents' to look after.
+  "tablet.hot", "tablet.ok",
   // Which services the house uses and that one is down: parents' business.
   "connection.broken",
 ]);
@@ -73,6 +77,8 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "thermostat.high": "/settings?section=thermostats",
   "thermostat.offline": "/settings?section=thermostats",
   "thermostat.ok": "/settings?section=thermostats",
+  "tablet.hot": "/settings?section=tablet-heat",
+  "tablet.ok": "/settings?section=tablet-heat",
   // The real row links to that connection's Settings card (lib/connectionHealth.ts).
   "connection.broken": "/settings",
 };
@@ -238,6 +244,9 @@ export function activityText(item: {
       ? `can't reach ${item.target ?? "the thermostats"}: reconnect in Settings → Connections → Thermostats`
       : `${item.target ?? "a thermostat"} hasn't reported for hours`;
     case "thermostat.ok": return `${item.target ?? "a thermostat"} is back to normal${item.detail ? ` (${item.detail})` : ""}`;
+    // The actor is "Wall tablet"; detail is the battery's temperature ("115°F").
+    case "tablet.hot": return `is running hot${item.detail ? ` (battery ${item.detail})` : ""}: check the airflow behind the frame`;
+    case "tablet.ok": return `has cooled down${item.detail ? ` (battery ${item.detail})` : ""}`;
     // The actor is the service ("Spotify"); detail is the problem.
     case "connection.broken": return CONNECTION_TEXT[item.detail ?? ""] ?? "needs a parent to look at it";
     default: return "did something";

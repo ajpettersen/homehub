@@ -49,6 +49,7 @@ import { schoolDayOn } from "../lib/schoolCalendar";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { TIMER_ALARM_DEFAULTS, getTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
+import { getColoringSettings } from "../lib/coloringPages";
 import { frameForScreen, getFramePhoto, getFrameSettings } from "../lib/kioskFrameSettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
@@ -56,7 +57,8 @@ import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, pickBestResult, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
-import { controlPlayback, controlProblem, type PlaybackControl } from "../lib/musicControl";
+import { lastSonosPlace, rememberSonosPlace } from "../lib/lastSonosPlace";
+import { controlFailedMessage, controlPlayback, controlProblem, type ControlTrace, type PlaybackControl } from "../lib/musicControl";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
 import { getSonosFavorites, playSonosFavorite, reportSpeakerEventsTo } from "../lib/kioskSonos";
@@ -164,6 +166,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const display = getDisplaySettings(scope.householdId);
     // How the timer-done alarm sounds (Settings → Wall screen → Timer alarm); never takes the summary down.
     const timerAlarm = getTimerAlarmSettings(scope.householdId).catch(() => ({ ...TIMER_ALARM_DEFAULTS }));
+    // Whether Kids → Coloring shows (Settings → Wall screen → Coloring pages); off on any failure.
+    const coloringPages = getColoringSettings(scope.householdId).then(found => found.enabled, () => false);
     // The picture frame (Settings → Wall screen → Picture frame): null unless it has a photo and
     // something that brings it up. Never takes the summary down.
     const frame = getFrameSettings(scope.householdId).then(frameForScreen).catch(() => null);
@@ -346,6 +350,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       display: await display,
       // The timer-done alarm: a built-in sound name, volume, seconds it rings, and whether it says "done" first.
       timerAlarm: await timerAlarm,
+      // Kids → Coloring is on (never the daily limit or anything else).
+      coloringPages: await coloringPages,
       // The picture frame: after idleMinutes untouched and/or on its schedule, the frame photo (null: never).
       frame: await frame,
       theme: await theme,
@@ -755,24 +761,33 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     : command.kind === "play" && !command.playlistId && !command.deviceId && !roomIds ? { kind: "play" }
     : null;
   const sonosForControl = control ? sonosConfig() : null;
+  // The screen's copy of where Play goes back to, for when this server forgot it (a deploy or restart
+  // while the music was paused). Only fills an empty memory; room ids only, checked like roomIds.
+  if (control && (control.kind === "play" || control.kind === "pause") && lastSonosPlace(scope.householdId).length === 0) {
+    const hinted = parsePlaceRooms({ roomIds: (req.body as Record<string, unknown> | undefined)?.lastRoomIds });
+    if (hinted) rememberSonosPlace(scope.householdId, hinted);
+  }
   if (control && (config || sonosForControl)) {
     const sonos = sonosForControl;
+    const trace: ControlTrace = {};
     try {
       const source = await controlPlayback(scope.householdId, control, {
         spotify: config ? { config, store: spotifyTokenStore } : null,
         sonos: sonos ? { config: sonos, store: sonosTokenStore } : null,
-      });
+      }, trace);
       if (control.kind === "volume") forgetDuck(scope.householdId);
+      // One line per control, codes only (no titles, rooms or names): where it went, why, and how it ended.
+      req.log.info({ event: "music_control", action: control.kind, via: trace.via ?? source.via, why: trace.why ?? null, outcome: trace.outcome ?? "ok" }, "Music control");
       res.json({ ok: true, via: source.via, ...(source.playModes ? { playModes: source.playModes } : {}) });
     } catch (err) {
-      // The problem code only (which side, and why): never names or tokens.
-      req.log.warn({ action: control.kind, problem: controlProblem(err) }, "Music control failed");
+      req.log.warn({ event: "music_control", action: control.kind, via: trace.via ?? null, why: trace.why ?? null, outcome: controlProblem(err) }, "Music control");
+      const plain = controlFailedMessage(control, err);
       if (err instanceof SonosError) {
-        res.json({ ok: false, problem: err.problem, error: sonosProblemMessage(err.problem) });
+        res.json({ ok: false, problem: err.problem, error: plain ?? sonosProblemMessage(err.problem) });
         return;
       }
       const known = err instanceof SpotifyError ? err.problem : "unavailable";
-      res.json({ ok: false, problem: known, error: problemMessage(known) });
+      res.json({ ok: false, problem: known, error: plain ?? problemMessage(known) });
     }
     return;
   }

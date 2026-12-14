@@ -17,7 +17,7 @@ import { SCHOOL_DAY_PHRASE, SCHOOL_DAY_WORDS } from "./schoolCalendar";
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
-export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "school_lunch" | "school_day" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures";
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "school_lunch" | "school_day" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures" | "tablet_heat";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type MusicControl = "play" | "pause" | "next" | "previous";
 /** What kind of thing someone asked to hear, when they said ("the album…", "songs by…"). Same names as lib/musicSearch.ts. */
@@ -43,6 +43,9 @@ export type VoiceAction =
   // in the app, exactly like a kid's typed Grocery ask. Never touches a list.
   // person: the first name said, or null when nobody was named.
   | { type: "grocery.ask"; item: string; person: string | null }
+  // "Make a coloring page of a dragon playing hockey": the screen opens Kids → Coloring and asks for it
+  // there (POST /api/kiosk/coloring), with that route's own checks. The words "coloring page" must be said.
+  | { type: "coloring.make"; subject: string }
   // person: whose fantasy team was asked about ("Liam" in "how's Liam's team doing"), for topic "fantasy",
   // or whose chore points ("how many points does Emma have"), for topic "points".
   | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null; day?: "today" | "tomorrow" }
@@ -289,6 +292,33 @@ function resolveClockTime(clock: ClockTime, day: "today" | "tomorrow", nowMinute
     }
   }
   return formatHHMM((hour % 24) * 60 + clock.minute);
+}
+
+// ---------------------------------------------------------------------------
+// Coloring pages. Saying "coloring page" (or sheet/picture) is the cue; the
+// subject is whatever follows "of" / "with" ("a coloring page of a dragon"),
+// or comes before the cue ("make a dragon coloring page"). Nothing is drawn
+// here: the screen asks the coloring route, which checks the words, the
+// household's setting and the limits (lib/coloringPages.ts).
+
+export const COLORING_SUBJECT_SAID_MAX = 60;
+export const COLORING_HELP_REPLY = "Say what to draw, like \"make a coloring page of a dragon playing hockey\".";
+const COLORING_CUE = String.raw`colou?ring (?:page|sheet|picture)s?`;
+const COLORING_AFTER = new RegExp(String.raw`\b${COLORING_CUE} (?:of|with|about|showing) (.+)$`);
+const COLORING_BEFORE = new RegExp(String.raw`^(?:(?:please |can you |could you |will you |i want (?:you to )?|let's )?(?:make|draw|print|create|give|get|do)(?: me| us)? )?(?:an? |some )?(.+?) ${COLORING_CUE}(?: please)?$`);
+
+function parseColoring(text: string): VoiceAction | null {
+  if (!new RegExp(String.raw`\b${COLORING_CUE}\b`).test(text)) return null;
+  const said = COLORING_AFTER.exec(text)?.[1] ?? COLORING_BEFORE.exec(text)?.[1] ?? null;
+  const subject = said?.replace(/ please$/, "").trim() ?? "";
+  // "Make a coloring page", "a coloring page of something": nothing to draw yet.
+  if (!subject || /^(?:(?:a|an|the|some|me|us|my|our|new|another|it|that|this|something|anything|one|make|print|draw)\b ?)+$/.test(subject)) {
+    return { type: "refused", reply: COLORING_HELP_REPLY };
+  }
+  if (subject.length > COLORING_SUBJECT_SAID_MAX) {
+    return { type: "refused", reply: "That's a lot for one picture. Say it in a few words." };
+  }
+  return { type: "coloring.make", subject };
 }
 
 // ---------------------------------------------------------------------------
@@ -778,11 +808,28 @@ export function pointsReply(kids: Array<{ name: string; balance: number }>, pers
 /** Contractions that look like a name's possessive ("what's", "who's"…). */
 const NOT_NAMES = new Set(["what", "who", "how", "that", "it", "let", "there", "here", "where", "when", "today", "everyone", "everybody", "somebody", "someone"]);
 
+const TABLET_WORDS = /\b(tablet|tablet's|tablets|ipad|battery|battery's|wall screen|wall screen's)\b/;
+const SCREEN_WORDS = /\b(screen|screen's)\b/;
+const HEAT_WORDS = /\b(hot|hotter|warm|warmer|heat|heating up|overheating|overheat|overheated|temperature|temp|cool|cooler|cooling|degrees)\b/;
+const SCREEN_HEAT_WORDS = /\b(hot|hotter|warm|heating up|overheating|overheat|overheated|running hot)\b/;
+const WEATHER_WORDS = /\b(outside|weather|forecast|today|tonight|tomorrow|this week|cabin|house|room|kitchen|basement|upstairs|thermostat)\b/;
+
+/** True for questions about the wall tablet's own battery heat. */
+export function isTabletHeatQuestion(text: string): boolean {
+  if (WEATHER_WORDS.test(text) || /\b(remind|timer|play|music|song)\b/.test(text)) return false;
+  if (TABLET_WORDS.test(text) && HEAT_WORDS.test(text)) return true;
+  return SCREEN_WORDS.test(text) && SCREEN_HEAT_WORDS.test(text) && /^(how|is|are|does|do|what|what's|whats|why|tell|check)\b/.test(text);
+}
+
 function parseRead(text: string): VoiceAction | null {
   // First, and also for "should I…" (not otherwise a question start). "What should I wear?", "do I need a coat?": lib/weatherWear.ts, the same line the screen shows.
   if (/\bwhat (should|do|can|will|could) (i|we|he|she|they|you|the kids|my kids|[a-z]+) wear\b|\bwhat to wear\b|\b(should|do) (i|we|he|she|they|the kids) (wear|need|bring) (a|an|my|their|his|her)? ?(coat|jacket|hat|gloves|mittens|boots|umbrella|shorts|sweatshirt)\b|\b(need|wear|bring) (a|an|my) (coat|jacket|rain jacket|umbrella)\b/.test(text)) {
     return { type: "read", topic: "wear", mealType: null, day: /\btomorrow('?s)?\b/.test(text) ? "tomorrow" : "today" };
   }
+  // "How hot is the tablet?", "is the tablet overheating", "battery temperature": the wall tablet's
+  // own battery (lib/tabletHeat.ts), before weather takes "hot". A bare "screen" needs a heat word
+  // that can't be about the weather shown on it.
+  if (isTabletHeatQuestion(text)) return { type: "read", topic: "tablet_heat", mealType: null };
   const asks = /^(what|what's|whats|what are|what is|which|who|when|is|are|do|does|will|how|any|read|tell|list|give|show|say|check|today's|todays|good morning|morning|brief|briefing|my day|today)\b/.test(text)
     || /\?$/.test(text);
   if (!asks) return null;
@@ -856,6 +903,10 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   if (/\b(and|then|also)\s+(?:then\s+|also\s+)?(set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|what|what's|whats|play|pause|skip)\b/.test(text)) {
     return { type: "refused", reply: ONE_AT_A_TIME_REPLY };
   }
+
+  // Only with the words "coloring page" (or sheet/picture).
+  const coloring = parseColoring(text);
+  if (coloring) return coloring;
 
   // Before everything that reads "add …" or a name some other way; only the
   // exact "… to the grocery list" shapes count.
@@ -939,6 +990,8 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   if (action.topic === "fantasy" || action.topic === "points" || action.topic === "time" || action.topic === "date") return false;
   // What to wear: the screen's own rules answer it, so voice and screen always agree (lib/weatherWear.ts).
   if (action.topic === "wear") return false;
+  // The tablet's battery heat: a reading and a fixed rule (lib/tabletHeat.ts).
+  if (action.topic === "tablet_heat") return false;
   const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
   if (action.topic === "departures") return words.some(word => !DEPARTURE_WORDS.has(word));
   if (action.topic === "school_day") return words.some(word => !PLAIN_READ_WORDS.has(word) && !TOMORROW_WORDS.has(word) && !SCHOOL_DAY_WORDS.has(word));

@@ -562,7 +562,7 @@ const tooluse = (id: string, name: string, input: Record<string, unknown>) => ({
 const haiku = (client: MessagesClient, model: "claude-haiku-5-5" | "claude-sonnet-5-5" = "claude-haiku-5-5") =>
   claudeBrain(client, { model, tools: VOICE_AI_TOOLS, maxOutputTokens: 800, timeoutMs: 6000 });
 
-check("claude: the request uses the same tools (strict), cached system prompt, no forced tool, no thinking, no retries", async () => {
+check("claude: the request uses the same tools (strict), cached system prompt, no forced tool, adaptive thinking at low effort, no retries", async () => {
   const { client: moderation } = fakeClient({ rounds: [] });
   const claude = fakeClaude([{ content: [tooluse("t1", "say", { reply: "Soccer is at 5:30.", kind: "household" })], stop_reason: "tool_use" }]);
   const result = await runVoiceAi(moderation, "when is soccer", context, [{ heard: "what's for dinner", reply: "Tacos." }], runner().run, { brain: haiku(claude.client) });
@@ -571,7 +571,9 @@ check("claude: the request uses the same tools (strict), cached system prompt, n
   assert.equal(body.model, "claude-haiku-5-5");
   assert.deepEqual(options, { timeout: 6000, maxRetries: 0 });
   assert.deepEqual(body.tool_choice, { type: "auto" });
-  assert.deepEqual(body.thinking, { type: "disabled" });
+  assert.equal(body.thinking, undefined, "no thinking field: adaptive, the models' default");
+  assert.equal(body.max_tokens, 800);
+  assert.match(body.system[0].text, /Always answer by calling the say tool/);
   assert.deepEqual(body.output_config, { effort: "low" });
   assert.deepEqual(body.tools.map((tool: any) => tool.name), VOICE_AI_TOOLS.map(tool => tool.name));
   assert.ok(body.tools.every((tool: any) => tool.strict === true && tool.input_schema.additionalProperties === false));
@@ -585,10 +587,12 @@ check("claude: the request uses the same tools (strict), cached system prompt, n
   assert.equal(body.messages[0].content[1].text, "what's for dinner");
   assert.deepEqual(body.messages.map((m: any) => m.role), ["user", "assistant", "user"]);
   assert.equal(body.messages[2].content[0].text, "when is soccer");
-  // Sonnet turns thinking off its own way.
+  // Sonnet gets the same request.
   const sonnet = fakeClaude([{ content: [tooluse("t1", "say", { reply: "Hi.", kind: "household" })], stop_reason: "tool_use" }]);
   await runVoiceAi(moderation, "hi", context, [], runner().run, { brain: haiku(sonnet.client, "claude-sonnet-5-5") });
-  assert.deepEqual(sonnet.seen[0].body.thinking, { type: "between_tools" });
+  assert.equal(sonnet.seen[0].body.model, "claude-sonnet-5-5");
+  assert.equal(sonnet.seen[0].body.thinking, undefined);
+  assert.deepEqual(sonnet.seen[0].body.output_config, { effort: "low" });
 });
 
 check("claude: nullable fields become anyOf for strict schemas", () => {

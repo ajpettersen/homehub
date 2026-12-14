@@ -12,6 +12,7 @@ import { localNow, wearAdvice, wearReply } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getVoiceSettings } from "../lib/kioskVoiceSettings";
+import { getColoringSettings } from "../lib/coloringPages";
 import { holdLookup, takeLookup, type CommandBody } from "../lib/voiceLookupWait";
 import { LOOKUP_FILLER, cleanWebQuestion, runWebLookup, WEB_LOOKUP_TIMEOUT_MS, type WebLookupClient } from "../lib/voiceWebLookup";
 import { readHouseholdTopic } from "../lib/voiceHouseholdData";
@@ -24,8 +25,8 @@ import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { answerToWhosAsking, expectsReply } from "../lib/voiceConversation";
 import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
-import { anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
+import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { VOICE_CLAUDE_MAX_TOKENS, anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
@@ -76,6 +77,7 @@ import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClien
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
 import { controlPlayback, controlProblem, pickPlaybackSource, type PlaybackControl } from "../lib/musicControl";
+import { lastSonosPlace } from "../lib/lastSonosPlace";
 import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/espnFantasyLeagues";
 import { kioskPoints } from "../lib/chorePoints";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
@@ -92,6 +94,8 @@ import { cameraLabel, wallScreenCameras } from "../lib/ringCameras";
 import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type VoiceMusicAction } from "../lib/voicePlaces";
 import { getSchoolSettings, getScreenLunches } from "../lib/schoolLunch";
 import { schoolLunchReply, schoolLunchVoiceLines } from "../lib/voiceSchoolLunch";
+import { tabletHeatReply } from "../lib/tabletHeat";
+import { getTabletHeat } from "../lib/tabletHeatStore";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
@@ -414,6 +418,10 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
       return weatherReply(await loadWeather(scope).catch(() => null));
     case "wear":
       return wearReply(await loadWeather(scope).catch(() => null), action.day);
+    case "tablet_heat": {
+      const heat = await getTabletHeat(scope.householdId).catch(() => null);
+      return heat ? tabletHeatReply(heat.reading, heat.warnF, Date.now(), heat.alert !== null) : "Sorry, I couldn't check the tablet's temperature just now.";
+    }
     case "calendar": {
       const day = action.day ?? "today";
       const events = await loadEvents(scope, day === "tomorrow" ? addMaintenanceDays(today, 1) : today, timeZone).catch(() => undefined);
@@ -601,7 +609,7 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
     const sonos = await loadSonos(scope);
     if (sonos) {
       const control: PlaybackControl = action.type === "music.volume" ? { kind: "volume", percent: 0 } : { kind: action.command };
-      const source = pickPlaybackSource(control, state && !state.error ? state : null, sonos.state);
+      const source = pickPlaybackSource(control, state && !state.error ? state : null, sonos.state, lastSonosPlace(scope.householdId));
       const group = source.via === "sonos" ? sonos.state.groups.find(item => item.id === source.groupId) : undefined;
       const rooms = group ? sonos.state.rooms.filter(room => group.roomIds.includes(room.id)) : [];
       if (rooms.length > 0 && control.kind === "play" && source.via === "sonos") {
@@ -983,7 +991,7 @@ const WEB_LOOKUP_DEADLINE_MS = 20_000;
 // to "claude" with an Anthropic key. Decided once at start.
 const brainChoice = chooseBrain(process.env);
 const voiceBrain: VoiceBrain | undefined = brainChoice.name === "claude"
-  ? claudeBrain(anthropicClient(), { model: brainChoice.model, tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_AI_MAX_OUTPUT_TOKENS, timeoutMs: VOICE_AI_TIMEOUT_MS })
+  ? claudeBrain(anthropicClient(), { model: brainChoice.model, tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: VOICE_AI_TIMEOUT_MS })
   : undefined;
 const brainName = voiceBrain ? `claude:${voiceBrain.model}` : "openai";
 if ("reason" in brainChoice && brainChoice.reason) logger.warn({ reason: brainChoice.reason }, "VOICE_BRAIN not used; the voice AI step uses OpenAI");
@@ -1094,6 +1102,13 @@ async function runOne(action: VoiceAction, scope: KioskScope, today: string, tim
       if (action.type !== "music.status") await restoreMusic(scope.householdId);
       const result = await runVoiceMusic(action, scope, heard, lastPlace);
       return { action: { ...action, done: result.done }, reply: result.reply, ok: result.done };
+    }
+    case "coloring.make": {
+      // The screen draws it in Kids → Coloring (POST /api/kiosk/coloring), which checks the words,
+      // moderation and the limits. Here only whether it's on, and never the words said back.
+      const enabled = await getColoringSettings(scope.householdId).then(found => found.enabled, () => false);
+      if (!enabled) return { action: { type: action.type, done: false }, reply: "Coloring pages aren't turned on. A parent can turn them on in the HomeHub app.", ok: false };
+      return { action: { ...action, done: true }, reply: "Okay, let's make a coloring page. Watch the screen.", ok: true };
     }
     case "camera.show":
       // The screen opens it (components/kiosk/KioskCameraView.tsx) through /api/kiosk/ring/view, which checks the camera again.

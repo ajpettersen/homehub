@@ -13,6 +13,7 @@
     "test:due-day-label": "node ./test/due-day-label.test.mjs",
     "test:person-colors": "node ./test/person-colors.test.mjs",
     "test:themes": "node ./test/themes.test.mjs",
+    "test:tablet-battery": "node ./test/tablet-battery.test.mjs",
     "test:voice-turn": "node ./test/voice-turn.test.mjs",
     "test:kiosk-opus": "node ./test/kiosk-opus.test.mjs",
     "test:kiosk-wake-note": "node ./test/kiosk-wake-note.test.mjs",
