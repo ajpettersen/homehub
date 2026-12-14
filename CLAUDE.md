@@ -501,7 +501,7 @@ teams) and saving answers 503. Test: `test:kiosk-ticker`.
 - The lines come in `GET /api/kiosk/summary` as `ticker: {items: [{id, kind,
   icon, text, detail}]} | null` (no fetch of its own: Home paints once, in its
   final layout; the summary waits 3 s for it, each source 2.5 s, and a slow
-  one is cached for the next summary): ready-made lines (90/240 characters, cleaned of markup and
+  one is cached for the next summary): ready-made lines (200/240 characters, whole sentences or words, cleaned of markup and
   links). At most one loop of: the household's games (at most 3, one line
   each; before noon last night's finals, from noon today's games and finals,
   a game on now always), one family thing (school news, garbage night, stars
