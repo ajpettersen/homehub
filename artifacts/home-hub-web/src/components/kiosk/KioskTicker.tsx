@@ -1,23 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Cake, Gift, GraduationCap, History, Hourglass, Laugh, Lightbulb, Recycle, ShoppingCart, Snowflake,
   Star, StickyNote, Sunset, Trash2, Trophy, X, type LucideIcon,
 } from "lucide-react";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
+import { CRAWL_NIGHT_PX_PER_S, CRAWL_PX_PER_S, crawlDurationMs, crawlRepeats, crawlResumeAt } from "@/lib/kioskTickerCrawl";
+import { onTabletWarmChange, tabletWarm } from "@/lib/tabletWarm";
 
-// ── The ticker: one short line at a time, fading to the next every ~6 s ──
+// ── The ticker: a news crawl across the top of Home ──
 //
 // Lines come ready-made in GET /api/kiosk/summary's `ticker` (lib/kioskTicker.ts
 // on the server), so Home knows before it draws whether the strip takes room
 // (tickerShowing, TICKER_HEIGHT): live scores and start times for the teams picked in Settings,
 // school days off, countdowns, garbage night, kids' stars, things just added
 // to the grocery list or the board, a joke, a fact, sunset. Showing only.
-// The strip is a fixed height, never wraps (text truncates), and renders
-// nothing when there's nothing to show, when Settings switched it off, or
-// while `hidden` (a weather alert banner is up; Home then doesn't count it). A tap opens the line's
-// detail ("the punchline") in a small card that closes itself.
 //
-// Reduced motion: no fade, and a slower change (10 s).
+// Owner, 2026-12-14: "Can the ticker just be a scroll of all that news?" So
+// every line slides right to left in one row, dots between them, looping with
+// no seam (lib/kioskTickerCrawl.ts has the numbers). It is the one thing on
+// the wall screen allowed to move on its own. The motion is a single
+// transform animation (Web Animations API, run by the compositor): no
+// JavaScript per frame and no layout. A tap on a line pauses the crawl and
+// opens its detail ("the punchline"); closing it carries on from the same spot.
+// Slower at night (the screen is dark). New lines carry on from the same
+// pixel, without a jump.
+//
+// It falls back to the old one-line-at-a-time fade (6 s, or 10 s with no fade)
+// when the device asks for reduced motion or the wall tablet's battery is warm
+// (lib/tabletWarm.ts, the same reading that stops the falling snow).
+// The strip is a fixed height and renders nothing when there's nothing to
+// show, when Settings switched it off, or while `hidden` (a weather alert
+// banner is up; Home then doesn't count it).
 
 export type TickerIcon =
   | "football" | "hockey" | "basketball" | "baseball"
@@ -95,6 +108,25 @@ export function tickerShowing(summary: { ticker?: { items?: unknown } | null }):
   return tickerItems(summary).length > 0;
 }
 
+function useTabletWarm(): boolean {
+  const [warm, setWarm] = useState(tabletWarm);
+  useEffect(() => onTabletWarmChange(setWarm), []);
+  return warm;
+}
+
+/** The detail card's open line, closing itself after a while and when the strip steps aside. */
+function useDetail(hidden: boolean) {
+  const [open, setOpen] = useState<TickerItem | null>(null);
+  const close = useCallback(() => setOpen(null), []);
+  useEffect(() => {
+    if (!open) return;
+    const timer = window.setTimeout(close, DETAIL_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, close]);
+  useEffect(() => { if (hidden) setOpen(null); }, [hidden]);
+  return { open, setOpen, close };
+}
+
 export function KioskTicker({ items, size = "normal", hidden = false, className = "" }: {
   items: TickerItem[];
   size?: keyof typeof TICKER_HEIGHT;
@@ -103,9 +135,115 @@ export function KioskTicker({ items, size = "normal", hidden = false, className 
   className?: string;
 }) {
   const reduced = useReducedMotion();
+  const warm = useTabletWarm();
+  if (hidden || !items.length) return null;
+  return reduced || warm
+    ? <FadeTicker items={items} size={size} reduced={reduced} className={className} />
+    : <CrawlTicker items={items} size={size} className={className} />;
+}
+
+function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: keyof typeof TICKER_HEIGHT; className: string }) {
+  const { open, setOpen, close } = useDetail(false);
+  const strip = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const half = useRef<HTMLDivElement>(null);
+  const animation = useRef<Animation | null>(null);
+  const [repeats, setRepeats] = useState(1);
+  const isOpen = useRef(false);
+  isOpen.current = !!open;
+  // What's in the strip, so the loop restarts only when the words (or the width) change.
+  const key = items.map(item => `${item.id}\u0000${item.text}`).join("\u0001");
+
+  // A half must cover the strip, or a short list leaves a gap before it comes round again.
+  useLayoutEffect(() => {
+    const measure = () => {
+      const width = strip.current?.clientWidth ?? 0;
+      const halfWidth = half.current?.scrollWidth ?? 0;
+      if (!width || !halfWidth) return;
+      setRepeats(current => crawlRepeats(halfWidth / current, width));
+    };
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (strip.current) observer?.observe(strip.current);
+    return () => observer?.disconnect();
+  }, [key]);
+
+  // One transform animation over exactly one half: the compositor runs it, so nothing happens per frame here.
+  useLayoutEffect(() => {
+    const node = track.current;
+    const halfWidth = half.current?.scrollWidth ?? 0;
+    if (!node || !halfWidth || typeof node.animate !== "function") return;
+    const night = !!strip.current?.closest(".dark");
+    const duration = crawlDurationMs(halfWidth, night ? CRAWL_NIGHT_PX_PER_S : CRAWL_PX_PER_S);
+    if (!duration) return;
+    // Carry on from where the old loop was, in pixels.
+    const previous = animation.current;
+    let offset = 0;
+    if (previous) {
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(node).transform === "none" ? undefined : getComputedStyle(node).transform);
+      offset = -matrix.m41;
+      previous.cancel();
+    }
+    const next = node.animate(
+      [{ transform: "translate3d(0, 0, 0)" }, { transform: `translate3d(${-halfWidth}px, 0, 0)` }],
+      { duration, iterations: Infinity, easing: "linear" },
+    );
+    next.currentTime = crawlResumeAt(offset, halfWidth, duration);
+    if (isOpen.current) next.pause();
+    animation.current = next;
+  }, [key, repeats]);
+  useEffect(() => () => { animation.current?.cancel(); animation.current = null; }, []);
+
+  // A tap pauses it where it is; closing the card carries on.
+  useEffect(() => {
+    const running = animation.current;
+    if (!running) return;
+    if (open) running.pause();
+    else if (running.playState === "paused") running.play();
+  }, [open]);
+
+  const copy = (hiddenCopy: boolean, round: number) => items.map(item => (
+    <span key={`${round}:${item.id}`} className="flex shrink-0 items-center">
+      <button
+        type="button"
+        tabIndex={hiddenCopy ? -1 : undefined}
+        aria-hidden={hiddenCopy || undefined}
+        aria-label={hiddenCopy ? undefined : `${item.text}. Tap for more.`}
+        onClick={() => setOpen(item)}
+        className="flex h-full shrink-0 items-center gap-2.5 px-1 text-left"
+      >
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center"><TickerGlyph icon={item.icon} /></span>
+        <span className={`whitespace-nowrap ${KIOSK_TEXT.rowCompact}`}>{item.text}</span>
+      </button>
+      <span aria-hidden className="mx-5 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-40" />
+    </span>
+  ));
+  const halfContent = (hiddenCopy: boolean) => Array.from({ length: repeats }, (_, round) => copy(hiddenCopy || round > 0, round));
+
+  return (
+    <>
+      <div
+        ref={strip}
+        role="region"
+        aria-label="News"
+        className={`relative w-full min-w-0 shrink-0 overflow-hidden rounded-2xl ${GLASS} ${className}`}
+        style={{ height: TICKER_HEIGHT[size] }}
+        data-kiosk-ticker="crawl"
+      >
+        <div ref={track} className="flex h-full w-max items-center" style={{ willChange: "transform" }}>
+          <div ref={half} className="flex h-full shrink-0 items-center pl-4">{halfContent(false)}</div>
+          <div aria-hidden className="flex h-full shrink-0 items-center pl-4">{halfContent(true)}</div>
+        </div>
+      </div>
+      {open && <TickerDetail item={open} onClose={close} />}
+    </>
+  );
+}
+
+function FadeTicker({ items, size, reduced, className }: { items: TickerItem[]; size: keyof typeof TICKER_HEIGHT; reduced: boolean; className: string }) {
   const [index, setIndex] = useState(0);
   const [visible, setVisible] = useState(true);
-  const [open, setOpen] = useState<TickerItem | null>(null);
+  const { open, setOpen, close } = useDetail(false);
   const fadeTimer = useRef<number | undefined>(undefined);
 
   // Keep showing the same line when the list refreshes, if it's still there.
@@ -119,7 +257,7 @@ export function KioskTicker({ items, size = "normal", hidden = false, className 
   }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { lastId.current = currentId; }, [currentId]);
 
-  const paused = hidden || !!open || items.length < 2;
+  const paused = !!open || items.length < 2;
   useEffect(() => {
     if (paused) return;
     const step = window.setInterval(() => {
@@ -137,15 +275,6 @@ export function KioskTicker({ items, size = "normal", hidden = false, className 
     return () => { window.clearInterval(step); window.clearTimeout(fadeTimer.current); setVisible(true); };
   }, [paused, reduced, items.length]);
 
-  const close = useCallback(() => setOpen(null), []);
-  useEffect(() => {
-    if (!open) return;
-    const timer = window.setTimeout(close, DETAIL_CLOSE_MS);
-    return () => window.clearTimeout(timer);
-  }, [open, close]);
-  useEffect(() => { if (hidden) setOpen(null); }, [hidden]);
-
-  if (hidden || !items.length) return null;
   const item = items[index % items.length];
   return (
     <>
@@ -155,7 +284,7 @@ export function KioskTicker({ items, size = "normal", hidden = false, className 
         aria-label={`${item.text}. Tap for more.`}
         className={`flex w-full min-w-0 shrink-0 items-center gap-3 overflow-hidden rounded-2xl px-4 text-left ${GLASS} ${className}`}
         style={{ height: TICKER_HEIGHT[size] }}
-        data-kiosk-ticker
+        data-kiosk-ticker="fade"
       >
         <span
           aria-live="off"
