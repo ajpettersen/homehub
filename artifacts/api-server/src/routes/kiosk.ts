@@ -35,6 +35,7 @@ import {
 } from "../lib/kioskAccess";
 import { TooManyScreens } from "../lib/kioskScreens";
 import { getKioskWeather } from "../lib/kioskFeeds";
+import { getWeatherAlerts } from "../lib/weatherAlerts";
 import { withWearAndRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
@@ -171,6 +172,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"); });
 
     const feeds = await getKioskFeedConfig(scope.householdId);
+    // National Weather Service alerts for the weather place (lib/weatherAlerts.ts, cached; the screen
+    // never waits more than 2 s for weather.gov, and a slow read still lands in the cache for next time).
+    const weatherAlerts = feeds.location
+      ? Promise.race([
+        getWeatherAlerts(feeds.location.latitude, feeds.location.longitude),
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 2_000).unref()),
+      ])
+      : Promise.resolve(null);
     const calendarSources = feeds.calendars;
 
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
@@ -362,6 +371,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekEnd,
       // Plus what to wear (7 am–4 pm) and whether to offer the radar (lib/weatherWear.ts).
       weather: weather ? withWearAndRadar(weather) : null,
+      // Active weather alerts, most serious first ("breaking news" on Home); null = none set up or couldn't read.
+      weatherAlerts: await weatherAlerts,
       // Each kid's recess times go out as first name, colour and "HH:MM" only, for kids that have one.
       school: await school.then(found => {
         if (!found) return null;

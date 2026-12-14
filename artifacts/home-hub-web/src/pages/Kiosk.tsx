@@ -60,11 +60,13 @@ import { ColoringSection } from "@/components/kiosk/KioskColoring";
 import { DotLabels, dotLabels, useDotLabel } from "@/components/kiosk/personDots";
 import { NotesSheet, NotesTile, type KioskNotesBoard } from "@/components/kiosk/KioskNotes";
 import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
+import { WeatherAlertBanner, WEATHER_ALERT_HEIGHT } from "@/components/kiosk/KioskWeatherAlert";
+import { activeWeatherAlerts, type KioskWeatherAlert } from "@/components/kiosk/weatherAlerts";
 import { HOME_NOW_MAX_ROWS, homeNowHeight, homeNowItems } from "@/lib/kioskHomeNow";
 import { RoutinesSection, openRoutinesLeft, useKioskRoutines, type KioskRoutines } from "@/components/kiosk/KioskRoutines";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { isSchoolDay, type KioskSchool } from "@/components/kiosk/KioskLunch";
-import { MealsLunchStrip, mealsTabLunch } from "@/components/kiosk/KioskMealsLunch";
+import { MealsLunchStrip, mealsTabLunch, schoolMenusOn } from "@/components/kiosk/KioskMealsLunch";
 
 interface KioskChore {
   id: string; title: string; assigneeName: string | null; assigneeColor: string | null;
@@ -74,6 +76,8 @@ interface KioskMeal { id: string; dayOfWeek: number; mealType: string; meal: str
 interface KioskMaintenance { id: string; title: string; propertyName: string; nextDueDate: string; isOverdue: boolean }
 interface KioskSummary {
   householdName: string;
+  /** National Weather Service alerts, most serious first (null = none set up or couldn't read). */
+  weatherAlerts?: KioskWeatherAlert[] | null;
   today: string;
   weekStart: string;
   weather: KioskWeather | null;
@@ -576,6 +580,8 @@ function TodayRow({ item, now, today, day = today, colors, compact = false }: { 
 
 /** Home: a calm glance that fills the screen. Fixed heights, so it can be fitted exactly. */
 const HOME_GAP = 12;
+/** Home shorter than this (in px, the tab's own area) keeps the top band to one line. */
+const HOME_SHORT_BELOW = 700;
 const HOME_ROW = KIOSK_ROW;
 const HOME_DAY_HEADING = 36;
 /** "Coming up" card padding plus its title row (which holds the "+N more" button): pt-3 + h-12 + mb-0.5 + pb-3, compact pt-2 + h-12 + pb-2. */
@@ -1160,9 +1166,21 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   // forecast while it matters. Whatever's left is photo, or grows the clock.
   // The "now" strip (what to wear, mornings and evenings) comes first, above everything.
   // What to wear moves onto the school morning card while it's up.
-  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"])
+  // A weather alert ("breaking news", components/kiosk/KioskWeatherAlert.tsx) goes first in the same top band,
+  // and leaves one "now" line under it. A news ticker can later take the alert's place in the band while none is up.
+  const weatherAlerts = activeWeatherAlerts(summary.weatherAlerts, now);
+  const weatherAlertShowing = weatherAlerts.length > 0;
+  // A short screen (a 1024×768 laptop, say) can't spare the band's full height: the Today card and the clock's
+  // countdown line come first. There the alert is the slim size with no "now" line under it, and without an
+  // alert there is at most one "now" line.
+  const shortHome = height > 0 && height < HOME_SHORT_BELOW;
+  const alertHeight = weatherAlertShowing ? WEATHER_ALERT_HEIGHT[compact || shortHome ? "compact" : "normal"] : 0;
+  const nowMax = weatherAlertShowing ? (shortHome ? 0 : 1) : shortHome ? 1 : HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"];
+  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, nowMax)
     .filter(item => !(morning?.wear && item.key === "wear:today"));
-  const stripHeight = homeNowHeight(nowItems.length, HOME_GAP);
+  const stripHeight = alertHeight > 0
+    ? alertHeight + (nowItems.length > 0 ? homeNowHeight(nowItems.length, 8) : 0) + HOME_GAP
+    : homeNowHeight(nowItems.length, HOME_GAP);
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - stripHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileItems = homeTileItems({
     summary, compact, onOpen, music, readings: thermostats, cameras, pending, remembered,
@@ -1335,7 +1353,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     </div>
   );
   const forecast = showForecast && <TodayWeather parts={parts} glass={GLASS} height={forecastHeight} />;
-  const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} />;
+  const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} menus={schoolMenusOn(summary.school, today)} />;
   // Across the whole width, like the tile row under it (in one-column landscape a half-width card left a hole beside it).
   const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} />;
 
@@ -1343,7 +1361,12 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     <div className={`flex h-full flex-col ${compact ? "pt-0" : "pt-1"}`}>
       <div ref={ref} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
         {thermostatsView}
-        {!thermostatsView && measured && <HomeNowStrip items={nowItems} glass={GLASS} defaultTone={TONES.primary} />}
+        {!thermostatsView && measured && (weatherAlertShowing || nowItems.length > 0) && (
+          <div className="flex shrink-0 flex-col gap-2">
+            {weatherAlertShowing && <WeatherAlertBanner alerts={weatherAlerts} now={now} compact={compact || shortHome} />}
+            <HomeNowStrip items={nowItems} glass={GLASS} defaultTone={TONES.primary} />
+          </div>
+        )}
         {!measured || thermostatsView ? null : wide ? (
           <>
             <div className={`grid min-h-0 flex-1 gap-3 ${!comingUpCard ? "grid-cols-1" : splitWide ? "grid-cols-[minmax(0,5fr)_minmax(0,6fr)]" : "grid-cols-2"}`}>
