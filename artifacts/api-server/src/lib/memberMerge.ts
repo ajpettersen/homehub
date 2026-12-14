@@ -87,6 +87,8 @@ const REFS: Ref[] = [
   { key: "todoItems", label: "To-do items", table: "todo_items", column: "assignee_id" },
   { key: "maintenance", label: "Home tasks", table: "maintenance_tasks", column: "assignee_id" },
   { key: "fantasyTeams", label: "Fantasy teams", table: "espn_fantasy_teams", column: "family_member_id", scope: true },
+  // A taught voice moves with the person; if the kept copy has its own, the old copy's is dropped.
+  { key: "wakeVoice", label: "Taught wall screen voice", table: "wake_voices", column: "family_member_id", sameAs: "household_id", scope: true },
   { key: "playlistTags", label: "Playlist tags", table: "spotify_playlist_tags", column: "family_member_id", sameAs: "playlist_id", scope: true },
 ];
 const KNOWN = new Set(REFS.map(ref => `${ref.table}.${ref.column}`));
