@@ -807,9 +807,15 @@ async function loadSonosForPlace(scope: KioskScope): Promise<{
   const config = sonosConfig();
   if (!config) return { sonos: null, rooms: [], groups: [], down: null };
   const state = await getSonosState(scope.householdId, config, sonosTokenStore).catch(() => null);
-  if (!state) return { sonos: null, rooms: [], groups: [], down: "unavailable" };
+  if (!state) return { sonos: null, rooms: relayRoomsAsSonos(scope), groups: [], down: "unavailable" };
   if (!state.error) return { sonos: { config, state }, rooms: state.rooms, groups: state.groups, down: null };
-  return { sonos: null, rooms: state.rooms, groups: state.groups, down: state.error.problem };
+  // Sonos can't be read and remembers no rooms: the rooms the wall screen app's relay found at home can
+  // still be named (and played by the relay, below), rather than "Sonos isn't answering".
+  return { sonos: null, rooms: state.rooms.length ? state.rooms : relayRoomsAsSonos(scope), groups: state.groups, down: state.error.problem };
+}
+
+function relayRoomsAsSonos(scope: KioskScope): SonosRoomState[] {
+  return relayRooms(scope.householdId).map(room => ({ id: room.uuid, name: room.name, groupId: room.uuid }));
 }
 
 /**

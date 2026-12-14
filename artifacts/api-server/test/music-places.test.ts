@@ -100,18 +100,24 @@ assert.equal(spotifySpeakerForRoom("Sport Court", [{ id: "x", name: "Sport Court
 const missing = placeNotFoundReply("the garage", ["Kitchen", "Kitchen Echo<script>"]);
 assert.match(missing, /^I can't see the garage right now\. If it's an Echo, say "Alexa, play Spotify" on it once/);
 assert.ok(!missing.includes("<"));
-assert.ok(placeNotFoundReply("x", Array.from({ length: 20 }, (_, i) => `Speaker ${i}`)).includes("14 more"));
+assert.ok(placeNotFoundReply("x", Array.from({ length: 20 }, (_, i) => `Speaker ${i}`)).includes("14 other places"));
 
 // Voice: the place the person said, never one the AI made up.
 const heardPlace = (spoken: string | null, heard: string) => placeForVoice(spoken, heard, ROOMS, SPEAKERS);
 assert.deepEqual(heardPlace("sports court", "play the beatles in the sports court"), { kind: "rooms", rooms: [ROOMS[0]] });
 assert.deepEqual(heardPlace("kitchen echo", "play jazz on the kitchen echo"), { kind: "speaker", name: "Kitchen Echo" });
+// Transcription's ways of hearing "Sport Court" (2026-12-14, "play Holden's playlist in the scorecard").
+for (const [spoken, heard] of [["scorecard", "play holden's playlist in the scorecard"], ["sport cord", "play jazz in the sport cord"], ["sports court", "play jazz in the sports court"], ["the scorecard", "play jazz in the scorecard"]]) {
+  assert.deepEqual(heardPlace(spoken, heard), { kind: "rooms", rooms: [ROOMS[0]] }, spoken);
+}
+assert.deepEqual(heardPlace("score card 2", "play jazz in score card 2"), { kind: "rooms", rooms: [ROOMS[1]] }, "Sport Court 2 only when the 2 is said");
+assert.equal(heardPlace("scores", "play jazz in the scores").kind, "reply", "a loose listen still needs to be close");
 assert.deepEqual(heardPlace("Kitchen", "play the beatles"), { kind: "default" }, "the AI's own choice of room is ignored");
 assert.deepEqual(heardPlace("garage", "play the beatles"), { kind: "default" });
 assert.deepEqual(heardPlace(null, "play the beatles"), { kind: "default" });
 const notThere = heardPlace("garage", "play the beatles in the garage");
 assert.equal(notThere.kind, "reply");
-assert.match((notThere as { reply: string }).reply, /The places I can see are Sport Court, Sport Court 2, Kitchen, Living Room, Upstairs Bath, Upstairs Hall and 4 more\.$/, "Kitchen isn't listed twice");
+assert.match((notThere as { reply: string }).reply, /I can play in Sport Court, Sport Court 2, Kitchen, Living Room, Upstairs Bath, Upstairs Hall or 4 other places\. Which one\?$/, "Kitchen isn't listed twice");
 assert.match((heardPlace("echo", "play jazz on the echo") as { reply: string }).reply, /^Did you mean Kitchen Echo or Office Echo\?$/);
 
 // Voice phrases carry the place through.
@@ -152,7 +158,7 @@ assert.deepEqual(action("play dinner music on the kitchen echo"), { type: "music
 
   // No Echo talk when Spotify only lists the Sonos rooms themselves.
   const missingRoom = placeForVoice("garage", "play dinner in the garage", house, [{ id: "s", name: "Sport Court", type: "Speaker" }]);
-  assert.equal((missingRoom as { reply: string }).reply, "I can't see the garage right now. The places I can see are Sport Court and Sport Court 2.");
+  assert.equal((missingRoom as { reply: string }).reply, "I didn't catch a place called the garage. I can play in Sport Court or Sport Court 2. Which one?");
   const withEcho = placeForVoice("garage", "play dinner in the garage", house, [{ id: "e", name: "Kitchen Echo", type: "Speaker" }]);
   assert.match((withEcho as { reply: string }).reply, /If it's an Echo/);
   // The sound-alike counts as having said the place, so the AI step's pick of it stands.

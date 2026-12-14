@@ -412,7 +412,7 @@ export interface SonosTokenStore {
   saveRefreshToken(householdId: number, refreshToken: string): Promise<void>;
   markNeedsReconnect(householdId: number): Promise<void>;
   /** Keeps another of the account's Sonos systems, when the stored one shows no rooms (lib/sonosHouseholdPick.ts). */
-  saveSonosHouseholdId?(householdId: number, sonosHouseholdId: string): Promise<void>;
+  saveSonosHouseholdId?(householdId: number, sonosHouseholdId: string, replacing: string): Promise<void>;
 }
 
 const accessTokens = new Map<number, { token: string; expiresAt: number }>();

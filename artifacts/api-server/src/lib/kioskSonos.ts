@@ -151,12 +151,26 @@ async function loadGroups(session: SonosSession): Promise<{ rooms: SonosRoom[]; 
  * looked at (lib/sonosHouseholdPick.ts) and one with rooms is kept from then on.
  */
 async function loadGroupsOrRepick(householdId: number, session: SonosSession, store: SonosTokenStore): Promise<{ rooms: SonosRoom[]; groups: SonosGroup[] }> {
-  const found = await loadGroups(session);
-  if (found.rooms.length > 0 || !store.saveSonosHouseholdId) return found;
+  let found: { rooms: SonosRoom[]; groups: SonosGroup[] } | null = null;
+  let failure: unknown = null;
+  try {
+    found = await loadGroups(session);
+  } catch (error) {
+    // A stored system that's gone answers every read with an error Sonos files like an outage: look too.
+    if (!(error instanceof SonosError) || error.problem !== "unavailable") throw error;
+    failure = error;
+  }
+  if ((found && found.rooms.length > 0) || !store.saveSonosHouseholdId) {
+    if (found) return found;
+    throw failure;
+  }
   const current = await session.sonosHouseholdId();
   const better = await pickHouseholdWithRooms(householdId, session, current, relayRooms(householdId).map(room => room.uuid), Date.now(), reportSpeakerEvent);
-  if (!better) return found;
-  await store.saveSonosHouseholdId(householdId, better.sonosHouseholdId);
+  if (!better) {
+    if (found) return found;
+    throw failure;
+  }
+  await store.saveSonosHouseholdId(householdId, better.sonosHouseholdId, current);
   return { rooms: better.rooms, groups: better.groups };
 }
 

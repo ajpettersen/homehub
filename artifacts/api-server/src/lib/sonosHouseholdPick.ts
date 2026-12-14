@@ -28,8 +28,8 @@ export interface HouseholdChoice {
 }
 
 /**
- * The best other system on the account, or null when there's none with rooms
- * (or it looked less than 10 minutes ago). Never throws for Sonos's sake.
+ * The other system on the account to use from now on, or null: none with rooms, none clearly the right
+ * one (see `clear`), or it looked less than 10 minutes ago. Never throws for Sonos's sake.
  */
 export async function pickHouseholdWithRooms(
   householdId: number,
@@ -44,10 +44,12 @@ export async function pickHouseholdWithRooms(
   lastLook.set(householdId, now);
   try {
     const body = await session.request("GET", "/households") as { households?: unknown } | null;
-    const ids = (Array.isArray(body?.households) ? body!.households : [])
+    const all = (Array.isArray(body?.households) ? body!.households : [])
       .map(item => (item as { id?: unknown } | null)?.id)
-      .filter((id): id is string => typeof id === "string" && SONOS_ID.test(id) && id !== current)
-      .slice(0, MAX_HOUSEHOLDS);
+      .filter((id): id is string => typeof id === "string" && SONOS_ID.test(id));
+    // The stored system no longer on the account (reset, or speakers moved to a new system): any other is better.
+    const storedGone = !all.includes(current);
+    const ids = all.filter(id => id !== current).slice(0, MAX_HOUSEHOLDS);
     const seen = await Promise.all(ids.map(async id => {
       try {
         const { rooms, groups } = parseSonosGroups(await session.request("GET", `/households/${encodeURIComponent(id)}/groups`));
@@ -60,16 +62,22 @@ export async function pickHouseholdWithRooms(
     const relay = new Set(relayRoomIds);
     const score = (item: HouseholdChoice) => item.rooms.filter(room => relay.has(room.id)).length * 1000 + item.rooms.length;
     const best = withRooms.sort((a, b) => score(b) - score(a))[0] ?? null;
+    const relayMatch = best ? best.rooms.some(room => relay.has(room.id)) : false;
+    // Only a clear case switches, and for good: the relay found these very speakers at home, or the stored
+    // system is gone. A home system that's empty for a moment (power cut, Wi-Fi down) must not hand the
+    // wall screen another house's speakers; that waits for a parent (Settings says the system shows no rooms).
+    const clear = !!best && (relayMatch || storedGone);
     report({
       event: "sonos_household",
       householdId,
-      outcome: best ? "switched" : "none_better",
-      households: ids.length + 1,
+      outcome: clear ? "switched" : best ? "not_clear" : "none_better",
+      households: all.length + (storedGone ? 1 : 0),
       withRooms: withRooms.length,
       rooms: best?.rooms.length ?? 0,
-      relayMatch: best ? best.rooms.some(room => relay.has(room.id)) : false,
+      relayMatch,
+      storedGone,
     });
-    return best;
+    return clear ? best : null;
   } catch (error) {
     report({ event: "sonos_household", householdId, outcome: "failed", err: error instanceof Error ? error.name : "error" });
     return null;
