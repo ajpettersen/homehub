@@ -9,7 +9,7 @@ export * from "./schoolMorningRules";
 
 /**
  * The wall screen's School morning view (Settings → Wall screen → School
- * morning, migration 0106). On school days it replaces Home from the kids'
+ * morning, migration 0109). On school days it replaces Home from the kids'
  * first Hatch wake-up until the morning departure has gone; the screen works
  * out the window from its own clock (components/kiosk/schoolMorningView.ts).
  * The server only says whether it's on, the parent's fallback start time,
@@ -24,7 +24,7 @@ export async function getSchoolMorningSettings(householdId: number): Promise<Sch
     .where(eq(kioskSchoolMorningSettingsTable.householdId, householdId))
     .then(rows => rows[0] ?? null)
     .catch(err => {
-      // Before migration 0106: the defaults (on, no start time of its own).
+      // Before migration 0109: the defaults (on, no start time of its own).
       if (!isMissingTable(err)) console.error("Failed to read school morning settings", sqlState(err) ?? (err as Error)?.name);
       return null;
     });
@@ -37,7 +37,7 @@ export async function saveSchoolMorningSettings(householdId: number, settings: S
     .values({ householdId, ...values })
     .onConflictDoUpdate({ target: kioskSchoolMorningSettingsTable.householdId, set: values })
     .catch(err => {
-      if (isMissingTable(err)) throw new SchoolMorningNeedsMigration("Migration 0106 hasn't been applied");
+      if (isMissingTable(err)) throw new SchoolMorningNeedsMigration("Migration 0109 hasn't been applied");
       throw err;
     });
 }

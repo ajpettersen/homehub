@@ -1,7 +1,7 @@
 import { boolean, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import { householdsTable } from "./households";
 
-// The wall screen's School morning view (migration 0106, Settings → Wall
+// The wall screen's School morning view (migration 0109, Settings → Wall
 // screen → School morning). No row: on, starting at the kids' first Hatch
 // wake-up, else an hour before the morning departure.
 export const kioskSchoolMorningSettingsTable = pgTable("kiosk_school_morning_settings", {

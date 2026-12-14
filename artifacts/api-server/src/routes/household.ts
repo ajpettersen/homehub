@@ -65,12 +65,13 @@ import {
   validLocation,
 } from "../lib/kioskFeedSettings";
 import {
-  KIOSK_COOKIE_MAX_AGE_MS,
   KIOSK_COOKIE_NAME,
-  createKioskCookieValue,
+  KIOSK_COOKIE_OPTIONS,
   getPairingKey,
+  pairingCookieFor,
   resolveKioskHousehold,
 } from "../lib/kioskAccess";
+import { TooManyScreens } from "../lib/kioskScreens";
 
 async function saveKioskBackground(householdId: number, background: string) {
   const updatedAt = new Date();
@@ -300,15 +301,17 @@ router.post("/household/kiosk-pair", async (req, res) => {
       res.status(403).json({ error: "The wall screen shows a different household." });
       return;
     }
-    res.cookie(KIOSK_COOKIE_NAME, createKioskCookieValue(key), {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/api/kiosk",
-      maxAge: KIOSK_COOKIE_MAX_AGE_MS,
-    });
+    // The kiosk cookie's path is /api/kiosk, so it isn't sent here: each
+    // pairing this way is a new screen. openWallScreen (lib/wallScreen.ts)
+    // skips this for a browser that's already paired.
+    const cookie = await pairingCookieFor(key, kioskHousehold.id, undefined);
+    res.cookie(KIOSK_COOKIE_NAME, cookie, KIOSK_COOKIE_OPTIONS);
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof TooManyScreens) {
+      res.status(409).json({ error: "This home already has 10 paired screens. Remove one in Settings → Wall screen → Screens first." });
+      return;
+    }
     req.log.error({ err }, "Failed to pair the wall screen by sign-in");
     res.status(500).json({ error: "Internal server error" });
   }

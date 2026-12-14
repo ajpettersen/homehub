@@ -21,16 +21,19 @@ import {
 } from "@workspace/db";
 import { and, eq, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import {
-  KIOSK_COOKIE_MAX_AGE_MS,
   KIOSK_COOKIE_NAME,
-  createKioskCookieValue,
+  KIOSK_COOKIE_OPTIONS,
   getKioskScope,
   getPairingKey,
   keyMatches,
+  pairingCookieFor,
   pairingLocked,
+  readCookie,
   recordPairingFailure,
   requireKioskPairing,
+  resolveKioskHousehold,
 } from "../lib/kioskAccess";
+import { TooManyScreens } from "../lib/kioskScreens";
 import { getKioskWeather } from "../lib/kioskFeeds";
 import { withWearAndRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
@@ -97,7 +100,7 @@ function mondayOf(dateOnly: string): string {
   return addMaintenanceDays(dateOnly, day === 0 ? -6 : 1 - day);
 }
 
-router.post("/kiosk/pair", (req, res) => {
+router.post("/kiosk/pair", async (req, res) => {
   const key = getPairingKey();
   if (!key) {
     res.status(503).json({ code: "not_configured", error: "The wall screen isn't set up yet. Add KIOSK_PAIRING_KEY (16+ characters) in Railway." });
@@ -112,14 +115,19 @@ router.post("/kiosk/pair", (req, res) => {
     res.status(401).json({ error: "That key isn't right." });
     return;
   }
-  res.cookie(KIOSK_COOKIE_NAME, createKioskCookieValue(key), {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/api/kiosk",
-    maxAge: KIOSK_COOKIE_MAX_AGE_MS,
-  });
-  res.json({ ok: true });
+  try {
+    const household = await resolveKioskHousehold();
+    const cookie = await pairingCookieFor(key, household?.id ?? null, readCookie(req.headers.cookie, KIOSK_COOKIE_NAME));
+    res.cookie(KIOSK_COOKIE_NAME, cookie, KIOSK_COOKIE_OPTIONS);
+    res.json({ ok: true });
+  } catch (err) {
+    if (err instanceof TooManyScreens) {
+      res.status(409).json({ error: "This home already has 10 paired screens. Remove one in Settings → Wall screen → Screens first." });
+      return;
+    }
+    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to pair a wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
 });
 
 // The wall screen can show household info, check off chores, dismiss today's
