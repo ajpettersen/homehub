@@ -5,6 +5,11 @@ import App from './App';
 import './index.css';
 import { applyTheme, cachedThemeId } from './lib/themes';
 import { reloadForNewBuild } from './lib/lazyPage';
+import { startWallAppBridge } from './lib/wallAppBridge';
+
+// Before anything else: the wall screen app offers its message channel once, when the page has loaded,
+// which is usually before the wall screen's own (lazily loaded) code arrives (lib/wallAppBridge.ts).
+startWallAppBridge();
 
 // Start in the theme this browser showed last; the household's choice loads after sign-in.
 applyTheme(cachedThemeId());

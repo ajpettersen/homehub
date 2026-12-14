@@ -1,33 +1,21 @@
 import { useEffect } from "react";
 import { isWallScreenApp } from "@/lib/wallScreen";
-import { CHECK_EVERY_MS, alertUpFrom, appChannelOffer, readBridge, shouldReport, warnFrom, type LastReport } from "@/lib/tabletBattery";
+import { CHECK_EVERY_MS, alertUpFrom, readBridge, shouldReport, warnFrom, type LastReport } from "@/lib/tabletBattery";
+import { appChannel, onAppMessage } from "@/lib/wallAppBridge";
 
 // Reads the wall tablet's battery from the HomeHub wall screen app and reports
 // it (rules in lib/tabletBattery.ts), and passes the parents' warning
 // temperature back to the app for its own amber banner. The app (8 and later)
 // hands this page a private message channel after each load, to the main frame
-// only and only on HomeHub's own address. Does nothing in a browser or an
-// older app. Shows nothing.
+// only and only on HomeHub's own address; lib/wallAppBridge.ts (started by
+// main.tsx, before this lazily loaded code exists) keeps it. Does nothing in a
+// browser or an older app. Shows nothing.
 
-let channel: MessagePort | null = null;
 let answer: ((data: string) => void) | null = null;
-
-// Listening from the start: the app offers the channel when the page has
-// loaded, which can be before the wall screen is paired and this hook runs.
-if (typeof window !== "undefined" && isWallScreenApp()) {
-  window.addEventListener("message", event => {
-    const port = appChannelOffer(event, window);
-    if (!port) return;
-    channel?.close();
-    channel = port;
-    port.onmessage = reply => {
-      if (typeof reply.data === "string") answer?.(reply.data);
-    };
-  });
-}
+onAppMessage(data => answer?.(data));
 
 function askBattery(): Promise<string | null> {
-  const port = channel;
+  const port = appChannel();
   if (!port) return Promise.resolve(null);
   return new Promise(resolve => {
     const timer = window.setTimeout(() => { answer = null; resolve(null); }, 3_000);
@@ -50,7 +38,7 @@ export function useTabletBatteryReport(paired: boolean) {
     let told: number | null = null;
     let sending = false;
     const check = async () => {
-      if (!channel || sending || document.hidden) return;
+      if (!appChannel() || sending || document.hidden) return;
       sending = true;
       try {
         const reading = readBridge(await askBattery());
@@ -70,8 +58,9 @@ export function useTabletBatteryReport(paired: boolean) {
         const next = warnFrom(body);
         if (next !== null) {
           warnF = next;
-          if (told !== next && channel) {
-            channel.postMessage(`warn:${next}`);
+          const port = appChannel();
+          if (told !== next && port) {
+            port.postMessage(`warn:${next}`);
             told = next;
           }
         }
