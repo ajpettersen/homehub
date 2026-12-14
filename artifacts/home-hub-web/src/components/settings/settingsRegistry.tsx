@@ -3,7 +3,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
-  AlarmClock, Baby, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
+  AlarmClock, Baby, Backpack, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Plug, Sandwich, ShieldCheck, ShoppingBasket, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -32,6 +32,7 @@ import { WallScreenDisplaySection } from "@/components/settings/WallScreenDispla
 import { WallScreenTimerAlarmSection } from "@/components/settings/WallScreenTimerAlarmSection";
 import { WallScreenTabletHeatSection } from "@/components/tablet/TabletHeat";
 import { WallScreenColoringSection } from "@/components/settings/WallScreenColoringSection";
+import { WallScreenSchoolMorningSection } from "@/components/settings/WallScreenSchoolMorningSection";
 import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
 import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSection";
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
@@ -163,6 +164,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "tablet-heat", group: "wall-screen", title: "Tablet heat", description: "Warn when the wall tablet's battery runs hot",
     keywords: ["battery", "heat", "hot", "temperature", "tablet", "overheating", "frame", "airflow"], icon: Thermometer, show: familyAdmin,
     render: () => <AccordionSection icon={<Thermometer className="w-4 h-4" />} title="Tablet heat"><WallScreenTabletHeatSection /></AccordionSection> },
+  { id: "school-morning", group: "wall-screen", title: "School morning", description: "Routines, menus, weather and the bus countdown on school mornings",
+    keywords: ["school", "morning", "bus", "hatch", "wake", "routine", "breakfast", "lunch", "recess", "countdown"], icon: Backpack, show: familyAdmin,
+    render: () => <AccordionSection icon={<Backpack className="w-4 h-4" />} title="School morning"><WallScreenSchoolMorningSection /></AccordionSection> },
   { id: "coloring", group: "wall-screen", title: "Coloring pages", description: "Kids make coloring pages at the wall screen and print them",
     keywords: ["coloring", "colouring", "draw", "print", "printer", "picture", "kids", "ai"], icon: Palette, show: familyAdmin,
     render: () => <AccordionSection icon={<Palette className="w-4 h-4" />} title="Coloring pages"><WallScreenColoringSection /></AccordionSection> },

@@ -35,7 +35,8 @@ import { getKioskWeather } from "../lib/kioskFeeds";
 import { withWearAndRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
-import { getSchoolSettings, getScreenLunches, recessTimesFor } from "../lib/schoolLunch";
+import { getSchoolSettings, getScreenBreakfasts, getScreenLunches, recessTimesFor } from "../lib/schoolLunch";
+import { getSchoolMorningSettings, hatchWakeToday } from "../lib/schoolMorningSettings";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete, reopenDueChoresIn } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
@@ -204,6 +205,21 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ...((await schoolCalendar).days ? { days: (await schoolCalendar).days! } : {}),
       }))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
+    // The School morning view (lib/schoolMorningSettings.ts): whether it's on, the parent's fallback start
+    // time, today's earliest kids' Hatch wake-up ("HH:MM" only, never a device name) and the school
+    // breakfast. Hatch and breakfast are read only on weekdays while it's on. Never takes the screen down.
+    const weekday = (() => { const day = new Date(`${today}T12:00:00Z`).getUTCDay(); return day >= 1 && day <= 5; })();
+    const schoolMorningInfo = getSchoolMorningSettings(scope.householdId)
+      .then(async settings => {
+        if (!settings.enabled) return { enabled: false, startTime: settings.startTime, hatchWake: null, breakfasts: [] };
+        const lunchMenus = (await school)?.settings.lunchMenus ?? [];
+        const [hatchWake, breakfasts] = await Promise.all([
+          weekday ? hatchWakeToday(scope.householdId, today).catch(() => null) : null,
+          weekday && lunchMenus.length ? getScreenBreakfasts(lunchMenus, today).catch(() => []) : [],
+        ]);
+        return { enabled: true, startTime: settings.startTime, hatchWake, breakfasts };
+      })
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the school morning"); return null; });
     // The family message board (lib/kioskNotes.ts). Like the photo, a problem here never takes the screen down.
     const notes = screenBoard(scope.householdId)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the message board"); return { enabled: false, notes: [] }; });
@@ -345,6 +361,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         });
         return { ...rest, kidRecesses };
       }),
+      schoolMorning: await schoolMorningInfo,
       // Whether leaving the wall screen asks for a PIN (never the PIN itself).
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.
