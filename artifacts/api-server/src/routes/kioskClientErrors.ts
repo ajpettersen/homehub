@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
+import { getKioskScope, requireAnyKioskScreen } from "../lib/kioskAccess";
 import { CLIENT_ERROR_LOG_PREFIX, parseClientErrorReport, takeClientErrorSlot } from "../lib/kioskClientErrors";
 
 // The wall screen reports its own crashes here, to be read in the server log
@@ -10,7 +10,7 @@ import { CLIENT_ERROR_LOG_PREFIX, parseClientErrorReport, takeClientErrorSlot } 
 
 const router = Router();
 
-router.post("/kiosk/client-error", requireKioskPairing, (req, res) => {
+router.post("/kiosk/client-error", requireAnyKioskScreen, (req, res) => {
   // JSON only (the small parser in app.ts): a form post never counts.
   const report = req.is("application/json") ? parseClientErrorReport(req.body) : null;
   if (!report) {

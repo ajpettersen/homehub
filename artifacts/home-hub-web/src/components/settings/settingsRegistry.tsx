@@ -3,7 +3,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
-  AlarmClock, Baby, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
+  AlarmClock, Baby, Dumbbell, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Plug, Sandwich, ShieldCheck, ShoppingBasket, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -44,6 +44,7 @@ import { FamilyMembersPanel } from "@/components/settings/FamilyMembersPanel";
 import { PropertiesPanel } from "@/components/settings/PropertiesPanel";
 import { NotificationsPanel } from "@/components/settings/NotificationsPanel";
 import { OpenWallScreenCard } from "@/components/settings/OpenWallScreenCard";
+import { WallScreenScreensSection } from "@/components/settings/WallScreenScreensSection";
 
 // ── Settings, in one list ────────────────────────────────────────────────────
 //
@@ -148,6 +149,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "open", group: "wall-screen", title: "Open the wall screen", description: "Open it here, or pair the tablet with your sign-in",
     keywords: ["pair", "tablet", "key", "kiosk", "set up"], icon: Monitor, show: familyAdmin, legacy: ["wall-screen"],
     render: () => <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen"><OpenWallScreenCard /></AccordionSection> },
+  { id: "screens", group: "wall-screen", title: "Screens", description: "Name each paired tablet; make one a workout screen for the gym",
+    keywords: ["screens", "tablets", "gym", "workout", "pair", "unpair", "remove", "role", "second screen"], icon: Dumbbell, show: familyAdmin,
+    render: () => <AccordionSection icon={<Dumbbell className="w-4 h-4" />} title="Screens"><WallScreenScreensSection /></AccordionSection> },
   { id: "background", group: "wall-screen", title: "Background", description: "The photo or colour behind the wall screen",
     keywords: ["photo", "picture", "wallpaper"], icon: Image, show: familyAdmin,
     render: () => <AccordionSection icon={<Image className="w-4 h-4" />} title="Background"><WallScreenPhotoSection /></AccordionSection> },
