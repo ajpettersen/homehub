@@ -2,9 +2,12 @@ import { db, kioskExitPinsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { hashPassword, verifyPassword } from "./passwords";
 
-// The wall screen's exit PIN keeps kids from leaving the wall screen. It
-// guards nothing else: leaving only reaches HomeHub's sign-in page, which
-// still needs a password. So 4 to 8 digits, with wrong tries limited.
+// The wall screen's exit PIN keeps kids from leaving the wall screen, and a
+// parent types it to give stars there (lib/kioskStars.ts: at most 50 a day).
+// Leaving only reaches HomeHub's sign-in page, which still needs a password.
+// 4 to 8 digits, with wrong tries limited: 5 misses lock it for 15 minutes,
+// and requests are rate limited (routes/kiosk.ts) so a burst can't race the
+// lock. Misses live in memory, so a restart forgets them.
 
 export const EXIT_PIN_MAX_MISSES = 5;
 export const EXIT_PIN_LOCK_MS = 15 * 60_000;
@@ -60,14 +63,23 @@ export async function saveExitPin(householdId: number, pin: string | null): Prom
 
 export type ExitPinResult = "ok" | "wrong" | "locked" | "not_set";
 
-export async function checkExitPin(householdId: number, pin: unknown): Promise<ExitPinResult> {
+export async function checkExitPin(householdId: number, pin: unknown, readHash = getExitPinHash): Promise<ExitPinResult> {
   if (exitPinLocked(householdId)) return "locked";
-  const stored = await getExitPinHash(householdId);
-  if (!stored) return "not_set";
+  // Counted as a miss before anything is awaited, and cleared only if it's
+  // right: otherwise a burst of requests at once would all get past the
+  // lock check before the first miss was counted.
+  recordExitPinMiss(householdId);
+  const stored = await readHash(householdId);
+  if (!stored) { forgiveExitPinMiss(householdId); return "not_set"; }
   if (typeof pin === "string" && pin.length <= 8 && await verifyPassword(pin, stored)) {
     clearExitPinMisses(householdId);
     return "ok";
   }
-  recordExitPinMiss(householdId);
   return exitPinLocked(householdId) ? "locked" : "wrong";
+}
+
+/** Takes back the miss counted up front when there was no PIN to get wrong. */
+function forgiveExitPinMiss(householdId: number): void {
+  const entry = misses.get(householdId);
+  if (entry && !entry.lockedUntil) entry.count = Math.max(0, entry.count - 1);
 }

@@ -1400,12 +1400,12 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
         {/* Wide screens have room across: points and the kids' buttons share one line, leaving the height to chores. */}
         {points && kids.length > 0 && shape.wide ? (
           <div className="flex shrink-0 items-center gap-4 border-b border-border/60">
-            <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={kidId => setRewardsOpen(kidId ?? null)} /></div>
+            <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={kidId => setRewardsOpen(kidId ?? null)} give={{ pinSet: !!summary.exitPinSet, compact: shape.compact, onGiven: onRefresh }} /></div>
             <KidRequestsBar inline more grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />
           </div>
         ) : (
           <>
-            {points && <PointsBar points={points} onOpen={kidId => setRewardsOpen(kidId ?? null)} />}
+            {points && <PointsBar points={points} onOpen={kidId => setRewardsOpen(kidId ?? null)} give={{ pinSet: !!summary.exitPinSet, compact: shape.compact, onGiven: onRefresh }} />}
             {kids.length > 0 && <KidRequestsBar more grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />}
           </>
         )}

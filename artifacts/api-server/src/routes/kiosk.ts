@@ -1,5 +1,6 @@
 import { failingCalendarCount } from "../lib/connectionHealth";
-import { recordActivity } from "../lib/householdActivity";
+import { WALL_SCREEN, recordActivity } from "../lib/householdActivity";
+import { giveStars } from "../lib/kioskStars";
 import { Router } from "express";
 import { MEAL_TYPE_ORDER } from "../lib/mealPlanSlots";
 import { forgetDuck } from "../lib/voiceDuck";
@@ -41,7 +42,7 @@ import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
 import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
 import { grabChore, openPostings } from "../lib/choreGrabs";
-import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { SCREEN_REQUEST_LIMITS, SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 import { reminderIsOn } from "../lib/reminders";
 import { departureTimeWithSchool, followsSchool, screenCountdowns } from "../lib/departures";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
@@ -653,9 +654,19 @@ router.post("/kiosk/reminders/:id/done", requireKioskPairing, async (req, res) =
 // Leaving the wall screen for the app's home page, when a household admin set
 // an exit PIN. A right PIN unlocks nothing on the server: the app still needs
 // its own sign-in. Wrong tries are limited per household.
+// Tries per household and server-wide, on top of the 5-miss lock.
+const EXIT_PIN_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(10, 60_000), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(600, 24 * 60 * 60 * 1000), perHousehold: false },
+];
+
 router.post("/kiosk/exit-pin", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
+    if (!takeVoiceSlot(EXIT_PIN_LIMITS, scope.householdId)) {
+      res.status(429).json({ error: "Too many tries. Wait a minute." });
+      return;
+    }
     const result = await checkExitPin(scope.householdId, req.body?.pin);
     if (result === "ok") { res.json({ ok: true }); return; }
     if (result === "locked") { res.status(429).json({ error: "Too many wrong PINs. Try again in 15 minutes." }); return; }
@@ -663,6 +674,30 @@ router.post("/kiosk/exit-pin", requireKioskPairing, async (req, res) => {
     res.status(401).json({ error: "That PIN isn't right." });
   } catch (err) {
     req.log.error({ err }, "Failed to check the wall screen exit PIN");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// "Give stars": a parent gives a kid a few points at the screen. The exit
+// PIN comes with every give and is checked here (same misses and lock as
+// Exit); limits and the daily total are in lib/kioskStars.ts. Never log the PIN.
+router.post("/kiosk/give-stars", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const result = await giveStars(scope.householdId, {
+      memberId: req.body?.memberId, stars: req.body?.stars, reason: req.body?.reason, pin: req.body?.pin,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    await recordActivity({
+      householdId: scope.householdId, kind: "points.given", actor: WALL_SCREEN,
+      subjectMemberId: result.memberId, count: result.stars, target: result.reason,
+    });
+    res.status(201).json({ ok: true, stars: result.stars, leftToday: result.leftToday });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to give stars from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });

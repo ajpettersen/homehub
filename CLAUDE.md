@@ -118,7 +118,13 @@ owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
 pages" below), controlling music playback, and, by voice only,
 adding a one-off reminder for today or any of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
-"My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`).
+"My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`),
+and "Give stars" on the Kids tab (`components/kiosk/GiveStars.tsx`,
+`lib/kioskStars.ts`): a parent types the exit PIN and gives a kid 1–20 points
+with an optional preset reason (no free text). The PIN goes with every give
+and is checked in that request, sharing Exit's misses and lock; nothing
+reusable is handed out. Give only, at most 50 a day per household, recorded
+as a "wall-screen" adjustment a parent can take back once in the app.
 Reading this week's recipes for guided cooking is showing, not changing:
 `GET /api/kiosk/meals/:id/recipe` (`lib/kioskRecipes.ts`) returns only the
 meal's ingredients and steps (never notes or the source link), and the
@@ -185,8 +191,10 @@ a browser signed in to the app. Railway env vars:
 - **Exit PIN** (Settings → Wall screen → Exit PIN, `kiosk_exit_pins`,
   migration 0049, `lib/kioskExitPin.ts`): with one set, holding the wall screen's clock
   asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
-  minutes) before going to `/`. It only keeps kids on the wall screen; the app
-  still needs its own sign-in. Without one, holding the clock exits only on browsers
+  minutes, counted before the check so parallel tries can't race it, plus a
+  rate limit) before going to `/`. A parent also types it to give stars at the
+  screen (see above), so it gates up to 50 points a day; leaving still needs
+  the app's own sign-in. Without one, holding the clock exits only on browsers
   signed in to HomeHub.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
 - Calendars and weather are set in Settings → Calendar & weather
