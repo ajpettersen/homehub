@@ -35,6 +35,8 @@ export function WallScreenTeachVoiceSection({ refreshKey = 0 }: { refreshKey?: n
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const mic = useRef<TeachMicrophone | null>(null);
   const abort = useRef<AbortController | null>(null);
+  /** Bumped on Cancel or another person's Teach, so a take still finishing can't reopen a closed panel. */
+  const session = useRef(0);
 
   const load = async () => {
     try {
@@ -47,10 +49,11 @@ export function WallScreenTeachVoiceSection({ refreshKey = 0 }: { refreshKey?: n
     }
   };
 
-  useEffect(() => { void load(); }, [refreshKey]);
+  useEffect(() => { setMessage(null); void load(); }, [refreshKey]);
   useEffect(() => () => { abort.current?.abort(); mic.current?.close(); }, []);
 
   const stopRecording = () => {
+    session.current += 1;
     abort.current?.abort();
     mic.current?.close();
     mic.current = null;
@@ -66,15 +69,21 @@ export function WallScreenTeachVoiceSection({ refreshKey = 0 }: { refreshKey?: n
   const recordTake = async () => {
     if (!recording) return;
     const current = recording;
+    const mine = session.current;
+    const stillMine = () => session.current === mine;
     setRecording({ ...current, state: "listening", note: null });
     try {
       const api = await loadVoices();
       if (!mic.current) {
-        mic.current = new TeachMicrophone();
-        await mic.current.open();
+        const opened = new TeachMicrophone();
+        mic.current = opened;
+        await opened.open();
+        // Cancelled while the microphone was opening: let it go.
+        if (!stillMine()) { opened.close(); return; }
       }
       abort.current = new AbortController();
       const samples = await mic.current.record(abort.current.signal);
+      if (!stillMine()) return;
       const template = samples ? api.template(samples) : null;
       if (!template) {
         setRecording({ ...current, state: "idle", note: { ok: false, text: "Didn't catch that clearly. Say it once, a little louder, then stop." } });
@@ -91,6 +100,7 @@ export function WallScreenTeachVoiceSection({ refreshKey = 0 }: { refreshKey?: n
       }
       setRecording({ ...current, takes, state: "idle", note });
     } catch {
+      if (!stillMine()) return;
       mic.current?.close();
       mic.current = null;
       setRecording({ ...current, state: "idle", note: { ok: false, text: "The microphone isn't available. Allow it for this site, then try again." } });

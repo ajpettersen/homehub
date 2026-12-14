@@ -89,6 +89,15 @@ const quick = word(HOMIE, { change: 0 });
 assert.equal(heard(twice, pad(Float32Array.from([...quick, ...noise(0.05), ...quick]), 1, 0.5)), 1, "the name twice in a row wakes once (1 s hold-off)");
 assert.equal(heard(twice, pad(word(HOMIE), 1.5, 0.5)), 1, "and again later");
 
+// A take padded with digital silence (no microphone is that quiet) still
+// matches the room-noise stream the tablet hears (kiosk-tester found the
+// opposite on 2026-12-13, when Settings padded takes with zeros).
+const zeroPad = a => { const out = new Float32Array(a.length + 0.3 * R); out.set(a, 0.15 * R); return out; };
+const padded = Array.from({ length: 6 }, () => V.template(zeroPad(pad(word(HOMIE), 0.2, 0.2))));
+let zeroHits = 0;
+for (let i = 0; i < 10; i++) zeroHits += heard(new V.Listener([padded]), pad(word(HOMIE), 1.5, 1)) > 0 ? 1 : 0;
+assert.ok(zeroHits >= 8, `takes with digital silence around them still match (${zeroHits}/10)`);
+
 // The tablet runs this same file next to the keyword listener.
 const worker = fs.readFileSync(new URL("worker.js", dir), "utf8");
 assert.match(worker, /importScripts\(BASE \+ "voices\.js"/);

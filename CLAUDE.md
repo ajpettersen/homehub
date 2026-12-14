@@ -860,12 +860,15 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   close, quiet, far, shouted, over loud music and across the kitchen; false
   wakes on 20 minutes of TV plus 3 minutes of the taught kids chattering,
   "Mommy", "oh my", "home" included). Taught kids at sensitivity 10: heard 10
-  of 120 → 62 of 120; on Eager 31 → 67, with the same TV false wakes (8 and
+  of 120 → 61 of 120; on Eager 31 → 67, with the same TV false wakes (8 and
   51) and 1 → 3 / 16 → 18 from the kids' own chatter; untaught kids
   unchanged. "Hey Homie": 10 → 59 at 10, 31 → 65 on Eager, TV false wakes
   unchanged (2 and 21), chatter 3 → 7 and 11 → 15. It wins close, quiet and shouted (20/20, 19/20, 17/20 at 10);
   far, music and kitchen stay the keyword spotter's (a copy of each take with
   room echo added fooled only the test's own room model, so it's left out).
+  Takes come with half a second of the room before them (the pre-roll), and
+  pure digital silence is skipped when measuring: Settings first padded takes
+  with zeros, and those matched nothing a real microphone hears.
   `say` repeats itself, so real kids will match their takes less well than
   this; check `voiceWakeCount` on the tablet. About 1% of a Mac core for 10
   people.

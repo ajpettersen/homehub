@@ -17,6 +17,8 @@ const TAKE_MAX_MS = 3_000;
 const QUIET_END_MS = 600;
 /** Loud enough to count as someone talking (RMS of a 20 ms piece). */
 const SPEECH_LEVEL = 0.02;
+/** Room sound kept from just before each take (the tablet always hears the room before the name). */
+const PRE_ROLL_MS = 500;
 
 let loading: Promise<VoicesApi> | null = null;
 
@@ -48,6 +50,8 @@ export class TeachMicrophone {
   private context: AudioContext | null = null;
   private node: AudioWorkletNode | null = null;
   private onChunk: ((chunk: Float32Array) => void) | null = null;
+  /** The last half second of the room, always kept while open. */
+  private recent: Float32Array[] = [];
 
   async open(): Promise<void> {
     if (this.media) return;
@@ -57,8 +61,16 @@ export class TeachMicrophone {
     await this.context.audioWorklet.addModule(`${ASSET_BASE}capture.js`);
     const source = this.context.createMediaStreamSource(this.media);
     this.node = new AudioWorkletNode(this.context, "homehub-wake-capture");
-    this.node.port.onmessage = event => this.onChunk?.(event.data as Float32Array);
+    this.node.port.onmessage = event => {
+      const chunk = event.data as Float32Array;
+      this.recent.push(chunk);
+      // 20 ms pieces: keep about PRE_ROLL_MS of them.
+      if (this.recent.length > PRE_ROLL_MS / 20) this.recent.shift();
+      this.onChunk?.(chunk);
+    };
     source.connect(this.node);
+    // Let the room fill the pre-roll before the first take.
+    await new Promise(resolve => window.setTimeout(resolve, PRE_ROLL_MS));
   }
 
   /** One take: from now until the voice has stopped (or 3 s), at 16 kHz. Null if nobody spoke. */
@@ -66,7 +78,7 @@ export class TeachMicrophone {
     if (!this.context) throw new Error("not open");
     if (this.context.state === "suspended") await this.context.resume();
     const rate = this.context.sampleRate;
-    const chunks: Float32Array[] = [];
+    const chunks: Float32Array[] = [...this.recent];
     let heardAt = 0;
     let lastLoudAt = 0;
     const started = performance.now();
@@ -92,6 +104,7 @@ export class TeachMicrophone {
 
   close(): void {
     this.onChunk = null;
+    this.recent = [];
     this.media?.getTracks().forEach(track => track.stop());
     this.media = null;
     void this.context?.close().catch(() => undefined);
@@ -100,10 +113,13 @@ export class TeachMicrophone {
   }
 }
 
-/** Resampled by the browser itself (filtered properly), with a little silence before and after. */
+/**
+ * Resampled by the browser itself (filtered properly). No padding: the take
+ * already starts with the room (the pre-roll) and ends 0.6 s after the voice,
+ * and added digital silence once made takes that matched nothing.
+ */
 async function toRate(samples: Float32Array, from: number, to: number): Promise<Float32Array> {
-  const padded = new Float32Array(samples.length + Math.round(0.3 * from));
-  padded.set(samples, Math.round(0.15 * from));
+  const padded = new Float32Array(samples);
   if (from === to) return padded;
   const frames = Math.ceil((padded.length * to) / from);
   const offline = new OfflineAudioContext(1, frames, to);

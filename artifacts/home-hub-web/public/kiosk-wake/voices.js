@@ -18,6 +18,8 @@
   /** The running average taken off every frame, so a phone and the tablet's microphone sound alike (about 1 s). */
   const MEAN_KEEP = 0.99;
   const SPEECH_DB = -45;
+  /** Mean square below this (about -100 dB) is digital silence, not a room. */
+  const DIGITAL_SILENCE = 1e-10;
 
   const window = new Float32Array(FRAME);
   for (let i = 0; i < FRAME; i++) window[i] = 0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (FRAME - 1));
@@ -84,6 +86,10 @@
           energy += joined[at + i] * joined[at + i];
         }
         this.prev = joined[at + HOP - 1];
+        // Pure digital silence (padding, a muted microphone) is skipped: no real
+        // microphone is ever that quiet, and starting the running average from it
+        // made a take match nothing the tablet hears (kiosk-tester, 2026-12-13).
+        if (energy / FRAME < DIGITAL_SILENCE) continue;
         fft(re, im);
         const power = new Float32Array(FFT / 2 + 1);
         for (let k = 0; k <= FFT / 2; k++) power[k] = re[k] * re[k] + im[k] * im[k];
