@@ -94,6 +94,32 @@ export function playChime(kind: keyof typeof NOTES): Promise<void> {
   return new Promise(resolve => window.setTimeout(resolve, lengthMs));
 }
 
+/**
+ * "Got it": one short, soft note the moment a turn's words are in and they're
+ * a real request (KioskVoice), before any answer. About 150 ms and quieter
+ * than the other chimes; a single note, so it never sounds like the wake
+ * (rising pair) or the goodbye (falling pair). Counts as the screen's own
+ * sound, so the wake listener ignores it.
+ */
+export function playHeardCue(): void {
+  const ctx = audioContext();
+  if (!ctx || ctx.state !== "running") return;
+  const at = ctx.currentTime + 0.01;
+  const oscillator = ctx.createOscillator();
+  const gain = ctx.createGain();
+  oscillator.type = "sine";
+  oscillator.frequency.value = 1174.66;
+  gain.gain.setValueAtTime(0.0001, at);
+  gain.gain.exponentialRampToValueAtTime(0.12, at + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + HEARD_CUE_MS / 1000);
+  oscillator.connect(gain).connect(ctx.destination);
+  oscillator.start(at);
+  oscillator.stop(at + HEARD_CUE_MS / 1000 + 0.02);
+  // The note, plus the room's echo of it.
+  soundFor(HEARD_CUE_MS + 300);
+}
+export const HEARD_CUE_MS = 150;
+
 // The timer alarm: a repeating sound (Settings → Wall screen → Timer alarm;
 // the default is loud beeps, like an alarm clock) until stopAlarm(), and
 // never longer than `maxMs`. While sound is still locked it keeps trying, so

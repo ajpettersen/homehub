@@ -731,6 +731,14 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     exchanges (`dev/voice-conversation-sim.mjs`): main listened 72 s and
     answered 7 room or TV lines aloud; this listens 87 s, answers none, and
     hears all 6 real follow-ups.
+  - **"Got it" note** (owner's yes, 2026-12-14; `playHeardCue` in
+    `lib/kioskAudio.ts`): one soft 150 ms note, unlike the wake (rising
+    pair) and goodbye (falling pair) chimes, once a turn's words are in and
+    they're a request: before `/command` for taps and wakes, and in a
+    follow-up only once `/command` didn't answer `not_for_me`. Never for a
+    turn that closes quietly (nothing heard, not words, the TV, a closing
+    word with its own chime), never 10 pm–6 am (`isQuietHour`). It counts
+    as the screen's own sound (`kioskMakingSound`), so it can't wake it.
   - **Ending quietly.** Closing words (`closesConversation`,
     `lib/kioskConversation.ts`: "thanks", "got it", "good night", "that's
     it", "nope", "no thanks"…) close everything with a soft chime and send
