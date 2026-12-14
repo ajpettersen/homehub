@@ -8,6 +8,7 @@
     "build": "node ./build.mjs",
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:settings-suggestions": "node ./test/run-test.mjs settings-suggestions.test.ts",
     "test:notifications": "node ./test/run-notifications-test.mjs",
     "test:notification-planner": "node ./test/run-test.mjs notification-planner-upgrade.integration.ts",
     "test:ai-context": "node ./test/run-test.mjs ai-context.integration.ts",

@@ -7,7 +7,7 @@ export function NotificationsPanel({ canManageNotificationSchedule }: { canManag
   return (
     <AccordionSection
       icon={<Bell className="w-4 h-4" />}
-      title="Phone Notifications"
+      title="Phone notifications"
       summary={<span className="text-xs text-muted-foreground">Household reminder schedule and this phone’s alerts</span>}
       defaultOpen={false}
     >
