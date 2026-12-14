@@ -2161,7 +2161,8 @@ wallet money, reward approvals and kids' requests. Things to know:
   a kid's pending grocery or reward ask, the tablet still hot, an active
   thermostat alert, a broken connection), until it's dealt with. Read is
   still the one read-up-to time per account, no per-item state: once the
-  card has been on screen 1.5 s it posts `/activity/read {upTo}`, but the
+  card has been on screen 1.5 s with every new item showing (not folded
+  behind "Show more") it posts `/activity/read {upTo}`, but the
   screen sends back the read time it started the visit with (`keepFrom`),
   so nothing vanishes while it's looked at; it's archived on the next
   visit, or at once after "Mark all read". Caught up is one quiet line.

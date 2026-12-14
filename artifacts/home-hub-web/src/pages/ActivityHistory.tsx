@@ -1,6 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
-import { ArrowLeft, Bell } from "lucide-react";
+import { Bell } from "lucide-react";
 import { ACTIVITY_QUERY_KEY, ActivityRow, type ActivityItem } from "@/components/activity/HomeActivity";
 
 interface HistoryPage { items: ActivityItem[]; next: string | null }
@@ -29,10 +28,7 @@ export default function ActivityHistory() {
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <div>
-        <Link href="/" className="inline-flex min-h-10 items-center gap-1 text-sm font-semibold text-primary hover:underline">
-          <ArrowLeft className="h-4 w-4" aria-hidden /> Home
-        </Link>
-        <h1 className="mt-1 flex items-center gap-3 font-serif text-3xl font-bold text-foreground sm:text-4xl">
+        <h1 className="flex items-center gap-3 font-serif text-3xl font-bold text-foreground sm:text-4xl">
           <Bell className="h-8 w-8 text-primary" /> All activity
         </h1>
         <p className="mt-2 text-lg text-muted-foreground">What the family did in the last 30 days, newest first.</p>

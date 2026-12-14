@@ -118,9 +118,14 @@ export function HomeActivity({ className = "" }: { className?: string }) {
 
   // Seen: once the card has been on screen a moment, what it shows is read
   // (up to the newest item shown, so anything arriving later is still new).
+  // Read is one read-up-to time, so it waits while any new item is still
+  // folded behind "Show more": that would archive rows nobody saw.
   const cardRef = useRef<HTMLElement>(null);
   const seenUpTo = useRef<string | null>(null);
-  const newestUnread = items.filter(item => item.unread).reduce<string | null>((newest, item) => (!newest || item.at > newest ? item.at : newest), null);
+  const allNewShown = items.every(item => !item.unread || shown.includes(item));
+  const newestUnread = allNewShown
+    ? items.filter(item => item.unread).reduce<string | null>((newest, item) => (!newest || item.at > newest ? item.at : newest), null)
+    : null;
   useEffect(() => {
     const card = cardRef.current;
     if (!card || !newestUnread || (seenUpTo.current && seenUpTo.current >= newestUnread)) return;
