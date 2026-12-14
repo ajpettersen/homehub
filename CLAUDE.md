@@ -2309,6 +2309,14 @@ wallet money, reward approvals and kids' requests. Things to know:
   `updated_at` + id). A new kind that can need action goes in
   `ACTIONABLE_KINDS` and `stillNeedsAction`, read from HomeHub's own
   tables only. Test: `test:activity-feed`.
+- **One item at a time** (owner's ask 2026-12-14; migration 0113,
+  `household_activity_item_reads`): each Home row has a check button (and a
+  swipe left on phones) that takes it off Home for that account only, with
+  a 6 s Undo (`DELETE /activity/:id/read`). `read_at` is kept, so a grouped
+  item that grows again comes back. Rows go with their item (FK cascade),
+  so the 30-day prune covers them. Not offered on "Needs a look" items:
+  those leave when they're dealt with. Until 0113 is applied the button is
+  hidden (`canMarkItems: false`) and the POST answers 503.
 
 ## Connections health ("sign in again")
 

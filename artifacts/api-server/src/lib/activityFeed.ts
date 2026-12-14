@@ -12,6 +12,7 @@
  * looking at Home, the screen passes back the read time it started the
  * visit with (`keepFrom`), so the items it showed don't vanish as they're
  * seen; they're archived on the next visit, or at once after "Mark all read".
+ * One item can also be marked read on its own (migration 0113), per account.
  */
 
 /** Kinds that can still need someone after they've been read. */
@@ -90,14 +91,24 @@ export function visitCutoff(readAt: Date | null, keepFrom: Date | null): Date | 
   return keepFrom < readAt ? keepFrom : readAt;
 }
 
-/** Not read yet, and not something this account did itself. */
-export function isNew(row: FeedRow, cutoff: Date | null, myMemberId: number | null): boolean {
+/**
+ * Not read yet, and not something this account did itself. `itemReadAt` is
+ * when this account marked this one item read (household_activity_item_reads);
+ * a grouped item that has grown since is new again.
+ */
+export function isNew(row: FeedRow, cutoff: Date | null, myMemberId: number | null, itemReadAt: Date | null = null): boolean {
   if (myMemberId !== null && row.actorMemberId === myMemberId) return false;
+  if (itemReadAt !== null && row.updatedAt <= itemReadAt) return false;
   return cutoff === null || row.updatedAt > cutoff;
 }
 
-export function onHome(row: FeedRow, cutoff: Date | null, myMemberId: number | null, open: OpenThings): boolean {
-  return isNew(row, cutoff, myMemberId) || stillNeedsAction(row, open);
+/**
+ * On Home: new to this account, or still waiting on someone. Something that
+ * still needs action stays even after its own "Done" (the screen doesn't
+ * offer one there): it leaves when it's dealt with.
+ */
+export function onHome(row: FeedRow, cutoff: Date | null, myMemberId: number | null, open: OpenThings, itemReadAt: Date | null = null): boolean {
+  return isNew(row, cutoff, myMemberId, itemReadAt) || stillNeedsAction(row, open);
 }
 
 /** "2026-12-14T10:00:00.000Z_42": newest-first paging over (updated_at, id). */

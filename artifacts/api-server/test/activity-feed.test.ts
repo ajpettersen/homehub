@@ -30,6 +30,14 @@ assert.equal(visitCutoff(null, null), null);
 assert.equal(onHome(row("chore.done", 5), visitCutoff(t(10), t(0)), AJ, NOTHING_OPEN), true);
 assert.equal(onHome(row("chore.done", 5), visitCutoff(t(10), null), AJ, NOTHING_OPEN), false, "next visit: archived");
 
+// --- One item marked read on its own (migration 0113), per account ---
+assert.equal(isNew(row("chore.done", 5), readAt, AJ, t(6)), false, "marked read: off Home");
+assert.equal(onHome(row("chore.done", 5), readAt, AJ, NOTHING_OPEN, t(6)), false);
+assert.equal(isNew(row("chore.done", 5), readAt, AJ, t(5)), false, "marked read at the same moment");
+assert.equal(isNew(row("grocery.added", 8, { createdAt: t(5) }), readAt, AJ, t(6)), true, "a grouped item that grew since is new again");
+assert.equal(isNew(row("chore.done", 5), readAt, AJ, null), true, "another item, or the other parent: still new");
+assert.equal(isNew(row("chore.done", -5), readAt, AJ, null), false, "undo: an item older than the read time stays archived");
+
 // --- Things that still need someone stay on Home after they're read ---
 const open: OpenThings = {
   thermostatAlerts: [{ kind: "low", label: thermostatLabel("Cabin", "Living room") }],
@@ -60,6 +68,10 @@ assert.equal(stays(row("request.grocery", -60, { actorMemberId: 8 })), false, "a
 assert.equal(stays(row("request.grocery", -60, { actorMemberId: null })), false);
 assert.equal(stays(row("request.reward", -120, { actorMemberId: 8 })), true);
 assert.equal(stays(row("request.reward", -120, { actorMemberId: 8 }), { ...open, rewardAsks: [] }), false, "approved or declined");
+
+// Marking a "Needs a look" item read doesn't take it off Home: dealing with it does.
+assert.equal(onHome(row("request.grocery", -60), readAt, AJ, open, t(100)), true);
+assert.equal(onHome(row("connection.broken", -60, { actorMemberId: null }), readAt, AJ, open, t(100)), true);
 
 // Ordinary news never stays once read.
 for (const kind of ["chore.done", "chore.approved", "points.given", "grocery.added", "camera.viewed", "reminder.kid"]) {

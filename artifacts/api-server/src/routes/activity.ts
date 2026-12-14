@@ -8,10 +8,10 @@
  * parent (lib/activityFeed.ts); the rest is in /activity/history.
  */
 import { Router, type Response } from "express";
-import { and, desc, eq, gt, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
-  db, familyMembersTable, groceryRequestsTable, householdActivityReadsTable, householdActivityTable,
+  db, familyMembersTable, groceryRequestsTable, householdActivityItemReadsTable, householdActivityReadsTable, householdActivityTable,
   kioskTabletBatteryTable, rewardRequestsTable, thermostatAlertsTable, userProfilesTable,
 } from "@workspace/db";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
@@ -20,7 +20,7 @@ import {
   NOTHING_OPEN, decodeCursor, encodeCursor, isActionableKind, isNew, onHome, parseTime, stillNeedsAction,
   thermostatLabel, visitCutoff, type OpenThings,
 } from "../lib/activityFeed";
-import { nullIfMissingTable } from "../lib/dbErrors";
+import { isMissingTable, nullIfMissingTable } from "../lib/dbErrors";
 import { logger } from "../lib/logger";
 
 onActivityError((what, name) => logger.warn({ err: { name } }, what));
@@ -85,6 +85,23 @@ async function readState(scope: Scope) {
   return { readAt: read?.readAt ?? null, myMemberId: me?.memberId ?? null };
 }
 
+/** When this account marked each of these items read on its own. null before migration 0113. */
+async function itemReads(scope: Scope, ids: number[]): Promise<Map<number, Date> | null> {
+  if (ids.length === 0) {
+    // Still tell the screen whether the feature exists.
+    const probe = await nullIfMissingTable(db.select({ id: householdActivityItemReadsTable.activityId }).from(householdActivityItemReadsTable).limit(0));
+    return probe === null ? null : new Map();
+  }
+  const rows = await nullIfMissingTable(db.select({ id: householdActivityItemReadsTable.activityId, readAt: householdActivityItemReadsTable.readAt })
+    .from(householdActivityItemReadsTable)
+    .where(and(
+      eq(householdActivityItemReadsTable.householdId, scope.householdId),
+      eq(householdActivityItemReadsTable.clerkId, scope.clerkId),
+      inArray(householdActivityItemReadsTable.activityId, ids),
+    )));
+  return rows === null ? null : new Map(rows.map(row => [row.id, row.readAt]));
+}
+
 /** What's still waiting, from HomeHub's own tables (never a provider). Each is empty before its migration. */
 async function openThings(householdId: number): Promise<OpenThings> {
   const [alerts, tablet, groceryAsks, rewardAsks] = await Promise.all([
@@ -139,11 +156,15 @@ router.get("/activity", async (req, res) => {
       visibleRows(scope).limit(SCAN_LIMIT),
       readState(scope),
     ]);
-    const open = rows.some(row => isActionableKind(row.item.kind)) ? await openThings(scope.householdId) : NOTHING_OPEN;
+    const [open, reads] = await Promise.all([
+      rows.some(row => isActionableKind(row.item.kind)) ? openThings(scope.householdId) : NOTHING_OPEN,
+      itemReads(scope, rows.map(row => row.item.id)),
+    ]);
+    const readOf = (id: number) => reads?.get(id) ?? null;
     const cutoff = visitCutoff(readAt, parseTime(req.query.keepFrom));
-    const home = rows.filter(row => onHome(row.item, cutoff, myMemberId, open));
+    const home = rows.filter(row => onHome(row.item, cutoff, myMemberId, open, readOf(row.item.id)));
     const items = home.slice(0, HOME_LIMIT).map(row =>
-      shape(row, myMemberId, isNew(row.item, cutoff, myMemberId), stillNeedsAction(row.item, open)));
+      shape(row, myMemberId, isNew(row.item, cutoff, myMemberId, readOf(row.item.id)), stillNeedsAction(row.item, open)));
     res.set("Cache-Control", "no-store");
     res.json({
       items,
@@ -151,6 +172,8 @@ router.get("/activity", async (req, res) => {
       // Pass back as keepFrom while this visit lasts.
       readAt: (cutoff ?? new Date(0)).toISOString(),
       hasEarlier: rows.length > home.length,
+      // One item at a time (migration 0113); false until it's applied.
+      canMarkItems: reads !== null,
     });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to load household activity");
@@ -176,9 +199,10 @@ router.get("/activity/history", async (req, res) => {
     ]);
     const page = rows.slice(0, PAGE_SIZE);
     const last = page[page.length - 1];
+    const reads = await itemReads(scope, page.map(row => row.item.id));
     res.set("Cache-Control", "no-store");
     res.json({
-      items: page.map(row => shape(row, myMemberId, isNew(row.item, readAt, myMemberId), false)),
+      items: page.map(row => shape(row, myMemberId, isNew(row.item, readAt, myMemberId, reads?.get(row.item.id) ?? null), false)),
       next: rows.length > PAGE_SIZE && last ? encodeCursor(last.item.updatedAt, last.item.id) : null,
     });
   } catch (err) {
@@ -213,6 +237,70 @@ router.post("/activity/read", async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to mark household activity read");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** The id of an item this account may see, or null. */
+async function visibleItemId(scope: Scope, raw: string): Promise<number | null> {
+  if (!/^\d{1,10}$/.test(raw)) return null;
+  const id = Number(raw);
+  const [row] = await db.select({ id: householdActivityTable.id }).from(householdActivityTable).where(and(
+    eq(householdActivityTable.id, id),
+    eq(householdActivityTable.householdId, scope.householdId),
+    isApprovedLinkedAdultScope(scope) ? undefined : eq(householdActivityTable.audience, "everyone"),
+  )).limit(1);
+  return row?.id ?? null;
+}
+
+/** "Done" on one item: off Home for this account only. Still in the history. */
+router.post("/activity/:id/read", async (req, res) => {
+  try {
+    const scope = familyOnly(res);
+    if (!scope) return;
+    const id = await visibleItemId(scope, req.params.id);
+    if (id === null) {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    await db.insert(householdActivityItemReadsTable)
+      .values({ householdId: scope.householdId, clerkId: scope.clerkId, activityId: id })
+      .onConflictDoUpdate({
+        target: [householdActivityItemReadsTable.householdId, householdActivityItemReadsTable.clerkId, householdActivityItemReadsTable.activityId],
+        set: { readAt: sql`now()` },
+      });
+    res.json({ ok: true });
+  } catch (err) {
+    if (isMissingTable(err)) {
+      res.status(503).json({ error: "Marking one item read needs an update first" });
+      return;
+    }
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to mark an activity item read");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** Undo "Done": the item counts as it did before (new again, unless older than the read time). */
+router.delete("/activity/:id/read", async (req, res) => {
+  try {
+    const scope = familyOnly(res);
+    if (!scope) return;
+    if (!/^\d{1,10}$/.test(req.params.id)) {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    await db.delete(householdActivityItemReadsTable).where(and(
+      eq(householdActivityItemReadsTable.householdId, scope.householdId),
+      eq(householdActivityItemReadsTable.clerkId, scope.clerkId),
+      eq(householdActivityItemReadsTable.activityId, Number(req.params.id)),
+    ));
+    res.json({ ok: true });
+  } catch (err) {
+    if (isMissingTable(err)) {
+      res.json({ ok: true });
+      return;
+    }
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to undo an activity item read");
     res.status(500).json({ error: "Internal server error" });
   }
 });
