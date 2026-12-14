@@ -2,11 +2,12 @@
 // scripted Spotify, one per way playing used to fail, each checking that HomeHub
 // recovers on its own where it can, and otherwise says a plain reason with what to do.
 import assert from "node:assert/strict";
-import { PLAY_RETRY, forgetMusicCache, runMusicCommand } from "../src/lib/kioskMusic";
+import { PLAY_RETRY, forgetMusicCache, getMusicState, runMusicCommand } from "../src/lib/kioskMusic";
+import { pickBestResult } from "../src/lib/musicSearch";
 import { forgetSonosCache, getSonosState } from "../src/lib/kioskSonos";
 import { SpotifyError, problemMessage, type SpotifyTokenStore } from "../src/lib/spotifyClient";
 import type { SonosTokenStore } from "../src/lib/sonosClient";
-import { playsInHouse, runMusicInRooms, voiceMusicProblem, type MusicLinks } from "../src/lib/voicePlaces";
+import { personalSpeakerReply, playsInHouse, runMusicInRooms, voiceMusicProblem, type MusicLinks } from "../src/lib/voicePlaces";
 // @ts-expect-error plain JS test helper
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, startFakeSonos } from "./fake-sonos.mjs";
 
@@ -105,6 +106,43 @@ try {
     await assert.rejects(runMusicCommand(household, { kind: "play", playlistId: null, deviceId: "sp-sport" }, spotifyConfig, spotifyStore),
       (error: unknown) => error instanceof SpotifyError && error.problem === "rate_limited");
     assert.equal(plays().length, 1);
+  });
+
+  await test("a tap on the current, paused speaker (no speaker id sent): that speaker is woken and played", async () => {
+    fresh({ "GET /me/player": [() => Response.json({ is_playing: false, item: null, device: { id: "sp-den", name: "Den Echo", type: "Speaker", is_active: true, volume_percent: 30 } })], "PUT /me/player/play": [noDevice, ok204] });
+    await getMusicState(household, spotifyConfig, spotifyStore);
+    await runMusicCommand(household, { kind: "play", playlistId: null, deviceId: null }, spotifyConfig, spotifyStore);
+    assert.deepEqual(calls.filter(call => call.startsWith("PUT")), ["PUT /me/player/play", "PUT /me/player", "PUT /me/player/play?device_id=sp-den"]);
+  });
+
+  await test("the wake and second play cost a command of their own (a made-up speaker can't double the calls)", async () => {
+    fresh({ "PUT /me/player/play": [noDevice], "PUT /me/player": [noDevice] });
+    let refused = 0;
+    for (let i = 0; i < 25; i++) {
+      await runMusicCommand(household, { kind: "play", playlistId: null, deviceId: "made-up" }, spotifyConfig, spotifyStore)
+        .catch((error: unknown) => { if (error instanceof SpotifyError && error.problem === "rate_limited") refused++; });
+    }
+    assert.equal(refused, 5, "20 tries use the 40 commands a minute; the rest are refused before calling Spotify");
+    assert.equal(calls.length, 40, "each allowed try: one play, one wake");
+  });
+
+  await test("'play the beatles' is the artist, not one song (a dropped 'the' still matches)", () => {
+    const item = (type: string, name: string) => ({ type, id: name, name, subtitle: "", imageUrl: null, explicit: false }) as never;
+    const results = { tracks: [item("track", "Here Comes the Sun")], artists: [item("artist", "The Beatles")], albums: [], playlists: [], hiddenExplicit: 0 } as never;
+    assert.equal(pickBestResult("beatles", results)?.type, "artist");
+    assert.equal(pickBestResult("the beatles", results)?.type, "artist");
+  });
+
+  await test("no place and only someone's phone: never played there", () => {
+    const phone = { name: "Emily's iPhone", type: "Smartphone" };
+    const base = { action: "music.playlist" as const, placeNamed: false, housePlaceFound: false, speaker: phone, playing: true };
+    assert.equal(personalSpeakerReply(base)?.why, "playing_elsewhere", "playing on the phone: left alone, and said");
+    assert.match(personalSpeakerReply(base)!.reply, /left it alone/);
+    assert.equal(personalSpeakerReply({ ...base, playing: false })?.why, "ask_place", "an old, paused session: asks where");
+    assert.equal(personalSpeakerReply({ ...base, housePlaceFound: true }), null, "the house's place was used");
+    assert.equal(personalSpeakerReply({ ...base, speaker: { name: "Den Echo", type: "Speaker" } }), null, "a speaker in the house is fine");
+    assert.equal(personalSpeakerReply({ ...base, placeNamed: true }), null, "a phone named out loud is fine");
+    assert.equal(personalSpeakerReply({ ...base, action: "other" }), null, "pause, skip, resume: not this rule");
   });
 
   // ── where "play X" with no place goes ──

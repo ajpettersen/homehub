@@ -299,16 +299,22 @@ export const PLAY_RETRY = { gapMs: 700 };
  * active list (idle a while, or just woken): make it the active one, wait a moment, and play once more.
  * A speaker Spotify can't reach at all stays a "speaker_asleep" refusal, said plainly.
  */
-async function playOn(session: { request: (method: string, path: string, body?: unknown) => Promise<unknown> }, deviceId: string | null | undefined, body: unknown): Promise<void> {
+async function playOn(householdId: number, session: { request: (method: string, path: string, body?: unknown) => Promise<unknown> }, deviceId: string | null | undefined, body: unknown): Promise<void> {
   const query = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
   try {
     await session.request("PUT", `/me/player/play${query}`, body);
   } catch (error) {
-    if (!deviceId || !(error instanceof SpotifyError) || error.problem !== "no_device") throw error;
+    if (!(error instanceof SpotifyError) || error.problem !== "no_device") throw error;
+    // No speaker named (the screen's current speaker, or a plain Play): the one Spotify last showed, paused.
+    const target = deviceId ?? (await playerCache.get(householdId)?.value.catch(() => null))?.nowPlaying?.speaker?.id ?? null;
+    if (!target) throw error;
+    // The wake and second play cost a command of their own, so a made-up speaker can't double the calls.
+    takeCommandSlot(householdId);
+    const again = `?device_id=${encodeURIComponent(target)}`;
     try {
-      await session.request("PUT", "/me/player", { device_ids: [deviceId], play: false });
+      await session.request("PUT", "/me/player", { device_ids: [target], play: false });
       await new Promise(resolve => setTimeout(resolve, PLAY_RETRY.gapMs));
-      await session.request("PUT", `/me/player/play${query}`, body);
+      await session.request("PUT", `/me/player/play${again}`, body);
     } catch (again) {
       if (again instanceof SpotifyError && again.problem === "no_device") throw new SpotifyError("speaker_asleep", again.message);
       throw again;
@@ -316,13 +322,19 @@ async function playOn(session: { request: (method: string, path: string, body?: 
   }
 }
 
-export async function runMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore, allowExplicit = false): Promise<void> {
+/** One of the wall screen's music commands a minute; throws rate_limited past the limit. */
+function takeCommandSlot(householdId: number): void {
   const now = Date.now();
   const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
   if (recent.length >= MAX_COMMANDS_PER_WINDOW) {
     throw new SpotifyError("rate_limited", "Too many music commands from the wall screen", COMMAND_WINDOW_MS - (now - recent[0]));
   }
   commandTimes.set(householdId, [...recent, now]);
+}
+
+export async function runMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore, allowExplicit = false): Promise<void> {
+  takeCommandSlot(householdId);
+  const now = Date.now();
 
   const session = spotifySession(householdId, config, store);
   switch (command.kind) {
@@ -339,7 +351,7 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
         if (!allowExplicit) body = await cachedPlayBody(householdId, { type: "playlist", id: command.playlistId }, false, session);
         if (command.shuffle) body = shuffledBody(body, playlists.find(playlist => playlist.id === command.playlistId)?.trackCount ?? null);
       }
-      await playOn(session, command.deviceId, body);
+      await playOn(householdId, session, command.deviceId, body);
       if (command.shuffle) await shuffleOn(session, command.deviceId);
       break;
     }
@@ -348,7 +360,7 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
       if (!allowExplicit && command.item.type === "artist") commandTimes.set(householdId, [...(commandTimes.get(householdId) ?? []), now, now, now]);
       const cached = await cachedPlayBody(householdId, command.item, allowExplicit, session);
       const body = command.shuffle ? shuffledBody(cached, null) ?? cached : cached;
-      await playOn(session, command.deviceId, body);
+      await playOn(householdId, session, command.deviceId, body);
       if (command.shuffle) await shuffleOn(session, command.deviceId);
       break;
     }

@@ -12,7 +12,7 @@ import { getSonosFavorites, playSonosFavorite, spotifyWakeFailed, runSonosComman
 import { didYouMeanFavorite, favoriteMissingReply, roomUnreachableReply, favoritesOffer, matchFavorite, noSuchPlaylistReply } from "./favoriteMatch";
 import { getMusicState } from "./kioskMusic";
 import { pickBestResult, searchMusic } from "./musicSearch";
-import { pickMusic, searchPlayReply, type VoiceAction } from "./voiceCommands";
+import { musicBlockedBy, pickMusic, searchPlayReply, type VoiceAction } from "./voiceCommands";
 import {
   cleanPlaceName,
   matchPlaces,
@@ -92,14 +92,25 @@ export interface MusicLinks {
  * when Spotify answered and isn't playing anywhere. A speaker Spotify still calls active without playing
  * (a phone's old, paused session) doesn't keep it: at the wall screen, "play X" means the house.
  */
+/**
+ * "Play X" with no place, and the only speaker Spotify has is someone's own phone, computer or tablet:
+ * never that. Playing there, it would cut off their music; paused there (an old session), the music would
+ * start in a pocket. Null: go ahead.
+ */
+export function personalSpeakerReply(input: { action: "music.playlist" | "other"; placeNamed: boolean; housePlaceFound: boolean; speaker: { name: string; type: string } | null; playing: boolean }): { reply: string; why: string } | null {
+  const { action, placeNamed, housePlaceFound, speaker, playing } = input;
+  if (action !== "music.playlist" || placeNamed || housePlaceFound || !speaker) return null;
+  if (!/^(smartphone|computer|tablet)$/i.test(speaker.type)) return null;
+  if (playing) {
+    return { reply: `Spotify is playing on ${cleanPlaceName(speaker.name)} right now, so I left it alone. Say where to play this, like "play it in the kitchen".`, why: "playing_elsewhere" };
+  }
+  return { reply: "Where should I play it? Say something like \"play it in the kitchen\". A parent can set a usual speaker in HomeHub's Settings → Voice.", why: "ask_place" };
+}
+
 export function playsInHouse(input: { startsMusic: boolean; placeNamed: boolean; spotifyAnswered: boolean; spotifyPlaying: boolean }): boolean {
   return input.startsMusic && !input.placeNamed && input.spotifyAnswered && !input.spotifyPlaying;
 }
 
-/** Problems a second try won't fix: the connection, Premium. */
-function blocksMusic(problem: SpotifyError["problem"]): boolean {
-  return problem === "not_connected" || problem === "reconnect" || problem === "premium";
-}
 
 export function voiceMusicProblem(problem: SpotifyError["problem"]): string {
   if (problem === "no_device") return "Nothing is playing right now. Say which speaker, like \"play music in the kitchen\".";
@@ -244,8 +255,8 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
       allowExplicit = await links.allowExplicit();
       let state = await getMusicState(householdId, spotify.config, spotify.store);
       // A slow or busy Spotify is read once more (a free read).
-      if (state.error && !blocksMusic(state.error.problem)) state = await getMusicState(householdId, spotify.config, spotify.store);
-      if (state.error && blocksMusic(state.error.problem)) return { done: false, reply: voiceMusicProblem(state.error.problem), why: errorCode(state.error) };
+      if (state.error && !musicBlockedBy(state.error.problem)) state = await getMusicState(householdId, spotify.config, spotify.store);
+      if (state.error && musicBlockedBy(state.error.problem)) return { done: false, reply: voiceMusicProblem(state.error.problem), why: errorCode(state.error) };
       // Still no answer about the household's playlists: search Spotify anyway, rather than say it isn't there.
       spotifyDown = state.error;
       {

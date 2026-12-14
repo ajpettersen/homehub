@@ -868,6 +868,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     // Sonos rooms: the same play as voice and the app's Music page (lib/playInRooms.ts).
     const sonos = sonosConfig();
     if (!sonos) {
+      logPlay("rooms", "sonos:not_set_up");
       res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });
       return;
     }

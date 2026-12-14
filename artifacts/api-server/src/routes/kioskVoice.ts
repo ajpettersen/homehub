@@ -91,7 +91,7 @@ import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/v
 import { cameraReply, mightBeAboutCameras, type VoiceCamera } from "../lib/voiceCameras";
 import { lastCameraShown } from "../lib/voiceCameraMemory";
 import { cameraLabel, wallScreenCameras } from "../lib/ringCameras";
-import { errorCode, placeForVoice, playsInHouse, playsInRooms, runMusicInRooms, voiceMusicProblem, type Outcome, type VoiceMusicAction } from "../lib/voicePlaces";
+import { errorCode, personalSpeakerReply, placeForVoice, playsInHouse, playsInRooms, runMusicInRooms, voiceMusicProblem, type Outcome, type VoiceMusicAction } from "../lib/voicePlaces";
 import type { PlaceRoom } from "../lib/musicPlaces";
 import { getSchoolSettings, getScreenLunches } from "../lib/schoolLunch";
 import { schoolLunchReply, schoolLunchVoiceLines } from "../lib/voiceSchoolLunch";
@@ -678,6 +678,16 @@ async function runVoiceMusicSteps(action: VoiceMusicAction, scope: KioskScope, h
     if (place) trace.place = "fallback";
     if (place?.kind === "rooms" && sonos) return playInHouse(place.rooms, sonos);
     if (place?.kind === "speaker") action = { ...action, speaker: place.name };
+  }
+  // Still no place, and Spotify's only speaker is someone's phone or computer: not there (lib/voicePlaces.ts).
+  if (action.type !== "music.status" && state && !state.error) {
+    const activeId = state.nowPlaying?.speaker?.id ?? state.speakers.find(item => item.isActive)?.id ?? null;
+    const active = activeId ? state.speakers.find(item => item.id === activeId) ?? null : null;
+    const personal = personalSpeakerReply({
+      action: action.type === "music.playlist" ? "music.playlist" : "other", placeNamed: !!action.speaker,
+      housePlaceFound: trace.place === "fallback", speaker: active, playing: !!state.nowPlaying?.isPlaying,
+    });
+    if (personal) return { done: false, ...personal };
   }
   if (trace.place === "none" && action.type !== "music.status" && !action.speaker) trace.place = "active";
   // Spotify had no active speaker after all (404): once, the house's place instead of a refusal.
