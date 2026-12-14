@@ -150,6 +150,10 @@ From version 4 on, the app updates itself, with a parent's OK:
    available" notification appears, and from version 9 on an **Update to v10**
    button (the release's name) shows in the wall screen's top-right corner. It
    stays until that version is installed or a check finds nothing newer.
+   The page tells the app where in that corner it can sit without covering
+   anything tappable (`lib/wallCornerSpot.ts` on the web, checked every 2 s):
+   under Home's news ticker or weather alert and left of "Coming up"'s
+   buttons, beside the bus countdown's Close, at the very top on other tabs.
 2. Tap that **Update** button. If the wall screen has an exit PIN, the app
    asks for it first. Everything about the update then shows right there in
    the corner, never only on the status screen: the button reads

@@ -100,6 +100,7 @@ public class MainActivity extends Activity {
         frame.addView(heatBanner);
         updateCorner = makeUpdateCorner();
         frame.addView(updateCorner);
+        heatBanner.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> placeHeatBanner());
         try {
             installedLine = UpdateButton.installedLine(BuildConfig.RELEASE, getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
         } catch (PackageManager.NameNotFoundException impossible) {
@@ -356,11 +357,29 @@ public class MainActivity extends Activity {
     }
 
     /** While the heat banner and the corner both show (a hot tablet while an update waits), the banner goes under it. */
+    /** Moves the Update corner (top and right in dp, already checked by UpdateButton.cornerSpot). */
+    private void placeUpdateCorner(int topDp, int rightDp) {
+        if (updateCorner == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        android.widget.FrameLayout.LayoutParams params = (android.widget.FrameLayout.LayoutParams) updateCorner.getLayoutParams();
+        int top = Math.round(topDp * density);
+        int right = Math.round(rightDp * density);
+        if (params.topMargin == top && params.rightMargin == right) return;
+        params.topMargin = top;
+        params.rightMargin = right;
+        updateCorner.setLayoutParams(params);
+    }
+
     private void placeHeatBanner() {
         if (heatBanner == null || updateCorner == null) return;
         float density = getResources().getDisplayMetrics().density;
-        boolean corner = updateCorner.getVisibility() == android.view.View.VISIBLE;
-        int top = corner ? updateCorner.getBottom() + Math.round(8 * density) : Math.round(12 * density);
+        int usual = Math.round(12 * density);
+        int gap = Math.round(8 * density);
+        // Only when they'd overlap where the banner usually sits (the corner can be further down or to the side).
+        boolean corner = updateCorner.getVisibility() == android.view.View.VISIBLE
+                && heatBanner.getRight() > updateCorner.getLeft() - gap && heatBanner.getLeft() < updateCorner.getRight() + gap
+                && usual + heatBanner.getHeight() > updateCorner.getTop() - gap && usual < updateCorner.getBottom() + gap;
+        int top = corner ? updateCorner.getBottom() + gap : usual;
         android.widget.FrameLayout.LayoutParams banner = (android.widget.FrameLayout.LayoutParams) heatBanner.getLayoutParams();
         if (banner.topMargin != top) {
             banner.topMargin = top;
@@ -432,8 +451,10 @@ public class MainActivity extends Activity {
         android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                 android.view.Gravity.TOP | android.view.Gravity.END);
-        params.topMargin = Math.round(12 * density);
-        params.rightMargin = Math.round(72 * density); // The corner hold is the 64 dp square at the very corner.
+        // Until the page says where (wallCornerSpot on the page, every 2 s), the top-right, left of the 64 dp
+        // square at the very corner that's held for the status screen.
+        params.topMargin = Math.round(UpdateButton.CORNER_DEFAULT[0] * density);
+        params.rightMargin = Math.round(UpdateButton.CORNER_DEFAULT[1] * density);
         corner.setLayoutParams(params);
         return corner;
     }
@@ -447,6 +468,8 @@ public class MainActivity extends Activity {
             // onResume returned early (restarting the page) before registering it.
         }
         handler.removeCallbacks(nightTick);
+        // Re-offers of the page's channel stop while the wall screen isn't in front (onDestroy clears every callback).
+        handler.removeCallbacks(offerAgain);
         stopCornerHold();
         if (!webGone) web.onPause();
         super.onPause();
@@ -540,6 +563,10 @@ public class MainActivity extends Activity {
             if (warnF < BatteryHeat.MIN_WARN_F || warnF > BatteryHeat.MAX_WARN_F || warnF(this) == warnF) return;
             getSharedPreferences(HEAT_PREFS, MODE_PRIVATE).edit().putFloat(KEY_WARN_F, warnF).apply();
             onBattery(stickyBattery(this));
+        } else if (data.startsWith("corner:")) {
+            // Where the Update corner can sit without covering anything tappable on the page right now.
+            int[] spot = UpdateButton.cornerSpot(data);
+            if (spot != null) placeUpdateCorner(spot[0], spot[1]);
         }
     }
 

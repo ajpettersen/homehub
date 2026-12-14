@@ -107,4 +107,29 @@ final class UpdateButton {
                 return new Panel(label, true, pinned ? UNPIN : null, version);
         }
     }
+
+    // --- Where the corner sits: the page says (home-hub-web lib/wallCornerSpot.ts) ---
+
+    /** Top and right distances in dp when the page hasn't said: the top-right, left of the 64 dp corner hold. */
+    static final int[] CORNER_DEFAULT = {12, 72};
+
+    /**
+     * The page's "corner:<top>,<right>" (dp; the WebView's CSS px), checked: whole numbers, top 0–400, right
+     * 72–480 (never into the corner held for the status screen). Anything else is null (keep where it is).
+     */
+    static int[] cornerSpot(String data) {
+        if (data == null || !data.startsWith("corner:") || data.length() > 20) return null;
+        String[] parts = data.substring("corner:".length()).split(",", -1);
+        if (parts.length != 2) return null;
+        int top;
+        int right;
+        try {
+            top = Integer.parseInt(parts[0]);
+            right = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException notANumber) {
+            return null;
+        }
+        if (top < 0 || top > 400 || right < 72 || right > 480) return null;
+        return new int[] {top, right};
+    }
 }

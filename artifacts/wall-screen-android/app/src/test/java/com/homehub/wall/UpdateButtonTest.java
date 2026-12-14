@@ -124,4 +124,19 @@ public class UpdateButtonTest {
         assertEquals("This is 1.0.160", UpdateButton.installedLine("not a release", "1.0.160"));
         assertEquals("", UpdateButton.installedLine("", null));
     }
+
+    @Test
+    public void cornerSpotFromThePage() {
+        org.junit.Assert.assertArrayEquals(new int[] {60, 168}, UpdateButton.cornerSpot("corner:60,168"));
+        org.junit.Assert.assertArrayEquals(new int[] {12, 72}, UpdateButton.cornerSpot("corner:12,72"));
+        // Never into the corner held for the status screen, never far from the top-right, only whole numbers.
+        assertNull(UpdateButton.cornerSpot("corner:12,40"));
+        assertNull(UpdateButton.cornerSpot("corner:900,100"));
+        assertNull(UpdateButton.cornerSpot("corner:-1,100"));
+        assertNull(UpdateButton.cornerSpot("corner:12.5,100"));
+        assertNull(UpdateButton.cornerSpot("corner:12,100,3"));
+        assertNull(UpdateButton.cornerSpot("corner:,"));
+        assertNull(UpdateButton.cornerSpot("warn:113"));
+        assertNull(UpdateButton.cornerSpot(null));
+    }
 }
