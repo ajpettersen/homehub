@@ -54,6 +54,16 @@ public class ColoringPrintTest {
     }
 
     @Test
+    public void decodesOnlyPageSizedPictures() {
+        assertTrue(ColoringPrint.sizeOk(1024, 1536));
+        assertTrue(ColoringPrint.sizeOk(4096, 4096));
+        assertFalse(ColoringPrint.sizeOk(4097, 100));
+        assertFalse(ColoringPrint.sizeOk(100, 50000));
+        assertFalse(ColoringPrint.sizeOk(-1, -1));
+        assertFalse(ColoringPrint.sizeOk(0, 10));
+    }
+
+    @Test
     public void fitsThePictureWithoutStretching() {
         // 1024×1536 on a 540×720 area: height-limited at 0.46875, centered across.
         assertArrayEquals(new float[] {30f, 0f, 510f, 720f}, ColoringPrint.fit(1024, 1536, 0f, 0f, 540f, 720f), 0.01f);

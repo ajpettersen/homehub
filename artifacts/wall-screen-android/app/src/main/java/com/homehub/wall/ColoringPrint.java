@@ -47,6 +47,13 @@ final class ColoringPrint {
         }
     }
 
+    /** Largest side of a picture the app will decode (a page is 1024×1536). */
+    static final int MAX_SIDE = 4096;
+
+    static boolean sizeOk(int width, int height) {
+        return width > 0 && height > 0 && width <= MAX_SIDE && height <= MAX_SIDE;
+    }
+
     static boolean isPng(byte[] bytes, int length) {
         byte[] magic = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
         if (bytes == null || length < magic.length + 1) return false;

@@ -102,11 +102,17 @@ final class ColoringPrinter {
             if (connection.getResponseCode() == 200 && type != null && type.startsWith("image/png")) {
                 byte[] bytes = readCapped(connection.getInputStream());
                 if (bytes != null && ColoringPrint.isPng(bytes, bytes.length)) {
-                    bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    // Size first: a page is 1024×1536; anything far bigger isn't decoded at all.
+                    BitmapFactory.Options bounds = new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+                    if (ColoringPrint.sizeOk(bounds.outWidth, bounds.outHeight)) {
+                        bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    }
                 }
             }
-        } catch (Exception ignored) {
-            // Offline or gone: nothing prints, and the page's own message covers it.
+        } catch (Exception | OutOfMemoryError ignored) {
+            // Offline, gone or too big: nothing prints (never a crash of the wall screen).
         } finally {
             if (connection != null) connection.disconnect();
         }
