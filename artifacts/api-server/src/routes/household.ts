@@ -37,6 +37,7 @@ import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
 import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
+import { WeatherEffectsNeedMigration, getWeatherEffectsEnabled, saveWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
 import { SchoolMorningNeedsMigration, getSchoolMorningSettings, parseSchoolMorningSettings, saveSchoolMorningSettings } from "../lib/schoolMorningSettings";
 import { COLORING_DAILY_MAX, ColoringNeedsMigration, getColoringSettings, parseColoringSettings, saveColoringSettings } from "../lib/coloringPages";
 import { TimerAlarmNeedsMigration, getTimerAlarmSettings, parseTimerAlarmSettings, saveTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
@@ -1593,10 +1594,50 @@ router.put("/household/kiosk-school-morning", async (req, res) => {
     res.json({ ok: true, ...settings });
   } catch (err) {
     if (err instanceof SchoolMorningNeedsMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0106)." });
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0109)." });
       return;
     }
     req.log.error({ err }, "Failed to save school morning settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-weather-effects — whether snow and rain fall behind the wall screen's Home. Admin only. */
+router.get("/household/kiosk-weather-effects", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    res.json({ enabled: await getWeatherEffectsEnabled(scope.householdId) });
+  } catch (err) {
+    req.log.error({ err }, "Failed to load weather effect settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-weather-effects {enabled} — admin only. */
+router.put("/household/kiosk-weather-effects", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
+    if (typeof enabled !== "boolean") {
+      res.status(400).json({ error: "Pick on or off." });
+      return;
+    }
+    await saveWeatherEffectsEnabled(scope.householdId, enabled);
+    res.json({ ok: true, enabled });
+  } catch (err) {
+    if (err instanceof WeatherEffectsNeedMigration) {
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0111)." });
+      return;
+    }
+    req.log.error({ err }, "Failed to save weather effect settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });

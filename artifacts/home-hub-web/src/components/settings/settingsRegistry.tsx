@@ -3,7 +3,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
-  AlarmClock, Baby, Backpack, Dumbbell, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
+  AlarmClock, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -44,6 +44,7 @@ import { FamilyMembersPanel } from "@/components/settings/FamilyMembersPanel";
 import { PropertiesPanel } from "@/components/settings/PropertiesPanel";
 import { NotificationsPanel } from "@/components/settings/NotificationsPanel";
 import { OpenWallScreenCard } from "@/components/settings/OpenWallScreenCard";
+import { WallScreenWeatherEffectsSection } from "@/components/settings/WallScreenWeatherEffectsSection";
 import { WallScreenSchoolMorningSection } from "@/components/settings/WallScreenSchoolMorningSection";
 import { WallScreenScreensSection } from "@/components/settings/WallScreenScreensSection";
 import { searchSettingsIndex, type SearchableSetting, type SettingsMatch } from "@/lib/settingsSearch";
@@ -235,6 +236,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "display", group: "wall-screen", subgroup: "How it looks", title: "Light & dark", description: "When the wall screen goes dark at night",
     keywords: ["night", "dark mode", "sunset", "sunrise"], icon: SunMoon, show: familyAdmin,
     render: () => <AccordionSection icon={<SunMoon className="w-4 h-4" />} title="Light & dark"><WallScreenDisplaySection /></AccordionSection> },
+  { id: "weather-effects", group: "wall-screen", subgroup: "How it looks", title: "Snow and rain", description: "Snow or rain falling behind Home while it's snowing or raining",
+    keywords: ["snow", "rain", "falling", "animation", "weather", "flakes", "motion"], icon: CloudSnow, show: familyAdmin,
+    render: () => <AccordionSection icon={<CloudSnow className="w-4 h-4" />} title="Snow and rain"><WallScreenWeatherEffectsSection /></AccordionSection> },
   { id: "timer-alarm", group: "wall-screen", subgroup: "The tablet", title: "Timer alarm", description: "The sound when a timer runs out, and how long it rings",
     keywords: ["timer", "alarm", "sound", "beep", "ring", "volume", "loud", "chime"], icon: AlarmClock, show: familyAdmin,
     items: [
