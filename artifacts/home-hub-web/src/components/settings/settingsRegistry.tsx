@@ -4,7 +4,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
   AlarmClock, Baby, Backpack, Dumbbell, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
-  ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
+  ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
 import { AccordionSection } from "@/components/settings/SettingsShared";
@@ -32,6 +32,7 @@ import { WallScreenDisplaySection } from "@/components/settings/WallScreenDispla
 import { WallScreenTimerAlarmSection } from "@/components/settings/WallScreenTimerAlarmSection";
 import { WallScreenTabletHeatSection } from "@/components/tablet/TabletHeat";
 import { WallScreenColoringSection } from "@/components/settings/WallScreenColoringSection";
+import { WallScreenTickerSection } from "@/components/settings/WallScreenTickerSection";
 import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
 import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSection";
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
@@ -186,6 +187,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "open", group: "wall-screen", subgroup: "Start here", title: "Open the wall screen", description: "Open it here, or pair the tablet with your sign-in",
     keywords: ["pair", "tablet", "key", "kiosk", "set up"], icon: Monitor, show: familyAdmin, legacy: ["wall-screen"],
     render: () => <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen"><OpenWallScreenCard /></AccordionSection> },
+  { id: "ticker", group: "wall-screen", subgroup: "What it shows", title: "Ticker", description: "A one-line strip of scores, school news, countdowns and garbage night",
+    keywords: ["ticker", "news", "sports", "scores", "vikings", "wild", "twins", "garbage", "trash", "recycling", "countdown", "birthday", "joke", "snow", "sunset"], icon: Newspaper, show: familyAdmin,
+    render: () => <AccordionSection icon={<Newspaper className="w-4 h-4" />} title="Ticker"><WallScreenTickerSection /></AccordionSection> },
   { id: "screens", group: "wall-screen", subgroup: "Start here", title: "Screens", description: "Name each paired tablet; make one a workout screen for the gym",
     keywords: ["screens", "tablets", "gym", "workout", "pair", "unpair", "remove", "role", "second screen", "exercise"], icon: Dumbbell, show: familyAdmin,
     items: [

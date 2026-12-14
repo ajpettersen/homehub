@@ -78,6 +78,7 @@ import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
 import { addNote, notesNeedMigration, screenBoard } from "../lib/kioskNotes";
 import { kioskRoutines } from "../lib/kidRoutines";
+import { buildTicker } from "../lib/kioskTickerFeed";
 
 // Enough to tell from Railway's logs why a room couldn't play Spotify.
 reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
@@ -222,6 +223,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ...((await schoolCalendar).days ? { days: (await schoolCalendar).days! } : {}),
       }))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
+    // The news ticker's lines (lib/kioskTickerFeed.ts): null when it's switched off or not ready in time,
+    // so Home can size its top band before it draws. Never takes the screen down.
+    const ticker = withinTime(buildTicker(scope, timeZone).then(answer => answer.items.length ? { items: answer.items } : null), SLOW_SOURCE_WAIT_MS, null)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the wall screen ticker"); return null; });
     // The School morning view (lib/schoolMorningSettings.ts): whether it's on, the parent's fallback start
     // time, today's earliest kids' Hatch wake-up ("HH:MM" only, never a device name) and the school
     // breakfast. Hatch and breakfast are read only on weekdays while it's on. Never takes the screen down.
@@ -368,6 +373,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekEnd,
       // Plus what to wear (7 am–4 pm) and whether to offer the radar (lib/weatherWear.ts).
       weather: weather ? withWearAndRadar(weather) : null,
+      // One-line news ticker on Home (components/kiosk/KioskTicker.tsx): ready-made short lines, or null.
+      ticker: await ticker,
       // Active weather alerts, most serious first ("breaking news" on Home); null = none set up or couldn't read.
       weatherAlerts: await weatherAlerts,
       // Each kid's recess times go out as first name, colour and "HH:MM" only, for kids that have one.
