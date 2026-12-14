@@ -32,6 +32,8 @@ import { noteVoiceNames } from "./voiceVocabulary";
 import { mergeRelayGroups, noteRelayPlayModes, relayGroups } from "./sonosRelayNowPlaying";
 import { forgetSonosPlace, rememberSonosPlace } from "./lastSonosPlace";
 import { forgetSonosRooms, rememberSonosRooms } from "./voiceSonosRooms";
+import { forgetHouseholdPick, pickHouseholdWithRooms } from "./sonosHouseholdPick";
+import { relayRooms } from "./sonosRelay";
 
 const STATE_FRESH_MS = 3_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
@@ -134,6 +136,7 @@ export function forgetSonosStateCache(householdId: number): void {
 
 export function forgetSonosCache(householdId: number): void {
   stateCache.delete(householdId);
+  forgetHouseholdPick(householdId);
   lastGood.delete(householdId);
   commandTimes.delete(householdId);
 }
@@ -143,9 +146,23 @@ async function loadGroups(session: SonosSession): Promise<{ rooms: SonosRoom[]; 
   return parseSonosGroups(await session.request("GET", `/households/${encodeURIComponent(household)}/groups`));
 }
 
-async function loadState(session: SonosSession): Promise<SonosState> {
+/**
+ * The stored Sonos system's groups; when it shows no rooms at all, the account's other systems are
+ * looked at (lib/sonosHouseholdPick.ts) and one with rooms is kept from then on.
+ */
+async function loadGroupsOrRepick(householdId: number, session: SonosSession, store: SonosTokenStore): Promise<{ rooms: SonosRoom[]; groups: SonosGroup[] }> {
+  const found = await loadGroups(session);
+  if (found.rooms.length > 0 || !store.saveSonosHouseholdId) return found;
+  const current = await session.sonosHouseholdId();
+  const better = await pickHouseholdWithRooms(householdId, session, current, relayRooms(householdId).map(room => room.uuid), Date.now(), reportSpeakerEvent);
+  if (!better) return found;
+  await store.saveSonosHouseholdId(householdId, better.sonosHouseholdId);
+  return { rooms: better.rooms, groups: better.groups };
+}
+
+async function loadState(householdId: number, session: SonosSession, store: SonosTokenStore): Promise<SonosState> {
   // The groups call goes first: it may refresh the token, which the rest then reuse.
-  const { rooms, groups } = await loadGroups(session);
+  const { rooms, groups } = await loadGroupsOrRepick(householdId, session, store);
   const detailed = await Promise.all(groups.map(async (group, index): Promise<SonosGroupState> => {
     if (index >= MAX_GROUP_DETAILS) return { ...group, volume: null, nowPlaying: null, playModes: null };
     const path = `/groups/${encodeURIComponent(group.id)}`;
@@ -171,7 +188,7 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
   const stale = !cached
     || (cached.failedAt === undefined ? Date.now() - cached.at > STATE_FRESH_MS : Date.now() - cached.failedAt > OUTAGE_HOLD_MS);
   if (stale) {
-    const value = loadState(sonosSession(householdId, config, store));
+    const value = loadState(householdId, sonosSession(householdId, config, store), store);
     const entry: CachedState = cached = { at: Date.now(), value };
     stateCache.set(householdId, entry);
     // A Sonos outage keeps its failure for a while, so polling screens don't retry every few seconds.

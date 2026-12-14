@@ -69,6 +69,11 @@ export const sonosTokenStore: SonosTokenStore = {
       .set({ encryptedRefreshToken: encryptSecret(refreshToken, sessionSecret(), SONOS_TOKEN_PURPOSE), updatedAt: new Date() })
       .where(eq(sonosConnectionsTable.householdId, householdId));
   },
+  async saveSonosHouseholdId(householdId, sonosHouseholdId) {
+    await db.update(sonosConnectionsTable)
+      .set({ sonosHouseholdId, updatedAt: new Date() })
+      .where(eq(sonosConnectionsTable.householdId, householdId));
+  },
   async markNeedsReconnect(householdId) {
     await db.update(sonosConnectionsTable)
       .set({ needsReconnect: true, updatedAt: new Date() })

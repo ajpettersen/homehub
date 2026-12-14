@@ -168,7 +168,10 @@ export function handleFakeSonos(state) {
       return send(429, { errorCode: "ERROR_RATE_LIMITED" }, { "Retry-After": "2" });
     }
 
-    if (req.method === "GET" && path === "/households") return send(200, { households: [{ id: FAKE_HOUSEHOLD }] });
+    // `state.emptyHouseholds`: other Sonos systems on the account with no rooms, listed first.
+    const empty = state.emptyHouseholds ?? [];
+    if (req.method === "GET" && path === "/households") return send(200, { households: [...empty.map(id => ({ id })), { id: FAKE_HOUSEHOLD }] });
+    if (req.method === "GET" && empty.some(id => path === `/households/${id}/groups`)) return send(200, { groups: [], players: [] });
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/groups`) return send(200, groupsBody(state));
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/favorites`) return send(200, { version: "v1", items: state.favorites });
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/playlists`) return send(200, { version: "v1", playlists: state.sonosPlaylists });

@@ -6,6 +6,7 @@ import { build } from "esbuild";
 
 const [testFile] = process.argv.slice(2);
 const allowedTests = new Set([
+  "sonos-household-pick.test.ts",
   "provider-status.test.ts",
   "school-morning.test.ts",
   "chore-recurrence.test.ts",
