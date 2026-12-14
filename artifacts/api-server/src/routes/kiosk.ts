@@ -866,10 +866,20 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     res.json({ ok: false, problem: "not_set_up", error: "Spotify isn't set up for this screen yet." });
     return;
   }
+  // One line per play request from the screen, like voice's: where it was aimed and how it ended. Codes only.
+  const playStarted = Date.now();
+  const logPlay = (route: "rooms" | "spotify", why: string) => {
+    if (command.kind !== "play" && command.kind !== "play_item") return;
+    req.log.info({
+      event: "music_request", source: "screen", action: command.kind === "play" && !command.playlistId ? "control:play" : "music.playlist",
+      place: roomIds ? "named" : command.deviceId ? "named" : "active", route, outcome: why.startsWith("ok") ? "ok" : "failed", why, ms: Date.now() - playStarted,
+    }, "Music request");
+  };
   if (roomIds && (command.kind === "play" || command.kind === "play_item")) {
     // Sonos rooms: the same play as voice and the app's Music page (lib/playInRooms.ts).
     const sonos = sonosConfig();
     if (!sonos) {
+      logPlay("rooms", "sonos:not_set_up");
       res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });
       return;
     }
@@ -880,6 +890,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       allowExplicit: await getAllowExplicit(scope.householdId),
     }, roomIds, command);
     if (result.ok) {
+      logPlay("rooms", `ok:${result.how}`);
       res.json({ ok: true, roomNames: result.roomNames });
       return;
     }
@@ -894,6 +905,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       if (found.kind === "match") {
         try {
           await playSonosFavorite(scope.householdId, roomIds, found.item, sonos, sonosTokenStore);
+          logPlay("rooms", "ok:sonos_favorite");
           res.json({ ok: true, sonosFavorite: found.item.name });
           return;
         } catch (favoriteErr) {
@@ -906,6 +918,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
         return;
       }
     }
+    logPlay("rooms", `${result.from}:${result.problem}`);
     res.json({ ok: false, problem: result.problem, error: result.reply });
     return;
   }
@@ -914,9 +927,11 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
     // Set by hand: voice mustn't later put its old volume back (only once it worked).
     if (command.kind === "volume" || command.kind === "transfer") forgetDuck(scope.householdId);
+    logPlay("spotify", "ok:spotify");
     res.json({ ok: true });
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
+    logPlay("spotify", `spotify:${known}`);
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
     else req.log.warn({ action: command.kind, problem: `spotify:${known}` }, "Music command failed");
     res.json({ ok: false, problem: known, error: problemMessage(known) });
