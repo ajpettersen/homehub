@@ -245,7 +245,7 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
         value={value}
         onChange={event => onChange(event.target.value)}
         onKeyDown={event => { if (event.key === "Escape") onChange(""); }}
-        placeholder="Search settings (PIN, bus, Spotify…)"
+        placeholder="Search (PIN, bus, Spotify…)"
         className="h-11 w-full rounded-xl border border-input bg-background pl-9 pr-9 text-base sm:text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
       />
       {value && (
@@ -280,7 +280,7 @@ function SearchResults({ results, query, onPick }: {
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="h-5 w-5" aria-hidden /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                    {group?.title}{item && <> › {section.title}</>}
+                    {group?.title}{item && section.title !== group?.title && <> › {section.title}</>}
                   </span>
                   <span className="block font-bold text-foreground">{item ? item.label : section.title}</span>
                   {!item && <span className="block truncate text-sm text-muted-foreground">{section.description}</span>}

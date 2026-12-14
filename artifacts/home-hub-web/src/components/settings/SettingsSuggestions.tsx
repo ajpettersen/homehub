@@ -133,7 +133,7 @@ export function SettingsSuggestions({ clerkId, visible, onOpen }: {
 
   const list = expanded ? shown : shown.slice(0, FIRST);
   return (
-    <section aria-labelledby="settings-suggestions-title" className="rounded-2xl border border-primary/25 bg-primary/5 p-4 shadow-sm sm:p-5" data-testid="settings-suggestions">
+    <section aria-labelledby="settings-suggestions-title" className="rounded-2xl border border-primary/25 bg-primary/5 p-3 shadow-sm sm:p-5" data-testid="settings-suggestions">
       <div className="flex items-center gap-2.5">
         <Sparkles className="h-5 w-5 shrink-0 text-primary" aria-hidden />
         <h2 id="settings-suggestions-title" className="min-w-0 flex-1 text-base font-bold text-foreground">Not set up yet</h2>
@@ -144,18 +144,18 @@ export function SettingsSuggestions({ clerkId, visible, onOpen }: {
           const section = sections.get(item.section)!;
           const Icon = item.icon;
           return (
-            <li key={item.id} className="flex items-center gap-3 rounded-xl bg-card px-3 py-2.5 shadow-sm">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="h-4 w-4" aria-hidden /></span>
+            <li key={item.id} className="flex items-center gap-2 rounded-xl bg-card py-2.5 pl-3 pr-1.5 shadow-sm sm:gap-3 sm:pr-3">
+              <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary sm:flex"><Icon className="h-4 w-4" aria-hidden /></span>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-bold leading-snug text-foreground">{item.title}</span>
                 <span className="block text-sm leading-snug text-muted-foreground">{item.why}</span>
               </span>
               <button type="button" onClick={() => onOpen(section, item.find)}
-                className="min-h-10 shrink-0 rounded-xl bg-primary px-3.5 text-sm font-bold text-primary-foreground transition-opacity hover:opacity-90">
+                className="min-h-10 shrink-0 rounded-xl bg-primary px-3 text-sm font-bold text-primary-foreground transition-opacity hover:opacity-90">
                 Set up
               </button>
               <button type="button" onClick={() => hide(item.id)} aria-label={`Hide "${item.title}"`} title="Hide this"
-                className="-mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground">
+                className="flex h-10 w-9 shrink-0 sm:-mr-1 sm:w-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground">
                 <X className="h-4 w-4" />
               </button>
             </li>

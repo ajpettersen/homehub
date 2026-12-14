@@ -291,7 +291,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: ["meal plan", "shopping", "groceries"], icon: ShoppingBasket, show: ctx => ctx.canManageNotificationSchedule, href: "/kitchen-setup", legacy: ["kitchen-setup"] },
 
   // ── Home & devices
-  { id: "properties", group: "connections", title: "Homes & cabins", description: "The places HomeHub keeps track of",
+  { id: "properties", group: "connections", title: "Properties", description: "Your homes and cabins",
     keywords: ["home", "cabin", "house", "maintenance", "address", "property", "properties"], icon: Home, legacy: ["properties"],
     render: ctx => <PropertiesPanel canManageProperties={ctx.canManage} /> },
   { id: "maintenance-quick-setup", group: "connections", title: "Maintenance quick setup", description: "Answer a few questions about a home, get its maintenance list",
