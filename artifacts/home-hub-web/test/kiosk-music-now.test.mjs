@@ -3,7 +3,7 @@
 // showed a Sonos group as playing whatever it really did, so after a pause it still
 // offered Pause and the next tap paused again.
 import assert from "node:assert/strict";
-const { whatsPlaying, flipPlayback, musicPlaceName } = await import("../src/components/kiosk/musicNow.ts");
+const { whatsPlaying, flipPlayback, musicPlaceName, lastRoomsFor } = await import("../src/components/kiosk/musicNow.ts");
 
 const rooms = [{ id: "r1", name: "Sport Court" }, { id: "r2", name: "Kitchen" }];
 const song = { title: "Song", subtitle: "Band", imageUrl: null };
@@ -59,5 +59,17 @@ assert.equal(musicPlaceName("Sport Court + 2"), "sport court");
   assert.equal(after.shown.isPlaying, false);
   const empty = whatsPlaying({ spotifyNow: stale, activeSpeaker: stale.speaker, rooms, groups: [group("g1", ["r1"], "paused", null)], groupName, lastRoomIds: ["r1"] });
   assert.deepEqual([empty.shown.title, empty.shown.subtitle, empty.shown.isPlaying], ["Paused", "Sport Court", false], "no title from Sonos: where it's paused");
+}
+// The screen keeps its own copy of where Play goes back to: a deploy while paused empties the server's.
+{
+  const store = new Map();
+  globalThis.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)), removeItem: key => store.delete(key) };
+  assert.deepEqual(lastRoomsFor(undefined, 0), [], "nothing kept yet");
+  assert.deepEqual(lastRoomsFor(["r1"], 1000), ["r1"], "the server's answer is used and kept");
+  assert.deepEqual(lastRoomsFor([], 2000), ["r1"], "the server forgot (restart): this screen's copy");
+  assert.deepEqual(lastRoomsFor(undefined, 13 * 60 * 60_000), [], "kept 12 hours only");
+  store.set("homehub.kiosk.lastSonosRooms", "not json");
+  assert.deepEqual(lastRoomsFor(undefined, 0), [], "a broken copy is ignored");
+  delete globalThis.localStorage;
 }
 console.log("kiosk music now: ok");

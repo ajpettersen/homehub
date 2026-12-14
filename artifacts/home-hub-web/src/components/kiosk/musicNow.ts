@@ -70,3 +70,26 @@ export function whatsPlaying<G extends NowGroup>(input: {
 export function flipPlayback<G extends NowGroup>(groups: G[], sourceGroupId: string | null, playing: boolean): G[] {
   return groups.map(group => (group.id === sourceGroupId ? { ...group, playback: playing ? "playing" : "paused" } : group));
 }
+
+const LAST_ROOMS_KEY = "homehub.kiosk.lastSonosRooms";
+const LAST_ROOMS_KEEP_MS = 12 * 60 * 60_000;
+
+/**
+ * The rooms Play goes back to: the server's lastRoomIds, kept on this screen too, because the server
+ * holds them only in memory and a deploy or restart while the music is paused forgets them. The copy
+ * goes back to the server with Play and Pause (it uses it only when its own memory is empty).
+ */
+export function lastRoomsFor(fromServer: string[] | undefined, now = Date.now()): string[] {
+  try {
+    if (typeof localStorage === "undefined") return fromServer ?? [];
+    if (fromServer?.length) {
+      localStorage.setItem(LAST_ROOMS_KEY, JSON.stringify({ at: now, roomIds: fromServer.slice(0, 32) }));
+      return fromServer;
+    }
+    const kept = JSON.parse(localStorage.getItem(LAST_ROOMS_KEY) ?? "null") as { at?: number; roomIds?: unknown } | null;
+    if (!kept || typeof kept.at !== "number" || now - kept.at > LAST_ROOMS_KEEP_MS || !Array.isArray(kept.roomIds)) return [];
+    return kept.roomIds.filter((id): id is string => typeof id === "string").slice(0, 32);
+  } catch {
+    return fromServer ?? [];
+  }
+}

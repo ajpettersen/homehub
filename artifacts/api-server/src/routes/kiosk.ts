@@ -56,6 +56,7 @@ import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, pickBestResult, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
+import { lastSonosPlace, rememberSonosPlace } from "../lib/lastSonosPlace";
 import { controlFailedMessage, controlPlayback, controlProblem, type ControlTrace, type PlaybackControl } from "../lib/musicControl";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
@@ -755,6 +756,12 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     : command.kind === "play" && !command.playlistId && !command.deviceId && !roomIds ? { kind: "play" }
     : null;
   const sonosForControl = control ? sonosConfig() : null;
+  // The screen's copy of where Play goes back to, for when this server forgot it (a deploy or restart
+  // while the music was paused). Only fills an empty memory; room ids only, checked like roomIds.
+  if (control && (control.kind === "play" || control.kind === "pause") && lastSonosPlace(scope.householdId).length === 0) {
+    const hinted = parsePlaceRooms({ roomIds: (req.body as Record<string, unknown> | undefined)?.lastRoomIds });
+    if (hinted) rememberSonosPlace(scope.householdId, hinted);
+  }
   if (control && (config || sonosForControl)) {
     const sonos = sonosForControl;
     const trace: ControlTrace = {};

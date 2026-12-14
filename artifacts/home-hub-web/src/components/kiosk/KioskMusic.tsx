@@ -2,13 +2,20 @@ import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
 import { KioskSonosFix } from "@/components/kiosk/KioskSonosFix";
-import { flipPlayback, whatsPlaying } from "@/components/kiosk/musicNow";
+import { flipPlayback, lastRoomsFor, whatsPlaying } from "@/components/kiosk/musicNow";
 import { SonosRooms, useSonosRooms, type PlayModes, type SonosFavorite, type SonosGroup, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
 import {
   AlertCircle, Cast, Check, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Disc3, House, Laptop, Library, ListMusic, Loader2, Mic2,
   Music, Pause, Play, Repeat, Repeat1, Search, Shuffle, SkipBack, SkipForward, Smartphone, Speaker, SlidersHorizontal, Tv, Volume1, Volume2, Waves, X, type LucideIcon,
 } from "lucide-react";
+
+/** Play and Pause carry this screen's copy of where Play goes back to (./musicNow.ts lastRoomsFor). */
+function withLastRooms(action: string, body: object): object {
+  if (action !== "play" && action !== "pause") return body;
+  const rooms = lastRoomsFor(undefined);
+  return rooms.length ? { ...body, lastRoomIds: rooms } : body;
+}
 
 // The wall screen's Music tab, laid out like Spotify's tablet app: a column
 // on the left with Home, Search and Your Library; the main area shows shelves
@@ -800,7 +807,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
       const response = await fetch(`/api/kiosk/music/${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(withLastRooms(action, body)),
       });
       const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string; problem?: string; playModes?: PlayModes } | null;
       lastProblem.current = answer?.problem ?? null;
@@ -866,7 +873,7 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
   // Spotify playing on a speaker that's a Sonos room means those Sonos rooms;
   // with Spotify quiet, a Sonos group playing something of its own.
   // What the buttons control and what shows: one rule for this tab, Home's tile and the server (./musicNow.ts).
-  const { spotifyGroup, sourceGroup, sonosOwn, shown } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name, lastRoomIds: sonos.state?.lastRoomIds });
+  const { spotifyGroup, sourceGroup, sonosOwn, shown } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name, lastRoomIds: lastRoomsFor(sonos.state?.lastRoomIds) });
   const sonosOnlyGroup = !activeSpeaker
     ? groups.find(group => group.playback === "playing") ?? groups.find(group => group.playback === "paused" && group.nowPlaying) ?? null
     : null;
@@ -1839,7 +1846,7 @@ export function useQuickMusic(enabled = true): QuickMusic {
   const send = useCallback(async (action: string, body: object = {}): Promise<string | null> => {
     setBusy(action);
     try {
-      const response = await fetch(`/api/kiosk/music/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const response = await fetch(`/api/kiosk/music/${action}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(withLastRooms(action, body)) });
       const answer = await response.json().catch(() => null) as { ok?: boolean; error?: string } | null;
       return response.ok && answer?.ok === true ? null : answer?.error ?? "Spotify isn't available right now. Try again in a moment.";
     } catch {
@@ -1860,7 +1867,7 @@ export function useQuickMusic(enabled = true): QuickMusic {
   const failed = failedNow();
   const usable = (place: Place | undefined) => (place && !failed.has(place.key) ? place : undefined);
   // The Music tab's rule (./musicNow.ts): a paused Sonos group shows paused, so the button offers Play.
-  const { sourceGroup, shown: nowPlaying } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name, lastRoomIds: sonos.state?.lastRoomIds });
+  const { sourceGroup, shown: nowPlaying } = whatsPlaying({ spotifyNow, activeSpeaker, rooms, groups, groupName: group => groupPlace(group, rooms).name, lastRoomIds: lastRoomsFor(sonos.state?.lastRoomIds) });
   // Where music is now: the group Play/Pause controls (playing, or paused with music on it), else Spotify's active speaker.
   const roomOfSpeaker = activeSpeaker ? rooms.find(room => placeName(room.name) === placeName(activeSpeaker.name)) : undefined;
   const speakerGroup = roomOfSpeaker ? groups.find(group => group.roomIds.includes(roomOfSpeaker.id)) ?? null : null;
