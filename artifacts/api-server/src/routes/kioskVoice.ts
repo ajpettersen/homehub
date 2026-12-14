@@ -94,6 +94,8 @@ import { cameraLabel, wallScreenCameras } from "../lib/ringCameras";
 import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type VoiceMusicAction } from "../lib/voicePlaces";
 import { getSchoolSettings, getScreenLunches } from "../lib/schoolLunch";
 import { schoolLunchReply, schoolLunchVoiceLines } from "../lib/voiceSchoolLunch";
+import { tabletHeatReply } from "../lib/tabletHeat";
+import { getTabletHeat } from "../lib/tabletHeatStore";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
 // sign-in, so it can only do what lib/voiceCommands.ts allows: timers (run by
@@ -416,6 +418,10 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
       return weatherReply(await loadWeather(scope).catch(() => null));
     case "wear":
       return wearReply(await loadWeather(scope).catch(() => null), action.day);
+    case "tablet_heat": {
+      const heat = await getTabletHeat(scope.householdId).catch(() => null);
+      return heat ? tabletHeatReply(heat.reading, heat.warnF, Date.now(), heat.alert !== null) : "Sorry, I couldn't check the tablet's temperature just now.";
+    }
     case "calendar": {
       const day = action.day ?? "today";
       const events = await loadEvents(scope, day === "tomorrow" ? addMaintenanceDays(today, 1) : today, timeZone).catch(() => undefined);

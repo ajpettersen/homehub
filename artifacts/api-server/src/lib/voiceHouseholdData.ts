@@ -24,6 +24,8 @@ import { kioskRoutines } from "./kidRoutines";
 import { loadHatchAccount } from "./hatchCredentials";
 import { getHatchSnapshot } from "./hatchClient";
 import { houseProjectsForVoice } from "./houseProjects";
+import { getTabletHeat } from "./tabletHeatStore";
+import { formatTabletHeat } from "./tabletHeat";
 import {
   CABIN_DAYS_AHEAD,
   COOKBOOK_TITLES_MAX,
@@ -204,6 +206,10 @@ export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopi
     }
     // The shared House projects list only, never anyone's own lists or notes.
     case "projects": return formatProjects(await houseProjectsForVoice(scope.householdId), today);
+    case "tablet_battery": {
+      const heat = await getTabletHeat(scope.householdId);
+      return formatTabletHeat(heat.reading, heat.warnF, Date.now(), heat.alert !== null);
+    }
     case "routines": {
       const routines = await kioskRoutines(db, scope.householdId, today);
       return formatRoutines(routines.map(routine => ({

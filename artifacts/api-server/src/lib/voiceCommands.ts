@@ -17,7 +17,7 @@ import { SCHOOL_DAY_PHRASE, SCHOOL_DAY_WORDS } from "./schoolCalendar";
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
-export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "school_lunch" | "school_day" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures";
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "school_lunch" | "school_day" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures" | "tablet_heat";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type MusicControl = "play" | "pause" | "next" | "previous";
 /** What kind of thing someone asked to hear, when they said ("the album…", "songs by…"). Same names as lib/musicSearch.ts. */
@@ -808,11 +808,28 @@ export function pointsReply(kids: Array<{ name: string; balance: number }>, pers
 /** Contractions that look like a name's possessive ("what's", "who's"…). */
 const NOT_NAMES = new Set(["what", "who", "how", "that", "it", "let", "there", "here", "where", "when", "today", "everyone", "everybody", "somebody", "someone"]);
 
+const TABLET_WORDS = /\b(tablet|tablet's|tablets|ipad|battery|battery's|wall screen|wall screen's)\b/;
+const SCREEN_WORDS = /\b(screen|screen's)\b/;
+const HEAT_WORDS = /\b(hot|hotter|warm|warmer|heat|heating up|overheating|overheat|overheated|temperature|temp|cool|cooler|cooling|degrees)\b/;
+const SCREEN_HEAT_WORDS = /\b(hot|hotter|warm|heating up|overheating|overheat|overheated|running hot)\b/;
+const WEATHER_WORDS = /\b(outside|weather|forecast|today|tonight|tomorrow|this week|cabin|house|room|kitchen|basement|upstairs|thermostat)\b/;
+
+/** True for questions about the wall tablet's own battery heat. */
+export function isTabletHeatQuestion(text: string): boolean {
+  if (WEATHER_WORDS.test(text) || /\b(remind|timer|play|music|song)\b/.test(text)) return false;
+  if (TABLET_WORDS.test(text) && HEAT_WORDS.test(text)) return true;
+  return SCREEN_WORDS.test(text) && SCREEN_HEAT_WORDS.test(text) && /^(how|is|are|does|do|what|what's|whats|why|tell|check)\b/.test(text);
+}
+
 function parseRead(text: string): VoiceAction | null {
   // First, and also for "should I…" (not otherwise a question start). "What should I wear?", "do I need a coat?": lib/weatherWear.ts, the same line the screen shows.
   if (/\bwhat (should|do|can|will|could) (i|we|he|she|they|you|the kids|my kids|[a-z]+) wear\b|\bwhat to wear\b|\b(should|do) (i|we|he|she|they|the kids) (wear|need|bring) (a|an|my|their|his|her)? ?(coat|jacket|hat|gloves|mittens|boots|umbrella|shorts|sweatshirt)\b|\b(need|wear|bring) (a|an|my) (coat|jacket|rain jacket|umbrella)\b/.test(text)) {
     return { type: "read", topic: "wear", mealType: null, day: /\btomorrow('?s)?\b/.test(text) ? "tomorrow" : "today" };
   }
+  // "How hot is the tablet?", "is the tablet overheating", "battery temperature": the wall tablet's
+  // own battery (lib/tabletHeat.ts), before weather takes "hot". A bare "screen" needs a heat word
+  // that can't be about the weather shown on it.
+  if (isTabletHeatQuestion(text)) return { type: "read", topic: "tablet_heat", mealType: null };
   const asks = /^(what|what's|whats|what are|what is|which|who|when|is|are|do|does|will|how|any|read|tell|list|give|show|say|check|today's|todays|good morning|morning|brief|briefing|my day|today)\b/.test(text)
     || /\?$/.test(text);
   if (!asks) return null;
@@ -973,6 +990,8 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   if (action.topic === "fantasy" || action.topic === "points" || action.topic === "time" || action.topic === "date") return false;
   // What to wear: the screen's own rules answer it, so voice and screen always agree (lib/weatherWear.ts).
   if (action.topic === "wear") return false;
+  // The tablet's battery heat: a reading and a fixed rule (lib/tabletHeat.ts).
+  if (action.topic === "tablet_heat") return false;
   const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
   if (action.topic === "departures") return words.some(word => !DEPARTURE_WORDS.has(word));
   if (action.topic === "school_day") return words.some(word => !PLAIN_READ_WORDS.has(word) && !TOMORROW_WORDS.has(word) && !SCHOOL_DAY_WORDS.has(word));

@@ -24,8 +24,9 @@ import android.webkit.WebViewClient;
  * tablet sound, restart) opens by holding volume-down for 2 seconds, or, with no
  * buttons in reach (the tablet is framed), by holding the top-right corner of
  * the screen still for 5 seconds; that asks for the exit PIN when one is set.
- * A small amber banner warns when the battery runs hot (113 °F and over).
- * Kids → Coloring's Print goes through ColoringPrinter, the page's only bridge to the app.
+ * A small amber banner warns when the battery runs hot (113 °F and over, or a parent's warning).
+ * The page has two ways to reach the app: Kids → Coloring's Print goes through ColoringPrinter, and the
+ * battery reading and warning temperature go over a private message channel (offerChannel).
  */
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 1;
@@ -55,6 +56,12 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 // Stay on HomeHub; everything else is ignored (no browser to escape to from the wall).
                 return !isHomeHub(request.getUrl());
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // Each HomeHub page load gets a fresh private channel to the app (see offerChannel).
+                if (isHomeHub(Uri.parse(url))) offerChannel(view);
             }
 
             @Override
@@ -207,14 +214,81 @@ public class MainActivity extends Activity {
         }
     };
 
+    static final String HEAT_PREFS = "battery_heat";
+    private static final String KEY_WARN_F = "warn_f";
+
+    /** The warning temperature a parent picked in HomeHub (the page passes it on), else 113 °F. */
+    static double warnF(android.content.Context context) {
+        return BatteryHeat.warnOrDefault(context.getSharedPreferences(HEAT_PREFS, MODE_PRIVATE).getFloat(KEY_WARN_F, (float) BatteryHeat.HOT_F));
+    }
+
+    private static Intent stickyBattery(android.content.Context context) {
+        return context.getApplicationContext().registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+    }
+
+    private android.webkit.WebMessagePort channel;
+
     /**
-     * Shows the warning at 113 °F and over, hides it again below 111 °F (BatteryHeat). The reading
-     * stays on the tablet: nothing is sent or logged.
+     * What the wall screen page may ask the app. After each HomeHub page load the app hands the page one end
+     * of a message channel, posted to the main frame only and only to HomeHub's own address (so an iframe
+     * from anywhere else never gets it). On it the page can send "battery", answered with
+     * "battery:{temperatureF, percent, charging}" and nothing else; the page sends that to HomeHub for
+     * parents' heat alert and "how hot is the tablet?". It can also send "warn:N", the warning temperature
+     * parents set (a whole 104–122 °F; anything else is ignored).
+     */
+    private void offerChannel(WebView view) {
+        if (channel != null) channel.close();
+        android.webkit.WebMessagePort[] ends = view.createWebMessageChannel();
+        channel = ends[0];
+        channel.setWebMessageCallback(new android.webkit.WebMessagePort.WebMessageCallback() {
+            @Override
+            public void onMessage(android.webkit.WebMessagePort port, android.webkit.WebMessage message) {
+                onPageMessage(port, message.getData());
+            }
+        }, handler);
+        view.postWebMessage(new android.webkit.WebMessage("homehub-wall", new android.webkit.WebMessagePort[] {ends[1]}),
+                Uri.parse("https://" + BuildConfig.HOMEHUB_HOST));
+    }
+
+    private void onPageMessage(android.webkit.WebMessagePort port, String data) {
+        if (data == null || data.length() > 20) return;
+        if (data.equals("battery")) {
+            port.postMessage(new android.webkit.WebMessage("battery:" + batteryJson(this)));
+        } else if (data.startsWith("warn:")) {
+            int warnF;
+            try {
+                warnF = Integer.parseInt(data.substring(5));
+            } catch (NumberFormatException notANumber) {
+                return;
+            }
+            if (warnF < BatteryHeat.MIN_WARN_F || warnF > BatteryHeat.MAX_WARN_F || warnF(this) == warnF) return;
+            getSharedPreferences(HEAT_PREFS, MODE_PRIVATE).edit().putFloat(KEY_WARN_F, warnF).apply();
+            onBattery(stickyBattery(this));
+        }
+    }
+
+    /** The battery's temperature, charge and charging state for the page, or "" with no reading. */
+    private static String batteryJson(android.content.Context context) {
+        Intent battery = stickyBattery(context);
+        if (battery == null) return "";
+        int tenthsC = battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, BatteryHeat.UNKNOWN);
+        int level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+        int scale = battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1);
+        int percent = level >= 0 && scale > 0 ? Math.round(level * 100f / scale) : -1;
+        String charging = BatteryHeat.chargingCode(
+                battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, android.os.BatteryManager.BATTERY_STATUS_UNKNOWN),
+                battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0));
+        return BatteryHeat.bridgeJson(tenthsC, percent, charging);
+    }
+
+    /**
+     * Shows the warning at the warning temperature (113 °F unless a parent picked another) and over,
+     * hides it again 2 °F under it (BatteryHeat).
      */
     private void onBattery(Intent intent) {
         if (intent == null || heatBanner == null) return;
         int tenthsC = intent.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, BatteryHeat.UNKNOWN);
-        batteryHot = BatteryHeat.hot(batteryHot, tenthsC);
+        batteryHot = BatteryHeat.hot(batteryHot, tenthsC, warnF(this));
         if (batteryHot && BatteryHeat.known(tenthsC)) heatBanner.setText(BatteryHeat.warning(tenthsC));
         heatBanner.setVisibility(batteryHot ? android.view.View.VISIBLE : android.view.View.GONE);
     }
@@ -256,7 +330,7 @@ public class MainActivity extends Activity {
 
     /** The status screen's battery line, read from Android's latest battery broadcast. */
     static String batteryLine(android.content.Context context) {
-        Intent battery = context.registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        Intent battery = stickyBattery(context);
         if (battery == null) return BatteryHeat.statusLine(BatteryHeat.UNKNOWN, -1, "");
         int tenthsC = battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, BatteryHeat.UNKNOWN);
         int level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
@@ -288,7 +362,7 @@ public class MainActivity extends Activity {
         if (!source.isEmpty() && (status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL)) {
             charging += " (" + source + ")";
         }
-        return BatteryHeat.statusLine(tenthsC, percent, charging);
+        return BatteryHeat.statusLine(tenthsC, percent, charging, warnF(context));
     }
 
     // --- No buttons: the corner hold, and the screen dimmed (never off) at night ---

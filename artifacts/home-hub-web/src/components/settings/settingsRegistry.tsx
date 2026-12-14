@@ -30,6 +30,7 @@ import { WallScreenExitPinSection } from "@/components/settings/WallScreenExitPi
 import { WallScreenBabysitterSection } from "@/components/settings/WallScreenBabysitterSection";
 import { WallScreenDisplaySection } from "@/components/settings/WallScreenDisplaySection";
 import { WallScreenTimerAlarmSection } from "@/components/settings/WallScreenTimerAlarmSection";
+import { WallScreenTabletHeatSection } from "@/components/tablet/TabletHeat";
 import { WallScreenColoringSection } from "@/components/settings/WallScreenColoringSection";
 import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
 import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSection";
@@ -159,6 +160,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "timer-alarm", group: "wall-screen", title: "Timer alarm", description: "The sound when a timer runs out",
     keywords: ["timer", "alarm", "sound", "beep", "ring", "volume", "loud", "chime"], icon: AlarmClock, show: familyAdmin,
     render: () => <AccordionSection icon={<AlarmClock className="w-4 h-4" />} title="Timer alarm"><WallScreenTimerAlarmSection /></AccordionSection> },
+  { id: "tablet-heat", group: "wall-screen", title: "Tablet heat", description: "Warn when the wall tablet's battery runs hot",
+    keywords: ["battery", "heat", "hot", "temperature", "tablet", "overheating", "frame", "airflow"], icon: Thermometer, show: familyAdmin,
+    render: () => <AccordionSection icon={<Thermometer className="w-4 h-4" />} title="Tablet heat"><WallScreenTabletHeatSection /></AccordionSection> },
   { id: "coloring", group: "wall-screen", title: "Coloring pages", description: "Kids make coloring pages at the wall screen and print them",
     keywords: ["coloring", "colouring", "draw", "print", "printer", "picture", "kids", "ai"], icon: Palette, show: familyAdmin,
     render: () => <AccordionSection icon={<Palette className="w-4 h-4" />} title="Coloring pages"><WallScreenColoringSection /></AccordionSection> },
