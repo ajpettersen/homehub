@@ -42,7 +42,7 @@ const isKidsExtra = (view: string | null) => !!view && view !== "chores";
 const HOME: NavItem = { tabs: ["home"], href: "/", label: "Home", icon: Home, isActive: path => path === "/" };
 const CALENDAR: NavItem = { tabs: [], needs: "family", href: "/calendar", label: "Calendar", icon: CalendarDays, isActive: path => path === "/calendar" };
 const CHORES: NavItem = { tabs: ["chores"], href: "/chores", label: "Chores", icon: ListChecks, isActive: (path, view) => (path === "/chores" || path === "/kids") && !isKidsExtra(view) };
-const MEALS: NavItem = { tabs: ["meals"], href: "/meals", label: "Meals", icon: UtensilsCrossed, isActive: path => path === "/meals" };
+const MEALS: NavItem = { tabs: ["meals"], href: "/meals", label: "Kitchen", icon: UtensilsCrossed, isActive: path => path === "/meals" };
 const TEAMS: NavItem = { tabs: [], needs: "teams", href: "/teams", label: "Teams", icon: Trophy, isActive: path => path === "/teams" };
 // The HomeHub Assistant: its own tab on phones; on a computer, the button in the corner of every page (AssistantDock).
 const ASK: NavItem = { tabs: [], href: "/assistant", label: "Ask", icon: Sparkles, isActive: path => path === "/assistant" };
@@ -61,7 +61,7 @@ const PEOPLE: NavItem = { tabs: ["people"], href: "/people", label: "People", ic
 const SETTINGS: NavItem = { tabs: ["settings"], href: "/settings", label: "Settings", icon: Settings, isActive: path => path === "/settings" || path.startsWith("/settings/") };
 
 const desktopAppOnly = [TODOS, MAINTENANCE, KIDS, PEOPLE, WORKOUTS];
-// Ask sits right after the first four tabs (Home, Calendar, Chores, Meals), so it's always on the bar.
+// Ask sits right after the first four tabs (Home, Calendar, Chores, Kitchen), so it's always on the bar.
 const mobileNavItems = [...SHARED.slice(0, 4), ASK, ...SHARED.slice(4), TASKS_COMBINED, KIDS, PEOPLE, WORKOUTS, SETTINGS];
 /** The phone tab bar holds this many entries; past that, the last slot is More. */
 const PHONE_SLOTS = 6;

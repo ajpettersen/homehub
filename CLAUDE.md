@@ -1909,7 +1909,7 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
 
 One shopping list covers every store: each item has a store
 (`grocery_items.store_id`), and each store has its own aisle order
-(`household_stores`, `store_departments`, Meals → Shopping → Grocery stores).
+(`household_stores`, `store_departments`, Kitchen → Shopping → Grocery stores).
 
 - **Where an item is bought is remembered** per household
   (`grocery_item_stores`, migration 0082, `lib/groceryStoreMemory.ts`):
@@ -2244,7 +2244,7 @@ section as one entry there, never in `pages/Settings.tsx`.
   and roles, wall screen and voice, connected services, notifications and
   look. The household's things live on the tabs: family members and colours
   (People → Your family), kids' routines (Kids → Routines), homes (bottom of
-  Tasks → Maintenance), grocery stores (bottom of Meals → Shopping), and
+  Tasks → Maintenance), grocery stores (bottom of Kitchen → Shopping), and
   reminders, leaving times and countdowns (Calendar). Such a section keeps
   its registry entry with `home: { tab, href: "…#<id>" }` and is drawn on
   the tab with `<TabSection id>`; Settings shows "Manage this in <tab> →",
@@ -2253,6 +2253,10 @@ section as one entry there, never in `pages/Settings.tsx`.
   home is a tab's own button (quick setups, points & rewards, People) are
   `searchOnly`. `test:settings-links` checks every `home` has a
   `TabSection` and the reverse.
+- The sidebar's **Kitchen** tab (meals, cookbook, shopping list, pantry;
+  `pages/Kitchen.tsx`) was "Meals" until 2026-12-14. Its address stays
+  `/meals` and its tab key `meals`; Homie and the wall screen still say
+  "meals".
 - **Search** (`lib/settingsSearch.ts`, test `test:settings-search`) runs in
   the browser over titles, descriptions, keywords and each section's
   `items`: single settings, whose `find` text (else label) is highlighted

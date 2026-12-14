@@ -340,7 +340,7 @@ function Meals() {
       {/* Header */}
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-serif text-4xl md:text-5xl font-bold text-foreground tracking-tight">Meals</h1>
+          <h1 className="font-serif text-4xl md:text-5xl font-bold text-foreground tracking-tight">Kitchen</h1>
           <p className="text-muted-foreground mt-1 font-medium">
             {isCurrentWeek ? "This week" : isPastWeek ? "Past week" : "Next week"} · {format(monday, "MMM d")}–{format(addDays(monday, 6), "MMM d, yyyy")}
           </p>

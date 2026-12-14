@@ -301,8 +301,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   // ── Kitchen
   { id: "stores", group: "kitchen", title: "Grocery stores", description: "Your stores and their aisle order",
-    keywords: ["aisle", "grocery", "shop", "store"], icon: Store, legacy: ["stores"],
-    home: { tab: "Meals", href: "/meals?view=shopping#stores", show: tabVisible("meals") },
+    keywords: ["aisle", "grocery", "groceries", "shop", "store", "shopping list", "meals", "food"], icon: Store, legacy: ["stores"],
+    home: { tab: "Kitchen", href: "/meals?view=shopping#stores", show: tabVisible("meals") },
     render: ctx => <StoresSection canEdit={ctx.canManage} /> },
   { id: "kitchen-setup", group: "kitchen", title: "Meal & shopping setup", description: "Stores, what you buy where, and how you plan",
     keywords: ["meal plan", "shopping", "groceries"], icon: ShoppingBasket, show: ctx => ctx.canManageNotificationSchedule, href: "/kitchen-setup", legacy: ["kitchen-setup"] },

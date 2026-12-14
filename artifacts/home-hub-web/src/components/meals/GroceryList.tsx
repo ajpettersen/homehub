@@ -22,7 +22,7 @@ import { ANY_STORE, StoreTabs, type StoreTab, type StoreTabInfo } from "@/compon
 import { GroceryEstimateCard } from "@/components/grocery/GroceryEstimateCard";
 import { scrollToTabSection } from "@/components/settings/TabSection";
 
-// The Meals page's Shopping List tab (moved out of pages/Kitchen.tsx unchanged).
+// The Kitchen page's Shopping List tab (moved out of pages/Kitchen.tsx unchanged).
 
 const ALL_CATEGORIES: Record<string, { label: string }> = {
   produce:   { label: "Produce" },

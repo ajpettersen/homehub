@@ -5,7 +5,7 @@ import { useSettingsContext } from "@/components/settings/useSettingsContext";
 
 /**
  * A setup section that lives on a tab rather than in Settings (the household's things live on
- * the tabs: People, Kids, Maintenance, Meals, Calendar). It's the same entry as in
+ * the tabs: People, Kids, Maintenance, Kitchen, Calendar). It's the same entry as in
  * settingsRegistry.tsx, so search and old Settings links land here, at `#<id>`.
  */
 export function TabSection({ id }: { id: string }) {
