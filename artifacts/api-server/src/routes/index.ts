@@ -69,6 +69,7 @@ import remindersRouter from "./reminders";
 import departuresRouter from "./departures";
 import rentalsRouter from "./rentals";
 import schoolCalendarRouter from "./schoolCalendar";
+import agentRouter from "./agent";
 import { requireApprovedHousehold } from "../middlewares/requireApprovedHousehold";
 
 const router: IRouter = Router();
@@ -96,6 +97,8 @@ router.use(kioskWorkoutRouter);
 // The wall screen app's Sonos relay: a relay token, not a sign-in (routes/sonosRelayDevice.ts).
 router.use(sonosRelayDeviceRouter);
 router.use(requireApprovedHousehold);
+// The owner's assistant, with its API key only (lib/agentAuth.ts).
+router.use(agentRouter);
 router.use(householdRouter);
 router.use(kioskScreensRouter);
 router.use(tickerSettingsRouter);

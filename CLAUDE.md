@@ -2413,6 +2413,55 @@ section as one entry there, never in `pages/Settings.tsx`.
   id in `SUGGESTION_IDS` (server), a fact in `loadHouseholdSetupFacts`, and
   an entry in `SUGGESTIONS` (web). Test: `test:settings-suggestions`.
 
+## API key for the owner's assistant ("Harper")
+
+`Authorization: Bearer <key>` acts as the owner's account, so his assistant
+can read and change workouts, the weekly plan, the exercise library,
+maintenance and to-dos without the website (`lib/agentAuth.ts`, mounted on
+`/api` in `app.ts` after the cookie sign-in; `routes/agent.ts`,
+`lib/agentSync.ts`, `lib/agentDocs.ts`, migration 0112).
+
+- **Off unless** `HOMEHUB_AGENT_API_KEY` (32+ characters) and
+  `HOMEHUB_AGENT_ACCOUNT_EMAIL` are both set in Railway and the email is an
+  approved household admin linked to a parent. Off, a Bearer request gets 401;
+  a request without one is untouched. A Bearer request never falls back to
+  the cookie. `/api/relay/*` keeps its own Bearer token.
+- The key must have at least 12 different characters (`openssl rand -hex 32`
+  does). It is compared as SHA-256 digests with `timingSafeEqual` and never
+  logged: one line per key request with method, route pattern and status.
+  After 20 wrong keys in 15 minutes, wrong keys get 429 for the rest of the
+  window; the right key still works. A right key gets 120 a minute, 5,000 a
+  day (in memory). Every refusal says the same thing, so a stranger can't tell
+  whether key sign-in is on.
+- **The key outlives the owner's password.** Changing his password or signing
+  out everywhere doesn't stop it; changing or removing
+  `HOMEHUB_AGENT_API_KEY` in Railway does.
+- **`AGENT_DENY_LIST`** refuses sign-in, accounts, roles, invites and
+  approvals, `/api/kiosk/*` and pairing, the exit PIN, family member changes,
+  third-party logins and `/spotify/player/token`, plus everything under
+  `/ring` (cameras), `/thermostats/change`, every paid `/ai` route, deleting a
+  home (`DELETE /properties`, which takes a cleaner's access) and `/babysitter`
+  (door codes). Otherwise it is the owner's session; an allow-list was the
+  security review's suggestion, left to the owner.
+- Only a parent's sign-in or the key may set or clear an `externalId`. `test:agent-auth` walks every
+  route in `src/routes` and fails when one that looks like sign-in, access,
+  the wall screen or a token is neither denied nor listed as allowed with a
+  reason: classify a new one there.
+- Its successful writes show in Activity as the owner's, "via Harper"
+  (`lib/agentActivity.ts`, kinds `harper.*`; workouts adults only).
+- **External ids** (`agent_external_ids`, unique per household, since
+  `workouts` and `maintenance_tasks` have no household column): `externalId`
+  on workout and maintenance create/update, `?externalId=`, `GET
+  …/by-external-id/:id`, and `PUT /workout-sessions/by-external-id/:id`
+  creates or replaces a workout. **Changes**: `updated_at` on workouts,
+  maintenance tasks, to-do lists and items is kept by triggers (an exercise or
+  participant change touches its workout), deletions are logged by triggers in
+  `agent_deletions` (ids only, 90 days), and `GET /api/agent/changes` pages
+  them. Before 0112 is applied the app works and these answer 503.
+- `/api/agent/docs` is `lib/agentDocs.ts`; `test:agent-auth` fails if it lists
+  a route that doesn't exist. `test:agent-api` runs everything through the real
+  app on a throwaway copy of the dev database's schema.
+
 ## Data model gotchas
 
 - **Duplicate family members.** Before 2026-12-11 the first owner's sign-in
