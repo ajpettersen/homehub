@@ -264,7 +264,7 @@ function ColoringPageView({ id, wide, compact, onClose, onAnother }: {
     ? "Opening the printer…"
     : printing === "failed"
       ? "Couldn't start printing. Try again."
-      : printing === "browser" ? "Choose a printer in the box that opens." : "";
+      : printing === "browser" ? "Pick a printer in the box." : "";
 
   return (
     <div className="fixed inset-0 z-40 flex items-stretch justify-center bg-black/60 p-4" onClick={onClose}>
@@ -296,7 +296,7 @@ function ColoringPageView({ id, wide, compact, onClose, onAnother }: {
           <button type="button" onClick={onClose} className={`${button} bg-muted text-foreground active:bg-muted-foreground/20`}>
             <X className="h-6 w-6" aria-hidden="true" /> Close
           </button>
-          <p role="status" className={`h-7 truncate text-center text-muted-foreground ${KIOSK_TEXT.body} ${wide ? "" : "w-full"}`}>{note}</p>
+          <p role="status" className={`line-clamp-2 h-14 text-center text-muted-foreground ${KIOSK_TEXT.body} ${wide ? "" : "w-full"}`}>{note}</p>
         </div>
       </div>
     </div>
