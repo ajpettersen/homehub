@@ -187,6 +187,21 @@ expectAction("What's happening today?", { type: "read", topic: "today" });
 expectAction("Good morning", { type: "read", topic: "today" });
 expectAction("Tell me about today", { type: "read", topic: "today" });
 
+// --- Coloring pages: only with "coloring page" (or sheet/picture); the screen asks for it ---
+expectAction("Make a coloring page of a dragon playing hockey", { type: "coloring.make", subject: "a dragon playing hockey" });
+expectAction("Can you make me a coloring page of a unicorn, please?", { type: "coloring.make", subject: "a unicorn" });
+expectAction("I want a colouring page with a rocket ship", { type: "coloring.make", subject: "a rocket ship" });
+expectAction("coloring sheet of two puppies", { type: "coloring.make", subject: "2 puppies" });
+expectAction("make a dinosaur coloring page", { type: "coloring.make", subject: "dinosaur" });
+expectAction("Print a princess castle coloring page please", { type: "coloring.make", subject: "princess castle" });
+expectAction("make a coloring page of a cat and a dog", { type: "coloring.make", subject: "a cat and a dog" });
+expectType("make a coloring page", "refused");
+expectType("make me a coloring page of something", "refused");
+expectType(`coloring page of ${"a very ".repeat(10)}big dog`, "refused");
+// Without the cue it's never a coloring page.
+expectType("draw a dragon", "not_understood");
+expectType("make a picture of a dragon", "not_understood");
+
 // --- Grocery asks: only the exact "… to the grocery list" shapes, never a list change ---
 expectAction("add milk to the grocery list", { type: "grocery.ask", item: "milk", person: null });
 expectAction("Put eggs on the shopping list", { type: "grocery.ask", item: "eggs", person: null });

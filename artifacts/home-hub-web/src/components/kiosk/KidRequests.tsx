@@ -367,7 +367,7 @@ function pickMimeType(): string | undefined {
 }
 
 /** Tap to speak (up to 6 s), tap again to stop; the words land in the text box to check before saving. */
-function useSpeakToText(onText: (text: string) => void) {
+export function useSpeakToText(onText: (text: string) => void) {
   const [state, setState] = useState<"idle" | "recording" | "working">("idle");
   const [error, setError] = useState<string | null>(null);
   const recorder = useRef<MediaRecorder | null>(null);

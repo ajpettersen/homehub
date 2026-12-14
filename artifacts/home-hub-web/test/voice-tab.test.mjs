@@ -10,6 +10,8 @@ assert.equal(voiceTab([{ type: "reminder.add", done: true }]), "home");
 assert.equal(voiceTab([{ type: "chore.complete", done: true }]), "kids/chores");
 assert.equal(voiceTab([{ type: "read", topic: "meals" }]), "meals");
 assert.equal(voiceTab([{ type: "grocery.ask", done: true }]), "kids/grocery");
+assert.equal(voiceTab([{ type: "coloring.make", done: true, subject: "a dragon" }]), "kids/coloring");
+assert.equal(voiceTab([{ type: "coloring.make", done: false }]), null);
 assert.equal(voiceTab([{ type: "read", topic: "chores" }]), "kids/chores");
 assert.equal(voiceTab([{ type: "read", topic: "calendar" }]), "calendar");
 assert.equal(voiceTab([{ type: "read", topic: "points" }]), "kids/chores");

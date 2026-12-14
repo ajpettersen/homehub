@@ -49,6 +49,7 @@ import { schoolDayOn } from "../lib/schoolCalendar";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { TIMER_ALARM_DEFAULTS, getTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
+import { getColoringSettings } from "../lib/coloringPages";
 import { frameForScreen, getFramePhoto, getFrameSettings } from "../lib/kioskFrameSettings";
 import { getHouseholdTheme } from "../lib/householdThemeSettings";
 import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClient";
@@ -165,6 +166,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const display = getDisplaySettings(scope.householdId);
     // How the timer-done alarm sounds (Settings → Wall screen → Timer alarm); never takes the summary down.
     const timerAlarm = getTimerAlarmSettings(scope.householdId).catch(() => ({ ...TIMER_ALARM_DEFAULTS }));
+    // Whether Kids → Coloring shows (Settings → Wall screen → Coloring pages); off on any failure.
+    const coloringPages = getColoringSettings(scope.householdId).then(found => found.enabled, () => false);
     // The picture frame (Settings → Wall screen → Picture frame): null unless it has a photo and
     // something that brings it up. Never takes the summary down.
     const frame = getFrameSettings(scope.householdId).then(frameForScreen).catch(() => null);
@@ -347,6 +350,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       display: await display,
       // The timer-done alarm: a built-in sound name, volume, seconds it rings, and whether it says "done" first.
       timerAlarm: await timerAlarm,
+      // Kids → Coloring is on (never the daily limit or anything else).
+      coloringPages: await coloringPages,
       // The picture frame: after idleMinutes untouched and/or on its schedule, the frame photo (null: never).
       frame: await frame,
       theme: await theme,

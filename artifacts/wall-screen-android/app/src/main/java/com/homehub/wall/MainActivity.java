@@ -25,6 +25,7 @@ import android.webkit.WebViewClient;
  * buttons in reach (the tablet is framed), by holding the top-right corner of
  * the screen still for 5 seconds; that asks for the exit PIN when one is set.
  * A small amber banner warns when the battery runs hot (113 °F and over).
+ * Kids → Coloring's Print goes through ColoringPrinter, the page's only bridge to the app.
  */
 public class MainActivity extends Activity {
     private static final int MIC_REQUEST = 1;
@@ -47,6 +48,8 @@ public class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setSupportMultipleWindows(false);
+        // Kids → Coloring's Print button: prints one of HomeHub's own coloring pages by its id (ColoringPrinter).
+        web.addJavascriptInterface(new ColoringPrinter(this, web, BuildConfig.HOMEHUB_HOST), ColoringPrinter.JS_NAME);
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
