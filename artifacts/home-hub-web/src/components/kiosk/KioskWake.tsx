@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
 import { wakeNote } from "@/lib/kioskWakeNote";
 import { onFalseWake, wakeHeard, wakePauseDue } from "@/lib/kioskWakeBurst";
-import { micStopped, noteChunkGap, noteMicSettings, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
+import { micStopped, noteChunkGap, noteMicSettings, noteTaughtVoices, noteWakeHeard, noteWakeLoad, prepareClipEncoding, pushMicChunk, openMicrophone } from "@/lib/kioskMic";
 
 // The wake word: the wall screen listens for the name a parent set in
 // Settings → Voice, entirely on the tablet (sherpa-onnx keyword spotting in a
@@ -35,6 +35,8 @@ interface WakeConfig {
   lift?: number;
   /** The spotter's search width (8 unless the eager setting sends more). */
   paths?: number;
+  /** Taught voices (Settings → Voice): per person, each recording's numbers. A second way to hear the name. */
+  voices?: number[][][][];
   quietStart: string | null;
   quietEnd: string | null;
 }
@@ -187,6 +189,8 @@ export function useWakeWord({ busy, onWake, paired = true }: {
   const keywords = config?.enabled ? config.keywords : null;
   const lift = config?.enabled && typeof config.lift === "number" ? config.lift : 1;
   const paths = config?.enabled && typeof config.paths === "number" ? config.paths : 8;
+  // As text, so the listener restarts only when the voices really change (the settings are re-read every 5 minutes).
+  const voicesText = useMemo(() => (config?.enabled && Array.isArray(config.voices) && config.voices.length ? JSON.stringify(config.voices) : ""), [config]);
   nameRef.current = config?.name ?? null;
   const mentionsName = (line: string) => {
     const last = nameRef.current?.toLowerCase().split(/\s+/).filter(Boolean).pop();
@@ -246,7 +250,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
       worker = new Worker(`${ASSET_BASE}worker.js`);
       worker.onerror = () => fail("The wake-word listener stopped.");
       worker.onmessage = event => {
-        const message = event.data as { type: string; message?: string; load?: number; at?: number; lagMs?: number; gapMs?: number };
+        const message = event.data as { type: string; message?: string; load?: number; at?: number; lagMs?: number; gapMs?: number; via?: string };
         if (message.type === "ready") {
           setRunning("listening");
           setError(null);
@@ -270,11 +274,13 @@ export function useWakeWord({ busy, onWake, paired = true }: {
           // Chime first, before anything else happens.
           const heardAt = performance.now();
           void playChime("wake");
-          noteWakeHeard(heardAt, typeof message.lagMs === "number" ? message.lagMs : typeof message.at === "number" ? heardAt - message.at : null);
+          noteWakeHeard(heardAt, typeof message.lagMs === "number" ? message.lagMs : typeof message.at === "number" ? heardAt - message.at : null, message.via === "voice");
           wakeRef.current();
         }
       };
-      worker.postMessage({ type: "keywords", keywords, lift, paths });
+      const voices = voicesText ? JSON.parse(voicesText) as number[][][][] : [];
+      noteTaughtVoices(voices.length);
+      worker.postMessage({ type: "keywords", keywords, lift, paths, voices });
 
       // Capture runs at the microphone's own rate; the worker brings it down to 16 kHz.
       context = new AudioContext();
@@ -352,7 +358,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
       setLocked(false);
     };
     // `attempt` restarts it after a failure.
-  }, [shouldListen, keywords, lift, paths, attempt]);
+  }, [shouldListen, keywords, lift, paths, voicesText, attempt]);
 
   if (!config?.enabled || !config.name) return { kind: "off" };
   const name = config.name;

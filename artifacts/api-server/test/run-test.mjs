@@ -60,6 +60,7 @@ const allowedTests = new Set([
     "voice-own-lines.test.ts",
     "voice-duck.test.ts",
     "wake-word.test.ts",
+    "wake-voices.test.ts",
     "kiosk-background.test.ts",
     "kiosk-feeds.test.ts",
     "rental-calendar.test.ts",

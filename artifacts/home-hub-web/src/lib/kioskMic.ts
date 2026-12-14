@@ -158,10 +158,15 @@ function resample(samples: Float32Array, rate: number): Float32Array {
 
 let wakeHeardAt = 0;
 let wakeSpotLagMs: number | null = null;
-/** The wake listener heard the name (performance.now()), and how far behind real time it was. */
-export function noteWakeHeard(at: number, spotLagMs: number | null): void {
+/** The wake listener heard the name (performance.now()), and how far behind real time it was; `byVoice` when a taught voice heard it. */
+export function noteWakeHeard(at: number, spotLagMs: number | null, byVoice = false): void {
   wakeHeardAt = at;
   wakeSpotLagMs = spotLagMs;
+  if (byVoice) wakeStatsNow.voiceWakes += 1;
+}
+/** How many taught voices (Settings → Voice) the listener is matching. */
+export function noteTaughtVoices(count: number): void {
+  wakeStatsNow.voices = count;
 }
 /** The last wake, if it was within `withinMs`. */
 export function recentWake(withinMs = 1_500): { at: number; spotLagMs: number | null } | null {
@@ -170,7 +175,7 @@ export function recentWake(withinMs = 1_500): { at: number; spotLagMs: number | 
 
 // ---- Anonymous listening stats, sent with each /command so the real tablet's
 // numbers show up in the server log (numbers only: no audio, no words). ----
-const wakeStatsNow = { wakes: 0, taps: 0, load: null as number | null, workerGap: null as number | null, rate: 0, ns: -1, agc: -1, ec: -1, gapMax: 0, gapAt: 0 };
+const wakeStatsNow = { wakes: 0, taps: 0, voiceWakes: 0, voices: 0, load: null as number | null, workerGap: null as number | null, rate: 0, ns: -1, agc: -1, ec: -1, gapMax: 0, gapAt: 0 };
 /** What the microphone actually gave the wake listener (browsers may ignore what was asked for). */
 export function noteMicSettings(track: MediaStreamTrack | undefined, rate: number): void {
   const settings = (track?.getSettings?.() ?? {}) as MediaTrackSettings;
@@ -204,6 +209,8 @@ export function noteScreenTab(tab: string): void { screenTab = TAB_CODES[tab] ??
 export function wakeStats(): Record<string, number> {
   const out: Record<string, number> = { wakeCount: wakeStatsNow.wakes, tapCount: wakeStatsNow.taps, musicOn: musicLikelyPlaying() ? 1 : 0 };
   if (screenTab >= 0) out.tab = screenTab;
+  // Wakes heard by a taught voice rather than the keyword listener, and how many voices are taught.
+  if (wakeStatsNow.voices > 0) { out.taughtVoices = wakeStatsNow.voices; out.voiceWakeCount = wakeStatsNow.voiceWakes; }
   if (wakeStatsNow.load !== null) out.wakeLoad = wakeStatsNow.load;
   if (wakeStatsNow.workerGap !== null) out.workerGapMs = Math.round(wakeStatsNow.workerGap);
   if (wakeStatsNow.rate) {

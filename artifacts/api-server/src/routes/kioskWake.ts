@@ -2,6 +2,7 @@ import { Router } from "express";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
 import { wakeKeywordLine, wakeTuning } from "../lib/wakeWord";
+import { wakeVoicesForScreen } from "../lib/wakeVoices";
 
 // What the wall screen listens for. The listening itself happens only on the
 // tablet: no audio comes here until the wake name is heard, and then it goes
@@ -15,6 +16,8 @@ router.get("/kiosk/voice/wake", requireKioskPairing, async (req, res) => {
     const settings = await getWakeSettings(getKioskScope(res).householdId);
     const keywords = settings.enabled && settings.wakeName ? wakeKeywordLine(settings.wakeName, settings.sensitivity) : null;
     const { lift, paths } = wakeTuning(settings.sensitivity);
+    // Taught voices (Settings → Voice): only the numbers each recording became, for this name, with no names or ids.
+    const voices = keywords && settings.wakeName ? await wakeVoicesForScreen(getKioskScope(res).householdId, settings.wakeName) : [];
     res.setHeader("Cache-Control", "no-store");
     res.json({
       enabled: keywords !== null,
@@ -23,6 +26,7 @@ router.get("/kiosk/voice/wake", requireKioskPairing, async (req, res) => {
       // How the tablet listens (only the "Eager" sensitivity changes these): fixed numbers, no household data.
       lift: keywords ? lift : 1,
       paths: keywords ? paths : 8,
+      voices,
       quietStart: settings.quietStart,
       quietEnd: settings.quietEnd,
     });

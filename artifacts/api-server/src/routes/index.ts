@@ -17,6 +17,7 @@ import webPushRouter from "./webPush";
 import meRouter from "./me";
 import authRouter from "./auth";
 import householdRouter from "./household";
+import wakeVoicesRouter from "./wakeVoices";
 import onboardingRouter from "./onboarding";
 import recipesRouter from "./recipes";
 import peopleRouter from "./people";
@@ -102,6 +103,7 @@ router.use(requireApprovedHousehold);
 // The owner's assistant, with its API key only (lib/agentAuth.ts).
 router.use(agentRouter);
 router.use(householdRouter);
+router.use(wakeVoicesRouter);
 router.use(kioskScreensRouter);
 router.use(tickerSettingsRouter);
 router.use(onboardingRouter);
