@@ -20,6 +20,7 @@
     "test:maintenance-canonicalization": "node ./test/run-test.mjs maintenance-canonicalization.test.ts",
     "test:todo-bulk-validation": "node ./test/run-test.mjs todo-bulk-validation.test.ts",
     "test:house-projects": "node ./test/run-test.mjs house-projects.integration.ts",
+    "test:maintenance-supplies": "node ./test/run-test.mjs maintenance-supplies.integration.ts",
     "test:todo-cleaners": "node ./test/run-test.mjs todo-cleaners.integration.ts",
     "test:store-management": "node ./test/run-test.mjs store-management.test.ts",
     "test:hatch-client": "node ./test/run-test.mjs hatch-client.test.ts",

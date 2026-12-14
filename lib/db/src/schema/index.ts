@@ -73,3 +73,4 @@ export * from "./homeSetup";
 export * from "./kioskTimerAlarms";
 export * from "./kioskTabletBattery";
 export * from "./kioskColoring";
+export * from "./maintenanceSupplies";

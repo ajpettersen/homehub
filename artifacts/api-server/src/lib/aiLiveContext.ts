@@ -1,5 +1,6 @@
 import { db } from "@workspace/db";
 import { MEAL_TYPE_ORDER } from "./mealPlanSlots";
+import { suppliesForAssistant, type SupplyScope } from "./maintenanceSupplies";
 import {
   choresTable,
   familyMembersTable,
@@ -66,6 +67,15 @@ export type LiveHouseholdSnapshot = {
     assigneeName: string | null;
     propertyName: string;
   }[];
+  /** Maintenance supplies on hand (filters, salt…); read-only for the assistant. */
+  supplies?: {
+    name: string;
+    partNumber: string | null;
+    quantity: number;
+    unit: string;
+    lowPoint: number | null;
+    propertyName: string | null;
+  }[];
 };
 
 /**
@@ -75,6 +85,7 @@ export type LiveHouseholdSnapshot = {
 export async function getLiveHouseholdSnapshot(
   propertyIds: number[],
   now = new Date(),
+  supplyScope?: SupplyScope,
 ): Promise<LiveHouseholdSnapshot> {
   const today = dateString(now);
   const weekStart = weekStartString(now);
@@ -136,7 +147,8 @@ export async function getLiveHouseholdSnapshot(
       .orderBy(choresTable.dueDate, choresTable.id),
   ]);
 
-  return { weekStart, meals, maintenance, chores };
+  const supplies = supplyScope ? await suppliesForAssistant(supplyScope) : [];
+  return { weekStart, meals, maintenance, chores, supplies };
 }
 
 export function formatLiveSnapshot(
@@ -173,6 +185,13 @@ export function formatLiveSnapshot(
     : "- (none)";
 
   const weekEnd = addDaysTo(snapshot.weekStart, 6);
+  const supplyLines = snapshot.supplies?.length
+    ? snapshot.supplies.map((supply) => {
+      const part = supply.partNumber && !supply.name.toLowerCase().includes(supply.partNumber.toLowerCase()) ? ` (${supply.partNumber})` : "";
+      const low = supply.lowPoint !== null && supply.quantity <= supply.lowPoint ? " — low" : "";
+      return `- ${supply.name}${part}: ${supply.quantity}${supply.unit ? ` ${supply.unit}` : ""}${formatProperty(supply.propertyName ?? "whole household")}${low}`;
+    }).join("\n")
+    : null;
 
   return `\nLive household snapshot (today is ${today}; this reflects the current real data, so trust it over anything said earlier in the conversation):
 Meals planned this week (${snapshot.weekStart} through ${weekEnd}):
@@ -186,5 +205,8 @@ ${upcomingLines}
 
 Active chores (not completed):
 ${choreLines}
-`;
+${supplyLines ? `
+Maintenance supplies on hand (counts are what the family last entered; to change one, they update it on the Maintenance page):
+${supplyLines}
+` : ""}`;
 }

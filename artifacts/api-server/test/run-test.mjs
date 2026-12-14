@@ -101,6 +101,7 @@ const allowedTests = new Set([
     "home-setup.test.ts",
     "home-setup-add.integration.ts",
     "house-projects.integration.ts",
+    "maintenance-supplies.integration.ts",
     "todo-cleaners.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {

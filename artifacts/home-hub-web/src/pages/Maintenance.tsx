@@ -29,6 +29,10 @@ import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { BulkAddMaintenance } from "@/components/maintenance/BulkAddMaintenance";
 import { QuickSetupButton, QuickSetupCard, SHORT_LIST } from "@/components/home-setup/QuickSetupLinks";
 import { RentalTurnovers } from "@/components/rentals/RentalTurnovers";
+import {
+  SuppliesSection, SupplyDoneDialog, SupplySuggestionPrompt, TaskSupplyControls, supplyNotice,
+} from "@/components/maintenance/MaintenanceSupplies";
+import { SupplyApiError, suppliesApi, useMaintenanceSupplies, type SupplyUpdate } from "@/lib/maintenanceSupplies";
 
 // ── category config ────────────────────────────────────────────────────────────
 
@@ -58,6 +62,8 @@ function TaskCard({
   onDueDateChange,
   updatingDueDate,
   busy,
+  supplyControls,
+  suggestion,
 }: {
   task: any;
   members: any[];
@@ -68,6 +74,10 @@ function TaskCard({
   onDueDateChange: (nextDueDate: string) => void;
   updatingDueDate: boolean;
   busy: boolean;
+  /** "Uses supply" in the details (Maintenance → Supplies). */
+  supplyControls?: React.ReactNode;
+  /** "Count filters for this?" under the title. */
+  suggestion?: React.ReactNode;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [dueDate, setDueDate] = useState(task.nextDueDate);
@@ -158,6 +168,8 @@ function TaskCard({
         </div>
       </div>
 
+      {suggestion}
+
       {expanded && (
         <div className="border-t border-border/50 px-4 py-3 bg-muted/20 space-y-3">
           <div className="flex items-start justify-between gap-3">
@@ -208,6 +220,8 @@ function TaskCard({
               })}
             </div>
           </div>
+
+          {supplyControls}
 
           <div onClick={e => e.stopPropagation()}>
             <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Next due date</p>
@@ -658,6 +672,22 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
   const [actionError, setActionError] = useState("");
   const [deletingTask, setDeletingTask] = useState<{ id: string; title: string } | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const supplies = useMaintenanceSupplies();
+  // Marking a task that uses a supply done asks "how many now?" first.
+  const [countingTask, setCountingTask] = useState<{ id: string; title: string } | null>(null);
+  const [countPending, setCountPending] = useState(false);
+  const [countError, setCountError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 10000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  const linkFor = (taskId: string) => {
+    const link = supplies.data?.links.find(l => l.taskId === taskId);
+    const supply = link ? supplies.data?.supplies.find(s => s.id === link.supplyId) : undefined;
+    return link && supply ? { link, supply } : null;
+  };
 
   const invalidate = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: getGetMaintenanceTasksQueryKey(maintenanceQuery) }),
@@ -667,6 +697,12 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
   const handleComplete = (id: string) => {
     if (completeTask.isPending) return;
     setActionError("");
+    const task = tasks?.find(candidate => candidate.id === id);
+    if (task && linkFor(id)) {
+      setCountError(null);
+      setCountingTask({ id, title: task.title });
+      return;
+    }
     setPendingTaskId(id);
     completeTask.mutate(
       { id, data: { completedBy: activeMember?.name ?? "Someone", completedOn: getLocalDateOnly(), timezone } },
@@ -676,6 +712,34 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
         onSettled: () => setPendingTaskId(null),
       }
     );
+  };
+
+  /** Done from the "how many now?" dialog: count null is Skip. */
+  const completeWithCount = async (count: number | null) => {
+    if (!countingTask || countPending) return;
+    setCountPending(true);
+    setCountError(null);
+    setPendingTaskId(countingTask.id);
+    try {
+      const result = await suppliesApi<{ supplyUpdate?: SupplyUpdate }>(`/maintenance-tasks/${countingTask.id}/complete`, {
+        method: "POST",
+        body: {
+          completedBy: activeMember?.name ?? "Someone",
+          completedOn: getLocalDateOnly(),
+          timezone,
+          ...(count !== null && { supplyCount: count }),
+        },
+      });
+      setCountingTask(null);
+      const text = supplyNotice(result.supplyUpdate);
+      if (text) setNotice(text);
+      await Promise.all([invalidate(), supplies.reload()]);
+    } catch (err) {
+      setCountError(err instanceof SupplyApiError ? err.message : "Could not complete that maintenance task. Please try again.");
+    } finally {
+      setCountPending(false);
+      setPendingTaskId(null);
+    }
   };
 
   const handleDelete = (id: string, title: string) => {
@@ -829,6 +893,11 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
         onDueDateChange={date => handleDueDateChange(task, date)}
         updatingDueDate={updatingDueDateId === task.id}
         busy={pendingTaskId === task.id}
+        supplyControls={<TaskSupplyControls taskId={task.id} propertyId={task.propertyId} data={supplies.data} reload={supplies.reload} />}
+        suggestion={(() => {
+          const offer = supplies.data?.suggestions.find(s => s.taskId === task.id);
+          return offer ? <SupplySuggestionPrompt suggestion={offer} propertyId={task.propertyId} reload={supplies.reload} /> : null;
+        })()}
       />
     );
   };
@@ -852,6 +921,12 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
 
   return (
     <div className={`space-y-6 ${!isEmbedded ? "animate-in fade-in duration-300" : ""}`}>
+      {notice && (
+        <div className="flex items-start justify-between gap-3 rounded-xl border border-primary/30 bg-primary/10 px-4 py-3 text-sm font-medium" role="status">
+          <span>{notice}</span>
+          <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="-m-1 rounded-lg p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
+        </div>
+      )}
       {actionError && !adding && !editingTaskId && (
         <div className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive" role="alert">
           {actionError}
@@ -1009,6 +1084,28 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
           )}
         </div>
       )}
+
+      {currentProperty && (
+        <SuppliesSection
+          data={supplies.data}
+          reload={supplies.reload}
+          property={currentProperty}
+          properties={properties ?? []}
+          tasks={tasks ?? []}
+          onNotice={setNotice}
+        />
+      )}
+
+      <SupplyDoneDialog
+        open={!!countingTask}
+        taskTitle={countingTask?.title ?? ""}
+        supply={countingTask ? linkFor(countingTask.id)?.supply ?? null : null}
+        uses={countingTask ? linkFor(countingTask.id)?.link.uses ?? 1 : 1}
+        pending={countPending}
+        error={countError}
+        onDone={count => void completeWithCount(count)}
+        onClose={() => setCountingTask(null)}
+      />
     </div>
   );
 }
