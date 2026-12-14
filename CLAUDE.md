@@ -493,15 +493,45 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   the above) or `claude`: Anthropic's Messages API through the official SDK,
   `claude-haiku-5-5` unless `VOICE_CLAUDE_MODEL=claude-sonnet-5-5`, needs
   `ANTHROPIC_API_KEY` (otherwise OpenAI, with a warning at start). Only the
-  model rounds differ: same `VOICE_AI_TOOLS` (strict; nullable types become
-  `anyOf`), cue words, quoted household data, OpenAI moderation, caps.
-  Claude can't be forced to call a tool on the newer models, so plain words
-  count as a general answer, and a refusal or a call cut off at
-  `max_tokens` never acts. Thinking is off and the tools + system prompt are
-  cached. The SDK needs `@opentelemetry/api` installed (a required peer the
+  model rounds differ; everything else is the shared loop in `voiceAi.ts`:
+  same `VOICE_AI_TOOLS` (strict; nullable types become `anyOf`), cue words,
+  read limit, answer-only lookups (`look_up_online` still runs on OpenAI's
+  web search), `say`'s kind and `expects_reply`, quoted household data,
+  OpenAI moderation, caps. `test:voice-brain-parity` runs the same scripted
+  cases through both brains and fails if they act or answer differently;
+  keep it passing when either side changes. Claude request: no `thinking`
+  field (adaptive, both models' default) with `effort: "low"` (Haiku 5.5
+  defaults to `medium`; low thinks little or not at all on simple asks,
+  which is what voice wants; Anthropic advises lowering effort over turning
+  thinking off, which can make a model skip or mistype a tool call, and
+  Sonnet 5.5 refuses `disabled`), `tool_choice: auto` (forcing a tool is
+  refused on Sonnet 5.5), `max_tokens` 2,000 (thinking counts toward it),
+  tools + system prompt cached (identical bytes every round; the system
+  prompt gets one extra line asking for `say`), assistant turns passed back
+  whole so thinking blocks stay valid, no retries. Where Claude can do what
+  OpenAI's forced tool use can't, it does less: plain words get the
+  strictest kind that fits (general; after an action, a report; after a
+  read, household; in a follow-up with nothing done, silence), and only a
+  normal stop (`tool_use`, `end_turn`) can act: a refusal, `max_tokens` or
+  any other stop never does. No refusal fallback: Haiku 5.5 has no
+  server-side one, and a declined request gets the fixed "ask a grown-up"
+  reply. The SDK needs `@opentelemetry/api` installed (a required peer the
   bundle leaves external), or the server won't start. The log line's
   `brain` says which answered. A Realtime speech-to-speech brain isn't
   built: it only saves time with a streaming `/command`, a bigger change.
+- **Switching to Claude** (owner + project manager): the owner adds
+  `ANTHROPIC_API_KEY` in Railway directly (never pasted in chat), then
+  `VOICE_BRAIN_LIVE=1 railway run --service homehub npx --yes pnpm@12.3.4
+  --filter @workspace/api-server run test:voice-brain-live` (about a dozen real
+  Haiku requests, well under a cent; prints each round's time, tokens and
+  cache reads, fails only on safety, and lists judgement calls as
+  "differs"), then set `VOICE_BRAIN=claude`. Compare `modelMs` on the
+  "Wall screen voice AI" log line before and after (OpenAI's AI round was
+  ~1.45 s typical, 1.2–2.7 s). A round that thinks long enough to pass
+  the 6 s round timeout falls back like any failed AI step, so watch for
+  those too. Worst case per request is 3 rounds of 2,000 output tokens
+  (about a third of a cent on Haiku; the daily caps still bound the total).
+  To undo, remove `VOICE_BRAIN`.
 - Follow-ups ("make it 15") use the last two exchanges, kept only in the
   server's memory for two minutes, never in the database or logs.
 - **Speed.** The household data the AI step reads (calendar, Spotify, Sonos,
