@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { formatDistanceToNowStrict } from "date-fns";
-import { Bell, CheckCheck, ChevronRight, CircleCheck } from "lucide-react";
+import { Bell, Check, CheckCheck, ChevronRight, CircleCheck } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
 
 /** One line of Home → Activity (GET /api/activity, routes/activity.ts). */
@@ -27,6 +27,8 @@ interface ActivityFeed {
   readAt: string;
   /** Anything in the history that isn't on Home. */
   hasEarlier: boolean;
+  /** One item can be marked read on its own (migration 0113 applied). */
+  canMarkItems?: boolean;
 }
 
 export const ACTIVITY_QUERY_KEY = ["household-activity"] as const;
@@ -50,6 +52,14 @@ async function markReadUpTo(upTo: string | null): Promise<void> {
   });
   if (!response.ok) throw new Error(`Mark read failed: ${response.status}`);
 }
+
+async function markItem(id: string, read: boolean): Promise<void> {
+  const response = await fetch(`/api/activity/${encodeURIComponent(id)}/read`, { method: read ? "POST" : "DELETE", credentials: "include" });
+  if (!response.ok) throw new Error(`Mark item failed: ${response.status}`);
+}
+
+/** How long "Undo" stays after one item is marked read. */
+const UNDO_MS = 6000;
 
 /** "just now", "5m", "3h", "2d": short enough for a phone row. */
 export function timeAgo(iso: string, now = Date.now()): string {
@@ -112,8 +122,46 @@ export function HomeActivity({ className = "" }: { className?: string }) {
     },
   });
 
-  const items = data?.items ?? [];
-  const unread = data?.unreadCount ?? 0;
+  // Items marked read one at a time: off Home at once, with a short Undo
+  // that brings back every one marked in the last few seconds. Per account
+  // (the server keeps it in household_activity_item_reads). Hidden by id and
+  // time, so a grouped item that grows meanwhile shows again.
+  const [hidden, setHidden] = useState<ReadonlyMap<string, string>>(new Map());
+  const [undo, setUndo] = useState<{ ids: string[]; failed?: boolean } | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(undoTimer.current), []);
+  const showUndo = (next: { ids: string[]; failed?: boolean } | null) => {
+    clearTimeout(undoTimer.current);
+    setUndo(next);
+    if (next) undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
+  };
+  const hide = (item: ActivityItem, on: boolean) => setHidden(before => {
+    const next = new Map(before);
+    if (on) next.set(item.id, item.at); else next.delete(item.id);
+    return next;
+  });
+  const markOne = (item: ActivityItem) => {
+    hide(item, true);
+    const ids = [...(undo && !undo.failed ? undo.ids : []), item.id];
+    showUndo({ ids });
+    markItem(item.id, true).catch(() => {
+      hide(item, false);
+      showUndo({ ids: [item.id], failed: true });
+    });
+  };
+  const undoAll = (ids: string[]) => {
+    showUndo(null);
+    setHidden(before => {
+      const next = new Map(before);
+      for (const id of ids) next.delete(id);
+      return next;
+    });
+    void Promise.allSettled(ids.map(id => markItem(id, false))).finally(() => void queryClient.invalidateQueries({ queryKey }));
+  };
+
+  const items = (data?.items ?? []).filter(item => hidden.get(item.id) !== item.at);
+  const unread = items.filter(item => item.unread).length;
+  const canMark = data?.canMarkItems === true;
   const shown = expanded ? items : items.slice(0, SHOWN_AT_FIRST);
 
   // Seen: once the card has been on screen a moment, what it shows is read
@@ -185,7 +233,9 @@ export function HomeActivity({ className = "" }: { className?: string }) {
         </div>
       ) : items.length === 0 ? (
         // Caught up: one quiet line, not an empty card.
-        data?.hasEarlier ? (
+        undo ? (
+          <div className="overflow-hidden rounded-2xl border border-border bg-card"><UndoLine undo={undo} onUndo={undoAll} first /></div>
+        ) : data?.hasEarlier ? (
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border border-border bg-card px-4 py-2 text-sm">
             <span className="inline-flex items-center gap-2 text-muted-foreground">
               <CircleCheck className="h-4 w-4 text-primary" aria-hidden /> You’re all caught up.
@@ -200,8 +250,11 @@ export function HomeActivity({ className = "" }: { className?: string }) {
       ) : (
         <div className="overflow-hidden rounded-2xl border border-border bg-card">
           <ul className="divide-y divide-border">
-            {shown.map(item => <ActivityRow key={item.id} item={item} />)}
+            {shown.map(item => (
+              <ActivityRow key={item.id} item={item} onDone={canMark && !item.needsAction ? () => markOne(item) : undefined} keepSpace={canMark} />
+            ))}
           </ul>
+          {undo && <UndoLine undo={undo} onUndo={undoAll} />}
           {items.length > SHOWN_AT_FIRST && (
             <button
               type="button"
@@ -221,9 +274,28 @@ export function HomeActivity({ className = "" }: { className?: string }) {
   );
 }
 
-export function ActivityRow({ item }: { item: ActivityItem }) {
+/** "Marked read. Undo" under the list, so the rows above never move under a second tap. */
+function UndoLine({ undo, onUndo, first = false }: { undo: { ids: string[]; failed?: boolean }; onUndo: (ids: string[]) => void; first?: boolean }) {
+  return (
+    <p className={`flex min-h-11 items-center justify-between gap-3 bg-muted/60 px-4 text-sm text-foreground ${first ? "" : "border-t border-border"}`} role="status">
+      {undo.failed ? "Couldn’t mark that read. Try again in a moment." : undo.ids.length > 1 ? `Marked ${undo.ids.length} read.` : "Marked read."}
+      {!undo.failed && (
+        <button type="button" onClick={() => onUndo(undo.ids)} className="min-h-10 rounded-lg px-2 font-semibold text-primary hover:bg-primary/10">
+          Undo
+        </button>
+      )}
+    </p>
+  );
+}
+
+/**
+ * One Activity line. With `onDone` (Home, not "Needs a look" items) it has a
+ * check button, and on a phone a swipe left does the same.
+ */
+export function ActivityRow({ item, onDone, keepSpace = false }: { item: ActivityItem; onDone?: () => void; keepSpace?: boolean }) {
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const body = (
-    <div className="flex min-h-14 items-center gap-3 px-4 py-2.5">
+    <div className={`flex min-h-14 items-center gap-3 py-2.5 pl-4 ${onDone ? "pr-2" : "pr-4"}`}>
       <span
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold shadow-[0_0_0_1px_rgba(0,0,0,0.15)]"
         style={personStyle(item.actorColor)}
@@ -249,12 +321,43 @@ export function ActivityRow({ item }: { item: ActivityItem }) {
       {item.link && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />}
     </div>
   );
-  if (!item.link) return <li>{body}</li>;
-  return (
-    <li>
-      <Link href={item.link} className="block hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
+  const main = item.link
+    ? (
+      <Link href={item.link} className="block min-w-0 flex-1 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
         {body}
       </Link>
+    )
+    : <div className="min-w-0 flex-1">{body}</div>;
+  // A "Needs a look" row has no check; keep its time and dot in line with the others.
+  if (!onDone) return keepSpace ? <li className="flex items-center">{main}<span className="mr-2 w-10 shrink-0" aria-hidden /></li> : <li>{main}</li>;
+  return (
+    <li
+      className="flex items-center"
+      onTouchStart={event => {
+        const touch = event.touches[0];
+        swipeStart.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
+      }}
+      onTouchEnd={event => {
+        const start = swipeStart.current;
+        const touch = event.changedTouches[0];
+        swipeStart.current = null;
+        if (!start || !touch) return;
+        const dx = touch.clientX - start.x;
+        if (dx < -70 && Math.abs(touch.clientY - start.y) < 30) onDone();
+      }}
+    >
+      {main}
+      <button
+        type="button"
+        onClick={onDone}
+        className="mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary [&:hover>span]:border-primary [&:hover>span]:bg-primary/10"
+        aria-label={`Mark read: ${item.mine ? "You" : item.actorName} ${item.text}`}
+        title="Mark read"
+      >
+        <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-border transition-colors">
+          <Check className="h-3.5 w-3.5" aria-hidden />
+        </span>
+      </button>
     </li>
   );
 }
