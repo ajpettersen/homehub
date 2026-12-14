@@ -62,7 +62,8 @@ export async function pickHouseholdWithRooms(
     // The stored system no longer on the account (reset, or speakers moved to a new system): any other is better.
     const missing = !all.includes(current);
     const earlier = goneSince.get(householdId);
-    if (!missing || earlier?.system !== current) goneSince.delete(householdId);
+    // A mark from long ago (the system came back, or looks stopped) is no confirmation: start over.
+    if (!missing || earlier?.system !== current || now - earlier.at > GONE_CONFIRM_MS + REPICK_EVERY_MS) goneSince.delete(householdId);
     if (missing && !goneSince.has(householdId)) goneSince.set(householdId, { system: current, at: now });
     const seenSince = goneSince.get(householdId)?.at ?? now;
     const storedGone = missing && now - seenSince >= GONE_CONFIRM_MS;

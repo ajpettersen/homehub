@@ -80,6 +80,11 @@ try {
   fakeState.emptyHouseholds = [EMPTY];
   assert.equal(await pickHouseholdWithRooms(37, session, gone, [], GONE_CONFIRM_MS + REPICK_EVERY_MS), null, "missing again counts as a first time");
   assert.equal((await pickHouseholdWithRooms(37, session, gone, [], GONE_CONFIRM_MS * 2 + REPICK_EVERY_MS))?.sonosHouseholdId, FAKE_HOUSEHOLD);
+  forgetHouseholdPick(37);
+  // Two odd answers far apart (days, with the system fine in between): the old mark doesn't count.
+  assert.equal(await pickHouseholdWithRooms(38, session, gone, [], 0), null, "missing once");
+  assert.equal(await pickHouseholdWithRooms(38, session, gone, [], 60 * 60_000), null, "an hour later is a new first time");
+  assert.equal((await pickHouseholdWithRooms(38, session, gone, [], 60 * 60_000 + GONE_CONFIRM_MS))?.sonosHouseholdId, FAKE_HOUSEHOLD, "confirmed 3 minutes after that");
   forgetHouseholdPick(33);
 
   // Two systems with rooms: the one whose speakers the relay found wins over a bigger one; else the bigger one.
