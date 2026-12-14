@@ -1483,7 +1483,13 @@ Things to know:
   and found the rooms (`how: "relay"`); it falls back to the cloud only when
   the play never reached the relay (`relay_offline` / `relay_not_sent`),
   never after a timeout (no double play). Room names said on screen come from
-  the Sonos account, not the relay. The APK's release key lives outside git
+  the Sonos account, not the relay, except while the Sonos cloud is busy or
+  down and no rooms are cached: then the wall screen and voice use the
+  relay's rooms as places (cleaned in `cleanRelayRooms`: no markup, links or
+  addresses; project manager approved 2026-12-14, PR #200). Sonos reads are
+  shared per household for 12 s and a 429 pauses the household for its
+  Retry-After (`test:sonos-state-limits`); a stored Sonos system counts as
+  gone only after two looks 3+ minutes apart (#201). The APK's release key lives outside git
   (`~/.homehub-keys/` on the owner's Mac, GitHub secrets
   `WALL_APP_KEYSTORE_B64` / `_PASSWORD`): this repo is public. Tests:
   `test:sonos-relay`, `test:sonos-ready`.
@@ -2338,6 +2344,26 @@ wallet money, reward approvals and kids' requests. Things to know:
   so the 30-day prune covers them. Not offered on "Needs a look" items:
   those leave when they're dealt with. Until 0113 is applied the button is
   hidden (`canMarkItems: false`) and the POST answers 503.
+
+## Home and the sidebar (signed-in app)
+
+Tidied at the owner's ask, 2026-12-14 (`pages/Dashboard.tsx`,
+`components/layout/Shell.tsx`). Home is for making lists and seeing what
+needs a parent:
+
+- Top to bottom: banners, the greeting, quick actions
+  (`components/home/HomeQuickActions.tsx`: add to the grocery list, add a
+  to-do, new to-do list, each a small form in place), rental cleanings,
+  Activity, **Today** (`components/calendar/HomeToday.tsx`: today's events
+  only; the week is on Calendar), cabin security, Ring and the thermostat
+  tiles (he changes the temperature from them; keep them on Home).
+- No summary tiles, "On the Menu" or "Tasks & Maintenance" any more.
+  Overdue maintenance is one row under Activity's "Needs a look"
+  (`needsLook` on `HomeActivity`), from the dashboard's own count.
+- The sidebar and phone tab bar have one **Kids** entry (chores, points,
+  wallet, alarms at `/kids`); `/chores` redirects there with its query.
+  **Teams** is gone from the app's nav (the fantasy teams are a wall-screen
+  thing); `/teams` redirects to Settings → Kids → Fantasy teams.
 
 ## Connections health ("sign in again")
 

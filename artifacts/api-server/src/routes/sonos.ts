@@ -148,7 +148,8 @@ router.get("/sonos/callback", async (req, res) => {
   } catch (err) {
     // Never the raw error: a database error's message holds the values it tried to save (the encrypted token).
     req.log.warn({ err: err instanceof SonosError ? { problem: err.problem, message: err.message } : { name: err instanceof Error ? err.name : "unknown" } }, "Sonos connection failed");
-    back("failed");
+    // Sonos asking HomeHub to slow down isn't a broken connection: the one already saved keeps working.
+    back(err instanceof SonosError && err.problem === "rate_limited" ? "busy" : "failed");
   }
 });
 

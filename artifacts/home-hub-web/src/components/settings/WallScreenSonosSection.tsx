@@ -20,6 +20,7 @@ const RESULTS: Record<string, { ok: boolean; text: string }> = {
   expired: { ok: false, text: "That took too long or was started somewhere else. Please try connecting again." },
   no_speakers: { ok: false, text: "That Sonos account doesn't have any speakers set up. Sign in with the account your speakers use." },
   failed: { ok: false, text: "Couldn't connect Sonos. Please try again." },
+  busy: { ok: false, text: "Sonos is busy and asked HomeHub to slow down. Wait a few minutes before trying again. If Sonos was already connected, it still is." },
 };
 
 /** Settings → Music → Sonos speakers: connect the household's Sonos so the screen can group rooms and control them. */

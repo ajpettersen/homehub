@@ -61,8 +61,10 @@ export function cleanRelayRooms(value: unknown): RelayRoom[] | null {
     if (rooms.length >= MAX_ROOMS) break;
     const room = raw as { uuid?: unknown; name?: unknown } | null;
     if (typeof room?.uuid !== "string" || !ROOM_UUID.test(room.uuid) || typeof room.name !== "string") continue;
-    const name = room.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 64);
-    if (!name || rooms.some(item => item.uuid === room.uuid)) continue;
+    // Shown on the wall screen and spoken while Sonos is busy (lib/kioskSonos.ts): the same cleaning as the
+    // relay's track titles, and never a link or an address a leaked relay token could put on the screen.
+    const name = room.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 64);
+    if (!name || /:\/\/|www\.|@|\.(com|net|org|io|co)\b/i.test(name) || rooms.some(item => item.uuid === room.uuid)) continue;
     rooms.push({ uuid: room.uuid, name });
   }
   return rooms;
