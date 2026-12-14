@@ -41,8 +41,8 @@ export interface HomeAnswers {
   water: Array<typeof WATER[number]>;
   outside: Array<typeof OUTSIDE[number]>;
   inside: Array<typeof INSIDE[number]>;
-  smokeDetectors: number;
-  coDetectors: number;
+  /** Combination smoke and carbon monoxide detectors: one count. */
+  detectors: number;
   extinguishers: boolean;
   vehicles: Vehicle[];
   /** Cabin only: lived in all year, or opened in spring and closed for winter. */
@@ -104,6 +104,18 @@ export function cleanName(raw: unknown, max: number): string {
   return raw.replace(/[<>{}[\]\\`]/g, "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim().slice(0, max).trim();
 }
 
+/**
+ * The combo smoke + CO detector count. Answers saved before the combo
+ * question had separate smoke and CO counts: the larger of the two.
+ */
+function detectorCount(input: Record<string, unknown>, fallback: number): number {
+  if (Object.prototype.hasOwnProperty.call(input, "detectors")) return count(input.detectors, fallback, MAX_DETECTORS);
+  const older = [input.smokeDetectors, input.coDetectors]
+    .map(value => count(value, -1, MAX_DETECTORS))
+    .filter(value => value >= 0);
+  return older.length ? Math.max(...older) : fallback;
+}
+
 /** What a home starts with before anyone answers: the common case, so most taps are "Next". */
 export function defaultHomeAnswers(propertyType: string, climate: { winters: Winters; southern: boolean }): HomeAnswers {
   const homeType: HomeType = propertyType === "cabin" ? "cabin" : "house";
@@ -120,8 +132,7 @@ export function defaultHomeAnswers(propertyType: string, climate: { winters: Win
     water: homeType === "cabin" ? ["well", "septic"] : [],
     outside: homeType === "cabin" ? (cold ? ["gutters", "snow"] : ["gutters"]) : ["gutters", "lawn", "garageDoor", ...(cold ? ["snow" as const] : [])],
     inside: homeType === "cabin" ? ["woodStove"] : ["dishwasher", "washer", "dryer", "rangeHood"],
-    smokeDetectors: homeType === "cabin" ? 2 : 4,
-    coDetectors: homeType === "cabin" ? 1 : 2,
+    detectors: homeType === "cabin" ? 2 : 4,
     extinguishers: true,
     vehicles: [],
     cabinUse: "yearRound",
@@ -155,8 +166,7 @@ export function cleanHomeAnswers(raw: unknown, fallback: HomeAnswers): HomeAnswe
     water: has("water") ? someOf(input.water, WATER) : fallback.water,
     outside: has("outside") ? someOf(input.outside, OUTSIDE) : fallback.outside,
     inside: has("inside") ? someOf(input.inside, INSIDE) : fallback.inside,
-    smokeDetectors: count(input.smokeDetectors, fallback.smokeDetectors, MAX_DETECTORS),
-    coDetectors: count(input.coDetectors, fallback.coDetectors, MAX_DETECTORS),
+    detectors: detectorCount(input, fallback.detectors),
     extinguishers: typeof input.extinguishers === "boolean" ? input.extinguishers : fallback.extinguishers,
     vehicles,
     cabinUse: oneOf(input.cabinUse, CABIN_USE, fallback.cabinUse),
