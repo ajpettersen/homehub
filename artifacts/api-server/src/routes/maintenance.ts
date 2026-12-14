@@ -22,8 +22,10 @@ import { cleanSupplyCount, recordSupplyCount } from "../lib/maintenanceSupplies"
 import { recordForAccount } from "../lib/householdActivity";
 import {
   AgentSyncNeedsMigration,
+  EXTERNAL_ID_FORBIDDEN,
   EXTERNAL_ID_RULE,
   ExternalIdTaken,
+  mayWriteExternalIds,
   cleanExternalId,
   externalIdsFor,
   findByExternalId,
@@ -266,6 +268,10 @@ router.post("/maintenance-tasks", async (req, res) => {
       res.status(400).json({ error: EXTERNAL_ID_RULE });
       return;
     }
+    if (externalId !== undefined && !mayWriteExternalIds(req, scope)) {
+      res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
+      return;
+    }
     if (!title || typeof title !== "string" || !propertyId || !category) {
       res.status(400).json({ error: "title, propertyId, and category are required" });
       return;
@@ -404,6 +410,10 @@ router.put("/maintenance-tasks/:id", async (req, res) => {
     const externalId = cleanExternalId(req.body?.externalId);
     if (externalId === false) {
       res.status(400).json({ error: EXTERNAL_ID_RULE });
+      return;
+    }
+    if (externalId !== undefined && !mayWriteExternalIds(req, scope)) {
+      res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
       return;
     }
 

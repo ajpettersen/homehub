@@ -12,8 +12,11 @@
  * throws AgentSyncNeedsMigration (routes answer 503), and reading an external
  * id quietly gives none, so the app's own pages keep working.
  */
+import type { Request } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "@workspace/db";
+import { isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
+import type { PropertyAuthorizationScope } from "./propertyAuthorization";
 
 type Executor = Pick<typeof db, "execute">;
 
@@ -60,6 +63,16 @@ export function cleanExternalId(value: unknown): string | null | undefined | fal
   if (trimmed.length > EXTERNAL_ID_MAX || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
   return trimmed;
 }
+
+/**
+ * Who may set, change or clear an external id: the assistant's key, or a
+ * parent. A kid's or cleaner's login could otherwise claim or clear one and
+ * send the assistant's next sync to the wrong row or make a duplicate.
+ */
+export function mayWriteExternalIds(req: Request, scope: PropertyAuthorizationScope): boolean {
+  return req.homehubAgent === true || isApprovedLinkedAdultScope(scope);
+}
+export const EXTERNAL_ID_FORBIDDEN = "Only a parent (or the assistant's API key) can set externalId";
 
 export const EXTERNAL_ID_RULE = `externalId must be text of 1 to ${EXTERNAL_ID_MAX} characters (or null to remove it)`;
 

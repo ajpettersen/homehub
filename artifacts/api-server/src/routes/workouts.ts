@@ -35,8 +35,10 @@ import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middle
 import { parseRecipeImage } from "./ai";
 import {
   AgentSyncNeedsMigration,
+  EXTERNAL_ID_FORBIDDEN,
   EXTERNAL_ID_RULE,
   ExternalIdTaken,
+  mayWriteExternalIds,
   cleanExternalId,
   externalIdsFor,
   findByExternalId,
@@ -318,6 +320,7 @@ router.post("/workouts", async (req, res) => {
   if (completedAt === "bad") return badRequest(res, "completedAt must be a time that has already happened");
   try {
     const scope = getApprovedHouseholdScope(res);
+    if (externalId !== undefined && !mayWriteExternalIds(req, scope)) return res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
     const members = await validateAdultIds(db, participantIds, scope.householdId);
     if (!members) return badRequest(res, "Every participant must be a unique active adult in this household");
     const workout = await db.transaction(async tx => {
@@ -384,6 +387,7 @@ router.put("/workouts/:id", async (req, res) => {
     }
     const externalId = cleanExternalId(req.body?.externalId);
     if (externalId === false) return badRequest(res, EXTERNAL_ID_RULE);
+    if (externalId !== undefined && !mayWriteExternalIds(req, scope)) return res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
     const replacementMembers = parsed.data.participantIds
       ? await validateAdultIds(db, parsed.data.participantIds, scope.householdId)
       : null;
@@ -430,13 +434,18 @@ router.put("/workouts/:id", async (req, res) => {
           memberId: member.id,
         })));
       }
-      const [row] = await tx.update(workoutsTable).set({
+      const changes = {
         ...(parsed.data.title !== undefined ? { title: parsed.data.title.trim() } : {}),
         ...(workoutDate ? { workoutDate } : {}),
         ...(parsed.data.durationMinutes !== undefined ? { durationMinutes: parsed.data.durationMinutes } : {}),
         ...(parsed.data.notes !== undefined ? { notes: parsed.data.notes } : {}),
         ...(replacementMembers ? { memberId: members[0].id } : {}),
-      }).where(eq(workoutsTable.id, workoutId)).returning();
+      };
+      // Sending only externalId (or nothing) still writes the row, so its
+      // updated_at moves and the change feed sees it.
+      const [row] = await tx.update(workoutsTable)
+        .set(Object.keys(changes).length > 0 ? changes : { title: locked.workout.title })
+        .where(eq(workoutsTable.id, workoutId)).returning();
       if (externalId !== undefined) await setExternalId(tx, scope.householdId, "workout", workoutId, externalId);
       return row;
     });
@@ -529,6 +538,7 @@ router.post("/workout-sessions", async (req, res) => {
   try {
     Intl.DateTimeFormat(undefined, { timeZone: parsed.data.scheduledTimezone });
     const scope = getApprovedHouseholdScope(res);
+    if (externalId !== undefined && !mayWriteExternalIds(req, scope)) return res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
     const members = await validateAdultIds(db, parsed.data.participantIds, scope.householdId);
     if (!members) return badRequest(res, "Every participant must be a unique active adult in this household");
     const workout = await db.transaction(async tx => {
@@ -911,6 +921,7 @@ router.put("/workout-sessions/by-external-id/:externalId", async (req, res) => {
   }
   try {
     const scope = getApprovedHouseholdScope(res);
+    if (!mayWriteExternalIds(req, scope)) return res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
     const members = await validateAdultIds(db, participantIds, scope.householdId);
     if (!members) return badRequest(res, "Every participant must be a unique active adult in this household");
     const memberIds = members.map(member => member.id);

@@ -60,14 +60,20 @@ try {
     INSERT INTO properties (id, household_id, name) VALUES (1, 1, 'Main House'), (2, 1, 'Cabin'), (3, 2, 'Next door');
     INSERT INTO user_profiles (clerk_id, household_id, role, is_admin, linked_family_member_id) VALUES
       ('user_owner', 1, 'family', true, 1), ('user_emily', 1, 'family', false, 2),
-      ('user_neighbor', 2, 'family', true, 10);
+      ('user_neighbor', 2, 'family', true, 10), ('user_kid', 1, 'family', false, 3);
     INSERT INTO user_credentials (clerk_id, email) VALUES
-      ('user_owner', '${OWNER_EMAIL}'), ('user_emily', 'emily@agent-test.example'), ('user_neighbor', 'n@agent-test.example');
+      ('user_owner', '${OWNER_EMAIL}'), ('user_emily', 'emily@agent-test.example'), ('user_neighbor', 'n@agent-test.example'),
+      ('user_kid', 'kid@agent-test.example');
   `);
   const cookieToken = crypto.randomBytes(32).toString("base64url");
   await admin.query(
     `INSERT INTO user_sessions (token_hash, clerk_id, expires_at) VALUES ($1, 'user_owner', now() + interval '1 day')`,
     [crypto.createHash("sha256").update(cookieToken).digest("hex")],
+  );
+  const kidToken = crypto.randomBytes(32).toString("base64url");
+  await admin.query(
+    `INSERT INTO user_sessions (token_hash, clerk_id, expires_at) VALUES ($1, 'user_kid', now() + interval '1 day')`,
+    [crypto.createHash("sha256").update(kidToken).digest("hex")],
   );
 
   // --- The app, on that schema ---------------------------------------------------
@@ -75,7 +81,7 @@ try {
   process.env.DATABASE_URL = `${baseUrl}${separator}options=${encodeURIComponent(`-c search_path=${schema}`)}`;
   // Production mode: no dev-preview sign-in, and plain JSON logs (silenced).
   process.env.NODE_ENV = "production";
-  process.env.LOG_LEVEL = "silent";
+  process.env.LOG_LEVEL = process.env.AGENT_TEST_LOG ?? "silent";
   process.env.HOMEHUB_AGENT_API_KEY = KEY;
   process.env.HOMEHUB_AGENT_ACCOUNT_EMAIL = OWNER_EMAIL;
   const { default: app } = await import("../src/app");
@@ -91,6 +97,7 @@ try {
     const headers: Record<string, string> = {};
     if (auth === "key") headers.authorization = `Bearer ${KEY}`;
     else if (auth === "cookie") headers.cookie = `homehub_session=${cookieToken}`;
+    else if (auth === "kid") headers.cookie = `homehub_session=${kidToken}`;
     else if (auth !== "none") headers.authorization = auth;
     if (body !== undefined) headers["content-type"] = "application/json";
     const response = await fetch(`${base}${url}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -130,6 +137,7 @@ try {
     ["POST", "/auth/change-password"], ["GET", "/kiosk/summary"], ["POST", "/spotify/player/token"],
     ["PUT", "/admin/users/user_emily"], ["POST", "/me/household-invites"], ["POST", "/household/kiosk-pair"],
     ["PUT", "/household/kiosk-exit-pin"], ["DELETE", "/family-members/2"], ["GET", "/KIOSK/summary/"],
+    ["POST", "/ring/view"], ["POST", "/thermostats/change"], ["POST", "/ai/chat"], ["DELETE", "/properties/2"], ["GET", "/babysitter"],
   ]) {
     ok(await call(method, url, method === "GET" ? undefined : {}), 403, `${method} ${url} with the key`);
   }
@@ -165,6 +173,11 @@ try {
   assert.equal(logged.workoutDate, "2026-12-10");
   ok(await call("POST", "/workouts", { participantIds: ["2"], title: "Other", workoutDate: "2026-12-11", externalId: "harper-upper-1210" }), 409, "a taken external id");
   ok(await call("POST", "/workouts", { participantIds: ["3"], title: "Kid", workoutDate: "2026-12-11" }), 400, "workouts are for adults");
+  // Only a parent or the key sets external ids: a kid's login can't claim or clear one.
+  ok(await call("POST", "/workouts", { participantIds: ["1"], title: "Kid's try", workoutDate: "2026-12-11", externalId: "harper-claimed" }, "kid"), 403, "a kid sets an external id");
+  ok(await call("PUT", `/workouts/${logged.id}`, { externalId: null }, "kid"), 403, "a kid clears an external id");
+  ok(await call("PUT", "/workout-sessions/by-external-id/harper-claimed", { participantIds: ["1"], title: "x", workoutDate: "2026-12-11" }, "kid"), 403, "a kid upserts");
+  ok(await call("PUT", `/workouts/${logged.id}`, { externalId: "harper-upper-1210" }, "cookie"), 200, "the owner's own sign-in can");
   let found = ok(await call("GET", "/workout-sessions/by-external-id/harper-upper-1210"), 200, "by external id");
   assert.equal(found.id, logged.id);
   assert.deepEqual(found.exercises.map((e: any) => [e.name, e.sets, e.reps, e.weightLbs, e.durationSeconds, e.notes]),

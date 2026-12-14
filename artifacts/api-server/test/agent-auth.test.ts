@@ -29,7 +29,7 @@ import { cleanExternalId, decodeCursor, encodeCursor, parseSince } from "../src/
 import { LOG_REDACT_PATHS } from "../src/lib/logRedaction";
 import { serializeRequestForLog } from "../src/lib/requestLogging";
 
-const KEY = "k".repeat(31) + "Z"; // 32 characters
+const KEY = "0123456789abcdef0123456789abcdef"; // 32 characters, 16 different
 const EMAIL = "owner@example.test";
 
 // --- Off unless both variables are right --------------------------------------
@@ -38,6 +38,9 @@ assert.equal(readAgentConfig({ HOMEHUB_AGENT_API_KEY: KEY }), null, "no account:
 assert.equal(readAgentConfig({ HOMEHUB_AGENT_ACCOUNT_EMAIL: EMAIL }), null, "no key: off");
 assert.equal(readAgentConfig({ HOMEHUB_AGENT_API_KEY: KEY.slice(1), HOMEHUB_AGENT_ACCOUNT_EMAIL: EMAIL }), null, "31 characters: off");
 assert.equal(readAgentConfig({ HOMEHUB_AGENT_API_KEY: "   ", HOMEHUB_AGENT_ACCOUNT_EMAIL: EMAIL }), null);
+assert.equal(readAgentConfig({ HOMEHUB_AGENT_API_KEY: "k".repeat(64), HOMEHUB_AGENT_ACCOUNT_EMAIL: EMAIL }), null, "a repeated character: off");
+assert.equal(readAgentConfig({ HOMEHUB_AGENT_API_KEY: "abcdefghijk".repeat(4), HOMEHUB_AGENT_ACCOUNT_EMAIL: EMAIL }), null, "11 different characters: off");
+assert.ok(readAgentConfig({ HOMEHUB_AGENT_API_KEY: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", HOMEHUB_AGENT_ACCOUNT_EMAIL: EMAIL }), "openssl rand -hex 32 is fine");
 assert.equal(readAgentConfig({ HOMEHUB_AGENT_API_KEY: KEY, HOMEHUB_AGENT_ACCOUNT_EMAIL: "not-an-email" }), null);
 assert.equal(AGENT_KEY_MIN_LENGTH, 32);
 const config = readAgentConfig({ HOMEHUB_AGENT_API_KEY: KEY, HOMEHUB_AGENT_ACCOUNT_EMAIL: " Owner@Example.TEST " });
@@ -84,6 +87,9 @@ for (const [method, url] of [
   ["GET", "/KIOSK/summary"], ["GET", "/kiosk/summary/"], ["GET", "//kiosk//summary"],
   ["GET", "/%6Biosk/summary"], ["POST", "/Auth/Change-Password/"], ["POST", "/spotify/player/token?x=1"],
   ["HEAD", "/auth/session"], ["GET", "/%E0%A4%A"],
+  ["POST", "/ring/view"], ["POST", "/ring/still"], ["PUT", "/ring/cameras/abc"], ["PUT", "/ring/wall-settings"], ["GET", "/ring/events"],
+  ["POST", "/thermostats/change"], ["POST", "/ai/chat"], ["GET", "/ai/memories"], ["POST", "/ai/workout-week-plan"],
+  ["DELETE", "/properties/2"], ["GET", "/babysitter"], ["PUT", "/babysitter"],
 ]) {
   assert.ok(denied(method, url), `${method} ${url} should be refused`);
 }
@@ -92,6 +98,7 @@ for (const [method, url] of [
   ["PUT", "/workout-sessions/by-external-id/abc"], ["POST", "/maintenance-tasks/3/complete"],
   ["DELETE", "/todo-items/9"], ["GET", "/agent/changes"], ["GET", "/spotify/player"],
   ["GET", "/household/members/merge-preview"], ["GET", "/kiosk-ish"], ["GET", "/authors"],
+  ["GET", "/properties"], ["PUT", "/properties/2"], ["GET", "/thermostats"], ["GET", "/aisles"],
 ]) {
   assert.ok(!denied(method, url), `${method} ${url} should be allowed`);
 }
@@ -110,7 +117,6 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "GET /ecobee/connection": "read only status, no token",
   "GET /honeywell/connection": "read only status, no token",
   "GET /simplisafe/connection": "read only status, no token",
-  "GET /ring/connection": "read only status, no token",
   "GET /hatch/connection": "read only status, no token",
   "GET /fantasy/account": "read only status, no cookies",
   "GET /fantasy/account/leagues": "read only",
@@ -139,8 +145,6 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "PUT /household/kiosk-calendar-series/:key": "wall screen settings",
   "PUT /household/kiosk-calendar-sorting/events/:key": "wall screen settings",
   "POST /maintenance-supplies/:id/shopping-list": "maintenance supplies",
-  "POST /ai/shopping-list": "the assistant's grocery helper",
-  "PUT /ring/cameras/:key": "which cameras the wall screen shows, as the owner can in Settings",
 };
 const routesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/routes");
 const routes = new Set<string>();
@@ -281,12 +285,18 @@ for (const entry of [result, await run(on, "GET", "/workouts", `Bearer ${KEY}`),
   assert.deepEqual(Object.keys(entry.logs[0].obj).sort(), ["agent", "method", "route", "status"]);
 }
 
-// 20 wrong keys stop every key request, the right one too, for 15 minutes.
+// Off, wrong and no account all say the same, so strangers can't tell which.
+assert.deepEqual((await run(off, "GET", "/workouts", `Bearer ${KEY}`)).res.body, (await run(on, "GET", "/workouts", "Bearer nope")).res.body);
+assert.deepEqual((await run(noAccount, "GET", "/workouts", `Bearer ${KEY}`)).res.body, (await run(on, "GET", "/workouts", "Bearer nope")).res.body);
+
+// After 20 wrong keys, wrong keys get 429 for 15 minutes; the right key still works.
 resetAgentLimits();
 for (let i = 0; i < AGENT_LIMITS.maxFailures; i += 1) await run(on, "GET", "/workouts", `Bearer wrong-${i}`);
-result = await run(on, "GET", "/workouts", `Bearer ${KEY}`);
+result = await run(on, "GET", "/workouts", "Bearer wrong-again");
 assert.equal(result.res.statusCode, 429);
 assert.equal(result.res.headers["Retry-After"], "900");
+result = await run(on, "GET", "/workouts", `Bearer ${KEY}`);
+assert.equal(result.passed, true, "a stranger can't lock the right key out");
 resetAgentLimits();
 
 // --- Logs ---------------------------------------------------------------------------

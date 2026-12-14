@@ -5,7 +5,8 @@
  * account named by HOMEHUB_AGENT_ACCOUNT_EMAIL, exactly like that account's
  * own cookie session, except for the routes in AGENT_DENY_LIST.
  *
- * Off unless both variables are set, the key is at least 32 characters, and
+ * Off unless both variables are set, the key is at least 32 characters (12
+ * or more different ones, so a typed or repeated string isn't accepted), and
  * the email belongs to an approved household admin linked to a parent. Off
  * means a Bearer request is refused (401); cookie sign-in never changes.
  *
@@ -32,6 +33,7 @@ declare global {
 }
 
 export const AGENT_KEY_MIN_LENGTH = 32;
+export const AGENT_KEY_MIN_DISTINCT = 12;
 /** Longer than any sane key; hashing a 16 KB header is still cheap, but there's no reason to. */
 const AGENT_KEY_MAX_LENGTH = 512;
 /** Who the feed says made a change with the key. */
@@ -48,6 +50,8 @@ export function readAgentConfig(env: NodeJS.ProcessEnv = process.env): AgentConf
   const key = env.HOMEHUB_AGENT_API_KEY?.trim() ?? "";
   const accountEmail = env.HOMEHUB_AGENT_ACCOUNT_EMAIL?.trim().toLowerCase() ?? "";
   if (key.length < AGENT_KEY_MIN_LENGTH || key.length > AGENT_KEY_MAX_LENGTH) return null;
+  // A typed or repeated key ("aaaa…") isn't a key: `openssl rand -hex 32` has 16 or so distinct characters.
+  if (new Set(key).size < AGENT_KEY_MIN_DISTINCT) return null;
   if (!accountEmail || !accountEmail.includes("@")) return null;
   return { keyDigest: digest(key), accountEmail };
 }
@@ -105,6 +109,13 @@ export const AGENT_DENY_LIST: DenyRule[] = [
   { path: "/ring/connection", prefix: true, methods: WRITES, why: "a stored third-party login" },
   { path: "/hatch/connection", prefix: true, methods: WRITES, why: "a stored third-party login" },
   { path: "/fantasy/account", prefix: true, methods: WRITES, why: "a stored third-party login" },
+  // Beyond sign-in, things CLAUDE.md already says need the owner's yes for a
+  // new channel, cost money per call, or quietly change someone's access.
+  { path: "/ring", prefix: true, why: "cameras: live view, stills and which ones the wall screen shows" },
+  { path: "/thermostats/change", why: "changing a thermostat needs the owner's yes for any new channel" },
+  { path: "/ai", prefix: true, why: "paid AI calls, and the owner's private AI memories and chats" },
+  { path: "/properties", prefix: true, methods: ["DELETE"], why: "deleting a home removes a cleaner's access to it" },
+  { path: "/babysitter", prefix: true, why: "door and alarm codes" },
 ];
 
 /** Exceptions to a deny rule above (exact path and method). */
@@ -142,9 +153,9 @@ export function agentDenyRule(method: string, path: string): DenyRule | "undecod
 // ---------------------------------------------------------------------------
 // Limits, in memory like lib/signInLimits.ts (a restart clears them). Wrong
 // keys are counted across everyone, never per address (see CLAUDE.md, "Don't
-// gate it by visitor IP address"): 20 wrong keys in 15 minutes and every key
-// request, right or wrong, waits out the rest of that window. A right key may
-// make 120 requests a minute and 5,000 a day.
+// gate it by visitor IP address"): after 20 wrong keys in 15 minutes, wrong
+// keys get 429 for the rest of that window (the right key still works). A
+// right key may make 120 requests a minute and 5,000 a day.
 
 const FAILURE_WINDOW_MS = 15 * 60_000;
 const MAX_FAILURES = 20;
@@ -213,6 +224,8 @@ export async function resolveAgentAccount(email: string, now = Date.now()): Prom
 // ---------------------------------------------------------------------------
 // The middleware, mounted on /api after the cookie sign-in (app.ts).
 
+const WRONG_KEY = "That API key isn't right.";
+
 function refuse(res: Response, status: number, error: string): void {
   res.status(status).json({ error });
 }
@@ -259,15 +272,19 @@ export function createAgentKeyAuth(options: {
       }
     });
 
+    // One answer for off, wrong and no account, so a stranger can't tell
+    // whether key sign-in is set up.
     const config = readConfig();
-    if (!config) return refuse(res, 401, "API key sign-in is off.");
-    if (agentKeyLocked()) {
-      res.setHeader("Retry-After", "900");
-      return refuse(res, 429, "Too many wrong API keys. Try again in 15 minutes.");
-    }
+    if (!config) return refuse(res, 401, WRONG_KEY);
+    // The key is checked first (constant time, cheap): during a lock only
+    // wrong keys are refused, so a stranger's junk can't lock the right one out.
     if (token === null || !agentKeyMatches(token, config.keyDigest)) {
+      if (agentKeyLocked()) {
+        res.setHeader("Retry-After", "900");
+        return refuse(res, 429, "Too many wrong API keys. Try again in 15 minutes.");
+      }
       recordAgentKeyFailure();
-      return refuse(res, 401, "That API key isn't right.");
+      return refuse(res, 401, WRONG_KEY);
     }
     if (!agentRequestAllowed()) {
       res.setHeader("Retry-After", "60");
@@ -281,7 +298,7 @@ export function createAgentKeyAuth(options: {
       req.log?.error({ errName: (err as Error)?.name }, "Couldn't look up the API key's account");
       return refuse(res, 500, "Internal server error");
     }
-    if (!clerkId) return refuse(res, 401, "API key sign-in is off.");
+    if (!clerkId) return refuse(res, 401, WRONG_KEY);
 
     const denied = agentDenyRule(req.method, req.path);
     if (denied) return refuse(res, 403, "The API key can't do that. Use the HomeHub app.");
