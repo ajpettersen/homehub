@@ -53,6 +53,7 @@ import { HomePillButton, usePopupsShowing, KioskPopups } from "@/components/kios
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
 import { leavePill, leavePopups, rainPopups, routinePill, routinePopups, thermostatPill, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
+import { KioskTicker, TICKER_HEIGHT, tickerItems } from "@/components/kiosk/KioskTicker";
 import { KioskFrame, useFrameSleep } from "@/components/kiosk/KioskFrame";
 import { frameScheduledNow, type KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
@@ -711,7 +712,7 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false, pills }: {
   summary: KioskSummary; now: Date;
   /** Small pills for things still going on (the bus, a routine, a thermostat): top right, or bottom right when the "Kiosk mode" label is up there. */
   pills?: React.ReactNode;
-  /** Landscape: the fading "Kiosk mode" label lives on the hero's empty right side. */
+  /** The fading "Kiosk mode" label lives on the hero's empty right side (Home, every shape). */
   modeLabel?: boolean;
   /** A fixed height (portrait with cards to fill); otherwise it takes whatever Home has left. */
   height?: number;
@@ -1167,7 +1168,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   // The "now" strip (what to wear, mornings and evenings) comes first, above everything.
   // What to wear moves onto the school morning card while it's up.
   // A weather alert ("breaking news", components/kiosk/KioskWeatherAlert.tsx) goes first in the same top band,
-  // and leaves one "now" line under it. A news ticker can later take the alert's place in the band while none is up.
+  // and leaves one "now" line under it. The news ticker takes the alert's place in the band while none is up.
   const weatherAlerts = activeWeatherAlerts(summary.weatherAlerts, now);
   const weatherAlertShowing = weatherAlerts.length > 0;
   // A short screen (a 1024×768 laptop, say) can't spare the band's full height: the Today card and the clock's
@@ -1178,8 +1179,13 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   const nowMax = weatherAlertShowing ? (shortHome ? 0 : 1) : shortHome ? 1 : HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"];
   const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, nowMax)
     .filter(item => !(morning?.wear && item.key === "wear:today"));
-  const stripHeight = alertHeight > 0
-    ? alertHeight + (nowItems.length > 0 ? homeNowHeight(nowItems.length, 8) : 0) + HOME_GAP
+  // The news ticker (components/kiosk/KioskTicker.tsx; its lines come with the summary) takes the alert's place in
+  // the band while no alert is up, and steps aside (`hidden`) while one is: the band holds one of them, never both.
+  const tickerLines = tickerItems(summary as unknown as { ticker?: { items?: unknown } | null });
+  const tickerHeight = !weatherAlertShowing && tickerLines.length ? TICKER_HEIGHT[compact ? "compact" : "normal"] : 0;
+  const bandTop = alertHeight || tickerHeight;
+  const stripHeight = bandTop > 0
+    ? bandTop + (nowItems.length > 0 ? homeNowHeight(nowItems.length, 8) : 0) + HOME_GAP
     : homeNowHeight(nowItems.length, HOME_GAP);
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - stripHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileItems = homeTileItems({
@@ -1361,9 +1367,10 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     <div className={`flex h-full flex-col ${compact ? "pt-0" : "pt-1"}`}>
       <div ref={ref} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
         {thermostatsView}
-        {!thermostatsView && measured && (weatherAlertShowing || nowItems.length > 0) && (
+        {!thermostatsView && measured && (bandTop > 0 || nowItems.length > 0) && (
           <div className="flex shrink-0 flex-col gap-2">
             {weatherAlertShowing && <WeatherAlertBanner alerts={weatherAlerts} now={now} compact={compact || shortHome} />}
+            {tickerLines.length > 0 && <KioskTicker items={tickerLines} hidden={weatherAlertShowing} size={compact ? "compact" : "normal"} />}
             <HomeNowStrip items={nowItems} glass={GLASS} defaultTone={TONES.primary} />
           </div>
         )}
@@ -1385,7 +1392,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
           </>
         ) : (
           <>
-            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} modeLabel={shape.wide} pills={pills} />
+            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} modeLabel pills={pills} />
             {timerGrid}
             {forecast}
             {/* The cards sit at the bottom; with a fixed clock (portrait) the photo shows between. */}
@@ -2349,8 +2356,9 @@ export default function Kiosk() {
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
       {/* Snow or rain falling behind Home's cards while it's snowing or raining now (Settings → Wall screen → Snow and rain). */}
       {tab === "home" && !morningShowing && <WeatherEffect code={summary.weather?.code} enabled={summary.weatherEffects !== false} dark={isDark} />}
-      {/* Floats over the top and fades away a few seconds after a tap: the screen is full-bleed. */}
-      {!(tab === "home" && shape.wide) && <KioskModeBar exitHint={!!onExit} />}
+      {/* Floats over the top and fades away a few seconds after a tap: the screen is full-bleed. Home draws
+          its own in the clock's corner (every shape), so it never sits over the ticker at the top. */}
+      {tab !== "home" && <KioskModeBar exitHint={!!onExit} />}
       {/* Home draws its own, bigger clock and weather. One slim line on a
           landscape or short screen while reminders or timers are pinned, so
           the tab keeps its room. */}

@@ -1,6 +1,6 @@
 import { Link, useLocation, useSearch } from "wouter";
 import { personStyle } from "@/lib/personColors";
-import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, ListChecks, Trophy, Music, MoreHorizontal, Sparkles, X, type LucideIcon } from "lucide-react";
+import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, ListChecks, Trophy, Music, MoreHorizontal, Sparkles, X, Contact, type LucideIcon } from "lucide-react";
 import { openWallScreen } from "@/lib/wallScreen";
 import { MusicPlayer } from "@/components/music/MusicPlayer";
 import { AssistantDock } from "@/components/assistant/AssistantDock";
@@ -20,7 +20,6 @@ import { usePreferences } from "@/context/PreferencesContext";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 import { appBackgroundById } from "@/lib/appBackgrounds";
 import { hslTriple } from "@/lib/themes";
-import { settingsLink } from "@/lib/settingsLinks";
 
 interface NavItem {
   /** Shown when the household has any of these tabs turned on (empty: always). */
@@ -43,7 +42,7 @@ const isKidsExtra = (view: string | null) => !!view && view !== "chores";
 const HOME: NavItem = { tabs: ["home"], href: "/", label: "Home", icon: Home, isActive: path => path === "/" };
 const CALENDAR: NavItem = { tabs: [], needs: "family", href: "/calendar", label: "Calendar", icon: CalendarDays, isActive: path => path === "/calendar" };
 const CHORES: NavItem = { tabs: ["chores"], href: "/chores", label: "Chores", icon: ListChecks, isActive: (path, view) => (path === "/chores" || path === "/kids") && !isKidsExtra(view) };
-const MEALS: NavItem = { tabs: ["meals"], href: "/meals", label: "Meals", icon: UtensilsCrossed, isActive: path => path === "/meals" };
+const MEALS: NavItem = { tabs: ["meals"], href: "/meals", label: "Kitchen", icon: UtensilsCrossed, isActive: path => path === "/meals" };
 const TEAMS: NavItem = { tabs: [], needs: "teams", href: "/teams", label: "Teams", icon: Trophy, isActive: path => path === "/teams" };
 // The HomeHub Assistant: its own tab on phones; on a computer, the button in the corner of every page (AssistantDock).
 const ASK: NavItem = { tabs: [], href: "/assistant", label: "Ask", icon: Sparkles, isActive: path => path === "/assistant" };
@@ -57,12 +56,13 @@ const MAINTENANCE: NavItem = { tabs: ["properties"], href: "/tasks?view=maintena
 const TASKS_COMBINED: NavItem = { tabs: ["tasks", "properties"], href: "/tasks", label: "Tasks", icon: CheckSquare, isActive: path => path === "/tasks" };
 const KIDS: NavItem = { tabs: ["chores"], href: "/kids?view=wallet", label: "Kids", icon: Smile, isActive: (path, view) => (path === "/kids" || path === "/chores") && isKidsExtra(view) };
 const WORKOUTS: NavItem = { tabs: ["workouts"], href: "/workouts", label: "Workouts", icon: Dumbbell, isActive: path => path === "/workouts" };
-// People is opened from Settings, so it keeps Settings highlighted.
-const SETTINGS: NavItem = { tabs: ["settings"], href: "/settings", label: "Settings", icon: Settings, isActive: path => path === "/settings" || path.startsWith("/settings/") || path === "/people" };
+// People: the family, contacts and babysitter info (its own tab since Settings holds only setup).
+const PEOPLE: NavItem = { tabs: ["people"], href: "/people", label: "People", icon: Contact, isActive: path => path === "/people" };
+const SETTINGS: NavItem = { tabs: ["settings"], href: "/settings", label: "Settings", icon: Settings, isActive: path => path === "/settings" || path.startsWith("/settings/") };
 
-const desktopAppOnly = [TODOS, MAINTENANCE, KIDS, WORKOUTS];
-// Ask sits right after the first four tabs (Home, Calendar, Chores, Meals), so it's always on the bar.
-const mobileNavItems = [...SHARED.slice(0, 4), ASK, ...SHARED.slice(4), TASKS_COMBINED, KIDS, WORKOUTS, SETTINGS];
+const desktopAppOnly = [TODOS, MAINTENANCE, KIDS, PEOPLE, WORKOUTS];
+// Ask sits right after the first four tabs (Home, Calendar, Chores, Kitchen), so it's always on the bar.
+const mobileNavItems = [...SHARED.slice(0, 4), ASK, ...SHARED.slice(4), TASKS_COMBINED, KIDS, PEOPLE, WORKOUTS, SETTINGS];
 /** The phone tab bar holds this many entries; past that, the last slot is More. */
 const PHONE_SLOTS = 6;
 
@@ -316,12 +316,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
             {/* A Settings group page has its own "← Settings". */}
             {location !== "/" && !fillPage && !location.startsWith("/settings/") && (
               <Link
-                href={location === "/people" ? settingsLink("family", "people") : "/"}
-                aria-label={location === "/people" ? "Back to Settings" : "Back to Home"}
+                href="/"
+                aria-label="Back to Home"
                 className="mb-5 inline-flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-semibold text-muted-foreground shadow-sm transition-colors hover:border-primary/30 hover:bg-primary/5 hover:text-primary"
               >
                 <ArrowLeft className="h-4 w-4" />
-                {location === "/people" ? "Back to Settings" : "Back to Home"}
+                Back to Home
               </Link>
             )}
             {!location.startsWith("/settings") && <ConnectionsBanner problems={connectionProblems} loaded={connectionsLoaded} />}

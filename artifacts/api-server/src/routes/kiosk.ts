@@ -79,6 +79,7 @@ import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
 import { addNote, notesNeedMigration, screenBoard } from "../lib/kioskNotes";
 import { kioskRoutines } from "../lib/kidRoutines";
+import { buildTicker } from "../lib/kioskTickerFeed";
 
 // Enough to tell from Railway's logs why a room couldn't play Spotify.
 reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
@@ -223,6 +224,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ...((await schoolCalendar).days ? { days: (await schoolCalendar).days! } : {}),
       }))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
+    // The news ticker's lines (lib/kioskTickerFeed.ts): null when it's switched off or not ready in time,
+    // so Home can size its top band before it draws. Never takes the screen down.
+    const ticker = withinTime(buildTicker(scope, timeZone).then(answer => answer.items.length ? { items: answer.items } : null), SLOW_SOURCE_WAIT_MS, null)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the wall screen ticker"); return null; });
     // The School morning view (lib/schoolMorningSettings.ts): whether it's on, the parent's fallback start
     // time, today's earliest kids' Hatch wake-up ("HH:MM" only, never a device name) and the school
     // breakfast. Hatch and breakfast are read only on weekdays while it's on. Never takes the screen down.
@@ -371,6 +376,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekEnd,
       // Plus what to wear (7 am–4 pm) and whether to offer the radar (lib/weatherWear.ts).
       weather: weather ? withWearAndRadar(weather) : null,
+      // One-line news ticker on Home (components/kiosk/KioskTicker.tsx): ready-made short lines, or null.
+      ticker: await ticker,
       // Active weather alerts, most serious first ("breaking news" on Home); null = none set up or couldn't read.
       weatherAlerts: await weatherAlerts,
       // Each kid's recess times go out as first name, colour and "HH:MM" only, for kids that have one.
@@ -870,10 +877,20 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     res.json({ ok: false, problem: "not_set_up", error: "Spotify isn't set up for this screen yet." });
     return;
   }
+  // One line per play request from the screen, like voice's: where it was aimed and how it ended. Codes only.
+  const playStarted = Date.now();
+  const logPlay = (route: "rooms" | "spotify", why: string) => {
+    if (command.kind !== "play" && command.kind !== "play_item") return;
+    req.log.info({
+      event: "music_request", source: "screen", action: command.kind === "play" && !command.playlistId ? "control:play" : "music.playlist",
+      place: roomIds ? "named" : command.deviceId ? "named" : "active", route, outcome: why.startsWith("ok") ? "ok" : "failed", why, ms: Date.now() - playStarted,
+    }, "Music request");
+  };
   if (roomIds && (command.kind === "play" || command.kind === "play_item")) {
     // Sonos rooms: the same play as voice and the app's Music page (lib/playInRooms.ts).
     const sonos = sonosConfig();
     if (!sonos) {
+      logPlay("rooms", "sonos:not_set_up");
       res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });
       return;
     }
@@ -884,6 +901,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       allowExplicit: await getAllowExplicit(scope.householdId),
     }, roomIds, command);
     if (result.ok) {
+      logPlay("rooms", `ok:${result.how}`);
       res.json({ ok: true, roomNames: result.roomNames });
       return;
     }
@@ -898,6 +916,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       if (found.kind === "match") {
         try {
           await playSonosFavorite(scope.householdId, roomIds, found.item, sonos, sonosTokenStore);
+          logPlay("rooms", "ok:sonos_favorite");
           res.json({ ok: true, sonosFavorite: found.item.name });
           return;
         } catch (favoriteErr) {
@@ -910,6 +929,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
         return;
       }
     }
+    logPlay("rooms", `${result.from}:${result.problem}`);
     res.json({ ok: false, problem: result.problem, error: result.reply });
     return;
   }
@@ -918,9 +938,11 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
     // Set by hand: voice mustn't later put its old volume back (only once it worked).
     if (command.kind === "volume" || command.kind === "transfer") forgetDuck(scope.householdId);
+    logPlay("spotify", "ok:spotify");
     res.json({ ok: true });
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
+    logPlay("spotify", `spotify:${known}`);
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
     else req.log.warn({ action: command.kind, problem: `spotify:${known}` }, "Music command failed");
     res.json({ ok: false, problem: known, error: problemMessage(known) });

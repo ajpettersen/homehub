@@ -11,6 +11,8 @@ import { placeForVoice, runMusicInRooms, type MusicLinks } from "../src/lib/voic
 import type { SpotifyTokenStore } from "../src/lib/spotifyClient";
 // @ts-expect-error plain JS test helper
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, startFakeSonos } from "./fake-sonos.mjs";
+/** The reply and outcome; `why` is only the log code (checked in music-play-matrix). */
+const noWhy = <T extends { why?: string }>(value: T) => { const { why: _why, ...rest } = value; return rest; };
 
 // ── parsing ──
 assert.deepEqual(parseSonosFavorites({ items: [
@@ -217,12 +219,12 @@ try {
 
   // "Holdy's" is the household's Hailey's Mix, saved as a Sonos Favorite: Sonos plays it itself.
   let result = await say("Play Holdy's playlist in the sport court.");
-  assert.deepEqual(result, { done: true, reply: "Playing Hailey's Mix in the Sport Court." });
+  assert.deepEqual(noWhy(result), { done: true, reply: "Playing Hailey's Mix in the Sport Court." });
   assert.equal(groupOf(SPORT).track?.name, "Hailey's Mix");
   assert.equal(spotifyPlays.length, 0, "Spotify Connect couldn't reach it, so it wasn't used");
 
   result = await say("play dinner jazz in the sporkord");
-  assert.deepEqual(result, { done: true, reply: "Playing Dinner Jazz in the Sport Court." });
+  assert.deepEqual(noWhy(result), { done: true, reply: "Playing Dinner Jazz in the Sport Court." });
 
   // A song that isn't a favorite, and waking the room didn't help: the likely reason, and what can play.
   result = await say("play shake it off in the sport court");
@@ -271,7 +273,7 @@ try {
   idle();
   spotifyPlays.length = 0;
   result = await say(kelsea);
-  assert.deepEqual(result, { done: false, reply: reach });
+  assert.deepEqual(noWhy(result), { done: false, reply: reach });
   assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PAUSED", "the station is stopped again");
   assert.equal(spotifyPlays.length, 0);
   assert.equal(spotifyWakeFailed(20)?.outcome, "not_listed");
@@ -286,7 +288,7 @@ try {
   idle();
   const postsBefore = posts().length;
   result = await say(kelsea);
-  assert.deepEqual(result, { done: false, reply: reach });
+  assert.deepEqual(noWhy(result), { done: false, reply: reach });
   assert.equal(posts().length, postsBefore, "nothing started on the speaker");
   assert.equal(spotifyWakeFailed(20)?.outcome, "no_waker");
   // A room Spotify once listed: Spotify is asked to move playback to that id first, with no favorite at all.
@@ -295,7 +297,7 @@ try {
   // …but never while someone is listening on another device: their music isn't moved.
   phonePlaying = true;
   result = await say(kelsea);
-  assert.deepEqual(result, { done: false, reply: reach });
+  assert.deepEqual(noWhy(result), { done: false, reply: reach });
   assert.equal(spotifyTransfers.length, 0, "the phone's music stays on the phone");
   phonePlaying = false;
   result = await say(kelsea);
@@ -335,12 +337,12 @@ try {
   result = await runMusicInRooms({ type: "music.control", command: "play", speaker: "sport court" }, [state.rooms.find(r => r.id === SPORT)!], state.groups, links);
   // The room is first woken with a Spotify favorite; Spotify still can't see it, so that favorite is stopped
   // again (not resumed) and the reply says why.
-  assert.deepEqual(result, { done: false, reply: "Spotify can't reach the Sport Court, even after I started Dinner Jazz there. That usually means the Sonos app uses a different Spotify account than HomeHub: check Sonos app → Settings → Services → Spotify." });
+  assert.deepEqual(noWhy(result), { done: false, reply: "Spotify can't reach the Sport Court, even after I started Dinner Jazz there. That usually means the Sonos app uses a different Spotify account than HomeHub: check Sonos app → Settings → Services → Spotify." });
   assert.equal(groupOf(SPORT).playback, "PLAYBACK_STATE_PAUSED");
   // Once a wake has failed, nothing is queued and nothing new is started: it says what can play.
   fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
   result = await runMusicInRooms({ type: "music.control", command: "play", speaker: "sport court" }, [state.rooms.find(r => r.id === SPORT)!], state.groups, links);
-  assert.deepEqual(result, { done: false, reply: "Nothing is queued in the Sport Court. I can play these there: Dinner Jazz, Kids Radio and Party Mix." });
+  assert.deepEqual(noWhy(result), { done: false, reply: "Nothing is queued in the Sport Court. I can play these there: Dinner Jazz, Kids Radio and Party Mix." });
 } finally {
   globalThis.fetch = original;
   await fake.close();

@@ -11,7 +11,6 @@ import {
   type GroceryCategoryKey,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link as RouterLink } from "wouter";
 import { Check, CheckCircle2, Eraser, History, Loader2, Plus, ShoppingBag, Sparkles, Store, Trash2 } from "lucide-react";
 import { useUndo } from "./useUndo";
 import { KitchenHistoryDialog } from "./history/KitchenHistoryDialog";
@@ -21,9 +20,9 @@ import { getMatchedInventoryNames } from "@/lib/inventory-utils";
 import { GroceryRequests } from "@/components/kitchen/GroceryRequests";
 import { ANY_STORE, StoreTabs, type StoreTab, type StoreTabInfo } from "@/components/grocery/StoreTabs";
 import { GroceryEstimateCard } from "@/components/grocery/GroceryEstimateCard";
-import { settingsLink } from "@/lib/settingsLinks";
+import { scrollToTabSection } from "@/components/settings/TabSection";
 
-// The Meals page's Shopping List tab (moved out of pages/Kitchen.tsx unchanged).
+// The Kitchen page's Shopping List tab (moved out of pages/Kitchen.tsx unchanged).
 
 const ALL_CATEGORIES: Record<string, { label: string }> = {
   produce:   { label: "Produce" },
@@ -693,7 +692,7 @@ function GroceryListDetail({ list, meals, recipes, inventory }: { list: any; mea
         <p className="flex items-center gap-1.5 px-1 text-xs text-muted-foreground" data-testid="grocery-add-stores-hint">
           <Store className="h-3.5 w-3.5 shrink-0" />
           <span>
-            <RouterLink href={settingsLink("kitchen", "stores")} className="font-semibold text-primary hover:underline">Add your stores</RouterLink>
+            <a href="#stores" onClick={event => { event.preventDefault(); scrollToTabSection("stores"); }} className="font-semibold text-primary hover:underline">Add your stores</a>
             {" "}for your own aisle order and store prices.
           </span>
         </p>

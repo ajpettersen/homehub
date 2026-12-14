@@ -363,7 +363,7 @@ a browser signed in to the app. Railway env vars:
 Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
 `components/kiosk/`, `lib/kioskAudio.ts`):
 
-- Parents set reminders in Settings → Wall Screen Reminders. Each one either
+- Parents set reminders on the Calendar tab (Reminders). Each one either
   repeats on weekdays (`days` bit mask, Sunday = 1) or happens once (`on_date`).
   Times are the *screen's* wall-clock time. The server only says which
   reminders are on today; the screen decides when each is due, chimes and
@@ -482,9 +482,60 @@ they print it on the home printer (`lib/coloringPages.ts`,
   browser, Print prints only the picture (a hidden frame). The tablet needs
   a Wi-Fi printer and Android's Default Print Service (Mopria) on.
 
+## News ticker (wall screen → Home)
+
+A one-line strip at the top of Home (first in the top band, above the "now"
+lines; 48 px, 44 compact, counted in `stripHeight` before Home draws), one line at a time, fading to
+the next every 6 s (10 s and no fade with reduced motion); tap for a detail
+card (`components/kiosk/KioskTicker.tsx`, `routes/kioskTicker.ts`,
+`lib/kioskTicker*.ts`, `lib/kioskTickerFeed.ts`, migration 0110 `kiosk_ticker_settings`). Approved by
+the owner (2026-12-14, "All of them"). Showing only. It renders nothing when
+there's nothing to say, or when the weather alert banner (same place, wins)
+passes `hidden` (then Home doesn't count its height). Settings → Wall screen → Ticker (admins): on/off, which
+kinds, teams, garbage night. Before 0110 it reads the defaults (on, Minnesota
+teams) and saving answers 503. Test: `test:kiosk-ticker`.
+
+- The lines come in `GET /api/kiosk/summary` as `ticker: {items: [{id, kind,
+  icon, text, detail}]} | null` (no fetch of its own: Home paints once, in its
+  final layout; the summary waits 3 s for it, each source 2.5 s, and a slow
+  one is cached for the next summary): ready-made lines (90/240 characters, cleaned of markup and
+  links), most relevant first (live scores, school news, garbage night, just
+  earned stars, just added, finals, today's games, countdowns, sunset, the
+  leaderboard, fun). Cached 30 s per household. Never log a line.
+- **Sports**: ESPN's public `site.api.espn.com/.../teams/<id>` (its
+  `nextEvent`: the live game, the next one or the last final), server-fetched,
+  cached per team for all households (1 min live, else 15). 403/429/HTML/
+  redirect backs every team off together (1 min doubling to an hour) and
+  shows no sports. Never work around a block. Teams are `{league, id}` from a
+  fixed league list; Settings lists a league's teams from ESPN. Default: the
+  Minnesota teams (not confirmed by the owner yet). `TICKER_ESPN_URL` points
+  at a fake outside production.
+- **School**: from the school calendars only (`loadSchoolCalendar`): late
+  start / early release / no school, today until 3 PM, tomorrow from noon, a
+  break said once. Researched 2026-12-14: Minnetonka's site (Finalsite) is
+  behind a Cloudflare challenge, the TV stations' closings lists are HTML
+  only, and there's no state feed, so same-day weather closings show only if
+  the district adds them to its calendar.
+- **Countdowns**: built-in holidays (30 days ahead), birthdays from
+  `family_members.birth_date`, parents and kids only (30), and `kiosk_countdowns` (120).
+- **Garbage night**: weekday plus none/weekly/every-other-week recycling
+  counted from a recycling day; from 3 PM the evening before.
+- **Stars**: positive chore/routine/adjustment points in the last 3 hours per
+  kid, plus a leaderboard of balances. **Just added**: how many unchecked grocery
+  items were added in the last 4 hours ("3 items added to the grocery list"):
+  a count only, never names (the owner's choice, 2026-12-14; the query reads
+  only times) and message-board notes (only when the
+  board is on).
+- **Fun**: a joke (setup; the punchline is the tap) and a fact from
+  hand-picked lists in `lib/kioskTickerFun.ts`, plus Wikipedia's on-this-day:
+  a broad word blocklist, then OpenAI moderation, failing closed; one fetch
+  a day for the server.
+- **Season**: sunset from the forecast; first snow of the season (forecast
+  snow today, first since 1 August, remembered in `first_snow_on`).
+
 ## Leaving & countdowns (wall screen → Home)
 
-Settings → Wall screen → Leaving & countdowns (`routes/departures.ts`,
+The Calendar tab → Leaving for school and Countdowns (`routes/departures.ts`,
 `lib/departures.ts`, `components/kiosk/KioskDepartures.tsx`, migration 0092).
 Read-only on the wall screen: it gets them through `/api/kiosk/summary`.
 
@@ -1875,7 +1926,7 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   own. On edit, the chore keeps its kid (or goes to the oldest) and kids who
   don't already have one still to do get a copy. A non-parent can't use it
   on a chore worth points.
-- **Age order.** `family_members.birth_date` (optional, Settings → Family)
+- **Age order.** `family_members.birth_date` (optional, People → Your family)
   puts kids oldest first, then those without one by name (`KIDS_BY_AGE` in
   `lib/chorePoints.ts`): the Chores page's columns, the wall screen's chore
   groups and points bar. Every kid keeps a column on the Chores page under
@@ -1952,7 +2003,7 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
 
 One shopping list covers every store: each item has a store
 (`grocery_items.store_id`), and each store has its own aisle order
-(`household_stores`, `store_departments`, Settings → Stores).
+(`household_stores`, `store_departments`, Kitchen → Shopping → Grocery stores).
 
 - **Where an item is bought is remembered** per household
   (`grocery_item_stores`, migration 0082, `lib/groceryStoreMemory.ts`):
@@ -2326,6 +2377,23 @@ section as one entry there, never in `pages/Settings.tsx`.
   group or section id; moving a section to another group is safe, since
   `/settings/<old group>#<id>` is sent on to the new one. Titles in sentence
   case, descriptions one plain line.
+- **Settings is setup and connections only** (owner, 2026-12-14): accounts
+  and roles, wall screen and voice, connected services, notifications and
+  look. The household's things live on the tabs: family members and colours
+  (People → Your family), kids' routines (Kids → Routines), homes (bottom of
+  Tasks → Maintenance), grocery stores (bottom of Kitchen → Shopping), and
+  reminders, leaving times and countdowns (Calendar). Such a section keeps
+  its registry entry with `home: { tab, href: "…#<id>" }` and is drawn on
+  the tab with `<TabSection id>`; Settings shows "Manage this in <tab> →",
+  and search, suggestions and old `/settings…` links go to the tab. If the
+  person can't see that tab (`home.show`), it stays in Settings. Rows whose
+  home is a tab's own button (quick setups, points & rewards, People) are
+  `searchOnly`. `test:settings-links` checks every `home` has a
+  `TabSection` and the reverse.
+- The sidebar's **Kitchen** tab (meals, cookbook, shopping list, pantry;
+  `pages/Kitchen.tsx`) was "Meals" until 2026-12-14. Its address stays
+  `/meals` and its tab key `meals`; Homie and the wall screen still say
+  "meals".
 - **Search** (`lib/settingsSearch.ts`, test `test:settings-search`) runs in
   the browser over titles, descriptions, keywords and each section's
   `items`: single settings, whose `find` text (else label) is highlighted
@@ -2349,7 +2417,7 @@ section as one entry there, never in `pages/Settings.tsx`.
   linked, next to the "AJ" a parent had typed. It now links an unlinked
   parent with the same name (`lib/memberLinking.ts`). Invite links and join
   requests still create a new member on purpose (their name is self-chosen).
-  Settings → Family & accounts → Merge duplicates (`lib/memberMerge.ts`)
+  Settings → Advanced → Merge duplicates (`lib/memberMerge.ts`)
   moves everything to the one kept, in one transaction. Many tables delete
   their rows with the member (wallet, points, fantasy teams…), so the merge
   checks Postgres's foreign-key list before deleting and refuses if anything

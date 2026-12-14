@@ -4,7 +4,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
   AlarmClock, Baby, Backpack, Dumbbell, Bell, CloudSnow, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
-  ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
+  ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
 import { AccordionSection } from "@/components/settings/SettingsShared";
@@ -32,6 +32,7 @@ import { WallScreenDisplaySection } from "@/components/settings/WallScreenDispla
 import { WallScreenTimerAlarmSection } from "@/components/settings/WallScreenTimerAlarmSection";
 import { WallScreenTabletHeatSection } from "@/components/tablet/TabletHeat";
 import { WallScreenColoringSection } from "@/components/settings/WallScreenColoringSection";
+import { WallScreenTickerSection } from "@/components/settings/WallScreenTickerSection";
 import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
 import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSection";
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
@@ -119,6 +120,16 @@ export interface SettingsSection {
   problems?: string[];
   /** Older `/settings?section=<id>` ids that should open this section. */
   legacy?: string[];
+  /**
+   * The household's things live on the tabs, not in Settings. A section with a `home` is drawn on
+   * that tab (`<TabSection id>`), and Settings shows "Manage this in <tab> →" instead, as long as
+   * the person can see the tab; otherwise it stays here so nobody loses it.
+   */
+  home?: { tab: string; href: string; show?: (ctx: SettingsContext) => boolean };
+  /** Found by search and suggestions, but not listed in the menus (a tab's own button is its home). */
+  searchOnly?: boolean;
+  /** Set on the copy Settings shows when the section lives on a tab: the tab's name. */
+  movedTo?: string;
 }
 
 const family = (ctx: SettingsContext) => ctx.me?.role === "family";
@@ -131,6 +142,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   // ── Family & people
   { id: "family-members", group: "family", title: "Family members", description: "Add, edit or remove people and pets",
     keywords: ["kids", "children", "add person", "birthday", "pets", "remove", "age"], icon: Users, legacy: ["family"],
+    home: { tab: "People", href: "/people?view=family#family-members", show: tabVisible("people") },
     render: ctx => <FamilyMembersPanel familyMembers={ctx.familyMembers} canManageMembers={ctx.canManage} /> },
   { id: "accounts", group: "family", title: "Sign-in & access", description: "Who can sign in, admins, and links for a forgotten password",
     keywords: ["account", "invite", "admin", "roles", "approve", "password link", "forgot password", "email", "login", "cleaner"], icon: UserCog,
@@ -146,26 +158,28 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     </> },
   { id: "family-colors", group: "family", title: "Family colours", description: "Each person's colour on events, chores and points",
     keywords: ["color", "colour"], icon: Palette, show: family, legacy: ["family-colors"],
+    home: { tab: "People", href: "/people?view=family#family-colors", show: tabVisible("people") },
     render: ctx => (
       <AccordionSection icon={<Palette className="w-4 h-4" />} title="Family colours">
         <FamilyColorsSection members={ctx.familyMembers ?? []} canEdit={ctx.canManage} canEditFamily={!!ctx.me?.isAdmin} />
       </AccordionSection>
     ) },
   { id: "people", group: "family", title: "People & babysitter info", description: "Neighbours, babysitters and what a sitter needs to know",
-    keywords: ["neighbors", "neighbours", "babysitter", "contacts", "phone numbers"], icon: Contact, show: tabVisible("people"), href: "/people", legacy: ["people"] },
+    keywords: ["neighbors", "neighbours", "babysitter", "contacts", "phone numbers"], icon: Contact, show: tabVisible("people"), href: "/people", legacy: ["people"], searchOnly: true, movedTo: "People" },
 
   // ── Kids
   { id: "routines", group: "kids", title: "Routines", description: "Morning, after-school and bedtime steps, ticked off at the wall screen",
     keywords: ["morning", "bedtime", "after school", "steps", "checklist", "kids"], icon: ListOrdered, show: family, legacy: ["routines"],
+    home: { tab: "Kids", href: "/kids?view=routines#routines", show: tabVisible("chores") },
     render: ctx => (
       <AccordionSection icon={<ListOrdered className="w-4 h-4" />} title="Kids' routines">
         <KidRoutinesSection members={ctx.familyMembers ?? []} canEdit={canEdit(ctx)} />
       </AccordionSection>
     ) },
-  { id: "chores", group: "kids", title: "Chores, points & rewards", description: "Set up chores and rewards on the Kids page",
-    keywords: ["points", "rewards", "allowance", "goals", "jobs", "stars"], icon: ListChecks, show: tabVisible("chores"), href: "/chores", legacy: ["kids-chores"] },
+  { id: "chores", group: "kids", title: "Points & rewards", description: "Kids' points, rewards and allowance, on the Kids tab",
+    keywords: ["chores", "points", "rewards", "allowance", "goals", "jobs", "stars"], icon: ListChecks, show: tabVisible("chores"), href: "/kids?view=points", legacy: ["kids-chores"], searchOnly: true, movedTo: "Kids" },
   { id: "chores-quick-setup", group: "kids", title: "Chores quick setup", description: "Answer a few questions, get chores for each kid by age",
-    keywords: ["chores", "setup", "questions", "routines", "age", "bulk"], icon: Sparkle, show: ctx => ctx.canManageNotificationSchedule, href: "/home-setup?part=kids" },
+    keywords: ["chores", "setup", "questions", "routines", "age", "bulk"], icon: Sparkle, show: ctx => ctx.canManageNotificationSchedule, href: "/home-setup?part=kids", searchOnly: true },
   { id: "fantasy", group: "kids", title: "Fantasy teams (ESPN)", description: "The kids' ESPN fantasy teams on the wall screen",
     keywords: ["espn", "fantasy", "football", "baseball", "league", "teams"], icon: Trophy, show: familyAdmin, problems: ["espn"], legacy: ["fantasy"],
     render: () => <AccordionSection icon={<Trophy className="w-4 h-4" />} title="ESPN fantasy leagues"><WallScreenFantasySection /></AccordionSection> },
@@ -174,6 +188,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "open", group: "wall-screen", subgroup: "Start here", title: "Open the wall screen", description: "Open it here, or pair the tablet with your sign-in",
     keywords: ["pair", "tablet", "key", "kiosk", "set up"], icon: Monitor, show: familyAdmin, legacy: ["wall-screen"],
     render: () => <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen"><OpenWallScreenCard /></AccordionSection> },
+  { id: "ticker", group: "wall-screen", subgroup: "What it shows", title: "Ticker", description: "A one-line strip of scores, school news, countdowns and garbage night",
+    keywords: ["ticker", "news", "sports", "scores", "vikings", "wild", "twins", "garbage", "trash", "recycling", "countdown", "birthday", "joke", "snow", "sunset"], icon: Newspaper, show: familyAdmin,
+    render: () => <AccordionSection icon={<Newspaper className="w-4 h-4" />} title="Ticker"><WallScreenTickerSection /></AccordionSection> },
   { id: "screens", group: "wall-screen", subgroup: "Start here", title: "Screens", description: "Name each paired tablet; make one a workout screen for the gym",
     keywords: ["screens", "tablets", "gym", "workout", "pair", "unpair", "remove", "role", "second screen", "exercise"], icon: Dumbbell, show: familyAdmin,
     items: [
@@ -187,6 +204,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     render: () => <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN"><WallScreenExitPinSection /></AccordionSection> },
   { id: "reminders", group: "wall-screen", subgroup: "What it shows", title: "Reminders", description: "Things the wall screen says out loud at a set time",
     keywords: ["say out loud", "chime", "remind", "announce"], icon: BellRing, show: family, legacy: ["reminders"],
+    home: { tab: "Calendar", href: "/calendar#reminders" },
     render: ctx => (
       <AccordionSection icon={<BellRing className="w-4 h-4" />} title="Reminders"
         summary={<span className="text-xs text-muted-foreground">Things the screen says out loud</span>} defaultOpen={false}>
@@ -195,6 +213,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     ) },
   { id: "departures", group: "wall-screen", subgroup: "What it shows", title: "Leaving for school", description: "\"Bus in 12 min\" countdowns on school mornings",
     keywords: ["bus", "leave", "leaving", "school", "carpool", "departure", "late start"], icon: Bus, show: family, legacy: ["leaving"],
+    home: { tab: "Calendar", href: "/calendar#departures" },
     items: [{ label: "Special dates (late start, no school)", keywords: ["late start", "no school", "holiday"] }],
     render: ctx => (
       <AccordionSection icon={<Bus className="w-4 h-4" />} title="Leaving for school"
@@ -207,6 +226,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     render: () => <AccordionSection icon={<Backpack className="w-4 h-4" />} title="School morning"><WallScreenSchoolMorningSection /></AccordionSection> },
   { id: "countdowns", group: "wall-screen", subgroup: "What it shows", title: "Countdowns", description: "Days until big events, like \"Disney in 23 days\"",
     keywords: ["days until", "trip", "vacation", "birthday countdown"], icon: CalendarClock, show: family,
+    home: { tab: "Calendar", href: "/calendar#countdowns" },
     render: ctx => (
       <AccordionSection icon={<CalendarClock className="w-4 h-4" />} title="Countdowns"
         summary={<span className="text-xs text-muted-foreground">"Disney in 23 days"</span>} defaultOpen>
@@ -302,7 +322,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   // ── Kitchen
   { id: "stores", group: "kitchen", title: "Grocery stores", description: "Your stores and their aisle order",
-    keywords: ["aisle", "grocery", "shop", "store"], icon: Store, legacy: ["stores"],
+    keywords: ["aisle", "grocery", "groceries", "shop", "store", "shopping list", "meals", "food"], icon: Store, legacy: ["stores"],
+    home: { tab: "Kitchen", href: "/meals?view=shopping#stores", show: tabVisible("meals") },
     render: ctx => <StoresSection canEdit={ctx.canManage} /> },
   { id: "kitchen-setup", group: "kitchen", title: "Meal & shopping setup", description: "Stores, what you buy where, and how you plan",
     keywords: ["meal plan", "shopping", "groceries"], icon: ShoppingBasket, show: ctx => ctx.canManageNotificationSchedule, href: "/kitchen-setup", legacy: ["kitchen-setup"] },
@@ -310,9 +331,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   // ── Home & devices
   { id: "properties", group: "connections", title: "Properties", description: "Your homes and cabins",
     keywords: ["home", "cabin", "house", "maintenance", "address", "property", "properties"], icon: Home, legacy: ["properties"],
+    home: { tab: "Maintenance", href: "/tasks?view=maintenance#properties", show: tabVisible("properties") },
     render: ctx => <PropertiesPanel canManageProperties={ctx.canManage} /> },
   { id: "maintenance-quick-setup", group: "connections", title: "Maintenance quick setup", description: "Answer a few questions about a home, get its maintenance list",
-    keywords: ["maintenance", "filter", "furnace", "gutters", "setup", "questions", "bulk"], icon: Home, show: ctx => ctx.canManageNotificationSchedule, href: "/home-setup?part=home" },
+    keywords: ["maintenance", "filter", "furnace", "gutters", "setup", "questions", "bulk"], icon: Home, show: ctx => ctx.canManageNotificationSchedule, href: "/home-setup?part=home", searchOnly: true },
   { id: "thermostats", group: "connections", title: "Thermostats", description: "Temperatures at home and the cabin, and alerts",
     keywords: ["ecobee", "honeywell", "temperature", "heat", "furnace", "alert", "freeze"], icon: Thermometer, show: family,
     problems: ["ecobee", "honeywell"], legacy: ["thermostats"],
@@ -369,6 +391,17 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "setup", group: "advanced", title: "Guided setup", description: "Add missing starter lists, chores and tasks",
     keywords: ["starter", "onboarding"], icon: Sparkle, show: familyAdmin, href: "/setup", legacy: ["setup"] },
 ];
+
+/** Whether a section is drawn on its tab for this person (and so is only a link in Settings). */
+export function livesOnTab(section: SettingsSection, ctx: SettingsContext): boolean {
+  return !!section.home && (!section.home.show || section.home.show(ctx));
+}
+
+/** The section as Settings shows it: a link to its tab when it lives there. */
+export function asSeenInSettings(section: SettingsSection, ctx: SettingsContext): SettingsSection {
+  if (!section.home || !livesOnTab(section, ctx)) return section;
+  return { ...section, href: section.home.href, render: undefined, movedTo: section.home.tab };
+}
 
 /** A section's address: /settings/<group>#<id>. */
 export function settingsPath(sectionId: string, query = ""): string {
