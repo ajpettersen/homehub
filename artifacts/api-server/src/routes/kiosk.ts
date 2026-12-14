@@ -42,7 +42,7 @@ import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
 import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
 import { grabChore, openPostings } from "../lib/choreGrabs";
-import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { SCREEN_REQUEST_LIMITS, SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 import { reminderIsOn } from "../lib/reminders";
 import { departureTimeWithSchool, followsSchool, screenCountdowns } from "../lib/departures";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
@@ -654,9 +654,19 @@ router.post("/kiosk/reminders/:id/done", requireKioskPairing, async (req, res) =
 // Leaving the wall screen for the app's home page, when a household admin set
 // an exit PIN. A right PIN unlocks nothing on the server: the app still needs
 // its own sign-in. Wrong tries are limited per household.
+// Tries per household and server-wide, on top of the 5-miss lock.
+const EXIT_PIN_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(10, 60_000), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(600, 24 * 60 * 60 * 1000), perHousehold: false },
+];
+
 router.post("/kiosk/exit-pin", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
+    if (!takeVoiceSlot(EXIT_PIN_LIMITS, scope.householdId)) {
+      res.status(429).json({ error: "Too many tries. Wait a minute." });
+      return;
+    }
     const result = await checkExitPin(scope.householdId, req.body?.pin);
     if (result === "ok") { res.json({ ok: true }); return; }
     if (result === "locked") { res.status(429).json({ error: "Too many wrong PINs. Try again in 15 minutes." }); return; }

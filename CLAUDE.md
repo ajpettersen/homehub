@@ -191,8 +191,10 @@ a browser signed in to the app. Railway env vars:
 - **Exit PIN** (Settings → Wall screen → Exit PIN, `kiosk_exit_pins`,
   migration 0049, `lib/kioskExitPin.ts`): with one set, holding the wall screen's clock
   asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
-  minutes) before going to `/`. It only keeps kids on the wall screen; the app
-  still needs its own sign-in. Without one, holding the clock exits only on browsers
+  minutes, counted before the check so parallel tries can't race it, plus a
+  rate limit) before going to `/`. A parent also types it to give stars at the
+  screen (see above), so it gates up to 50 points a day; leaving still needs
+  the app's own sign-in. Without one, holding the clock exits only on browsers
   signed in to HomeHub.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
 - Calendars and weather are set in Settings → Calendar & weather

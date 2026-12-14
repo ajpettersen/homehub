@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Delete, Loader2, Lock, Minus, Plus, Star, X } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
@@ -34,6 +34,8 @@ export function GiveStarsButton({ kids, pinSet, compact, onGiven }: {
   kids: KioskPointsKid[]; pinSet: boolean; compact: boolean; onGiven: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  // Stable, so the screen's own re-renders (its clock ticks) don't restart the sheet's idle timer.
+  const close = useCallback(() => setOpen(false), []);
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} aria-label="Give stars"
@@ -42,7 +44,7 @@ export function GiveStarsButton({ kids, pinSet, compact, onGiven }: {
         <Star className="h-5 w-5 shrink-0 fill-amber-400 text-amber-500" aria-hidden="true" />
       </button>
       {open && createPortal(
-        <GiveStarsSheet kids={kids} pinSet={pinSet} compact={compact} onGiven={onGiven} onClose={() => setOpen(false)} />,
+        <GiveStarsSheet kids={kids} pinSet={pinSet} compact={compact} onGiven={onGiven} onClose={close} />,
         document.body,
       )}
     </>

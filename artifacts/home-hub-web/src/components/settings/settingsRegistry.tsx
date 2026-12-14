@@ -162,7 +162,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "coloring", group: "wall-screen", title: "Coloring pages", description: "Kids make coloring pages at the wall screen and print them",
     keywords: ["coloring", "colouring", "draw", "print", "printer", "picture", "kids", "ai"], icon: Palette, show: familyAdmin,
     render: () => <AccordionSection icon={<Palette className="w-4 h-4" />} title="Coloring pages"><WallScreenColoringSection /></AccordionSection> },
-  { id: "exit-pin", group: "wall-screen", title: "Exit PIN", description: "Keeps the kids on the wall screen",
+  { id: "exit-pin", group: "wall-screen", title: "Exit PIN", description: "Keeps the kids on the wall screen, and lets a parent give stars there",
     keywords: ["pin", "lock", "leave", "exit"], icon: KeyRound, show: familyAdmin,
     render: () => <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN"><WallScreenExitPinSection /></AccordionSection> },
   { id: "notes", group: "wall-screen", title: "Message board", description: "Notes left at the wall screen",
