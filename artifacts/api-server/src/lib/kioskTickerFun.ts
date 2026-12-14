@@ -6,7 +6,7 @@
 // short, and passes OpenAI moderation (failing closed: no answer, no line).
 // One fetch and one moderation call a day for the whole server.
 
-import { RANK, cleanLine, type RankedItem } from "./kioskTicker";
+import { RANK, cleanLine, firstSentence, type RankedItem } from "./kioskTicker";
 import { moderateScreenText, type Moderator } from "./kidScreenRequests";
 
 /** A joke's setup shows in the ticker; the punchline is the tap. */
@@ -249,7 +249,8 @@ export async function funItems(date: string, options: { onThisDay?: typeof onThi
   items.push(history
     ? {
       id: `history:${date}`, kind: "fun", icon: "history",
-      text: `On this day in ${history.year}: ${history.text}`,
+      // The first sentence on the strip; the whole entry in the detail card.
+      text: `On this day in ${history.year}: ${firstSentence(history.text)}`,
       detail: `${history.year}: ${history.text}`,
       rank: RANK.fun, at: 0,
     }

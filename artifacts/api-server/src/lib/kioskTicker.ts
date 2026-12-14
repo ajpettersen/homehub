@@ -59,7 +59,8 @@ export const RANK = {
 } as const;
 
 export const MAX_ITEMS = 24;
-export const TEXT_MAX = 90;
+/** The crawl shows a line whole (owner, 2026-12-14: "This is getting cut off"); longer ones end at a sentence or a word. */
+export const TEXT_MAX = 200;
 export const DETAIL_MAX = 240;
 export const MAX_TEAMS = 12;
 
@@ -127,7 +128,46 @@ export function cleanLine(value: unknown, max: number): string {
   const flat = value.normalize("NFKC").replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, " ")
     .replace(/[<>{}[\]\\`|^~]/g, "").replace(/https?:\/\/\S+|www\.\S+/gi, "").replace(/\s+/g, " ").trim();
   if (flat.length <= max) return flat;
-  return `${flat.slice(0, max - 1).trimEnd()}…`;
+  return cutAtWord(flat, max);
+}
+
+/** Up to `max` characters ending at a whole word ("Ame…" never), with "…"; mid-word only when one word is that long. */
+export function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const room = text.slice(0, max - 1);
+  const space = room.lastIndexOf(" ");
+  const cut = space >= max * 0.6 ? room.slice(0, space) : room;
+  return `${cut.replace(/[\s,;:·–-]+$/, "")}…`;
+}
+
+/** The first sentence, when there's a whole one of a readable length; otherwise the text as it is. */
+export function firstSentence(text: string): string {
+  // A sentence ends at . ! or ? followed by a space and a capital or digit; "U.S." and "St. Paul" aren't ends (a lone capital before the dot).
+  const pattern = /[.!?](?=\s+["'(]?[A-Z0-9])/g;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const end = match.index + 1;
+    if (/(^|\s)(?:[A-Z]|Mr|Mrs|Ms|Dr|St|Jr|Sr|Mt|No|vs)\.$/.test(text.slice(0, end))) continue;
+    if (end >= 25) return text.slice(0, end);
+  }
+  return text;
+}
+
+/** A crawl line: whole up to TEXT_MAX, else its first sentences that fit, else cut at a word. */
+export function fitLine(text: string, max = TEXT_MAX): string {
+  if (text.length <= max) return text;
+  const sentence = firstSentence(text);
+  if (sentence !== text && sentence.length <= max) {
+    // As many whole sentences as fit.
+    let fitted = sentence;
+    for (let rest = text.slice(sentence.length).trimStart(); rest;) {
+      const next = firstSentence(rest);
+      if (next === rest || fitted.length + 1 + next.length > max) break;
+      fitted = `${fitted} ${next}`;
+      rest = rest.slice(next.length).trimStart();
+    }
+    return fitted;
+  }
+  return cutAtWord(text, max);
 }
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -593,7 +633,7 @@ export function finishItems(items: RankedItem[]): TickerItem[] {
       id: item.id,
       kind: item.kind,
       icon: item.icon,
-      text: cleanLine(item.text, TEXT_MAX),
+      text: fitLine(cleanLine(item.text, TEXT_MAX * 2)),
       detail: item.detail ? item.detail.split("\n").map(line => cleanLine(line, DETAIL_MAX)).join("\n").slice(0, DETAIL_MAX) : null,
     }));
 }
