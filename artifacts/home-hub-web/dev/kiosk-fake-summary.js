@@ -29,6 +29,11 @@
 //   · "soon" bus in 4 min (amber) · "now" bus due 1 min ago ("Now!") · "hockey" Leave by … for Hockey (35 min of
 //   travel, an event 50 min away, a strip line) · "none" nothing. Times follow the screen's (possibly faked) clock.
 //   Dismissing is remembered (localStorage homehub.kiosk.departureDismissed); clear it to see the full screen again.
+// School morning view (components/kiosk/KioskSchoolMorningView.tsx): window.__kioskFakeMorning = "on" turns it on with a
+// Hatch wake-up 30 minutes ago and a school breakfast; "time" uses a start time instead ("06:00"); unset: off, as an
+// older server. It needs a school-day morning: set __kioskFakeDay to a weekday and __kioskFakeTime before noon, and a
+// morning departure (__kioskFakeLeave "school" or "bus"). Leaving it with Home is remembered for the day
+// (localStorage homehub.kiosk.schoolMorning.away; .popped remembers it popped up); clear both to see it pop up again.
 // Reload the page to go back to real data.
 (() => {
   if (window.__kioskFakeTime && !window.__RealDate) {
@@ -290,7 +295,13 @@
     // Routine progress for the routine pop-up and Home's pill (lib/kioskPopups.ts).
     ensureFakeRoutines();
     const routines = routinesMode === "off" ? [] : window.__fakeRoutines.map(r => ({ id: r.id, name: r.name, kidName: r.kidName, startsAt: r.startsAt, endsAt: r.endsAt, finished: r.finished, done: r.steps.filter(x => x.done).length, total: r.steps.length }));
-    const merged = { ...s, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const morningMode = window.__kioskFakeMorning;
+    const schoolMorning = morningMode === "on" || morningMode === "time"
+      ? { enabled: true, startTime: morningMode === "time" ? "06:00" : null, hatchWake: morningMode === "on" ? hhmm(-30) : null,
+        breakfasts: mode === "long" ? [{ label: "Lincoln Elementary breakfast", items: ["Whole Grain Mini Maple Pancakes with Syrup", "Cinnamon Toast Crunch Cereal Bowl", "Strawberry Yogurt Cup", "Apple Juice"] }]
+          : [{ label: "Breakfast", items: ["Mini Pancakes", "Yogurt Cup", "Apple Juice"] }] }
+      : null;
+    const merged = { ...s, schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };
