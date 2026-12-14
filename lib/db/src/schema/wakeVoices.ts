@@ -2,7 +2,7 @@ import { foreignKey, index, integer, pgTable, smallint, text, timestamp } from "
 import { familyMembersTable } from "./familyMembers";
 import { householdsTable } from "./households";
 
-// Taught voices for the wall screen's wake name (migration 0104). Only the
+// Taught voices for the wall screen's wake name (migration 0105). Only the
 // numbers the browser made from each recording, sealed (AES-GCM); never audio.
 export const wakeVoicesTable = pgTable("wake_voices", {
   familyMemberId: integer("family_member_id").primaryKey(),

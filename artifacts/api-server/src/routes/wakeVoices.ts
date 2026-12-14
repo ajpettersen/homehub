@@ -95,7 +95,7 @@ router.put("/household/wake-voices/:memberId", async (req, res) => {
     res.json({ ok: true, takes: templates.length, recordedFor: settings.wakeName });
   } catch (err) {
     if (err instanceof WakeVoicesNeedMigration) {
-      res.status(503).json({ error: "Teaching voices needs a database update (migration 0104) first." });
+      res.status(503).json({ error: "Teaching voices needs a database update (migration 0105) first." });
       return;
     }
     req.log.error({ errName: (err as Error)?.name, errCode: (err as { code?: string })?.code }, "Failed to save a taught wake voice");

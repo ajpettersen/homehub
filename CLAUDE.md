@@ -912,7 +912,7 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
 - **Taught voices** (Settings → Voice → Teach Homie a voice, the owner's ask
   2026-12-13; `public/kiosk-wake/voices.js`, `lib/voiceTeach.ts`,
   `WallScreenTeachVoiceSection.tsx`, `lib/wakeVoices.ts`,
-  `routes/wakeVoices.ts`, `wake_voices`, migration 0104). A household admin
+  `routes/wakeVoices.ts`, `wake_voices`, migration 0105). A household admin
   records a family member (kids listed first) saying the wake name 6 times
   on a phone or computer. Each take becomes a template **in that browser**
   (12 cepstral numbers per 10 ms, at most 1.6 s, rounded to 2 decimals: not

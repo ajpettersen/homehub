@@ -104,7 +104,7 @@ export interface TaughtVoice {
   updatedAt: string;
 }
 
-/** Whose voices are taught (no numbers). Empty before migration 0104. */
+/** Whose voices are taught (no numbers). Empty before migration 0105. */
 export async function listWakeVoices(householdId: number): Promise<TaughtVoice[]> {
   const rows = await db.select({
     memberId: wakeVoicesTable.familyMemberId,
@@ -136,7 +136,7 @@ export async function saveWakeVoice(householdId: number, memberId: number, wakeN
       .onConflictDoUpdate({ target: wakeVoicesTable.familyMemberId, set: values });
     return "saved";
   }).catch(err => {
-    if (errorCode(err) === "42P01") throw new WakeVoicesNeedMigration("Migration 0104 hasn't been applied");
+    if (errorCode(err) === "42P01") throw new WakeVoicesNeedMigration("Migration 0105 hasn't been applied");
     throw err;
   });
 }
