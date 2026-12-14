@@ -20,6 +20,7 @@ import {
   type VoiceAiContext,
   type WebLookupOutcome,
 } from "../src/lib/voiceAi";
+import { formatTabletHeat } from "../src/lib/tabletHeat";
 import { PENDING_LOOKUP_MS, holdLookup, takeLookup, type CommandBody } from "../src/lib/voiceLookupWait";
 import {
   LOOKUP_FILLER,
@@ -339,7 +340,7 @@ check("while searching, the screen gets the filler and an id; the answer is coll
 // Household reads
 
 check("the read topics are exactly the approved ones, and the tool offers only those", () => {
-  assert.deepEqual([...VOICE_READ_TOPICS].sort(), ["cabin_stays", "cookbook", "grocery_list", "hatch_alarms", "maintenance", "notes", "points", "projects", "recipe", "routines"]);
+  assert.deepEqual([...VOICE_READ_TOPICS].sort(), ["cabin_stays", "cookbook", "grocery_list", "hatch_alarms", "maintenance", "notes", "points", "projects", "recipe", "routines", "tablet_battery"]);
   const tool = VOICE_AI_TOOLS.find(item => item.name === "household_info")!;
   const topic = (tool.parameters.properties as Record<string, { enum?: string[] }>).topic!;
   assert.deepEqual(topic.enum, [...VOICE_READ_TOPICS]);
@@ -428,6 +429,7 @@ check("extra fields on loaded rows never reach the model's input", async () => {
     points: formatPoints(leaky({ kids: [leaky({ name: "Emmy", balance: 1, available: 1, goal: null })], rewards: [] })),
     routines: formatRoutines([leaky({ name: "Morning", kidName: "Sam", startsAt: "07:00", endsAt: "08:00", finished: true, steps: [] })]),
     projects: formatProjects(leaky({ open: [leaky({ title: "Build the frame", dueDate: TODAY, assigneeName: SECRET, steps: [leaky({ text: "Cut", done: false })] })], doneCount: 0 }), TODAY),
+    tablet_battery: formatTabletHeat(leaky({ temperatureF: 101, percent: 100, charging: "charging" as const, reportedAt: Date.now() }), 113, Date.now()),
   };
   for (const topic of VOICE_READ_TOPICS) {
     const { client, seen } = fakeClient([[{ name: "household_info", args: { topic, name: null } }], [say("Ok.")]]);

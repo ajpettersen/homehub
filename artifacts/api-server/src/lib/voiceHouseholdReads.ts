@@ -26,6 +26,8 @@ export const VOICE_READ_TOPICS = [
   "points",
   "routines",
   "projects",
+  // The wall tablet's own battery temperature (lib/tabletHeat.ts); the owner asked for it, 2026-12-13.
+  "tablet_battery",
 ] as const;
 export type VoiceReadTopic = (typeof VOICE_READ_TOPICS)[number];
 

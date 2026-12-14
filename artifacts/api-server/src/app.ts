@@ -62,9 +62,11 @@ app.use(cors({
 // The wall screen's crash reports get a tiny limit of their own. Parsed
 // here first, so the 15 MB parser below leaves them alone.
 app.use("/api/kiosk/client-error", express.json({ limit: CLIENT_ERROR_BODY_LIMIT }));
+// The tablet's battery report is three numbers: 1 KB is plenty.
+app.use("/api/kiosk/tablet-battery", express.json({ limit: "1kb" }));
 // Too big for that limit: a bare 413, matched the same way as the parser
 // (any case, trailing slash), so nothing reaches Express's default handler.
-app.use("/api/kiosk/client-error", (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+app.use(["/api/kiosk/client-error", "/api/kiosk/tablet-battery"], (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if ((err as { type?: string } | null)?.type === "entity.too.large") {
     res.status(413).end();
     return;

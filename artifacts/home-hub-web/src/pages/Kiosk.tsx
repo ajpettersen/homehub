@@ -18,6 +18,7 @@ import { KioskRadarButton } from "@/components/kiosk/KioskRadar";
 import { KioskModeBar } from "@/components/kiosk/KioskModeBar";
 import { KIOSK_NAV, KIOSK_ROW, KIOSK_TAP, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
+import { useTabletBatteryReport } from "@/components/kiosk/useTabletBatteryReport";
 import {
   ReminderAlerts, activeReminders, minutesSince, reminderTimeLabel, useReminderAnnouncements, type KioskReminder,
 } from "@/components/kiosk/KioskReminders";
@@ -1918,6 +1919,8 @@ export default function Kiosk() {
   }, [pairedScreen, sessionInThisBrowser, sessionChecks]);
   // Not on a parent's computer: full screen there would just get in the way.
   const goFullscreen = useKioskFullscreen(!signedInToApp);
+  // The wall screen app's battery temperature, for parents' heat alert (shows nothing here).
+  useTabletBatteryReport(pairedScreen && isWallScreenApp());
   const shape = useScreenShape();
   // Lives here, not in the Music tab, so music on this computer keeps playing
   // when someone switches tabs. Nothing loads until "Play on this computer".
