@@ -21,8 +21,8 @@ export interface HomeAnswers {
   water: string[];
   outside: string[];
   inside: string[];
-  smokeDetectors: number;
-  coDetectors: number;
+  /** Combination smoke and carbon monoxide detectors. */
+  detectors: number;
   extinguishers: boolean;
   vehicles: Vehicle[];
   cabinUse: "yearRound" | "seasonal";
