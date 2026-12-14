@@ -2156,6 +2156,20 @@ wallet money, reward approvals and kids' requests. Things to know:
 - Kept 30 days (pruned when the feed is read). "Mark all read" is per
   account (`household_activity_reads`); your own actions never show as new.
   Test: `test:household-activity`.
+- **Home shows only what you haven't read** (`lib/activityFeed.ts`, owner's
+  ask 2026-12-14), plus anything still waiting on a parent ("Needs a look":
+  a kid's pending grocery or reward ask, the tablet still hot, an active
+  thermostat alert, a broken connection), until it's dealt with. Read is
+  still the one read-up-to time per account, no per-item state: once the
+  card has been on screen 1.5 s it posts `/activity/read {upTo}`, but the
+  screen sends back the read time it started the visit with (`keepFrom`),
+  so nothing vanishes while it's looked at; it's archived on the next
+  visit, or at once after "Mark all read". Caught up is one quiet line.
+  Everything (30 days, read or not) is at `/activity`
+  (`GET /api/activity/history`, 25 a page, cursor on millisecond
+  `updated_at` + id). A new kind that can need action goes in
+  `ACTIONABLE_KINDS` and `stillNeedsAction`, read from HomeHub's own
+  tables only. Test: `test:activity-feed`.
 
 ## Connections health ("sign in again")
 
