@@ -29,8 +29,29 @@
 //   · "soon" bus in 4 min (amber) · "now" bus due 1 min ago ("Now!") · "hockey" Leave by … for Hockey (35 min of
 //   travel, an event 50 min away, a strip line) · "none" nothing. Times follow the screen's (possibly faked) clock.
 //   Dismissing is remembered (localStorage homehub.kiosk.departureDismissed); clear it to see the full screen again.
+// Weather alerts (summary.weatherAlerts, the "breaking news" banner on Home): window.__kioskFakeAlert =
+//   "warning" (Winter Storm Warning until tomorrow) · "watch" · "advisory" · "two" (a warning and an advisory) ·
+//   "long" (a warning with a very long text) · "ending" (an advisory that ends 1 minute from now). Any mode.
 // Reload the page to go back to real data.
 (() => {
+  // Weather alerts as the server sends them (api-server lib/weatherAlerts.ts), or null.
+  const fakeAlerts = () => {
+    const kind = window.__kioskFakeAlert;
+    if (!kind) return null;
+    const at = minutes => new Date(Date.now() + minutes * 60_000).toISOString();
+    const storm = { id: "a1b2c3d4e5f60718", event: "Winter Storm Warning", level: "warning", startsAt: at(-120), endsAt: at(26 * 60),
+      headline: "Winter Storm Warning issued by NWS Twin Cities",
+      description: "* WHAT...Heavy snow expected. Total snow accumulations of 8 to 12 inches. Winds gusting as high as 35 mph.\n\n* WHERE...Hennepin, Ramsey, Anoka and Washington Counties.\n\n* WHEN...Until 6 PM CST Tuesday.\n\n* IMPACTS...Travel could be very difficult to impossible. Patchy blowing snow could significantly reduce visibility. The hazardous conditions could impact the Tuesday morning commute.",
+      instruction: "If you must travel, keep an extra flashlight, food, and water in your vehicle in case of an emergency. The latest road conditions can be obtained by calling 5 1 1." };
+    const watch = { ...storm, id: "b1b2c3d4e5f60718", event: "Winter Storm Watch", level: "watch", startsAt: at(18 * 60), description: "* WHAT...Heavy snow possible. Total snow accumulations of 6 inches or more possible.\n\n* WHEN...From Tuesday evening through Wednesday afternoon.", instruction: "Monitor the latest forecasts for updates on this situation." };
+    const advisory = { ...storm, id: "c1b2c3d4e5f60718", event: "Wind Chill Advisory", level: "advisory", startsAt: at(-60), endsAt: at(5 * 60), description: "* WHAT...Very cold wind chills. Wind chills as low as 30 below zero.\n\n* WHEN...Until noon CST today.", instruction: "Use caution while traveling outside. Wear appropriate clothing, a hat, and gloves." };
+    if (kind === "watch") return [watch];
+    if (kind === "advisory") return [advisory];
+    if (kind === "two") return [storm, advisory];
+    if (kind === "ending") return [{ ...advisory, endsAt: at(1) }];
+    if (kind === "long") return [{ ...storm, event: "Winter Storm Warning", description: Array.from({ length: 4 }, () => storm.description).join("\n\n"), instruction: [storm.instruction, storm.instruction, storm.instruction].join("\n\n") }];
+    return [storm];
+  };
   if (window.__kioskFakeTime && !window.__RealDate) {
     const RealDate = Date; window.__RealDate = RealDate;
     const [h, m] = window.__kioskFakeTime.split(":").map(Number);
@@ -290,7 +311,7 @@
     // Routine progress for the routine pop-up and Home's pill (lib/kioskPopups.ts).
     ensureFakeRoutines();
     const routines = routinesMode === "off" ? [] : window.__fakeRoutines.map(r => ({ id: r.id, name: r.name, kidName: r.kidName, startsAt: r.startsAt, endsAt: r.endsAt, finished: r.finished, done: r.steps.filter(x => x.done).length, total: r.steps.length }));
-    const merged = { ...s, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const merged = { ...s, weatherAlerts: fakeAlerts(), weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };

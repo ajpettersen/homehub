@@ -57,6 +57,8 @@ import { ColoringSection } from "@/components/kiosk/KioskColoring";
 import { DotLabels, dotLabels, useDotLabel } from "@/components/kiosk/personDots";
 import { NotesSheet, NotesTile, type KioskNotesBoard } from "@/components/kiosk/KioskNotes";
 import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
+import { WeatherAlertBanner, WEATHER_ALERT_HEIGHT } from "@/components/kiosk/KioskWeatherAlert";
+import { activeWeatherAlerts, type KioskWeatherAlert } from "@/components/kiosk/weatherAlerts";
 import { HOME_NOW_MAX_ROWS, homeNowHeight, homeNowItems } from "@/lib/kioskHomeNow";
 import { RoutinesSection, openRoutinesLeft, useKioskRoutines, type KioskRoutines } from "@/components/kiosk/KioskRoutines";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
@@ -71,6 +73,8 @@ interface KioskMeal { id: string; dayOfWeek: number; mealType: string; meal: str
 interface KioskMaintenance { id: string; title: string; propertyName: string; nextDueDate: string; isOverdue: boolean }
 interface KioskSummary {
   householdName: string;
+  /** National Weather Service alerts, most serious first (null = none set up or couldn't read). */
+  weatherAlerts?: KioskWeatherAlert[] | null;
   today: string;
   weekStart: string;
   weather: KioskWeather | null;
@@ -1124,9 +1128,16 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   // forecast while it matters. Whatever's left is photo, or grows the clock.
   // The "now" strip (what to wear, mornings and evenings) comes first, above everything.
   // What to wear moves onto the school morning card while it's up.
-  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"])
+  // A weather alert ("breaking news", components/kiosk/KioskWeatherAlert.tsx) goes first in the same top band,
+  // and leaves one "now" line under it. A news ticker can later take the alert's place in the band while none is up.
+  const weatherAlerts = activeWeatherAlerts(summary.weatherAlerts, now);
+  const weatherAlertShowing = weatherAlerts.length > 0;
+  const alertHeight = weatherAlertShowing ? WEATHER_ALERT_HEIGHT[compact ? "compact" : "normal"] : 0;
+  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, weatherAlertShowing ? 1 : HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"])
     .filter(item => !(morning?.wear && item.key === "wear:today"));
-  const stripHeight = homeNowHeight(nowItems.length, HOME_GAP);
+  const stripHeight = alertHeight > 0
+    ? alertHeight + (nowItems.length > 0 ? homeNowHeight(nowItems.length, 8) : 0) + HOME_GAP
+    : homeNowHeight(nowItems.length, HOME_GAP);
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - stripHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileItems = homeTileItems({
     summary, compact, onOpen, music, readings: thermostats, cameras, pending, remembered,
@@ -1305,7 +1316,12 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     <div className={`flex h-full flex-col ${compact ? "pt-0" : "pt-1"}`}>
       <div ref={ref} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
         {thermostatsView}
-        {!thermostatsView && measured && <HomeNowStrip items={nowItems} glass={GLASS} defaultTone={TONES.primary} />}
+        {!thermostatsView && measured && (weatherAlertShowing || nowItems.length > 0) && (
+          <div className="flex shrink-0 flex-col gap-2">
+            {weatherAlertShowing && <WeatherAlertBanner alerts={weatherAlerts} now={now} compact={compact} />}
+            <HomeNowStrip items={nowItems} glass={GLASS} defaultTone={TONES.primary} />
+          </div>
+        )}
         {!measured || thermostatsView ? null : wide ? (
           <>
             <div className={`grid min-h-0 flex-1 gap-3 ${!comingUpCard ? "grid-cols-1" : splitWide ? "grid-cols-[minmax(0,5fr)_minmax(0,6fr)]" : "grid-cols-2"}`}>
