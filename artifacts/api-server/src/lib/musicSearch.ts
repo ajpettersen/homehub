@@ -299,6 +299,10 @@ function plain(value: string): string {
     .replace(/&/g, " and ").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
+function noThe(value: string): string {
+  return value.replace(/^the /, "");
+}
+
 /** The name without "(Taylor's Version)", "[Remastered]" or " - Live". */
 function core(value: string): string {
   return plain(value.replace(/\([^)]*\)|\[[^\]]*\]|\s-\s.*$/g, " "));
@@ -317,7 +321,8 @@ export function pickBestResult(query: string, results: MusicSearchResults, prefe
   const said = plain(query);
   const order: MusicItemType[] = ["artist", "track", "album", "playlist"];
   for (const type of order) {
-    const exact = byType[type].find(result => plain(result.name) === said || core(result.name) === said);
+    // "the beatles" or "beatles" for The Beatles (a leading "the" is often dropped when said).
+    const exact = byType[type].find(result => plain(result.name) === said || core(result.name) === said || noThe(plain(result.name)) === noThe(said));
     if (exact) return exact;
   }
   // "Shake It Off Taylor Swift": a song whose name and artist were both said.

@@ -22,7 +22,7 @@ function topLines(value: unknown, lines: number): string | undefined {
   return value.split("\n").filter(line => line.trim()).slice(0, lines).map(line => line.slice(0, 160)).join("\n");
 }
 
-export function reportKioskError(source: "tab" | "error" | "rejection", error: unknown, componentStack?: string | null): void {
+export function reportKioskError(source: "tab" | "error" | "rejection" | "bridge", error: unknown, componentStack?: string | null): void {
   try {
     const isError = error instanceof Error;
     const name = isError ? error.name || "Error" : "NonError";

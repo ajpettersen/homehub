@@ -23,6 +23,7 @@ import { addWeeks, format, addDays } from "date-fns";
 import { PlanWeekDialog } from "@/components/meals/PlanWeekDialog";
 import { GuidedCooking } from "@/components/meals/RecipeTools";
 import { GrocerySection, resolveCategory } from "@/components/meals/GroceryList";
+import { TabSection } from "@/components/settings/TabSection";
 import { Cookbook } from "@/components/meals/Cookbook";
 import { PantryMealsDialog } from "@/components/meals/PantryScanner";
 import { fetchAndSaveAiRecipeDetails } from "@/components/meals/aiRecipe";
@@ -339,7 +340,7 @@ function Meals() {
       {/* Header */}
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-serif text-4xl md:text-5xl font-bold text-foreground tracking-tight">Meals</h1>
+          <h1 className="font-serif text-4xl md:text-5xl font-bold text-foreground tracking-tight">Kitchen</h1>
           <p className="text-muted-foreground mt-1 font-medium">
             {isCurrentWeek ? "This week" : isPastWeek ? "Past week" : "Next week"} · {format(monday, "MMM d")}–{format(addDays(monday, 6), "MMM d, yyyy")}
           </p>
@@ -488,6 +489,8 @@ function Meals() {
             meals={(meals ?? []).map(m => ({ dayName: DAYS[apiDayToIndex(m.dayOfWeek)] ?? "Day", mealType: m.mealType, meal: m.meal }))}
             recipes={(recipes ?? []).filter(recipe => recipe.ingredients.length > 0).map(recipe => ({ name: recipe.name, ingredients: recipe.ingredients }))}
           />
+          {/* Your stores and their aisle order (moved here from Settings, which keeps a link). */}
+          <div className="mt-10"><TabSection id="stores" /></div>
         </div>
       )}
 

@@ -29,8 +29,35 @@
 //   · "soon" bus in 4 min (amber) · "now" bus due 1 min ago ("Now!") · "hockey" Leave by … for Hockey (35 min of
 //   travel, an event 50 min away, a strip line) · "none" nothing. Times follow the screen's (possibly faked) clock.
 //   Dismissing is remembered (localStorage homehub.kiosk.departureDismissed); clear it to see the full screen again.
+// Weather alerts (summary.weatherAlerts, the "breaking news" banner on Home): window.__kioskFakeAlert =
+//   "warning" (Winter Storm Warning until tomorrow) · "watch" · "advisory" · "two" (a warning and an advisory) ·
+//   "long" (a warning with a very long text) · "ending" (an advisory that ends 1 minute from now). Any mode.
+// School morning view (components/kiosk/KioskSchoolMorningView.tsx): window.__kioskFakeMorning = "on" turns it on with a
+// Hatch wake-up 30 minutes ago and a school breakfast; "time" uses a start time instead ("06:00"); unset: off, as an
+// older server. It needs a school-day morning: set __kioskFakeDay to a weekday and __kioskFakeTime before noon, and a
+// morning departure (__kioskFakeLeave "school" or "bus"). Leaving it with Home is remembered for the day
+// (localStorage homehub.kiosk.schoolMorning.away; .popped remembers it popped up); clear both to see it pop up again.
 // Reload the page to go back to real data.
 (() => {
+  // Weather alerts as the server sends them (api-server lib/weatherAlerts.ts), or null.
+  const fakeAlerts = () => {
+    const kind = window.__kioskFakeAlert;
+    if (!kind) return null;
+    const at = minutes => new Date(Date.now() + minutes * 60_000).toISOString();
+    const storm = { id: "a1b2c3d4e5f60718", event: "Winter Storm Warning", level: "warning", startsAt: at(-120), endsAt: at(26 * 60),
+      headline: "Winter Storm Warning issued by NWS Twin Cities",
+      description: "* WHAT...Heavy snow expected. Total snow accumulations of 8 to 12 inches. Winds gusting as high as 35 mph.\n\n* WHERE...Hennepin, Ramsey, Anoka and Washington Counties.\n\n* WHEN...Until 6 PM CST Tuesday.\n\n* IMPACTS...Travel could be very difficult to impossible. Patchy blowing snow could significantly reduce visibility. The hazardous conditions could impact the Tuesday morning commute.",
+      instruction: "If you must travel, keep an extra flashlight, food, and water in your vehicle in case of an emergency. The latest road conditions can be obtained by calling 5 1 1." };
+    const watch = { ...storm, id: "b1b2c3d4e5f60718", event: "Winter Storm Watch", level: "watch", startsAt: at(18 * 60), description: "* WHAT...Heavy snow possible. Total snow accumulations of 6 inches or more possible.\n\n* WHEN...From Tuesday evening through Wednesday afternoon.", instruction: "Monitor the latest forecasts for updates on this situation." };
+    const advisory = { ...storm, id: "c1b2c3d4e5f60718", event: "Wind Chill Advisory", level: "advisory", startsAt: at(-60), endsAt: at(5 * 60), description: "* WHAT...Very cold wind chills. Wind chills as low as 30 below zero.\n\n* WHEN...Until noon CST today.", instruction: "Use caution while traveling outside. Wear appropriate clothing, a hat, and gloves." };
+    if (kind === "watch") return [watch];
+    if (kind === "advisory") return [advisory];
+    if (kind === "two") return [storm, advisory];
+    // Ends 1 minute after the first summary (kept across refreshes, so it really ends).
+    if (kind === "ending") { window.__fakeAlertEnds ||= at(1); return [{ ...advisory, endsAt: window.__fakeAlertEnds }]; }
+    if (kind === "long") return [{ ...storm, event: "Winter Storm Warning", description: Array.from({ length: 4 }, () => storm.description).join("\n\n"), instruction: [storm.instruction, storm.instruction, storm.instruction].join("\n\n") }];
+    return [storm];
+  };
   if (window.__kioskFakeTime && !window.__RealDate) {
     const RealDate = Date; window.__RealDate = RealDate;
     const [h, m] = window.__kioskFakeTime.split(":").map(Number);
@@ -186,7 +213,9 @@
     const chores = Array.from({ length: 13 }, (_, i) => { const p = people[i % 3]; return { id: `c${i}`, title: choreTitles[i % 6], assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: s.today, isOverdue: i === 2, points: 1, awaitingApproval: i === 4 }; });
     const meals = [];
     for (let dow = 0; dow < 7; dow++) for (const t of ["breakfast", "lunch", "dinner"]) if ((dow + t.length) % 4) meals.push({ id: `${dow}${t}`, dayOfWeek: dow, mealType: t, meal: t === "dinner" ? "Sheet-pan chicken fajitas with peppers" : t === "lunch" ? "Turkey wraps" : "Oatmeal & berries" });
-    const weather = { temperatureF: 34, feelsLikeF: 28, windMph: 9, humidityPct: 70, code: 3, isDay: true, highF: 38, lowF: 22, rainChancePct: 20, sunrise: null, sunset: null,
+    // window.__kioskFakeSky = "snow" (code 73) or "raining" (63) makes it snow or rain now (the falling snow and rain behind Home).
+    const skyCode = window.__kioskFakeSky === "snow" ? 73 : window.__kioskFakeSky === "raining" ? 63 : 3;
+    const weather = { temperatureF: 34, feelsLikeF: 28, windMph: 9, humidityPct: 70, code: skyCode, isDay: true, highF: 38, lowF: 22, rainChancePct: 20, sunrise: null, sunset: null,
       forecast: [0,1,2,3,4].map(n => ({ date: day(n), highF: 38 - n, lowF: 22 + n, code: [3, 71, 0, 61, 2][n], rainChancePct: [20, 60, 0, 45, 10][n] })) };
     const reminders = [{ id: "r1", title: "Take vitamins", time: "07:30", personName: null, personColor: null, personInitials: null, doneToday: true, days: 127, onDate: null },
                        { id: "r2", title: "Pack swim bag", time: "15:00", personName: "Emma", personColor: "#e11d48", personInitials: "E", doneToday: false, days: 127, onDate: null }];
@@ -284,13 +313,19 @@
       chores.splice(5);
       countdowns.splice(2);
     }
-    if (mode === "empty") return new Response(JSON.stringify({ ...s, weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (mode === "empty") return new Response(JSON.stringify({ ...s, weatherAlerts: fakeAlerts(), weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; for (const [i, l] of school.lunches.entries()) { l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; if (l.tomorrow) l.tomorrow.entrees = ["Homestyle Chicken Alfredo with Garlic Breadstick", "Southwest Black Bean Quinoa Bowl with Lime"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const r of school.kidRecesses) if (r.name === "Noah") r.name = kids[0].name; for (const l of school.lunches) l.label = l.label.replace("Noah", kids[0].name); for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
     // Routine progress for the routine pop-up and Home's pill (lib/kioskPopups.ts).
     ensureFakeRoutines();
     const routines = routinesMode === "off" ? [] : window.__fakeRoutines.map(r => ({ id: r.id, name: r.name, kidName: r.kidName, startsAt: r.startsAt, endsAt: r.endsAt, finished: r.finished, done: r.steps.filter(x => x.done).length, total: r.steps.length }));
-    const merged = { ...s, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    const morningMode = window.__kioskFakeMorning;
+    const schoolMorning = morningMode === "on" || morningMode === "time"
+      ? { enabled: true, startTime: morningMode === "time" ? "06:00" : null, hatchWake: morningMode === "on" ? hhmm(-30) : null,
+        breakfasts: mode === "long" ? [{ label: "Lincoln Elementary breakfast", items: ["Whole Grain Mini Maple Pancakes with Syrup", "Cinnamon Toast Crunch Cereal Bowl", "Strawberry Yogurt Cup", "Apple Juice"] }]
+          : [{ label: "Breakfast", items: ["Mini Pancakes", "Yogurt Cup", "Apple Juice"] }] }
+      : null;
+    const merged = { ...s, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };

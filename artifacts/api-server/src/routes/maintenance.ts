@@ -18,6 +18,8 @@ import {
   isDateOnly,
   resolveMaintenanceTimeZone,
 } from "../lib/maintenanceDates";
+import { cleanSupplyCount, recordSupplyCount } from "../lib/maintenanceSupplies";
+import { recordForAccount } from "../lib/householdActivity";
 
 const router = Router();
 
@@ -472,10 +474,17 @@ router.post("/maintenance-tasks/:id/complete", async (req, res) => {
       res.status(404).json({ error: "Not found" });
       return;
     }
-    const { completedBy, completedOn, timezone } = req.body;
+    const { completedBy, completedOn, timezone, supplyCount: rawSupplyCount } = req.body ?? {};
     const timeZone = resolveMaintenanceTimeZone(timezone);
     if (!timeZone) {
       res.status(400).json({ error: "Invalid timezone" });
+      return;
+    }
+    // "How many now?" from the done dialog (Maintenance → Supplies). Absent or
+    // null means Skip: the supply's count is left alone.
+    const supplyCount = cleanSupplyCount(rawSupplyCount);
+    if (supplyCount === "bad") {
+      res.status(400).json({ error: "How many are left should be a whole number from 0 to 9999." });
       return;
     }
     if (completedOn !== undefined && completedOn !== null && !isDateOnly(completedOn)) {
@@ -529,7 +538,28 @@ router.post("/maintenance-tasks/:id/complete", async (req, res) => {
         ));
     }
 
-    res.json(await fetchFormattedTask(id));
+    // The task is done either way; a supply count that fails to save is
+    // reported, not a reason to undo the completion.
+    let supplyUpdate: Awaited<ReturnType<typeof recordSupplyCount>> | { failed: true } = null;
+    if (supplyCount !== null) {
+      try {
+        supplyUpdate = await recordSupplyCount(scope, { id, propertyId: existing.propertyId }, supplyCount);
+        const added = supplyUpdate?.shoppingList;
+        if (added?.added) {
+          await recordForAccount(scope, { kind: "grocery.added", target: added.itemName, detail: added.listName, groupKey: `list:${added.listId}` });
+        }
+      } catch (err) {
+        req.log.error({ err: (err as Error)?.name }, "Failed to save a maintenance supply count");
+        supplyUpdate = { failed: true as const };
+      }
+    }
+
+    // A cleaner hears that it went on the list, not which family list it is.
+    if (supplyUpdate && "shoppingList" in supplyUpdate && supplyUpdate.shoppingList && scope.role !== "family") {
+      supplyUpdate = { ...supplyUpdate, shoppingList: { ...supplyUpdate.shoppingList, listId: 0, listName: "the shopping list" } };
+    }
+    const formatted = await fetchFormattedTask(id);
+    res.json(supplyUpdate ? { ...formatted, supplyUpdate } : formatted);
   } catch (err) {
     req.log.error({ err }, "Failed to complete maintenance task");
     res.status(500).json({ error: "Internal server error" });

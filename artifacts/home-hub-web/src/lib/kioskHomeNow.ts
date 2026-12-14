@@ -55,7 +55,8 @@ export const HOME_NOW_SOURCES: HomeNowSource[] = [
   wearNowSource, // What to wear, mornings and evenings (lib/kioskNowWear.ts)
 ];
 
-export const HOME_NOW_ROW = 56;
+/** Big enough to read from across the kitchen (the owner found 56 px too small, 2026-12-14). */
+export const HOME_NOW_ROW = 68;
 export const HOME_NOW_MAX_ROWS = { normal: 2, compact: 1 } as const;
 
 /** The lines to show now, best first, at most `max`. A source that throws is skipped. */

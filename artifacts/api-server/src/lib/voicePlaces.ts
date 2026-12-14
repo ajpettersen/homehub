@@ -12,7 +12,7 @@ import { getSonosFavorites, playSonosFavorite, spotifyWakeFailed, runSonosComman
 import { didYouMeanFavorite, favoriteMissingReply, roomUnreachableReply, favoritesOffer, matchFavorite, noSuchPlaylistReply } from "./favoriteMatch";
 import { getMusicState } from "./kioskMusic";
 import { pickBestResult, searchMusic } from "./musicSearch";
-import { pickMusic, searchPlayReply, type VoiceAction } from "./voiceCommands";
+import { musicBlockedBy, pickMusic, searchPlayReply, type VoiceAction } from "./voiceCommands";
 import {
   cleanPlaceName,
   matchPlaces,
@@ -87,12 +87,45 @@ export interface MusicLinks {
 }
 
 /** Spotify problems in words that fit being spoken ("pick a speaker" can't be tapped by voice). */
+/**
+ * Whether "play X" with no place goes to the house's place (the room playing, the last one, the default):
+ * when Spotify answered and isn't playing anywhere. A speaker Spotify still calls active without playing
+ * (a phone's old, paused session) doesn't keep it: at the wall screen, "play X" means the house.
+ */
+/**
+ * "Play X" with no place, and the only speaker Spotify has is someone's own phone, computer or tablet:
+ * never that. Playing there, it would cut off their music; paused there (an old session), the music would
+ * start in a pocket. Null: go ahead.
+ */
+export function personalSpeakerReply(input: { action: "music.playlist" | "other"; placeNamed: boolean; housePlaceFound: boolean; speaker: { name: string; type: string } | null; playing: boolean }): { reply: string; why: string } | null {
+  const { action, placeNamed, housePlaceFound, speaker, playing } = input;
+  if (action !== "music.playlist" || placeNamed || housePlaceFound || !speaker) return null;
+  if (!/^(smartphone|computer|tablet)$/i.test(speaker.type)) return null;
+  if (playing) {
+    return { reply: `Spotify is playing on ${cleanPlaceName(speaker.name)} right now, so I left it alone. Say where to play this, like "play it in the kitchen".`, why: "playing_elsewhere" };
+  }
+  return { reply: "Where should I play it? Say something like \"play it in the kitchen\". A parent can set a usual speaker in HomeHub's Settings → Voice.", why: "ask_place" };
+}
+
+export function playsInHouse(input: { startsMusic: boolean; placeNamed: boolean; spotifyAnswered: boolean; spotifyPlaying: boolean }): boolean {
+  return input.startsMusic && !input.placeNamed && input.spotifyAnswered && !input.spotifyPlaying;
+}
+
+
 export function voiceMusicProblem(problem: SpotifyError["problem"]): string {
   if (problem === "no_device") return "Nothing is playing right now. Say which speaker, like \"play music in the kitchen\".";
   return problemMessage(problem);
 }
 
-type Outcome = { done: boolean; reply: string };
+/** `why`: a short code for the music log line (no names, titles or words said). */
+export type Outcome = { done: boolean; reply: string; why?: string };
+
+/** The log code for an error: which side and its problem. */
+export function errorCode(error: unknown): string {
+  if (error instanceof SpotifyError) return `spotify:${error.problem}`;
+  if (error instanceof SonosError) return `sonos:${error.problem}`;
+  return "unknown";
+}
 
 function sonosReply(error: unknown, rooms: PlaceRoom[]): string {
   if (error instanceof SonosError && error.problem === "spotify_not_found") return roomNotInSpotifyReply(rooms.map(room => room.name));
@@ -135,7 +168,7 @@ export async function runMusicInRooms(
   links: MusicLinks,
 ): Promise<Outcome> {
   const { householdId, spotify, sonos } = links;
-  if (!sonos) return { done: false, reply: "The Sonos speakers aren't available right now." };
+  if (!sonos) return { done: false, reply: "The Sonos speakers aren't available right now.", why: "sonos:not_set_up" };
   const where = ` in ${spokenPlace(rooms.map(room => room.name))}`;
 
   if (action.type === "music.playlist") return playNamedInRooms(action, rooms, links);
@@ -146,24 +179,24 @@ export async function runMusicInRooms(
       const failedBefore = spotifyWakeFailed(householdId);
       if (spotify) {
         const played = await playIn({ householdId, spotify, sonos, allowExplicit: await links.allowExplicit() }, rooms.map(room => room.id), { kind: "play", playlistId: null, deviceId: null });
-        if (played.ok) return { done: true, reply: played.playing ? `Playing ${cleanPlaceName(played.playing)} in ${spokenPlace(played.roomNames)}.` : `Playing in ${spokenPlace(played.roomNames)}.` };
-        if (played.problem !== "spotify_not_found") return { done: false, reply: playProblemReply(played, rooms) };
+        if (played.ok) return { done: true, reply: played.playing ? `Playing ${cleanPlaceName(played.playing)} in ${spokenPlace(played.roomNames)}.` : `Playing in ${spokenPlace(played.roomNames)}.`, why: `ok:${played.how}` };
+        if (played.problem !== "spotify_not_found") return { done: false, reply: playProblemReply(played, rooms), why: `${played.from}:${played.problem}` };
         // A wake that just failed stopped its favorite: don't resume it, say why instead.
         const woke = spotifyWakeFailed(householdId);
         if (woke?.outcome === "not_listed" && !failedBefore) {
-          return { done: false, reply: roomUnreachableReply(rooms.map(room => room.name), woke) };
+          return { done: false, reply: roomUnreachableReply(rooms.map(room => room.name), woke), why: "sonos:spotify_not_found" };
         }
       }
       try {
         await runSonosCommand(householdId, { kind: "play", roomId: rooms[0].id }, sonos.config, sonos.store, spotify);
-        return { done: true, reply: `Playing${where}.` };
+        return { done: true, reply: `Playing${where}.`, why: "ok:sonos_resume" };
       } catch {
         const favorites = await getSonosFavorites(householdId, sonos.config, sonos.store).catch(() => [] as SonosFavorite[]);
-        return { done: false, reply: `Nothing is queued${where}.${favoritesOffer(favorites) || " Say what to play, like \"play the Beatles\"."}` };
+        return { done: false, reply: `Nothing is queued${where}.${favoritesOffer(favorites) || " Say what to play, like \"play the Beatles\"."}`, why: "nothing_queued" };
       }
     } catch (error) {
-      if (error instanceof SpotifyError) return { done: false, reply: voiceMusicProblem(error.problem) };
-      return { done: false, reply: sonosReply(error, rooms) };
+      if (error instanceof SpotifyError) return { done: false, reply: voiceMusicProblem(error.problem), why: errorCode(error) };
+      return { done: false, reply: sonosReply(error, rooms), why: errorCode(error) };
     }
   }
 
@@ -172,7 +205,7 @@ export async function runMusicInRooms(
     if (action.type === "music.control") {
       const kind = action.command === "next" ? "next" : action.command === "previous" ? "previous" : "pause";
       for (const room of targets) await runSonosCommand(householdId, { kind, roomId: room.id }, sonos.config, sonos.store, spotify);
-      return { done: true, reply: kind === "pause" ? `Paused${where}.` : kind === "previous" ? `Going back${where}.` : `Skipping${where}.` };
+      return { done: true, reply: kind === "pause" ? `Paused${where}.` : kind === "previous" ? `Going back${where}.` : `Skipping${where}.`, why: "ok:sonos" };
     }
     // Volume
     for (const room of targets) {
@@ -183,10 +216,10 @@ export async function runMusicInRooms(
         await runSonosCommand(householdId, { kind: "volumeBy", roomId: room.id, delta: action.change === "up" ? delta : -delta }, sonos.config, sonos.store, spotify);
       }
     }
-    if (action.change === "set") return { done: true, reply: action.percent === 0 ? `Muted${where}.` : `Volume ${Math.round((action.percent ?? 50) / 10)}${where}.` };
-    return { done: true, reply: `Turned ${spokenPlace(rooms.map(room => room.name))} ${action.change}.` };
+    if (action.change === "set") return { done: true, reply: action.percent === 0 ? `Muted${where}.` : `Volume ${Math.round((action.percent ?? 50) / 10)}${where}.`, why: "ok:sonos" };
+    return { done: true, reply: `Turned ${spokenPlace(rooms.map(room => room.name))} ${action.change}.`, why: "ok:sonos" };
   } catch (error) {
-    return { done: false, reply: sonosReply(error, rooms) };
+    return { done: false, reply: sonosReply(error, rooms), why: errorCode(error) };
   }
 }
 
@@ -207,7 +240,7 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
     const favorites = await getSonosFavorites(householdId, sonos.config, sonos.store).catch(() => [] as SonosFavorite[]);
     const playFavorite = async (item: SonosFavorite): Promise<Outcome> => {
       const played = await playSonosFavorite(householdId, roomIds, item, sonos.config, sonos.store);
-      return { done: true, reply: `Playing ${cleanPlaceName(item.name)} in ${spokenPlace(played.roomNames)}.` };
+      return { done: true, reply: `Playing ${cleanPlaceName(item.name)} in ${spokenPlace(played.roomNames)}.`, why: "ok:sonos_favorite" };
     };
 
     // What Spotify would play: one of the household's playlists, or the best search result.
@@ -217,17 +250,27 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
     let notOnSpotify: string | null = null;
     let askedForPlaylist = false;
     let allowExplicit = false;
+    let spotifyDown: SpotifyError | null = null;
     if (spotify) {
       allowExplicit = await links.allowExplicit();
-      const state = await getMusicState(householdId, spotify.config, spotify.store);
-      if (!state.error) {
-        householdPlaylists = state.playlists.map(item => item.name);
-        const pick = pickMusic(action, state.playlists);
-        if (pick.kind === "reply") return { done: false, reply: pick.reply };
+      let state = await getMusicState(householdId, spotify.config, spotify.store);
+      // A slow or busy Spotify is read once more (a free read).
+      if (state.error && !musicBlockedBy(state.error.problem)) state = await getMusicState(householdId, spotify.config, spotify.store);
+      if (state.error && musicBlockedBy(state.error.problem)) return { done: false, reply: voiceMusicProblem(state.error.problem), why: errorCode(state.error) };
+      // Still no answer about the household's playlists: search Spotify anyway, rather than say it isn't there.
+      spotifyDown = state.error;
+      {
+        householdPlaylists = state.error ? [] : state.playlists.map(item => item.name);
+        const pick = pickMusic(action, state.error ? [] : state.playlists);
+        if (pick.kind === "reply") return { done: false, reply: pick.reply, why: "ask" };
         if (pick.kind === "playlist") playlist = { id: pick.id, name: pick.name };
         else {
           askedForPlaylist = action.prefer === "playlist";
-          const results = await searchMusic(householdId, pick.query, allowExplicit, spotify.config, spotify.store);
+          const results = await searchMusic(householdId, pick.query, allowExplicit, spotify.config, spotify.store).catch((error: unknown) => {
+            if (error instanceof SpotifyError) spotifyDown = error;
+            return null;
+          });
+          if (!results) return { done: false, reply: voiceMusicProblem(spotifyDown?.problem ?? "unavailable"), why: errorCode(spotifyDown) };
           best = pickBestResult(pick.query, results, pick.prefer);
           if (!best && results.hiddenExplicit > 0) notOnSpotify = `What I found for ${pick.query} is marked explicit, and explicit music is off.`;
         }
@@ -245,28 +288,30 @@ async function playNamedInRooms(action: Extract<VoiceMusicAction, { type: "music
       if (played.ok) {
         const said = ` in ${spokenPlace(played.roomNames)}`;
         const reply = best ? searchPlayReply(best, allowExplicit, said) : `Playing ${playlist!.name}${said}.`;
-        return { done: true, reply: shuffle ? reply.replace(/^Playing\b/, "Shuffling") : reply };
+        return { done: true, reply: shuffle ? reply.replace(/^Playing\b/, "Shuffling") : reply, why: `ok:${played.how}` };
       }
-      if (played.problem !== "spotify_not_found") return { done: false, reply: playProblemReply(played, rooms) };
+      if (played.problem !== "spotify_not_found") return { done: false, reply: playProblemReply(played, rooms), why: `${played.from}:${played.problem}` };
     }
 
     // Spotify hid an explicit match while explicit is off: say so, rather than playing a favorite that sounds like it.
-    if (notOnSpotify) return { done: false, reply: notOnSpotify };
+    if (notOnSpotify) return { done: false, reply: notOnSpotify, why: "explicit" };
     // Spotify can't reach the room (or isn't set up): a Sonos Favorite by that name.
     for (const name of [playlist?.name, action.name]) {
       if (!name) continue;
       const found = matchFavorite(name, favorites);
       if (found.kind === "match") return playFavorite(found.item);
-      if (found.kind === "ambiguous") return { done: false, reply: didYouMeanFavorite(found.options) };
+      if (found.kind === "ambiguous") return { done: false, reply: didYouMeanFavorite(found.options), why: "ask" };
     }
     // A playlist none of the household's playlists sounds like: say that, not that the speaker is missing.
-    if (askedForPlaylist && !playlist) return { done: false, reply: noSuchPlaylistReply(action.name, householdPlaylists, favorites) };
-    if (!playlist && !best && spotify) return { done: false, reply: `I couldn't find ${cleanPlaceName(action.name)} on Spotify or in your Sonos Favorites.${favoritesOffer(favorites)}` };
+    if (askedForPlaylist && !playlist) return { done: false, reply: noSuchPlaylistReply(action.name, householdPlaylists, favorites), why: "not_found" };
+    // Spotify not answering is said as that, never as "couldn't find it".
+    if (!playlist && !best && spotify && spotifyDown) return { done: false, reply: voiceMusicProblem(spotifyDown.problem), why: errorCode(spotifyDown) };
+    if (!playlist && !best && spotify) return { done: false, reply: `I couldn't find ${cleanPlaceName(action.name)} on Spotify or in your Sonos Favorites.${favoritesOffer(favorites)}`, why: "not_found" };
     // Spotify found it but can't reach the room: why, and what fixes it (never "add it to Sonos Favorites").
-    if (spotify) return { done: false, reply: roomUnreachableReply(roomNames, spotifyWakeFailed(householdId)) };
-    return { done: false, reply: favoriteMissingReply(action.name, roomNames, favorites) };
+    if (spotify) return { done: false, reply: roomUnreachableReply(roomNames, spotifyWakeFailed(householdId)), why: "sonos:spotify_not_found" };
+    return { done: false, reply: favoriteMissingReply(action.name, roomNames, favorites), why: "not_found" };
   } catch (error) {
-    if (error instanceof SpotifyError) return { done: false, reply: voiceMusicProblem(error.problem) };
-    return { done: false, reply: sonosReply(error, rooms) };
+    if (error instanceof SpotifyError) return { done: false, reply: voiceMusicProblem(error.problem), why: errorCode(error) };
+    return { done: false, reply: sonosReply(error, rooms), why: errorCode(error) };
   }
 }

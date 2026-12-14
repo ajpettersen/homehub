@@ -1,8 +1,9 @@
+import { WeatherEffect } from "@/components/kiosk/KioskWeatherEffect";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { noteScreenTab } from "@/lib/kioskMic";
 import { personStyle } from "@/lib/personColors";
 import {
-  CalendarClock, CalendarDays, Check, Users,
+  Backpack, CalendarClock, CalendarDays, Check, Users,
   Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, X, Home, ListChecks, Loader2, Moon, Music, ShoppingCart, Smile, UtensilsCrossed, Volume2, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
@@ -46,10 +47,13 @@ import { TodayWeather, WeatherPicture, dayParts, todayWeatherHeight, weatherWord
 import { forecastNotable } from "@/components/kiosk/forecastPlan";
 import { schoolMorning } from "@/components/kiosk/schoolMorning";
 import { SchoolMorningCard, schoolMorningHeight } from "@/components/kiosk/KioskSchoolMorning";
+import { SchoolMorningView } from "@/components/kiosk/KioskSchoolMorningView";
+import { inMorningWindow, nextMorningDeparture, schoolMorningShowing, schoolMorningWindow, type MorningWindow, type SchoolMorningConfig } from "@/components/kiosk/schoolMorningView";
 import { HomePillButton, usePopupsShowing, KioskPopups } from "@/components/kiosk/KioskPopups";
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
 import { leavePill, leavePopups, rainPopups, routinePill, routinePopups, thermostatPill, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
+import { KioskTicker, TICKER_HEIGHT, tickerItems } from "@/components/kiosk/KioskTicker";
 import { KioskFrame, useFrameSleep } from "@/components/kiosk/KioskFrame";
 import { frameScheduledNow, type KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
@@ -57,11 +61,13 @@ import { ColoringSection } from "@/components/kiosk/KioskColoring";
 import { DotLabels, dotLabels, useDotLabel } from "@/components/kiosk/personDots";
 import { NotesSheet, NotesTile, type KioskNotesBoard } from "@/components/kiosk/KioskNotes";
 import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
+import { WeatherAlertBanner, WEATHER_ALERT_HEIGHT } from "@/components/kiosk/KioskWeatherAlert";
+import { activeWeatherAlerts, type KioskWeatherAlert } from "@/components/kiosk/weatherAlerts";
 import { HOME_NOW_MAX_ROWS, homeNowHeight, homeNowItems } from "@/lib/kioskHomeNow";
 import { RoutinesSection, openRoutinesLeft, useKioskRoutines, type KioskRoutines } from "@/components/kiosk/KioskRoutines";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { isSchoolDay, type KioskSchool } from "@/components/kiosk/KioskLunch";
-import { MealsLunchStrip, mealsTabLunch } from "@/components/kiosk/KioskMealsLunch";
+import { MealsLunchStrip, mealsTabLunch, schoolMenusOn } from "@/components/kiosk/KioskMealsLunch";
 
 interface KioskChore {
   id: string; title: string; assigneeName: string | null; assigneeColor: string | null;
@@ -71,6 +77,8 @@ interface KioskMeal { id: string; dayOfWeek: number; mealType: string; meal: str
 interface KioskMaintenance { id: string; title: string; propertyName: string; nextDueDate: string; isOverdue: boolean }
 interface KioskSummary {
   householdName: string;
+  /** National Weather Service alerts, most serious first (null = none set up or couldn't read). */
+  weatherAlerts?: KioskWeatherAlert[] | null;
   today: string;
   weekStart: string;
   weather: KioskWeather | null;
@@ -78,6 +86,8 @@ interface KioskSummary {
   tomorrowMeals?: Array<{ mealType: string; meal: string }>;
   /** Recess time and school lunch (Settings → Calendar & weather). Missing from older servers. */
   school?: KioskSchool | null;
+  /** The School morning view: on/off, fallback start, today's kids' Hatch wake-up, breakfast. Missing from older servers. */
+  schoolMorning?: SchoolMorningConfig | null;
   photoVersion: string | null;
   /** Whether leaving asks for a PIN. Missing from servers older than the exit PIN. */
   exitPinSet?: boolean;
@@ -85,6 +95,8 @@ interface KioskSummary {
   background?: KioskBackground;
   /** When the screen is light or dark. Missing from servers older than migration 0067's setting. */
   display?: KioskDisplay;
+  /** Falling snow and rain behind Home; missing (an older server) means on. */
+  weatherEffects?: boolean;
   /** How the timer-done alarm sounds; missing from an older server, so defaults then. */
   timerAlarm?: Partial<KioskTimerAlarm> | null;
   /** Kids → Coloring is on (Settings → Wall screen → Coloring pages). */
@@ -569,6 +581,8 @@ function TodayRow({ item, now, today, day = today, colors, compact = false }: { 
 
 /** Home: a calm glance that fills the screen. Fixed heights, so it can be fitted exactly. */
 const HOME_GAP = 12;
+/** Home shorter than this (in px, the tab's own area) keeps the top band to one line. */
+const HOME_SHORT_BELOW = 700;
 const HOME_ROW = KIOSK_ROW;
 const HOME_DAY_HEADING = 36;
 /** "Coming up" card padding plus its title row (which holds the "+N more" button): pt-3 + h-12 + mb-0.5 + pb-3, compact pt-2 + h-12 + pb-2. */
@@ -698,7 +712,7 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false, pills }: {
   summary: KioskSummary; now: Date;
   /** Small pills for things still going on (the bus, a routine, a thermostat): top right, or bottom right when the "Kiosk mode" label is up there. */
   pills?: React.ReactNode;
-  /** Landscape: the fading "Kiosk mode" label lives on the hero's empty right side. */
+  /** The fading "Kiosk mode" label lives on the hero's empty right side (Home, every shape). */
   modeLabel?: boolean;
   /** A fixed height (portrait with cards to fill); otherwise it takes whatever Home has left. */
   height?: number;
@@ -849,13 +863,29 @@ let homeSettledOnce = false;
 /** How long a remembered tile's slot waits for its feed's first answer. */
 const HOME_FEEDS_WAIT_MS = 10_000;
 
+// The School morning view: the day it was left with Home, and the day it last popped up (so a reload doesn't pop it again).
+const MORNING_AWAY_KEY = "homehub.kiosk.schoolMorning.away";
+const MORNING_POPPED_KEY = "homehub.kiosk.schoolMorning.popped";
+function readMorningDay(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function writeMorningDay(key: string, day: string | null): void {
+  try { if (day) localStorage.setItem(key, day); else localStorage.removeItem(key); } catch { /* blocked: it just pops up again after a reload */ }
+}
+/** Home's School morning tile: "Bus at 7:55" (the next one still to come). */
+function morningTileLine(window: MorningWindow, now: Date): string {
+  const { departure, msLeft } = nextMorningDeparture(window, now);
+  const [hour, minute] = departure.time.split(":").map(Number);
+  return `${departure.name} ${msLeft > 0 ? "at" : "left at"} ${hour % 12 || 12}:${String(minute).padStart(2, "0")}`;
+}
+
 /**
  * Home's tiles (components/kiosk/KioskHomeTiles.tsx), only the ones that have
  * something to say: music while something is playing, the message board, the
  * cameras, the main floor's temperature. Dinner and chores are the Today
  * card; a grocery ask lives in Kids → Grocery.
  */
-function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pending, remembered, onThermostats, onNotes, now, calendarNote }: {
+function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pending, remembered, onThermostats, onNotes, now, calendarNote, onSchoolMorning }: {
   summary: KioskSummary; compact: boolean; onOpen: (tab: Tab) => void; music: QuickMusic; readings: KioskThermostatsData | null;
   /** The cameras a parent allowed for this screen (none: no tile). */
   cameras: RingViewCamera[];
@@ -868,6 +898,8 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
   onNotes: (() => void) | null; now: Date;
   /** Landscape with nothing coming up: "Coming up" as a tile, not a wide card holding one line. */
   calendarNote?: string;
+  /** The School morning view was left with Home while its window lasts: a tile brings it back. */
+  onSchoolMorning?: { open: () => void; line: string } | null;
 }): HomeTileItem[] {
   const value = compact ? "text-base" : KIOSK_TEXT.value;
   const calendar: HomeTileItem | null = calendarNote ? {
@@ -905,8 +937,17 @@ function homeTileItems({ summary, compact, onOpen, music, readings, cameras, pen
     key: "notes",
     node: size => <NotesTile size={size} glass={GLASS} tone={TONES.amber} board={summary.notes!} now={now} onOpen={onNotes} compact={compact} />,
   } : null;
+  // Back to the School morning view (it replaces the School today card while its window lasts).
+  const schoolTile: HomeTileItem | null = onSchoolMorning ? {
+    key: "school-morning",
+    node: size => (
+      <TileShell size={size} glass={GLASS} tone="bg-orange-500/15 text-orange-700 dark:text-orange-300" icon={<Backpack />} label="School morning" onClick={onSchoolMorning.open}>
+        <span className={`block truncate ${value}`}>{onSchoolMorning.line}</span>
+      </TileShell>
+    ),
+  } : null;
   // When room runs out the temperature goes first (a thermostat alert still pops up and leaves a pill).
-  return [calendar, musicTile, notesTile, camerasTile, temperatureTile].filter((item): item is HomeTileItem => !!item);
+  return [schoolTile, calendar, musicTile, notesTile, camerasTile, temperatureTile].filter((item): item is HomeTileItem => !!item);
 }
 
 /** `cols` is the number of slots. Landscape's row passes the number of tiles, so they share it evenly with no hole. */
@@ -989,8 +1030,10 @@ function choresLeftToday(chores: KioskChore[], today: string): KioskChore[] {
   return chores.filter(chore => !chore.awaitingApproval && (!chore.dueDate || chore.dueDate <= today));
 }
 
-function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown }: {
+function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
+  /** While the School morning window lasts (and the view was left): its tile, in place of the School today card. */
+  schoolMorningTile?: { open: () => void; line: string } | null;
   /** A tab or a Kids section ("kids/routines"), for the pills and the "now" strip's lines. */
   onOpenTarget: (target: string) => void;
   timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onOpenTimer: (id: string) => void; onRefresh: () => void;
@@ -1066,7 +1109,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
 
   // School days, from an hour before the bus until it leaves: one card with lunch and each kid's recess weather.
   const schoolDay = isSchoolDay(today, summary.calendar.events, summary.school);
-  const morning = schoolMorning({
+  const morning = schoolMorningTile ? null : schoolMorning({
     schoolDay, today, now, kids: summary.kids ?? [], kidRecesses: summary.school?.kidRecesses,
     lunches: summary.school?.lunches ?? [], departures: summary.departures ?? [],
     hourly: summary.weather?.hourly, wear: (summary.weather as { wear?: { line: string; day: string } | null } | null)?.wear,
@@ -1124,15 +1167,33 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   // forecast while it matters. Whatever's left is photo, or grows the clock.
   // The "now" strip (what to wear, mornings and evenings) comes first, above everything.
   // What to wear moves onto the school morning card while it's up.
-  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"])
+  // A weather alert ("breaking news", components/kiosk/KioskWeatherAlert.tsx) goes first in the same top band,
+  // and leaves one "now" line under it. The news ticker takes the alert's place in the band while none is up.
+  const weatherAlerts = activeWeatherAlerts(summary.weatherAlerts, now);
+  const weatherAlertShowing = weatherAlerts.length > 0;
+  // A short screen (a 1024×768 laptop, say) can't spare the band's full height: the Today card and the clock's
+  // countdown line come first. There the alert is the slim size with no "now" line under it, and without an
+  // alert there is at most one "now" line.
+  const shortHome = height > 0 && height < HOME_SHORT_BELOW;
+  const alertHeight = weatherAlertShowing ? WEATHER_ALERT_HEIGHT[compact || shortHome ? "compact" : "normal"] : 0;
+  const nowMax = weatherAlertShowing ? (shortHome ? 0 : 1) : shortHome ? 1 : HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"];
+  const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, nowMax)
     .filter(item => !(morning?.wear && item.key === "wear:today"));
-  const stripHeight = homeNowHeight(nowItems.length, HOME_GAP);
+  // The news ticker (components/kiosk/KioskTicker.tsx; its lines come with the summary) takes the alert's place in
+  // the band while no alert is up, and steps aside (`hidden`) while one is: the band holds one of them, never both.
+  const tickerLines = tickerItems(summary as unknown as { ticker?: { items?: unknown } | null });
+  const tickerHeight = !weatherAlertShowing && tickerLines.length ? TICKER_HEIGHT[compact ? "compact" : "normal"] : 0;
+  const bandTop = alertHeight || tickerHeight;
+  const stripHeight = bandTop > 0
+    ? bandTop + (nowItems.length > 0 ? homeNowHeight(nowItems.length, 8) : 0) + HOME_GAP
+    : homeNowHeight(nowItems.length, HOME_GAP);
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - stripHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileItems = homeTileItems({
     summary, compact, onOpen, music, readings: thermostats, cameras, pending, remembered,
     onThermostats: () => setSheet("thermostats"),
     onNotes: summary.notes?.enabled ? () => setSheet("notes") : null,
     now,
+    onSchoolMorning: schoolMorningTile,
     calendarNote: shape.wide && rows.length === 0 ? (calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today" : "No calendar yet (Settings)") : undefined,
   });
   // Landscape: the tiles that have something to say along the bottom, in four slots (five on a wide
@@ -1185,7 +1246,8 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     // Each card ends at its last row; the rest of each column is photo.
     const columnWidth = width >= HOME_WIDE_SPLIT_MIN_WIDTH ? (width - HOME_GAP) * 5 / 11 : (width - HOME_GAP) / 2;
     const fold = !fullForecast || columnWidth < FORECAST_MIN_WIDTH;
-    heroHeight = compact ? heroMin : Math.max(HERO_WIDE, Math.round(contentHeight * (fold ? HERO_WIDE_FOLDED_SHARE : HERO_WIDE_SHARE)));
+    // A pill beside the clock needs a little more height than the bare clock (it clipped the countdown line by 4 px at 1024×768).
+    heroHeight = compact ? heroMin : Math.max(HERO_WIDE + (pillList.length > 0 ? 24 : 0), Math.round(contentHeight * (fold ? HERO_WIDE_FOLDED_SHARE : HERO_WIDE_SHARE)));
     let left = contentHeight - heroHeight - (rowInColumn && !tileOnRight ? rowTileHeight + HOME_GAP : 0);
     // The forecast (while it matters) only if Today still gets its short list under it.
     showForecast = !fold && left >= forecastHeight + HOME_GAP + todayMin + HOME_GAP;
@@ -1297,7 +1359,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     </div>
   );
   const forecast = showForecast && <TodayWeather parts={parts} glass={GLASS} height={forecastHeight} />;
-  const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} />;
+  const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} menus={schoolMenusOn(summary.school, today)} />;
   // Across the whole width, like the tile row under it (in one-column landscape a half-width card left a hole beside it).
   const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} />;
 
@@ -1305,7 +1367,13 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     <div className={`flex h-full flex-col ${compact ? "pt-0" : "pt-1"}`}>
       <div ref={ref} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
         {thermostatsView}
-        {!thermostatsView && measured && <HomeNowStrip items={nowItems} glass={GLASS} defaultTone={TONES.primary} />}
+        {!thermostatsView && measured && (bandTop > 0 || nowItems.length > 0) && (
+          <div className="flex shrink-0 flex-col gap-2">
+            {weatherAlertShowing && <WeatherAlertBanner alerts={weatherAlerts} now={now} compact={compact || shortHome} />}
+            {tickerLines.length > 0 && <KioskTicker items={tickerLines} hidden={weatherAlertShowing} size={compact ? "compact" : "normal"} />}
+            <HomeNowStrip items={nowItems} glass={GLASS} defaultTone={TONES.primary} />
+          </div>
+        )}
         {!measured || thermostatsView ? null : wide ? (
           <>
             <div className={`grid min-h-0 flex-1 gap-3 ${!comingUpCard ? "grid-cols-1" : splitWide ? "grid-cols-[minmax(0,5fr)_minmax(0,6fr)]" : "grid-cols-2"}`}>
@@ -1324,7 +1392,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
           </>
         ) : (
           <>
-            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} modeLabel={shape.wide} pills={pills} />
+            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} modeLabel pills={pills} />
             {timerGrid}
             {forecast}
             {/* The cards sit at the bottom; with a fixed clock (portrait) the photo shows between. */}
@@ -1998,6 +2066,26 @@ export default function Kiosk() {
   const [offline, setOffline] = useState(false);
   const [peekUntil, setPeekUntil] = useState(0);
   const now = useNow(15_000);
+  // School morning (components/kiosk/schoolMorningView.ts): on school mornings a view takes Home's place,
+  // from the kids' first Hatch wake-up until the bus has gone. Home leaves it for the day; a tile brings it back.
+  const readySummary = state.kind === "ready" ? state.summary : null;
+  const morningWindow = useMemo(() => readySummary ? schoolMorningWindow({
+    config: readySummary.schoolMorning,
+    schoolDay: isSchoolDay(readySummary.today, readySummary.calendar.events, readySummary.school),
+    departures: readySummary.departures ?? [],
+  }) : null, [readySummary]);
+  const morningDay = readySummary?.today ?? "";
+  const [morningAwayOn, setMorningAwayOn] = useState<string | null>(() => readMorningDay(MORNING_AWAY_KEY));
+  const morningOn = inMorningWindow(morningWindow, now);
+  const morningShowing = schoolMorningShowing(morningWindow, now, morningDay, morningAwayOn);
+  const leaveMorning = () => { setMorningAwayOn(morningDay); writeMorningDay(MORNING_AWAY_KEY, morningDay); };
+  const openMorning = () => { setMorningAwayOn(null); writeMorningDay(MORNING_AWAY_KEY, null); setTab("home"); };
+  // When the window opens the screen goes to Home (where the view is), once a day: tapping away isn't undone.
+  useEffect(() => {
+    if (!morningShowing || readMorningDay(MORNING_POPPED_KEY) === morningDay) return;
+    writeMorningDay(MORNING_POPPED_KEY, morningDay);
+    setTab("home");
+  }, [morningShowing, morningDay]);
   const loadedDay = useRef<string | null>(null);
   const lastTouch = useRef(Date.now());
   /** The last real touch, 0 until the first (the picture frame's schedule doesn't count the page loading as one). */
@@ -2088,6 +2176,9 @@ export default function Kiosk() {
   }, []);
   /** A tab button: another tab opens; the tab you're on goes back to its top view (a sub-view is never a trap). */
   const selectTab = (id: Tab) => {
+    // From another tab, Home goes back to the School morning view while it's on; on the view itself, the
+    // Home button means Home: it leaves the view for the day (Home's tile brings it back).
+    if (id === "home" && tab === "home" && morningShowing) leaveMorning();
     const next = tapTab({ tab, reset: tabReset }, id);
     if (next.sameTab) {
       if (id === "kids") setKidsSection("chores");
@@ -2183,7 +2274,6 @@ export default function Kiosk() {
   useReminderAnnouncements(dueReminders, now, state.kind === "ready" ? state.summary.today : "");
   const dueReminderIds = useMemo(() => new Set(dueReminders.map(reminder => reminder.id)), [dueReminders]);
   // Pop-ups (components/kiosk/KioskPopups.tsx): a thermostat alert, a routine starting, "leave by", rain on the way.
-  const readySummary = state.kind === "ready" ? state.summary : null;
   const popupItems = useMemo<PopupItem[]>(() => readySummary ? [
     ...thermostatPopups(homeThermostats),
     ...leavePopups(readySummary.calendar.events, now),
@@ -2230,7 +2320,8 @@ export default function Kiosk() {
   if (state.kind === "error") return <Notice title="Can't reach HomeHub"><p>{state.message}. Trying again in a minute.</p></Notice>;
 
   const hour = now.getHours();
-  const isNight = hour >= 22 || hour < 6;
+  // The School morning view can start before 6 (an early Hatch wake): it wins over the night clock.
+  const isNight = (hour >= 22 || hour < 6) && !morningShowing;
   // A reminder or timer wakes the screen up, even at night.
   // So does talking to it: the clock never takes over mid-sentence.
   // During the picture frame's scheduled hours the frame replaces the night clock.
@@ -2263,8 +2354,11 @@ export default function Kiosk() {
     <ExitContext.Provider value={onExit}>
     <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
-      {/* Floats over the top and fades away a few seconds after a tap: the screen is full-bleed. */}
-      {!(tab === "home" && shape.wide) && <KioskModeBar exitHint={!!onExit} />}
+      {/* Snow or rain falling behind Home's cards while it's snowing or raining now (Settings → Wall screen → Snow and rain). */}
+      {tab === "home" && !morningShowing && <WeatherEffect code={summary.weather?.code} enabled={summary.weatherEffects !== false} dark={isDark} />}
+      {/* Floats over the top and fades away a few seconds after a tap: the screen is full-bleed. Home draws
+          its own in the clock's corner (every shape), so it never sits over the ticker at the top. */}
+      {tab !== "home" && <KioskModeBar exitHint={!!onExit} />}
       {/* Home draws its own, bigger clock and weather. One slim line on a
           landscape or short screen while reminders or timers are pinned, so
           the tab keeps its room. */}
@@ -2291,7 +2385,12 @@ export default function Kiosk() {
       <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3" style={wakeNoteSpace ? { paddingBottom: wakeNoteSpace + HOME_GAP } : undefined}>
         {/* One tab's crash stays in that tab, never a white screen. */}
         <KioskTabBoundary key={`${tab}:${tabReset}`} glass={GLASS}>
-        {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
+        {tab === "home" && morningShowing && morningWindow && (
+          <SchoolMorningView morning={morningWindow} config={summary.schoolMorning!} now={now} today={summary.today} weather={summary.weather}
+            lunches={summary.school?.lunches ?? []} kids={summary.kids ?? []} kidRecesses={summary.school?.kidRecesses} routines={routines}
+            glass={GLASS} wide={shape.wide} compact={shape.compact} onHome={() => selectTab("home")} wrapClock={clock => <HoldToExit>{clock}</HoldToExit>} />
+        )}
+        {tab === "home" && !morningShowing && <HomeTab schoolMorningTile={morningOn && morningWindow ? { open: openMorning, line: morningTileLine(morningWindow, now) } : null} summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
         {tab === "calendar" && <div className="flex h-full min-h-0 flex-col gap-3">
           <CountdownStrip countdowns={summary.countdowns ?? []} glass={GLASS} />
           <div className="min-h-0 flex-1"><CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} focusDay={calendarFocus} /></div>
@@ -2358,7 +2457,7 @@ export default function Kiosk() {
       )}
       {/* Timers are started by voice (or a cooking step); when one runs out it takes over whatever tab is showing. */}
       {/* The bus countdown (z-[45]) sits under a ringing timer and the PIN pad (z-50) and the camera view. */}
-      <DepartureTakeover departures={summary.departures ?? []} today={summary.today} now={now} compact={shape.compact} />
+      <DepartureTakeover departures={summary.departures ?? []} today={summary.today} now={now} compact={shape.compact} covered={tab === "home" && morningShowing} />
       <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} alarm={timerAlarm} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />

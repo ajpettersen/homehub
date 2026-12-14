@@ -1,3 +1,4 @@
+import { Link } from "wouter";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Flame, ListOrdered, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -139,7 +140,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
       </p>
 
       {routines === null && !error && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
-      {kids.length === 0 && <p className="rounded-xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">Add a kid in Family first; routines are for kids.</p>}
+      {kids.length === 0 && <p className="rounded-xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">Routines are for kids. <Link href="/people?view=family#family-members" className="font-semibold text-primary hover:underline">Add a kid under Your family</Link> first.</p>}
       {routines && routines.length === 0 && !draft && kids.length > 0 && (
         <p className="rounded-xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">No routines yet. Start from a morning, after-school or bedtime one below.</p>
       )}

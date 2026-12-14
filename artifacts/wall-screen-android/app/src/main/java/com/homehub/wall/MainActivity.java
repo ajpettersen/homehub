@@ -64,7 +64,13 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 // Each HomeHub page load gets a fresh private channel to the app (see offerChannel).
-                if (isHomeHub(Uri.parse(url))) offerChannel(view);
+                if (!isHomeHub(Uri.parse(url))) return;
+                offerChannel(view);
+                // Again a little later: the page's listener may not exist yet when the load finishes (the
+                // wall screen's code loads after the page itself), and then the first offer is lost.
+                handler.removeCallbacks(offerAgain);
+                reoffers = 0;
+                handler.postDelayed(offerAgain, REOFFER_AFTER_MS[0]);
             }
 
             @Override
@@ -485,6 +491,18 @@ public class MainActivity extends Activity {
     }
 
     private android.webkit.WebMessagePort channel;
+    /** After each HomeHub load: offered at once, then again at 2, 10 and 30 s. The page keeps the newest. */
+    private static final long[] REOFFER_AFTER_MS = {2_000, 10_000, 30_000};
+    private int reoffers;
+    private final Runnable offerAgain = new Runnable() {
+        @Override
+        public void run() {
+            if (webGone || !isHomeHub(Uri.parse(String.valueOf(web.getUrl())))) return;
+            offerChannel(web);
+            reoffers++;
+            if (reoffers < REOFFER_AFTER_MS.length) handler.postDelayed(this, REOFFER_AFTER_MS[reoffers] - REOFFER_AFTER_MS[reoffers - 1]);
+        }
+    };
 
     /**
      * What the wall screen page may ask the app. After each HomeHub page load the app hands the page one end

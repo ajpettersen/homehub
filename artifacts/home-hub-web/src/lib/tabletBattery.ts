@@ -84,3 +84,55 @@ export function appChannelOffer(
   if (event.source !== null && event.source !== self) return null;
   return event.ports[0];
 }
+
+/** Why the app's channel isn't there, for the screen's crash report: one word, never values. */
+export type BridgeProblem = "missing" | "refused";
+
+export interface BridgeTarget {
+  addEventListener(type: "message", listener: (event: { data: unknown; ports: ReadonlyArray<MessagePort>; source: unknown }) => void): void;
+  setTimeout(handler: () => void, ms: number): unknown;
+}
+
+export interface AppBridge {
+  /** The newest channel from the app, or null. */
+  port(): MessagePort | null;
+  /** Messages from the app on whichever channel is current. Returns the cleanup. */
+  onMessage(listener: (data: string) => void): () => void;
+}
+
+/**
+ * Listens for the app's channel offers on `target` (the window): keeps the newest (the app closes its
+ * end of an older one when it offers again), hands its string messages to every listener, and calls
+ * `report` once if an offer shaped like the app's is refused, or nothing arrived within `waitMs`.
+ */
+export function createAppBridge(target: BridgeTarget, self: unknown, report: (problem: BridgeProblem) => void, waitMs: number): AppBridge {
+  let current: MessagePort | null = null;
+  let refusedSaid = false;
+  const listeners = new Set<(data: string) => void>();
+  target.addEventListener("message", event => {
+    const offered = appChannelOffer(event, self);
+    if (!offered) {
+      if (event.data === "homehub-wall" && !refusedSaid) {
+        refusedSaid = true;
+        report("refused");
+      }
+      return;
+    }
+    if (current && current !== offered) current.close();
+    current = offered;
+    offered.onmessage = reply => {
+      if (typeof reply.data !== "string") return;
+      for (const listener of listeners) listener(reply.data);
+    };
+  });
+  target.setTimeout(() => {
+    if (!current) report("missing");
+  }, waitMs);
+  return {
+    port: () => current,
+    onMessage(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}

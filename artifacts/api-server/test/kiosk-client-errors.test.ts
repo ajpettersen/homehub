@@ -16,6 +16,8 @@ assert.equal(cleanText(42, 10), "");
 assert.equal(parseClientErrorReport(null), null);
 assert.equal(parseClientErrorReport([]), null);
 assert.equal(parseClientErrorReport({ source: "other" }), null);
+// The tablet bridge's "never arrived" signal (home-hub-web lib/wallAppBridge.ts).
+assert.equal(parseClientErrorReport({ source: "bridge", name: "TabletBridge", message: "No message channel" })?.source, "bridge");
 
 const report = parseClientErrorReport({
   source: "tab",

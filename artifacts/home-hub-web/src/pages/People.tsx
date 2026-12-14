@@ -13,12 +13,14 @@ import { getLocalDateOnly } from "@/lib/dateOnly";
 import { useSubmitOnce } from "@/hooks/useSubmitOnce";
 import { Card, CardContent } from "@/components/ui/card";
 import { BabysitterInfoEditor } from "@/components/people/BabysitterInfo";
+import { TabSection } from "@/components/settings/TabSection";
 import { ImportPeoplePanel } from "@/components/people/ImportPeoplePanel";
 import { CATEGORY_LABELS, CATEGORY_ORDER, CATEGORY_SINGULAR, categoryOf, type PersonCategory } from "@/components/people/categories";
 import {
   Check,
   CalendarClock,
   Baby,
+  HeartHandshake,
   ChevronDown,
   Mail,
   MapPin,
@@ -557,8 +559,11 @@ function QuickAdd({ category, onAdded }: { category: PersonCategory; onAdded: ()
   );
 }
 
-function readView(): "people" | "babysitter" {
-  return new URLSearchParams(window.location.search).get("view") === "babysitter" ? "babysitter" : "people";
+type PeopleView = "people" | "family" | "babysitter";
+
+function readView(): PeopleView {
+  const view = new URLSearchParams(window.location.search).get("view");
+  return view === "babysitter" || view === "family" ? view : "people";
 }
 
 export default function People() {
@@ -575,7 +580,7 @@ export default function People() {
   const updateContractor = useUpdateContractor();
   const deleteContractorMutation = useDeleteContractor();
 
-  const [view, setViewState] = useState<"people" | "babysitter">(readView);
+  const [view, setViewState] = useState<PeopleView>(readView);
   const [search, setSearch] = useState("");
   const [form, setForm] = useState<PersonFormState | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -589,10 +594,10 @@ export default function People() {
   const [deleteContractorError, setDeleteContractorError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const setView = (next: "people" | "babysitter") => {
+  const setView = (next: PeopleView) => {
     setViewState(next);
     const url = new URL(window.location.href);
-    if (next === "babysitter") url.searchParams.set("view", "babysitter"); else url.searchParams.delete("view");
+    if (next !== "people") url.searchParams.set("view", next); else url.searchParams.delete("view");
     window.history.replaceState(window.history.state, "", url.pathname + url.search);
   };
 
@@ -734,18 +739,17 @@ export default function People() {
       </div>
     );
   }
-  if (loadingPeople) {
-    return <PageSkeleton label="Loading people…" className="mx-auto max-w-5xl"><HeadingBones /><div className="grid gap-4 sm:grid-cols-2">{[0, 1, 2, 3].map(index => <CardBones key={index} lines={2} />)}</div></PageSkeleton>;
-  }
-  if (isPeopleError) {
-    return (
-      <div className="mx-auto max-w-5xl text-center py-20">
-        <h1 className="font-serif text-3xl font-bold text-destructive">Something went wrong</h1>
-        <p className="mt-2 text-muted-foreground">{(peopleErrorObj as Error)?.message || "Unable to load people"}</p>
-        <button onClick={() => { void refetchPeople(); }} className="mt-4 rounded-xl bg-primary px-4 py-2 font-bold text-primary-foreground">Try again</button>
-      </div>
-    );
-  }
+  // Contacts load per home, so a household with no home yet can't list them; "Your family"
+  // (members and colours) doesn't need them, so it never waits on them.
+  const peopleNotReady = loadingPeople ? (
+    <PageSkeleton label="Loading people…"><div className="grid gap-4 sm:grid-cols-2">{[0, 1, 2, 3].map(index => <CardBones key={index} lines={2} />)}</div></PageSkeleton>
+  ) : isPeopleError ? (
+    <div className="py-16 text-center">
+      <h2 className="font-serif text-2xl font-bold text-destructive">Something went wrong</h2>
+      <p className="mt-2 text-muted-foreground">{(peopleErrorObj as Error)?.message || "Unable to load people"}</p>
+      <button onClick={() => { void refetchPeople(); }} className="mt-4 rounded-xl bg-primary px-4 py-2 font-bold text-primary-foreground">Try again</button>
+    </div>
+  ) : null;
 
   const showDirectory = preferences.tabs.people.layout === "compact";
   const renderPeople = (list: Person[]) => showDirectory ? (
@@ -789,24 +793,30 @@ export default function People() {
           <h1 className="font-serif text-4xl font-bold text-foreground">People</h1>
           <p className="mt-2 text-lg text-muted-foreground">Family, neighbors and sitters, with the numbers you need.</p>
         </div>
-        <div className="inline-flex rounded-xl bg-muted p-1" role="tablist" aria-label="People views">
-          {([["people", "People", UsersRound], ["babysitter", "Babysitter info", Baby]] as const).map(([id, label, Icon]) => (
+        <div className="flex w-full rounded-xl bg-muted p-1 sm:inline-flex sm:w-auto" role="tablist" aria-label="People views">
+          {([["people", "People", UsersRound], ["family", "Your family", HeartHandshake], ["babysitter", "Babysitter info", Baby]] as const).map(([id, label, Icon]) => (
             <button
               key={id}
               type="button"
               role="tab"
               aria-selected={view === id}
               onClick={() => setView(id)}
-              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold transition-colors ${view === id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+              className={`inline-flex min-h-10 flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-bold transition-colors sm:flex-none sm:px-4 ${view === id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
             >
-              <Icon className="h-4 w-4" /> {label}
+              <Icon className="hidden h-4 w-4 sm:block" aria-hidden /> {label}
             </button>
           ))}
         </div>
       </header>
 
-      {view === "babysitter" ? (
+      {view !== "family" && peopleNotReady ? peopleNotReady : view === "babysitter" ? (
         <BabysitterInfoEditor people={people} />
+      ) : view === "family" ? (
+        // Who's in the family and their colours (moved here from Settings, which keeps a link).
+        <div className="space-y-6">
+          <TabSection id="family-members" />
+          <TabSection id="family-colors" />
+        </div>
       ) : (
         <>
           {actionError && !form && !contractorForm && (
