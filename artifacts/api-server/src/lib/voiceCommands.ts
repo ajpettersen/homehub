@@ -17,7 +17,7 @@ import { SCHOOL_DAY_PHRASE, SCHOOL_DAY_WORDS } from "./schoolCalendar";
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
-export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "school_lunch" | "school_day" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures" | "tablet_heat";
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "school_lunch" | "school_day" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures" | "tablet_heat" | "weather_alerts";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type MusicControl = "play" | "pause" | "next" | "previous";
 /** What kind of thing someone asked to hear, when they said ("the album…", "songs by…"). Same names as lib/musicSearch.ts. */
@@ -814,6 +814,15 @@ const HEAT_WORDS = /\b(hot|hotter|warm|warmer|heat|heating up|overheating|overhe
 const SCREEN_HEAT_WORDS = /\b(hot|hotter|warm|heating up|overheating|overheat|overheated|running hot)\b/;
 const WEATHER_WORDS = /\b(outside|weather|forecast|today|tonight|tomorrow|this week|cabin|house|room|kitchen|basement|upstairs)\b/;
 
+const ALERT_WORDS = /\b(warnings?|watch(es)?|advisor(y|ies)|alerts?)\b/;
+const ALERT_KINDS = /\b(weather|storm|winter|blizzard|tornado|flood|flash flood|wind|heat|cold|wind chill|chill|ice|freeze|frost|freezing|fog|thunderstorm|snow|hurricane|fire|red flag|air quality|severe)\b/;
+
+/** True for "is there a weather warning?", "any winter storm watches", "is there a tornado watch". */
+export function isWeatherAlertQuestion(text: string): boolean {
+  if (/\b(remind|timer|play|music|song|tablet)\b/.test(text)) return false;
+  return ALERT_WORDS.test(text) && ALERT_KINDS.test(text) && /^(is|are|any|anything|what|what's|whats|do|does|will|tell|check|has|have)\b/.test(text);
+}
+
 /** True for questions about the wall tablet's own battery heat. */
 export function isTabletHeatQuestion(text: string): boolean {
   if (WEATHER_WORDS.test(text) || /\b(remind|timer|play|music|song)\b/.test(text)) return false;
@@ -826,6 +835,9 @@ function parseRead(text: string): VoiceAction | null {
   if (/\bwhat (should|do|can|will|could) (i|we|he|she|they|you|the kids|my kids|[a-z]+) wear\b|\bwhat to wear\b|\b(should|do) (i|we|he|she|they|the kids) (wear|need|bring) (a|an|my|their|his|her)? ?(coat|jacket|hat|gloves|mittens|boots|umbrella|shorts|sweatshirt)\b|\b(need|wear|bring) (a|an|my) (coat|jacket|rain jacket|umbrella)\b/.test(text)) {
     return { type: "read", topic: "wear", mealType: null, day: /\btomorrow('?s)?\b/.test(text) ? "tomorrow" : "today" };
   }
+  // "Is there a weather warning?", "any winter storm watches": the National Weather Service's alerts
+  // (lib/weatherAlerts.ts), before "heat" (heat advisory) or plain weather takes it.
+  if (isWeatherAlertQuestion(text)) return { type: "read", topic: "weather_alerts", mealType: null };
   // "How hot is the tablet?", "is the tablet overheating", "battery temperature": the wall tablet's
   // own battery (lib/tabletHeat.ts), before weather takes "hot". A bare "screen" needs a heat word
   // that can't be about the weather shown on it.
@@ -992,6 +1004,8 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   if (action.topic === "wear") return false;
   // The tablet's battery heat: a reading and a fixed rule (lib/tabletHeat.ts).
   if (action.topic === "tablet_heat") return false;
+  // Weather alerts: read from the National Weather Service as they are.
+  if (action.topic === "weather_alerts") return false;
   const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);
   if (action.topic === "departures") return words.some(word => !DEPARTURE_WORDS.has(word));
   if (action.topic === "school_day") return words.some(word => !PLAIN_READ_WORDS.has(word) && !TOMORROW_WORDS.has(word) && !SCHOOL_DAY_WORDS.has(word));
