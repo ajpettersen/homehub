@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Sandwich } from "lucide-react";
+import { ChevronRight, Sandwich } from "lucide-react";
 import type { KioskSchool } from "./KioskLunch";
+import { SchoolMenuSheet, type FullMenu } from "./KioskMenuSheet";
 
 /**
  * "School lunch" on the wall screen's Meals tab: today's main dishes from each
@@ -51,7 +52,15 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number, 
   return [ref, width, screenHeight];
 }
 
-export interface MealsTabLunch { when: "today" | "tomorrow"; menus: Array<{ label: string; entrees: string[] }> }
+export interface MealsTabLunch { when: "today" | "tomorrow"; menus: FullMenu[] }
+
+/** Each menu's whole lunch on `date` (main dishes and sides), for the full-menu sheet; menus with no main dish are left out. */
+export function schoolMenusOn(school: KioskSchool | null | undefined, date: string): FullMenu[] {
+  return (school?.lunches ?? []).flatMap(lunch => {
+    const day = lunch.status !== "ok" ? null : lunch.today?.date === date ? lunch.today : lunch.tomorrow?.date === date ? lunch.tomorrow : null;
+    return day && day.entrees.length > 0 ? [{ label: lunch.label, entrees: day.entrees, sides: day.sides ?? [] }] : [];
+  });
+}
 
 /** What the strip shows now, or null for nothing. `schoolDay` is the same rule Home uses. */
 export function mealsTabLunch(school: KioskSchool | null | undefined, today: string, tomorrow: string, now: Date, schoolDay: (date: string) => boolean): MealsTabLunch | null {
@@ -59,10 +68,7 @@ export function mealsTabLunch(school: KioskSchool | null | undefined, today: str
   const when = now.getHours() * 60 + now.getMinutes() < SWITCH_TO_TOMORROW_MINUTES ? "today" as const : "tomorrow" as const;
   const date = when === "today" ? today : tomorrow;
   if (!schoolDay(date)) return null;
-  const menus = school.lunches.flatMap(lunch => {
-    const day = lunch.status !== "ok" ? null : lunch.today?.date === date ? lunch.today : lunch.tomorrow?.date === date ? lunch.tomorrow : null;
-    return day && day.entrees.length > 0 ? [{ label: lunch.label, entrees: day.entrees }] : [];
-  });
+  const menus = schoolMenusOn(school, date);
   return menus.length > 0 ? { when, menus } : null;
 }
 
@@ -72,13 +78,18 @@ export function MealsLunchStrip({ lunch, glass }: { lunch: MealsTabLunch; glass:
   const [ref, width, screenHeight] = useWidth<HTMLElement>();
   const one = lunch.menus.length === 1 ? lunch.menus[0] : null;
   const heading = one ? `${one.label}'s lunch ${lunch.when}` : `School lunch ${lunch.when}`;
+  // Tap: the whole menu (sides too), since a line this short often cuts it off.
+  const [open, setOpen] = useState(false);
   const stacked = !one && width > 0 && screenHeight >= MIN_STACK_SCREEN_HEIGHT && (width - LEAD_WIDTH) / lunch.menus.length < MIN_MENU_WIDTH;
   return (
-    <section
-      ref={ref}
-      className={`flex shrink-0 items-center gap-4 overflow-hidden rounded-[1.75rem] px-5 ${glass}`}
+    <>
+    <button
+      type="button"
+      onClick={() => setOpen(true)}
+      ref={ref as React.RefObject<HTMLButtonElement>}
+      className={`flex w-full shrink-0 items-center gap-4 overflow-hidden rounded-[1.75rem] px-5 text-left active:opacity-80 ${glass}`}
       style={{ height: mealsLunchHeight(lunch.menus.length, stacked) }}
-      aria-label={heading}
+      aria-label={`${heading}: show the whole menu`}
       data-testid="kiosk-meals-school-lunch"
     >
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-500/15 text-orange-700 dark:text-orange-300">
@@ -101,7 +112,10 @@ export function MealsLunchStrip({ lunch, glass }: { lunch: MealsTabLunch; glass:
           ))}
         </span>
       )}
-    </section>
+      <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+    </button>
+    {open && <SchoolMenuSheet title={one ? `${one.label}'s lunch ${lunch.when}` : `School lunch ${lunch.when}`} menus={lunch.menus} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 

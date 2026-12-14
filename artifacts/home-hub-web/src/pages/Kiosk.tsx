@@ -61,7 +61,7 @@ import { HOME_NOW_MAX_ROWS, homeNowHeight, homeNowItems } from "@/lib/kioskHomeN
 import { RoutinesSection, openRoutinesLeft, useKioskRoutines, type KioskRoutines } from "@/components/kiosk/KioskRoutines";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { isSchoolDay, type KioskSchool } from "@/components/kiosk/KioskLunch";
-import { MealsLunchStrip, mealsTabLunch } from "@/components/kiosk/KioskMealsLunch";
+import { MealsLunchStrip, mealsTabLunch, schoolMenusOn } from "@/components/kiosk/KioskMealsLunch";
 
 interface KioskChore {
   id: string; title: string; assigneeName: string | null; assigneeColor: string | null;
@@ -1297,7 +1297,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     </div>
   );
   const forecast = showForecast && <TodayWeather parts={parts} glass={GLASS} height={forecastHeight} />;
-  const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} />;
+  const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} menus={schoolMenusOn(summary.school, today)} />;
   // Across the whole width, like the tile row under it (in one-column landscape a half-width card left a hole beside it).
   const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} />;
 
