@@ -48,7 +48,8 @@ export interface TickerAnswer {
 }
 
 const CACHE_MS = 30_000;
-const SOURCE_WAIT_MS = 4_000;
+/** Each source gets this long; the summary waits 3 s for the whole ticker. A slow source (a cold Wikipedia fetch) finishes in the background and is cached for next time. */
+const SOURCE_WAIT_MS = 2_500;
 const cache = new Map<string, { at: number; answer: TickerAnswer }>();
 
 function within<T>(work: Promise<T>, fallback: T, ms = SOURCE_WAIT_MS): Promise<T> {
@@ -78,7 +79,8 @@ export async function buildTicker(scope: { householdId: number; propertyIds: num
   const countdowns = on("countdowns")
     ? within(Promise.all([
       db.select({ id: familyMembersTable.id, name: familyMembersTable.name, birthDate: familyMembersTable.birthDate })
-        .from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId)),
+        // People only (parents and kids), never pets.
+        .from(familyMembersTable).where(and(eq(familyMembersTable.householdId, scope.householdId), inArray(familyMembersTable.role, ["parent", "child"]))),
       db.select({ id: kioskCountdownsTable.id, name: kioskCountdownsTable.name, onDate: kioskCountdownsTable.onDate })
         .from(kioskCountdownsTable)
         .where(and(eq(kioskCountdownsTable.householdId, scope.householdId), gte(kioskCountdownsTable.onDate, local.date)))
@@ -121,7 +123,7 @@ export async function buildTicker(scope: { householdId: number; propertyIds: num
     ]).then(([groceries, board]) => familyItems({ groceries, notes: board.enabled ? board.notes : [], nowMs })), none)
     : Promise.resolve(none);
 
-  const fun = on("fun") ? within(funItems(local.date), none, 9_000) : Promise.resolve(none);
+  const fun = on("fun") ? within(funItems(local.date), none) : Promise.resolve(none);
 
   const season = on("season")
     ? within((async () => {
@@ -129,9 +131,12 @@ export async function buildTicker(scope: { householdId: number; propertyIds: num
       if (!feeds.location) return none;
       const weather = await getKioskWeather(feeds.location.latitude, feeds.location.longitude);
       if (!weather) return none;
-      const snow = firstSnow(firstSnowOn, snowToday(weather.hourly, local.date), local.date);
+      // "Today" for the snow is the forecast place's own day, not the zone the screen sent.
+      const placeNow = forecastNow(weather.utcOffsetSeconds, now);
+      const placeToday = placeNow ? placeNow.slice(0, 10) : local.date;
+      const snow = firstSnow(firstSnowOn, snowToday(weather.hourly, placeToday), placeToday);
       if (snow.store) await saveFirstSnow(scope.householdId, snow.store);
-      return seasonItems({ sunset: weather.sunset, nowLocal: forecastNow(weather.utcOffsetSeconds, now), firstSnowToday: snow.isFirst, today: local.date });
+      return seasonItems({ sunset: weather.sunset, nowLocal: placeNow, firstSnowToday: snow.isFirst, today: placeToday });
     })(), none)
     : Promise.resolve(none);
 

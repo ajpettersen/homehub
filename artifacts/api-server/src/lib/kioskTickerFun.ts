@@ -171,9 +171,26 @@ async function fetchSelected(monthDay: string): Promise<unknown> {
     await response.body?.cancel().catch(() => {});
     throw new Error(`Wikipedia answered ${response.status}`);
   }
-  const text = await response.text();
-  if (text.length > MAX_BYTES * 2) throw new Error("Too large");
-  return JSON.parse(text);
+  if (Number(response.headers.get("content-length")) > MAX_BYTES) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error("Too large");
+  }
+  // Read with a cap as it arrives, so a huge answer is never held whole.
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("No body");
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const part = await reader.read();
+    if (part.done) break;
+    total += part.value.byteLength;
+    if (total > MAX_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new Error("Too large");
+    }
+    chunks.push(part.value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
 /**

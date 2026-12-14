@@ -73,6 +73,7 @@ import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
 import { addNote, notesNeedMigration, screenBoard } from "../lib/kioskNotes";
 import { kioskRoutines } from "../lib/kidRoutines";
+import { buildTicker } from "../lib/kioskTickerFeed";
 
 // Enough to tell from Railway's logs why a room couldn't play Spotify.
 reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
@@ -204,6 +205,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ...((await schoolCalendar).days ? { days: (await schoolCalendar).days! } : {}),
       }))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
+    // The news ticker's lines (lib/kioskTickerFeed.ts): null when it's switched off or not ready in time,
+    // so Home can size its top band before it draws. Never takes the screen down.
+    const ticker = withinTime(buildTicker(scope, timeZone).then(answer => answer.items.length ? { items: answer.items } : null), SLOW_SOURCE_WAIT_MS, null)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the wall screen ticker"); return null; });
     // The family message board (lib/kioskNotes.ts). Like the photo, a problem here never takes the screen down.
     const notes = screenBoard(scope.householdId)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the message board"); return { enabled: false, notes: [] }; });
@@ -335,6 +340,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekEnd,
       // Plus what to wear (7 am–4 pm) and whether to offer the radar (lib/weatherWear.ts).
       weather: weather ? withWearAndRadar(weather) : null,
+      // One-line news ticker on Home (components/kiosk/KioskTicker.tsx): ready-made short lines, or null.
+      ticker: await ticker,
       // Each kid's recess times go out as first name, colour and "HH:MM" only, for kids that have one.
       school: await school.then(found => {
         if (!found) return null;

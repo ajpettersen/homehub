@@ -484,18 +484,21 @@ they print it on the home printer (`lib/coloringPages.ts`,
 
 ## News ticker (wall screen → Home)
 
-A one-line strip between Home and the tab bar, one line at a time, fading to
+A one-line strip at the top of Home (first in the top band, above the "now"
+lines; 48 px, 44 compact, counted in `stripHeight` before Home draws), one line at a time, fading to
 the next every 6 s (10 s and no fade with reduced motion); tap for a detail
 card (`components/kiosk/KioskTicker.tsx`, `routes/kioskTicker.ts`,
-`lib/kioskTicker*.ts`, migration 0106 `kiosk_ticker_settings`). Approved by
+`lib/kioskTicker*.ts`, `lib/kioskTickerFeed.ts`, migration 0106 `kiosk_ticker_settings`). Approved by
 the owner (2026-12-14, "All of them"). Showing only. It renders nothing when
-there's nothing to say, while the wake note is up, or when a weather banner
-passes `hidden`. Settings → Wall screen → Ticker (admins): on/off, which
+there's nothing to say, or when the weather alert banner (same place, wins)
+passes `hidden` (then Home doesn't count its height). Settings → Wall screen → Ticker (admins): on/off, which
 kinds, teams, garbage night. Before 0106 it reads the defaults (on, Minnesota
 teams) and saving answers 503. Test: `test:kiosk-ticker`.
 
-- `GET /api/kiosk/ticker` returns `{items: [{id, kind, icon, text, detail}],
-  refreshSeconds}`: ready-made lines (90/240 characters, cleaned of markup and
+- The lines come in `GET /api/kiosk/summary` as `ticker: {items: [{id, kind,
+  icon, text, detail}]} | null` (no fetch of its own: Home paints once, in its
+  final layout; the summary waits 3 s for it, each source 2.5 s, and a slow
+  one is cached for the next summary): ready-made lines (90/240 characters, cleaned of markup and
   links), most relevant first (live scores, school news, garbage night, just
   earned stars, just added, finals, today's games, countdowns, sunset, the
   leaderboard, fun). Cached 30 s per household. Never log a line.
@@ -514,12 +517,13 @@ teams) and saving answers 503. Test: `test:kiosk-ticker`.
   only, and there's no state feed, so same-day weather closings show only if
   the district adds them to its calendar.
 - **Countdowns**: built-in holidays (30 days ahead), birthdays from
-  `family_members.birth_date` (30), and `kiosk_countdowns` (120).
+  `family_members.birth_date`, parents and kids only (30), and `kiosk_countdowns` (120).
 - **Garbage night**: weekday plus none/weekly/every-other-week recycling
   counted from a recycling day; from 3 PM the evening before.
 - **Stars**: positive chore/routine/adjustment points in the last 3 hours per
   kid, plus a leaderboard of balances. **Just added**: unchecked grocery items
-  from the last 4 hours (names only) and message-board notes (only when the
+  from the last 4 hours (names only, not moderated: anything a parent
+  adds rolls across the kitchen wall, which is what the owner asked for) and message-board notes (only when the
   board is on).
 - **Fun**: a joke (setup; the punchline is the tap) and a fact from
   hand-picked lists in `lib/kioskTickerFun.ts`, plus Wikipedia's on-this-day:

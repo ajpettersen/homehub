@@ -1,20 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Cake, Gift, GraduationCap, History, Hourglass, Laugh, Lightbulb, Recycle, ShoppingCart, Snowflake,
   Star, StickyNote, Sunset, Trash2, Trophy, X, type LucideIcon,
 } from "lucide-react";
-import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 
 // ── The ticker: one short line at a time, fading to the next every ~6 s ──
 //
-// Lines come ready-made from GET /api/kiosk/ticker (lib/kioskTicker.ts on the
-// server): live scores and start times for the teams picked in Settings,
+// Lines come ready-made in GET /api/kiosk/summary's `ticker` (lib/kioskTicker.ts
+// on the server), so Home knows before it draws whether the strip takes room
+// (tickerShowing, TICKER_HEIGHT): live scores and start times for the teams picked in Settings,
 // school days off, countdowns, garbage night, kids' stars, things just added
 // to the grocery list or the board, a joke, a fact, sunset. Showing only.
 // The strip is a fixed height, never wraps (text truncates), and renders
 // nothing when there's nothing to show, when Settings switched it off, or
-// while `hidden` (a weather alert banner is up). A tap opens the line's
+// while `hidden` (a weather alert banner is up; Home then doesn't count it). A tap opens the line's
 // detail ("the punchline") in a small card that closes itself.
 //
 // Reduced motion: no fade, and a slower change (10 s).
@@ -49,7 +49,8 @@ const TONE: Partial<Record<TickerIcon, string>> = {
   school: "text-sky-700 dark:text-sky-400",
 };
 
-export const TICKER_HEIGHT = 52;
+/** The strip's height on Home (a tap target, so never under 44 px). Home adds HOME_GAP under it. */
+export const TICKER_HEIGHT = { normal: 48, compact: 44 } as const;
 const STEP_MS = 6_000;
 const STEP_REDUCED_MS = 10_000;
 const FADE_MS = 450;
@@ -77,54 +78,30 @@ function useReducedMotion(): boolean {
 
 declare global {
   interface Window {
-    /** Dev only: fake ticker lines for layout checks (see dev/kiosk-fake-summary.js). */
+    /** Dev only: fake ticker lines for layout checks. */
     __kioskFakeTicker?: TickerItem[];
   }
 }
 
-/** The ticker's lines, asked for again as the server says (sooner while a game is on). Paused while the page is hidden. */
-function useTickerItems(): TickerItem[] {
-  const [items, setItems] = useState<TickerItem[]>([]);
-  const timeZone = useMemo(() => getResolvedTimeZone(), []);
-  useEffect(() => {
-    let cancelled = false;
-    let timer: number | undefined;
-    const load = async () => {
-      window.clearTimeout(timer);
-      let next = 180;
-      if (import.meta.env.DEV && Array.isArray(window.__kioskFakeTicker)) {
-        setItems(window.__kioskFakeTicker);
-        next = 5;
-      } else if (document.visibilityState !== "hidden") {
-        try {
-          const response = await fetch(`/api/kiosk/ticker?timezone=${encodeURIComponent(timeZone)}`, { cache: "no-store" });
-          if (response.ok) {
-            const body = await response.json() as { items?: TickerItem[]; refreshSeconds?: number };
-            if (!cancelled) setItems(Array.isArray(body.items) ? body.items.filter(item => item && typeof item.text === "string" && item.text) : []);
-            if (typeof body.refreshSeconds === "number") next = Math.min(600, Math.max(30, body.refreshSeconds));
-          } else if (response.status === 401 || response.status === 403) {
-            if (!cancelled) setItems([]);
-          }
-        } catch {
-          // Offline for a moment: keep what's showing.
-        }
-      }
-      if (!cancelled) timer = window.setTimeout(load, next * 1000);
-    };
-    void load();
-    const onVisible = () => { if (document.visibilityState === "visible") void load(); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => { cancelled = true; window.clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
-  }, [timeZone]);
-  return items;
+/** The summary's ticker lines (dev builds: window.__kioskFakeTicker wins, for layout checks). */
+export function tickerItems(summary: { ticker?: { items?: unknown } | null }): TickerItem[] {
+  if (import.meta.env.DEV && typeof window !== "undefined" && Array.isArray(window.__kioskFakeTicker)) return window.__kioskFakeTicker;
+  const items = summary.ticker?.items;
+  return Array.isArray(items) ? (items as TickerItem[]).filter(item => item && typeof item.text === "string" && item.text) : [];
 }
 
-export function KioskTicker({ hidden = false, className = "" }: {
+/** Whether Home should make room for the strip (before it draws: nothing on Home moves later). */
+export function tickerShowing(summary: { ticker?: { items?: unknown } | null }): boolean {
+  return tickerItems(summary).length > 0;
+}
+
+export function KioskTicker({ items, size = "normal", hidden = false, className = "" }: {
+  items: TickerItem[];
+  size?: keyof typeof TICKER_HEIGHT;
   /** True while something more important owns the strip's place (a weather alert banner): the ticker steps aside. */
   hidden?: boolean;
   className?: string;
 }) {
-  const items = useTickerItems();
   const reduced = useReducedMotion();
   const [index, setIndex] = useState(0);
   const [visible, setVisible] = useState(true);
@@ -177,7 +154,7 @@ export function KioskTicker({ hidden = false, className = "" }: {
         onClick={() => setOpen(item)}
         aria-label={`${item.text}. Tap for more.`}
         className={`flex w-full min-w-0 shrink-0 items-center gap-3 overflow-hidden rounded-2xl px-4 text-left ${GLASS} ${className}`}
-        style={{ height: TICKER_HEIGHT, minHeight: KIOSK_TAP }}
+        style={{ height: TICKER_HEIGHT[size] }}
         data-kiosk-ticker
       >
         <span

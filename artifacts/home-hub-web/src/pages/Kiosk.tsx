@@ -50,7 +50,7 @@ import { HomePillButton, usePopupsShowing, KioskPopups } from "@/components/kios
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
 import { leavePill, leavePopups, rainPopups, routinePill, routinePopups, thermostatPill, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
-import { KioskTicker } from "@/components/kiosk/KioskTicker";
+import { KioskTicker, TICKER_HEIGHT, tickerItems } from "@/components/kiosk/KioskTicker";
 import { KioskFrame, useFrameSleep } from "@/components/kiosk/KioskFrame";
 import { frameScheduledNow, type KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
@@ -1127,7 +1127,9 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   // What to wear moves onto the school morning card while it's up.
   const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, HOME_NOW_MAX_ROWS[compact ? "compact" : "normal"])
     .filter(item => !(morning?.wear && item.key === "wear:today"));
-  const stripHeight = homeNowHeight(nowItems.length, HOME_GAP);
+  // The news ticker sits first in the top band (components/kiosk/KioskTicker.tsx); its lines come with the summary.
+  const ticker = tickerItems(summary as unknown as { ticker?: { items?: unknown } | null });
+  const stripHeight = homeNowHeight(nowItems.length, HOME_GAP) + (ticker.length ? TICKER_HEIGHT[compact ? "compact" : "normal"] + HOME_GAP : 0);
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, height - stripHeight - heroMin - HOME_GAP), HOME_GAP);
   const tileItems = homeTileItems({
     summary, compact, onOpen, music, readings: thermostats, cameras, pending, remembered,
@@ -1306,6 +1308,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     <div className={`flex h-full flex-col ${compact ? "pt-0" : "pt-1"}`}>
       <div ref={ref} className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
         {thermostatsView}
+        {!thermostatsView && measured && ticker.length > 0 && <KioskTicker items={ticker} size={compact ? "compact" : "normal"} />}
         {!thermostatsView && measured && <HomeNowStrip items={nowItems} glass={GLASS} defaultTone={TONES.primary} />}
         {!measured || thermostatsView ? null : wide ? (
           <>
@@ -2315,8 +2318,6 @@ export default function Kiosk() {
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
         </KioskTabBoundary>
       </main>
-      {/* The ticker (components/kiosk/KioskTicker.tsx): Home only, between the tab and the bar; it steps aside for the wake note. */}
-      {tab === "home" && <div className="shrink-0 px-4 pb-3 empty:hidden"><KioskTicker hidden={wakeNoteSpace > 0} /></div>}
       <nav className={`mx-4 ${shape.compact ? "mb-[max(0.75rem,env(safe-area-inset-bottom))]" : "mb-[max(1rem,env(safe-area-inset-bottom))]"} grid shrink-0 gap-1.5 rounded-[2rem] p-2 ${GLASS}`} style={{ gridTemplateColumns: `repeat(${tabs.length},minmax(0,1fr)) minmax(0,1.35fr)` }} aria-label="Screens">
         {tabs.map(({ id, label, Icon }) => (
           <button

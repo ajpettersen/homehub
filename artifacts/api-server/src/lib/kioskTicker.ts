@@ -4,9 +4,10 @@
 // gathers the data and routes/kioskTicker.ts serves it.
 //
 // What may go in a line: team names and scores, school days off, countdowns
-// and birthdays, garbage night, kids' stars, grocery item names and the
-// message board's notes (both already on the wall screen), kid-safe fun, and
-// sunset/first snow. Never adults' own things (workouts, to-dos, email, money,
+// and birthdays, garbage night, kids' stars, names of grocery items added in
+// the last few hours (new on the screen: the owner asked for them, 2026-12-14),
+// message-board notes (already on the screen, and moderated), kid-safe fun,
+// and sunset/first snow. Never adults' own things (workouts, to-dos, email, money,
 // project notes), never a link, an id or anything secret.
 
 import type { TickerTeam } from "@workspace/db";

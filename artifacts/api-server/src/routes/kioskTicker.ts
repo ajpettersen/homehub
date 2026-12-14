@@ -1,38 +1,13 @@
 import { Router } from "express";
 
-import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
-import { resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { isTickerLeague, parseTickerSettings, TICKER_LEAGUES } from "../lib/kioskTicker";
-import { buildTicker, forgetTicker } from "../lib/kioskTickerFeed";
+import { forgetTicker } from "../lib/kioskTickerFeed";
 import { TickerNeedsMigration, getTickerSettings, saveTickerSettings } from "../lib/kioskTickerSettings";
 import { leagueTeams } from "../lib/kioskTickerSports";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 
-/**
- * GET /api/kiosk/ticker?timezone=… — the wall screen's ticker lines: ready-made
- * short strings with an icon kind, most relevant first. Showing only; nothing
- * here changes anything. Never raw feeds, links, ids of people or secrets, and
- * nothing is logged about the lines.
- */
-const kioskTickerRouter = Router();
 
-kioskTickerRouter.get("/kiosk/ticker", requireKioskPairing, async (req, res) => {
-  try {
-    const scope = getKioskScope(res);
-    const timeZone = resolveMaintenanceTimeZone(req.query.timezone);
-    if (!timeZone) {
-      res.status(400).json({ error: "Invalid timezone" });
-      return;
-    }
-    res.set("Cache-Control", "no-store");
-    res.json(await buildTicker(scope, timeZone));
-  } catch (err) {
-    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to build the wall screen ticker");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-export default kioskTickerRouter;
+// The wall screen gets the ticker's lines in GET /api/kiosk/summary (`ticker`), so Home can size itself before drawing.
 
 /** Settings → Wall screen → Ticker (household admins, like the other wall screen settings). */
 export const tickerSettingsRouter = Router();
