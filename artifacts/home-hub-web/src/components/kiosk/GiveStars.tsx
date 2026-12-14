@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Delete, Loader2, Lock, Minus, Plus, Star, X } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
@@ -19,6 +19,8 @@ const QUICK = [1, 2, 5, 10];
 /** Must match STAR_REASONS in api-server/src/lib/kioskStars.ts. */
 const REASONS = ["Helping out", "Good listening", "Extra chore", "Being kind", "Great effort"];
 
+interface Picks { kidId: string | null; count: number; reason: string | null }
+
 type Step =
   | { kind: "nopin" }
   | { kind: "pin"; message: string | null }
@@ -36,16 +38,19 @@ export function GiveStarsButton({ kids, pinSet, compact, onGiven }: {
   const [open, setOpen] = useState(false);
   // Stable, so the screen's own re-renders (its clock ticks) don't restart the sheet's idle timer.
   const close = useCallback(() => setOpen(false), []);
+  // Drawn inside the wall screen's own element (not <body>), so it's dark when the screen is.
+  const button = useRef<HTMLButtonElement | null>(null);
+  const host = open ? (button.current?.closest("[data-kiosk-root]") ?? document.body) : null;
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} aria-label="Give stars"
+      <button ref={button} type="button" onClick={() => setOpen(true)} aria-label="Give stars"
         className="flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-0.5 rounded-full bg-muted px-3 text-base font-semibold active:bg-muted/70">
         <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
         <Star className="h-5 w-5 shrink-0 fill-amber-400 text-amber-500" aria-hidden="true" />
       </button>
-      {open && createPortal(
+      {host && createPortal(
         <GiveStarsSheet kids={kids} pinSet={pinSet} compact={compact} onGiven={onGiven} onClose={close} />,
-        document.body,
+        host,
       )}
     </>
   );
@@ -56,6 +61,8 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
 }) {
   const [step, setStep] = useState<Step>(pinSet ? { kind: "pin", message: null } : { kind: "nopin" });
   const [touched, setTouched] = useState(0);
+  // What's picked survives going back to the PIN (it changed) and "Give more".
+  const [picks, setPicks] = useState<Picks>({ kidId: kids.length === 1 ? kids[0].memberId : null, count: 1, reason: null });
   const poke = () => setTouched(n => n + 1);
 
   // Untouched for a minute: close, which forgets the PIN.
@@ -87,7 +94,7 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
           <PinStep compact={compact} message={step.message} onUnlocked={pin => setStep({ kind: "give", pin })} />
         )}
         {step.kind === "give" && (
-          <GiveStep kids={kids} pin={step.pin} compact={compact}
+          <GiveStep kids={kids} pin={step.pin} compact={compact} picks={picks} setPicks={setPicks}
             onWrongPin={message => setStep({ kind: "pin", message })}
             onGiven={(kid, n) => { setStep({ kind: "done", pin: step.pin, kid, stars: n }); onGiven(); }} />
         )}
@@ -162,7 +169,7 @@ function PinStep({ compact, message: initial, onUnlocked }: { compact: boolean; 
 function KidChoice({ kid, picked, onPick }: { kid: KioskPointsKid; picked: boolean; onPick: () => void }) {
   const label = useDotLabel(kid.name, kid.initials);
   return (
-    <button type="button" onClick={onPick} aria-pressed={picked}
+    <button type="button" onClick={onPick} aria-pressed={picked} aria-label={kid.name}
       className={`flex h-16 min-w-0 items-center gap-3 rounded-full border-2 px-2 pr-4 text-lg font-semibold ${picked ? "border-primary bg-primary/10" : "border-border bg-background active:bg-muted"}`}>
       <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold" style={personStyle(kid.color)} aria-hidden="true">{label}</span>
       <span className="min-w-0 truncate">{kid.name}</span>
@@ -170,13 +177,14 @@ function KidChoice({ kid, picked, onPick }: { kid: KioskPointsKid; picked: boole
   );
 }
 
-function GiveStep({ kids, pin, compact, onWrongPin, onGiven }: {
-  kids: KioskPointsKid[]; pin: string; compact: boolean;
+function GiveStep({ kids, pin, compact, picks, setPicks, onWrongPin, onGiven }: {
+  kids: KioskPointsKid[]; pin: string; compact: boolean; picks: Picks; setPicks: (update: (current: Picks) => Picks) => void;
   onWrongPin: (message: string) => void; onGiven: (kid: KioskPointsKid, stars: number) => void;
 }) {
-  const [kidId, setKidId] = useState<string | null>(kids.length === 1 ? kids[0].memberId : null);
-  const [count, setCount] = useState(1);
-  const [reason, setReason] = useState<string | null>(null);
+  const { kidId, count, reason } = picks;
+  const setKidId = (id: string) => setPicks(current => ({ ...current, kidId: id }));
+  const setCount = (next: number | ((n: number) => number)) => setPicks(current => ({ ...current, count: typeof next === "function" ? next(current.count) : next }));
+  const setReason = (next: (r: string | null) => string | null) => setPicks(current => ({ ...current, reason: next(current.reason) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const kid = kids.find(entry => entry.memberId === kidId) ?? null;
@@ -210,7 +218,7 @@ function GiveStep({ kids, pin, compact, onWrongPin, onGiven }: {
     <div className="flex min-h-0 flex-col">
       <div className={section}>
         <p className={label}>Who</p>
-        <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(11rem, 1fr))" }}>
+        <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(11rem, 1fr))" }}>
           {shownKids.map(entry => <KidChoice key={entry.memberId} kid={entry} picked={entry.memberId === kidId} onPick={() => { setKidId(entry.memberId); setError(null); }} />)}
         </div>
       </div>
@@ -232,12 +240,12 @@ function GiveStep({ kids, pin, compact, onWrongPin, onGiven }: {
           ))}
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-4">
-        <p role="alert" className="line-clamp-2 min-w-0 flex-1 text-base font-medium leading-6 text-destructive">{error}</p>
+      <p role="alert" className="mb-2 line-clamp-2 h-12 shrink-0 text-base font-medium leading-6 text-destructive">{error}</p>
+      <div className="flex shrink-0 justify-end">
         <button type="button" onClick={() => void give()} disabled={!kid || busy}
-          className="flex min-h-16 shrink-0 items-center gap-2 rounded-full bg-primary px-8 text-xl font-semibold text-primary-foreground active:bg-primary/90 disabled:opacity-40">
+          className="flex min-h-16 min-w-0 max-w-full shrink items-center gap-2 rounded-full bg-primary px-8 text-xl font-semibold text-primary-foreground active:bg-primary/90 disabled:opacity-40">
           {busy ? <Loader2 className="h-6 w-6 animate-spin" /> : <Star className="h-6 w-6 fill-amber-300 text-amber-300" />}
-          {kid ? `Give ${stars(count)} to ${kid.name.split(/\s+/)[0]}` : "Pick who"}
+          <span className="truncate">{kid ? `Give ${stars(count)} to ${kid.name.split(/\s+/)[0]}` : "Pick who"}</span>
         </button>
       </div>
     </div>
