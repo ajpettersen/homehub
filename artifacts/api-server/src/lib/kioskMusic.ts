@@ -291,6 +291,31 @@ async function shuffleOn(session: ReturnType<typeof spotifySession>, deviceId: s
  * can explain. `allowExplicit` is the household's setting (off unless an admin
  * turned it on); it matters for search results (`play_item`) and playlists.
  */
+/** How long a speaker gets to take over before the play is sent again. */
+export const PLAY_RETRY = { gapMs: 700 };
+
+/**
+ * Starts music on a speaker. Spotify answers 404 "no active device" when the speaker has dropped off its
+ * active list (idle a while, or just woken): make it the active one, wait a moment, and play once more.
+ * A speaker Spotify can't reach at all stays a "speaker_asleep" refusal, said plainly.
+ */
+async function playOn(session: { request: (method: string, path: string, body?: unknown) => Promise<unknown> }, deviceId: string | null | undefined, body: unknown): Promise<void> {
+  const query = deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : "";
+  try {
+    await session.request("PUT", `/me/player/play${query}`, body);
+  } catch (error) {
+    if (!deviceId || !(error instanceof SpotifyError) || error.problem !== "no_device") throw error;
+    try {
+      await session.request("PUT", "/me/player", { device_ids: [deviceId], play: false });
+      await new Promise(resolve => setTimeout(resolve, PLAY_RETRY.gapMs));
+      await session.request("PUT", `/me/player/play${query}`, body);
+    } catch (again) {
+      if (again instanceof SpotifyError && again.problem === "no_device") throw new SpotifyError("speaker_asleep", again.message);
+      throw again;
+    }
+  }
+}
+
 export async function runMusicCommand(householdId: number, command: MusicCommand, config: SpotifyAppConfig, store: SpotifyTokenStore, allowExplicit = false): Promise<void> {
   const now = Date.now();
   const recent = (commandTimes.get(householdId) ?? []).filter(at => now - at < COMMAND_WINDOW_MS);
@@ -314,8 +339,7 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
         if (!allowExplicit) body = await cachedPlayBody(householdId, { type: "playlist", id: command.playlistId }, false, session);
         if (command.shuffle) body = shuffledBody(body, playlists.find(playlist => playlist.id === command.playlistId)?.trackCount ?? null);
       }
-      const query = command.deviceId ? `?device_id=${encodeURIComponent(command.deviceId)}` : "";
-      await session.request("PUT", `/me/player/play${query}`, body);
+      await playOn(session, command.deviceId, body);
       if (command.shuffle) await shuffleOn(session, command.deviceId);
       break;
     }
@@ -324,8 +348,7 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
       if (!allowExplicit && command.item.type === "artist") commandTimes.set(householdId, [...(commandTimes.get(householdId) ?? []), now, now, now]);
       const cached = await cachedPlayBody(householdId, command.item, allowExplicit, session);
       const body = command.shuffle ? shuffledBody(cached, null) ?? cached : cached;
-      const query = command.deviceId ? `?device_id=${encodeURIComponent(command.deviceId)}` : "";
-      await session.request("PUT", `/me/player/play${query}`, body);
+      await playOn(session, command.deviceId, body);
       if (command.shuffle) await shuffleOn(session, command.deviceId);
       break;
     }

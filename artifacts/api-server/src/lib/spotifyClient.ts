@@ -78,6 +78,7 @@ export type SpotifyProblem =
   | "reconnect" // Spotify stopped accepting our login; a parent reconnects in Settings
   | "premium" // playback control needs Spotify Premium
   | "no_device" // nothing is playing anywhere, so there's nothing to pause/skip
+  | "speaker_asleep" // the speaker asked for didn't answer Spotify, even after being made the active one
   | "restricted" // the speaker refused this command (e.g. skipping during an ad)
   | "unknown_playlist" // the screen asked for a playlist that isn't one of the household's
   | "explicit" // explicit music is off, and what was picked is (all) marked explicit
@@ -101,6 +102,7 @@ export function problemMessage(problem: SpotifyProblem): string {
     case "reconnect": return "Music needs a parent to reconnect it in HomeHub.";
     case "premium": return "Playing music from here needs Spotify Premium, and the connected Spotify account doesn't have it.";
     case "no_device": return "Nothing is playing right now. Pick a speaker to play on.";
+    case "speaker_asleep": return "That speaker didn't answer Spotify. It may be off or asleep: wake it, or play something on it once from the Spotify app, then try again.";
     case "restricted": return "That speaker didn't allow that right now.";
     case "unknown_playlist": return "That playlist isn't on this screen's list anymore. Pick another one.";
     case "explicit": return "That's marked explicit, and explicit music is off. A parent can change that in HomeHub's Settings → Music → Music search & explicit songs.";
