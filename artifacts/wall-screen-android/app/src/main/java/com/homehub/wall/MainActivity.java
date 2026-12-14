@@ -55,6 +55,12 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageFinished(WebView view, String url) {
+                // Each HomeHub page load gets a fresh private channel to the app (see offerChannel).
+                if (isHomeHub(Uri.parse(url))) offerChannel(view);
+            }
+
+            @Override
             public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
                 // The page's renderer crashed or Android ended it for memory. Unhandled, that closes the whole
                 // app; instead the wall screen is built again in place (now, or as soon as it's back in front).
@@ -87,8 +93,6 @@ public class MainActivity extends Activity {
         ScreenKeeper.start(this);
         cornerPx = 64 * getResources().getDisplayMetrics().density;
         slopPx = 24 * getResources().getDisplayMetrics().density;
-        // Read-only battery numbers for the page, and the parents' warning temperature back (see WallBridge).
-        web.addJavascriptInterface(new WallBridge(), "HomeHubWall");
         if (savedInstanceState != null && savedInstanceState.containsKey("web")) {
             web.restoreState(savedInstanceState.getBundle("web"));
         } else {
@@ -218,36 +222,59 @@ public class MainActivity extends Activity {
         return context.getApplicationContext().registerReceiver(null, new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
     }
 
-    /**
-     * What the wall screen page may ask the app, as window.HomeHubWall (only methods marked
-     * @JavascriptInterface are reachable, and only HomeHub's own address ever loads here). battery()
-     * gives the battery's temperature, charge and charging state, nothing else; the page sends it to
-     * HomeHub for parents' heat alert and "how hot is the tablet?". setHeatWarning() takes the
-     * warning temperature parents set (a whole 104–122 °F; anything else is ignored).
-     */
-    private final class WallBridge {
-        @android.webkit.JavascriptInterface
-        public String battery() {
-            Intent battery = stickyBattery(MainActivity.this);
-            if (battery == null) return "";
-            int tenthsC = battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, BatteryHeat.UNKNOWN);
-            int level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
-            int scale = battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1);
-            int percent = level >= 0 && scale > 0 ? Math.round(level * 100f / scale) : -1;
-            String charging = BatteryHeat.chargingCode(
-                    battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, android.os.BatteryManager.BATTERY_STATUS_UNKNOWN),
-                    battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0));
-            return BatteryHeat.bridgeJson(tenthsC, percent, charging);
-        }
+    private android.webkit.WebMessagePort channel;
 
-        @android.webkit.JavascriptInterface
-        public void setHeatWarning(int warnF) {
-            if (warnF < BatteryHeat.MIN_WARN_F || warnF > BatteryHeat.MAX_WARN_F) return;
-            if (warnF(MainActivity.this) == warnF) return;
+    /**
+     * What the wall screen page may ask the app. After each HomeHub page load the app hands the page one end
+     * of a message channel, posted to the main frame only and only to HomeHub's own address (so an iframe
+     * from anywhere else never gets it). On it the page can send "battery", answered with
+     * "battery:{temperatureF, percent, charging}" and nothing else; the page sends that to HomeHub for
+     * parents' heat alert and "how hot is the tablet?". It can also send "warn:N", the warning temperature
+     * parents set (a whole 104–122 °F; anything else is ignored).
+     */
+    private void offerChannel(WebView view) {
+        if (channel != null) channel.close();
+        android.webkit.WebMessagePort[] ends = view.createWebMessageChannel();
+        channel = ends[0];
+        channel.setWebMessageCallback(new android.webkit.WebMessagePort.WebMessageCallback() {
+            @Override
+            public void onMessage(android.webkit.WebMessagePort port, android.webkit.WebMessage message) {
+                onPageMessage(port, message.getData());
+            }
+        }, handler);
+        view.postWebMessage(new android.webkit.WebMessage("homehub-wall", new android.webkit.WebMessagePort[] {ends[1]}),
+                Uri.parse("https://" + BuildConfig.HOMEHUB_HOST));
+    }
+
+    private void onPageMessage(android.webkit.WebMessagePort port, String data) {
+        if (data == null || data.length() > 20) return;
+        if (data.equals("battery")) {
+            port.postMessage(new android.webkit.WebMessage("battery:" + batteryJson(this)));
+        } else if (data.startsWith("warn:")) {
+            int warnF;
+            try {
+                warnF = Integer.parseInt(data.substring(5));
+            } catch (NumberFormatException notANumber) {
+                return;
+            }
+            if (warnF < BatteryHeat.MIN_WARN_F || warnF > BatteryHeat.MAX_WARN_F || warnF(this) == warnF) return;
             getSharedPreferences(HEAT_PREFS, MODE_PRIVATE).edit().putFloat(KEY_WARN_F, warnF).apply();
-            // Called on the WebView's own thread: look at the banner again on the main one.
-            handler.post(() -> onBattery(stickyBattery(MainActivity.this)));
+            onBattery(stickyBattery(this));
         }
+    }
+
+    /** The battery's temperature, charge and charging state for the page, or "" with no reading. */
+    private static String batteryJson(android.content.Context context) {
+        Intent battery = stickyBattery(context);
+        if (battery == null) return "";
+        int tenthsC = battery.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, BatteryHeat.UNKNOWN);
+        int level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+        int scale = battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1);
+        int percent = level >= 0 && scale > 0 ? Math.round(level * 100f / scale) : -1;
+        String charging = BatteryHeat.chargingCode(
+                battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, android.os.BatteryManager.BATTERY_STATUS_UNKNOWN),
+                battery.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0));
+        return BatteryHeat.bridgeJson(tenthsC, percent, charging);
     }
 
     /**

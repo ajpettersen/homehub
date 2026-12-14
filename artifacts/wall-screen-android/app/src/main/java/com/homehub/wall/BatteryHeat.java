@@ -7,7 +7,7 @@ package com.homehub.wall;
  * (about 44 °C). The small margin is because it's a safety warning: a battery hovering at the
  * line doesn't make it blink on and off, but one that has cooled off isn't kept warned about. Plain Java, no
  * Android classes, so it can be tested on its own. A parent can move the warning (104–122 °F) in
- * HomeHub; the page hands it over through MainActivity's bridge, which also gives the page the reading.
+ * HomeHub; the page hands it over through MainActivity's message channel, which also gives the page the reading.
  */
 final class BatteryHeat {
     /** What Android's battery broadcast gives when it has no reading; pass this as the extra's default. */
