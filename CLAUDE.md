@@ -487,7 +487,7 @@ they print it on the home printer (`lib/coloringPages.ts`,
 A one-line strip at the top of Home (first in the top band, above the "now"
 lines; 48 px, 44 compact, counted in `stripHeight` before Home draws). It crawls right to left as one
 looping line (owner's ask, 2026-12-14: "Can the ticker just be a scroll of all that news?"): one
-compositor transform (`lib/kioskTickerCrawl.ts`) at 70 px/s (50 in dark); a tap pauses it and opens a detail
+compositor transform (`lib/kioskTickerCrawl.ts`) at 40 px/s (30 in dark); a tap pauses it and opens a detail
 card; with reduced motion or a warm tablet it falls back to one line at a time, fading every 6 s. The crawl
 is the owner-approved exception to the wall screen's calm: nothing else moves or scrolls on its own. Tap for a detail
 card (`components/kiosk/KioskTicker.tsx`, `routes/kioskTicker.ts`,
@@ -502,9 +502,22 @@ teams) and saving answers 503. Test: `test:kiosk-ticker`.
   icon, text, detail}]} | null` (no fetch of its own: Home paints once, in its
   final layout; the summary waits 3 s for it, each source 2.5 s, and a slow
   one is cached for the next summary): ready-made lines (90/240 characters, cleaned of markup and
-  links), most relevant first (live scores, school news, garbage night, just
-  earned stars, just added, finals, today's games, countdowns, sunset, the
-  leaderboard, fun). Cached 30 s per household. Never log a line.
+  links). At most one loop of: the household's games (at most 3, one line
+  each; before noon last night's finals, from noon today's games and finals,
+  a game on now always), one family thing (school news, garbage night, stars
+  just earned, or just added, most timely first), the nearest countdown, one
+  fact (odd days Wikipedia's on-this-day, else the hand-picked fact) and one
+  joke (`calmItems` in `lib/kioskTicker.ts`, owner's ask 2026-12-14: "slower
+  and has less stuff"). Sunset, first snow and the leaderboard no longer
+  show. Cached 30 s per household. Never log a line.
+- **Sports news** (School morning view header, `GET /api/kiosk/sports-news`,
+  `lib/kioskSportsNews.ts`, `components/kiosk/KioskSportsNews.tsx`): ESPN's
+  top five headlines (headline and description, words only) for up to three
+  of the ticker teams' leagues, in-season first. Same ESPN client and backoff
+  as the ticker, cached 20 minutes for every household, a word list then
+  moderation per headline (fails closed), ESPN+ skipped. Hidden when Sports
+  is off. Only on the morning screen (owner's ask 2026-12-14). Never log a
+  headline.
 - **Sports**: ESPN's public `site.api.espn.com/.../teams/<id>` (its
   `nextEvent`: the live game, the next one or the last final), server-fetched,
   cached per team for all households (1 min live, else 15). 403/429/HTML/
