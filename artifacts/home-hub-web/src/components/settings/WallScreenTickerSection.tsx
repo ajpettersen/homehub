@@ -191,7 +191,8 @@ export function WallScreenTickerSection() {
           </div>
           <p className="text-xs text-muted-foreground">
             Countdowns include holidays, birthdays from Family, and the countdowns you add yourself. School days off come
-            from the school calendars in Calendar &amp; weather.
+            from the school calendars in Calendar &amp; weather. Sports also gives the School morning screen its Sports
+            news button (ESPN's top headlines for your teams' leagues).
           </p>
         </div>
       )}

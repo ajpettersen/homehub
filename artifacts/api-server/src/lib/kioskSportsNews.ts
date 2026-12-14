@@ -11,7 +11,7 @@
 // failing closed. Never log a headline.
 
 import { moderateScreenText, type Moderator } from "./kidScreenRequests";
-import { TICKER_LEAGUES, cleanLine, type TickerIcon, type TickerLeague, type TickerTeam } from "./kioskTicker";
+import { TICKER_LEAGUES, cleanLine, isTickerLeague, type TickerIcon, type TickerLeague, type TickerTeam } from "./kioskTicker";
 import { espnJsonOrNull } from "./kioskTickerSports";
 
 export const NEWS_ITEMS = 5;
@@ -79,8 +79,8 @@ export function parseNews(raw: unknown, league: TickerLeague): NewsItem[] {
 export function newsLeagues(teams: TickerTeam[], inSeason: ReadonlySet<string> = new Set()): TickerLeague[] {
   const leagues: TickerLeague[] = [];
   for (const team of teams) {
-    const league = team.league as TickerLeague;
-    if (TICKER_LEAGUES[league] && !leagues.includes(league)) leagues.push(league);
+    const league = team.league;
+    if (isTickerLeague(league) && !leagues.includes(league)) leagues.push(league);
   }
   const ordered = [...leagues.filter(league => inSeason.has(league)), ...leagues.filter(league => !inSeason.has(league))];
   return (ordered.length ? ordered : ["nfl" as const]).slice(0, NEWS_LEAGUES_MAX);

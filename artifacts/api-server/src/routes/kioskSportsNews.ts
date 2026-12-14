@@ -8,7 +8,7 @@ import { followedGames } from "../lib/kioskTickerSports";
 // GET /api/kiosk/sports-news: the School morning screen's "Sports news" card
 // (lib/kioskSportsNews.ts). Read-only, the kitchen screen only, words only.
 // Follows Settings → Wall screen → Ticker: its teams pick the leagues, and
-// with Sports switched off there's no card. Never log a headline.
+// with the ticker or its Sports switched off there's no card. Never log a headline.
 
 const router = Router();
 
@@ -16,7 +16,7 @@ router.get("/kiosk/sports-news", requireKioskPairing, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
     const { settings } = await getTickerSettings(getKioskScope(res).householdId);
-    if (settings.kinds.sports === false) {
+    if (!settings.enabled || settings.kinds.sports === false) {
       res.json({ available: false, items: [] });
       return;
     }
