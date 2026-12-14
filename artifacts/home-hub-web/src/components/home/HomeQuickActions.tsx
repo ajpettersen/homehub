@@ -36,7 +36,7 @@ export function HomeQuickActions({ grocery, todos, className = "" }: { grocery: 
             type="button"
             onClick={() => { setDone(null); setOpen(current => (current === id ? null : id)); }}
             aria-expanded={open === id}
-            className={`inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 text-sm font-semibold transition-colors ${
+            className={`inline-flex min-h-11 flex-auto items-center justify-center gap-2 rounded-xl sm:flex-none border px-4 text-sm font-semibold transition-colors ${
               open === id ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:border-primary/40 hover:bg-primary/5"
             }`}
           >
@@ -114,19 +114,19 @@ function QuickForm({ label, placeholder, busy, error, lists, listId, setListId, 
         maxLength={200}
         aria-label={label}
         placeholder={placeholder}
-        className="min-h-11 min-w-0 flex-1 basis-48 rounded-xl border border-border bg-background px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary sm:text-sm"
+        className="min-h-11 min-w-0 flex-1 basis-full rounded-xl lg:basis-48 border border-border bg-background px-3 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary sm:text-sm"
       />
       {lists && lists.length > 1 && setListId && (
         <select
           value={listId}
           onChange={event => setListId(event.target.value)}
           aria-label="Which list"
-          className="min-h-11 max-w-[12rem] rounded-xl border border-border bg-background px-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+          className="min-h-11 min-w-0 flex-1 rounded-xl border border-border bg-background px-2 text-base lg:max-w-[12rem] lg:flex-none lg:text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
         >
           {lists.map(list => <option key={list.id} value={list.id}>{list.name}</option>)}
         </select>
       )}
-      <button type="submit" disabled={busy || !text.trim()} className="min-h-11 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+      <button type="submit" disabled={busy || !text.trim()} className="ml-auto min-h-11 rounded-xl lg:ml-0 bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
         {busy ? "Adding…" : "Add"}
       </button>
       <CloseButton onClose={onClose} />
