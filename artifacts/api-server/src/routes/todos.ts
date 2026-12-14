@@ -241,6 +241,72 @@ export function createTodosRouter(exec: Executor = db) {
     }
   });
 
+  // Renames a list, or changes whose it is. The ready-made House projects
+  // list keeps its name.
+  router.put("/todo-lists/:id", async (req, res) => {
+    try {
+      const scope = getApprovedHouseholdScope(res);
+      const listId = Number(req.params.id);
+      if (!Number.isInteger(listId)) {
+        res.status(400).json({ error: "Invalid list id" });
+        return;
+      }
+      const { name, assigneeId } = req.body ?? {};
+      const cleanName = typeof name === "string" ? name.trim() : undefined;
+      if (name !== undefined && (!cleanName || cleanName.length > 200)) {
+        res.status(400).json({ error: "name must be 1 to 200 characters" });
+        return;
+      }
+
+      const list = await resolveAccessibleList(listId, scope);
+      if (!list) {
+        res.status(404).json({ error: "Not found" });
+        return;
+      }
+      if (cleanName !== undefined && (await houseProjectsListId(scope.householdId, exec)) === listId) {
+        res.status(409).json({ error: "The House projects list keeps its name." });
+        return;
+      }
+
+      let assigneeIdSet: number | null | undefined;
+      if (assigneeId !== undefined) {
+        if (assigneeId === null) {
+          assigneeIdSet = null;
+        } else {
+          const assigneeIdNum = Number(assigneeId);
+          if (!Number.isInteger(assigneeIdNum)) {
+            res.status(400).json({ error: "assigneeId must be a valid id" });
+            return;
+          }
+          if (!(await assigneeInHousehold(assigneeIdNum, scope))) {
+            res.status(403).json({ error: "Assignee not accessible" });
+            return;
+          }
+          assigneeIdSet = assigneeIdNum;
+        }
+      }
+
+      const [updated] = await exec
+        .update(todoListsTable)
+        .set({
+          ...(cleanName !== undefined && { name: cleanName }),
+          ...(assigneeIdSet !== undefined && { assigneeId: assigneeIdSet }),
+        })
+        .where(eq(todoListsTable.id, listId))
+        .returning();
+      res.json({
+        id: String(updated.id),
+        name: updated.name,
+        assigneeId: updated.assigneeId ? String(updated.assigneeId) : null,
+        propertyId: updated.propertyId ? String(updated.propertyId) : null,
+        createdAt: updated.createdAt.toISOString(),
+      });
+    } catch (err) {
+      req.log.error({ err }, "Failed to update todo list");
+      res.status(500).json({ error: "Internal server error" });
+    }
+  });
+
   router.delete("/todo-lists/:id", async (req, res) => {
     try {
       const scope = getApprovedHouseholdScope(res);

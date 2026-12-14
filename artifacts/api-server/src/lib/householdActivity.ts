@@ -38,6 +38,8 @@ export const ACTIVITY_KINDS = [
   "tablet.hot", "tablet.ok",
   // Written only by lib/connectionHealth.ts: one row per break, deleted on reconnect.
   "connection.broken",
+  // Changes the owner's assistant made with the API key (lib/agentActivity.ts).
+  "harper.workouts", "harper.maintenance", "harper.todos", "harper.other",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
@@ -53,6 +55,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "tablet.hot", "tablet.ok",
   // Which services the house uses and that one is down: parents' business.
   "connection.broken",
+  // Workouts are adults' own; anything else the key changed could be too.
+  "harper.workouts", "harper.other",
 ]);
 
 /** Where a tap on the item goes in the app. */
@@ -81,6 +85,10 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "tablet.ok": "/settings?section=tablet-heat",
   // The real row links to that connection's Settings card (lib/connectionHealth.ts).
   "connection.broken": "/settings",
+  "harper.workouts": "/workouts",
+  "harper.maintenance": "/tasks?view=maintenance",
+  "harper.todos": "/tasks?view=todos",
+  "harper.other": "/",
 };
 
 /** Repeats by the same person with the same key within this window become one item. */
@@ -249,8 +257,17 @@ export function activityText(item: {
     case "tablet.ok": return `has cooled down${item.detail ? ` (battery ${item.detail})` : ""}`;
     // The actor is the service ("Spotify"); detail is the problem.
     case "connection.broken": return CONNECTION_TEXT[item.detail ?? ""] ?? "needs a parent to look at it";
+    // The actor is the owner; the change came through his assistant's API key.
+    case "harper.workouts": return harperText(n, "workouts");
+    case "harper.maintenance": return harperText(n, "maintenance");
+    case "harper.todos": return harperText(n, "to-dos");
+    case "harper.other": return harperText(n, "HomeHub");
     default: return "did something";
   }
+}
+
+function harperText(n: number, area: string): string {
+  return n > 1 ? `made ${n} changes to ${area} via Harper` : `made a change to ${area} via Harper`;
 }
 
 const CONNECTION_TEXT: Record<string, string> = {
