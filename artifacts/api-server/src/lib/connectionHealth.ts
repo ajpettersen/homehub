@@ -185,7 +185,7 @@ export const CONNECTION_CHECKS: ConnectionCheck[] = [
     },
   },
   {
-    id: "espn", label: "ESPN fantasy", settingsSection: "connections#fantasy", screenFeature: "fantasy",
+    id: "espn", label: "ESPN fantasy", settingsSection: "kids#fantasy", screenFeature: "fantasy",
     check: (householdId, _now, ex) => needsReconnect(espnAccountsTable, householdId, ex),
   },
 ];

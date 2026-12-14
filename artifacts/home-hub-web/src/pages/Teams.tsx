@@ -153,7 +153,7 @@ export default function TeamsPage() {
         </div>
         {canSetUp && (
           <Link
-            href={settingsLink("connections", "fantasy")}
+            href={settingsLink("kids", "fantasy")}
             className="inline-flex min-h-10 items-center gap-2 self-start rounded-xl border border-border bg-card px-3 text-sm font-semibold text-muted-foreground shadow-sm transition-colors hover:border-primary/30 hover:text-primary sm:self-auto"
           >
             <SettingsIcon className="h-4 w-4" /> Team settings
