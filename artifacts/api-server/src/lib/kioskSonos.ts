@@ -246,7 +246,8 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
   }
 }
 
-function relayRoomsAsState(householdId: number): SonosState {
+/** The relay's rooms as Sonos rooms, each on its own and idle (all that is known); shared with voice. */
+export function relayRoomsAsState(householdId: number): SonosState {
   const rooms = relayRooms(householdId);
   return {
     rooms: rooms.map(room => ({ id: room.uuid, name: room.name, groupId: room.uuid })),

@@ -85,7 +85,7 @@ import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { pickBestResult, searchMusic } from "../lib/musicSearch";
 import { SonosError, sonosConfig, sonosProblemMessage, type SonosProblem, type SonosRoom as SonosRoomState } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosState, runSonosCommand, type SonosGroupState as SonosGroupStateT } from "../lib/kioskSonos";
+import { getSonosState, relayRoomsAsState, runSonosCommand, type SonosGroupState as SonosGroupStateT } from "../lib/kioskSonos";
 import { relayRooms } from "../lib/sonosRelay";
 import { missingRoomReply, rememberedSonosRooms } from "../lib/voiceSonosRooms";
 import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
@@ -815,7 +815,7 @@ async function loadSonosForPlace(scope: KioskScope): Promise<{
 }
 
 function relayRoomsAsSonos(scope: KioskScope): SonosRoomState[] {
-  return relayRooms(scope.householdId).map(room => ({ id: room.uuid, name: room.name, groupId: room.uuid }));
+  return relayRoomsAsState(scope.householdId).rooms;
 }
 
 /**

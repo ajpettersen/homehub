@@ -11,6 +11,13 @@ assert.deepEqual(cleanRelayRooms([{ uuid: SPORT, name: " Sport\u0007 Court " }, 
 // An odd entry is dropped (one stray device mustn't take the relay offline); too many are capped.
 assert.deepEqual(cleanRelayRooms([{ uuid: "http://evil/", name: "x" }, { uuid: SPORT, name: "Sport Court" }]), [{ uuid: SPORT, name: "Sport Court" }]);
 assert.equal(cleanRelayRooms("nope"), null);
+// Names reach the wall screen and voice while Sonos is busy: no markup, odd breaks, links or addresses.
+assert.deepEqual(cleanRelayRooms([
+  { uuid: SPORT, name: "Sport<b>Court</b>\u2028\u0085 Two" },
+  { uuid: "RINCON_LINK000001400", name: "visit www.example.com" },
+  { uuid: "RINCON_MAIL000001400", name: "mail me@example.org" },
+  { uuid: "RINCON_HTTP000001400", name: "https://x.test" },
+]), [{ uuid: SPORT, name: "Sport b Court /b Two" }]);
 assert.equal(cleanRelayRooms(Array.from({ length: 40 }, (_, i) => ({ uuid: `RINCON_ROOM${String(i).padStart(6, "0")}`, name: "r" })))?.length, 32);
 
 // Only allow-listed commands, for rooms the relay found, with plain Spotify links.

@@ -69,6 +69,16 @@ try {
   const gone = await getSonosState(43, config, { ...store, async load() { return null; } });
   assert.equal(gone.error?.problem, "not_connected");
   assert.deepEqual(gone.rooms, []);
+  // Sonos limits the token endpoint too: a fresh server (no access token yet) that gets 429 on the refresh
+  // pauses that household; polls in the pause send nothing, to Sonos's login or its API.
+  fakeState.rateLimit = 0;
+  fakeState.tokenRateLimit = 5;
+  const callsBefore = fakeState.calls.length;
+  const tokenFail = await getSonosState(44, config, store);
+  assert.equal(tokenFail.error?.problem, "rate_limited");
+  for (let i = 0; i < 10; i++) await getSonosState(44, config, store);
+  assert.equal(fakeState.tokenLimited, 1, "one token request, then held off");
+  assert.equal(fakeState.calls.length, callsBefore, "and no API calls");
   console.log("sonos-state-limits: ok");
 } finally {
   resetRelays();
