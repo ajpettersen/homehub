@@ -83,6 +83,7 @@
     "test:reward-goals": "node ./test/run-test.mjs reward-goals.integration.ts",
     "test:kiosk-chores": "node ./test/run-test.mjs kiosk-chores.integration.ts",
     "test:kids-batch": "node ./test/run-test.mjs kids-batch.integration.ts",
+    "test:kiosk-stars": "node ./test/run-test.mjs kiosk-stars.integration.ts",
     "test:household-activity": "node ./test/run-test.mjs household-activity.integration.ts",
     "test:connection-health": "node ./test/run-test.mjs connection-health.integration.ts",
     "test:chore-edit-rules": "node ./test/run-test.mjs chore-edit-rules.test.ts",

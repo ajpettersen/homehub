@@ -18,6 +18,7 @@ import {
   NOTE_MAX,
   WALLET_MOVE_MAX,
   adjustPoints,
+  canTakeBack,
   centsPerPoint,
   rewardGoals,
   setRewardGoal,
@@ -46,7 +47,7 @@ function formatTransaction(row: PointTransaction, reversed: Set<number>) {
     type: row.type,
     description: row.description,
     createdAt: row.createdAt.toISOString(),
-    canTakeBack: row.type === "chore" && !reversed.has(row.id),
+    canTakeBack: canTakeBack(row) && !reversed.has(row.id),
   };
 }
 
@@ -142,7 +143,7 @@ router.get("/points/:memberId/history", async (req, res) => {
   }
   try {
     const rows = await pointHistory(db, scope.householdId, memberId);
-    const reversed = await reversedIds(db, scope.householdId, rows.filter(row => row.type === "chore").map(row => row.id));
+    const reversed = await reversedIds(db, scope.householdId, rows.filter(canTakeBack).map(row => row.id));
     res.json(rows.map(row => formatTransaction(row, reversed)));
   } catch (err) {
     req.log.error({ err }, "Failed to load point history");

@@ -16,7 +16,7 @@
  * - Only a parent can take points back or adjust them, and those may leave a
  *   balance negative on purpose (the parent decided it).
  */
-import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, or, sql } from "drizzle-orm";
 import {
   db,
   choresTable,
@@ -184,8 +184,27 @@ export async function awardChorePoints(
   return inserted.length ? chore.points : 0;
 }
 
+/** Who gave stars at the wall screen (lib/kioskStars.ts), as `createdBy`. */
+export const WALL_SCREEN_BY = "wall-screen";
+
+/** Rows a parent can take back once: chore points, and stars given at the wall screen. */
+export function canTakeBack(row: { type: string; createdBy: string; points: number }): boolean {
+  return row.type === "chore" || (row.type === "adjustment" && row.createdBy === WALL_SCREEN_BY && row.points > 0);
+}
+function canTakeBackWhere() {
+  return or(
+    eq(pointTransactionsTable.type, "chore"),
+    and(
+      eq(pointTransactionsTable.type, "adjustment"),
+      eq(pointTransactionsTable.createdBy, WALL_SCREEN_BY),
+      gt(pointTransactionsTable.points, 0),
+    ),
+  );
+}
+
 /**
- * A parent takes back the points from one chore completion ("that wasn't
+ * A parent takes back the points from one chore completion, or from stars
+ * given at the wall screen (recorded as 'chore_undo' all the same) ("that wasn't
  * really done"). If that completion is still the chore's current one and the
  * chore isn't paid, the chore reopens too. Taking back twice does nothing
  * more the second time.
@@ -198,7 +217,7 @@ export async function takeBackChorePoints(
     const [original] = await tx.select().from(pointTransactionsTable).where(and(
       eq(pointTransactionsTable.id, args.transactionId),
       eq(pointTransactionsTable.householdId, args.householdId),
-      eq(pointTransactionsTable.type, "chore"),
+      canTakeBackWhere(),
     )).limit(1).for("update");
     if (!original) return { kind: "missing" } as const;
     const inserted = await tx.insert(pointTransactionsTable).values({

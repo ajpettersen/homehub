@@ -118,7 +118,13 @@ owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
 pages" below), controlling music playback, and, by voice only,
 adding a one-off reminder for today or any of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
-"My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`).
+"My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`),
+and "Give stars" on the Kids tab (`components/kiosk/GiveStars.tsx`,
+`lib/kioskStars.ts`): a parent types the exit PIN and gives a kid 1–20 points
+with an optional preset reason (no free text). The PIN goes with every give
+and is checked in that request, sharing Exit's misses and lock; nothing
+reusable is handed out. Give only, at most 50 a day per household, recorded
+as a "wall-screen" adjustment a parent can take back once in the app.
 Reading this week's recipes for guided cooking is showing, not changing:
 `GET /api/kiosk/meals/:id/recipe` (`lib/kioskRecipes.ts`) returns only the
 meal's ingredients and steps (never notes or the source link), and the

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { personStyle } from "@/lib/personColors";
 import { useDotLabel } from "./personDots";
+import { GiveStarsButton } from "./GiveStars";
 import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
 
 // Chore points on the wall screen: each kid's balance, and asking for a
@@ -93,7 +94,12 @@ function GoalBar({ kid, className }: { kid: KioskPointsKid; className: string })
 }
 
 /** `onOpen(kid)`: a kid's stars were tapped (their rewards and goal); no kid = the Rewards button. */
-export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: (memberId?: string) => void }) {
+/** `give`: show the "Give stars" button (a parent, behind the exit PIN: GiveStars.tsx). */
+export interface PointsBarGive { pinSet: boolean; compact: boolean; onGiven: () => void }
+/** What the Give stars button takes on the line. */
+const GIVE_WIDTH = 64;
+
+export function PointsBar({ points, onOpen, give }: { points: KioskPoints; onOpen: (memberId?: string) => void; give?: PointsBarGive }) {
   // Kids that don't fit wrap onto a hidden second line (never one cut in
   // half), and a "+N" button says so and opens the sheet that lists everyone.
   // Without it a kid just vanished from the screen. The word "Rewards" goes
@@ -128,13 +134,13 @@ export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: (me
         const next = current ? spare >= wordWidth.current - 4 : spare >= wordWidth.current + 4;
         return current === next ? current : next;
       });
-      setPointsLineRoom({ need: kidsWidth + (rewards ? 48 + BUTTON_GAP : 0) });
+      setPointsLineRoom({ need: kidsWidth + (rewards ? 48 + BUTTON_GAP : 0) + (give ? GIVE_WIDTH + BUTTON_GAP : 0) });
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(row);
     return () => { observer.disconnect(); setPointsLineRoom(NO_POINTS_LINE); };
-  }, [kidsKey, hidden, rewardsWord]);
+  }, [kidsKey, hidden, rewardsWord, !!give]);
 
   return (
     <div className="flex shrink-0 items-center gap-3 border-b border-border/60" style={{ height: POINTS_BAR_HEIGHT }}>
@@ -161,6 +167,7 @@ export function PointsBar({ points, onOpen }: { points: KioskPoints; onOpen: (me
           +{hidden}
         </button>
       )}
+      {give && <GiveStarsButton kids={points.kids} pinSet={give.pinSet} compact={give.compact} onGiven={give.onGiven} />}
       {points.rewards.length > 0 && (
         <button ref={rewardsRef} type="button" onClick={() => onOpen()} aria-label="Rewards" data-word={rewardsWord ? "1" : undefined}
           className={`flex min-h-12 min-w-12 shrink-0 items-center justify-center gap-2 rounded-full bg-amber-100 text-base font-semibold text-amber-900 active:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-200 ${rewardsWord ? "px-5" : "px-3"}`}>
