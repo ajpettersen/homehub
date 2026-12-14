@@ -630,6 +630,10 @@ const FORECAST_MIN_WIDTH = 400;
 const HERO_SIDE_BY_SIDE_MIN_WIDTH = 560;
 /** The hero height that fits two rows of pills plus the "Kiosk mode" label in its corner (48 + 8 + 48 + 8 + 28, py-2); its "hold the clock" line adds 16. */
 const HERO_CORNER_THREE_ROWS = 156;
+/** The corner's rows one under another: py-2 plus each row and the 8 px gaps between them (pills and the Radar button are 48 px). */
+function heroCornerHeight(rows: number[]): number {
+  return 16 + rows.reduce((sum, row) => sum + row, 0) + Math.max(0, rows.length - 1) * 8;
+}
 
 /** Width and height of an element, kept current. */
 function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { width: number; height: number }] {
@@ -708,8 +712,10 @@ function countdownWhen(daysLeft: number): string {
   return daysLeft <= 0 ? "today" : daysLeft === 1 ? "tomorrow" : `in ${daysLeft} days`;
 }
 
-function HomeHero({ summary, now, stacked, height, modeLabel = false, pills }: {
+function HomeHero({ summary, now, stacked, height, modeLabel = false, pills, pillCount = 0 }: {
   summary: KioskSummary; now: Date;
+  /** How many pills `pills` holds (the corner stacks them in a column when the hero is tall enough for all of them). */
+  pillCount?: number;
   /** Small pills for things still going on (the bus, a routine, a thermostat): top right, or bottom right when the "Kiosk mode" label is up there. */
   pills?: React.ReactNode;
   /** The fading "Kiosk mode" label lives on the hero's empty right side (Home, every shape). */
@@ -736,10 +742,31 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false, pills }: {
   // (two 48 px rows and their gap fill 104 of the 108 px, hence the slimmer padding).
   const short = !stacked && height !== undefined && height < HERO_CORNER_THREE_ROWS + (canExit ? 16 : 0);
   const radarInCorner = !stacked && !!(label || pills) && !!weather?.radar;
+  // A column is as wide as its widest item (a pill, ~180 px); a wrapping row is as wide as its items side by side
+  // (~280 px), which took the width the clock and weather need (2026-12-14, the bigger clock). So: one column when
+  // the hero is tall enough, counted from what is really there; else the Radar button and the label share the
+  // column's last row (a 198 px hero with two pills cut the Radar button off at its top as a wrapping row).
+  const labelHeight = label ? 28 + (canExit ? 16 : 0) : 0;
+  const pillRows = Array.from({ length: pillCount }, () => 48);
+  const radarRow = radarInCorner ? [48] : [];
+  const labelRow = label ? [labelHeight] : [];
+  const fits = (rows: number[]) => !stacked && !short && height !== undefined && height >= heroCornerHeight(rows);
+  const column = fits([...radarRow, ...pillRows, ...labelRow]);
+  const pairedColumn = !column && radarInCorner && !!label && fits([...pillRows, Math.max(48, labelHeight)]);
   const corner = (label || pills) && (
-    // Beside the clock the hero is short, so its items wrap into rows (width for height) rather than one tall column.
-    <div className={`z-20 flex max-w-[45%] shrink-0 gap-2 ${short ? "py-0.5" : "py-2"} ${atTop ? "flex-col items-end self-start" : short ? "flex-wrap content-start items-start justify-end self-stretch" : "flex-wrap content-end items-end justify-end self-stretch"}`}>
-      {atTop ? <>{label}{pills}</> : short ? <>{pills}{radarInCorner && <KioskRadarButton show />}{label}</> : <>{radarInCorner && <KioskRadarButton show />}{pills}{label}</>}
+    // Beside the clock a short hero's items wrap into rows (width for height) rather than one tall column.
+    // A column is no wider than a pill (16rem): their max-w-[min(16rem,100%)] doesn't count when the column sizes
+    // itself, so a long pill's full text made it 45% wide.
+    <div className={`z-20 flex shrink-0 gap-2 ${short ? "py-0.5" : "py-2"} ${atTop ? "max-w-[45%] flex-col items-end self-start"
+      : column ? "max-w-[min(45%,16rem)] flex-col items-end justify-end self-stretch"
+      // The label with its "hold the clock" line plus the Radar button is ~266 px.
+      : pairedColumn ? "max-w-[min(45%,17rem)] flex-col items-end justify-end self-stretch"
+      : short ? "max-w-[45%] flex-wrap content-start items-start justify-end self-stretch"
+      : "max-w-[45%] flex-wrap content-end items-end justify-end self-stretch"}`}>
+      {atTop ? <>{label}{pills}</>
+        : short ? <>{pills}{radarInCorner && <KioskRadarButton show />}{label}</>
+        : pairedColumn ? <>{pills}<div className="flex items-end gap-2">{label}<KioskRadarButton show /></div></>
+        : <>{radarInCorner && <KioskRadarButton show />}{pills}{label}</>}
     </div>
   );
   // The clock and weather size themselves against what the corner leaves (container units).
@@ -755,7 +782,14 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false, pills }: {
   // The Radar button (fixed, ~114 px) beside the temperature takes width the clock would use: without the
   // extra cap, "12:58 PM" and "-12°" on a 1280×600 window ran the clock under the weather.
   const radarWidth = weather?.radar && !radarInCorner ? "calc(26cqw - 3rem), " : "";
-  const clock = stacked ? "min(47cqh, 30cqw, 9rem)" : `min(55cqh, ${weather ? 24 : 30}cqw, ${radarWidth}10rem)`;
+  // Beside the weather, the widest time ("12:58 PM", about 2.55 clocks wide) plus the gap and the weather (about
+  // 9.5 of its font: an icon, "-12°" and "Now: Partly cloudy"; the Radar button beside the temperature adds ~8rem)
+  // must fit the width, or the clock runs under the weather (2026-12-14: 27cqw alone overlapped by 58 px at 1472×920).
+  const gap = "clamp(1.5rem, 4cqw, 3rem)";
+  const besideWeather = weather
+    ? `calc((100cqw - ${gap} - 9.5 * max(1rem, min(1.25rem, 3.2cqw))${weather.radar && !radarInCorner ? " - 8rem" : ""}) / 2.55), calc((100cqw - ${gap}) / 3.7), `
+    : "";
+  const clock = stacked ? "min(50cqh, 33cqw, 11rem)" : `min(58cqh, ${weather ? 27 : 33}cqw, ${besideWeather}${radarWidth}12rem)`;
   const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   // When pills or the weather leave the clock little width, "Mon, Dec 14" rather than "Monday, December …".
   const shortDate = now.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
@@ -798,7 +832,7 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false, pills }: {
   }
   return frame(<>
       {/* The weather right beside the clock, not pushed to the far edge with a gap between. */}
-      <div className="flex min-w-0 items-stretch gap-[clamp(1.5rem,4cqw,3rem)]">
+      <div className="flex min-w-0 items-stretch" style={{ gap }}>
         <div className="min-w-0">{clockText}</div>
         <div className="flex shrink-0 flex-col items-start gap-3 text-left">
           {weather && (
@@ -1379,7 +1413,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
             <div className={`grid min-h-0 flex-1 gap-3 ${!comingUpCard ? "grid-cols-1" : splitWide ? "grid-cols-[minmax(0,5fr)_minmax(0,6fr)]" : "grid-cols-2"}`}>
               <div className="flex min-h-0 min-w-0 flex-col gap-3">
                 {/* Weather beside the clock, big enough to read across the room, when the column is wide enough; a short window has no height to stack them either. */}
-                <HomeHero summary={summary} now={now} height={heroHeight} modeLabel pills={pills} stacked={!compact && leftWidth < HERO_SIDE_BY_SIDE_MIN_WIDTH} />
+                <HomeHero summary={summary} now={now} height={heroHeight} modeLabel pills={pills} pillCount={pillList.length} stacked={!compact && leftWidth < HERO_SIDE_BY_SIDE_MIN_WIDTH} />
                 {forecast}
                 {todayCard}
                 {rowInColumn && !tileOnRight && <HomeTileGrid items={rowTiles} size="row" cols={1} height={rowTileHeight} width={leftWidth} />}
@@ -1392,7 +1426,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
           </>
         ) : (
           <>
-            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} modeLabel pills={pills} />
+            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} modeLabel pills={pills} pillCount={pillList.length} />
             {timerGrid}
             {forecast}
             {/* The cards sit at the bottom; with a fixed clock (portrait) the photo shows between. */}

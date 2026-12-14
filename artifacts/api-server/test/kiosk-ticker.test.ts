@@ -6,7 +6,11 @@ import {
   countdownItems,
   easter,
   familyItems,
+  MAX_SPORTS,
+  RANK,
+  calmItems,
   finishItems,
+  type RankedItem,
   firstSnow,
   holidaysIn,
   localNow,
@@ -18,7 +22,8 @@ import {
   trashItem,
   type LocalNow,
 } from "../src/lib/kioskTicker";
-import { gameItem, parseTeamGame, ttlFor, LIVE_TTL_MS, QUIET_TTL_MS } from "../src/lib/kioskTickerSports";
+import { MORNING_ENDS_HOUR, gameItem, inTickerWindow, parseTeamGame, ttlFor, LIVE_TTL_MS, QUIET_TTL_MS } from "../src/lib/kioskTickerSports";
+import { NEWS_ITEMS, leaguesInSeason, mixNews, newsLeagues, parseNews, resetSportsNews, sportsNews } from "../src/lib/kioskSportsNews";
 import { FACTS, JOKES, factOfTheDay, funItems, jokeOfTheDay, kidSafeCandidates, onThisDayFor, resetOnThisDay } from "../src/lib/kioskTickerFun";
 
 const at = (date: string, hour: number): LocalNow => ({ date, hour, weekday: new Date(`${date}T00:00:00Z`).getUTCDay(), ms: Date.parse(`${date}T${String(hour).padStart(2, "0")}:00:00Z`) });
@@ -247,8 +252,19 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.equal(await onThisDayFor("2026-12-14", async () => false, async () => { throw new Error("404"); }), null);
 
   const fun = await funItems("2026-12-14", { onThisDay: async () => ({ year: 1911, text: "Amundsen reached the South Pole." }) });
-  assert.deepEqual(fun.map(i => i.icon), ["joke", "fact", "history"]);
+  // One fact a day: 2026-12-14 is an "on this day" day, the 15th a hand-picked fact.
+  assert.deepEqual(fun.map(i => i.icon), ["joke", "history"]);
+  assert.deepEqual(fun.map(i => i.kind), ["joke", "fun"]);
   assert.equal(fun[0].detail, jokeOfTheDay("2026-12-14")[1]);
+  let asked = false;
+  const even = await funItems("2026-12-15", { onThisDay: async () => { asked = true; return { year: 1, text: "x" }; } });
+  assert.deepEqual(even.map(i => i.icon), ["joke", "fact"]);
+  assert.equal(asked, false);
+  // Nothing on this day (or moderation down): the fact.
+  assert.deepEqual((await funItems("2026-12-14", { onThisDay: async () => null })).map(i => i.icon), ["joke", "fact"]);
+  // Each has its own switch.
+  assert.deepEqual((await funItems("2026-12-15", { kinds: { joke: false } })).map(i => i.icon), ["fact"]);
+  assert.deepEqual((await funItems("2026-12-15", { kinds: { fun: false } })).map(i => i.icon), ["joke"]);
 }
 
 // ── finishing ───────────────────────────────────────────────────────────────
@@ -263,6 +279,116 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.deepEqual(items.map(i => i.id), ["b", "d", "c", "a"]);
   assert.ok(items[2].text.length <= 90 && items[2].detail!.length <= 240);
   assert.ok(!("rank" in items[0]));
+}
+
+// ── the calm mix ────────────────────────────────────────────────────────────
+{
+  const item = (id: string, kind: RankedItem["kind"], rank: number, at = 0): RankedItem => ({ id, kind, icon: "note", text: id, detail: null, rank, at });
+  const all = [
+    item("g1", "sports", RANK.live), item("g2", "sports", RANK.final), item("g3", "sports", RANK.gameToday), item("g4", "sports", RANK.gameToday),
+    item("stars:leaderboard", "stars", RANK.leaderboard),
+    item("grocery", "family", RANK.familyJustNow), item("trash", "trash", RANK.trashTonight),
+    item("xmas", "countdowns", RANK.countdownLater, -11), item("bday", "countdowns", RANK.countdownWeek, -4),
+    item("fact", "fun", RANK.fun), item("joke", "joke", RANK.joke),
+    item("sunset", "season", RANK.season),
+  ];
+  const calm = finishItems(calmItems(all)).map(i => i.id);
+  assert.deepEqual(calm, ["g1", "trash", "g2", "g3", "bday", "fact", "joke"]);
+  // One family thing at most, and never the leaderboard.
+  assert.deepEqual(calmItems([item("stars:leaderboard", "stars", RANK.leaderboard)]), []);
+  assert.deepEqual(calmItems([]), []);
+  assert.equal(MAX_SPORTS, 3);
+}
+
+// ── settings: the joke's switch follows "fun" when it has none ──────────────
+{
+  assert.equal(parseTickerSettings({ enabled: true, kinds: { fun: false } })!.kinds.joke, false);
+  assert.equal(parseTickerSettings({ enabled: true, kinds: { fun: false, joke: true } })!.kinds.joke, true);
+  assert.equal(parseTickerSettings({ enabled: true })!.kinds.joke, true);
+}
+
+// ── which games the calm ticker shows ───────────────────────────────────────
+{
+  const tz = "America/Chicago";
+  const game = (state: "pre" | "in" | "post", startIso: string) => ({
+    state, start: Date.parse(startIso), completed: state === "post", status: null,
+    us: { id: "16", name: "Vikings", score: "1", home: true }, them: { id: "9", name: "Packers", score: "0", home: false },
+  }) as Parameters<typeof inTickerWindow>[0];
+  const nineAm = Date.parse("2026-12-14T15:00Z"); // 9 AM Chicago
+  const twoPm = Date.parse("2026-12-14T20:00Z"); // 2 PM Chicago
+  const lastNight = "2026-12-14T02:00Z"; // 8 PM Chicago on the 13th
+  // Morning: last night's final, not tonight's game.
+  assert.equal(inTickerWindow(game("post", lastNight), nineAm, tz), true);
+  assert.equal(inTickerWindow(game("pre", "2026-12-15T01:00Z"), nineAm, tz), false);
+  assert.equal(inTickerWindow(game("post", "2026-12-12T02:00Z"), nineAm, tz), false);
+  // A game on now always shows.
+  assert.equal(inTickerWindow(game("in", "2026-12-14T14:00Z"), nineAm, tz), true);
+  // Afternoon: tonight's game; last night's final is gone; tomorrow's isn't yet.
+  assert.equal(inTickerWindow(game("pre", "2026-12-15T01:00Z"), twoPm, tz), true);
+  assert.equal(inTickerWindow(game("post", lastNight), twoPm, tz), false);
+  assert.equal(inTickerWindow(game("pre", "2026-12-16T01:00Z"), twoPm, tz), false);
+  assert.equal(MORNING_ENDS_HOUR, 12);
+}
+
+// ── the morning screen's sports news ────────────────────────────────────────
+{
+  const article = (id: number, headline: string, description = "A short line.", extra: Record<string, unknown> = {}) =>
+    ({ id, headline, description, premium: false, links: { web: { href: "https://espn.com/x" } }, images: [{ url: "https://a.espncdn.com/x.jpg" }], ...extra });
+  const nfl = { articles: [
+    article(1, "Vikings clinch a playoff spot <b>with</b> a late field goal &amp; more"),
+    article(2, "Star receiver arrested after traffic stop"), // word list
+    article(3, "Betting odds for Sunday's games"), // gambling
+    article(4, "Plus story", "x", { premium: true }), // ESPN+
+    article(5, "Rookie of the year race heats up", "Rookie of the year race heats up"), // same as headline: no description
+    article(6, "Flagged by moderation"),
+    article(7, "Week 16 power rankings"),
+  ] };
+  const parsed = parseNews(nfl, "nfl");
+  assert.deepEqual(parsed.map(i => i.headline), ["Vikings clinch a playoff spot with a late field goal & more", "Rookie of the year race heats up", "Flagged by moderation", "Week 16 power rankings"]);
+  assert.equal(parsed[1].description, null);
+  assert.equal(parsed[0].league, "NFL");
+  // Words only: no links or pictures leave the parser.
+  assert.ok(!JSON.stringify(parsed).includes("http"));
+  assert.deepEqual(parseNews("<html>", "nfl"), []);
+  assert.deepEqual(parseNews({ articles: "x" }, "nfl"), []);
+  // Long descriptions are cut on a word.
+  assert.ok(parseNews({ articles: [article(9, "Long", "word ".repeat(80))] }, "nfl")[0].description!.length <= 160);
+
+  assert.deepEqual(newsLeagues([{ league: "nhl", id: "30", name: "Wild" }, { league: "nhl", id: "1", name: "x" }, { league: "nfl", id: "16", name: "Vikings" }]), ["nhl", "nfl"]);
+  assert.deepEqual(newsLeagues([]), ["nfl"]);
+  // In-season leagues first.
+  const four = [{ league: "nfl", id: "16", name: "a" }, { league: "nhl", id: "30", name: "b" }, { league: "mlb", id: "9", name: "c" }, { league: "nba", id: "16", name: "d" }];
+  assert.deepEqual(newsLeagues(four), ["nfl", "nhl", "mlb"]);
+  const nowMs = Date.parse("2026-12-14T12:00Z");
+  const inSeason = leaguesInSeason([
+    { team: four[0], game: { start: nowMs - 2 * 86_400_000 } }, { team: four[3], game: { start: nowMs + 86_400_000 } },
+    { team: four[2], game: { start: nowMs - 70 * 86_400_000 } },
+  ], nowMs);
+  assert.deepEqual([...inSeason].sort(), ["nba", "nfl"]);
+  assert.deepEqual(newsLeagues(four, inSeason), ["nfl", "nba", "nhl"]);
+  assert.equal(newsLeagues(DEFAULT_TEAMS).length <= 3, true);
+
+  const a = (h: string) => ({ id: h, league: "NFL", icon: "football" as const, headline: h, description: null });
+  assert.deepEqual(mixNews([[a("a1"), a("a2"), a("a3")], [a("b1"), a("A1")]]).map(i => i.headline), ["a1", "b1", "a2", "a3"]);
+  assert.equal(mixNews([[a("1"), a("2"), a("3"), a("4"), a("5"), a("6")]]).length, NEWS_ITEMS);
+
+  resetSportsNews();
+  const asked: string[] = [];
+  const news = await sportsNews([{ league: "nfl", id: "16", name: "Vikings" }], {
+    moderate: async texts => texts[0].startsWith("Flagged"),
+    fetchNews: async path => { asked.push(path); return nfl; },
+  });
+  assert.deepEqual(news.map(i => i.headline), ["Vikings clinch a playoff spot with a late field goal & more", "Rookie of the year race heats up", "Week 16 power rankings"]);
+  assert.deepEqual(asked, ["football/nfl/news?limit=20"]);
+  // Cached for every household: no second fetch.
+  await sportsNews([{ league: "nfl", id: "1", name: "x" }], { moderate: async () => false, fetchNews: async path => { asked.push(path); return nfl; } });
+  assert.equal(asked.length, 1);
+  // Moderation down: nothing (fails closed). ESPN saying no: nothing.
+  resetSportsNews();
+  assert.deepEqual(await sportsNews([], { moderate: async () => { throw new Error("down"); }, fetchNews: async () => nfl }), []);
+  resetSportsNews();
+  assert.deepEqual(await sportsNews([], { moderate: async () => false, fetchNews: async () => null }), []);
+  resetSportsNews();
 }
 
 console.log("kiosk ticker tests passed");

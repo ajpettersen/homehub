@@ -17,15 +17,20 @@ interface TickerSettings {
   recyclingStart: string | null;
 }
 
+// The calm mix (2026-12-14): today's games, one countdown, one fact, one joke, and one family thing.
 const KINDS: Array<[string, string]> = [
   ["sports", "Sports"],
-  ["school", "School days off"],
   ["countdowns", "Countdowns & birthdays"],
+  ["fun", "Fun fact"],
+  ["joke", "Joke of the day"],
+];
+
+/** Family things: at most one shows at a time, the most timely. */
+const FAMILY_KINDS: Array<[string, string]> = [
+  ["school", "School days off"],
   ["trash", "Garbage night"],
   ["stars", "Kids' stars"],
   ["family", "Just added (groceries, notes)"],
-  ["fun", "Jokes, facts, on this day"],
-  ["season", "Sunset & first snow"],
 ];
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -150,12 +155,22 @@ export function WallScreenTickerSection() {
     setLeague("");
   };
 
+  const kindSwitch = (kind: string, label: string) => {
+    const on = settings.kinds[kind] !== false;
+    return (
+      <button key={kind} type="button" role="switch" aria-checked={on} disabled={busy}
+        onClick={() => void save({ ...settings, kinds: { ...settings.kinds, [kind]: !on } })} className={chip(on)}>
+        {label}
+      </button>
+    );
+  };
+
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
-        A one-line strip on the wall screen's Home that changes every few seconds: scores, school days off, countdowns, garbage
-        night, kids' stars and a joke of the day. Tap it there to read more. It hides itself when there's nothing to say and while a
-        weather alert is up.
+        A slow one-line strip across the top of the wall screen's Home, with a few things at a time: today's games (last night's
+        scores in the morning), the next countdown, a fun fact, a joke and one family thing. Tap it there to read more. It hides
+        itself when there's nothing to say and while a weather alert is up.
       </p>
 
       <label className="flex items-center gap-3 text-sm font-semibold">
@@ -168,19 +183,16 @@ export function WallScreenTickerSection() {
         <div className="space-y-2">
           <p className="text-sm font-bold">What it shows</p>
           <div className="flex flex-wrap gap-2">
-            {KINDS.map(([kind, label]) => {
-              const on = settings.kinds[kind] !== false;
-              return (
-                <button key={kind} type="button" role="switch" aria-checked={on}
-                  onClick={() => void save({ ...settings, kinds: { ...settings.kinds, [kind]: !on } })} className={chip(on)}>
-                  {label}
-                </button>
-              );
-            })}
+            {KINDS.map(([kind, label]) => kindSwitch(kind, label))}
+          </div>
+          <p className="pt-1 text-sm font-bold">Family things <span className="font-normal text-muted-foreground">(one at a time)</span></p>
+          <div className="flex flex-wrap gap-2">
+            {FAMILY_KINDS.map(([kind, label]) => kindSwitch(kind, label))}
           </div>
           <p className="text-xs text-muted-foreground">
             Countdowns include holidays, birthdays from Family, and the countdowns you add yourself. School days off come
-            from the school calendars in Calendar &amp; weather.
+            from the school calendars in Calendar &amp; weather. Sports also gives the School morning screen its Sports
+            news button (ESPN's top headlines for your teams' leagues).
           </p>
         </div>
       )}

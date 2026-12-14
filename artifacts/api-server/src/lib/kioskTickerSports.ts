@@ -10,7 +10,7 @@
 // ticker simply shows no sports. Never try to get around a block. Only team
 // names, scores, start times and ESPN's short status leave this file.
 
-import { DEFAULT_TEAMS, RANK, TICKER_LEAGUES, cleanLine, dayWord, localNow, type RankedItem, type TickerLeague, type TickerTeam } from "./kioskTicker";
+import { DEFAULT_TEAMS, RANK, TICKER_LEAGUES, addDays, cleanLine, dayWord, localNow, type RankedItem, type TickerLeague, type TickerTeam } from "./kioskTicker";
 
 const PRODUCTION_BASE = "https://site.api.espn.com/apis/site/v2/sports";
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -58,6 +58,23 @@ function noteSuccess(): void {
   backoffMs = 0;
   backoffUntil = 0;
 }
+/**
+ * A GET to ESPN's site API under the same backoff as the teams (the morning
+ * screen's headlines, lib/kioskSportsNews.ts). Null while ESPN is saying no,
+ * or on any failure; never retried around a block.
+ */
+export async function espnJsonOrNull(path: string, maxBytes: number): Promise<unknown | null> {
+  if (Date.now() < backoffUntil) return null;
+  try {
+    const raw = await getJson(`${tickerEspnBase()}/${path}`, maxBytes);
+    noteSuccess();
+    return raw;
+  } catch (err) {
+    if (!(err instanceof TickerEspnError && err.kind === "not_found")) noteFailure();
+    return null;
+  }
+}
+
 /** For tests. */
 export function resetTickerSports(): void {
   backoffMs = 0;
@@ -278,13 +295,29 @@ export function gameItem(team: TickerTeam, game: TeamGame, now: number, timeZone
   };
 }
 
+/** Before this hour the ticker gives last night's results; from it, today's games. */
+export const MORNING_ENDS_HOUR = 12;
+
+/**
+ * Whether a game belongs on the calm ticker (owner, 2026-12-14): a game on
+ * now always; in the morning, finals from last night (or earlier today);
+ * from noon, today's games and today's finals. Nothing days away.
+ */
+export function inTickerWindow(game: TeamGame, now: number, timeZone: string): boolean {
+  if (game.state === "in") return true;
+  const today = localNow(timeZone, new Date(now));
+  const day = localNow(timeZone, new Date(game.start)).date;
+  if (today.hour < MORNING_ENDS_HOUR) return game.state === "post" && (day === today.date || day === addDays(today.date, -1));
+  return day === today.date;
+}
+
 /** Lines for the teams a household follows. Never throws; an ESPN problem means no sports lines. */
 export async function sportsItems(teams: TickerTeam[], timeZone: string, now = Date.now()): Promise<RankedItem[]> {
   const games = await Promise.all(teams.map(team => teamGame(team, now).catch(() => null)));
   const items: RankedItem[] = [];
   teams.forEach((team, index) => {
     const game = games[index];
-    const item = game ? gameItem(team, game, now, timeZone) : null;
+    const item = game && inTickerWindow(game, now, timeZone) ? gameItem(team, game, now, timeZone) : null;
     if (item) items.push(item);
   });
   return items;

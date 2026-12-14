@@ -6,10 +6,10 @@
 // was, so the loop has no seam. A half repeats the items until it is at least
 // as wide as the strip, or a short list would leave a gap.
 
-/** A steady reading speed (owner's ask: readable at a glance). */
-export const CRAWL_PX_PER_S = 70;
+/** A slow reading speed (owner, 2026-12-14: "moves slower"). */
+export const CRAWL_PX_PER_S = 40;
 /** Slower at night, when the screen is dark and the kitchen is quiet. */
-export const CRAWL_NIGHT_PX_PER_S = 50;
+export const CRAWL_NIGHT_PX_PER_S = 30;
 
 /** How many times one copy of the items must repeat in a half so the half covers the strip. */
 export function crawlRepeats(itemsWidth: number, stripWidth: number): number {

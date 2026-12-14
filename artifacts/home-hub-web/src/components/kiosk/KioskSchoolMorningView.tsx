@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Backpack, Bus, Check, ChevronRight, Coffee, House, PartyPopper, Sandwich, Shirt } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
+import { SportsNewsButton } from "./KioskSportsNews";
 import { RoutineSteps, type KioskRoutine, type KioskRoutines } from "./KioskRoutines";
 import { routineIcon } from "./routineIcons";
 import { WeatherPicture, weatherWord, type KioskWeather } from "./KioskWeather";
@@ -12,7 +13,7 @@ import { morningCountdownText, morningRoutines, nextMorningDeparture, type Morni
 // The School morning view (schoolMorningView.ts decides when): it takes
 // Home's place on school mornings. One screen, nothing scrolls:
 //
-//   landscape  [School morning · date ········ clock  (Home)]
+//   landscape  [School morning · date ···· clock (Sports news) (Home)]
 //              [countdown          ] [weather now + recess  ]
 //              [routines, a column ] [breakfast and lunch   ]
 //              [ per kid           ]
@@ -93,6 +94,7 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
           {now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "")}
         </span>,
       )}
+      <SportsNewsButton glass={glass} label={wide ? "Sports news" : "News"} />
       <button type="button" onClick={onHome} style={{ minHeight: KIOSK_TAP }} aria-label="Home: leave School morning for today"
         className={`flex shrink-0 items-center gap-2 rounded-2xl px-5 active:scale-[0.98] ${glass} ${KIOSK_TEXT.button}`}>
         <House className="h-5 w-5" /> Home
