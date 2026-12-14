@@ -170,7 +170,7 @@ export function WallScreenTickerSection() {
             })}
           </div>
           <p className="text-xs text-muted-foreground">
-            Countdowns include holidays, birthdays from Family, and the ones you add in Leaving &amp; countdowns. School days off come
+            Countdowns include holidays, birthdays from Family, and the countdowns you add yourself. School days off come
             from the school calendars in Calendar &amp; weather.
           </p>
         </div>
