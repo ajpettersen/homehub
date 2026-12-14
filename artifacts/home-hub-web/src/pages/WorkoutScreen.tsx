@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronLeft, Dumbbell, Minus, Pause, Play, Plus, SkipForward, Undo2, Volume2 } from "lucide-react";
 import { applyTheme } from "@/lib/themes";
 import { kioskIsDark, type KioskDisplay } from "@/lib/kioskTheme";
@@ -24,6 +24,7 @@ interface Today { screenName: string; date: string; people: Person[]; workouts: 
 type Load = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; today: Today };
 
 const REFRESH_MS = 60_000;
+const PICKED_KEY = "homehub:gym-picked";
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** Tells /kiosk (KioskEntry) to check this screen's role again now. */
@@ -134,27 +135,45 @@ function Hold({ children }: { children: ReactNode }) {
 }
 
 /** As many fixed-height rows as fit, then "+N more". Nothing scrolls. */
-function FitRows<T>({ items, rowHeight, render, keyOf }: { items: T[]; rowHeight: number; render: (item: T, index: number) => ReactNode; keyOf: (item: T) => string }) {
+/**
+ * As many fixed-height rows as fit. Longer lists go in pages: the page with
+ * the current item, and a "+N more" / "Back to the top" row to turn it.
+ * Nothing scrolls.
+ */
+function FitRows<T>({ items, rowHeight, render, keyOf, current }: { items: T[]; rowHeight: number; render: (item: T, index: number) => ReactNode; keyOf: (item: T) => string; current: number }) {
   const box = useRef<HTMLDivElement>(null);
-  const [fits, setFits] = useState(items.length);
+  const [rows, setRows] = useState(items.length + 1);
   useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
-    const measure = () => {
-      const rows = Math.max(1, Math.floor(element.clientHeight / rowHeight));
-      setFits(rows >= items.length ? items.length : rows - 1);
-    };
+    const measure = () => setRows(Math.max(2, Math.floor(element.clientHeight / rowHeight)));
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [items.length, rowHeight]);
-  const shown = items.slice(0, Math.max(0, fits));
-  const more = items.length - shown.length;
+  }, [rowHeight]);
+  const paged = items.length > rows;
+  const perPage = paged ? rows - 1 : items.length;
+  const pageOf = (index: number) => Math.floor(index / Math.max(1, perPage));
+  const [page, setPage] = useState(() => pageOf(current));
+  // Follow the current exercise when it moves to another page.
+  useEffect(() => { setPage(pageOf(current)); }, [current, perPage]); // eslint-disable-line react-hooks/exhaustive-deps
+  const first = paged ? Math.min(page, pageOf(items.length - 1)) * perPage : 0;
+  const shown = items.slice(first, first + perPage);
+  const more = items.length - first - shown.length;
   return (
     <div ref={box} className="min-h-0 flex-1 overflow-hidden">
-      {shown.map((item, index) => <div key={keyOf(item)} style={{ height: rowHeight }}>{render(item, index)}</div>)}
-      {more > 0 && <div style={{ height: rowHeight }} className={`flex items-center px-4 text-muted-foreground ${KIOSK_TEXT.meta}`}>+{more} more</div>}
+      {shown.map((item, offset) => <div key={keyOf(item)} style={{ height: rowHeight }}>{render(item, first + offset)}</div>)}
+      {paged && (
+        <button
+          type="button"
+          style={{ height: rowHeight }}
+          onClick={() => setPage(more > 0 ? pageOf(first) + 1 : 0)}
+          className={`flex w-full items-center rounded-xl px-4 text-left text-primary ${KIOSK_TEXT.button}`}
+        >
+          {more > 0 ? `+${more} more` : "Back to the top"}
+        </button>
+      )}
     </div>
   );
 }
@@ -162,7 +181,7 @@ function FitRows<T>({ items, rowHeight, render, keyOf }: { items: T[]; rowHeight
 function WhoDots({ people }: { people: Person[] }) {
   return (
     <span className="flex shrink-0 items-center gap-1">
-      {people.map(person => <span key={person.id} className="h-3 w-3 rounded-full ring-2 ring-card" style={{ background: personStyle(person.color).backgroundColor }} />)}
+      {people.map(person => <span key={person.id} className="h-3.5 w-3.5 rounded-full border-2 border-background shadow-[0_0_0_1px_rgba(0,0,0,0.25)]" style={{ background: personStyle(person.color).backgroundColor }} />)}
     </span>
   );
 }
@@ -174,16 +193,17 @@ function BigButton({ onClick, label, children, primary = false, disabled = false
       aria-label={label}
       onClick={onClick}
       disabled={disabled}
-      className={`flex min-h-[4.5rem] min-w-[4.5rem] flex-1 items-center justify-center gap-2 rounded-2xl px-4 text-[clamp(1.1rem,2.4vmin,1.6rem)] font-semibold disabled:opacity-40 ${primary ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}
+      className={`flex min-h-[4.5rem] min-w-[4.5rem] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-2xl px-4 text-[clamp(1.1rem,2.4vmin,1.6rem)] font-semibold disabled:opacity-40 ${primary ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}
     >
       {children}
     </button>
   );
 }
 
-function TimerPanel({ workout, today, onDoneChange }: { workout: Workout; today: string; onDoneChange: (done: boolean) => Promise<string | null> }) {
+type UpdateTimer = (update: (state: TimerState) => TimerState) => void;
+
+function TimerPanel({ workout, today, state, update, onDoneChange }: { workout: Workout; today: string; state: TimerState; update: UpdateTimer; onDoneChange: (done: boolean) => Promise<string | null> }) {
   const exercises = workout.exercises;
-  const [state, update] = useTimerState(`homehub:gym-timer:${today}:${workout.id}`, exercises);
   const now = useNow(250);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -216,7 +236,7 @@ function TimerPanel({ workout, today, onDoneChange }: { workout: Workout; today:
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 text-center">
         <p className="text-[clamp(2rem,6vmin,4rem)] font-semibold leading-tight">{workout.title}</p>
         <p className={`${KIOSK_TEXT.body} text-muted-foreground`}>No exercises listed. Use the timer, then check it off.</p>
-        <StopwatchOnly workout={workout} saving={saving} onDone={toggleDone} problem={problem} />
+        <StopwatchOnly workout={workout} today={today} saving={saving} onDone={toggleDone} problem={problem} />
       </div>
     );
   }
@@ -282,9 +302,20 @@ function TimerPanel({ workout, today, onDoneChange }: { workout: Workout; today:
 }
 
 /** A workout with no exercises listed: a plain stopwatch and the check-off. */
-function StopwatchOnly({ workout, saving, onDone, problem }: { workout: Workout; saving: boolean; onDone: (done: boolean) => void; problem: string | null }) {
-  const [startedAt, setStartedAt] = useState<number | null>(null);
-  const [banked, setBanked] = useState(0);
+function StopwatchOnly({ workout, today, saving, onDone, problem }: { workout: Workout; today: string; saving: boolean; onDone: (done: boolean) => void; problem: string | null }) {
+  const storageKey = `homehub:gym-timer:${today}:${workout.id}:watch`;
+  const [watch, setWatch] = useState<{ startedAt: number | null; banked: number }>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(storageKey) ?? "null");
+      if (saved && (saved.startedAt === null || Number.isFinite(saved.startedAt)) && Number.isFinite(saved.banked) && saved.banked >= 0) return saved;
+    } catch { /* start fresh */ }
+    return { startedAt: null, banked: 0 };
+  });
+  const save = (next: { startedAt: number | null; banked: number }) => {
+    setWatch(next);
+    try { window.localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* still runs */ }
+  };
+  const { startedAt, banked } = watch;
   const now = useNow(250);
   const seconds = Math.floor((banked + (startedAt ? now - startedAt : 0)) / 1000);
   return (
@@ -292,8 +323,8 @@ function StopwatchOnly({ workout, saving, onDone, problem }: { workout: Workout;
       <p className="tabular-nums text-[clamp(5rem,22vmin,14rem)] font-semibold leading-none">{formatClock(seconds)}</p>
       <div className="flex gap-4">
         {startedAt
-          ? <BigButton label="Pause" primary onClick={() => { setBanked(banked + Date.now() - startedAt); setStartedAt(null); }}><Pause className="h-7 w-7" /> Pause</BigButton>
-          : <BigButton label="Start" primary onClick={() => setStartedAt(Date.now())}><Play className="h-7 w-7" /> Start</BigButton>}
+          ? <BigButton label="Pause" primary onClick={() => save({ startedAt: null, banked: banked + Date.now() - startedAt })}><Pause className="h-7 w-7" /> Pause</BigButton>
+          : <BigButton label="Start" primary onClick={() => save({ startedAt: Date.now(), banked })}><Play className="h-7 w-7" /> Start</BigButton>}
         {workout.planned && (workout.done
           ? <BigButton label="Undo" disabled={saving} onClick={() => onDone(false)}><Undo2 className="h-7 w-7" /> Undo</BigButton>
           : <BigButton label="Check off" disabled={saving} onClick={() => onDone(true)}><Check className="h-7 w-7" /> Check off</BigButton>)}
@@ -303,21 +334,12 @@ function StopwatchOnly({ workout, saving, onDone, problem }: { workout: Workout;
   );
 }
 
-function ExerciseList({ workout, today, row }: { workout: Workout; today: string; row: number }) {
-  // Read the same saved state the timer writes, to mark where we are.
-  const now = useNow(1000);
-  const saved = useMemo(() => {
-    try { return JSON.parse(window.localStorage.getItem(`homehub:gym-timer:${today}:${workout.id}`) ?? "null") as TimerState | null; } catch { return null; }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [today, workout.id, now]);
-  const state = validState(saved, workout.exercises) ? saved : startState();
-  const jump = (index: number) => {
-    try { window.localStorage.setItem(`homehub:gym-timer:${today}:${workout.id}`, JSON.stringify(jumpTo(state, index))); } catch { /* ignore */ }
-    window.dispatchEvent(new Event("homehub:gym-jump"));
-  };
+function ExerciseList({ workout, state, update, row }: { workout: Workout; state: TimerState; update: UpdateTimer; row: number }) {
+  const jump = (index: number) => update(current => jumpTo(current, index, setsOf(workout.exercises[index])));
   return (
     <FitRows
       items={workout.exercises}
+      current={state.phase === "finished" ? 0 : state.exercise}
       rowHeight={row}
       keyOf={exercise => exercise.id}
       render={(exercise, index) => {
@@ -336,7 +358,7 @@ function ExerciseList({ workout, today, row }: { workout: Workout; today: string
             </span>
             <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row} ${allDone ? "text-muted-foreground line-through" : ""} ${isCurrent ? "font-semibold" : ""}`}>{exercise.name}</span>
             <span className={`shrink-0 text-muted-foreground ${KIOSK_TEXT.meta}`}>
-              {exercise.sets ? `${doneSets}/${sets}` : ""}{exercise.reps ? ` × ${exercise.reps}` : ""}{exercise.weightLbs ? ` · ${exercise.weightLbs} lb` : ""}{!exercise.reps && exercise.durationSeconds ? ` ${formatClock(exercise.durationSeconds)}` : ""}
+              {exercise.sets ? `${doneSets}/${sets}` : ""}{exercise.reps ? ` × ${exercise.reps}` : ""}{exercise.weightLbs ? ` · ${exercise.weightLbs} lb` : ""}{!exercise.reps && exercise.durationSeconds ? ` · ${formatClock(exercise.durationSeconds)}` : ""}
             </span>
           </button>
         );
@@ -348,17 +370,21 @@ function ExerciseList({ workout, today, row }: { workout: Workout; today: string
 export default function WorkoutScreen() {
   const [load, refresh] = useToday();
   const now = useNow(15_000);
-  const [picked, setPicked] = useState<string | null>(null);
+  // The workout picked by hand (or last checked off), kept for the day.
+  const [picked, setPickedState] = useState<string | null>(() => {
+    try { return window.localStorage.getItem(PICKED_KEY); } catch { return null; }
+  });
+  const setPicked = useCallback((id: string) => {
+    setPickedState(id);
+    try { window.localStorage.setItem(PICKED_KEY, id); } catch { /* fine */ }
+  }, []);
   const [soundLocked, setSoundLocked] = useState(() => kioskAudioLocked());
-  const [jumpKey, setJumpKey] = useState(0);
   const [landscape, setLandscape] = useState(() => window.innerWidth >= window.innerHeight);
 
   useEffect(() => {
     const onResize = () => setLandscape(window.innerWidth >= window.innerHeight);
-    const onJump = () => setJumpKey(key => key + 1);
     window.addEventListener("resize", onResize);
-    window.addEventListener("homehub:gym-jump", onJump);
-    return () => { window.removeEventListener("resize", onResize); window.removeEventListener("homehub:gym-jump", onJump); };
+    return () => window.removeEventListener("resize", onResize);
   }, []);
 
   const today = load.kind === "ready" ? load.today : null;
@@ -383,13 +409,15 @@ export default function WorkoutScreen() {
       if (response.status === 401 || response.status === 403) { roleMayHaveChanged(); return null; }
       const body = await response.json().catch(() => null) as { error?: string } | null;
       if (!response.ok) return body?.error ?? "Couldn't save that.";
+      // Stay on it, so "Checked off" and Undo show rather than the next workout.
+      setPicked(id);
       await refresh();
       if (done) void playChime("reminder");
       return null;
     } catch {
       return "Couldn't reach HomeHub. Try again.";
     }
-  }, [refresh]);
+  }, [refresh, setPicked]);
 
   const clockText = new Date(now).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const dateText = new Date(now).toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
@@ -412,14 +440,14 @@ export default function WorkoutScreen() {
 
       {workouts.length > 1 && (
         <div className="flex shrink-0 gap-2 overflow-hidden" role="tablist">
-          {workouts.slice(0, 4).map(item => (
+          {workouts.slice(0, 6).map(item => (
             <button
               key={item.id}
               type="button"
               role="tab"
               aria-selected={item.id === workout?.id}
               onClick={() => setPicked(item.id)}
-              className={`flex min-h-12 min-w-0 max-w-[40%] items-center gap-2 rounded-xl px-4 ${KIOSK_TEXT.button} ${item.id === workout?.id ? "bg-primary text-primary-foreground" : "bg-muted"}`}
+              className={`flex min-h-12 min-w-0 max-w-[40%] shrink items-center gap-2 rounded-xl px-4 ${KIOSK_TEXT.button} ${item.id === workout?.id ? "bg-primary text-primary-foreground" : "bg-muted"}`}
             >
               <WhoDots people={item.participants} />
               <span className="truncate">{item.title}</span>
@@ -439,10 +467,23 @@ export default function WorkoutScreen() {
         <Empty title="Rest day" text={`No workout planned today for ${today.people.map(person => person.name).join(" or ")}.`} />
       ) : (
         <main className={`flex min-h-0 flex-1 gap-[2.5vmin] ${landscape ? "flex-row" : "flex-col"}`}>
-          <section className={`flex min-h-0 flex-col ${landscape ? "w-[58%]" : "flex-[3]"}`} key={`${workout.id}:${jumpKey}`}>
-            <TimerPanel workout={workout} today={today.date} onDoneChange={done => setDone(workout.id, done)} />
+          <WorkoutView key={`${today.date}:${workout.id}`} workout={workout} today={today.date} landscape={landscape} row={row} onDoneChange={done => setDone(workout.id, done)} />
+        </main>
+      )}
+    </div>
+  );
+}
+
+/** One workout: the timer and the exercise list, sharing one saved timer state. */
+function WorkoutView({ workout, today, landscape, row, onDoneChange }: { workout: Workout; today: string; landscape: boolean; row: number; onDoneChange: (done: boolean) => Promise<string | null> }) {
+  const [state, update] = useTimerState(`homehub:gym-timer:${today}:${workout.id}`, workout.exercises);
+  const hasList = workout.exercises.length > 0;
+  return (
+    <>
+          <section className={`flex min-h-0 flex-col ${!hasList ? "flex-1" : landscape ? "w-[58%]" : "flex-[3]"}`}>
+            <TimerPanel workout={workout} today={today} state={state} update={update} onDoneChange={onDoneChange} />
           </section>
-          {workout.exercises.length > 0 && (
+          {hasList && (
             <section className={`flex min-h-0 min-w-0 flex-col rounded-3xl bg-card p-[1.5vmin] shadow-sm ${landscape ? "flex-1" : "flex-[2]"}`}>
               <div className="mb-2 flex items-center gap-3 px-2">
                 <WhoDots people={workout.participants} />
@@ -450,12 +491,10 @@ export default function WorkoutScreen() {
                   {workout.participants.length > 1 ? "Together · " : `${workout.participants[0]?.name ?? ""} · `}{workout.title}
                 </p>
               </div>
-              <ExerciseList workout={workout} today={today.date} row={row} key={jumpKey} />
+              <ExerciseList workout={workout} state={state} update={update} row={row} />
             </section>
           )}
-        </main>
-      )}
-    </div>
+    </>
   );
 }
 

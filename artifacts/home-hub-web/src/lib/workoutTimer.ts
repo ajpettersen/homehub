@@ -100,8 +100,11 @@ export function back(state: TimerState, exercises: TimerExercise[], now: number)
 }
 
 /** Jump straight to an exercise (a tap on the list). */
-export function jumpTo(state: TimerState, exercise: number): TimerState {
-  return { ...state, exercise, set: 0, phase: "work", runningSince: null, banked: 0 };
+/** Go to an exercise (paused), at its first set not yet done. */
+export function jumpTo(state: TimerState, exercise: number, setCount = 1): TimerState {
+  let set = 0;
+  while (set < setCount - 1 && state.done.includes(`${exercise}:${set}`)) set += 1;
+  return { ...state, exercise, set, phase: "work", runningSince: null, banked: 0 };
 }
 
 export function start(state: TimerState, now: number): TimerState {

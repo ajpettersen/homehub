@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import { db, householdsTable, propertiesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
-import { createKioskScreen, findKioskScreen } from "./kioskScreens";
+import { createKioskScreen, findKioskScreen, lookUpKioskScreen } from "./kioskScreens";
 
 // The wall screen has no keyboard to sign in with, so it is "paired" once with
 // a secret key (KIOSK_PAIRING_KEY, set in Railway). Pairing hands the browser a
@@ -75,6 +75,15 @@ function validExpiry(expiry: string | undefined, now: number): number | null {
 }
 
 /** The screen id in a valid pairing cookie ("" for an old cookie without one), or null when it isn't valid. */
+/**
+ * The screen id an old-style cookie (from before screens had ids) is given:
+ * derived from the cookie itself, so it's the same row however often it's
+ * asked for, and that row's role and removal apply to the old cookie too.
+ */
+export function legacyScreenId(key: string, legacyCookie: string): string {
+  return createHmac("sha256", key).update(`kiosk:legacy-screen:${legacyCookie}`).digest("base64url").slice(0, 24);
+}
+
 export function readKioskCookie(key: string, value: string | undefined, now = Date.now()): { screenId: string | null } | null {
   if (!value) return null;
   const parts = value.split(".");
@@ -161,7 +170,8 @@ function requireKioskScreen(allowed: readonly KioskRole[]) {
         });
         return;
       }
-      const cookie = readKioskCookie(key, readCookie(req.headers.cookie, KIOSK_COOKIE_NAME));
+      const rawCookie = readCookie(req.headers.cookie, KIOSK_COOKIE_NAME);
+      const cookie = readKioskCookie(key, rawCookie);
       if (!cookie) {
         res.status(401).json({ code: "needs_pairing", error: "This screen isn't paired yet." });
         return;
@@ -179,6 +189,15 @@ function requireKioskScreen(allowed: readonly KioskRole[]) {
           res.status(401).json({ code: "needs_pairing", error: "This screen isn't paired yet." });
           return;
         }
+      } else if (rawCookie) {
+        // An old-style cookie follows the row it was given (its role, or its
+        // removal), even if the browser never kept the new cookie.
+        const found = await lookUpKioskScreen(legacyScreenId(key, rawCookie), household.id);
+        if (found === "removed") {
+          res.status(401).json({ code: "needs_pairing", error: "This screen isn't paired yet." });
+          return;
+        }
+        screen = found;
       }
       const role: KioskRole = screen?.role ?? "home";
       if (!allowed.includes(role)) {

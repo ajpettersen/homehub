@@ -71,7 +71,7 @@ router.patch("/household/kiosk-screens/:id", async (req, res) => {
   }
   if (body.memberIds !== undefined) {
     const ids = Array.isArray(body.memberIds) ? body.memberIds.map(Number) : null;
-    if (!ids || ids.length > MAX_SCREEN_MEMBERS || ids.some((id: number) => !Number.isInteger(id) || id <= 0) || new Set(ids).size !== ids.length) {
+    if (!ids || ids.length > MAX_SCREEN_MEMBERS || ids.some((id: number) => !Number.isInteger(id) || id <= 0 || id > 2_147_483_647) || new Set(ids).size !== ids.length) {
       res.status(400).json({ error: "Pick up to six people." });
       return;
     }

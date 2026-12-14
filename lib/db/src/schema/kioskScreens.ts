@@ -13,4 +13,5 @@ export const kioskScreensTable = pgTable("kiosk_screens", {
   memberIds: integer("member_ids").array().notNull().default([]),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  removedAt: timestamp("removed_at", { withTimezone: true }),
 }, table => [index("kiosk_screens_household_idx").on(table.householdId)]);

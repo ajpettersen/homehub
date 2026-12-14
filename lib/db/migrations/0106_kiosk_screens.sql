@@ -16,6 +16,11 @@ CREATE TABLE IF NOT EXISTS "kiosk_screens" (
   -- Workout screens: whose workouts it shows (parents of the household).
   "member_ids" integer[] NOT NULL DEFAULT '{}',
   "created_at" timestamp with time zone NOT NULL DEFAULT now(),
-  "last_seen_at" timestamp with time zone
+  "last_seen_at" timestamp with time zone,
+  -- Removed in Settings: the row stays so the screen's cookie (or an old
+  -- cookie's derived id) can never bring it back. Deleted after 400 days,
+  -- by when every cookie that could name it has expired.
+  "removed_at" timestamp with time zone
 );
+ALTER TABLE "kiosk_screens" ADD COLUMN IF NOT EXISTS "removed_at" timestamp with time zone;
 CREATE INDEX IF NOT EXISTS "kiosk_screens_household_idx" ON "kiosk_screens" ("household_id");

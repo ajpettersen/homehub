@@ -1,4 +1,3 @@
-import { createHmac } from "node:crypto";
 import { Router } from "express";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import {
@@ -15,7 +14,9 @@ import {
   createKioskCookieValue,
   getKioskScope,
   getPairingKey,
+  legacyScreenId,
   readCookie,
+  readKioskCookie,
   requireAnyKioskScreen,
   requireWorkoutScreen,
 } from "../lib/kioskAccess";
@@ -37,21 +38,21 @@ router.get("/kiosk/screen", requireAnyKioskScreen, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   const scope = getKioskScope(res);
   let screen = scope.screen;
-  // A screen paired before 0106: give it an id now (it stays "home"), so it
-  // shows in Settings → Wall screen → Screens. Before 0106 it stays as it is.
-  if (!screen) {
-    const key = getPairingKey();
+  // A screen paired before 0106 (an old cookie without an id): give it its
+  // row (it starts "home") and a cookie with the id, so it shows in Settings →
+  // Wall screen → Screens. Before 0106 it stays as it is.
+  const key = getPairingKey();
+  const raw = readCookie(req.headers.cookie, KIOSK_COOKIE_NAME) ?? "";
+  if (key && readKioskCookie(key, raw)?.screenId === null) {
     try {
       // The id comes from the old cookie itself, so asking again (or a cookie
       // the browser didn't keep) finds the same screen instead of a new one.
-      const legacy = readCookie(req.headers.cookie, KIOSK_COOKIE_NAME) ?? "";
-      const fixedId = key ? createHmac("sha256", key).update(`kiosk:legacy-screen:${legacy}`).digest("base64url").slice(0, 24) : undefined;
-      screen = key ? await createKioskScreen(scope.householdId, fixedId) : null;
-      if (screen && key) res.cookie(KIOSK_COOKIE_NAME, createKioskCookieValue(key, screen.id), KIOSK_COOKIE_OPTIONS);
+      screen = screen ?? await createKioskScreen(scope.householdId, legacyScreenId(key, raw));
+      if (screen) res.cookie(KIOSK_COOKIE_NAME, createKioskCookieValue(key, screen.id), KIOSK_COOKIE_OPTIONS);
     } catch (err) {
       // At the cap or a database hiccup: it keeps working as the home screen.
       req.log.warn({ reason: err instanceof Error ? err.name : "unknown" }, "Couldn't give a wall screen an id");
-      screen = null;
+      screen = scope.screen;
     }
   }
   res.json({ role: screen?.role ?? scope.role, name: screen?.name ?? "Wall screen" });

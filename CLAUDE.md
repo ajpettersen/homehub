@@ -1024,10 +1024,15 @@ screen) or `workout` (a tablet in the gym). Things to know:
   the key still un-pairs every screen). The role is read from the table on
   every request. Old cookies (`<expiry>.<signature>`) still work as `home`;
   `GET /api/kiosk/screen` gives them a row and a new cookie, with an id
-  derived from the old cookie so asking twice can't make two. Removing a
-  screen in Settings → Wall screen → Screens un-pairs it (its id finds no
-  row). At most 10 screens per household. Before 0106 is applied, pairing
-  falls back to the old cookie and everything is `home`.
+  derived from the old cookie (`legacyScreenId`) so asking twice can't make
+  two, and an old cookie follows that row's role even if the browser never
+  kept the new cookie. Removing a screen in Settings → Wall screen → Screens
+  un-pairs it for good: the row is marked `removed_at`, not deleted, so
+  neither cookie can bring it back (kept 400 days, past every cookie's
+  expiry). At most 10 screens per household, counting only screens seen in
+  the last 30 days (a reinstall or a new pairing key leaves old rows
+  behind). Before 0106 is applied, pairing falls back to the old cookie and
+  everything is `home`.
 - **Every `/api/kiosk/*` route checks the role.** `requireKioskPairing` now
   means home only; `requireWorkoutScreen` is the gym's
   (`routes/kioskWorkout.ts`); `requireAnyKioskScreen` is only for
@@ -1046,8 +1051,10 @@ screen) or `workout` (a tablet in the gym). Things to know:
   `test:workout-timer`). Sets are only tracked on the screen; the server
   is told only "checked off" or "undo" for a planned workout dated today
   (30 changes a day per screen). Workout notes stay in the app; exercise
-  notes show. Nothing is logged about workout contents. No voice or music
-  there yet.
+  notes show. The workout picked and a no-exercise workout's stopwatch are
+  kept for the day too. Leaving it is holding the clock, only on a browser
+  signed in to HomeHub (no exit PIN there yet). Nothing is logged about
+  workout contents. No voice or music there yet.
 
 ## Hatch alarms (Kids → Alarms)
 
