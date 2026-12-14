@@ -703,7 +703,7 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false, pills }: {
   summary: KioskSummary; now: Date;
   /** Small pills for things still going on (the bus, a routine, a thermostat): top right, or bottom right when the "Kiosk mode" label is up there. */
   pills?: React.ReactNode;
-  /** Landscape: the fading "Kiosk mode" label lives on the hero's empty right side. */
+  /** The fading "Kiosk mode" label lives on the hero's empty right side (Home, every shape). */
   modeLabel?: boolean;
   /** A fixed height (portrait with cards to fill); otherwise it takes whatever Home has left. */
   height?: number;
@@ -1363,7 +1363,7 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
           </>
         ) : (
           <>
-            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} modeLabel={shape.wide} pills={pills} />
+            <HomeHero summary={summary} now={now} stacked={false} height={heroHeight} modeLabel pills={pills} />
             {timerGrid}
             {forecast}
             {/* The cards sit at the bottom; with a fixed clock (portrait) the photo shows between. */}
@@ -2325,8 +2325,9 @@ export default function Kiosk() {
     <ExitContext.Provider value={onExit}>
     <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
-      {/* Floats over the top and fades away a few seconds after a tap: the screen is full-bleed. */}
-      {!(tab === "home" && shape.wide) && <KioskModeBar exitHint={!!onExit} />}
+      {/* Floats over the top and fades away a few seconds after a tap: the screen is full-bleed. Home draws
+          its own in the clock's corner (every shape), so it never sits over the ticker at the top. */}
+      {tab !== "home" && <KioskModeBar exitHint={!!onExit} />}
       {/* Home draws its own, bigger clock and weather. One slim line on a
           landscape or short screen while reminders or timers are pinned, so
           the tab keeps its room. */}
