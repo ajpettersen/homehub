@@ -482,6 +482,52 @@ they print it on the home printer (`lib/coloringPages.ts`,
   browser, Print prints only the picture (a hidden frame). The tablet needs
   a Wi-Fi printer and Android's Default Print Service (Mopria) on.
 
+## News ticker (wall screen → Home)
+
+A one-line strip between Home and the tab bar, one line at a time, fading to
+the next every 6 s (10 s and no fade with reduced motion); tap for a detail
+card (`components/kiosk/KioskTicker.tsx`, `routes/kioskTicker.ts`,
+`lib/kioskTicker*.ts`, migration 0106 `kiosk_ticker_settings`). Approved by
+the owner (2026-12-14, "All of them"). Showing only. It renders nothing when
+there's nothing to say, while the wake note is up, or when a weather banner
+passes `hidden`. Settings → Wall screen → Ticker (admins): on/off, which
+kinds, teams, garbage night. Before 0106 it reads the defaults (on, Minnesota
+teams) and saving answers 503. Test: `test:kiosk-ticker`.
+
+- `GET /api/kiosk/ticker` returns `{items: [{id, kind, icon, text, detail}],
+  refreshSeconds}`: ready-made lines (90/240 characters, cleaned of markup and
+  links), most relevant first (live scores, school news, garbage night, just
+  earned stars, just added, finals, today's games, countdowns, sunset, the
+  leaderboard, fun). Cached 30 s per household. Never log a line.
+- **Sports**: ESPN's public `site.api.espn.com/.../teams/<id>` (its
+  `nextEvent`: the live game, the next one or the last final), server-fetched,
+  cached per team for all households (1 min live, else 15). 403/429/HTML/
+  redirect backs every team off together (1 min doubling to an hour) and
+  shows no sports. Never work around a block. Teams are `{league, id}` from a
+  fixed league list; Settings lists a league's teams from ESPN. Default: the
+  Minnesota teams (not confirmed by the owner yet). `TICKER_ESPN_URL` points
+  at a fake outside production.
+- **School**: from the school calendars only (`loadSchoolCalendar`): late
+  start / early release / no school, today until 3 PM, tomorrow from noon, a
+  break said once. Researched 2026-12-14: Minnetonka's site (Finalsite) is
+  behind a Cloudflare challenge, the TV stations' closings lists are HTML
+  only, and there's no state feed, so same-day weather closings show only if
+  the district adds them to its calendar.
+- **Countdowns**: built-in holidays (30 days ahead), birthdays from
+  `family_members.birth_date` (30), and `kiosk_countdowns` (120).
+- **Garbage night**: weekday plus none/weekly/every-other-week recycling
+  counted from a recycling day; from 3 PM the evening before.
+- **Stars**: positive chore/routine/adjustment points in the last 3 hours per
+  kid, plus a leaderboard of balances. **Just added**: unchecked grocery items
+  from the last 4 hours (names only) and message-board notes (only when the
+  board is on).
+- **Fun**: a joke (setup; the punchline is the tap) and a fact from
+  hand-picked lists in `lib/kioskTickerFun.ts`, plus Wikipedia's on-this-day:
+  a broad word blocklist, then OpenAI moderation, failing closed; one fetch
+  a day for the server.
+- **Season**: sunset from the forecast; first snow of the season (forecast
+  snow today, first since 1 August, remembered in `first_snow_on`).
+
 ## Leaving & countdowns (wall screen → Home)
 
 Settings → Wall screen → Leaving & countdowns (`routes/departures.ts`,
