@@ -26,7 +26,8 @@ import android.webkit.WebViewClient;
  * the screen still for 5 seconds; that asks for the exit PIN when one is set.
  * A small amber banner warns when the battery runs hot (113 °F and over, or a parent's warning).
  * When a newer version of this app is published, an "Update to v9" button shows in the top-right
- * corner (UpdateButton); tapping it asks for the exit PIN and updates as the status screen does (UpdateFlow).
+ * corner (UpdateButton); tapping it asks for the exit PIN and updates as the status screen does (UpdateFlow),
+ * with every step and problem shown right there under the button.
  * The page has two ways to reach the app: Kids → Coloring's Print goes through ColoringPrinter, and the
  * battery reading and warning temperature go over a private message channel (offerChannel).
  */
@@ -91,8 +92,13 @@ public class MainActivity extends Activity {
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         heatBanner = makeHeatBanner();
         frame.addView(heatBanner);
-        updateButton = makeUpdateButton();
-        frame.addView(updateButton);
+        updateCorner = makeUpdateCorner();
+        frame.addView(updateCorner);
+        try {
+            installedLine = UpdateButton.installedLine(BuildConfig.RELEASE, getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+        } catch (PackageManager.NameNotFoundException impossible) {
+            installedLine = UpdateButton.installedLine(BuildConfig.RELEASE, "");
+        }
         setContentView(frame);
         Immersive.setUp(this);
         // No power button in reach: show over the lock screen and turn the screen on when the wall screen opens.
@@ -175,6 +181,7 @@ public class MainActivity extends Activity {
         handler.post(nightTick);
         web.onResume();
         RelayService.start(this);
+        resumeUpdate();
         showUpdateButton();
         // Opening (or coming back to) the wall screen checks for an update unless one was checked in the
         // last 10 minutes; then the timer checks about every 6 hours.
@@ -200,57 +207,177 @@ public class MainActivity extends Activity {
         }
     };
 
-    // --- The Update button: top right, only while a newer version is published ---
+    // --- Updating, all in the top-right corner of the wall screen (never only on the status screen) ---
 
+    /** The corner: the Update button, and under it a small card with what's happening and the installed version. */
+    private android.widget.LinearLayout updateCorner;
     private android.widget.TextView updateButton;
-    private boolean updating;
+    private android.widget.TextView updateInfo;
+    private String installedLine = "";
+    private UpdateButton.Phase updatePhase = UpdateButton.Phase.READY;
+    private String updateProblem;
+    private long permissionAskedAt;
+    private long installingSince;
+    private static final long PERMISSION_WAIT_MS = 10 * 60_000;
+    private static final long INSTALLING_WAIT_MS = 3 * 60_000;
 
-    /** A check finished (or an update's message changed): show or hide the button. Called on the main thread. */
+    /** A check finished, or Android's installer reported back (UpdateReceiver). Called on the main thread. */
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener updateSeen = (prefs, key) -> {
+        if (Updates.KEY_MESSAGE.equals(key) && updatePhase == UpdateButton.Phase.INSTALLING) {
+            String message = prefs.getString(Updates.KEY_MESSAGE, "");
+            // "" is Android showing its approval screen; anything else is why it didn't install (cancelled, no room…).
+            if (!message.isEmpty()) setUpdatePhase(UpdateButton.Phase.PROBLEM, message);
+        }
         if (key == null || key.startsWith("update_")) showUpdateButton();
     };
 
-    private void showUpdateButton() {
-        if (updateButton == null || updating) return;
-        String label = Updates.buttonLabel(this);
-        if (label != null) {
-            updateButton.setText(label);
-            updateButton.setContentDescription(label + ". Updates the wall screen app; asks for the exit PIN first.");
-            updateButton.setEnabled(true);
+    /** Each step of UpdateFlow, shown on the button and the card under it. */
+    private final UpdateFlow.Listener wallUpdate = new UpdateFlow.Listener() {
+        @Override
+        public void checking() {
+            setUpdatePhase(UpdateButton.Phase.CHECKING, null);
         }
-        updateButton.setVisibility(label != null ? android.view.View.VISIBLE : android.view.View.GONE);
-        // Two things up top at once (a hot tablet while an update waits): the heat banner moves below the button.
+
+        @Override
+        public void downloading() {
+            setUpdatePhase(UpdateButton.Phase.DOWNLOADING, null);
+        }
+
+        @Override
+        public void installing() {
+            startInstalling();
+        }
+
+        @Override
+        public void handedToAndroid() {
+            if (updatePhase != UpdateButton.Phase.INSTALLING) startInstalling();
+        }
+
+        @Override
+        public void pinned() {
+            setUpdatePhase(UpdateButton.Phase.PINNED, null);
+        }
+
+        @Override
+        public void needsPermission() {
+            permissionAskedAt = System.currentTimeMillis();
+            setUpdatePhase(UpdateButton.Phase.PERMISSION, null);
+        }
+
+        @Override
+        public void stopped(String message) {
+            setUpdatePhase(message == null || message.isEmpty() ? UpdateButton.Phase.READY : UpdateButton.Phase.PROBLEM, message);
+        }
+    };
+
+    private void startInstalling() {
+        installingSince = System.currentTimeMillis();
+        setUpdatePhase(UpdateButton.Phase.INSTALLING, null);
+        handler.removeCallbacks(installingTimeout);
+        handler.postDelayed(installingTimeout, INSTALLING_WAIT_MS);
+    }
+
+    /** Android's approval screen closed without a word back: the button is ready again. */
+    private final Runnable installingTimeout = () -> {
+        if (updatePhase == UpdateButton.Phase.INSTALLING) setUpdatePhase(UpdateButton.Phase.READY, null);
+    };
+
+    private void setUpdatePhase(UpdateButton.Phase phase, String problem) {
+        updatePhase = phase;
+        updateProblem = problem;
+        showUpdateButton();
+    }
+
+    /** Back on the wall screen: carry on after Android's "Allow from this source", or forget a stale step. */
+    private void resumeUpdate() {
+        long now = System.currentTimeMillis();
+        if (updatePhase == UpdateButton.Phase.PERMISSION) {
+            if (now - permissionAskedAt > PERMISSION_WAIT_MS) {
+                setUpdatePhase(UpdateButton.Phase.READY, null); // The PIN is asked again.
+            } else if (getPackageManager().canRequestPackageInstalls()) {
+                UpdateFlow.afterPin(this, wallUpdate); // The PIN was right a moment ago.
+            }
+        } else if (updatePhase == UpdateButton.Phase.INSTALLING && now - installingSince > INSTALLING_WAIT_MS) {
+            setUpdatePhase(UpdateButton.Phase.READY, null);
+        }
+    }
+
+    private void showUpdateButton() {
+        if (updateCorner == null) return;
+        UpdateButton.Panel panel = UpdateButton.panel(updatePhase, Updates.buttonLabel(this), updateProblem, UpdateFlow.pinned(this), installedLine);
+        if (panel == null) {
+            // Nothing newer (installed, or a check said so): the corner and any message go away.
+            updatePhase = UpdateButton.Phase.READY;
+            updateProblem = null;
+            updateCorner.setVisibility(android.view.View.GONE);
+            placeHeatBanner();
+            return;
+        }
+        updateButton.setText(panel.button);
+        updateButton.setEnabled(panel.enabled);
+        updateButton.setAlpha(panel.enabled ? 1f : 0.85f);
+        updateButton.setContentDescription(panel.button + ". Updates the wall screen app; asks for the exit PIN first.");
+        android.text.SpannableStringBuilder info = new android.text.SpannableStringBuilder();
+        if (panel.line != null) info.append(panel.line);
+        if (!panel.version.isEmpty()) {
+            if (info.length() > 0) info.append("\n");
+            int from = info.length();
+            info.append(panel.version);
+            info.setSpan(new android.text.style.RelativeSizeSpan(0.85f), from, info.length(), 0);
+            info.setSpan(new android.text.style.ForegroundColorSpan(android.graphics.Color.rgb(90, 96, 110)), from, info.length(), 0);
+        }
+        updateInfo.setText(info);
+        updateInfo.setVisibility(info.length() > 0 ? android.view.View.VISIBLE : android.view.View.GONE);
+        updateCorner.setVisibility(android.view.View.VISIBLE);
+    }
+
+    /** Tapped: start (or try again), or open Android's setting when that's what's missing. */
+    private void tapUpdate() {
+        switch (updatePhase) {
+            case PERMISSION:
+                UpdateFlow.openPermission(this);
+                break;
+            case READY:
+            case PROBLEM:
+            case PINNED:
+                // Cleared first, so the same installer message twice in a row still reaches updateSeen.
+                Updates.prefs(this).edit().putString(Updates.KEY_MESSAGE, "").apply();
+                UpdateFlow.start(this, wallUpdate);
+                break;
+            default:
+                break; // Under way: one at a time.
+        }
+    }
+
+    /** While the heat banner and the corner both show (a hot tablet while an update waits), the banner goes under it. */
+    private void placeHeatBanner() {
+        if (heatBanner == null || updateCorner == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        boolean corner = updateCorner.getVisibility() == android.view.View.VISIBLE;
+        int top = corner ? updateCorner.getBottom() + Math.round(8 * density) : Math.round(12 * density);
         android.widget.FrameLayout.LayoutParams banner = (android.widget.FrameLayout.LayoutParams) heatBanner.getLayoutParams();
-        int top = Math.round((label != null ? 68 : 12) * getResources().getDisplayMetrics().density);
         if (banner.topMargin != top) {
             banner.topMargin = top;
             heatBanner.setLayoutParams(banner);
         }
     }
 
-    /** Tapped: the status screen's own update steps (pinned? PIN? allowed to install?), then Android's prompt. */
-    private void startUpdate() {
-        if (updating) return;
-        updating = true;
-        updateButton.setEnabled(false);
-        UpdateFlow.start(this, updateButton::setText, message -> {
-            updating = false;
-            Updates.prefs(this).edit().putString(Updates.KEY_MESSAGE, message).apply();
-            showUpdateButton();
-            if (!message.isEmpty()) android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
-        });
-    }
-
     /**
-     * A small, plain button in the top-right corner, just left of the corner that's held to open the status
-     * screen (so that still works). Dark text on white, bold, so it reads on any background and at night's 12%.
+     * Top right, just left of the corner that's held to open the status screen (so that still works): a plain
+     * button, dark text on white with an amber edge so it reads on any background and at night's 12%, and a
+     * small white card under it. At most 340 dp wide, so it stays in the corner.
      */
-    private android.widget.TextView makeUpdateButton() {
+    private android.widget.LinearLayout makeUpdateCorner() {
         float density = getResources().getDisplayMetrics().density;
+        int ink = android.graphics.Color.rgb(20, 24, 33);
+        android.widget.LinearLayout corner = new android.widget.LinearLayout(this);
+        corner.setOrientation(android.widget.LinearLayout.VERTICAL);
+        corner.setGravity(android.view.Gravity.END);
+
         android.widget.TextView button = new android.widget.TextView(this);
         button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18);
         button.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-        button.setTextColor(android.graphics.Color.rgb(20, 24, 33));
+        button.setTextColor(ink);
         button.setSingleLine(true);
         button.setGravity(android.view.Gravity.CENTER);
         button.setMinHeight(Math.round(48 * density));
@@ -258,25 +385,51 @@ public class MainActivity extends Activity {
         button.setPadding(padH, 0, padH, 0);
         button.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.stat_sys_download_done, 0, 0, 0);
         button.setCompoundDrawablePadding(Math.round(8 * density));
-        button.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(android.graphics.Color.rgb(20, 24, 33)));
-        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
-        shape.setColor(android.graphics.Color.WHITE);
-        shape.setCornerRadius(24 * density);
-        shape.setStroke(Math.round(2 * density), android.graphics.Color.rgb(255, 184, 28));
-        button.setBackground(shape);
+        button.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(ink));
+        android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
+        pill.setColor(android.graphics.Color.WHITE);
+        pill.setCornerRadius(24 * density);
+        pill.setStroke(Math.round(2 * density), android.graphics.Color.rgb(255, 184, 28));
+        button.setBackground(pill);
         button.setElevation(8 * density);
         button.setClickable(true);
         button.setFocusable(true);
         button.setTag("update-button");
-        button.setOnClickListener(view -> startUpdate());
-        button.setVisibility(android.view.View.GONE);
+        button.setOnClickListener(view -> tapUpdate());
+        corner.addView(button, new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        android.widget.TextView info = new android.widget.TextView(this);
+        info.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        info.setTextColor(ink);
+        info.setMaxWidth(Math.round(340 * density));
+        info.setMaxLines(5);
+        info.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        int pad = Math.round(12 * density);
+        info.setPadding(pad, Math.round(8 * density), pad, Math.round(8 * density));
+        android.graphics.drawable.GradientDrawable card = new android.graphics.drawable.GradientDrawable();
+        card.setColor(android.graphics.Color.argb(242, 255, 255, 255));
+        card.setCornerRadius(14 * density);
+        info.setBackground(card);
+        info.setElevation(6 * density);
+        info.setTag("update-info");
+        info.setVisibility(android.view.View.GONE);
+        android.widget.LinearLayout.LayoutParams infoParams = new android.widget.LinearLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        infoParams.topMargin = Math.round(6 * density);
+        corner.addView(info, infoParams);
+
+        updateButton = button;
+        updateInfo = info;
+        corner.setVisibility(android.view.View.GONE);
+        corner.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> placeHeatBanner());
         android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
                 android.view.Gravity.TOP | android.view.Gravity.END);
         params.topMargin = Math.round(12 * density);
         params.rightMargin = Math.round(72 * density); // The corner hold is the 64 dp square at the very corner.
-        button.setLayoutParams(params);
-        return button;
+        corner.setLayoutParams(params);
+        return corner;
     }
 
     @Override

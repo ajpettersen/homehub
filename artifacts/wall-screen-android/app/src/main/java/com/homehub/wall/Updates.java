@@ -191,6 +191,11 @@ final class Updates {
      * to Android's installer, which asks the parent to approve. Network thread only.
      */
     static void downloadAndInstall(Context context) throws IOException {
+        downloadAndInstall(context, null);
+    }
+
+    /** beforeInstall runs (on this thread) once the download passed every check, just before Android's installer gets it. */
+    static void downloadAndInstall(Context context, Runnable beforeInstall) throws IOException {
         // The latest version file first, so the hash matches the APK being served now.
         check(context);
         if (availableName(context) == null) throw new UpdateException("This is already the newest version.");
@@ -202,6 +207,7 @@ final class Updates {
         try {
             fetch(APK_URL, MAX_APK_BYTES, apk);
             verify(context, apk, expectedSha);
+            if (beforeInstall != null) beforeInstall.run();
             install(context, apk);
         } finally {
             if (!apk.delete()) apk.deleteOnExit();

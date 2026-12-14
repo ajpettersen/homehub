@@ -93,25 +93,38 @@ public class UpdateCheck extends Instrumentation {
         }
         waitForIdleSync();
         Thread.sleep(3_000);
-        String[] seen = new String[2];
-        runOnMainSync(() -> {
+        String[] seen = new String[3];
+        Runnable look = () -> {
             android.view.View view = wall.getWindow().getDecorView().findViewWithTag("update-button");
-            seen[0] = view == null ? "missing" : view.getVisibility() == android.view.View.VISIBLE ? "visible" : "hidden";
+            android.view.View info = wall.getWindow().getDecorView().findViewWithTag("update-info");
+            seen[0] = view == null ? "missing" : view.isShown() ? "visible" : "hidden";
             seen[1] = view instanceof android.widget.TextView ? String.valueOf(((android.widget.TextView) view).getText()) : "";
-        });
-        boolean shown = "visible".equals(seen[0]) && "Update to v999".equals(seen[1]);
-        log((shown ? "BUTTON PASS" : "BUTTON FAIL") + " shown with an update waiting: " + seen[0] + " \"" + seen[1] + "\"");
+            seen[2] = info instanceof android.widget.TextView && info.isShown() ? String.valueOf(((android.widget.TextView) info).getText()).replace('\n', '|') : "";
+        };
+        runOnMainSync(look);
+        // Version 100 is a debug build, not a tagged release: its version name shows under the button.
+        boolean shown = "visible".equals(seen[0]) && "Update to v999".equals(seen[1]) && seen[2].contains("This is 1.0.100");
+        log((shown ? "BUTTON PASS" : "BUTTON FAIL") + " shown with an update waiting: " + seen[0] + " \"" + seen[1] + "\" / \"" + seen[2] + "\"");
         if (!shown) failures++;
         Thread.sleep(8_000); // The workflow takes its screenshot now.
-        // A check that finds nothing newer than what's installed: the button goes.
+        // Tapped on a screen that isn't paired: HomeHub can't say whether there's an exit PIN, so it stops, and
+        // the reason shows right there in the corner with "Try again" (never only on the status screen).
+        runOnMainSync(() -> wall.getWindow().getDecorView().findViewWithTag("update-button").performClick());
+        for (int i = 0; i < 40; i++) {
+            Thread.sleep(500);
+            runOnMainSync(look);
+            if ("Try again".equals(seen[1])) break;
+        }
+        boolean problem = "visible".equals(seen[0]) && "Try again".equals(seen[1]) && seen[2].length() > "This is 1.0.100".length();
+        log((problem ? "BUTTON PASS" : "BUTTON FAIL") + " a problem shows in the corner: \"" + seen[1] + "\" / \"" + seen[2] + "\"");
+        if (!problem) failures++;
+        Thread.sleep(6_000); // The workflow's second screenshot.
+        // A check that finds nothing newer than what's installed: the button and its message go.
         prefs.edit().putLong(Updates.KEY_AVAILABLE_CODE, 1).putString(Updates.KEY_AVAILABLE_RELEASE, "v1").commit();
         Thread.sleep(1_000);
         waitForIdleSync();
-        runOnMainSync(() -> {
-            android.view.View view = wall.getWindow().getDecorView().findViewWithTag("update-button");
-            seen[0] = view == null ? "missing" : view.getVisibility() == android.view.View.VISIBLE ? "visible" : "hidden";
-        });
-        boolean hidden = "hidden".equals(seen[0]);
+        runOnMainSync(look);
+        boolean hidden = "hidden".equals(seen[0]) && seen[2].isEmpty();
         log((hidden ? "BUTTON PASS" : "BUTTON FAIL") + " gone once up to date: " + seen[0]);
         if (!hidden) failures++;
         prefs.edit().remove("skipped").remove(Updates.KEY_AVAILABLE_CODE).remove(Updates.KEY_AVAILABLE_NAME)

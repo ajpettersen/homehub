@@ -5,54 +5,84 @@ import android.content.Intent;
 import android.net.Uri;
 
 import java.io.IOException;
-import java.util.function.Consumer;
 
 /**
  * What tapping Update does, from the status screen or the wall screen's Update button: the same
- * steps either way.
+ * steps either way, each reported to the screen that started it (Listener).
  *
- * 1. A pinned screen can't open Android's installer, so it says to unpin first.
+ * 1. A pinned screen can't open Android's installer, so it says to unpin first (pinned).
  * 2. The wall screen's exit PIN, when a parent set one (ExitPin; when HomeHub can't say, it stops).
- * 3. The first time, Android's own "Allow from this source" switch for HomeHub.
+ * 3. The first time, Android's own "Allow from this source" switch for HomeHub (needsPermission; the
+ *    screen offers openPermission, and calls afterPin again once it's on).
  * 4. Download, Updates.verify (SHA-256, this app, newer, same signing key), then Android's own
- *    install prompt. Nothing installs without the parent approving it there.
- *
- * progress gets short lines while it works; done gets the outcome ("" when the parent cancelled the PIN).
+ *    install prompt. Nothing installs without the parent approving it there. What Android's installer
+ *    says after that arrives through UpdateReceiver.
  */
 final class UpdateFlow {
     private UpdateFlow() {}
 
-    static void start(Activity activity, Consumer<String> progress, Consumer<String> done) {
-        android.app.ActivityManager activities = activity.getSystemService(android.app.ActivityManager.class);
-        if (activities.getLockTaskModeState() != android.app.ActivityManager.LOCK_TASK_MODE_NONE) {
-            done.accept("Unpin the screen first (hold Back and Recents together), then tap Update again.");
-            return;
-        }
-        progress.accept("Checking…");
-        ExitPin.ask(activity, "Updating the app needs the wall screen's exit PIN.", "Update", false,
-                () -> afterPin(activity, progress, done), done);
+    /** Everything is called on the main thread. */
+    interface Listener {
+        default void checking() {}
+        default void downloading() {}
+        /** The download passed every check and goes to Android's installer now. */
+        default void installing() {}
+        /** Android's installer has it: its own approval screen comes next. */
+        default void handedToAndroid() {}
+        void pinned();
+        void needsPermission();
+        /** A problem in plain words, or "" when the parent cancelled the PIN. */
+        void stopped(String message);
     }
 
-    private static void afterPin(Activity activity, Consumer<String> progress, Consumer<String> done) {
-        if (!activity.getPackageManager().canRequestPackageInstalls()) {
-            // Once: Android's own switch for "allow this app to install updates". Back here afterwards.
-            done.accept("Turn on \"Allow from this source\" for HomeHub, come back, and tap Update again.");
-            activity.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + activity.getPackageName())));
+    static final String UNPIN = "Unpin the screen first (hold Back and Recents together), then tap Update again.";
+
+    static boolean pinned(Activity activity) {
+        android.app.ActivityManager activities = activity.getSystemService(android.app.ActivityManager.class);
+        return activities.getLockTaskModeState() != android.app.ActivityManager.LOCK_TASK_MODE_NONE;
+    }
+
+    static void start(Activity activity, Listener listener) {
+        if (pinned(activity)) {
+            listener.pinned();
             return;
         }
-        progress.accept("Downloading the update…");
+        listener.checking();
+        ExitPin.ask(activity, "Updating the app needs the wall screen's exit PIN.", "Update", false,
+                () -> afterPin(activity, listener), listener::stopped);
+    }
+
+    /** After the right PIN (or with none set). Also once "Allow from this source" was turned on meanwhile. */
+    static void afterPin(Activity activity, Listener listener) {
+        if (pinned(activity)) {
+            listener.pinned();
+            return;
+        }
+        if (!activity.getPackageManager().canRequestPackageInstalls()) {
+            listener.needsPermission();
+            return;
+        }
+        listener.downloading();
         new Thread(() -> {
             String problem = null;
             try {
-                Updates.downloadAndInstall(activity);
+                Updates.downloadAndInstall(activity, () -> activity.runOnUiThread(listener::installing));
             } catch (Updates.UpdateException error) {
                 problem = error.getMessage();
             } catch (IOException error) {
                 problem = "The download didn't finish. Check the Wi-Fi and try again.";
             }
             final String shown = problem;
-            activity.runOnUiThread(() -> done.accept(shown == null ? "Android will ask you to approve the update." : shown));
+            activity.runOnUiThread(() -> {
+                if (shown == null) listener.handedToAndroid();
+                else listener.stopped(shown);
+            });
         }, "update-download").start();
+    }
+
+    /** Android's own "Install unknown apps" page for HomeHub; back on the screen afterwards. */
+    static void openPermission(Activity activity) {
+        activity.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + activity.getPackageName())));
     }
 }

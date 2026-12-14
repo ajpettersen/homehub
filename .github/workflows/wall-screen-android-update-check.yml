@@ -6,8 +6,10 @@ name: Wall screen app (update check)
 # Updates.verify accepts and refuses, hands the newer APK to Android's own
 # installer, taps Android's Update, and checks the app was updated with its
 # data (where pairing lives) kept. It also opens the wall screen with an
-# update waiting and checks its "Update to …" button shows, then goes once
-# nothing newer is published. Screenshots and logs are uploaded.
+# update waiting and checks its "Update to …" button and the installed
+# version show, that tapping it on an unpaired screen shows why it stopped
+# right there with "Try again", and that it all goes once nothing newer is
+# published. Screenshots and logs are uploaded.
 
 on:
   workflow_dispatch:
@@ -81,6 +83,9 @@ jobs:
           for try in $(seq 1 30); do adb logcat -d -s UpdateCheck:I | grep -q "BUTTON .* shown with" && break; sleep 2; done
           sleep 1
           adb exec-out screencap -p > shots/0-wall-screen-update-button.png
+          for try in $(seq 1 30); do adb logcat -d -s UpdateCheck:I | grep -q "BUTTON .* a problem shows" && break; sleep 2; done
+          sleep 1
+          adb exec-out screencap -p > shots/0-wall-screen-update-problem.png
           for try in $(seq 1 30); do adb logcat -d -s UpdateCheck:I | grep -q "BUTTON RESULT" && break; sleep 2; done
           adb logcat -d -s UpdateCheck:I | grep BUTTON | tee shots/button.txt
           grep -q "BUTTON RESULT failures=0" shots/button.txt || { echo "the wall screen's Update button check failed"; exit 1; }

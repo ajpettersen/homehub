@@ -45,4 +45,66 @@ final class UpdateButton {
         if (checkedAt <= 0 || checkedAt > now) return true;
         return now - checkedAt >= (woke ? WAKE_GAP_MS : CHECK_EVERY_MS);
     }
+
+    // --- What the corner shows while updating (MainActivity draws it; everything stays on the wall screen) ---
+
+    /** Where an update started at the wall screen is. READY: nothing started (or the parent cancelled the PIN). */
+    enum Phase { READY, CHECKING, DOWNLOADING, INSTALLING, PROBLEM, PINNED, PERMISSION }
+
+    /** The corner: the button's words, whether it can be tapped, a short line under it, and the installed version. */
+    static final class Panel {
+        final String button;
+        final boolean enabled;
+        final String line;
+        final String version;
+
+        Panel(String button, boolean enabled, String line, String version) {
+            this.button = button;
+            this.enabled = enabled;
+            this.line = line;
+            this.version = version;
+        }
+    }
+
+    static final String UNPIN = "Unpin the screen first: hold Back and Recents together. Android can't show its update screen while it's pinned.";
+    static final String ALLOW = "Android needs your OK once: turn on \"Allow from this source\" for HomeHub, then come back here.";
+    static final String APPROVE = "Tap Update on Android's screen to finish.";
+
+    /** "This is v9" (a tagged release), else "This is 1.0.152", else "" (unknown). */
+    static String installedLine(String installedRelease, String installedName) {
+        String release = release(installedRelease);
+        if (!release.isEmpty()) return "This is " + release;
+        if (installedName != null && !installedName.trim().isEmpty()) return "This is " + installedName.trim();
+        return "";
+    }
+
+    /**
+     * What the corner shows, or null for nothing (no newer version and no update under way). label is
+     * Updates.buttonLabel's ("Update to v9"); problem is the last failure in plain words; pinned is whether
+     * the screen is pinned right now. Once a check finds nothing newer (or the newer version is installed:
+     * the app restarts as it), it all goes away, messages included.
+     */
+    static Panel panel(Phase phase, String label, String problem, boolean pinned, String installed) {
+        boolean underWay = phase == Phase.DOWNLOADING || phase == Phase.INSTALLING;
+        if (label == null && !underWay) return null;
+        String version = installed == null ? "" : installed;
+        switch (phase) {
+            case CHECKING:
+                return new Panel("Checking…", false, null, version);
+            case DOWNLOADING:
+                return new Panel("Downloading…", false, null, version);
+            case INSTALLING:
+                return new Panel("Installing…", false, APPROVE, version);
+            case PROBLEM:
+                return new Panel("Try again", true, problem == null || problem.isEmpty() ? "That didn't work." : problem, version);
+            case PINNED:
+                return new Panel("Try again", true, UNPIN, version);
+            case PERMISSION:
+                return new Panel("Open setting", true, ALLOW, version);
+            case READY:
+            default:
+                // Pinned with an update waiting: say so before anyone taps.
+                return new Panel(label, true, pinned ? UNPIN : null, version);
+        }
+    }
 }

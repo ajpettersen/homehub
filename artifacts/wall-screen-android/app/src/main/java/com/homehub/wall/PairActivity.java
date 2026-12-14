@@ -224,6 +224,7 @@ public class PairActivity extends Activity {
             // Left out.
         }
         update.setVisibility(name != null ? android.view.View.VISIBLE : android.view.View.GONE);
+        if (!UpdateButton.release(BuildConfig.RELEASE).isEmpty()) installed = UpdateButton.release(BuildConfig.RELEASE) + " (" + installed + ")";
         String line = name != null ? "Update available: " + name + " (this is " + installed + ")." : "App " + installed + ". Up to date as of the last check.";
         updateLine.setText(message.isEmpty() ? line : line + " " + message);
     }
@@ -232,7 +233,44 @@ public class PairActivity extends Activity {
     private void startUpdate() {
         updating = true;
         update.setEnabled(false);
-        UpdateFlow.start(this, updateLine::setText, this::finishUpdate);
+        UpdateFlow.start(this, new UpdateFlow.Listener() {
+            @Override
+            public void checking() {
+                updateLine.setText("Checking…");
+            }
+
+            @Override
+            public void downloading() {
+                updateLine.setText("Downloading the update…");
+            }
+
+            @Override
+            public void installing() {
+                updateLine.setText("Installing…");
+            }
+
+            @Override
+            public void handedToAndroid() {
+                finishUpdate("Android will ask you to approve the update.");
+            }
+
+            @Override
+            public void pinned() {
+                finishUpdate(UpdateFlow.UNPIN);
+            }
+
+            @Override
+            public void needsPermission() {
+                // Once: Android's own switch for "allow this app to install updates". Back here afterwards.
+                finishUpdate("Turn on \"Allow from this source\" for HomeHub, come back, and tap Update again.");
+                UpdateFlow.openPermission(PairActivity.this);
+            }
+
+            @Override
+            public void stopped(String message) {
+                finishUpdate(message);
+            }
+        });
     }
 
     private void finishUpdate(String message) {
