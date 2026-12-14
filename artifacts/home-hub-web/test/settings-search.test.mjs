@@ -29,6 +29,7 @@ const finds = (query, id) => search(query).some(match => match.section.id === id
 // The owner's examples, and a few more people will type.
 assert.equal(top("PIN"), "exit-pin");
 assert.equal(top("pin"), "exit-pin");
+assert.ok(!finds("pin", "kitchen-setup"), "\"pin\" doesn't match \"shopping\"");
 assert.equal(top("Spotify"), "spotify");
 assert.ok(finds("school", "school-calendar") && finds("school", "lunch") && finds("school", "departures"));
 assert.ok(finds("alarm", "timer-alarm") && finds("alarm", "hatch"));
@@ -43,9 +44,9 @@ assert.ok(finds("forgot password", "accounts"));
 assert.ok(search("timer sound").some(m => m.item?.label === "Timer sound"));
 assert.equal(search("   ").length, 0);
 assert.equal(search("zzzz qqq").length, 0);
-// A setting needs one of the typed words in its own words: "voice" lists the section first, then
+// A setting needs one of the typed words in its own words: "voice" lands in Voice, and lists
 // only settings with "voice" in their own words, not every setting inside Voice.
-assert.equal(top("voice"), "voice");
+assert.equal(search("voice")[0].section.id, "voice");
 assert.deepEqual(search("voice").filter(m => m.item && m.section.id === "voice").map(m => m.item.label), ["Speaking voice", "Where music plays by voice"]);
 
 assert.equal(normalize("Kids’ Colour"), "kids color");

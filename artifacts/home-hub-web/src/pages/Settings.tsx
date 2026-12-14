@@ -245,7 +245,7 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
         value={value}
         onChange={event => onChange(event.target.value)}
         onKeyDown={event => { if (event.key === "Escape") onChange(""); }}
-        placeholder="Search (PIN, bus, Spotify…)"
+        placeholder="Search (PIN, bus…)"
         className="h-11 w-full rounded-xl border border-input bg-background pl-9 pr-9 text-base sm:text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
       />
       {value && (

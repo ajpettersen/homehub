@@ -47,7 +47,8 @@ function words(query: string): string[] {
   return normalize(query).split(" ").filter(Boolean);
 }
 
-const has = (haystack: string, word: string) => haystack.includes(word);
+/** A typed word matches the start of a word, so "pin" finds "PIN" but not "shopping". */
+const has = (haystack: string, word: string) => ` ${haystack}`.includes(` ${word}`);
 
 /** Results, best first (registry order breaks ties). At most `limit`. */
 export function searchSettingsIndex<S extends SearchableSection>(

@@ -235,7 +235,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     render: () => <AccordionSection icon={<Thermometer className="w-4 h-4" />} title="Tablet heat"><WallScreenTabletHeatSection /></AccordionSection> },
 
   // ── Voice
-  { id: "voice", group: "voice", title: "Voice", description: "Wake name, how Homie sounds, and what Talk can answer",
+  { id: "voice", group: "voice", title: "Wake name, voice & Talk", description: "Wake name, how Homie sounds, and what Talk can answer",
     keywords: ["wake word", "talk", "ai", "microphone", "speech", "questions", "homie", "alexa"], icon: Mic, show: familyAdmin, legacy: ["voice"],
     items: [
       { label: "Wake name", keywords: ["hey homie", "wake word", "listen", "hands free"] },
@@ -246,7 +246,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       { label: "Let Homie look things up online", keywords: ["web", "internet", "search", "google", "lookup"] },
       { label: "Where music plays by voice", keywords: ["default room", "speaker", "play", "music"], find: "Music by voice" },
     ],
-    render: () => <AccordionSection icon={<Mic className="w-4 h-4" />} title="Voice"><WallScreenVoiceSection /></AccordionSection> },
+    render: () => <AccordionSection icon={<Mic className="w-4 h-4" />} title="Wake name, voice & Talk"><WallScreenVoiceSection /></AccordionSection> },
 
   // ── Calendars & weather
   { id: "calendars", group: "calendar", title: "Calendars", description: "The family's calendars on the wall screen and in the app",
