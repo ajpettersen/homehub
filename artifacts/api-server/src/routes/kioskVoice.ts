@@ -24,8 +24,8 @@ import { getDefaultPlace } from "../lib/voiceDefaultPlace";
 import { answerToWhosAsking, expectsReply } from "../lib/voiceConversation";
 import { cleanLastPlace, pickFallbackPlace, spokenPlace } from "../lib/musicPlaces";
 import { noteVoiceNames, transcriptionPrompt } from "../lib/voiceVocabulary";
-import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_MAX_OUTPUT_TOKENS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
-import { anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
+import { AI_UNAVAILABLE_REPLY, MAX_SCREEN_TIMERS, VOICE_AI_TIMEOUT_MS, VOICE_AI_TOOLS, isFlagged, runVoiceAi, WEB_FAILED_REPLY, type AiMusic, type ScreenTimer, type VoiceAiClient, type VoiceAiContext, type VoiceTurn } from "../lib/voiceAi";
+import { VOICE_CLAUDE_MAX_TOKENS, anthropicClient, chooseBrain, claudeBrain, type VoiceBrain } from "../lib/voiceBrain";
 import { logger } from "../lib/logger";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { MAX_REMINDERS, parseReminderInput, reminderIsOn } from "../lib/reminders";
@@ -983,7 +983,7 @@ const WEB_LOOKUP_DEADLINE_MS = 20_000;
 // to "claude" with an Anthropic key. Decided once at start.
 const brainChoice = chooseBrain(process.env);
 const voiceBrain: VoiceBrain | undefined = brainChoice.name === "claude"
-  ? claudeBrain(anthropicClient(), { model: brainChoice.model, tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_AI_MAX_OUTPUT_TOKENS, timeoutMs: VOICE_AI_TIMEOUT_MS })
+  ? claudeBrain(anthropicClient(), { model: brainChoice.model, tools: VOICE_AI_TOOLS, maxOutputTokens: VOICE_CLAUDE_MAX_TOKENS, timeoutMs: VOICE_AI_TIMEOUT_MS })
   : undefined;
 const brainName = voiceBrain ? `claude:${voiceBrain.model}` : "openai";
 if ("reason" in brainChoice && brainChoice.reason) logger.warn({ reason: brainChoice.reason }, "VOICE_BRAIN not used; the voice AI step uses OpenAI");
