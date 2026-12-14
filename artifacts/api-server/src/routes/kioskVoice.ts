@@ -76,6 +76,7 @@ import { SpotifyError, problemMessage, spotifyConfig } from "../lib/spotifyClien
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { getMusicState, runMusicCommand } from "../lib/kioskMusic";
 import { controlPlayback, controlProblem, pickPlaybackSource, type PlaybackControl } from "../lib/musicControl";
+import { lastSonosPlace } from "../lib/lastSonosPlace";
 import { fantasySpokenReply, fantasyVoiceLines, loadKioskFantasy } from "../lib/espnFantasyLeagues";
 import { kioskPoints } from "../lib/chorePoints";
 import { getAllowExplicit } from "../lib/kioskMusicSettings";
@@ -601,7 +602,7 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
     const sonos = await loadSonos(scope);
     if (sonos) {
       const control: PlaybackControl = action.type === "music.volume" ? { kind: "volume", percent: 0 } : { kind: action.command };
-      const source = pickPlaybackSource(control, state && !state.error ? state : null, sonos.state);
+      const source = pickPlaybackSource(control, state && !state.error ? state : null, sonos.state, lastSonosPlace(scope.householdId));
       const group = source.via === "sonos" ? sonos.state.groups.find(item => item.id === source.groupId) : undefined;
       const rooms = group ? sonos.state.rooms.filter(room => group.roomIds.includes(room.id)) : [];
       if (rooms.length > 0 && control.kind === "play" && source.via === "sonos") {
