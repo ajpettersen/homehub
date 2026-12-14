@@ -50,6 +50,7 @@ import { HomePillButton, usePopupsShowing, KioskPopups } from "@/components/kios
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
 import { leavePill, leavePopups, rainPopups, routinePill, routinePopups, thermostatPill, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
+import { KioskTicker } from "@/components/kiosk/KioskTicker";
 import { KioskFrame, useFrameSleep } from "@/components/kiosk/KioskFrame";
 import { frameScheduledNow, type KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
@@ -2314,6 +2315,8 @@ export default function Kiosk() {
         {tab === "music" && <MusicTab webPlayback={canPlayHere ? webPlayback : null} />}
         </KioskTabBoundary>
       </main>
+      {/* The ticker (components/kiosk/KioskTicker.tsx): Home only, between the tab and the bar; it steps aside for the wake note. */}
+      {tab === "home" && <div className="shrink-0 px-4 pb-3 empty:hidden"><KioskTicker hidden={wakeNoteSpace > 0} /></div>}
       <nav className={`mx-4 ${shape.compact ? "mb-[max(0.75rem,env(safe-area-inset-bottom))]" : "mb-[max(1rem,env(safe-area-inset-bottom))]"} grid shrink-0 gap-1.5 rounded-[2rem] p-2 ${GLASS}`} style={{ gridTemplateColumns: `repeat(${tabs.length},minmax(0,1fr)) minmax(0,1.35fr)` }} aria-label="Screens">
         {tabs.map(({ id, label, Icon }) => (
           <button

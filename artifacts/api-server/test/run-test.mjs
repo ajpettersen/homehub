@@ -34,6 +34,7 @@ const allowedTests = new Set([
     "photo-metadata.test.ts",
     "kiosk-display-settings.test.ts",
     "kiosk-timer-alarm.test.ts",
+    "kiosk-ticker.test.ts",
     "coloring-pages.test.ts",
     "school-lunch.test.ts",
     "school-calendar.test.ts",

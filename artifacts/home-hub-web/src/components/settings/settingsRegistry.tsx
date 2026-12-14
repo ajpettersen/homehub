@@ -4,7 +4,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
   AlarmClock, Baby, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
-  ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Plug, Sandwich, ShieldCheck, ShoppingBasket, Smile, Sparkle,
+  ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Newspaper, Palette, Plug, Sandwich, ShieldCheck, ShoppingBasket, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
 import { AccordionSection } from "@/components/settings/SettingsShared";
@@ -32,6 +32,7 @@ import { WallScreenDisplaySection } from "@/components/settings/WallScreenDispla
 import { WallScreenTimerAlarmSection } from "@/components/settings/WallScreenTimerAlarmSection";
 import { WallScreenTabletHeatSection } from "@/components/tablet/TabletHeat";
 import { WallScreenColoringSection } from "@/components/settings/WallScreenColoringSection";
+import { WallScreenTickerSection } from "@/components/settings/WallScreenTickerSection";
 import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
 import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSection";
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
@@ -166,6 +167,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "coloring", group: "wall-screen", title: "Coloring pages", description: "Kids make coloring pages at the wall screen and print them",
     keywords: ["coloring", "colouring", "draw", "print", "printer", "picture", "kids", "ai"], icon: Palette, show: familyAdmin,
     render: () => <AccordionSection icon={<Palette className="w-4 h-4" />} title="Coloring pages"><WallScreenColoringSection /></AccordionSection> },
+  { id: "ticker", group: "wall-screen", title: "Ticker", description: "A one-line strip of scores, school news, countdowns and garbage night",
+    keywords: ["ticker", "news", "sports", "scores", "vikings", "wild", "twins", "garbage", "trash", "recycling", "countdown", "birthday", "joke", "snow", "sunset"], icon: Newspaper, show: familyAdmin,
+    render: () => <AccordionSection icon={<Newspaper className="w-4 h-4" />} title="Ticker"><WallScreenTickerSection /></AccordionSection> },
   { id: "exit-pin", group: "wall-screen", title: "Exit PIN", description: "Keeps the kids on the wall screen, and lets a parent give stars there",
     keywords: ["pin", "lock", "leave", "exit"], icon: KeyRound, show: familyAdmin,
     render: () => <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN"><WallScreenExitPinSection /></AccordionSection> },

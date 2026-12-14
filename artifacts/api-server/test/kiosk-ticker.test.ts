@@ -1,0 +1,265 @@
+import assert from "node:assert/strict";
+import {
+  DEFAULT_TEAMS,
+  TICKER_DEFAULTS,
+  cleanLine,
+  countdownItems,
+  easter,
+  familyItems,
+  finishItems,
+  firstSnow,
+  holidaysIn,
+  localNow,
+  nextBirthday,
+  parseTickerSettings,
+  schoolItems,
+  seasonItems,
+  starItems,
+  trashItem,
+  type LocalNow,
+} from "../src/lib/kioskTicker";
+import { gameItem, parseTeamGame, ttlFor, LIVE_TTL_MS, QUIET_TTL_MS } from "../src/lib/kioskTickerSports";
+import { FACTS, JOKES, factOfTheDay, funItems, jokeOfTheDay, kidSafeCandidates, onThisDayFor, resetOnThisDay } from "../src/lib/kioskTickerFun";
+
+const at = (date: string, hour: number): LocalNow => ({ date, hour, weekday: new Date(`${date}T00:00:00Z`).getUTCDay(), ms: Date.parse(`${date}T${String(hour).padStart(2, "0")}:00:00Z`) });
+
+// ── settings ────────────────────────────────────────────────────────────────
+{
+  const ok = parseTickerSettings({ enabled: true, kinds: { fun: false, bogus: true }, teams: [{ league: "nfl", id: "16", name: "Minnesota Vikings" }], trashWeekday: 2, recycling: "biweekly", recyclingStart: "2026-12-01" });
+  assert.ok(ok);
+  assert.equal(ok.kinds.fun, false);
+  assert.equal(ok.kinds.sports, true);
+  assert.ok(!("bogus" in ok.kinds));
+  assert.deepEqual(ok.teams, [{ league: "nfl", id: "16", name: "Minnesota Vikings" }]);
+  // Null teams = the defaults; [] = none.
+  assert.deepEqual(parseTickerSettings({ enabled: true })?.teams, DEFAULT_TEAMS);
+  assert.deepEqual(parseTickerSettings({ enabled: true, teams: [] })?.teams, []);
+  assert.deepEqual(parseTickerSettings({ ...TICKER_DEFAULTS }), TICKER_DEFAULTS);
+  // Refused: unknown league, odd ids, bad weekday, biweekly without a start, recycling without a day, bad date.
+  assert.equal(parseTickerSettings({ enabled: true, teams: [{ league: "xfl", id: "1", name: "X" }] }), null);
+  assert.equal(parseTickerSettings({ enabled: true, teams: [{ league: "nfl", id: "../x", name: "X" }] }), null);
+  assert.equal(parseTickerSettings({ enabled: true, teams: [{ league: "toString", id: "1", name: "X" }] }), null);
+  assert.equal(parseTickerSettings({ enabled: true, trashWeekday: 7 }), null);
+  assert.equal(parseTickerSettings({ enabled: true, trashWeekday: 2, recycling: "biweekly" }), null);
+  assert.equal(parseTickerSettings({ enabled: true, recycling: "weekly" }), null);
+  assert.equal(parseTickerSettings({ enabled: true, trashWeekday: 2, recycling: "biweekly", recyclingStart: "2026-02-30" }), null);
+  assert.equal(parseTickerSettings({ enabled: "yes" }), null);
+  assert.equal(parseTickerSettings({ enabled: true, teams: new Array(13).fill({ league: "nfl", id: "1", name: "X" }).map((t, i) => ({ ...t, id: String(i) })) }), null);
+  // Names are cleaned: no markup or links.
+  assert.equal(parseTickerSettings({ enabled: true, teams: [{ league: "nfl", id: "1", name: "<b>Vikings</b> https://evil.example" }] })?.teams[0].name, "bVikings/b");
+}
+
+assert.equal(cleanLine("a‮b <script>", 50), "a b script");
+assert.equal(cleanLine("x".repeat(20), 10), `${"x".repeat(9)}…`);
+
+// ── dates ───────────────────────────────────────────────────────────────────
+assert.equal(localNow("America/Chicago", new Date("2026-12-15T03:00:00Z")).date, "2026-12-14");
+assert.equal(localNow("America/Chicago", new Date("2026-12-15T03:00:00Z")).hour, 21);
+assert.equal(easter(2027), "2027-03-28");
+assert.equal(easter(2026), "2026-04-05");
+const h2026 = Object.fromEntries(holidaysIn(2026).map(h => [h.name, h.date]));
+assert.equal(h2026.Thanksgiving, "2026-11-26");
+assert.equal(h2026["Mother's Day"], "2026-05-10");
+assert.equal(h2026["Father's Day"], "2026-06-21");
+assert.equal(nextBirthday("2016-02-29", "2027-01-10"), "2027-02-28");
+assert.equal(nextBirthday("2016-12-20", "2026-12-14"), "2026-12-20");
+assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
+
+// ── countdowns ──────────────────────────────────────────────────────────────
+{
+  const items = countdownItems({
+    today: "2026-12-14",
+    members: [{ id: 1, name: "Ava Pettersen", birthDate: "2018-12-15" }, { id: 2, name: "Holden", birthDate: null }],
+    countdowns: [{ id: 5, name: "Disney", onDate: "2027-01-20" }, { id: 6, name: "Too far", onDate: "2027-12-01" }],
+  });
+  const texts = items.map(item => item.text);
+  assert.ok(texts.includes("11 days to Christmas"));
+  assert.ok(texts.includes("Ava's birthday is tomorrow!"));
+  assert.ok(texts.includes("37 days to Disney"));
+  assert.ok(!texts.some(text => text.includes("Too far")));
+  assert.ok(texts.includes("18 days to New Year's Day"));
+  assert.equal(countdownItems({ today: "2026-12-25", members: [], countdowns: [] })[0].text, "Today is Christmas!");
+}
+
+// ── garbage night ───────────────────────────────────────────────────────────
+{
+  // Pickup Tuesday (2); Monday 2026-12-14.
+  const base = { trashWeekday: 2, recycling: "none" as const, recyclingStart: null };
+  assert.equal(trashItem(base, at("2026-12-14", 14)), null); // too early
+  assert.equal(trashItem(base, at("2026-12-14", 18))?.text, "Garbage night: bins out tonight");
+  assert.equal(trashItem(base, at("2026-12-15", 18)), null); // pickup day itself
+  const biweekly = { trashWeekday: 2, recycling: "biweekly" as const, recyclingStart: "2026-12-01" };
+  assert.equal(trashItem(biweekly, at("2026-12-14", 18))?.icon, "recycle"); // 12-15 is 2 weeks after 12-01
+  assert.equal(trashItem(biweekly, at("2026-12-21", 18))?.icon, "trash");
+  assert.equal(trashItem(biweekly, at("2026-11-23", 18))?.icon, "trash"); // before the start, odd week
+  assert.equal(trashItem(biweekly, at("2026-11-16", 18))?.icon, "recycle");
+  assert.equal(trashItem({ ...base, recycling: "weekly" }, at("2026-12-21", 20))?.icon, "recycle");
+  assert.equal(trashItem({ ...base, trashWeekday: null }, at("2026-12-14", 20)), null);
+}
+
+// ── school ──────────────────────────────────────────────────────────────────
+{
+  const days = [
+    { date: "2026-12-15", kind: "late" as const, time: null, delayMinutes: 120 },
+    { date: "2026-12-16", kind: "early" as const, time: "13:15", delayMinutes: null },
+    { date: "2026-12-21", kind: "off" as const, time: null, delayMinutes: null },
+    { date: "2026-12-22", kind: "off" as const, time: null, delayMinutes: null },
+  ];
+  assert.deepEqual(schoolItems(days, at("2026-12-14", 13)).map(i => i.text), ["Late start tomorrow (2 hours)"]);
+  assert.deepEqual(schoolItems(days, at("2026-12-14", 9)), []);
+  assert.deepEqual(schoolItems(days, at("2026-12-15", 13)).map(i => i.text), ["Late start today (2 hours)", "Early release tomorrow at 1:15 PM"]);
+  // Friday before a break: Monday isn't tomorrow, so nothing; Monday morning: "No school today". Tuesday: still off, no repeat.
+  assert.deepEqual(schoolItems(days, at("2026-12-18", 13)), []);
+  assert.deepEqual(schoolItems(days, at("2026-12-21", 8)).map(i => i.text), ["No school today"]);
+  assert.deepEqual(schoolItems(days, at("2026-12-21", 13)).map(i => i.text), ["No school today"]);
+  assert.deepEqual(schoolItems(days, at("2026-12-22", 8)), []);
+  assert.deepEqual(schoolItems(null, at("2026-12-14", 13)), []);
+}
+
+// ── stars ───────────────────────────────────────────────────────────────────
+{
+  const now = Date.parse("2026-12-14T20:00:00Z");
+  const items = starItems({
+    kids: [{ memberId: "1", name: "Ava P", balance: 40 }, { memberId: "2", name: "Holden", balance: 52 }],
+    recent: [
+      { memberId: 1, points: 2, createdAt: new Date(now - 60_000) },
+      { memberId: 1, points: 1, createdAt: new Date(now - 120_000) },
+      { memberId: 2, points: 5, createdAt: new Date(now - 4 * 3600_000) }, // too old
+      { memberId: 9, points: 5, createdAt: new Date(now - 60_000) }, // not a kid
+    ],
+    nowMs: now,
+  });
+  assert.deepEqual(items.map(i => i.text), ["Ava just earned 3 stars!", "Stars: Holden 52 · Ava 40"]);
+  assert.equal(starItems({ kids: [{ memberId: "1", name: "Ava", balance: 3 }], recent: [], nowMs: now }).length, 0);
+}
+
+// ── family ──────────────────────────────────────────────────────────────────
+{
+  const now = Date.parse("2026-12-14T20:00:00Z");
+  const items = familyItems({
+    groceries: [
+      { name: "milk", createdAt: new Date(now - 60_000) },
+      { name: "Eggs", createdAt: new Date(now - 120_000) },
+      { name: "old thing", createdAt: new Date(now - 5 * 3600_000) },
+    ],
+    notes: [{ id: "4", text: "Hockey moved to 6", authorName: "Holden P", createdAt: new Date(now - 600_000).toISOString() }],
+    nowMs: now,
+  });
+  assert.deepEqual(items.map(i => i.text), ["Milk and Eggs added to the grocery list", "New note from Holden on the board"]);
+  assert.equal(items[1].detail, "Hockey moved to 6");
+  const many = familyItems({ groceries: ["a", "b", "c", "d", "e"].map(name => ({ name, createdAt: new Date(now) })), notes: [], nowMs: now });
+  assert.equal(many[0].text, "A, b, c and 2 more added to the grocery list");
+}
+
+// ── season ──────────────────────────────────────────────────────────────────
+{
+  assert.deepEqual(seasonItems({ sunset: "2026-12-14T16:32", nowLocal: "2026-12-14T12:00", firstSnowToday: false, today: "2026-12-14" }).map(i => i.text), ["Sunset tonight at 4:32 PM"]);
+  assert.deepEqual(seasonItems({ sunset: "2026-12-14T16:32", nowLocal: "2026-12-14T17:00", firstSnowToday: false, today: "2026-12-14" }), []);
+  assert.deepEqual(firstSnow(null, true, "2026-11-02"), { isFirst: true, store: "2026-11-02" });
+  assert.deepEqual(firstSnow("2026-11-02", true, "2026-11-02"), { isFirst: true, store: null });
+  assert.deepEqual(firstSnow("2026-11-02", true, "2026-11-03"), { isFirst: false, store: null });
+  // Last season's first snow doesn't count for this one.
+  assert.deepEqual(firstSnow("2025-11-10", true, "2026-10-30"), { isFirst: true, store: "2026-10-30" });
+  assert.deepEqual(firstSnow("2025-11-10", true, "2026-03-01"), { isFirst: false, store: null });
+  assert.deepEqual(firstSnow(null, false, "2026-11-02"), { isFirst: false, store: null });
+}
+
+// ── sports ──────────────────────────────────────────────────────────────────
+{
+  const team = { league: "nfl", id: "16", name: "Minnesota Vikings" };
+  const raw = (state: string, extra: Record<string, unknown> = {}) => ({
+    team: {
+      id: "16", name: "Vikings", shortDisplayName: "Vikings",
+      nextEvent: [{
+        date: "2026-12-11T01:15Z",
+        competitions: [{
+          date: "2026-12-11T01:15Z",
+          status: { type: { state, completed: state === "post", shortDetail: state === "in" ? "3rd 4:12" : state === "post" ? "Final" : "12/10 - 8:15 PM EST" } },
+          competitors: [
+            { homeAway: "home", score: state === "pre" ? undefined : { displayValue: "9", value: 9 }, team: { id: "17", shortDisplayName: "Patriots", links: [{ href: "https://x" }] } },
+            { homeAway: "away", score: state === "pre" ? undefined : "10", team: { id: "16", shortDisplayName: "Vikings" } },
+          ],
+          ...extra,
+        }],
+      }],
+    },
+  });
+  const start = Date.parse("2026-12-11T01:15Z");
+  const post = parseTeamGame(raw("post"), team)!;
+  assert.equal(post.us.name, "Vikings");
+  assert.equal(post.them.score, "9");
+  const final = gameItem(team, post, start + 3 * 3600_000, "America/Chicago")!;
+  assert.equal(final.text, "Final: Vikings 10, Patriots 9");
+  assert.ok(final.detail!.startsWith("Vikings won"));
+  assert.equal(gameItem(team, post, start + 40 * 3600_000, "America/Chicago"), null); // old news
+  const live = gameItem(team, parseTeamGame(raw("in"), team)!, start + 3600_000, "America/Chicago")!;
+  assert.equal(live.text, "Vikings 10, Patriots 9 · 3rd 4:12");
+  assert.ok(live.id.endsWith(":live"));
+  const pre = parseTeamGame(raw("pre"), team)!;
+  assert.equal(gameItem(team, pre, start - 3 * 3600_000, "America/Chicago")!.text, "Vikings at Patriots tonight at 7:15 PM");
+  assert.equal(gameItem(team, pre, start - 2 * 86_400_000, "America/Chicago")!.text, "Vikings at Patriots Thursday at 7:15 PM");
+  assert.equal(gameItem(team, pre, start - 9 * 86_400_000, "America/Chicago"), null);
+  // No links or ids of the other side leave the parser.
+  assert.ok(!JSON.stringify(final).includes("https"));
+  // A team that isn't in the game, or junk, is no game.
+  assert.equal(parseTeamGame(raw("post"), { league: "nfl", id: "99" }), null);
+  assert.equal(parseTeamGame({ team: { nextEvent: [] } }, team), null);
+  assert.equal(parseTeamGame("<html>", team), null);
+  // Cache times.
+  assert.equal(ttlFor(parseTeamGame(raw("in"), team), start), LIVE_TTL_MS);
+  assert.equal(ttlFor(pre, start - 86_400_000), QUIET_TTL_MS);
+  assert.equal(ttlFor(pre, start - 5 * 60_000), 5 * 60_000);
+  // College: the nickname, "women" for women's basketball.
+  const college = { league: "womens-college-basketball", id: "135", name: "Minnesota Golden Gophers" };
+  const collegeRaw = raw("pre");
+  (collegeRaw.team as Record<string, unknown>).name = "Golden Gophers";
+  ((collegeRaw.team.nextEvent[0].competitions[0].competitors[1] as { team: { id: string } }).team).id = "135";
+  assert.equal(parseTeamGame(collegeRaw, college)!.us.name, "Golden Gophers women");
+}
+
+// ── fun ─────────────────────────────────────────────────────────────────────
+{
+  assert.ok(JOKES.length >= 30 && FACTS.length >= 30);
+  assert.notDeepEqual(jokeOfTheDay("2026-12-14"), jokeOfTheDay("2026-12-15"));
+  assert.notEqual(factOfTheDay("2026-12-14"), factOfTheDay("2026-12-15"));
+  const raw = { selected: [
+    { year: 2012, text: "A gunman shot twenty children at a school." },
+    { year: 1998, text: "Kosovo War: forces ambushed a group." },
+    { year: 1925, text: "An opera premiered at the Berlin State Opera." },
+    { year: 1911, text: "Norwegian explorer Roald Amundsen (pictured) and his team became the first people to reach the South Pole." },
+    { year: 1913, text: "A battlecruiser was launched and served in both world wars." },
+    { year: "x", text: "bad year" },
+  ] };
+  const candidates = kidSafeCandidates(raw);
+  assert.deepEqual(candidates.map(c => c.year), [1925, 1911]);
+  assert.ok(!candidates[1].text.includes("pictured"));
+
+  resetOnThisDay();
+  const passed = await onThisDayFor("2026-12-14", async texts => texts[0].includes("opera"), async () => raw);
+  assert.equal(passed?.year, 1911); // the first was flagged, the next passed
+  resetOnThisDay();
+  // Moderation can't answer: nothing (fails closed).
+  assert.equal(await onThisDayFor("2026-12-14", async () => { throw new Error("down"); }, async () => raw), null);
+  resetOnThisDay();
+  assert.equal(await onThisDayFor("2026-12-14", async () => false, async () => { throw new Error("404"); }), null);
+
+  const fun = await funItems("2026-12-14", { onThisDay: async () => ({ year: 1911, text: "Amundsen reached the South Pole." }) });
+  assert.deepEqual(fun.map(i => i.icon), ["joke", "fact", "history"]);
+  assert.equal(fun[0].detail, jokeOfTheDay("2026-12-14")[1]);
+}
+
+// ── finishing ───────────────────────────────────────────────────────────────
+{
+  const items = finishItems([
+    { id: "a", kind: "fun", icon: "joke", text: "fun", detail: null, rank: 90, at: 0 },
+    { id: "b", kind: "sports", icon: "hockey", text: "live", detail: null, rank: 10, at: 0 },
+    { id: "b", kind: "sports", icon: "hockey", text: "dupe", detail: null, rank: 10, at: 0 },
+    { id: "c", kind: "family", icon: "note", text: "x".repeat(200), detail: "y".repeat(400), rank: 35, at: 5 },
+    { id: "d", kind: "family", icon: "note", text: "newer", detail: null, rank: 35, at: 9 },
+  ]);
+  assert.deepEqual(items.map(i => i.id), ["b", "d", "c", "a"]);
+  assert.ok(items[2].text.length <= 90 && items[2].detail!.length <= 240);
+  assert.ok(!("rank" in items[0]));
+}
+
+console.log("kiosk ticker tests passed");
