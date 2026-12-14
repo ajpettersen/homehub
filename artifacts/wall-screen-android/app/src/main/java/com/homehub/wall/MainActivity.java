@@ -25,6 +25,8 @@ import android.webkit.WebViewClient;
  * buttons in reach (the tablet is framed), by holding the top-right corner of
  * the screen still for 5 seconds; that asks for the exit PIN when one is set.
  * A small amber banner warns when the battery runs hot (113 °F and over, or a parent's warning).
+ * When a newer version of this app is published, an "Update to v9" button shows in the top-right
+ * corner (UpdateButton); tapping it asks for the exit PIN and updates as the status screen does (UpdateFlow).
  * The page has two ways to reach the app: Kids → Coloring's Print goes through ColoringPrinter, and the
  * battery reading and warning temperature go over a private message channel (offerChannel).
  */
@@ -89,6 +91,8 @@ public class MainActivity extends Activity {
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
         heatBanner = makeHeatBanner();
         frame.addView(heatBanner);
+        updateButton = makeUpdateButton();
+        frame.addView(updateButton);
         setContentView(frame);
         Immersive.setUp(this);
         // No power button in reach: show over the lock screen and turn the screen on when the wall screen opens.
@@ -111,6 +115,17 @@ public class MainActivity extends Activity {
             startActivity(new Intent(this, PairActivity.class));
         }
         RelayService.start(this);
+        // Each time the screen comes back on (it rarely goes off; ScreenKeeper keeps it on), look for an update.
+        registerReceiver(screenOn, new android.content.IntentFilter(Intent.ACTION_SCREEN_ON));
+        Updates.prefs(this).registerOnSharedPreferenceChangeListener(updateSeen);
+    }
+
+    @Override
+    protected void onDestroy() {
+        unregisterReceiver(screenOn);
+        Updates.prefs(this).unregisterOnSharedPreferenceChangeListener(updateSeen);
+        handler.removeCallbacksAndMessages(null);
+        super.onDestroy();
     }
 
     private boolean isHomeHub(Uri uri) {
@@ -160,11 +175,15 @@ public class MainActivity extends Activity {
         handler.post(nightTick);
         web.onResume();
         RelayService.start(this);
+        showUpdateButton();
+        // Opening (or coming back to) the wall screen checks for an update unless one was checked in the
+        // last 10 minutes; then the timer checks about every 6 hours.
+        Updates.checkSoon(this, true);
         handler.removeCallbacks(updateCheck);
-        handler.post(updateCheck);
+        handler.postDelayed(updateCheck, 60L * 60 * 1000);
     }
 
-    /** About once a day (the wall screen rarely leaves the front, so this runs on a timer, not just on resume). */
+    /** About every 6 hours (the wall screen rarely leaves the front, so this runs on a timer, not just on resume). */
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable updateCheck = new Runnable() {
         @Override
@@ -173,6 +192,92 @@ public class MainActivity extends Activity {
             handler.postDelayed(this, 60L * 60 * 1000);
         }
     };
+
+    private final android.content.BroadcastReceiver screenOn = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(android.content.Context context, Intent intent) {
+            Updates.checkSoon(MainActivity.this, true);
+        }
+    };
+
+    // --- The Update button: top right, only while a newer version is published ---
+
+    private android.widget.TextView updateButton;
+    private boolean updating;
+
+    /** A check finished (or an update's message changed): show or hide the button. Called on the main thread. */
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener updateSeen = (prefs, key) -> {
+        if (key == null || key.startsWith("update_")) showUpdateButton();
+    };
+
+    private void showUpdateButton() {
+        if (updateButton == null || updating) return;
+        String label = Updates.buttonLabel(this);
+        if (label != null) {
+            updateButton.setText(label);
+            updateButton.setContentDescription(label + ". Updates the wall screen app; asks for the exit PIN first.");
+            updateButton.setEnabled(true);
+        }
+        updateButton.setVisibility(label != null ? android.view.View.VISIBLE : android.view.View.GONE);
+        // Two things up top at once (a hot tablet while an update waits): the heat banner moves below the button.
+        android.widget.FrameLayout.LayoutParams banner = (android.widget.FrameLayout.LayoutParams) heatBanner.getLayoutParams();
+        int top = Math.round((label != null ? 68 : 12) * getResources().getDisplayMetrics().density);
+        if (banner.topMargin != top) {
+            banner.topMargin = top;
+            heatBanner.setLayoutParams(banner);
+        }
+    }
+
+    /** Tapped: the status screen's own update steps (pinned? PIN? allowed to install?), then Android's prompt. */
+    private void startUpdate() {
+        if (updating) return;
+        updating = true;
+        updateButton.setEnabled(false);
+        UpdateFlow.start(this, updateButton::setText, message -> {
+            updating = false;
+            Updates.prefs(this).edit().putString(Updates.KEY_MESSAGE, message).apply();
+            showUpdateButton();
+            if (!message.isEmpty()) android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+        });
+    }
+
+    /**
+     * A small, plain button in the top-right corner, just left of the corner that's held to open the status
+     * screen (so that still works). Dark text on white, bold, so it reads on any background and at night's 12%.
+     */
+    private android.widget.TextView makeUpdateButton() {
+        float density = getResources().getDisplayMetrics().density;
+        android.widget.TextView button = new android.widget.TextView(this);
+        button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18);
+        button.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        button.setTextColor(android.graphics.Color.rgb(20, 24, 33));
+        button.setSingleLine(true);
+        button.setGravity(android.view.Gravity.CENTER);
+        button.setMinHeight(Math.round(48 * density));
+        int padH = Math.round(20 * density);
+        button.setPadding(padH, 0, padH, 0);
+        button.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.stat_sys_download_done, 0, 0, 0);
+        button.setCompoundDrawablePadding(Math.round(8 * density));
+        button.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(android.graphics.Color.rgb(20, 24, 33)));
+        android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        shape.setColor(android.graphics.Color.WHITE);
+        shape.setCornerRadius(24 * density);
+        shape.setStroke(Math.round(2 * density), android.graphics.Color.rgb(255, 184, 28));
+        button.setBackground(shape);
+        button.setElevation(8 * density);
+        button.setClickable(true);
+        button.setFocusable(true);
+        button.setTag("update-button");
+        button.setOnClickListener(view -> startUpdate());
+        button.setVisibility(android.view.View.GONE);
+        android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP | android.view.Gravity.END);
+        params.topMargin = Math.round(12 * density);
+        params.rightMargin = Math.round(72 * density); // The corner hold is the 64 dp square at the very corner.
+        button.setLayoutParams(params);
+        return button;
+    }
 
     @Override
     protected void onPause() {

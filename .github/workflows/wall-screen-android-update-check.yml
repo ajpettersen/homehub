@@ -5,7 +5,9 @@ name: Wall screen app (update check)
 # one re-signed with a different key. On Android it then checks what
 # Updates.verify accepts and refuses, hands the newer APK to Android's own
 # installer, taps Android's Update, and checks the app was updated with its
-# data (where pairing lives) kept. Screenshots and logs are uploaded.
+# data (where pairing lives) kept. It also opens the wall screen with an
+# update waiting and checks its "Update to …" button shows, then goes once
+# nothing newer is published. Screenshots and logs are uploaded.
 
 on:
   workflow_dispatch:
@@ -14,6 +16,9 @@ on:
     paths:
       - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/Updates.java"
       - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/UpdateReceiver.java"
+      - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/UpdateButton.java"
+      - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/UpdateFlow.java"
+      - "artifacts/wall-screen-android/app/src/main/java/com/homehub/wall/MainActivity.java"
       - "artifacts/wall-screen-android/app/src/androidTest/**"
       - "artifacts/wall-screen-android/app/src/main/AndroidManifest.xml"
       - ".github/workflows/wall-screen-android-update-check.yml"
@@ -70,6 +75,15 @@ jobs:
           adb exec-out screencap -p > shots/0-notification.png
           adb shell cmd statusbar collapse
           sleep 10
+          # The wall screen's own Update button (top right), with a made-up v999 waiting.
+          adb logcat -c
+          (adb shell am instrument -e button true com.homehub.wall.test/com.homehub.wall.UpdateCheck > shots/button-instrument.txt 2>&1 &)
+          for try in $(seq 1 30); do adb logcat -d -s UpdateCheck:I | grep -q "BUTTON .* shown with" && break; sleep 2; done
+          sleep 1
+          adb exec-out screencap -p > shots/0-wall-screen-update-button.png
+          for try in $(seq 1 30); do adb logcat -d -s UpdateCheck:I | grep -q "BUTTON RESULT" && break; sleep 2; done
+          adb logcat -d -s UpdateCheck:I | grep BUTTON | tee shots/button.txt
+          grep -q "BUTTON RESULT failures=0" shots/button.txt || { echo "the wall screen's Update button check failed"; exit 1; }
           adb shell dumpsys package com.homehub.wall | grep -m1 versionCode | tee shots/before.txt
           # The parent's one-time "allow from this source", then the real hand-off to Android's installer.
           adb shell appops set com.homehub.wall REQUEST_INSTALL_PACKAGES allow

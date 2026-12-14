@@ -55,6 +55,12 @@ public class UpdateCheck extends Instrumentation {
                 Thread.sleep(15_000);
                 Updates.prefs(app).edit().remove(Updates.KEY_AVAILABLE_CODE).remove(Updates.KEY_AVAILABLE_NAME).commit();
             }
+            if ("true".equals(args.getString("button"))) {
+                // The wall screen with an update waiting: the Update button, then gone once nothing is newer.
+                int buttonFailures = checkUpdateButton(app);
+                log("BUTTON RESULT failures=" + buttonFailures);
+                results.putInt("buttonFailures", buttonFailures);
+            }
             if (failures == 0 && "true".equals(args.getString("install"))) {
                 // A marker in the relay's own settings file, to see the app's data survive the update.
                 // (Not a fake token: the relay would send it to HomeHub, which would refuse it and clear it.)
@@ -68,6 +74,50 @@ public class UpdateCheck extends Instrumentation {
             results.putString("error", String.valueOf(error));
         }
         finish(0, results);
+    }
+
+    private int checkUpdateButton(Context app) throws InterruptedException {
+        android.content.SharedPreferences prefs = Updates.prefs(app);
+        // "skipped" keeps the pairing screen from opening over the wall screen; checked_at now keeps a real
+        // check from replacing the made-up version while this runs.
+        prefs.edit().putBoolean("skipped", true).putLong(Updates.KEY_CHECKED_AT, System.currentTimeMillis())
+                .putLong(Updates.KEY_AVAILABLE_CODE, 999).putString(Updates.KEY_AVAILABLE_NAME, "1.0.999")
+                .putString(Updates.KEY_AVAILABLE_RELEASE, "v999").commit();
+        int failures = 0;
+        Instrumentation.ActivityMonitor monitor = addMonitor(MainActivity.class.getName(), null, false);
+        app.startActivity(new android.content.Intent(app, MainActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        android.app.Activity wall = monitor.waitForActivityWithTimeout(30_000);
+        if (wall == null) {
+            log("BUTTON FAIL the wall screen didn't open");
+            return 1;
+        }
+        waitForIdleSync();
+        Thread.sleep(3_000);
+        String[] seen = new String[2];
+        runOnMainSync(() -> {
+            android.view.View view = wall.getWindow().getDecorView().findViewWithTag("update-button");
+            seen[0] = view == null ? "missing" : view.getVisibility() == android.view.View.VISIBLE ? "visible" : "hidden";
+            seen[1] = view instanceof android.widget.TextView ? String.valueOf(((android.widget.TextView) view).getText()) : "";
+        });
+        boolean shown = "visible".equals(seen[0]) && "Update to v999".equals(seen[1]);
+        log((shown ? "BUTTON PASS" : "BUTTON FAIL") + " shown with an update waiting: " + seen[0] + " \"" + seen[1] + "\"");
+        if (!shown) failures++;
+        Thread.sleep(8_000); // The workflow takes its screenshot now.
+        // A check that finds nothing newer than what's installed: the button goes.
+        prefs.edit().putLong(Updates.KEY_AVAILABLE_CODE, 1).putString(Updates.KEY_AVAILABLE_RELEASE, "v1").commit();
+        Thread.sleep(1_000);
+        waitForIdleSync();
+        runOnMainSync(() -> {
+            android.view.View view = wall.getWindow().getDecorView().findViewWithTag("update-button");
+            seen[0] = view == null ? "missing" : view.getVisibility() == android.view.View.VISIBLE ? "visible" : "hidden";
+        });
+        boolean hidden = "hidden".equals(seen[0]);
+        log((hidden ? "BUTTON PASS" : "BUTTON FAIL") + " gone once up to date: " + seen[0]);
+        if (!hidden) failures++;
+        prefs.edit().remove("skipped").remove(Updates.KEY_AVAILABLE_CODE).remove(Updates.KEY_AVAILABLE_NAME)
+                .remove(Updates.KEY_AVAILABLE_RELEASE).remove(Updates.KEY_CHECKED_AT).commit();
+        wall.finish();
+        return failures;
     }
 
     private int expect(Context app, String label, File apk, String sha, String refusal) {

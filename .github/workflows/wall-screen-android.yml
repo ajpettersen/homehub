@@ -65,7 +65,10 @@ jobs:
           # The app's update check reads this (versionCode is this run's number, as in app/build.gradle) and
           # checks the downloaded APK against its SHA-256 before Android's installer sees it.
           SHA=$(sha256sum "$RUNNER_TEMP/homehub-wall-screen.apk" | cut -d' ' -f1)
-          printf '{"versionCode":%d,"versionName":"1.0.%d","sha256":"%s"}\n' "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_NUMBER" "$SHA" > "$RUNNER_TEMP/homehub-wall-screen.json"
+          # "release" is the tag's short name ("v9", from wall-app-v9) for the wall screen's "Update to v9" button.
+          RELEASE=""
+          case "$GITHUB_REF" in refs/tags/wall-app-v*) RELEASE=$(printf '%s' "${GITHUB_REF_NAME#wall-app-}" | tr -cd 'A-Za-z0-9.-') ;; esac
+          printf '{"versionCode":%d,"versionName":"1.0.%d","release":"%s","sha256":"%s"}\n' "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_NUMBER" "$RELEASE" "$SHA" > "$RUNNER_TEMP/homehub-wall-screen.json"
           cat "$RUNNER_TEMP/homehub-wall-screen.json"
           echo "version=$RUNNER_TEMP/homehub-wall-screen.json" >> "$GITHUB_OUTPUT"
 

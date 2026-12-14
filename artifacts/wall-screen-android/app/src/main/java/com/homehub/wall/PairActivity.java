@@ -20,7 +20,6 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
-import java.io.IOException;
 import java.text.DateFormat;
 import java.util.Date;
 
@@ -229,40 +228,11 @@ public class PairActivity extends Activity {
         updateLine.setText(message.isEmpty() ? line : line + " " + message);
     }
 
-    /** Pinned screen? PIN? Allowed to install? Then download, check and hand to Android's installer. */
+    /** Pinned screen? PIN? Allowed to install? Then download, check and hand to Android's installer (UpdateFlow). */
     private void startUpdate() {
-        android.app.ActivityManager activities = getSystemService(android.app.ActivityManager.class);
-        if (activities.getLockTaskModeState() != android.app.ActivityManager.LOCK_TASK_MODE_NONE) {
-            updateLine.setText("Unpin the screen first (hold Back and Recents together), then tap Update again.");
-            return;
-        }
         updating = true;
         update.setEnabled(false);
-        updateLine.setText("Checking…");
-        ExitPin.ask(this, "Updating the app needs the wall screen's exit PIN.", "Update", false, this::afterPin, this::finishUpdate);
-    }
-
-    private void afterPin() {
-        if (!getPackageManager().canRequestPackageInstalls()) {
-            // Once: Android's own switch for "allow this app to install updates". Back here afterwards.
-            finishUpdate("Turn on \"Allow from this source\" for HomeHub, come back, and tap Update again.");
-            startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    android.net.Uri.parse("package:" + getPackageName())));
-            return;
-        }
-        updateLine.setText("Downloading the update…");
-        new Thread(() -> {
-            String problem = null;
-            try {
-                Updates.downloadAndInstall(this);
-            } catch (Updates.UpdateException error) {
-                problem = error.getMessage();
-            } catch (IOException error) {
-                problem = "The download didn't finish. Check the Wi-Fi and try again.";
-            }
-            final String shown = problem;
-            runOnUiThread(() -> finishUpdate(shown == null ? "Android will ask you to approve the update." : shown));
-        }).start();
+        UpdateFlow.start(this, updateLine::setText, this::finishUpdate);
     }
 
     private void finishUpdate(String message) {
