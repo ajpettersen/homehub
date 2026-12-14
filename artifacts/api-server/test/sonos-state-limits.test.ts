@@ -53,12 +53,17 @@ try {
   assert.ok(events.some(event => event.event === "sonos_state" && event.outcome === "rate_limited" && event.kept === "last"), "logged with a code");
   assert.equal(events.filter(event => event.event === "sonos_state").length, 1, "once a minute, not every poll");
 
-  // A restart (nothing kept) while rate limited: the relay's rooms stand in.
+  // A restart (nothing kept) while rate limited. Before the relay's first poll: nothing stands in.
   forgetSonosCache(42);
   resetRelays();
-  void relayPoll(42, 9, [{ uuid: SPORT, name: "Sport Court" }, { uuid: SPORT2, name: "Sport Court 2" }], [], { waitMs: 1 });
   fakeState.rateLimit = 50;
+  const early = await getSonosState(42, config, store);
+  assert.deepEqual(early.rooms, []);
+  assert.equal(events.filter(event => event.event === "sonos_state" && event.householdId === 42).at(-1)?.kept, "none");
+  // The relay polls again (it sends its rooms on every poll): its rooms stand in, and the log says so at once.
+  void relayPoll(42, 9, [{ uuid: SPORT, name: "Sport Court" }, { uuid: SPORT2, name: "Sport Court 2" }], [], { waitMs: 1 });
   const cold = await getSonosState(42, config, store);
+  assert.equal(events.filter(event => event.event === "sonos_state" && event.householdId === 42).at(-1)?.kept, "relay", "logged when it changes, not a minute later");
   assert.equal(cold.error?.problem, "rate_limited");
   assert.deepEqual(cold.rooms.map(room => room.id).sort(), [SPORT, SPORT2], "the relay's rooms, by Sonos player id");
   assert.equal(cold.groups.length, 2);

@@ -255,13 +255,18 @@ export function relayRoomsAsState(householdId: number): SonosState {
   };
 }
 
-/** One log line a minute per household and problem when Sonos can't be read: codes only. */
-const failureNoted = new Map<string, number>();
+/**
+ * One log line a minute per household and problem when Sonos can't be read, plus one at once whenever what
+ * stands in changes: right after a restart it's "none" until the relay's next poll (within seconds) brings
+ * its rooms, and that change must show in the logs rather than wait out the minute. Codes only.
+ */
+const failureNoted = new Map<string, { at: number; kept: string }>();
 function noteStateFailure(householdId: number, problem: string, kept: "last" | "relay" | "none"): void {
   const key = `${householdId}:${problem}`;
   const now = Date.now();
-  if (now - (failureNoted.get(key) ?? 0) < 60_000) return;
-  failureNoted.set(key, now);
+  const last = failureNoted.get(key);
+  if (last && last.kept === kept && now - last.at < 60_000) return;
+  failureNoted.set(key, { at: now, kept });
   reportSpeakerEvent({ event: "sonos_state", householdId, outcome: problem, kept });
 }
 
