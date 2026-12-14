@@ -230,7 +230,7 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
         <span className="flex h-7 w-7 shrink-0 items-center justify-center"><TickerGlyph icon={item.icon} /></span>
         <span className={`whitespace-nowrap ${KIOSK_TEXT.rowCompact}`}>{item.text}</span>
         {/* The dot is part of the line's button, so the whole strip is tappable. */}
-        <span aria-hidden className="ml-5 mr-4 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-40" />
+        <span aria-hidden className="ml-2.5 mr-4 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-40" />
       </button>
     </span>
   ));
