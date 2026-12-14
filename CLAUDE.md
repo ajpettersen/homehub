@@ -971,6 +971,40 @@ report afterwards. New wall-screen powers, privacy trade-offs, destructive
 or non-additive database changes, anything that could lock someone out,
 and anything a reviewer calls the owner's decision still go to him first.
 
+## Tablet heat (wall tablet's battery)
+
+The wall tablet charges all day inside a frame. The wall screen app (8 and
+later) shows its own amber banner at the warning temperature, and hands the
+page its battery reading; parents get an alert in the app
+(`lib/tabletHeat.ts` rule, `lib/tabletHeatStore.ts`, `routes/kioskTablet.ts`,
+`routes/tabletHeat.ts`, `components/kiosk/useTabletBatteryReport.ts`,
+`lib/tabletBattery.ts` on the web, `components/tablet/TabletHeat.tsx`,
+migration 0103 `kiosk_tablet_battery`). Nothing new shows on the wall screen.
+
+- **How the reading travels.** After each HomeHub page load the app posts one
+  end of a `MessageChannel` to the main frame, addressed to HomeHub's own
+  origin (`WebView.postWebMessage`; never `addJavascriptInterface`, which
+  reaches every iframe). The page takes it only from a message with no source
+  window, asks `battery` (temperature °F, percent, charging word: nothing
+  else) and sends `warn:N` back. It posts `POST /api/kiosk/tablet-battery`
+  at most once a minute: on a 1 °F change, a charging change, every 10
+  minutes, or every minute near the warning.
+- **The kiosk write route** is three checked numbers, 1 KB, one per paired
+  screen (hash of its pairing cookie) per 45 s plus 4 a minute per
+  household, answers only `{warnF, clearBelowF}`, and logs nothing about the
+  reading. Only the latest reading and the alert's state are stored.
+- **The rule.** Raised once readings stay at or above the warning (default
+  113 °F, Settings → Wall screen → Tablet heat, 104–122) for 2 minutes;
+  cleared once they stay below warning − 2 °F for 2 minutes (so one forged or
+  glitchy report can't clear a real one). Within 30 minutes of a clear it
+  needs 1 °F more; at most 6 raises a day. Activity `tablet.hot` / `tablet.ok`
+  (adults only, grouped) and a banner on Home, for parents.
+- **Voice.** "How hot is the tablet?" is a free pattern
+  (`isTabletHeatQuestion`, topic `tablet_heat`, before weather takes "hot");
+  the AI can read it as `household_info` `tablet_battery`.
+- Tests: `test:tablet-heat` (api-server), `test:tablet-battery` (web),
+  `BatteryHeatTest` (Android, CI).
+
 ## Hatch alarms (Kids → Alarms)
 
 The wall screen's summary no longer carries alarms (it never showed them;
