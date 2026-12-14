@@ -154,26 +154,41 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
   // What's in the strip, so the loop restarts only when the words (or the width) change.
   const key = items.map(item => `${item.id}\u0000${item.text}`).join("\u0001");
 
-  // A half must cover the strip, or a short list leaves a gap before it comes round again.
+  // Measured widths, kept current: a resized strip, or a late web font making the words wider or narrower,
+  // re-measures, so the loop always moves by exactly one half (else it jumps at the loop point).
+  const [halfWidth, setHalfWidth] = useState(0);
   useLayoutEffect(() => {
     const measure = () => {
-      const width = strip.current?.clientWidth ?? 0;
-      const halfWidth = half.current?.scrollWidth ?? 0;
-      if (!width || !halfWidth) return;
-      setRepeats(current => crawlRepeats(halfWidth / current, width));
+      const width = strip.current?.getBoundingClientRect().width ?? 0;
+      const measured = half.current?.getBoundingClientRect().width ?? 0;
+      if (!width || !measured) return;
+      setHalfWidth(measured);
+      // A half must cover the strip, or a short list leaves a gap before it comes round again.
+      setRepeats(current => crawlRepeats(measured / current, width));
     };
     measure();
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     if (strip.current) observer?.observe(strip.current);
+    if (half.current) observer?.observe(half.current);
+    void document.fonts?.ready.then(measure);
     return () => observer?.disconnect();
-  }, [key]);
+  }, [key, repeats]);
+
+  // Slower while the wall screen is dark: follows the root's "dark" class as it changes at sunset.
+  const [night, setNight] = useState(false);
+  useEffect(() => {
+    const root = strip.current?.closest("[data-kiosk-root]") ?? document.documentElement;
+    const read = () => setNight(!!strip.current?.closest(".dark"));
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    return () => observer.disconnect();
+  }, []);
 
   // One transform animation over exactly one half: the compositor runs it, so nothing happens per frame here.
   useLayoutEffect(() => {
     const node = track.current;
-    const halfWidth = half.current?.scrollWidth ?? 0;
     if (!node || !halfWidth || typeof node.animate !== "function") return;
-    const night = !!strip.current?.closest(".dark");
     const duration = crawlDurationMs(halfWidth, night ? CRAWL_NIGHT_PX_PER_S : CRAWL_PX_PER_S);
     if (!duration) return;
     // Carry on from where the old loop was, in pixels.
@@ -191,7 +206,7 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
     next.currentTime = crawlResumeAt(offset, halfWidth, duration);
     if (isOpen.current) next.pause();
     animation.current = next;
-  }, [key, repeats]);
+  }, [halfWidth, night]);
   useEffect(() => () => { animation.current?.cancel(); animation.current = null; }, []);
 
   // A tap pauses it where it is; closing the card carries on.
@@ -210,12 +225,13 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
         aria-hidden={hiddenCopy || undefined}
         aria-label={hiddenCopy ? undefined : `${item.text}. Tap for more.`}
         onClick={() => setOpen(item)}
-        className="flex h-full shrink-0 items-center gap-2.5 px-1 text-left"
+        className="flex h-full shrink-0 items-center gap-2.5 pl-1 text-left"
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center"><TickerGlyph icon={item.icon} /></span>
         <span className={`whitespace-nowrap ${KIOSK_TEXT.rowCompact}`}>{item.text}</span>
+        {/* The dot is part of the line's button, so the whole strip is tappable. */}
+        <span aria-hidden className="ml-5 mr-4 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-40" />
       </button>
-      <span aria-hidden className="mx-5 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-40" />
     </span>
   ));
   const halfContent = (hiddenCopy: boolean) => Array.from({ length: repeats }, (_, round) => copy(hiddenCopy || round > 0, round));
@@ -231,8 +247,8 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
         data-kiosk-ticker="crawl"
       >
         <div ref={track} className="flex h-full w-max items-center" style={{ willChange: "transform" }}>
-          <div ref={half} className="flex h-full shrink-0 items-center pl-4">{halfContent(false)}</div>
-          <div aria-hidden className="flex h-full shrink-0 items-center pl-4">{halfContent(true)}</div>
+          <div ref={half} className="flex h-full shrink-0 items-center">{halfContent(false)}</div>
+          <div aria-hidden className="flex h-full shrink-0 items-center">{halfContent(true)}</div>
         </div>
       </div>
       {open && <TickerDetail item={open} onClose={close} />}
