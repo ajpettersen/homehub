@@ -76,7 +76,7 @@ own. Things to know:
   is true only for emails imported from Clerk. The bootstrap owner
   (`HOMEHUB_BOOTSTRAP_EMAIL`) needs a verified email, or a database with no
   household admin yet. Forgotten passwords are handled by a household admin
-  making a single-use, 7-day link (Settings → Household Roles & Access), or by
+  making a single-use, 7-day link (Settings → Family & people → Sign-in & access), or by
   `pnpm --filter @workspace/api-server run auth password-link <email>`
   (prefix `railway run --service homehub` for production).
 - `auth import-clerk-users` copied existing people's emails and names out of
@@ -2228,6 +2228,34 @@ screen.
   hear project titles and steps (never notes): the owner chose to keep that
   (2026-12-13), as with guest dates.
 
+## Settings page (`/settings`)
+
+Drawn entirely from `components/settings/settingsRegistry.tsx`: add a
+section as one entry there, never in `pages/Settings.tsx`.
+
+- **Groups**: Family & people, Kids, Wall screen (with small headings: Start
+  here, What it shows, How it looks, The tablet; a section's `subgroup`),
+  Voice, Calendars & weather, Music, Kitchen, Home & devices (id still
+  `connections`), You & this device (id `account`), Advanced. Never rename a
+  group or section id; moving a section to another group is safe, since
+  `/settings/<old group>#<id>` is sent on to the new one. Titles in sentence
+  case, descriptions one plain line.
+- **Search** (`lib/settingsSearch.ts`, test `test:settings-search`) runs in
+  the browser over titles, descriptions, keywords and each section's
+  `items`: single settings, whose `find` text (else label) is highlighted
+  when picked. If that text isn't on the page, the whole section lights up,
+  so keep `find` equal to a visible label when you rename one.
+- **"Not set up yet"** (`components/settings/SettingsSuggestions.tsx`,
+  `GET /api/settings/suggestions`, `lib/settingsSuggestions.ts`): yes/no
+  facts from HomeHub's own tables only (never a provider call, never a
+  link, name or code); admin-only suggestions only for admins, cleaners
+  get none, kid ones only with a child in the family. "push" is this
+  device's notifications, checked in the browser without registering
+  anything. Hiding one is per person (`settings_suggestion_dismissals`,
+  migration 0107; localStorage until it's applied). A new suggestion is an
+  id in `SUGGESTION_IDS` (server), a fact in `loadHouseholdSetupFacts`, and
+  an entry in `SUGGESTIONS` (web). Test: `test:settings-suggestions`.
+
 ## Data model gotchas
 
 - **Duplicate family members.** Before 2026-12-11 the first owner's sign-in
@@ -2308,6 +2336,4 @@ screen.
 
 - The frontend ships as a single ~1MB JS bundle (no code-splitting) and
   `Kitchen.tsx` is 2,500+ lines. Nothing urgent, but worth splitting if it
-  becomes a real pain point. (`Settings.tsx` was split: it now only lists the
-  sections, grouped by `SETTINGS_GROUPS`; each group's pieces live in
-  `components/settings/`. Add a section as one entry in its group.)
+  becomes a real pain point. (`Settings.tsx` was split: see "Settings page" above.)
