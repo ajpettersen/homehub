@@ -9,7 +9,10 @@ import {
   MAX_SPORTS,
   RANK,
   calmItems,
+  cutAtWord,
   finishItems,
+  firstSentence,
+  fitLine,
   type RankedItem,
   firstSnow,
   holidaysIn,
@@ -277,7 +280,7 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
     { id: "d", kind: "family", icon: "note", text: "newer", detail: null, rank: 35, at: 9 },
   ]);
   assert.deepEqual(items.map(i => i.id), ["b", "d", "c", "a"]);
-  assert.ok(items[2].text.length <= 90 && items[2].detail!.length <= 240);
+  assert.ok(items[2].text.length <= 200 && items[2].detail!.length <= 240);
   assert.ok(!("rank" in items[0]));
 }
 
@@ -389,6 +392,33 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   resetSportsNews();
   assert.deepEqual(await sportsNews([], { moderate: async () => false, fetchNews: async () => null }), []);
   resetSportsNews();
+}
+
+// ── whole lines in the crawl (2026-12-14: "This is getting cut off") ─────────
+{
+  const apollo = "Upon completing the third extra-vehicular activity of Apollo 17, Americans Gene Cernan and Harrison Schmitt became the last people to walk on the Moon.";
+  // The line that was cut to "…Ame…" now shows whole.
+  const line = `On this day in 1972: ${apollo}`;
+  assert.equal(finishItems([{ id: "h", kind: "fun", icon: "history", text: line, detail: null, rank: 90, at: 0 }])[0].text, line);
+  // First sentence only for on-this-day; abbreviations aren't ends.
+  assert.equal(firstSentence("The U.S. launched Explorer 1. It found the Van Allen belts."), "The U.S. launched Explorer 1.");
+  assert.equal(firstSentence("Dr. Seuss published a book about a cat in a hat. It sold well."), "Dr. Seuss published a book about a cat in a hat.");
+  assert.equal(firstSentence("No sentence end here"), "No sentence end here");
+  const history = await funItems("2026-12-14", { onThisDay: async () => ({ year: 1911, text: "Roald Amundsen's team reached the South Pole. They beat Scott's team by five weeks." }) });
+  assert.equal(history.find(i => i.icon === "history")!.text, "On this day in 1911: Roald Amundsen's team reached the South Pole.");
+  assert.ok(history.find(i => i.icon === "history")!.detail!.includes("five weeks")); // the whole entry on tap
+  // Too long: whole sentences that fit, else a whole word, never mid-word.
+  const long = `${"The team skated hard in the first period and scored twice. ".repeat(5)}`.trim();
+  const fitted = fitLine(long);
+  assert.ok(fitted.length <= 200 && fitted.endsWith("twice."));
+  const words = "word ".repeat(60).trim();
+  const cut = fitLine(words);
+  assert.ok(cut.length <= 200 && cut.endsWith("word…"), cut);
+  assert.equal(cutAtWord("Americans Gene Cernan", 14), "Americans…");
+  assert.equal(cutAtWord("x".repeat(30), 10), `${"x".repeat(9)}…`);
+  // finishItems never cuts mid-word either.
+  const finished = finishItems([{ id: "w", kind: "fun", icon: "fact", text: words, detail: null, rank: 90, at: 0 }])[0].text;
+  assert.ok(/word…$/.test(finished) && finished.length <= 200);
 }
 
 console.log("kiosk ticker tests passed");
