@@ -15,10 +15,19 @@ export const REPICK_EVERY_MS = 10 * 60_000;
 /** The most systems read in one look (an account with more is unusual). */
 export const MAX_HOUSEHOLDS = 6;
 
+/**
+ * "The stored system is gone" counts only when two looks at least this far apart both say so, so one
+ * odd `/households` answer (just after an outage) can never move the wall screen to another house.
+ */
+export const GONE_CONFIRM_MS = 3 * 60_000;
+
 const lastLook = new Map<number, number>();
+/** When a look first found the stored system missing from the account (keyed by household and system). */
+const goneSince = new Map<number, { system: string; at: number }>();
 
 export function forgetHouseholdPick(householdId: number): void {
   lastLook.delete(householdId);
+  goneSince.delete(householdId);
 }
 
 export interface HouseholdChoice {
@@ -40,7 +49,10 @@ export async function pickHouseholdWithRooms(
   report: (info: { event: string; householdId: number } & Record<string, string | number | boolean | null>) => void = () => {},
 ): Promise<HouseholdChoice | null> {
   const last = lastLook.get(householdId);
-  if (last !== undefined && now - last < REPICK_EVERY_MS) return null;
+  const pendingGone = goneSince.get(householdId);
+  // A system seen missing once is looked at again sooner, to confirm it (or forget it).
+  const wait = pendingGone?.system === current ? GONE_CONFIRM_MS : REPICK_EVERY_MS;
+  if (last !== undefined && now - last < wait) return null;
   lastLook.set(householdId, now);
   try {
     const body = await session.request("GET", "/households") as { households?: unknown } | null;
@@ -48,7 +60,13 @@ export async function pickHouseholdWithRooms(
       .map(item => (item as { id?: unknown } | null)?.id)
       .filter((id): id is string => typeof id === "string" && SONOS_ID.test(id));
     // The stored system no longer on the account (reset, or speakers moved to a new system): any other is better.
-    const storedGone = !all.includes(current);
+    const missing = !all.includes(current);
+    const earlier = goneSince.get(householdId);
+    // A mark from long ago (the system came back, or looks stopped) is no confirmation: start over.
+    if (!missing || earlier?.system !== current || now - earlier.at > GONE_CONFIRM_MS + REPICK_EVERY_MS) goneSince.delete(householdId);
+    if (missing && !goneSince.has(householdId)) goneSince.set(householdId, { system: current, at: now });
+    const seenSince = goneSince.get(householdId)?.at ?? now;
+    const storedGone = missing && now - seenSince >= GONE_CONFIRM_MS;
     const ids = all.filter(id => id !== current).slice(0, MAX_HOUSEHOLDS);
     const seen = await Promise.all(ids.map(async id => {
       try {
@@ -70,13 +88,14 @@ export async function pickHouseholdWithRooms(
     report({
       event: "sonos_household",
       householdId,
-      outcome: clear ? "switched" : best ? "not_clear" : "none_better",
-      households: all.length + (storedGone ? 1 : 0),
+      outcome: clear ? "switched" : best && missing && !storedGone ? "gone_once" : best ? "not_clear" : "none_better",
+      households: all.length + (missing ? 1 : 0),
       withRooms: withRooms.length,
       rooms: best?.rooms.length ?? 0,
       relayMatch,
       storedGone,
     });
+    if (clear) goneSince.delete(householdId);
     return clear ? best : null;
   } catch (error) {
     report({ event: "sonos_household", householdId, outcome: "failed", err: error instanceof Error ? error.name : "error" });
