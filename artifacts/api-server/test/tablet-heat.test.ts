@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CLEAR_GAP_F, DEFAULT_WARN_F, HOT_GAP_MS, MAX_RAISES_PER_DAY, REARM_MS, SUSTAIN_MS, clearBelowF, clearForNewWarning, evaluateTabletHeat,
+  CLEAR_GAP_F, DEFAULT_WARN_F, HOT_GAP_MS, MAX_RAISES_PER_DAY, REARM_MS, SUSTAIN_MS, SUSTAIN_SLACK_MS, clearBelowF, clearForNewWarning, evaluateTabletHeat,
   formatTabletHeat, heatBand, parseBatteryReport, parseWarnF, tabletHeatReply, takeReportSlot, type HeatState,
 } from "../src/lib/tabletHeat";
 import { isTabletHeatQuestion, normalizeTranscript, parseVoiceCommand, voiceNeedsAi } from "../src/lib/voiceCommands";
@@ -48,6 +48,12 @@ let r = evaluateTabletHeat(s, 115, SUSTAIN_MS);
 assert.equal(r.raised, true);
 assert.equal(r.alertPeakF, 115);
 s = step(s, 115, SUSTAIN_MS);
+
+// Reports about a minute apart, a little early, still count as two minutes (the kiosk tester saw 119.9 s).
+let early = step(cool, 114, 0);
+early = step(early, 114, 59_950);
+assert.notEqual(step(early, 114, 119_900).alertStartedAt, null);
+assert.equal(step(step(cool, 114, 0), 114, SUSTAIN_MS - SUSTAIN_SLACK_MS - 1).alertStartedAt, null);
 
 // Dipping below the warning restarts the wait.
 let d = step(cool, 113, 0);
@@ -134,6 +140,10 @@ assert.equal(tabletHeatReply(reading(108), 113, now), "The tablet's battery is 1
 assert.equal(tabletHeatReply(reading(115), 113, now), "The tablet's battery is 115 degrees. That's too hot: check the airflow behind the frame.");
 assert.equal(tabletHeatReply(reading(99, 45 * MIN), 113, now), "The last reading, 45 minutes ago, had the tablet's battery at 99 degrees. That's fine.");
 assert.match(tabletHeatReply(null, 113, now), /don't have a temperature from the tablet/);
+// While the parents' alert is still up, a cooling tablet isn't called "fine".
+assert.equal(tabletHeatReply(reading(105), 113, now, true), "The tablet's battery is 105 degrees. It's cooling down; the heat alert clears once it stays below 111 degrees.");
+assert.match(tabletHeatReply(reading(115), 113, now, true), /too hot/);
+assert.match(formatTabletHeat(reading(105), 113, now, true), /heat alert is up until it stays below 111°F\.$/);
 assert.equal(formatTabletHeat(reading(101), 113, now), "Wall tablet battery: 101°F (fine), warning at 113°F, read just now, 100% charged, charging.");
 assert.match(formatTabletHeat({ ...reading(114), charging: "not_charging" }, 113, now), /114°F \(too hot\).*not charging\.$/);
 

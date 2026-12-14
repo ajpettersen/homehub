@@ -22,6 +22,8 @@ export const WARN_RANGE_F: [number, number] = [104, 122];
 /** The alert (and the tablet's banner) clears below warning − this. */
 export const CLEAR_GAP_F = 2;
 export const SUSTAIN_MS = 2 * 60_000;
+/** Reports come about a minute apart, give or take; this much early still counts as two minutes. */
+export const SUSTAIN_SLACK_MS = 10_000;
 export const REARM_MS = 30 * 60_000;
 export const REARM_MARGIN_F = 1;
 export const MAX_RAISES_PER_DAY = 6;
@@ -147,7 +149,7 @@ export function evaluateTabletHeat(state: HeatState, temperatureF: number, now: 
       const continuous = state.coolSince !== null && state.reportedAt !== null && now - state.reportedAt <= HOT_GAP_MS;
       const coolSince = continuous && state.coolSince !== null ? state.coolSince : now;
       result.coolSince = coolSince;
-      if (now - coolSince >= SUSTAIN_MS) {
+      if (now - coolSince >= SUSTAIN_MS - SUSTAIN_SLACK_MS) {
         result.coolSince = null;
         result.alertStartedAt = null;
         result.alertPeakF = null;
@@ -163,7 +165,7 @@ export function evaluateTabletHeat(state: HeatState, temperatureF: number, now: 
   const rearming = state.alertClearedAt !== null && now - state.alertClearedAt < REARM_MS;
   const needed = warnF + (rearming ? REARM_MARGIN_F : 0);
   const capped = (state.raisesToday ?? 0) >= MAX_RAISES_PER_DAY;
-  if (!capped && result.hotSince !== null && temperatureF >= needed && now - result.hotSince >= SUSTAIN_MS) {
+  if (!capped && result.hotSince !== null && temperatureF >= needed && now - result.hotSince >= SUSTAIN_MS - SUSTAIN_SLACK_MS) {
     result.alertStartedAt = now;
     result.alertPeakF = temperatureF;
     result.raised = true;
@@ -206,19 +208,21 @@ function age(ms: number): string {
 }
 
 /** "How hot is the tablet?": the battery's temperature and whether that's fine, warm or too hot. */
-export function tabletHeatReply(reading: TabletReading | null, warnF: number, now: number): string {
+export function tabletHeatReply(reading: TabletReading | null, warnF: number, now: number, alertUp = false): string {
   if (!reading) return "I don't have a temperature from the tablet yet. It comes from the HomeHub wall screen app.";
   const degrees = Math.round(reading.temperatureF);
   const old = now - reading.reportedAt > FRESH_MS;
   const lead = old ? `The last reading, ${age(now - reading.reportedAt)}, had the tablet's battery at ${degrees} degrees` : `The tablet's battery is ${degrees} degrees`;
   const band = heatBand(reading.temperatureF, warnF);
   if (band === "hot") return `${lead}. That's too hot: check the airflow behind the frame.`;
+  // The parents' alert is still up: say so rather than "fine" while it cools.
+  if (alertUp) return `${lead}. It's cooling down; the heat alert clears once it stays below ${clearBelowF(warnF)} degrees.`;
   if (band === "warm") return `${lead}. That's warm, but fine.`;
   return `${lead}. That's fine.`;
 }
 
 /** The same, as quoted data for the voice model. */
-export function formatTabletHeat(reading: TabletReading | null, warnF: number, now: number): string {
+export function formatTabletHeat(reading: TabletReading | null, warnF: number, now: number, alertUp = false): string {
   if (!reading) return "No reading from the wall tablet yet (it comes from the HomeHub wall screen app).";
   const parts = [
     `Wall tablet battery: ${Math.round(reading.temperatureF)}°F (${heatBand(reading.temperatureF, warnF) === "hot" ? "too hot" : heatBand(reading.temperatureF, warnF)})`,
@@ -227,5 +231,6 @@ export function formatTabletHeat(reading: TabletReading | null, warnF: number, n
   ];
   if (reading.percent !== null) parts.push(`${reading.percent}% charged`);
   if (reading.charging) parts.push(reading.charging.replace("_", " "));
+  if (alertUp) parts.push(`the parents' heat alert is up until it stays below ${clearBelowF(warnF)}°F`);
   return `${parts.join(", ")}.`;
 }

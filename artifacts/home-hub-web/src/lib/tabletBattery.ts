@@ -32,7 +32,8 @@ export function readBridge(raw: unknown): BatteryReading | null {
 }
 
 export const CHECK_EVERY_MS = 60_000;
-export const MIN_GAP_MS = 60_000;
+// A little under the minute between checks, so a check that runs a few ms early still sends.
+export const MIN_GAP_MS = 50_000;
 export const STEADY_EVERY_MS = 10 * 60_000;
 export const CHANGE_F = 1;
 /** Within this much under the warning (the clear point and up), report every minute so the alert can start and end on time. */
@@ -44,18 +45,24 @@ export interface LastReport {
 }
 
 /**
- * Whether to send this reading: never twice within a minute; otherwise when
+ * Whether to send this reading: never twice within MIN_GAP_MS; otherwise when
  * it's the first, the temperature moved by 1 °F or more, charging changed,
- * 10 minutes passed, or it's near or over the warning temperature.
+ * 10 minutes passed, it's near or over the warning temperature, or the
+ * parents' alert is up (so it clears as soon as the tablet has cooled).
  */
-export function shouldReport(last: LastReport | null, reading: BatteryReading, now: number, warnF: number): boolean {
+export function shouldReport(last: LastReport | null, reading: BatteryReading, now: number, warnF: number, alertUp = false): boolean {
   if (!last) return true;
   const gap = now - last.at;
   if (gap < MIN_GAP_MS) return false;
   if (Math.abs(reading.temperatureF - last.reading.temperatureF) >= CHANGE_F) return true;
   if (reading.charging !== last.reading.charging) return true;
-  if (gap >= STEADY_EVERY_MS) return true;
+  if (gap >= STEADY_EVERY_MS || alertUp) return true;
   return reading.temperatureF >= warnF - NEAR_WARNING_F;
+}
+
+/** Whether the server's answer says the parents' heat alert is up. */
+export function alertUpFrom(body: unknown): boolean {
+  return (body as { alertUp?: unknown } | null)?.alertUp === true;
 }
 
 /** The warning temperature from the server's answer, if it's a sensible one. */

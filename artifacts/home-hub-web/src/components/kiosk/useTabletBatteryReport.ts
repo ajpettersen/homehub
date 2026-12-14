@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { isWallScreenApp } from "@/lib/wallScreen";
-import { CHECK_EVERY_MS, appChannelOffer, readBridge, shouldReport, warnFrom, type LastReport } from "@/lib/tabletBattery";
+import { CHECK_EVERY_MS, alertUpFrom, appChannelOffer, readBridge, shouldReport, warnFrom, type LastReport } from "@/lib/tabletBattery";
 
 // Reads the wall tablet's battery from the HomeHub wall screen app and reports
 // it (rules in lib/tabletBattery.ts), and passes the parents' warning
@@ -46,6 +46,7 @@ export function useTabletBatteryReport(paired: boolean) {
     if (!paired || !isWallScreenApp()) return;
     let last: LastReport | null = null;
     let warnF = 113;
+    let alertUp = false;
     let told: number | null = null;
     let sending = false;
     const check = async () => {
@@ -54,7 +55,7 @@ export function useTabletBatteryReport(paired: boolean) {
       try {
         const reading = readBridge(await askBattery());
         const now = Date.now();
-        if (!reading || !shouldReport(last, reading, now, warnF)) return;
+        if (!reading || !shouldReport(last, reading, now, warnF, alertUp)) return;
         // Counted as sent either way, so a failing server is asked at most once a minute.
         last = { at: now, reading };
         const response = await fetch("/api/kiosk/tablet-battery", {
@@ -64,7 +65,9 @@ export function useTabletBatteryReport(paired: boolean) {
           cache: "no-store",
         });
         if (!response.ok) return;
-        const next = warnFrom(await response.json().catch(() => null));
+        const body = await response.json().catch(() => null);
+        alertUp = alertUpFrom(body);
+        const next = warnFrom(body);
         if (next !== null) {
           warnF = next;
           if (told !== next && channel) {

@@ -82,7 +82,7 @@ function columns(result: HeatResult) {
 const degrees = (value: number) => `${Math.round(value)}°F`;
 
 /** Saves a report, applies the alert rule and records Activity when the alert starts or ends. Returns the warning temperature. */
-export async function saveBatteryReport(householdId: number, report: BatteryReport, now = Date.now()): Promise<{ warnF: number; saved: boolean }> {
+export async function saveBatteryReport(householdId: number, report: BatteryReport, now = Date.now()): Promise<{ warnF: number; saved: boolean; alertUp: boolean }> {
   let outcome: { warnF: number; result: HeatResult };
   try {
     outcome = await db.transaction(async tx => {
@@ -101,7 +101,7 @@ export async function saveBatteryReport(householdId: number, report: BatteryRepo
       return { warnF: state.warnF, result };
     });
   } catch (err) {
-    if (isMissingTable(err)) return { warnF: DEFAULT_WARN_F, saved: false };
+    if (isMissingTable(err)) return { warnF: DEFAULT_WARN_F, saved: false, alertUp: false };
     throw err;
   }
   // Outside the transaction, after it succeeded (recordActivity never throws).
@@ -113,7 +113,7 @@ export async function saveBatteryReport(householdId: number, report: BatteryRepo
   } else if (outcome.result.cleared) {
     await recordActivity({ householdId, kind: "tablet.ok", actor: TABLET_ACTOR, target: null, detail: degrees(report.temperatureF), groupKey: "tablet" });
   }
-  return { warnF: outcome.warnF, saved: true };
+  return { warnF: outcome.warnF, saved: true, alertUp: outcome.result.alertStartedAt !== null };
 }
 
 /** A parent's new warning temperature. An alert already below the new clear point goes away. */

@@ -10,7 +10,8 @@ import { saveBatteryReport } from "../lib/tabletHeatStore";
 // parents see in the app (lib/tabletHeat.ts). JSON only, 1 KB (app.ts), three
 // checked numbers, at most one accepted per paired screen every 45 s and 4 a
 // minute per household, and the
-// answer is only the warning temperature for the tablet's own banner.
+// answer is only the warning temperature for the tablet's own banner and
+// whether the alert is up (so the page reports every minute until it clears).
 // Nothing is logged about the reading.
 
 const router = Router();
@@ -30,8 +31,9 @@ router.post("/kiosk/tablet-battery", requireKioskPairing, async (req, res) => {
     return;
   }
   try {
-    const { warnF } = await saveBatteryReport(scope.householdId, report);
-    res.json({ warnF, clearBelowF: clearBelowF(warnF) });
+    const { warnF, alertUp } = await saveBatteryReport(scope.householdId, report);
+    // alertUp: the page keeps reporting every minute while it's up, so it clears on time.
+    res.json({ warnF, clearBelowF: clearBelowF(warnF), alertUp });
   } catch (err) {
     // The slot stays used: a failing database isn't asked again sooner.
     req.log.warn({ reason: err instanceof Error ? err.name : "unknown" }, "Tablet battery report failed");

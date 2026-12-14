@@ -1,6 +1,6 @@
 // The wall tablet's battery report from the page (src/lib/tabletBattery.ts).
 import assert from "node:assert/strict";
-const { appChannelOffer, readBridge, shouldReport, warnFrom, MIN_GAP_MS, STEADY_EVERY_MS } = await import("../src/lib/tabletBattery.ts");
+const { alertUpFrom, appChannelOffer, readBridge, shouldReport, warnFrom, MIN_GAP_MS, STEADY_EVERY_MS } = await import("../src/lib/tabletBattery.ts");
 
 // What the app's bridge hands over.
 assert.deepEqual(readBridge('{"temperatureF":97.34,"percent":100,"charging":"charging"}'), { temperatureF: 97.3, percent: 100, charging: "charging" });
@@ -24,6 +24,16 @@ assert.equal(shouldReport(hot, r(113), at(1), 113), true);
 assert.equal(shouldReport({ at: 0, reading: r(111) }, r(111), at(1), 113), true, "at the clear point");
 assert.equal(shouldReport({ at: 0, reading: r(110.5) }, r(110.5), at(1), 113), false);
 assert.equal(shouldReport({ at: 0, reading: r(106) }, r(106), at(1), 108), true, "a parent's lower warning");
+
+// The checks run every minute: one that lands a few ms early still sends (the kiosk tester saw 59,9xx ms gaps).
+assert.equal(shouldReport(hot, r(113), 59_950, 113), true);
+// While the parents' alert is up, every minute even when steady and cool, so it clears on time.
+const cooling = { at: 0, reading: r(105) };
+assert.equal(shouldReport(cooling, r(105), at(1), 113), false);
+assert.equal(shouldReport(cooling, r(105), at(1), 113, true), true);
+assert.equal(alertUpFrom({ warnF: 113, clearBelowF: 111, alertUp: true }), true);
+assert.equal(alertUpFrom({ warnF: 113, alertUp: "yes" }), false);
+assert.equal(alertUpFrom(null), false);
 
 assert.equal(warnFrom({ warnF: 110, clearBelowF: 108 }), 110);
 for (const bad of [null, {}, { warnF: "110" }, { warnF: 99 }, { warnF: 130 }, { warnF: 110.5 }]) assert.equal(warnFrom(bad), null);

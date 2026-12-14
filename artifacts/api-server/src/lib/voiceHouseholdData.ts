@@ -208,7 +208,7 @@ export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopi
     case "projects": return formatProjects(await houseProjectsForVoice(scope.householdId), today);
     case "tablet_battery": {
       const heat = await getTabletHeat(scope.householdId);
-      return formatTabletHeat(heat.reading, heat.warnF, Date.now());
+      return formatTabletHeat(heat.reading, heat.warnF, Date.now(), heat.alert !== null);
     }
     case "routines": {
       const routines = await kioskRoutines(db, scope.householdId, today);
