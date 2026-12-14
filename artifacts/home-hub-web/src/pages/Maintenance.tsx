@@ -867,9 +867,11 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
         </div>
       )}
 
-      {/* Property tabs and Actions */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex gap-2">
+      {/* Property tabs and Actions: one row when they fit; otherwise the
+          actions move under the properties as a group. Names never break,
+          and a long list of properties scrolls sideways instead of wrapping. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="-m-1 flex min-w-0 max-w-[calc(100%+0.5rem)] gap-2 overflow-x-auto p-1">
           {(properties ?? []).map(prop => {
             const key = prop.id;
             const label = prop.name;
@@ -879,7 +881,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
               <button
                 key={key}
                 onClick={() => { setActivePropertyId(key); setCategoryFilter("all"); setAdding(false); setEditingTaskId(null); }}
-                className={`flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-sm transition-all border-2 ${
+                className={`flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap px-4 py-2 rounded-xl font-bold text-sm transition-all border-2 ${
                   currentProperty?.id === key
                     ? "bg-card border-primary/40 text-foreground shadow-md"
                     : "border-border text-muted-foreground hover:border-border/80 hover:text-foreground"
@@ -887,7 +889,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
               >
                 {label}
                 {urgent > 0 && (
-                  <span className="w-5 h-5 rounded-full bg-amber-500 text-white text-xs font-bold flex items-center justify-center">
+                  <span className="w-5 h-5 shrink-0 rounded-full bg-amber-500 text-white text-xs font-bold flex items-center justify-center">
                     {urgent}
                   </span>
                 )}
@@ -895,11 +897,11 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
             );
           })}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
           {isParent && currentProperty && !shortList && <QuickSetupButton part="home" propertyId={currentProperty.id} />}
-          {currentProperty && <button onClick={() => setSuggesting(true)} className="flex items-center gap-2 rounded-xl border-2 border-primary/30 bg-primary/5 px-5 py-2.5 font-bold text-primary hover:bg-primary/10"><Sparkles className="h-5 w-5" /> Suggest maintenance</button>}
-          {currentProperty && <button onClick={() => setBulkAdding(true)} className="flex items-center gap-2 rounded-xl border-2 border-border px-5 py-2.5 font-bold hover:bg-muted"><Plus className="h-5 w-5" /> Add many</button>}
-          {!adding && <button onClick={() => setAdding(true)} className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-foreground text-background font-bold hover:bg-foreground/90 transition-colors shadow-md"><Plus className="w-5 h-5" /> Add Task</button>}
+          {currentProperty && <button onClick={() => setSuggesting(true)} className="flex min-h-11 grow items-center justify-center gap-2 whitespace-nowrap rounded-xl border-2 border-primary/30 bg-primary/5 px-3.5 py-2 text-sm font-bold text-primary hover:bg-primary/10"><Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" /> Suggest maintenance</button>}
+          {currentProperty && <button onClick={() => setBulkAdding(true)} className="flex min-h-11 grow items-center justify-center gap-2 whitespace-nowrap rounded-xl border-2 border-border px-3.5 py-2 text-sm font-bold hover:bg-muted"><Plus className="h-4 w-4 shrink-0" aria-hidden="true" /> Add many</button>}
+          {!adding && <button onClick={() => setAdding(true)} className="flex min-h-11 grow items-center justify-center gap-2 whitespace-nowrap px-3.5 py-2 rounded-xl bg-foreground text-background text-sm font-bold hover:bg-foreground/90 transition-colors shadow-md"><Plus className="h-4 w-4 shrink-0" aria-hidden="true" /> Add Task</button>}
         </div>
       </div>
 
