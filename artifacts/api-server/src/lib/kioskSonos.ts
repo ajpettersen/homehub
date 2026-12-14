@@ -30,6 +30,7 @@ import { spotifySpeakerForRoom } from "./musicPlaces";
 import { forgetSpotifySpeakers, rememberSpotifySpeakers, rememberedSpeakerFor } from "./spotifySpeakerMemory";
 import { noteVoiceNames } from "./voiceVocabulary";
 import { mergeRelayGroups, noteRelayPlayModes, relayGroups } from "./sonosRelayNowPlaying";
+import { forgetSonosPlace, rememberSonosPlace } from "./lastSonosPlace";
 import { forgetSonosRooms, rememberSonosRooms } from "./voiceSonosRooms";
 
 const STATE_FRESH_MS = 3_000;
@@ -125,6 +126,12 @@ const stateCache = new Map<number, CachedState>();
 const lastGood = new Map<number, SonosState>();
 const commandTimes = new Map<number, number[]>();
 
+/** Drops only the short state cache, so the next look asks Sonos (an outage's hold stays). */
+export function forgetSonosStateCache(householdId: number): void {
+  const cached = stateCache.get(householdId);
+  if (cached && cached.failedAt === undefined) stateCache.delete(householdId);
+}
+
 export function forgetSonosCache(householdId: number): void {
   stateCache.delete(householdId);
   lastGood.delete(householdId);
@@ -181,7 +188,11 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
     noteVoiceNames(householdId, "rooms", state.rooms.map(room => room.name));
     rememberSonosRooms(householdId, state.rooms.map(room => room.name));
     // What the wall screen app's relay sees on the speakers: music it started over the home network included.
-    return { ...state, groups: mergeRelayGroups(state.groups, relayGroups(householdId)), error: null };
+    const groups = mergeRelayGroups(state.groups, relayGroups(householdId));
+    // The group playing now is where Play goes back to after a Pause (lib/lastSonosPlace.ts).
+    const playing = groups.filter(group => group.playback === "playing");
+    if (playing.length === 1) rememberSonosPlace(householdId, playing[0].roomIds);
+    return { ...state, groups, error: null };
   } catch (err) {
     const error = err instanceof SonosError ? err : new SonosError("unavailable", err instanceof Error ? err.message : "Sonos request failed");
     const keep = error.problem === "unavailable" || error.problem === "rate_limited" ? lastGood.get(householdId) : undefined;
@@ -605,6 +616,7 @@ export function forgetSpotifyWake(householdId: number): void {
 
 export function forgetRoomSpeakers(householdId: number): void {
   forgetSpotifySpeakers(householdId);
+  forgetSonosPlace(householdId);
   forgetSonosRooms(householdId);
 }
 

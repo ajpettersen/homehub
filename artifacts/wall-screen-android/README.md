@@ -125,6 +125,20 @@ reboot Android; that takes device-owner powers, which need a factory reset.
 - **Fully's "Enable Microphone Access"** doesn't matter any more. This app
   asks Android for the microphone itself.
 
+## Printing coloring pages
+
+Kids → Coloring's **Print** button opens Android's print dialog with the page
+(fitted to one portrait sheet). The app only prints HomeHub's own coloring
+pages, by id, fetched from HomeHub itself. For it to find the printer:
+
+- The printer is on the same Wi-Fi as the tablet.
+- Android Settings → Connected devices → Connection preferences → Printing →
+  **Default Print Service** is on (it handles most Wi-Fi printers; some
+  brands, like HP or Epson, print better with their own plugin from the Play
+  Store).
+- Print once by hand from the dialog to pick the printer and paper size;
+  Android remembers them.
+
 ## Updates
 
 From version 4 on, the app updates itself, with a parent's OK:

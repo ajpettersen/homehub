@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { lastSonosPlace, rememberSonosPlace } from "../lib/lastSonosPlace";
 import { forgetDuck } from "../lib/voiceDuck";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { SONOS_FAVORITE_ID, SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
@@ -37,7 +38,8 @@ router.get("/kiosk/sonos", requireKioskPairing, async (req, res) => {
   const spotify = spotifyConfig();
   if (!error && spotify) void keepRoomsReady(scope.householdId, config, sonosTokenStore, { config: spotify, store: spotifyTokenStore });
   res.set("Cache-Control", "no-store");
-  res.json({ problem: error?.problem ?? null, message: error ? sonosProblemMessage(error.problem) : null, ...state, favorites });
+  // lastRoomIds: where Play goes back to after a Pause, the same rule as the server's (lib/musicControl.ts).
+  res.json({ problem: error?.problem ?? null, message: error ? sonosProblemMessage(error.problem) : null, ...state, favorites, lastRoomIds: lastSonosPlace(scope.householdId) });
 });
 
 // Play one of the household's Sonos Favorites (or Sonos playlists) on these rooms.
@@ -95,6 +97,8 @@ router.post("/kiosk/sonos/:action", requireKioskPairing, async (req, res) => {
     await runSonosCommand(scope.householdId, command, config, sonosTokenStore, spotify ? { config: spotify, store: spotifyTokenStore } : null);
     // A volume or regroup by hand: voice mustn't later put its old volume back (only once it worked).
     if (command.kind !== "play" && command.kind !== "pause" && command.kind !== "next") forgetDuck(scope.householdId);
+    // Play or pause on a room here: that's where the screen's Play goes back to (lib/lastSonosPlace.ts).
+    if (command.kind === "play" || command.kind === "pause") rememberSonosPlace(scope.householdId, [command.roomId]);
     res.json({ ok: true });
   } catch (err) {
     const known = err instanceof SonosError ? err.problem : "unavailable";

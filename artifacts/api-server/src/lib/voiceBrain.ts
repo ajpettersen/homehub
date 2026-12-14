@@ -9,8 +9,17 @@
 // A brain only runs model rounds. Everything around it is shared and stays
 // in voiceAi.ts: the same VOICE_AI_TOOLS (each call still becomes a
 // VoiceAction through aiCallToAction and the cue-word checks), household
-// data as quoted user content, OpenAI moderation of everything said or
-// saved, caps, no retries on paid calls, no transcripts in logs.
+// data as quoted user content, the read limit, the answer-only rule after an
+// online lookup, say's kind and expects_reply, OpenAI moderation of
+// everything said or saved, caps, no retries on paid calls, no transcripts
+// in logs. test/voice-brain-parity.test.ts runs the same scripted cases
+// through both brains and compares what they did.
+//
+// Claude-only differences, all on the side of doing less: plain words
+// (no say call) get the strictest kind that fits (voiceAi.ts), a refusal or
+// any stop but a normal one never acts, and there is no refusal fallback
+// (Haiku 5.5 has none; a declined request gets the screen's fixed
+// "ask a grown-up" reply, which is what a kids' screen should say).
 import Anthropic from "@anthropic-ai/sdk";
 
 /** One tool call from a round, with its arguments parsed (null if they weren't valid JSON). */
@@ -175,6 +184,26 @@ export interface MessagesClient {
   };
 }
 
+/**
+ * Claude's output cap. Thinking counts toward it (Haiku 5.5 may think a little
+ * even at effort "low"), and a round cut off at the cap never acts, so it's
+ * roomier than OpenAI's. Only what is actually written is billed or waited for.
+ */
+export const VOICE_CLAUDE_MAX_TOKENS = 2_000;
+
+/**
+ * Added to the shared system prompt for Claude only. Tool use can't be forced
+ * on these models, and plain words lose the say tool's kind and
+ * expects_reply, so the prompt asks for say every time.
+ */
+export const CLAUDE_SAY_RULE = "Always answer by calling the say tool, never in plain text, so the screen knows the kind of reply and whether you expect an answer.";
+
+/**
+ * The stop reasons whose tool calls may run. Anything else (refusal,
+ * max_tokens, pause_turn, a reason added later) never acts.
+ */
+const ACTING_STOPS = new Set(["tool_use", "end_turn", "stop_sequence"]);
+
 export function claudeBrain(client: MessagesClient, settings: { model: ClaudeBrainModel; tools: FunctionTool[]; maxOutputTokens: number; timeoutMs: number }): VoiceBrain {
   const tools = claudeTools(settings.tools);
   return {
@@ -182,26 +211,33 @@ export function claudeBrain(client: MessagesClient, settings: { model: ClaudeBra
     model: settings.model,
     start(system, turns) {
       const messages = claudeMessages(turns);
+      // The same bytes every request, so tools + system stay one cached prefix.
+      const cachedSystem: Anthropic.Messages.TextBlockParam[] = [{ type: "text", text: `${system}\n${CLAUDE_SAY_RULE}`, cache_control: { type: "ephemeral" } }];
       return {
         async next() {
           const message = await client.messages.create({
             model: settings.model,
             max_tokens: settings.maxOutputTokens,
-            system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+            system: cachedSystem,
             tools,
-            // Forcing a tool call isn't allowed on the newer models; the prompt asks for one and strict keeps the arguments to the schema.
+            // Forcing a tool call isn't allowed on Sonnet 5.5 (and skips thinking on
+            // Haiku 5.5); the prompt asks for say, and strict keeps arguments to the schema.
             tool_choice: { type: "auto" },
-            // Voice wants the first word fast: no thinking. Haiku turns it off with
-            // "disabled", Sonnet 5.5 with "between_tools" (both at low effort).
-            thinking: settings.model === "claude-sonnet-5-5" ? { type: "between_tools" } : { type: "disabled" },
+            // No `thinking` field: both models then run adaptive thinking, and
+            // effort "low" (Haiku 5.5's default is "medium") makes it think
+            // little or not at all on simple requests. That's Anthropic's advice
+            // for latency-sensitive routes on these models, rather than
+            // turning thinking off: with it off, a model can skip a tool call it
+            // needs or write one as text, and Sonnet 5.5 refuses "disabled".
             output_config: { effort: "low" },
             messages,
           }, { timeout: settings.timeoutMs, maxRetries: 0 });
           // A refusal can cut a tool call off part-way: never run that turn's tools.
           if (message.stop_reason === "refusal") return { calls: [], text: null, refused: true };
+          // Passed back whole (thinking blocks included, unchanged) so the next round's history stays append-only.
           messages.push({ role: "assistant", content: message.content as Anthropic.Messages.ContentBlockParam[] });
-          // A tool call cut off at max_tokens may parse as a partial object: don't run it.
-          if (message.stop_reason === "max_tokens") return { calls: [], text: null, refused: false };
+          // A tool call cut off at max_tokens may parse as a partial object: don't run it. Same for any other stop.
+          if (!ACTING_STOPS.has(String(message.stop_reason))) return { calls: [], text: null, refused: false };
           const calls = message.content
             .filter((block): block is Anthropic.Messages.ToolUseBlock => block.type === "tool_use")
             .map(block => ({ id: block.id, name: block.name, args: block.input ?? null }));

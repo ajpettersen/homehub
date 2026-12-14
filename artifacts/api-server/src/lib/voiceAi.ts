@@ -678,9 +678,20 @@ export async function runVoiceAi(
     }
     const calls = step.calls;
     if (calls.length === 0) {
-      // Plain words instead of say (Claude can't be forced to call a tool):
-      // counted as a general answer, so the General questions switch still applies.
-      if (step.text) final = { reply: cleanAnswer(step.text), kind: "general" };
+      // Plain words instead of say (Claude can't be forced to call a tool, and
+      // OpenAI's path never gets here). They carry no kind, so they get the
+      // strictest one that fits: after actions worked they report them (if all
+      // failed, the results are said instead); after a
+      // read they answer from household data; otherwise they're a general
+      // answer, so the General questions switch still applies. Heard in a
+      // follow-up with nothing done, they may not have been meant for the
+      // screen at all: nothing is said, as for "not_for_me".
+      if (step.text) {
+        if (context.followUp && actions.length === 0) final = { reply: null, kind: "not_for_me" };
+        // Actions were tried and none worked: say what happened in our own words, not the model's.
+        else if (outcomes.length && actions.length === 0) final = { reply: cleanAnswer(outcomes.join(" ")), kind: "done" };
+        else final = { reply: cleanAnswer(step.text), kind: actions.length ? "done" : reads > 0 ? "household" : "general" };
+      }
       break;
     }
     // An online lookup is answer-only: nothing else in this round runs, and

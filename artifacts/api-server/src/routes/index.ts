@@ -47,6 +47,7 @@ import tabletHeatRouter from "./tabletHeat";
 import kioskRoutinesRouter from "./kioskRoutines";
 import routinesRouter from "./routines";
 import kioskRadarRouter from "./kioskRadar";
+import kioskColoringRouter from "./kioskColoring";
 import kioskClientErrorsRouter from "./kioskClientErrors";
 import babysitterRouter from "./babysitter";
 import hatchRouter from "./hatch";
@@ -84,6 +85,7 @@ router.use(kioskThermostatsRouter);
 router.use(kioskTabletRouter);
 router.use(kioskRoutinesRouter);
 router.use(kioskRadarRouter);
+router.use(kioskColoringRouter);
 router.use(kioskClientErrorsRouter);
 // The wall screen app's Sonos relay: a relay token, not a sign-in (routes/sonosRelayDevice.ts).
 router.use(sonosRelayDeviceRouter);

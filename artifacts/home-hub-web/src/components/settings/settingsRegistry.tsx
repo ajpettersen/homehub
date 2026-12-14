@@ -31,6 +31,7 @@ import { WallScreenBabysitterSection } from "@/components/settings/WallScreenBab
 import { WallScreenDisplaySection } from "@/components/settings/WallScreenDisplaySection";
 import { WallScreenTimerAlarmSection } from "@/components/settings/WallScreenTimerAlarmSection";
 import { WallScreenTabletHeatSection } from "@/components/tablet/TabletHeat";
+import { WallScreenColoringSection } from "@/components/settings/WallScreenColoringSection";
 import { WallScreenFrameSection } from "@/components/settings/WallScreenFrameSection";
 import { WallScreenNotesSection } from "@/components/settings/WallScreenNotesSection";
 import { AccountsAndAccessSection, FamilyLinkingSection, PasswordSection } from "@/components/settings/AccountsSettings";
@@ -162,6 +163,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "tablet-heat", group: "wall-screen", title: "Tablet heat", description: "Warn when the wall tablet's battery runs hot",
     keywords: ["battery", "heat", "hot", "temperature", "tablet", "overheating", "frame", "airflow"], icon: Thermometer, show: familyAdmin,
     render: () => <AccordionSection icon={<Thermometer className="w-4 h-4" />} title="Tablet heat"><WallScreenTabletHeatSection /></AccordionSection> },
+  { id: "coloring", group: "wall-screen", title: "Coloring pages", description: "Kids make coloring pages at the wall screen and print them",
+    keywords: ["coloring", "colouring", "draw", "print", "printer", "picture", "kids", "ai"], icon: Palette, show: familyAdmin,
+    render: () => <AccordionSection icon={<Palette className="w-4 h-4" />} title="Coloring pages"><WallScreenColoringSection /></AccordionSection> },
   { id: "exit-pin", group: "wall-screen", title: "Exit PIN", description: "Keeps the kids on the wall screen",
     keywords: ["pin", "lock", "leave", "exit"], icon: KeyRound, show: familyAdmin,
     render: () => <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN"><WallScreenExitPinSection /></AccordionSection> },

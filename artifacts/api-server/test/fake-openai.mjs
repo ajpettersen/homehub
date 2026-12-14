@@ -133,7 +133,7 @@ const server = createServer({ key: readFileSync(join(dir, "key.pem")), cert: rea
     const request = JSON.parse(body.toString() || "{}");
     const last = request.messages?.at(-1);
     const answeredTools = Array.isArray(last?.content) && last.content.some(block => block.type === "tool_result");
-    console.log(`messages: ${request.model}, ${request.tools?.length ?? 0} tools, thinking ${request.thinking?.type}, ${request.messages?.length} messages`);
+    console.log(`messages: ${request.model}, ${request.tools?.length ?? 0} tools, thinking ${request.thinking?.type ?? "adaptive"}, effort ${request.output_config?.effort ?? "default"}, ${request.messages?.length} messages`);
     return json(res, 200, {
       id: "msg_fake", type: "message", role: "assistant", model: request.model, stop_reason: "tool_use", stop_sequence: null,
       content: [{ type: "tool_use", id: "toolu_fake", name: "say", input: { reply: answeredTools ? "Done." : "Sure! Soccer practice is at four, so leave by three thirty.", kind: "household" } }],

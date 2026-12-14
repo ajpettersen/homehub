@@ -43,6 +43,9 @@ export type VoiceAction =
   // in the app, exactly like a kid's typed Grocery ask. Never touches a list.
   // person: the first name said, or null when nobody was named.
   | { type: "grocery.ask"; item: string; person: string | null }
+  // "Make a coloring page of a dragon playing hockey": the screen opens Kids → Coloring and asks for it
+  // there (POST /api/kiosk/coloring), with that route's own checks. The words "coloring page" must be said.
+  | { type: "coloring.make"; subject: string }
   // person: whose fantasy team was asked about ("Liam" in "how's Liam's team doing"), for topic "fantasy",
   // or whose chore points ("how many points does Emma have"), for topic "points".
   | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null; day?: "today" | "tomorrow" }
@@ -289,6 +292,33 @@ function resolveClockTime(clock: ClockTime, day: "today" | "tomorrow", nowMinute
     }
   }
   return formatHHMM((hour % 24) * 60 + clock.minute);
+}
+
+// ---------------------------------------------------------------------------
+// Coloring pages. Saying "coloring page" (or sheet/picture) is the cue; the
+// subject is whatever follows "of" / "with" ("a coloring page of a dragon"),
+// or comes before the cue ("make a dragon coloring page"). Nothing is drawn
+// here: the screen asks the coloring route, which checks the words, the
+// household's setting and the limits (lib/coloringPages.ts).
+
+export const COLORING_SUBJECT_SAID_MAX = 60;
+export const COLORING_HELP_REPLY = "Say what to draw, like \"make a coloring page of a dragon playing hockey\".";
+const COLORING_CUE = String.raw`colou?ring (?:page|sheet|picture)s?`;
+const COLORING_AFTER = new RegExp(String.raw`\b${COLORING_CUE} (?:of|with|about|showing) (.+)$`);
+const COLORING_BEFORE = new RegExp(String.raw`^(?:(?:please |can you |could you |will you |i want (?:you to )?|let's )?(?:make|draw|print|create|give|get|do)(?: me| us)? )?(?:an? |some )?(.+?) ${COLORING_CUE}(?: please)?$`);
+
+function parseColoring(text: string): VoiceAction | null {
+  if (!new RegExp(String.raw`\b${COLORING_CUE}\b`).test(text)) return null;
+  const said = COLORING_AFTER.exec(text)?.[1] ?? COLORING_BEFORE.exec(text)?.[1] ?? null;
+  const subject = said?.replace(/ please$/, "").trim() ?? "";
+  // "Make a coloring page", "a coloring page of something": nothing to draw yet.
+  if (!subject || /^(?:(?:a|an|the|some|me|us|my|our|new|another|it|that|this|something|anything|one|make|print|draw)\b ?)+$/.test(subject)) {
+    return { type: "refused", reply: COLORING_HELP_REPLY };
+  }
+  if (subject.length > COLORING_SUBJECT_SAID_MAX) {
+    return { type: "refused", reply: "That's a lot for one picture. Say it in a few words." };
+  }
+  return { type: "coloring.make", subject };
 }
 
 // ---------------------------------------------------------------------------
@@ -873,6 +903,10 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   if (/\b(and|then|also)\s+(?:then\s+|also\s+)?(set|start|delete|remove|add|cancel|stop|mark|check|remind|tell|read|clear|turn|what|what's|whats|play|pause|skip)\b/.test(text)) {
     return { type: "refused", reply: ONE_AT_A_TIME_REPLY };
   }
+
+  // Only with the words "coloring page" (or sheet/picture).
+  const coloring = parseColoring(text);
+  if (coloring) return coloring;
 
   // Before everything that reads "add …" or a name some other way; only the
   // exact "… to the grocery list" shapes count.
