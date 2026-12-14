@@ -2310,6 +2310,26 @@ wallet money, reward approvals and kids' requests. Things to know:
   `ACTIONABLE_KINDS` and `stillNeedsAction`, read from HomeHub's own
   tables only. Test: `test:activity-feed`.
 
+## Home and the sidebar (signed-in app)
+
+Tidied at the owner's ask, 2026-12-14 (`pages/Dashboard.tsx`,
+`components/layout/Shell.tsx`). Home is for making lists and seeing what
+needs a parent:
+
+- Top to bottom: banners, the greeting, quick actions
+  (`components/home/HomeQuickActions.tsx`: add to the grocery list, add a
+  to-do, new to-do list, each a small form in place), rental cleanings,
+  Activity, **Today** (`components/calendar/HomeToday.tsx`: today's events
+  only; the week is on Calendar), cabin security, Ring and the thermostat
+  tiles (he changes the temperature from them; keep them on Home).
+- No summary tiles, "On the Menu" or "Tasks & Maintenance" any more.
+  Overdue maintenance is one row under Activity's "Needs a look"
+  (`needsLook` on `HomeActivity`), from the dashboard's own count.
+- The sidebar and phone tab bar have one **Kids** entry (chores, points,
+  wallet, alarms at `/kids`); `/chores` redirects there with its query.
+  **Teams** is gone from the app's nav (the fantasy teams are a wall-screen
+  thing); `/teams` redirects to Settings → Kids → Fantasy teams.
+
 ## Connections health ("sign in again")
 
 `lib/connectionHealth.ts` reports which linked services need a parent:

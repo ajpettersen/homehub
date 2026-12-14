@@ -182,11 +182,12 @@ export function WeekGrid({ week, colors, now, today, maxPerDay, minHeight = "16r
 }
 
 /** Phones: one card per day. `fromToday` (Home) skips days already over. */
-export function DayList({ week, colors, now, today, fromToday = false }: { week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; fromToday?: boolean }) {
+export function DayList({ week, colors, now, today, fromToday = false, todayOnly = false }: { week: Week; colors: Map<string, CalendarColor>; now: Date; today: string; fromToday?: boolean; todayOnly?: boolean }) {
   return (
-    <ol className="grid gap-3 lg:grid-cols-2">
+    <ol className={`grid gap-3 ${todayOnly ? "" : "lg:grid-cols-2"}`}>
       {week.days.map((day, index) => {
         if (fromToday && day < today) return null;
+        if (todayOnly && day !== today) return null;
         const isToday = day === today;
         const dayPast = day < today;
         const bars = barsOn(week, index);

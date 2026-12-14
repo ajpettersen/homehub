@@ -1,6 +1,6 @@
 import { Link, useLocation, useSearch } from "wouter";
 import { personStyle } from "@/lib/personColors";
-import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, ListChecks, Trophy, Music, MoreHorizontal, Sparkles, X, Contact, type LucideIcon } from "lucide-react";
+import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, Music, MoreHorizontal, Sparkles, X, Contact, type LucideIcon } from "lucide-react";
 import { openWallScreen } from "@/lib/wallScreen";
 import { MusicPlayer } from "@/components/music/MusicPlayer";
 import { AssistantDock } from "@/components/assistant/AssistantDock";
@@ -24,45 +24,41 @@ import { hslTriple } from "@/lib/themes";
 interface NavItem {
   /** Shown when the household has any of these tabs turned on (empty: always). */
   tabs: HomeHubWebTab[];
-  /** Extra condition: family accounts only, linked adults only, or households with fantasy teams. */
-  needs?: "family" | "music" | "teams";
+  /** Extra condition: family accounts only, or linked adults only. */
+  needs?: "family" | "music";
   href: string;
   label: string;
   icon: LucideIcon;
   isActive: (path: string, view: string | null) => boolean;
 }
 
-// Kids shows Chores plus other tabs (Wallet, Alarms, Points…; pages/Chores.tsx,
-// `?view=`). Chores gets its own entry, like the wall screen's tab; Kids opens
-// Wallet and is lit for every tab but Chores.
-const isKidsExtra = (view: string | null) => !!view && view !== "chores";
-
-// The same things the wall screen offers, in its tab order, names and icons
-// (pages/Kiosk.tsx TABS): Home, Calendar, Chores, Meals, Teams, Music.
+// The family's things, roughly in the wall screen's tab order. Kids is one
+// entry for Chores, Points, Wallet, Routines and Alarms (pages/Chores.tsx,
+// `?view=`); `/chores` redirects to it. Fantasy teams are wall-screen only
+// (set up in Settings → Kids), so the app has no Teams entry (owner,
+// 2026-12-14: "should just be in one spot").
 const HOME: NavItem = { tabs: ["home"], href: "/", label: "Home", icon: Home, isActive: path => path === "/" };
 const CALENDAR: NavItem = { tabs: [], needs: "family", href: "/calendar", label: "Calendar", icon: CalendarDays, isActive: path => path === "/calendar" };
-const CHORES: NavItem = { tabs: ["chores"], href: "/chores", label: "Chores", icon: ListChecks, isActive: (path, view) => (path === "/chores" || path === "/kids") && !isKidsExtra(view) };
+const KIDS: NavItem = { tabs: ["chores"], href: "/kids", label: "Kids", icon: Smile, isActive: path => path === "/kids" || path === "/chores" };
 const MEALS: NavItem = { tabs: ["meals"], href: "/meals", label: "Kitchen", icon: UtensilsCrossed, isActive: path => path === "/meals" };
-const TEAMS: NavItem = { tabs: [], needs: "teams", href: "/teams", label: "Teams", icon: Trophy, isActive: path => path === "/teams" };
 // The HomeHub Assistant: its own tab on phones; on a computer, the button in the corner of every page (AssistantDock).
 const ASK: NavItem = { tabs: [], href: "/assistant", label: "Ask", icon: Sparkles, isActive: path => path === "/assistant" };
 const MUSIC: NavItem = { tabs: [], needs: "music", href: "/music", label: "Music", icon: Music, isActive: path => path === "/music" };
-const SHARED = [HOME, CALENDAR, CHORES, MEALS, TEAMS, MUSIC];
+const SHARED = [HOME, CALENDAR, KIDS, MEALS, MUSIC];
 
 // Then what only the app has. Settings last.
 const TODOS: NavItem = { tabs: ["tasks"], href: "/tasks?view=todos", label: "Tasks", icon: CheckSquare, isActive: (path, view) => path === "/tasks" && view !== "maintenance" };
 const MAINTENANCE: NavItem = { tabs: ["properties"], href: "/tasks?view=maintenance", label: "Maintenance", icon: Wrench, isActive: (path, view) => path === "/tasks" && view === "maintenance" };
 // The phone has no room for both, so one entry opens whichever Tasks views are turned on.
 const TASKS_COMBINED: NavItem = { tabs: ["tasks", "properties"], href: "/tasks", label: "Tasks", icon: CheckSquare, isActive: path => path === "/tasks" };
-const KIDS: NavItem = { tabs: ["chores"], href: "/kids?view=wallet", label: "Kids", icon: Smile, isActive: (path, view) => (path === "/kids" || path === "/chores") && isKidsExtra(view) };
 const WORKOUTS: NavItem = { tabs: ["workouts"], href: "/workouts", label: "Workouts", icon: Dumbbell, isActive: path => path === "/workouts" };
 // People: the family, contacts and babysitter info (its own tab since Settings holds only setup).
 const PEOPLE: NavItem = { tabs: ["people"], href: "/people", label: "People", icon: Contact, isActive: path => path === "/people" };
 const SETTINGS: NavItem = { tabs: ["settings"], href: "/settings", label: "Settings", icon: Settings, isActive: path => path === "/settings" || path.startsWith("/settings/") };
 
-const desktopAppOnly = [TODOS, MAINTENANCE, KIDS, PEOPLE, WORKOUTS];
-// Ask sits right after the first four tabs (Home, Calendar, Chores, Kitchen), so it's always on the bar.
-const mobileNavItems = [...SHARED.slice(0, 4), ASK, ...SHARED.slice(4), TASKS_COMBINED, KIDS, PEOPLE, WORKOUTS, SETTINGS];
+const desktopAppOnly = [TODOS, MAINTENANCE, PEOPLE, WORKOUTS];
+// Ask sits right after the first four tabs (Home, Calendar, Kids, Kitchen), so it's always on the bar.
+const mobileNavItems = [...SHARED.slice(0, 4), ASK, ...SHARED.slice(4), TASKS_COMBINED, PEOPLE, WORKOUTS, SETTINGS];
 /** The phone tab bar holds this many entries; past that, the last slot is More. */
 const PHONE_SLOTS = 6;
 
@@ -94,24 +90,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [wallScreen, setWallScreen] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const [moreOpen, setMoreOpen] = useState(false);
   const wideScreen = useWideScreen();
-  const [hasTeams, setHasTeams] = useState(false);
   const signOut = useHomeHubSignOut();
   // Linked services that need a parent (Spotify signed out, …): banner + count on Settings.
   const { problems: connectionProblems, loaded: connectionsLoaded } = useConnectionHealth();
   const problemCount = connectionProblems.length;
   const isFamily = me?.role === "family";
   const musicEnabled = isFamily && !!me?.linkedFamilyMemberId;
-
-  // Teams shows only once a parent has picked fantasy teams, like the wall screen.
-  useEffect(() => {
-    if (!isFamily) return;
-    let cancelled = false;
-    fetch("/api/app/features", { cache: "no-store" })
-      .then(response => (response.ok ? response.json() : null))
-      .then((features: { teams?: boolean } | null) => { if (!cancelled) setHasTeams(features?.teams === true); })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [isFamily]);
 
   useEffect(() => { setMoreOpen(false); }, [location, view]);
 
@@ -131,7 +115,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const isVisible = (item: NavItem) => {
     if (item.needs === "family" && !isFamily) return false;
     if (item.needs === "music" && !musicEnabled) return false;
-    if (item.needs === "teams" && !(isFamily && hasTeams)) return false;
     return item.tabs.length === 0 || !visibleTabs || item.tabs.some(tab => visibleTabs.has(tab));
   };
   const sharedNavItems = SHARED.filter(isVisible);

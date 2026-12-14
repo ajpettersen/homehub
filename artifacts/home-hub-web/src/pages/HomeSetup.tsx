@@ -358,7 +358,7 @@ function KidsFlow({ status }: { status: HomeSetupStatus }) {
     return (
       <Message icon={<PartyPopper className="h-7 w-7" />} title={result.chores || result.routines ? "Added" : "Nothing new to add"}
         body={`${parts.join(" and ")} added${result.skipped ? `, ${result.skipped} already there skipped` : ""}. They show on the Kids page and the wall screen.`}
-        action={<Link href="/chores" className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">See chores</Link>} />
+        action={<Link href="/kids" className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">See chores</Link>} />
     );
   }
 
@@ -427,7 +427,7 @@ function KidsFlow({ status }: { status: HomeSetupStatus }) {
     : step === "routines" ? "Optional. Skip if you don't want them."
     : step === "review" ? "Untick anything you don't want; tap the pencil to change it." : "";
   return (
-    <Frame index={index} count={steps.length} title={title} hint={hint} onLater={() => navigate("/chores")} error={error || (blankTitle ? "Give every ticked chore a name." : "")}
+    <Frame index={index} count={steps.length} title={title} hint={hint} onLater={() => navigate("/kids")} error={error || (blankTitle ? "Give every ticked chore a name." : "")}
       onBack={index > 0 ? () => { setError(""); setIndex(index - 1); } : null} onNext={() => void next()} busy={busy}
       nextLabel={step === "review" ? addLabel(checkedCount) : "Next"} finalStep={step === "review"} nextDisabled={step === "review" && (checkedCount === 0 || blankTitle)}>
       {step === "again" && status.kidsAddedAt && <AgainNote when={status.kidsAddedAt} />}
