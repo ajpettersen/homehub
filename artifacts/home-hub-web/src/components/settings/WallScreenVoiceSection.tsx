@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Loader2, Play, Square } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { WallScreenWakeSection } from "./WallScreenWakeSection";
+import { WallScreenTeachVoiceSection } from "./WallScreenTeachVoiceSection";
 import { WallScreenDefaultPlace } from "./WallScreenDefaultPlace";
 
 type VoiceSettings = { generalQuestions: boolean; webLookups?: boolean; speechVoice: string; voices: string[] };
@@ -24,6 +25,7 @@ const VOICE_NOTES: Record<string, string> = {
 
 /** Settings → Voice (Wall screen group): the screen's speaking voice, and whether Talk answers general questions with AI. */
 export function WallScreenVoiceSection() {
+  const [wakeSaves, setWakeSaves] = useState(0);
   const [generalQuestions, setGeneralQuestions] = useState<boolean | null>(null);
   const [webLookups, setWebLookups] = useState<boolean>(true);
   const [busy, setBusy] = useState(false);
@@ -302,7 +304,12 @@ export function WallScreenVoiceSection() {
 
       <section className="space-y-4">
         <h4 className="text-sm font-semibold">Wake name</h4>
-        <WallScreenWakeSection />
+        <WallScreenWakeSection onSaved={() => setWakeSaves(n => n + 1)} />
+      </section>
+
+      <section className="space-y-4">
+        <h4 className="text-sm font-semibold">Teach Homie a voice</h4>
+        <WallScreenTeachVoiceSection refreshKey={wakeSaves} />
       </section>
     </div>
   );

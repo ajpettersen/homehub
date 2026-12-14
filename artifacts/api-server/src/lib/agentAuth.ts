@@ -93,6 +93,7 @@ export const AGENT_DENY_LIST: DenyRule[] = [
   { path: "/household/kiosk-pair", why: "pairing a wall screen" },
   { path: "/household/kiosk-exit-pin", why: "the wall screen's exit PIN" },
   { path: "/household/kiosk-screens", prefix: true, why: "pairing and removing screens" },
+  { path: "/household/wake-voices", prefix: true, why: "kids' voice samples for the wall screen's wake name" },
   { path: "/household/members/merge", why: "merging members moves sign-ins" },
   { path: "/family-members", prefix: true, methods: WRITES, why: "family roles decide who is a parent" },
   { path: "/relay", prefix: true, why: "the Sonos relay device's own token" },

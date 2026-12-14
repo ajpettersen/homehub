@@ -19,7 +19,7 @@ const EAGER = 11;
 const SENSITIVITY_WORDS: Record<number, string> = { 1: "Fewest false wakes", 5: "Balanced", 10: "Wakes easily", [EAGER]: "Eager: almost never misses" };
 
 /** Settings → Voice: the wall screen's wake name (heard on the tablet only). */
-export function WallScreenWakeSection() {
+export function WallScreenWakeSection({ onSaved }: { onSaved?: () => void } = {}) {
   const [saved, setSaved] = useState<WakeSettings | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [name, setName] = useState("");
@@ -78,6 +78,7 @@ export function WallScreenWakeSection() {
         return;
       }
       apply(body);
+      onSaved?.();
       setMessage({ ok: true, text: body.enabled ? "Saved. The wall screen picks it up within five minutes." : "Saved." });
     } catch {
       setMessage({ ok: false, text: "No connection. Try again." });

@@ -2,6 +2,8 @@
 // spotting, compiled to WebAssembly; see NOTICE.md). Audio comes in from the
 // page, is checked for the wake name here, and is then thrown away. The only
 // thing this ever reports is "heard it" and timing figures.
+// Next to the keyword spotter, taught voices (voices.js: a parent recorded a
+// family member saying the name in Settings) are a second way to hear it.
 /* global importScripts, createKws */
 "use strict";
 
@@ -39,7 +41,19 @@ self.Module = {
   },
 };
 
-importScripts(BASE + "sherpa-onnx-kws.js", BASE + "sherpa-onnx-wasm-kws-main.js");
+importScripts(BASE + "voices.js", BASE + "sherpa-onnx-kws.js", BASE + "sherpa-onnx-wasm-kws-main.js");
+/* global HomeHubVoices */
+// The taught voices' matcher (none until the page sends some).
+let voices = null;
+
+function buildVoices(people) {
+  try {
+    const listener = new HomeHubVoices.Listener(people);
+    voices = listener.size ? listener : null;
+  } catch (err) {
+    voices = null;
+  }
+}
 
 function free() {
   if (stream) stream.free();
@@ -169,9 +183,11 @@ function lift(chunk) {
 function listen(samples, rate, at, arrived) {
   if (!spotter || !stream) return;
   const started = performance.now();
-  const chunk = lift(resample(samples, rate));
+  const plain = resample(samples, rate);
+  const chunk = lift(plain);
   stream.acceptWaveform(TARGET_RATE, chunk);
   let heard = false;
+  let via = "name";
   while (spotter.isReady(stream)) {
     spotter.decode(stream);
     const result = spotter.getResult(stream);
@@ -180,11 +196,19 @@ function listen(samples, rate, at, arrived) {
       spotter.reset(stream);
     }
   }
+  // Taught voices hear the sound as it came (no lift: they compare shapes, not loudness).
+  if (voices && voices.push(plain) && !heard) {
+    heard = true;
+    via = "voice";
+    spotter.reset(stream);
+  } else if (heard && voices) {
+    voices.reset();
+  }
   busyMs += performance.now() - started;
   audioMs += (chunk.length / TARGET_RATE) * 1000;
   // `at`: when the page got the chunk that finished the name, so the page can tell how far behind listening runs.
   // `lagMs` (direct chunks): how long that chunk waited here before the name was heard.
-  if (heard) self.postMessage({ type: "wake", at, lagMs: arrived === undefined ? undefined : performance.now() - arrived });
+  if (heard) self.postMessage({ type: "wake", via, at, lagMs: arrived === undefined ? undefined : performance.now() - arrived });
   if (Date.now() - statsAt > 30000 && audioMs > 0) {
     // Share of real time spent listening (0.05 = 5% of one CPU core), and the
     // longest wait between two chunks from the audio thread (20 ms is on time).
@@ -213,16 +237,19 @@ self.onmessage = event => {
     wantedKeywords = message.keywords;
     paths = Number.isInteger(message.paths) && message.paths >= 4 && message.paths <= 32 ? message.paths : 8;
     maxLift = typeof message.lift === "number" && message.lift >= 1 && message.lift <= 16 ? message.lift : 1;
+    buildVoices(Array.isArray(message.voices) ? message.voices : null);
     if (runtimeReady) build(wantedKeywords);
   } else if (message.type === "audio") {
     listen(message.samples, message.rate, message.at);
   } else if (message.type === "reset") {
     if (spotter && stream) spotter.reset(stream);
+    if (voices) voices.reset();
   } else if (message.type === "listener" && message.port) {
     direct(message.port, message.rate);
   } else if (message.type === "pause") {
     // Coming back from a pause starts the name afresh, as "reset" does.
     if (paused && !message.paused && spotter && stream) spotter.reset(stream);
+    if (paused && !message.paused && voices) voices.reset();
     paused = Boolean(message.paused);
   }
 };

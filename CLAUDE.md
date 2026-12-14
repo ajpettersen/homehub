@@ -984,6 +984,49 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   clear the false ones either: a TV whose lines sometimes get answered
   would then never trip it. Backstop: 20 wakes of any kind in 10 minutes
   pause it for 15. A failed request counts as neither. Browsers signed in to HomeHub (a parent's computer) never listen.
+- **Taught voices** (Settings → Voice → Teach Homie a voice, the owner's ask
+  2026-12-13; `public/kiosk-wake/voices.js`, `lib/voiceTeach.ts`,
+  `WallScreenTeachVoiceSection.tsx`, `lib/wakeVoices.ts`,
+  `routes/wakeVoices.ts`, `wake_voices`, migration 0105). A household admin
+  records a family member (kids listed first) saying the wake name 6 times
+  on a phone or computer. Each take becomes a template **in that browser**
+  (12 cepstral numbers per 10 ms, at most 1.6 s, rounded to 2 decimals: not
+  audio, but a weak voiceprint, since a rough robotic version of the word can
+  be rebuilt from them; don't describe them as harmless); a
+  take unlike the others is asked again (`oddOneOut`). Only the numbers are
+  sent: never audio, never to OpenAI. They're stored encrypted (purpose
+  `wake-voice-templates-v1`), sealed with the household (not the member, so
+  a member merge can move them), for the wake name they say (used only while
+  it's still the name), and deleted with a tap or with the member. Caps: 8
+  people, 4–8 takes, 25–160 frames, 30 saves an hour. The tablet gets them
+  as `voices` in `/api/kiosk/voice/wake` (no names or ids; so any paired
+  screen can fetch them, which the owner has to approve, like the rental
+  arrivals; recordings for an old wake name are kept, unused, until
+  deleted), and the worker
+  matches the microphone against them with open-start DTW (`Listener`, same
+  file) as a second "heard it" next to the keyword spotter: a fit under 1.2×
+  that person's typical fit between their own takes, while there's speech,
+  capped at 20 so odd takes can't make it wake on anything, then 1 s
+  hold-off; the worker also ignores more than 8 people, 8 takes or malformed
+  frames. Its wakes go through the same false-wake rules;
+  `/command` logs `voiceWakeCount` and `taughtVoices` (numbers).
+  Measured with `dev/wake-voices-eval.mjs` (10 taught kid-like voices, 6
+  takes each with pitch nudged ±3–5%; tested on "Homie, what time is it?"
+  close, quiet, far, shouted, over loud music and across the kitchen; false
+  wakes on 20 minutes of TV plus 3 minutes of the taught kids chattering,
+  "Mommy", "oh my", "home" included). Taught kids at sensitivity 10: heard 10
+  of 120 → 61 of 120; on Eager 31 → 67, with the same TV false wakes (8 and
+  51) and 1 → 3 / 16 → 18 from the kids' own chatter; untaught kids
+  unchanged. "Hey Homie": 10 → 59 at 10, 31 → 65 on Eager, TV false wakes
+  unchanged (2 and 21), chatter 3 → 7 and 11 → 15. It wins close, quiet and shouted (20/20, 19/20, 17/20 at 10);
+  far, music and kitchen stay the keyword spotter's (a copy of each take with
+  room echo added fooled only the test's own room model, so it's left out).
+  Takes come with half a second of the room before them (the pre-roll), and
+  pure digital silence is skipped when measuring: Settings first padded takes
+  with zeros, and those matched nothing a real microphone hears.
+  `say` repeats itself, so real kids will match their takes less well than
+  this; check `voiceWakeCount` on the tablet. About 1% of a Mac core for 10
+  people.
 - Its settings (`GET /api/kiosk/voice/wake`) are asked for once the screen
   is paired (`paired` on `useWakeWord`), again the moment it pairs without a
   reload (the Android app's first run got a 401 before pairing and then
@@ -2489,8 +2532,8 @@ maintenance and to-dos without the website (`lib/agentAuth.ts`, mounted on
   approvals, `/api/kiosk/*` and pairing, the exit PIN, family member changes,
   third-party logins and `/spotify/player/token`, plus everything under
   `/ring` (cameras), `/thermostats/change`, every paid `/ai` route, deleting a
-  home (`DELETE /properties`, which takes a cleaner's access) and `/babysitter`
-  (door codes). Otherwise it is the owner's session; an allow-list was the
+  home (`DELETE /properties`, which takes a cleaner's access), `/babysitter`
+  (door codes) and `/household/wake-voices` (kids' voice samples). Otherwise it is the owner's session; an allow-list was the
   security review's suggestion, left to the owner.
 - Only a parent's sign-in or the key may set or clear an `externalId`. `test:agent-auth` walks every
   route in `src/routes` and fails when one that looks like sign-in, access,
