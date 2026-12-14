@@ -23,6 +23,7 @@
     "test:house-projects": "node ./test/run-test.mjs house-projects.integration.ts",
     "test:todo-cleaners": "node ./test/run-test.mjs todo-cleaners.integration.ts",
     "test:store-management": "node ./test/run-test.mjs store-management.test.ts",
+    "test:school-morning": "node ./test/run-test.mjs school-morning.test.ts",
     "test:hatch-client": "node ./test/run-test.mjs hatch-client.test.ts",
     "test:hatch-crypto": "node ./test/run-test.mjs hatch-crypto.test.ts",
     "test:kiosk-photo": "node ./test/run-test.mjs kiosk-photo.test.ts",

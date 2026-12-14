@@ -37,6 +37,7 @@ import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
 import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
+import { SchoolMorningNeedsMigration, getSchoolMorningSettings, parseSchoolMorningSettings, saveSchoolMorningSettings } from "../lib/schoolMorningSettings";
 import { COLORING_DAILY_MAX, ColoringNeedsMigration, getColoringSettings, parseColoringSettings, saveColoringSettings } from "../lib/coloringPages";
 import { TimerAlarmNeedsMigration, getTimerAlarmSettings, parseTimerAlarmSettings, saveTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
 import { FRAME_IDLE_CHOICES, FrameNeedsMigration, getFramePhoto, getFrameSettings, parseIdleMinutes, parseSchedule, removeFramePhoto, saveFramePhoto, saveFrameTiming } from "../lib/kioskFrameSettings";
@@ -1556,6 +1557,46 @@ router.put("/household/kiosk-coloring", async (req, res) => {
       return;
     }
     req.log.error({ err }, "Failed to save wall screen coloring settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-school-morning — whether the wall screen shows School morning, and its fallback start time. Admin only. */
+router.get("/household/kiosk-school-morning", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    res.json(await getSchoolMorningSettings(scope.householdId));
+  } catch (err) {
+    req.log.error({ err }, "Failed to load school morning settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-school-morning {enabled, startTime: "HH:MM" | null} — admin only. */
+router.put("/household/kiosk-school-morning", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const settings = parseSchoolMorningSettings(req.body);
+    if (!settings) {
+      res.status(400).json({ error: "Pick on or off, and a start time like 06:30 (or none)." });
+      return;
+    }
+    await saveSchoolMorningSettings(scope.householdId, settings);
+    res.json({ ok: true, ...settings });
+  } catch (err) {
+    if (err instanceof SchoolMorningNeedsMigration) {
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0106)." });
+      return;
+    }
+    req.log.error({ err }, "Failed to save school morning settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });

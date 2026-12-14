@@ -3,7 +3,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
-  AlarmClock, Baby, Dumbbell, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
+  AlarmClock, Baby, Backpack, Dumbbell, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -44,6 +44,7 @@ import { FamilyMembersPanel } from "@/components/settings/FamilyMembersPanel";
 import { PropertiesPanel } from "@/components/settings/PropertiesPanel";
 import { NotificationsPanel } from "@/components/settings/NotificationsPanel";
 import { OpenWallScreenCard } from "@/components/settings/OpenWallScreenCard";
+import { WallScreenSchoolMorningSection } from "@/components/settings/WallScreenSchoolMorningSection";
 import { WallScreenScreensSection } from "@/components/settings/WallScreenScreensSection";
 import { searchSettingsIndex, type SearchableSetting, type SettingsMatch } from "@/lib/settingsSearch";
 
@@ -200,6 +201,9 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
         <DeparturesSection canEdit={canEdit(ctx)} members={ctx.familyMembers ?? []} />
       </AccordionSection>
     ) },
+  { id: "school-morning", group: "wall-screen", subgroup: "What it shows", title: "School morning", description: "Routines, menus, weather and the bus countdown on school mornings",
+    keywords: ["school", "morning", "bus", "hatch", "wake", "routine", "breakfast", "lunch", "recess", "countdown"], icon: Backpack, show: familyAdmin,
+    render: () => <AccordionSection icon={<Backpack className="w-4 h-4" />} title="School morning"><WallScreenSchoolMorningSection /></AccordionSection> },
   { id: "countdowns", group: "wall-screen", subgroup: "What it shows", title: "Countdowns", description: "Days until big events, like \"Disney in 23 days\"",
     keywords: ["days until", "trip", "vacation", "birthday countdown"], icon: CalendarClock, show: family,
     render: ctx => (
