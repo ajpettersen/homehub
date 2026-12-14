@@ -76,7 +76,7 @@ own. Things to know:
   is true only for emails imported from Clerk. The bootstrap owner
   (`HOMEHUB_BOOTSTRAP_EMAIL`) needs a verified email, or a database with no
   household admin yet. Forgotten passwords are handled by a household admin
-  making a single-use, 7-day link (Settings → Household Roles & Access), or by
+  making a single-use, 7-day link (Settings → Family & people → Sign-in & access), or by
   `pnpm --filter @workspace/api-server run auth password-link <email>`
   (prefix `railway run --service homehub` for production).
 - `auth import-clerk-users` copied existing people's emails and names out of
@@ -118,7 +118,13 @@ owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
 pages" below), controlling music playback, and, by voice only,
 adding a one-off reminder for today or any of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
-"My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`).
+"My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`),
+and "Give stars" on the Kids tab (`components/kiosk/GiveStars.tsx`,
+`lib/kioskStars.ts`): a parent types the exit PIN and gives a kid 1–20 points
+with an optional preset reason (no free text). The PIN goes with every give
+and is checked in that request, sharing Exit's misses and lock; nothing
+reusable is handed out. Give only, at most 50 a day per household, recorded
+as a "wall-screen" adjustment a parent can take back once in the app.
 Reading this week's recipes for guided cooking is showing, not changing:
 `GET /api/kiosk/meals/:id/recipe` (`lib/kioskRecipes.ts`) returns only the
 meal's ingredients and steps (never notes or the source link), and the
@@ -185,8 +191,10 @@ a browser signed in to the app. Railway env vars:
 - **Exit PIN** (Settings → Wall screen → Exit PIN, `kiosk_exit_pins`,
   migration 0049, `lib/kioskExitPin.ts`): with one set, holding the wall screen's clock
   asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
-  minutes) before going to `/`. It only keeps kids on the wall screen; the app
-  still needs its own sign-in. Without one, holding the clock exits only on browsers
+  minutes, counted before the check so parallel tries can't race it, plus a
+  rate limit) before going to `/`. A parent also types it to give stars at the
+  screen (see above), so it gates up to 50 points a day; leaving still needs
+  the app's own sign-in. Without one, holding the clock exits only on browsers
   signed in to HomeHub.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
 - Calendars and weather are set in Settings → Calendar & weather
@@ -355,7 +363,7 @@ a browser signed in to the app. Railway env vars:
 Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
 `components/kiosk/`, `lib/kioskAudio.ts`):
 
-- Parents set reminders in Settings → Wall Screen Reminders. Each one either
+- Parents set reminders on the Calendar tab (Reminders). Each one either
   repeats on weekdays (`days` bit mask, Sunday = 1) or happens once (`on_date`).
   Times are the *screen's* wall-clock time. The server only says which
   reminders are on today; the screen decides when each is due, chimes and
@@ -474,9 +482,76 @@ they print it on the home printer (`lib/coloringPages.ts`,
   browser, Print prints only the picture (a hidden frame). The tablet needs
   a Wi-Fi printer and Android's Default Print Service (Mopria) on.
 
+## News ticker (wall screen → Home)
+
+A one-line strip at the top of Home (first in the top band, above the "now"
+lines; 48 px, 44 compact, counted in `stripHeight` before Home draws). It crawls right to left as one
+looping line (owner's ask, 2026-12-14: "Can the ticker just be a scroll of all that news?"): one
+compositor transform (`lib/kioskTickerCrawl.ts`) at 40 px/s (30 in dark); a tap pauses it and opens a detail
+card; with reduced motion or a warm tablet it falls back to one line at a time, fading every 6 s. The crawl
+is the owner-approved exception to the wall screen's calm: nothing else moves or scrolls on its own. Tap for a detail
+card (`components/kiosk/KioskTicker.tsx`, `routes/kioskTicker.ts`,
+`lib/kioskTicker*.ts`, `lib/kioskTickerFeed.ts`, migration 0110 `kiosk_ticker_settings`). Approved by
+the owner (2026-12-14, "All of them"). Showing only. It renders nothing when
+there's nothing to say, or when the weather alert banner (same place, wins)
+passes `hidden` (then Home doesn't count its height). Settings → Wall screen → Ticker (admins): on/off, which
+kinds, teams, garbage night. Before 0110 it reads the defaults (on, Minnesota
+teams) and saving answers 503. Test: `test:kiosk-ticker`.
+
+- The lines come in `GET /api/kiosk/summary` as `ticker: {items: [{id, kind,
+  icon, text, detail}]} | null` (no fetch of its own: Home paints once, in its
+  final layout; the summary waits 3 s for it, each source 2.5 s, and a slow
+  one is cached for the next summary): ready-made lines (200/240 characters, whole sentences or words, cleaned of markup and
+  links). At most one loop of: the household's games (at most 3, one line
+  each; before noon last night's finals, from noon today's games and finals,
+  a game on now always), one family thing (school news, garbage night, stars
+  just earned, or just added, most timely first), the nearest countdown, one
+  fact (odd days Wikipedia's on-this-day, else the hand-picked fact) and one
+  joke (`calmItems` in `lib/kioskTicker.ts`, owner's ask 2026-12-14: "slower
+  and has less stuff"). Sunset, first snow and the leaderboard no longer
+  show. Cached 30 s per household. Never log a line.
+- **Sports news** (School morning view header, `GET /api/kiosk/sports-news`,
+  `lib/kioskSportsNews.ts`, `components/kiosk/KioskSportsNews.tsx`): ESPN's
+  top five headlines (headline and description, words only) for up to three
+  of the ticker teams' leagues, in-season first. Same ESPN client and backoff
+  as the ticker, cached 20 minutes for every household, a word list then
+  moderation per headline (fails closed), ESPN+ skipped. Hidden when Sports
+  is off. Only on the morning screen (owner's ask 2026-12-14). Never log a
+  headline.
+- **Sports**: ESPN's public `site.api.espn.com/.../teams/<id>` (its
+  `nextEvent`: the live game, the next one or the last final), server-fetched,
+  cached per team for all households (1 min live, else 15). 403/429/HTML/
+  redirect backs every team off together (1 min doubling to an hour) and
+  shows no sports. Never work around a block. Teams are `{league, id}` from a
+  fixed league list; Settings lists a league's teams from ESPN. Default: the
+  Minnesota teams (not confirmed by the owner yet). `TICKER_ESPN_URL` points
+  at a fake outside production.
+- **School**: from the school calendars only (`loadSchoolCalendar`): late
+  start / early release / no school, today until 3 PM, tomorrow from noon, a
+  break said once. Researched 2026-12-14: Minnetonka's site (Finalsite) is
+  behind a Cloudflare challenge, the TV stations' closings lists are HTML
+  only, and there's no state feed, so same-day weather closings show only if
+  the district adds them to its calendar.
+- **Countdowns**: built-in holidays (30 days ahead), birthdays from
+  `family_members.birth_date`, parents and kids only (30), and `kiosk_countdowns` (120).
+- **Garbage night**: weekday plus none/weekly/every-other-week recycling
+  counted from a recycling day; from 3 PM the evening before.
+- **Stars**: positive chore/routine/adjustment points in the last 3 hours per
+  kid, plus a leaderboard of balances. **Just added**: how many unchecked grocery
+  items were added in the last 4 hours ("3 items added to the grocery list"):
+  a count only, never names (the owner's choice, 2026-12-14; the query reads
+  only times) and message-board notes (only when the
+  board is on).
+- **Fun**: a joke (setup; the punchline is the tap) and a fact from
+  hand-picked lists in `lib/kioskTickerFun.ts`, plus Wikipedia's on-this-day:
+  a broad word blocklist, then OpenAI moderation, failing closed; one fetch
+  a day for the server.
+- **Season**: sunset from the forecast; first snow of the season (forecast
+  snow today, first since 1 August, remembered in `first_snow_on`).
+
 ## Leaving & countdowns (wall screen → Home)
 
-Settings → Wall screen → Leaving & countdowns (`routes/departures.ts`,
+The Calendar tab → Leaving for school and Countdowns (`routes/departures.ts`,
 `lib/departures.ts`, `components/kiosk/KioskDepartures.tsx`, migration 0092).
 Read-only on the wall screen: it gets them through `/api/kiosk/summary`.
 
@@ -1048,6 +1123,49 @@ migration 0103 `kiosk_tablet_battery`). Nothing new shows on the wall screen.
 - Tests: `test:tablet-heat` (api-server), `test:tablet-battery` (web),
   `BatteryHeatTest` (Android, CI).
 
+## Screens with roles, and the gym's workout screen
+
+Each paired screen has an id and a role (`kiosk_screens`, migration 0106,
+`lib/kioskScreens.ts`, `lib/kioskAccess.ts`): `home` (the kitchen wall
+screen) or `workout` (a tablet in the gym). Things to know:
+
+- **The pairing cookie carries a screen id, never a role**:
+  `s.<id>.<expiry>.<signature>`, signed with `KIOSK_PAIRING_KEY` (changing
+  the key still un-pairs every screen). The role is read from the table on
+  every request. Old cookies (`<expiry>.<signature>`) still work as `home`;
+  `GET /api/kiosk/screen` gives them a row and a new cookie, with an id
+  derived from the old cookie (`legacyScreenId`) so asking twice can't make
+  two, and an old cookie follows that row's role even if the browser never
+  kept the new cookie. Removing a screen in Settings → Wall screen → Screens
+  un-pairs it for good: the row is marked `removed_at`, not deleted, so
+  neither cookie can bring it back (kept 400 days, past every cookie's
+  expiry). At most 10 screens per household, counting only screens seen in
+  the last 30 days (a reinstall or a new pairing key leaves old rows
+  behind). Before 0106 is applied, pairing falls back to the old cookie and
+  everything is `home`.
+- **Every `/api/kiosk/*` route checks the role.** `requireKioskPairing` now
+  means home only; `requireWorkoutScreen` is the gym's
+  (`routes/kioskWorkout.ts`); `requireAnyKioskScreen` is only for
+  `/kiosk/screen` and `/kiosk/client-error`. `test:kiosk-screens` fails if
+  a kiosk route uses anything else, so a new home route can't leak to the
+  gym screen, and adults' workouts never reach the kitchen screen or Homie.
+- `/kiosk` opens `pages/KioskEntry.tsx`, which asks `/api/kiosk/screen` and
+  shows `Kiosk.tsx` or `WorkoutScreen.tsx` (rechecked every minute, and on
+  a 403 from the gym routes). `openWallScreen` skips pairing when the
+  browser is already paired, because the sign-in pairing route can't see
+  the kiosk cookie (its path is `/api/kiosk`) and would make a new screen.
+- **The workout screen** shows today's workouts (the household's workout
+  timezone) for the parents picked for that screen: exercises, the current
+  and next one in big type, and an interval / rest timer that runs on the
+  screen (`lib/workoutTimer.ts`, state in localStorage per day and workout,
+  `test:workout-timer`). Sets are only tracked on the screen; the server
+  is told only "checked off" or "undo" for a planned workout dated today
+  (30 changes a day per screen). Workout notes stay in the app; exercise
+  notes show. The workout picked and a no-exercise workout's stopwatch are
+  kept for the day too. Leaving it is holding the clock, only on a browser
+  signed in to HomeHub (no exit PIN there yet). Nothing is logged about
+  workout contents. No voice or music there yet.
+
 ## Hatch alarms (Kids → Alarms)
 
 The wall screen's summary no longer carries alarms (it never showed them;
@@ -1389,7 +1507,13 @@ Things to know:
   and found the rooms (`how: "relay"`); it falls back to the cloud only when
   the play never reached the relay (`relay_offline` / `relay_not_sent`),
   never after a timeout (no double play). Room names said on screen come from
-  the Sonos account, not the relay. The APK's release key lives outside git
+  the Sonos account, not the relay, except while the Sonos cloud is busy or
+  down and no rooms are cached: then the wall screen and voice use the
+  relay's rooms as places (cleaned in `cleanRelayRooms`: no markup, links or
+  addresses; project manager approved 2026-12-14, PR #200). Sonos reads are
+  shared per household for 12 s and a 429 pauses the household for its
+  Retry-After (`test:sonos-state-limits`); a stored Sonos system counts as
+  gone only after two looks 3+ minutes apart (#201). The APK's release key lives outside git
   (`~/.homehub-keys/` on the owner's Mac, GitHub secrets
   `WALL_APP_KEYSTORE_B64` / `_PASSWORD`): this repo is public. Tests:
   `test:sonos-relay`, `test:sonos-ready`.
@@ -1867,7 +1991,7 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   own. On edit, the chore keeps its kid (or goes to the oldest) and kids who
   don't already have one still to do get a copy. A non-parent can't use it
   on a chore worth points.
-- **Age order.** `family_members.birth_date` (optional, Settings → Family)
+- **Age order.** `family_members.birth_date` (optional, People → Your family)
   puts kids oldest first, then those without one by name (`KIDS_BY_AGE` in
   `lib/chorePoints.ts`): the Chores page's columns, the wall screen's chore
   groups and points bar. Every kid keeps a column on the Chores page under
@@ -1944,7 +2068,7 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
 
 One shopping list covers every store: each item has a store
 (`grocery_items.store_id`), and each store has its own aisle order
-(`household_stores`, `store_departments`, Settings → Stores).
+(`household_stores`, `store_departments`, Kitchen → Shopping → Grocery stores).
 
 - **Where an item is bought is remembered** per household
   (`grocery_item_stores`, migration 0082, `lib/groceryStoreMemory.ts`):
@@ -1977,6 +2101,34 @@ One shopping list covers every store: each item has a store
   list's store"), so an empty store can come to mean "Any store". It does the
   seed and that backfill only when it creates the table; a rerun changes
   nothing.
+
+## Maintenance supplies (Maintenance → Supplies)
+
+Filters, softener salt, batteries kept on hand, tied to the tasks that use
+them (`lib/maintenanceSupplies.ts`, `routes/maintenanceSupplies.ts`,
+`components/maintenance/MaintenanceSupplies.tsx`, migration 0108). App only:
+never the wall screen or voice.
+
+- A supply has a name, size or part number, a count with a unit, a low point
+  (default 1, empty = never), an optional http(s) store link and an optional
+  place (none = the whole household, which cleaners don't see). Only family
+  accounts add, edit, link or delete.
+- A task uses at most one supply, N each time (`maintenance_task_supplies`).
+  Marking it done in the app asks "how many now?", prefilled with count − N,
+  with Skip; the count rides on `POST /maintenance-tasks/:id/complete` as
+  `supplyCount`, and the server picks the supply from the link, never the
+  request. Completing from elsewhere (Home, the AI) leaves the count alone.
+- A count lowered to the low point or below goes on the household's shopping
+  list, household section: the supply's place's Groceries/Shopping list, else
+  its oldest, else another place's, else a new "Shopping List". Any of the
+  household's lists, so a cleaner using the cabin's last filter puts it where
+  the family shops. Already on the list unchecked = nothing added. Never ordered.
+- "Count filters for this?" on tasks whose title plainly uses a supply
+  (`suggestSupplyForTask`: filters, salt, batteries, bulbs; "clean the … filter"
+  isn't one). "No thanks" is stored per task.
+- The AI assistant sees supplies in its live snapshot (read-only, no tool).
+- Before 0108 is applied the section is hidden and completing works as before.
+  Test: `test:maintenance-supplies`.
 
 ## Quick setup: maintenance and chores (`/home-setup`)
 
@@ -2191,6 +2343,51 @@ wallet money, reward approvals and kids' requests. Things to know:
 - Kept 30 days (pruned when the feed is read). "Mark all read" is per
   account (`household_activity_reads`); your own actions never show as new.
   Test: `test:household-activity`.
+- **Home shows only what you haven't read** (`lib/activityFeed.ts`, owner's
+  ask 2026-12-14), plus anything still waiting on a parent ("Needs a look":
+  a kid's pending grocery or reward ask, the tablet still hot, an active
+  thermostat alert, a broken connection), until it's dealt with. Read is
+  still the one read-up-to time per account, no per-item state: once the
+  card has been on screen 1.5 s with every new item showing (not folded
+  behind "Show more") it posts `/activity/read {upTo}`, but the
+  screen sends back the read time it started the visit with (`keepFrom`),
+  so nothing vanishes while it's looked at; it's archived on the next
+  visit, or at once after "Mark all read". Caught up is one quiet line.
+  Everything (30 days, read or not) is at `/activity`
+  (`GET /api/activity/history`, 25 a page, cursor on millisecond
+  `updated_at` + id). A new kind that can need action goes in
+  `ACTIONABLE_KINDS` and `stillNeedsAction`, read from HomeHub's own
+  tables only. Test: `test:activity-feed`.
+- **One item at a time** (owner's ask 2026-12-14; migration 0113,
+  `household_activity_item_reads`): each Home row has a check button (and a
+  swipe left on phones) that takes it off Home for that account only, with
+  an Undo under the list (never above it, so rows don't shift under a
+  second tap) that brings back everything marked in the last 6 s
+  (`DELETE /activity/:id/read`). `read_at` is kept, so a grouped
+  item that grows again comes back. Rows go with their item (FK cascade),
+  so the 30-day prune covers them. Not offered on "Needs a look" items:
+  those leave when they're dealt with. Until 0113 is applied the button is
+  hidden (`canMarkItems: false`) and the POST answers 503.
+
+## Home and the sidebar (signed-in app)
+
+Tidied at the owner's ask, 2026-12-14 (`pages/Dashboard.tsx`,
+`components/layout/Shell.tsx`). Home is for making lists and seeing what
+needs a parent:
+
+- Top to bottom: banners, the greeting, quick actions
+  (`components/home/HomeQuickActions.tsx`: add to the grocery list, add a
+  to-do, new to-do list, each a small form in place), rental cleanings,
+  Activity, **Today** (`components/calendar/HomeToday.tsx`: today's events
+  only; the week is on Calendar), cabin security, Ring and the thermostat
+  tiles (he changes the temperature from them; keep them on Home).
+- No summary tiles, "On the Menu" or "Tasks & Maintenance" any more.
+  Overdue maintenance is one row under Activity's "Needs a look"
+  (`needsLook` on `HomeActivity`), from the dashboard's own count.
+- The sidebar and phone tab bar have one **Kids** entry (chores, points,
+  wallet, alarms at `/kids`); `/chores` redirects there with its query.
+  **Teams** is gone from the app's nav (the fantasy teams are a wall-screen
+  thing); `/teams` redirects to Settings → Kids → Fantasy teams.
 
 ## Connections health ("sign in again")
 
@@ -2263,6 +2460,100 @@ screen.
   hear project titles and steps (never notes): the owner chose to keep that
   (2026-12-13), as with guest dates.
 
+## Settings page (`/settings`)
+
+Drawn entirely from `components/settings/settingsRegistry.tsx`: add a
+section as one entry there, never in `pages/Settings.tsx`.
+
+- **Groups**: Family & people, Kids, Wall screen (with small headings: Start
+  here, What it shows, How it looks, The tablet; a section's `subgroup`),
+  Voice, Calendars & weather, Music, Kitchen, Home & devices (id still
+  `connections`), You & this device (id `account`), Advanced. Never rename a
+  group or section id; moving a section to another group is safe, since
+  `/settings/<old group>#<id>` is sent on to the new one. Titles in sentence
+  case, descriptions one plain line.
+- **Settings is setup and connections only** (owner, 2026-12-14): accounts
+  and roles, wall screen and voice, connected services, notifications and
+  look. The household's things live on the tabs: family members and colours
+  (People → Your family), kids' routines (Kids → Routines), homes (bottom of
+  Tasks → Maintenance), grocery stores (bottom of Kitchen → Shopping), and
+  reminders, leaving times and countdowns (Calendar). Such a section keeps
+  its registry entry with `home: { tab, href: "…#<id>" }` and is drawn on
+  the tab with `<TabSection id>`; Settings shows "Manage this in <tab> →",
+  and search, suggestions and old `/settings…` links go to the tab. If the
+  person can't see that tab (`home.show`), it stays in Settings. Rows whose
+  home is a tab's own button (quick setups, points & rewards, People) are
+  `searchOnly`. `test:settings-links` checks every `home` has a
+  `TabSection` and the reverse.
+- The sidebar's **Kitchen** tab (meals, cookbook, shopping list, pantry;
+  `pages/Kitchen.tsx`) was "Meals" until 2026-12-14. Its address stays
+  `/meals` and its tab key `meals`; Homie and the wall screen still say
+  "meals".
+- **Search** (`lib/settingsSearch.ts`, test `test:settings-search`) runs in
+  the browser over titles, descriptions, keywords and each section's
+  `items`: single settings, whose `find` text (else label) is highlighted
+  when picked. If that text isn't on the page, the whole section lights up,
+  so keep `find` equal to a visible label when you rename one.
+- **"Not set up yet"** (`components/settings/SettingsSuggestions.tsx`,
+  `GET /api/settings/suggestions`, `lib/settingsSuggestions.ts`): yes/no
+  facts from HomeHub's own tables only (never a provider call, never a
+  link, name or code); admin-only suggestions only for admins, cleaners
+  get none, kid ones only with a child in the family. "push" is this
+  device's notifications, checked in the browser without registering
+  anything. Hiding one is per person (`settings_suggestion_dismissals`,
+  migration 0107; localStorage until it's applied). A new suggestion is an
+  id in `SUGGESTION_IDS` (server), a fact in `loadHouseholdSetupFacts`, and
+  an entry in `SUGGESTIONS` (web). Test: `test:settings-suggestions`.
+
+## API key for the owner's assistant ("Harper")
+
+`Authorization: Bearer <key>` acts as the owner's account, so his assistant
+can read and change workouts, the weekly plan, the exercise library,
+maintenance and to-dos without the website (`lib/agentAuth.ts`, mounted on
+`/api` in `app.ts` after the cookie sign-in; `routes/agent.ts`,
+`lib/agentSync.ts`, `lib/agentDocs.ts`, migration 0112).
+
+- **Off unless** `HOMEHUB_AGENT_API_KEY` (32+ characters) and
+  `HOMEHUB_AGENT_ACCOUNT_EMAIL` are both set in Railway and the email is an
+  approved household admin linked to a parent. Off, a Bearer request gets 401;
+  a request without one is untouched. A Bearer request never falls back to
+  the cookie. `/api/relay/*` keeps its own Bearer token.
+- The key must have at least 12 different characters (`openssl rand -hex 32`
+  does). It is compared as SHA-256 digests with `timingSafeEqual` and never
+  logged: one line per key request with method, route pattern and status.
+  After 20 wrong keys in 15 minutes, wrong keys get 429 for the rest of the
+  window; the right key still works. A right key gets 120 a minute, 5,000 a
+  day (in memory). Every refusal says the same thing, so a stranger can't tell
+  whether key sign-in is on.
+- **The key outlives the owner's password.** Changing his password or signing
+  out everywhere doesn't stop it; changing or removing
+  `HOMEHUB_AGENT_API_KEY` in Railway does.
+- **`AGENT_DENY_LIST`** refuses sign-in, accounts, roles, invites and
+  approvals, `/api/kiosk/*` and pairing, the exit PIN, family member changes,
+  third-party logins and `/spotify/player/token`, plus everything under
+  `/ring` (cameras), `/thermostats/change`, every paid `/ai` route, deleting a
+  home (`DELETE /properties`, which takes a cleaner's access), `/babysitter`
+  (door codes) and `/household/wake-voices` (kids' voice samples). Otherwise it is the owner's session; an allow-list was the
+  security review's suggestion, left to the owner.
+- Only a parent's sign-in or the key may set or clear an `externalId`. `test:agent-auth` walks every
+  route in `src/routes` and fails when one that looks like sign-in, access,
+  the wall screen or a token is neither denied nor listed as allowed with a
+  reason: classify a new one there.
+- Its successful writes show in Activity as the owner's, "via Harper"
+  (`lib/agentActivity.ts`, kinds `harper.*`; workouts adults only).
+- **External ids** (`agent_external_ids`, unique per household, since
+  `workouts` and `maintenance_tasks` have no household column): `externalId`
+  on workout and maintenance create/update, `?externalId=`, `GET
+  …/by-external-id/:id`, and `PUT /workout-sessions/by-external-id/:id`
+  creates or replaces a workout. **Changes**: `updated_at` on workouts,
+  maintenance tasks, to-do lists and items is kept by triggers (an exercise or
+  participant change touches its workout), deletions are logged by triggers in
+  `agent_deletions` (ids only, 90 days), and `GET /api/agent/changes` pages
+  them. Before 0112 is applied the app works and these answer 503.
+- `/api/agent/docs` is `lib/agentDocs.ts`; `test:agent-auth` fails if it lists
+  a route that doesn't exist. `test:agent-api` runs everything through the real
+  app on a throwaway copy of the dev database's schema.
+
 ## Data model gotchas
 
 - **Duplicate family members.** Before 2026-12-11 the first owner's sign-in
@@ -2270,7 +2561,7 @@ screen.
   linked, next to the "AJ" a parent had typed. It now links an unlinked
   parent with the same name (`lib/memberLinking.ts`). Invite links and join
   requests still create a new member on purpose (their name is self-chosen).
-  Settings → Family & accounts → Merge duplicates (`lib/memberMerge.ts`)
+  Settings → Advanced → Merge duplicates (`lib/memberMerge.ts`)
   moves everything to the one kept, in one transaction. Many tables delete
   their rows with the member (wallet, points, fantasy teams…), so the merge
   checks Postgres's foreign-key list before deleting and refuses if anything
@@ -2343,6 +2634,4 @@ screen.
 
 - The frontend ships as a single ~1MB JS bundle (no code-splitting) and
   `Kitchen.tsx` is 2,500+ lines. Nothing urgent, but worth splitting if it
-  becomes a real pain point. (`Settings.tsx` was split: it now only lists the
-  sections, grouped by `SETTINGS_GROUPS`; each group's pieces live in
-  `components/settings/`. Add a section as one entry in its group.)
+  becomes a real pain point. (`Settings.tsx` was split: see "Settings page" above.)

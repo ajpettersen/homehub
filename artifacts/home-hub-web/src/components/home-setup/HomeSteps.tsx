@@ -138,8 +138,7 @@ export function OutsideStep({ answers, set }: Props) {
 export function SafetyStep({ answers, set }: Props) {
   return (
     <div className="space-y-4">
-      <Stepper label="Smoke detectors" value={answers.smokeDetectors} min={0} max={30} onChange={smokeDetectors => set({ smokeDetectors })} />
-      <Stepper label="Carbon monoxide detectors" value={answers.coDetectors} min={0} max={30} onChange={coDetectors => set({ coDetectors })} />
+      <Stepper label="Smoke & CO detectors (combo)" value={answers.detectors} min={0} max={30} onChange={detectors => set({ detectors })} />
       <Question label="Fire extinguishers?">
         <OneOf value={answers.extinguishers} onChange={extinguishers => set({ extinguishers })} options={[{ value: true, label: "Yes" }, { value: false, label: "No" }]} />
       </Question>

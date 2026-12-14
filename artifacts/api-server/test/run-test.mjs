@@ -6,13 +6,20 @@ import { build } from "esbuild";
 
 const [testFile] = process.argv.slice(2);
 const allowedTests = new Set([
+  "sonos-state-limits.test.ts",
+  "sonos-household-pick.test.ts",
   "provider-status.test.ts",
+  "school-morning.test.ts",
   "chore-recurrence.test.ts",
   "kid-routines.integration.ts",
   "reward-goals.integration.ts",
   "weather-wear.test.ts",
   "kiosk-radar.test.ts",
+  "kiosk-screens.test.ts",
   "tablet-heat.test.ts",
+  "weather-alerts.test.ts",
+  "activity-feed.test.ts",
+  "settings-suggestions.test.ts",
   "ai-context.integration.ts",
   "household-migration.integration.ts",
   "ipAddress.test.ts",
@@ -34,6 +41,7 @@ const allowedTests = new Set([
     "photo-metadata.test.ts",
     "kiosk-display-settings.test.ts",
     "kiosk-timer-alarm.test.ts",
+    "kiosk-ticker.test.ts",
     "coloring-pages.test.ts",
     "school-lunch.test.ts",
     "school-calendar.test.ts",
@@ -70,6 +78,7 @@ const allowedTests = new Set([
     "music-places.test.ts",
     "voice-sonos-rooms.test.ts",
     "play-pause-matrix.test.ts",
+    "music-play-matrix.test.ts",
     "music-control.test.ts",
     "household-playlists.test.ts",
     "relay-now-playing.test.ts",
@@ -87,6 +96,7 @@ const allowedTests = new Set([
     "chore-points.integration.ts",
     "kiosk-chores.integration.ts",
     "kids-batch.integration.ts",
+    "kiosk-stars.integration.ts",
     "kiosk-notes.integration.ts",
     "household-activity.integration.ts",
     "connection-health.integration.ts",
@@ -101,7 +111,10 @@ const allowedTests = new Set([
     "home-setup.test.ts",
     "home-setup-add.integration.ts",
     "house-projects.integration.ts",
+    "maintenance-supplies.integration.ts",
     "todo-cleaners.integration.ts",
+    "agent-auth.test.ts",
+    "agent-api.integration.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

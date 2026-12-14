@@ -1,5 +1,5 @@
 import { db, sonosConnectionsTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { SONOS_TOKEN_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import type { SonosTokenStore } from "./sonosClient";
 
@@ -68,6 +68,12 @@ export const sonosTokenStore: SonosTokenStore = {
     await db.update(sonosConnectionsTable)
       .set({ encryptedRefreshToken: encryptSecret(refreshToken, sessionSecret(), SONOS_TOKEN_PURPOSE), updatedAt: new Date() })
       .where(eq(sonosConnectionsTable.householdId, householdId));
+  },
+  async saveSonosHouseholdId(householdId, sonosHouseholdId, replacing) {
+    // Only over the system it read: a parent who reconnected meanwhile keeps what they chose.
+    await db.update(sonosConnectionsTable)
+      .set({ sonosHouseholdId, updatedAt: new Date() })
+      .where(and(eq(sonosConnectionsTable.householdId, householdId), eq(sonosConnectionsTable.sonosHouseholdId, replacing)));
   },
   async markNeedsReconnect(householdId) {
     await db.update(sonosConnectionsTable)

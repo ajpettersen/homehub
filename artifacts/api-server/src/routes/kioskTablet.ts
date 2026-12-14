@@ -12,7 +12,8 @@ import { saveBatteryReport } from "../lib/tabletHeatStore";
 // minute per household, and the
 // answer is only the warning temperature for the tablet's own banner and
 // whether the alert is up (so the page reports every minute until it clears).
-// Nothing is logged about the reading.
+// Nothing is logged about the reading: an accepted report logs one fixed
+// line ("tablet_battery: accepted"), nothing else.
 
 const router = Router();
 
@@ -32,6 +33,8 @@ router.post("/kiosk/tablet-battery", requireKioskPairing, async (req, res) => {
   }
   try {
     const { warnF, alertUp } = await saveBatteryReport(scope.householdId, report);
+    // One fixed line per accepted report, so the logs show the tablet reporting: never the reading.
+    req.log.info("tablet_battery: accepted");
     // alertUp: the page keeps reporting every minute while it's up, so it clears on time.
     res.json({ warnF, clearBelowF: clearBelowF(warnF), alertUp });
   } catch (err) {

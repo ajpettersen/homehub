@@ -143,19 +143,46 @@ pages, by id, fetched from HomeHub itself. For it to find the printer:
 
 From version 4 on, the app updates itself, with a parent's OK:
 
-1. When it starts, and about once a day, it reads the version file published
-   with each release (`homehub-wall-screen.json`: version number and the APK's
-   SHA-256). If there's a newer version, a quiet "HomeHub update available"
-   notification appears.
-2. **Unpin the screen**, open the status screen (hold **volume-down** for 2
-   seconds, or the top-right corner for 5), and tap **Update**.
-   If the wall screen has an exit PIN, the app asks for it first.
-3. The first time only, Android asks to "Allow from this source" for HomeHub.
-   Turn it on, go back, and tap **Update** again.
-4. The app downloads the APK from the latest release on GitHub. It only
-   continues if the file matches the version file's SHA-256 and is signed with
-   the same key as the installed app. Then Android asks **Update**. Pairing
-   and the Sonos relay are kept.
+1. When the wall screen opens, when the screen wakes, and about every 6 hours
+   (once a day before version 9), it reads the version file published with
+   each release (`homehub-wall-screen.json`: version number, release name and
+   the APK's SHA-256). If there's a newer version, a quiet "HomeHub update
+   available" notification appears, and from version 9 on an **Update to v10**
+   button (the release's name) shows in the wall screen's top-right corner. It
+   stays until that version is installed or a check finds nothing newer.
+   The page tells the app where in that corner it can sit without covering
+   anything tappable (`lib/wallCornerSpot.ts` on the web, checked every 2 s):
+   under Home's news ticker or weather alert and left of "Coming up"'s
+   buttons, beside the bus countdown's Close, at the very top on other tabs.
+2. Tap that **Update** button. If the wall screen has an exit PIN, the app
+   asks for it first. Everything about the update then shows right there in
+   the corner, never only on the status screen: the button reads
+   **Downloading…**, then **Installing…**, and a small card under it says
+   what's happening and which version is installed ("This is v9").
+   - **Pinned screen:** the card says to unpin first (hold **Back** and
+     **Recents** together), because Android's install screen can't open while
+     it's pinned. Then tap **Try again**.
+   - **First time only:** the button turns into **Open setting**, which opens
+     Android's "Install unknown apps" page for HomeHub. Turn on "Allow from
+     this source" and go back; the update carries on by itself.
+   - **Something went wrong** (the download didn't match the release, isn't
+     signed with this app's key, no room on the tablet, the update was
+     cancelled…): the card says so in plain words and the button reads
+     **Try again**.
+
+   The messages go away by themselves once the new version is installed.
+   (The older way still works too: open the status screen by holding
+   **volume-down** for 2 seconds, or the top-right corner for 5, and tap
+   **Update** there.)
+3. Android shows its own **Update** screen; tap it to finish.
+
+Behind the scenes, the app downloads the APK from the latest release on GitHub
+and only continues if the file matches the version file's SHA-256, is this app,
+is newer, and is signed with the same key as the installed app. Pairing and the
+Sonos relay are kept.
+
+The button only exists from version 9 on, so getting to version 9 itself is
+done the older way (step 2's status screen).
 
 Nothing downloads or installs without that tap and Android's own question.
 Before version 4, or if it ever goes wrong, install a newer APK over the old

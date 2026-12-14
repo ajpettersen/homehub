@@ -138,6 +138,12 @@ export function handleFakeSonos(state) {
     if (url.pathname === "/login/v3/oauth/access" && req.method === "POST") {
       const expected = `Basic ${Buffer.from(`${FAKE_CLIENT_ID}:${FAKE_CLIENT_SECRET}`).toString("base64")}`;
       if (req.headers.authorization !== expected) return send(401, { error: "invalid_client" });
+      // `state.tokenRateLimit`: the next N token requests answer 429 (Sonos limits per client key).
+      if (state.tokenRateLimit > 0) {
+        state.tokenRateLimit -= 1;
+        state.tokenLimited = (state.tokenLimited ?? 0) + 1;
+        return send(429, { error: "rate_limited" }, { "Retry-After": "30" });
+      }
       const form = new URLSearchParams(raw);
       if (form.get("grant_type") === "authorization_code") {
         if (form.get("code") !== "fake-code") return send(400, { error: "invalid_grant" });
@@ -168,7 +174,10 @@ export function handleFakeSonos(state) {
       return send(429, { errorCode: "ERROR_RATE_LIMITED" }, { "Retry-After": "2" });
     }
 
-    if (req.method === "GET" && path === "/households") return send(200, { households: [{ id: FAKE_HOUSEHOLD }] });
+    // `state.emptyHouseholds`: other Sonos systems on the account with no rooms, listed first.
+    const empty = state.emptyHouseholds ?? [];
+    if (req.method === "GET" && path === "/households") return send(200, { households: [...empty.map(id => ({ id })), { id: FAKE_HOUSEHOLD }] });
+    if (req.method === "GET" && empty.some(id => path === `/households/${id}/groups`)) return send(200, { groups: [], players: [] });
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/groups`) return send(200, groupsBody(state));
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/favorites`) return send(200, { version: "v1", items: state.favorites });
     if (req.method === "GET" && path === `/households/${FAKE_HOUSEHOLD}/playlists`) return send(200, { version: "v1", playlists: state.sonosPlaylists });

@@ -8,7 +8,7 @@
 // speaker, the Sonos room wins: Sonos rooms also show up in Spotify's list
 // under the same name, and grouping only works through Sonos.
 
-import { pickSoundAlike, soundsNamedIn } from "./soundAlike";
+import { pickSoundAlike, soundKey, soundsNamedIn } from "./soundAlike";
 
 export interface PlaceRoom { id: string; name: string }
 export interface PlaceSpeaker { id: string; name: string; type?: string }
@@ -163,7 +163,17 @@ export function matchPlaces(spoken: string, rooms: PlaceRoom[], speakers: PlaceS
         ...rooms.map(room => ({ room, name: room.name })),
         ...speakers.filter(item => !roomNames.has(words(item.name.replace(/\s*\+\s*\d+\s*$/, "")))).map(item => ({ speaker: item, name: item.name })),
       ];
-      const heard = pickSoundAlike(part, candidates, candidate => candidate.name);
+      let heard = pickSoundAlike(part, candidates, candidate => candidate.name);
+      // Still nothing: a looser listen to the Sonos rooms only (a short list the family named), when the
+      // first sound agrees and one room is clearly ahead: "scorecard" for "Sport Court".
+      // Not when a word said is already a real word of some place ("kitchen echo" is an Echo Spotify can't see).
+      const known = new Set(candidates.flatMap(candidate => words(candidate.name).split(" ")));
+      if (heard.kind === "none" && !words(part).split(" ").some(word => word.length >= 3 && known.has(word))) {
+        const first = soundKey(part)[0];
+        const rough = candidates.filter(candidate => candidate.room && soundKey(candidate.name)[0] === first);
+        const loose = pickSoundAlike(part, rough, candidate => candidate.name, { minScore: LOOSE_ROOM_SCORE, margin: 0.1 });
+        if (loose.kind === "match") heard = loose;
+      }
       if (heard.kind === "none") return { kind: "none" };
       if (heard.kind === "ambiguous") return { kind: "ambiguous", options: heard.options.map(candidate => candidate.name) };
       if (heard.item.room) {
@@ -194,8 +204,11 @@ export function placeNamedIn(name: string, said: string): boolean {
   return placeTokens(name).some(word => word.length >= 3 && !/^(room|the|and|our|my)$/.test(word)
     && spoken.some(token => sameWord(token, word)))
     // Or something that sounds like it: "the Sporkord" names the Sport Court.
-    || soundsNamedIn(name, said);
+    || soundsNamedIn(name, said, LOOSE_ROOM_SCORE);
 }
+
+/** How alike a misheard room must sound, on the second, looser listen (see matchPlaces). */
+export const LOOSE_ROOM_SCORE = 0.62;
 
 /**
  * The Spotify Connect speaker that is this Sonos room: Sonos rooms show up in
@@ -231,9 +244,12 @@ export function spokenPlace(names: string[]): string {
 export function placeNotFoundReply(spoken: string, known: string[], hasOtherSpeakers = known.length > 0): string {
   const said = cleanPlaceName(spoken);
   const shown = known.slice(0, SPOKEN_PLACES_MAX).map(cleanPlaceName);
-  if (known.length > SPOKEN_PLACES_MAX) shown.push(`${known.length - SPOKEN_PLACES_MAX} more`);
-  const list = shown.length ? ` The places I can see are ${shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`}.` : "";
-  return `I can't see ${/^(the |my |our )/i.test(said) ? said : `the ${said}`} right now.${hasOtherSpeakers || /\b(echo|alexa|dot)\b/i.test(spoken) ? ` If it's an Echo, say "Alexa, play Spotify" on it once, then try again.` : ""}${list}`;
+  if (known.length > SPOKEN_PLACES_MAX) shown.push(`${known.length - SPOKEN_PLACES_MAX} other places`);
+  const list = shown.length ? ` I can play in ${shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(", ")} or ${shown[shown.length - 1]}`}. Which one?` : "";
+  const echo = /\b(echo|alexa|dot)\b/i.test(spoken);
+  const named = /^(the |my |our )/i.test(said) ? said : `the ${said}`;
+  // A room heard wrong is the likely case: say so and ask back, rather than sounding like something's down.
+  return `${echo || hasOtherSpeakers || !shown.length ? `I can't see ${named} right now.` : `I didn't catch a place called ${named}.`}${hasOtherSpeakers || /\b(echo|alexa|dot)\b/i.test(spoken) ? ` If it's an Echo, say "Alexa, play Spotify" on it once, then try again.` : ""}${list}`;
 }
 
 /** What to say when Spotify can't see the Sonos room it should play on. */

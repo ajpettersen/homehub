@@ -47,15 +47,15 @@ export default function HomeSetup() {
   }
   if (part === "home") {
     if (!status.homes.length) {
-      return <Message title="Add your home first" body="Quick setup asks about a home you've added. Add one in Settings, then come back."
-        action={<Link href={settingsLink("account", "properties")} className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Open Settings</Link>} />;
+      return <Message title="Add your home first" body="Quick setup asks about a home you've added. Add one, then come back."
+        action={<Link href={settingsLink("connections", "properties")} className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Add a home</Link>} />;
     }
     return <HomeFlow status={status} />;
   }
   if (part === "kids") {
     if (!status.kids.length) {
-      return <Message title="Add your kids first" body="Chores are suggested for each kid by age. Add them in Family, then come back."
-        action={<Link href={settingsLink("family", "family-members")} className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Open Family</Link>} />;
+      return <Message title="Add your kids first" body="Chores are suggested for each kid by age. Add them to your family, then come back."
+        action={<Link href={settingsLink("family", "family-members")} className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Add your kids</Link>} />;
     }
     return <KidsFlow status={status} />;
   }
@@ -358,7 +358,7 @@ function KidsFlow({ status }: { status: HomeSetupStatus }) {
     return (
       <Message icon={<PartyPopper className="h-7 w-7" />} title={result.chores || result.routines ? "Added" : "Nothing new to add"}
         body={`${parts.join(" and ")} added${result.skipped ? `, ${result.skipped} already there skipped` : ""}. They show on the Kids page and the wall screen.`}
-        action={<Link href="/chores" className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">See chores</Link>} />
+        action={<Link href="/kids" className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">See chores</Link>} />
     );
   }
 
@@ -427,7 +427,7 @@ function KidsFlow({ status }: { status: HomeSetupStatus }) {
     : step === "routines" ? "Optional. Skip if you don't want them."
     : step === "review" ? "Untick anything you don't want; tap the pencil to change it." : "";
   return (
-    <Frame index={index} count={steps.length} title={title} hint={hint} onLater={() => navigate("/chores")} error={error || (blankTitle ? "Give every ticked chore a name." : "")}
+    <Frame index={index} count={steps.length} title={title} hint={hint} onLater={() => navigate("/kids")} error={error || (blankTitle ? "Give every ticked chore a name." : "")}
       onBack={index > 0 ? () => { setError(""); setIndex(index - 1); } : null} onNext={() => void next()} busy={busy}
       nextLabel={step === "review" ? addLabel(checkedCount) : "Next"} finalStep={step === "review"} nextDisabled={step === "review" && (checkedCount === 0 || blankTitle)}>
       {step === "again" && status.kidsAddedAt && <AgainNote when={status.kidsAddedAt} />}

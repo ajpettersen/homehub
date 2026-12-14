@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import { AlertTriangle, ArrowLeft, ChevronRight, ExternalLink, Search, X } from "lucide-react";
-import { useGetFamilyMembers, getGetFamilyMembersQueryKey, useGetMe, getGetMeQueryKey } from "@workspace/api-client-react";
 import { useConnectionProblems } from "@/components/connections/ConnectionsBanner";
 import { SectionPageContext } from "@/components/settings/SettingsShared";
+import { SettingsSuggestions } from "@/components/settings/SettingsSuggestions";
+import { useSettingsContext } from "@/components/settings/useSettingsContext";
 import {
-  SETTINGS_GROUPS, SETTINGS_SECTIONS, searchSettings, sectionForLegacyId, settingsPath,
+  SETTINGS_GROUPS, SETTINGS_SECTIONS, asSeenInSettings, searchSettings, sectionForLegacyId, settingsPath,
   type SettingsContext, type SettingsGroup, type SettingsSection,
 } from "@/components/settings/settingsRegistry";
+import type { SettingsMatch } from "@/lib/settingsSearch";
 
 // The Settings page draws itself from components/settings/settingsRegistry.tsx:
 // add a section there, not here.
@@ -15,7 +17,12 @@ import {
 // Wide screens (1024 px and up): a sticky menu of groups on the left (the open
 // group lists its sections), the group's sections on the right. Narrower: a
 // list of groups, then one group's page with a back button. Addresses are
-// /settings/<group>#<section>; older /settings?section=<id> links still work.
+// /settings/<group>#<section>; older /settings?section=<id> links still work, and so
+// does an address whose section has since moved to another group.
+//
+// Search (lib/settingsSearch.ts) finds sections and single settings inside them;
+// picking one opens its group, scrolls to it and highlights it for a moment.
+// "Not set up yet" (SettingsSuggestions) sits on top of the plain /settings page.
 
 const WIDE = "(min-width: 1024px)";
 
@@ -50,19 +57,16 @@ export default function Settings() {
   const wide = useWide();
   const [hash, setHash] = useHash(location);
   const [query, setQuery] = useState("");
+  /** The setting to highlight once its group is showing (bumped on every pick, so the same one flashes again). */
+  const [flash, setFlash] = useState<Flash | null>(null);
 
-  const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
-  const { data: familyMembers } = useGetFamilyMembers({ query: { queryKey: getGetFamilyMembersQueryKey() } });
-  const ctx: SettingsContext = {
-    me,
-    familyMembers,
-    canManage: me?.role === "family" && !!me.linkedFamilyMemberId,
-    canManageNotificationSchedule: me?.role === "family"
-      && !!me.linkedFamilyMemberId
-      && !!familyMembers?.some(member => member.id === me.linkedFamilyMemberId && member.role === "parent" && member.hasLinkedAccount),
-  };
-  const visible = SETTINGS_SECTIONS.filter(section => !section.show || section.show(ctx));
-  const groups = SETTINGS_GROUPS.filter(group => visible.some(section => section.group === group.id));
+  const ctx = useSettingsContext();
+  const { me } = ctx;
+  // A section that lives on a tab (People, Calendar…) is a "Manage this in …" link here.
+  const visible = SETTINGS_SECTIONS.filter(section => !section.show || section.show(ctx)).map(section => asSeenInSettings(section, ctx));
+  /** Sections listed in the menus; search-only ones are found by search and suggestions alone. */
+  const listed = visible.filter(section => !section.searchOnly);
+  const groups = SETTINGS_GROUPS.filter(group => listed.some(section => section.group === group.id));
 
   // Linked services that need a parent: marked in the menu and above their section.
   const connectionProblems = useConnectionProblems();
@@ -77,24 +81,34 @@ export default function Settings() {
     const backFromMusic = params.has("spotify") || params.has("sonos");
     const legacyId = backFromMusic && (!requested || requested === "wall-screen") ? "music"
       : !requested && params.has("honeywell") ? "thermostats" : requested;
-    if (!legacyId || location.startsWith("/settings/")) return;
+    if (!legacyId || location.startsWith("/settings/") || !ctx.me) return;
     params.delete("section");
     const rest = params.toString();
-    const target = sectionForLegacyId(legacyId);
+    const found = sectionForLegacyId(legacyId);
+    const target = found && asSeenInSettings(found, ctx);
     if (target?.href) navigate(target.href, { replace: true });
     else navigate(target ? settingsPath(target.id, rest) : `/settings${rest ? `?${rest}` : ""}`, { replace: true });
-  }, [search, location, navigate]);
+  }, [search, location, navigate, ctx.me]);
 
   const pathGroup = location.match(/^\/settings\/([^/?#]+)/)?.[1] ?? null;
   const known = groups.find(group => group.id === pathGroup) ?? null;
+
+  // A section that moved to another group: /settings/<old group>#<id> goes to its new group.
+  useEffect(() => {
+    if (!pathGroup || !hash) return;
+    const section = visible.find(item => item.id === hash);
+    if (section?.href) navigate(section.href, { replace: true });
+    else if (section && section.group !== pathGroup) navigate(settingsPath(section.id, search), { replace: true });
+  }, [pathGroup, hash, visible.map(item => item.id).join(","), search, navigate]);
   // Wide screens always show a group (the first, at plain /settings); narrow ones show the list.
   const open = known ?? (wide ? groups[0] ?? null : null);
 
-  const goTo = (section: SettingsSection) => {
+  const goTo = (section: SettingsSection, find?: string) => {
     setQuery("");
     if (section.href) { navigate(section.href); return; }
     navigate(settingsPath(section.id));
     setHash(section.id);
+    setFlash(current => ({ section: section.id, find, n: (current?.n ?? 0) + 1 }));
   };
   const goToGroup = (group: SettingsGroup) => { setQuery(""); navigate(`/settings/${group.id}`); setHash(""); };
 
@@ -104,6 +118,7 @@ export default function Settings() {
 
   const searchBox = <SettingsSearch value={query} onChange={setQuery} />;
   const resultsList = results && <SearchResults results={results} query={query} onPick={goTo} />;
+  const suggestions = <SettingsSuggestions clerkId={me.clerkId} visible={visible} onOpen={goTo} />;
 
   if (wide) {
     return (
@@ -130,7 +145,7 @@ export default function Settings() {
                     </Link>
                     {isOpen && (
                       <ul className="mb-2 ml-5 mt-0.5 space-y-0.5 border-l border-border pl-2" aria-label={`${group.title} sections`}>
-                        {visible.filter(section => section.group === group.id).map(section => (
+                        {listed.filter(section => section.group === group.id).map(section => (
                           <li key={section.id}>
                             <a
                               href={section.href ?? settingsPath(section.id)}
@@ -153,55 +168,62 @@ export default function Settings() {
           </nav>
         </aside>
         <div className="min-w-0 flex-1 pb-16">
-          {resultsList ?? (open && <GroupPage group={open} sections={visible} ctx={ctx} hash={hash} problemsFor={problemsFor} onPick={goTo} />)}
+          {resultsList ?? (
+            <div className="space-y-6">
+              {!pathGroup && suggestions}
+              {open && <GroupPage group={open} sections={listed} ctx={ctx} hash={hash} flash={flash} problemsFor={problemsFor} onPick={goTo} />}
+            </div>
+          )}
         </div>
       </div>
     );
   }
 
+  // Narrow screens: the search box stays in one place (so typing never loses focus);
+  // under it, results, or the open group, or "Not set up yet" and the list of groups.
   return (
     <div className="mx-auto max-w-3xl space-y-4 animate-in fade-in duration-300">
-      {open && !results ? (
-        <>
-          <button
-            type="button"
-            onClick={() => { navigate("/settings"); setHash(""); }}
-            className="-ml-2 flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm font-bold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <ArrowLeft className="h-5 w-5" /> Settings
-          </button>
-          <GroupPage group={open} sections={visible} ctx={ctx} hash={hash} problemsFor={problemsFor} onPick={goTo} jumpLinks />
-        </>
+      {open ? (
+        <button
+          type="button"
+          onClick={() => { setQuery(""); navigate("/settings"); setHash(""); }}
+          className="-ml-2 flex min-h-11 items-center gap-2 rounded-xl px-2 text-sm font-bold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <ArrowLeft className="h-5 w-5" /> Settings
+        </button>
+      ) : (
+        <h1 className="font-serif text-4xl font-bold tracking-tight text-foreground">Settings</h1>
+      )}
+      {searchBox}
+      {resultsList ?? (open ? (
+        <GroupPage group={open} sections={listed} ctx={ctx} hash={hash} flash={flash} problemsFor={problemsFor} onPick={goTo} jumpLinks />
       ) : (
         <>
-          <h1 className="font-serif text-4xl font-bold tracking-tight text-foreground">Settings</h1>
-          {searchBox}
-          {resultsList ?? (
-            <ul className="space-y-2.5" aria-label="Settings groups">
-              {groups.map(group => {
-                const Icon = group.icon;
-                return (
-                  <li key={group.id}>
-                    <Link
-                      href={`/settings/${group.id}`}
-                      onClick={event => { event.preventDefault(); goToGroup(group); }}
-                      data-testid={`settings-group-${group.id}`}
-                      className="group flex min-h-[4.5rem] w-full items-center gap-4 rounded-2xl border border-border bg-card px-4 py-3 text-left shadow-sm transition-colors hover:border-primary/40"
-                    >
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Icon className="h-5 w-5" aria-hidden /></span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-2 text-base font-bold text-foreground">{group.title}{groupHasProblem(group) && <ProblemDot />}</span>
-                        <span className="mt-0.5 block text-sm leading-snug text-muted-foreground">{group.description}</span>
-                      </span>
-                      <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          {suggestions}
+          <ul className="space-y-2.5" aria-label="Settings groups">
+            {groups.map(group => {
+              const Icon = group.icon;
+              return (
+                <li key={group.id}>
+                  <Link
+                    href={`/settings/${group.id}`}
+                    onClick={event => { event.preventDefault(); goToGroup(group); }}
+                    data-testid={`settings-group-${group.id}`}
+                    className="group flex min-h-[4.5rem] w-full items-center gap-4 rounded-2xl border border-border bg-card px-4 py-3 text-left shadow-sm transition-colors hover:border-primary/40"
+                  >
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Icon className="h-5 w-5" aria-hidden /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-2 text-base font-bold text-foreground">{group.title}{groupHasProblem(group) && <ProblemDot />}</span>
+                      <span className="mt-0.5 block text-sm leading-snug text-muted-foreground">{group.description}</span>
+                    </span>
+                    <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
         </>
-      )}
+      ))}
     </div>
   );
 }
@@ -220,8 +242,8 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
         value={value}
         onChange={event => onChange(event.target.value)}
         onKeyDown={event => { if (event.key === "Escape") onChange(""); }}
-        placeholder="Search (bus, PIN, lunch…)"
-        className="h-11 w-full rounded-xl border border-input bg-background pl-9 pr-9 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+        placeholder="Search (PIN, bus…)"
+        className="h-11 w-full rounded-xl border border-input bg-background pl-9 pr-9 text-base sm:text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none [&::-webkit-search-cancel-button]:hidden"
       />
       {value && (
         <button type="button" onClick={() => onChange("")} aria-label="Clear search"
@@ -233,28 +255,32 @@ function SettingsSearch({ value, onChange }: { value: string; onChange: (value: 
   );
 }
 
-function SearchResults({ results, query, onPick }: { results: SettingsSection[]; query: string; onPick: (section: SettingsSection) => void }) {
+function SearchResults({ results, query, onPick }: {
+  results: SettingsMatch<SettingsSection>[]; query: string; onPick: (section: SettingsSection, find?: string) => void;
+}) {
   return (
     <section aria-label="Search results" className="space-y-2">
       <p className="px-1 text-sm font-semibold text-muted-foreground" role="status">
         {results.length === 0 ? `Nothing in Settings matches "${query.trim()}".` : `${results.length} match${results.length === 1 ? "" : "es"}`}
       </p>
       <ul className="space-y-2">
-        {results.map(section => {
-          const group = SETTINGS_GROUPS.find(item => item.id === section.group);
+        {results.map(({ section, item }) => {
+          const group = SETTINGS_GROUPS.find(entry => entry.id === section.group);
           const Icon = section.icon;
           return (
-            <li key={section.id}>
+            <li key={`${section.id}:${item?.label ?? ""}`}>
               <a
                 href={section.href ?? settingsPath(section.id)}
-                onClick={event => { event.preventDefault(); onPick(section); }}
+                onClick={event => { event.preventDefault(); onPick(section, item ? item.find ?? item.label : undefined); }}
                 className="flex min-h-[4rem] items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 shadow-sm transition-colors hover:border-primary/40"
               >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="h-5 w-5" aria-hidden /></span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-xs font-bold uppercase tracking-wider text-muted-foreground">{group?.title}</span>
-                  <span className="block font-bold text-foreground">{section.title}</span>
-                  <span className="block truncate text-sm text-muted-foreground">{section.description}</span>
+                  <span className="block truncate text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                    {section.movedTo ? `${section.movedTo} tab` : group?.title}{item && section.title !== group?.title && <> › {section.title}</>}
+                  </span>
+                  <span className="block font-bold text-foreground">{item ? item.label : section.title}</span>
+                  {!item && <span className="block truncate text-sm text-muted-foreground">{section.description}</span>}
                 </span>
                 {section.href ? <ExternalLink className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden /> : <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />}
               </a>
@@ -266,12 +292,44 @@ function SearchResults({ results, query, onPick }: { results: SettingsSection[];
   );
 }
 
-function GroupPage({ group, sections, ctx, hash, problemsFor, onPick, jumpLinks = false }: {
-  group: SettingsGroup; sections: SettingsSection[]; ctx: SettingsContext; hash: string;
+/** A setting to show the person after a search or a suggestion: its section, and text inside it. */
+interface Flash { section: string; find?: string; n: number }
+
+const loose = (text: string) => text.toLowerCase().replace(/[“”"’']/g, "").replace(/\s+/g, " ").trim();
+
+/** The setting inside a section whose text starts with `find` (the innermost such element), else null. */
+function findSetting(root: HTMLElement, find: string): HTMLElement | null {
+  const want = loose(find);
+  let best: HTMLElement | null = null;
+  for (const element of root.querySelectorAll<HTMLElement>("h2, h3, h4, h5, legend, label, p, span, button, div")) {
+    if (best && !best.contains(element)) break;
+    if (element.offsetParent === null) continue;
+    if (loose(element.textContent ?? "").startsWith(want)) best = element;
+  }
+  return best;
+}
+
+/** What to light up for a found setting: its own block, never the whole section card unless it's the card's title. */
+function blockFor(root: HTMLElement, found: HTMLElement): HTMLElement {
+  if (found.tagName === "H2") return found.closest("section") ?? found;
+  const block = found.closest<HTMLElement>("section, fieldset, li");
+  if (block && root.contains(block) && block.parentElement !== root) return block;
+  return found.parentElement && found.parentElement !== root ? found.parentElement : found;
+}
+
+function glow(element: HTMLElement) {
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const on = { boxShadow: "0 0 0 3px hsl(var(--primary))", backgroundColor: "hsl(var(--primary) / 0.10)", borderRadius: "12px" };
+  const off = { boxShadow: "0 0 0 3px hsl(var(--primary) / 0)", backgroundColor: "hsl(var(--primary) / 0)", borderRadius: "12px" };
+  element.animate(reduce ? [on, on, off] : [off, on, on, off], { duration: 2600, easing: "ease-out" });
+}
+
+function GroupPage({ group, sections, ctx, hash, flash, problemsFor, onPick, jumpLinks = false }: {
+  group: SettingsGroup; sections: SettingsSection[]; ctx: SettingsContext; hash: string; flash: Flash | null;
   /** Narrow screens (no side menu): the group's sections as chips under its title. */
   jumpLinks?: boolean;
   problemsFor: (section: SettingsSection) => ReturnType<typeof useConnectionProblems>;
-  onPick: (section: SettingsSection) => void;
+  onPick: (section: SettingsSection, find?: string) => void;
 }) {
   const own = useMemo(() => sections.filter(section => section.group === group.id), [sections, group.id]);
   const problems = own.flatMap(section => problemsFor(section).map(problem => ({ problem, section })));
@@ -296,6 +354,27 @@ function GroupPage({ group, sections, ctx, hash, problemsFor, onPick, jumpLinks 
     const scroller = document.getElementById("settings-group-top")?.closest(".overflow-y-auto");
     if (scroller) scroller.scrollTo({ top: 0 }); else window.scrollTo({ top: 0 });
   }, [group.id]);
+
+  // A picked search result or suggestion: once its section has loaded, bring the setting into
+  // view and light it up for a moment. A setting that can't be found lights up its whole section.
+  useEffect(() => {
+    if (!flash || !own.some(section => section.id === flash.section)) return;
+    let done = false;
+    const tries = [400, 1000, 1800];
+    const attempt = (last: boolean) => {
+      if (done) return;
+      const root = document.getElementById(`settings-${flash.section}`);
+      if (!root) return;
+      const found = flash.find ? findSetting(root, flash.find) : null;
+      if (!found && flash.find && !last) return;
+      done = true;
+      const target = found ? blockFor(root, found) : (root.firstElementChild as HTMLElement | null) ?? root;
+      if (found) target.scrollIntoView({ block: "center", behavior: "smooth" });
+      glow(target);
+    };
+    const timers = tries.map((ms, index) => window.setTimeout(() => attempt(index === tries.length - 1), ms));
+    return () => timers.forEach(window.clearTimeout);
+  }, [flash, own]);
 
   return (
     <div className="space-y-4">
@@ -334,11 +413,17 @@ function GroupPage({ group, sections, ctx, hash, problemsFor, onPick, jumpLinks 
         </div>
       )}
       <SectionPageContext.Provider value={true}>
-        {own.map(section => (
-          <div key={section.id} id={`settings-${section.id}`} className="scroll-mt-4 space-y-4">
-            {section.render ? section.render(ctx) : section.href ? <LinkOut section={section} /> : null}
-          </div>
-        ))}
+        {own.map((section, index) => {
+          const heading = section.subgroup && section.subgroup !== own[index - 1]?.subgroup ? section.subgroup : null;
+          return (
+            <div key={section.id} className="space-y-4">
+              {heading && <h3 className="px-1 pt-3 text-xs font-bold uppercase tracking-wider text-muted-foreground">{heading}</h3>}
+              <div id={`settings-${section.id}`} className="scroll-mt-4 space-y-4">
+                {section.render ? section.render(ctx) : section.href ? <LinkOut section={section} /> : null}
+              </div>
+            </div>
+          );
+        })}
       </SectionPageContext.Provider>
     </div>
   );
@@ -352,7 +437,9 @@ function LinkOut({ section }: { section: SettingsSection }) {
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="h-4 w-4" aria-hidden /></span>
       <span className="min-w-0 flex-1">
         <span className="block text-base font-bold text-foreground">{section.title}</span>
-        <span className="block text-sm text-muted-foreground">{section.description}</span>
+        <span className="block text-sm text-muted-foreground">
+          {section.movedTo ? <>Manage this in {section.movedTo} <span aria-hidden>→</span></> : section.description}
+        </span>
       </span>
       <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden />
     </Link>

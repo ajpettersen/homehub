@@ -32,8 +32,15 @@ import { noteVoiceNames } from "./voiceVocabulary";
 import { mergeRelayGroups, noteRelayPlayModes, relayGroups } from "./sonosRelayNowPlaying";
 import { forgetSonosPlace, rememberSonosPlace } from "./lastSonosPlace";
 import { forgetSonosRooms, rememberSonosRooms } from "./voiceSonosRooms";
+import { forgetHouseholdPick, pickHouseholdWithRooms } from "./sonosHouseholdPick";
+import { relayRooms } from "./sonosRelay";
 
-const STATE_FRESH_MS = 3_000;
+/**
+ * How long one look at Sonos serves every screen and voice in a household. The screens poll every 4 s;
+ * at 3 s nearly every poll was a fresh read (groups, then volume/track/playback per group), and on
+ * 2026-12-14 Sonos answered 429 to HomeHub's calls, connecting included. A command still clears it.
+ */
+export const STATE_FRESH_MS = 12_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
 const OUTAGE_HOLD_MS = 20_000;
 const COMMAND_WINDOW_MS = 60_000;
@@ -121,7 +128,7 @@ export interface SonosState {
   groups: SonosGroupState[];
 }
 
-interface CachedState { at: number; value: Promise<SonosState>; failedAt?: number }
+interface CachedState { at: number; value: Promise<SonosState>; failedAt?: number; holdMs?: number }
 const stateCache = new Map<number, CachedState>();
 const lastGood = new Map<number, SonosState>();
 const commandTimes = new Map<number, number[]>();
@@ -134,6 +141,7 @@ export function forgetSonosStateCache(householdId: number): void {
 
 export function forgetSonosCache(householdId: number): void {
   stateCache.delete(householdId);
+  forgetHouseholdPick(householdId);
   lastGood.delete(householdId);
   commandTimes.delete(householdId);
 }
@@ -143,9 +151,37 @@ async function loadGroups(session: SonosSession): Promise<{ rooms: SonosRoom[]; 
   return parseSonosGroups(await session.request("GET", `/households/${encodeURIComponent(household)}/groups`));
 }
 
-async function loadState(session: SonosSession): Promise<SonosState> {
+/**
+ * The stored Sonos system's groups; when it shows no rooms at all, the account's other systems are
+ * looked at (lib/sonosHouseholdPick.ts) and one with rooms is kept from then on.
+ */
+async function loadGroupsOrRepick(householdId: number, session: SonosSession, store: SonosTokenStore): Promise<{ rooms: SonosRoom[]; groups: SonosGroup[] }> {
+  let found: { rooms: SonosRoom[]; groups: SonosGroup[] } | null = null;
+  let failure: unknown = null;
+  try {
+    found = await loadGroups(session);
+  } catch (error) {
+    // A stored system that's gone answers every read with an error Sonos files like an outage: look too.
+    if (!(error instanceof SonosError) || error.problem !== "unavailable") throw error;
+    failure = error;
+  }
+  if ((found && found.rooms.length > 0) || !store.saveSonosHouseholdId) {
+    if (found) return found;
+    throw failure;
+  }
+  const current = await session.sonosHouseholdId();
+  const better = await pickHouseholdWithRooms(householdId, session, current, relayRooms(householdId).map(room => room.uuid), Date.now(), reportSpeakerEvent);
+  if (!better) {
+    if (found) return found;
+    throw failure;
+  }
+  await store.saveSonosHouseholdId(householdId, better.sonosHouseholdId, current);
+  return { rooms: better.rooms, groups: better.groups };
+}
+
+async function loadState(householdId: number, session: SonosSession, store: SonosTokenStore): Promise<SonosState> {
   // The groups call goes first: it may refresh the token, which the rest then reuse.
-  const { rooms, groups } = await loadGroups(session);
+  const { rooms, groups } = await loadGroupsOrRepick(householdId, session, store);
   const detailed = await Promise.all(groups.map(async (group, index): Promise<SonosGroupState> => {
     if (index >= MAX_GROUP_DETAILS) return { ...group, volume: null, nowPlaying: null, playModes: null };
     const path = `/groups/${encodeURIComponent(group.id)}`;
@@ -169,9 +205,9 @@ async function loadState(session: SonosSession): Promise<SonosState> {
 export async function getSonosState(householdId: number, config: SonosAppConfig, store: SonosTokenStore): Promise<SonosState & { error: SonosError | null }> {
   let cached = stateCache.get(householdId);
   const stale = !cached
-    || (cached.failedAt === undefined ? Date.now() - cached.at > STATE_FRESH_MS : Date.now() - cached.failedAt > OUTAGE_HOLD_MS);
+    || (cached.failedAt === undefined ? Date.now() - cached.at > STATE_FRESH_MS : Date.now() - cached.failedAt > (cached.holdMs ?? OUTAGE_HOLD_MS));
   if (stale) {
-    const value = loadState(sonosSession(householdId, config, store));
+    const value = loadState(householdId, sonosSession(householdId, config, store), store);
     const entry: CachedState = cached = { at: Date.now(), value };
     stateCache.set(householdId, entry);
     // A Sonos outage keeps its failure for a while, so polling screens don't retry every few seconds.
@@ -179,7 +215,11 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
     value.catch(error => {
       if (stateCache.get(householdId) !== entry) return;
       if (error instanceof SonosError && error.problem === "unavailable") entry.failedAt = Date.now();
-      else stateCache.delete(householdId);
+      // Rate limited: nobody asks again until Sonos's own pause (Retry-After) is over.
+      else if (error instanceof SonosError && error.problem === "rate_limited") {
+        entry.failedAt = Date.now();
+        entry.holdMs = Math.max(OUTAGE_HOLD_MS, error.retryAfterMs ?? 0);
+      } else stateCache.delete(householdId);
     });
   }
   try {
@@ -195,9 +235,39 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
     return { ...state, groups, error: null };
   } catch (err) {
     const error = err instanceof SonosError ? err : new SonosError("unavailable", err instanceof Error ? err.message : "Sonos request failed");
-    const keep = error.problem === "unavailable" || error.problem === "rate_limited" ? lastGood.get(householdId) : undefined;
-    return { rooms: keep?.rooms ?? [], groups: mergeRelayGroups(keep?.groups ?? [], relayGroups(householdId)), error };
+    const passing = error.problem === "unavailable" || error.problem === "rate_limited";
+    const keep = passing ? lastGood.get(householdId) : undefined;
+    // Nothing kept (the server just restarted): the rooms the wall screen app's relay found at home, so
+    // places never vanish while Sonos is busy. Their ids are the same Sonos player ids the cloud uses.
+    const fallback = !keep && passing ? relayRoomsAsState(householdId) : null;
+    noteStateFailure(householdId, error.problem, keep ? "last" : fallback?.rooms.length ? "relay" : "none");
+    const base = keep ?? fallback ?? { rooms: [], groups: [] };
+    return { rooms: base.rooms, groups: mergeRelayGroups(base.groups, relayGroups(householdId)), error };
   }
+}
+
+/** The relay's rooms as Sonos rooms, each on its own and idle (all that is known); shared with voice. */
+export function relayRoomsAsState(householdId: number): SonosState {
+  const rooms = relayRooms(householdId);
+  return {
+    rooms: rooms.map(room => ({ id: room.uuid, name: room.name, groupId: room.uuid })),
+    groups: rooms.map(room => ({ id: room.uuid, name: room.name, coordinatorId: room.uuid, roomIds: [room.uuid], playback: "idle" as const, volume: null, nowPlaying: null, playModes: null })),
+  };
+}
+
+/**
+ * One log line a minute per household and problem when Sonos can't be read, plus one at once whenever what
+ * stands in changes: right after a restart it's "none" until the relay's next poll (within seconds) brings
+ * its rooms, and that change must show in the logs rather than wait out the minute. Codes only.
+ */
+const failureNoted = new Map<string, { at: number; kept: string }>();
+function noteStateFailure(householdId: number, problem: string, kept: "last" | "relay" | "none"): void {
+  const key = `${householdId}:${problem}`;
+  const now = Date.now();
+  const last = failureNoted.get(key);
+  if (last && last.kept === kept && now - last.at < 60_000) return;
+  failureNoted.set(key, { at: now, kept });
+  reportSpeakerEvent({ event: "sonos_state", householdId, outcome: problem, kept });
 }
 
 /** Rooms whose names appear in `text` (e.g. "the kitchen and the basement"), longest names first. */

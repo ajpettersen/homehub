@@ -18,6 +18,19 @@ import {
   isDateOnly,
   resolveMaintenanceTimeZone,
 } from "../lib/maintenanceDates";
+import { cleanSupplyCount, recordSupplyCount } from "../lib/maintenanceSupplies";
+import { recordForAccount } from "../lib/householdActivity";
+import {
+  AgentSyncNeedsMigration,
+  EXTERNAL_ID_FORBIDDEN,
+  EXTERNAL_ID_RULE,
+  ExternalIdTaken,
+  mayWriteExternalIds,
+  cleanExternalId,
+  externalIdsFor,
+  findByExternalId,
+  setExternalId,
+} from "../lib/agentSync";
 
 const router = Router();
 
@@ -58,8 +71,21 @@ async function resolveAssigneeId(
   return { ok: true, value: assigneeId };
 }
 
+/** Answers for an external id problem; false when the error is something else. */
+function externalIdError(res: any, err: unknown): boolean {
+  if (err instanceof ExternalIdTaken) {
+    res.status(409).json({ error: "That externalId is already used by another maintenance task" });
+    return true;
+  }
+  if (err instanceof AgentSyncNeedsMigration) {
+    res.status(503).json({ error: "External ids aren't set up on this server yet. Try again after the next update." });
+    return true;
+  }
+  return false;
+}
+
 /** Re-reads one task with its property and assignee joined, formatted for the API. */
-async function fetchFormattedTask(id: number) {
+export async function fetchFormattedTask(id: number, timeZone = "UTC") {
   const rows = await db
     .select({
       task: maintenanceTasksTable,
@@ -72,7 +98,8 @@ async function fetchFormattedTask(id: number) {
     .leftJoin(familyMembersTable, eq(maintenanceTasksTable.assigneeId, familyMembersTable.id))
     .where(eq(maintenanceTasksTable.id, id));
   if (!rows.length) return null;
-  return formatTask(rows[0].task, rows[0].propertyName ?? "", rows[0].assigneeName, rows[0].assigneeColor);
+  const externalIds = await externalIdsFor("maintenance_task", [id]);
+  return formatTask(rows[0].task, rows[0].propertyName ?? "", rows[0].assigneeName, rows[0].assigneeColor, timeZone, externalIds.get(id) ?? null);
 }
 
 function formatTask(
@@ -81,6 +108,7 @@ function formatTask(
   assigneeName: string | null = null,
   assigneeColor: string | null = null,
   timeZone = "UTC",
+  externalId: string | null = null,
 ) {
   const today = dateInMaintenanceTimeZone(timeZone);
   const sevenDaysStr = addMaintenanceDays(today, 7);
@@ -112,6 +140,7 @@ function formatTask(
     nextDueDate: effectiveNextDueDate,
     isOverdue,
     isDueSoon,
+    externalId,
   };
 }
 
@@ -132,6 +161,21 @@ router.get("/maintenance-tasks", async (req, res) => {
     if (scope.propertyIds.length === 0) {
       res.json([]);
       return;
+    }
+
+    // ?externalId= looks one task up by the assistant's own id (0 or 1 results).
+    let onlyTaskId: number | null = null;
+    if (req.query.externalId !== undefined) {
+      const externalId = cleanExternalId(req.query.externalId);
+      if (typeof externalId !== "string") {
+        res.status(400).json({ error: EXTERNAL_ID_RULE });
+        return;
+      }
+      onlyTaskId = await findByExternalId(scope.householdId, "maintenance_task", externalId);
+      if (onlyTaskId === null) {
+        res.json([]);
+        return;
+      }
     }
 
     let scopedPropertyIds = scope.propertyIds;
@@ -158,16 +202,53 @@ router.get("/maintenance-tasks", async (req, res) => {
       .from(maintenanceTasksTable)
       .leftJoin(propertiesTable, eq(maintenanceTasksTable.propertyId, propertiesTable.id))
       .leftJoin(familyMembersTable, eq(maintenanceTasksTable.assigneeId, familyMembersTable.id))
-      .where(inArray(maintenanceTasksTable.propertyId, scopedPropertyIds))
+      .where(and(
+        inArray(maintenanceTasksTable.propertyId, scopedPropertyIds),
+        ...(onlyTaskId !== null ? [eq(maintenanceTasksTable.id, onlyTaskId)] : []),
+      ))
       .orderBy(maintenanceTasksTable.nextDueDate);
 
-    const filtered = completedQuery.includeCompleted
+    // Looking one up by external id finds it even when it's a finished one-off.
+    const filtered = completedQuery.includeCompleted || onlyTaskId !== null
       ? rows
       : rows.filter(({ task }) => !(task.scheduleType === "one-time" && task.isCompleted));
 
-    res.json(filtered.map((r) => formatTask(r.task, r.propertyName ?? "", r.assigneeName, r.assigneeColor, timeZone)));
+    const externalIds = await externalIdsFor("maintenance_task", filtered.map(r => r.task.id));
+    res.json(filtered.map((r) => formatTask(r.task, r.propertyName ?? "", r.assigneeName, r.assigneeColor, timeZone, externalIds.get(r.task.id) ?? null)));
   } catch (err) {
+    if (externalIdError(res, err)) return;
     req.log.error({ err }, "Failed to get maintenance tasks");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.get("/maintenance-tasks/by-external-id/:externalId", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const externalId = cleanExternalId(req.params.externalId);
+    if (typeof externalId !== "string") {
+      res.status(400).json({ error: EXTERNAL_ID_RULE });
+      return;
+    }
+    const timeZone = resolveMaintenanceTimeZone(req.query.timezone);
+    if (!timeZone) {
+      res.status(400).json({ error: "Invalid timezone" });
+      return;
+    }
+    const taskId = await findByExternalId(scope.householdId, "maintenance_task", externalId);
+    const [task] = taskId === null || scope.propertyIds.length === 0 ? [] : await db
+      .select({ id: maintenanceTasksTable.id })
+      .from(maintenanceTasksTable)
+      .where(and(eq(maintenanceTasksTable.id, taskId), inArray(maintenanceTasksTable.propertyId, scope.propertyIds)))
+      .limit(1);
+    if (!task) {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    res.json(await fetchFormattedTask(task.id, timeZone));
+  } catch (err) {
+    if (externalIdError(res, err)) return;
+    req.log.error({ err }, "Failed to find a maintenance task by external id");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -182,6 +263,15 @@ router.post("/maintenance-tasks", async (req, res) => {
       return;
     }
     const effectiveScheduleType = scheduleType ?? "recurring";
+    const externalId = cleanExternalId(req.body?.externalId);
+    if (externalId === false) {
+      res.status(400).json({ error: EXTERNAL_ID_RULE });
+      return;
+    }
+    if (externalId !== undefined && !mayWriteExternalIds(req, scope)) {
+      res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
+      return;
+    }
     if (!title || typeof title !== "string" || !propertyId || !category) {
       res.status(400).json({ error: "title, propertyId, and category are required" });
       return;
@@ -283,6 +373,7 @@ router.post("/maintenance-tasks", async (req, res) => {
           nextDueDate: resolvedNextDueDate,
         })
         .returning();
+      if (externalId) await setExternalId(tx, scope.householdId, "maintenance_task", created.id, externalId);
       return created;
     });
     if (!task) {
@@ -292,6 +383,7 @@ router.post("/maintenance-tasks", async (req, res) => {
 
     res.status(201).json(await fetchFormattedTask(task.id));
   } catch (err) {
+    if (externalIdError(res, err)) return;
     req.log.error({ err }, "Failed to create maintenance task");
     res.status(500).json({ error: "Internal server error" });
   }
@@ -313,6 +405,15 @@ router.put("/maintenance-tasks/:id", async (req, res) => {
     const timeZone = resolveMaintenanceTimeZone(timezone);
     if (!timeZone) {
       res.status(400).json({ error: "Invalid timezone" });
+      return;
+    }
+    const externalId = cleanExternalId(req.body?.externalId);
+    if (externalId === false) {
+      res.status(400).json({ error: EXTERNAL_ID_RULE });
+      return;
+    }
+    if (externalId !== undefined && !mayWriteExternalIds(req, scope)) {
+      res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
       return;
     }
 
@@ -396,25 +497,29 @@ router.put("/maintenance-tasks/:id", async (req, res) => {
       resolvedNextDueDate = existing.nextDueDate;
     }
 
-    await db
-      .update(maintenanceTasksTable)
-      .set({
-        ...(title !== undefined && { title }),
-        ...(description !== undefined && { description: description ?? null }),
-        ...(propertyIdNum !== undefined && { propertyId: propertyIdNum }),
-        ...(category !== undefined && { category }),
-        ...(resolvedAssigneeId !== undefined && { assigneeId: resolvedAssigneeId }),
-        frequencyDays: effectiveFrequencyDays,
-        scheduleType: effectiveScheduleType,
-        startDate: effectiveStartDate ?? null,
-        ...(resolvedNextDueDate !== undefined && { nextDueDate: resolvedNextDueDate }),
-        ...(scheduleType !== undefined && { isCompleted: false }),
-        ...(isCleanerTask !== undefined && { isCleanerTask: Boolean(isCleanerTask) }),
-      })
-      .where(and(
-        eq(maintenanceTasksTable.id, id),
-        inArray(maintenanceTasksTable.propertyId, scope.propertyIds),
-      ));
+    const changes = {
+      ...(title !== undefined && { title }),
+      ...(description !== undefined && { description: description ?? null }),
+      ...(propertyIdNum !== undefined && { propertyId: propertyIdNum }),
+      ...(category !== undefined && { category }),
+      ...(resolvedAssigneeId !== undefined && { assigneeId: resolvedAssigneeId }),
+      frequencyDays: effectiveFrequencyDays,
+      scheduleType: effectiveScheduleType,
+      startDate: effectiveStartDate ?? null,
+      ...(resolvedNextDueDate !== undefined && { nextDueDate: resolvedNextDueDate }),
+      ...(scheduleType !== undefined && { isCompleted: false }),
+      ...(isCleanerTask !== undefined && { isCleanerTask: Boolean(isCleanerTask) }),
+    };
+    await db.transaction(async (tx) => {
+      await tx
+        .update(maintenanceTasksTable)
+        .set(changes)
+        .where(and(
+          eq(maintenanceTasksTable.id, id),
+          inArray(maintenanceTasksTable.propertyId, scope.propertyIds),
+        ));
+      if (externalId !== undefined) await setExternalId(tx, scope.householdId, "maintenance_task", id, externalId);
+    });
 
     const formatted = await fetchFormattedTask(id);
     if (!formatted) {
@@ -423,6 +528,7 @@ router.put("/maintenance-tasks/:id", async (req, res) => {
     }
     res.json(formatted);
   } catch (err) {
+    if (externalIdError(res, err)) return;
     req.log.error({ err }, "Failed to update maintenance task");
     res.status(500).json({ error: "Internal server error" });
   }
@@ -472,10 +578,17 @@ router.post("/maintenance-tasks/:id/complete", async (req, res) => {
       res.status(404).json({ error: "Not found" });
       return;
     }
-    const { completedBy, completedOn, timezone } = req.body;
+    const { completedBy, completedOn, timezone, supplyCount: rawSupplyCount } = req.body ?? {};
     const timeZone = resolveMaintenanceTimeZone(timezone);
     if (!timeZone) {
       res.status(400).json({ error: "Invalid timezone" });
+      return;
+    }
+    // "How many now?" from the done dialog (Maintenance → Supplies). Absent or
+    // null means Skip: the supply's count is left alone.
+    const supplyCount = cleanSupplyCount(rawSupplyCount);
+    if (supplyCount === "bad") {
+      res.status(400).json({ error: "How many are left should be a whole number from 0 to 9999." });
       return;
     }
     if (completedOn !== undefined && completedOn !== null && !isDateOnly(completedOn)) {
@@ -529,7 +642,28 @@ router.post("/maintenance-tasks/:id/complete", async (req, res) => {
         ));
     }
 
-    res.json(await fetchFormattedTask(id));
+    // The task is done either way; a supply count that fails to save is
+    // reported, not a reason to undo the completion.
+    let supplyUpdate: Awaited<ReturnType<typeof recordSupplyCount>> | { failed: true } = null;
+    if (supplyCount !== null) {
+      try {
+        supplyUpdate = await recordSupplyCount(scope, { id, propertyId: existing.propertyId }, supplyCount);
+        const added = supplyUpdate?.shoppingList;
+        if (added?.added) {
+          await recordForAccount(scope, { kind: "grocery.added", target: added.itemName, detail: added.listName, groupKey: `list:${added.listId}` });
+        }
+      } catch (err) {
+        req.log.error({ err: (err as Error)?.name }, "Failed to save a maintenance supply count");
+        supplyUpdate = { failed: true as const };
+      }
+    }
+
+    // A cleaner hears that it went on the list, not which family list it is.
+    if (supplyUpdate && "shoppingList" in supplyUpdate && supplyUpdate.shoppingList && scope.role !== "family") {
+      supplyUpdate = { ...supplyUpdate, shoppingList: { ...supplyUpdate.shoppingList, listId: 0, listName: "the shopping list" } };
+    }
+    const formatted = await fetchFormattedTask(id);
+    res.json(supplyUpdate ? { ...formatted, supplyUpdate } : formatted);
   } catch (err) {
     req.log.error({ err }, "Failed to complete maintenance task");
     res.status(500).json({ error: "Internal server error" });

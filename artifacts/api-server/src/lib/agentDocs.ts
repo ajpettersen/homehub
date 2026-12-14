@@ -1,0 +1,227 @@
+/**
+ * GET /api/agent/docs: the endpoints the owner's assistant uses, with example
+ * requests and responses. One list, served as is. `test/agent-auth.test.ts`
+ * checks every entry against the routes in src/routes, so an endpoint that
+ * moves or disappears fails the test instead of leaving the docs wrong.
+ */
+
+export interface AgentEndpoint {
+  method: "GET" | "POST" | "PUT" | "DELETE";
+  path: string;
+  summary: string;
+  query?: Record<string, string>;
+  body?: unknown;
+  response?: unknown;
+}
+
+export interface AgentArea { area: string; notes?: string[]; endpoints: AgentEndpoint[] }
+
+const WORKOUT = {
+  id: "412",
+  memberId: "1",
+  memberName: "AJ",
+  participantIds: ["1"],
+  participants: [{ id: "1", name: "AJ", color: "blue" }],
+  workoutDate: "2026-12-10",
+  scheduledDate: null,
+  scheduledTime: null,
+  scheduledTimezone: null,
+  sessionStatus: "completed",
+  sessionKind: "ad_hoc",
+  completedAt: "2026-12-10T12:00:00.000Z",
+  followUpDismissedAt: null,
+  rescheduledFromWorkoutId: null,
+  title: "Upper body",
+  durationMinutes: 45,
+  notes: "Felt strong",
+  externalId: "harper-2026-12-10-upper",
+  exercises: [{
+    id: "901", workoutId: "412", libraryExerciseId: "33", name: "Bench press", muscleGroups: ["chest"],
+    sets: 3, reps: 8, weightLbs: 155, durationSeconds: null, notes: "Last set hard",
+  }],
+  createdAt: "2026-12-14T15:02:11.000Z",
+};
+
+const EXERCISES_IN = [
+  { name: "Bench press", muscleGroups: ["chest"], sets: 3, reps: 8, weightLbs: 155, notes: "Last set hard" },
+  { name: "Plank", durationSeconds: 60 },
+];
+
+const TASK = {
+  id: "77",
+  title: "Change furnace filter",
+  canonicalKey: "furnace_filter",
+  description: null,
+  propertyId: "2",
+  propertyName: "Cabin",
+  category: "filter",
+  assigneeId: null,
+  assigneeName: null,
+  assigneeColor: null,
+  frequencyDays: 90,
+  scheduleType: "recurring",
+  isCompleted: false,
+  isCleanerTask: false,
+  startDate: null,
+  lastCompletedAt: "2026-12-14T12:00:00.000Z",
+  lastCompletedBy: "AJ",
+  nextDueDate: "2027-03-14",
+  isOverdue: false,
+  isDueSoon: false,
+  externalId: "harper-cabin-furnace-filter",
+};
+
+const ITEM = {
+  id: "530", listId: "12", content: "Call the plumber", completed: false,
+  dueDate: "2026-12-18", assigneeId: null, assigneeName: null, createdAt: "2026-12-14T15:02:11.000Z",
+};
+
+export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] } = {
+  title: "HomeHub API for Harper",
+  basics: [
+    "Send 'Authorization: Bearer <key>' on every request. It acts as the owner's account, like his own sign-in.",
+    "Bodies are JSON ('Content-Type: application/json'). Ids are strings in responses; send them back as strings or numbers.",
+    "Dates are YYYY-MM-DD. Times are ISO 8601 with a zone.",
+    "Errors are { \"error\": \"...\" } with 400 (bad input), 401 (key missing or wrong, or the feature is off), 403 (not allowed with the key), 404, 409 (conflict, such as a duplicate or a taken externalId), 429 (too many requests; see Retry-After) or 503 (the server's database update isn't applied yet).",
+    "Limits: 120 requests a minute and 5,000 a day. 20 wrong keys in 15 minutes stops all key requests for the rest of those 15 minutes.",
+    "Not possible with the key: sign-in, passwords, accounts, roles, invites and approvals, the wall screen (/api/kiosk and pairing), family member changes, third-party logins and tokens. Use the app for those.",
+    "Every change made with the key shows in the app's Activity as the owner's, 'via Harper'.",
+  ],
+  areas: [
+    {
+      area: "Sync",
+      notes: [
+        "Keep 'nextSince' from the last page you read and pass it as 'since' next time. Pages overlap by a minute on purpose: dedupe by kind and id.",
+        "'deleted' lists workouts, maintenance tasks, to-do lists and to-do items deleted since then (with the externalId a workout or task had). A to-do item deleted along with its whole list, or a task deleted with its whole home, is covered by that deletion and not listed on its own.",
+        "Changing a workout's exercises or people counts as changing the workout. A to-do item's steps and notes don't change the item.",
+      ],
+      endpoints: [
+        { method: "GET", path: "/api/agent/docs", summary: "This list." },
+        {
+          method: "GET", path: "/api/agent/changes",
+          summary: "Workouts, maintenance tasks, to-do lists and items created or changed since a time, plus deletions. Oldest first, paged.",
+          query: { since: "required, ISO time at most 90 days ago", cursor: "optional, nextCursor from the previous page", limit: "optional, 1-500, default 100", timezone: "optional IANA zone for maintenance 'overdue' flags, default UTC" },
+          response: {
+            since: "2026-12-13T00:00:00.000Z",
+            syncedAt: "2026-12-14T15:05:00.000Z",
+            nextSince: "2026-12-14T15:04:00.000Z",
+            nextCursor: null,
+            workouts: [{ ...WORKOUT, updatedAt: "2026-12-14T15:02:11.204113Z" }],
+            maintenanceTasks: [{ ...TASK, updatedAt: "2026-12-14T15:03:40.551200Z" }],
+            todoLists: [{ id: "12", name: "Errands", assigneeId: null, propertyId: null, createdAt: "2026-11-02T18:00:00.000Z", updatedAt: "2026-12-14T15:04:02.000100Z" }],
+            todoItems: [{ id: "530", listId: "12", content: "Call the plumber", completed: false, dueDate: "2026-12-18", assigneeId: null, createdAt: "2026-12-14T15:02:11.000Z", updatedAt: "2026-12-14T15:04:02.000100Z" }],
+            deleted: [{ kind: "todo_item", id: "529", externalId: null, deletedAt: "2026-12-14T15:01:00.000000Z" }],
+          },
+        },
+      ],
+    },
+    {
+      area: "People and homes",
+      notes: ["Workouts are for the household's adults: use the parent ids (the owner and Emily) from /api/family-members."],
+      endpoints: [
+        { method: "GET", path: "/api/family-members", summary: "Everyone in the family, with ids, names and roles (parent or child). Read only with the key.", response: [{ id: "1", name: "AJ", role: "parent", color: "blue" }, { id: "2", name: "Emily", role: "parent", color: "pink" }] },
+        { method: "GET", path: "/api/properties", summary: "The homes (Main House, Cabin), with ids for maintenance tasks.", response: [{ id: "1", name: "Main House" }, { id: "2", name: "Cabin" }] },
+      ],
+    },
+    {
+      area: "Workouts",
+      notes: [
+        "A logged workout has sessionStatus 'completed'; one on the plan is 'scheduled' (or 'skipped').",
+        "Exercises: name required; muscleGroups from full_body, chest, back, shoulders, arms, core, glutes, quadriceps, hamstrings, calves, cardio, mobility (left out: the library's, else full_body); sets, reps, weightLbs, durationSeconds, notes optional.",
+        "To sync without duplicates, use PUT /api/workout-sessions/by-external-id/{yourId}: it creates the workout the first time and replaces it after that.",
+      ],
+      endpoints: [
+        { method: "GET", path: "/api/workouts", summary: "Every workout, newest first (without exercises; read one for those).", query: { memberId: "optional, one adult's", externalId: "optional, returns [] or [that workout]" }, response: [{ ...WORKOUT, exercises: undefined, exerciseCount: 1 }] },
+        { method: "GET", path: "/api/workouts/:id", summary: "One workout with its exercises.", response: WORKOUT },
+        {
+          method: "POST", path: "/api/workouts", summary: "Log a workout that happened, on any date (backdating is fine).",
+          body: { participantIds: ["1"], title: "Upper body", workoutDate: "2026-12-10", durationMinutes: 45, notes: "Felt strong", completedAt: "2026-12-10T18:30:00Z", externalId: "harper-2026-12-10-upper", exercises: EXERCISES_IN },
+          response: { ...WORKOUT, exercises: undefined, exerciseCount: 2 },
+        },
+        {
+          method: "PUT", path: "/api/workouts/:id", summary: "Change a workout's title, date, people, length, notes or externalId (send only what changes). A scheduled one's date moves through reschedule.",
+          body: { title: "Upper body + core", durationMinutes: 50, participantIds: ["1", "2"], externalId: "harper-2026-12-10-upper" },
+          response: WORKOUT,
+        },
+        { method: "DELETE", path: "/api/workouts/:id", summary: "Delete a workout (logged or planned). 204." },
+        { method: "POST", path: "/api/workouts/:id/exercises", summary: "Add an exercise at the end.", body: EXERCISES_IN[0], response: WORKOUT.exercises[0] },
+        { method: "PUT", path: "/api/workout-exercises/:id", summary: "Change an exercise's sets, reps, weight, time, notes or name (only what's sent).", body: { sets: 4, reps: 6, weightLbs: 165, notes: null }, response: { ...WORKOUT.exercises[0], sets: 4, reps: 6, weightLbs: 165, notes: null } },
+        { method: "DELETE", path: "/api/workout-exercises/:id", summary: "Remove an exercise. 204." },
+        { method: "PUT", path: "/api/workouts/:id/exercises/order", summary: "Reorder: every exercise id, in the new order.", body: { exerciseIds: ["902", "901"] }, response: WORKOUT },
+        { method: "GET", path: "/api/workout-sessions/by-external-id/:externalId", summary: "The workout with this externalId, with exercises. 404 if none.", response: WORKOUT },
+        {
+          method: "PUT", path: "/api/workout-sessions/by-external-id/:externalId",
+          summary: "Create or replace the workout with this externalId (201 created, 200 replaced). Same body as POST /api/workouts plus status ('completed', default, or 'scheduled'), scheduledTimezone and scheduledTime for a scheduled one. completedAt defaults to noon UTC on a past workoutDate. Sending exercises replaces them all; leaving it out keeps them.",
+          body: { participantIds: ["1"], title: "Upper body", workoutDate: "2026-12-10", status: "completed", durationMinutes: 45, notes: "Felt strong", exercises: EXERCISES_IN },
+          response: WORKOUT,
+        },
+      ],
+    },
+    {
+      area: "This week (the workout plan)",
+      notes: ["Weeks start on Monday. A planned workout is a workout with sessionStatus 'scheduled' and a scheduledDate."],
+      endpoints: [
+        { method: "GET", path: "/api/workout-sessions", summary: "The week's workouts, planned and logged, oldest first.", query: { weekStart: "required, a Monday, YYYY-MM-DD", memberId: "optional" }, response: [{ ...WORKOUT, sessionStatus: "scheduled", scheduledDate: "2026-12-15", sessionKind: "weekly_plan", completedAt: null, exercises: undefined, exerciseCount: 1 }] },
+        {
+          method: "POST", path: "/api/workout-week-plan/save", summary: "Add a plan for any week: one workout per item, each with at least one exercise. Adds to what's already planned (delete first to replace). 201 with the saved workouts.",
+          body: {
+            weekStart: "2026-12-14", timezone: "America/Chicago",
+            items: [{ workoutDate: "2026-12-15", participantIds: ["1", "2"], workout: { title: "Legs", durationMinutes: 40, notes: null, rationale: "Lower body day", exercises: [{ name: "Squat", muscleGroups: ["quadriceps", "glutes"], sets: 4, reps: 8, weightLbs: 135, durationSeconds: null, notes: null }] } }],
+          },
+          response: [{ ...WORKOUT, title: "Legs", sessionStatus: "scheduled", sessionKind: "weekly_plan", scheduledDate: "2026-12-15", completedAt: null }],
+        },
+        { method: "POST", path: "/api/workout-sessions", summary: "Put one workout on the plan.", body: { participantIds: ["1"], title: "Run", scheduledDate: "2026-12-16", scheduledTime: "06:30", scheduledTimezone: "America/Chicago", durationMinutes: 30, externalId: "harper-run-1216", exercises: [{ name: "Run", muscleGroups: ["cardio"], durationSeconds: 1800 }] }, response: { ...WORKOUT, title: "Run", sessionStatus: "scheduled" } },
+        { method: "POST", path: "/api/workout-sessions/:id/complete", summary: "Check off a planned workout.", body: { completedAt: "2026-12-16T12:40:00Z" }, response: WORKOUT },
+        { method: "POST", path: "/api/workout-sessions/:id/status", summary: "Mark a planned workout skipped.", body: { status: "skipped" }, response: { ...WORKOUT, sessionStatus: "skipped" } },
+        { method: "POST", path: "/api/workout-sessions/:id/reopen", summary: "Uncheck a planned workout (back to scheduled).", response: { ...WORKOUT, sessionStatus: "scheduled" } },
+        { method: "POST", path: "/api/workout-sessions/:id/reschedule", summary: "Move a planned workout to another day.", body: { scheduledDate: "2026-12-17", scheduledTime: null, scheduledTimezone: "America/Chicago" }, response: { ...WORKOUT, sessionStatus: "scheduled", scheduledDate: "2026-12-17" } },
+      ],
+    },
+    {
+      area: "Exercise library",
+      endpoints: [
+        { method: "GET", path: "/api/exercise-library", summary: "Every exercise the household has used, A-Z.", response: [{ id: "33", name: "Bench press", normalizedName: "bench press", muscleGroups: ["chest"], createdAt: "2026-10-01T00:00:00.000Z" }] },
+        { method: "POST", path: "/api/exercise-library", summary: "Add one (409 if the name exists).", body: { name: "Face pull", muscleGroups: ["shoulders", "back"] }, response: { id: "34", name: "Face pull", normalizedName: "face pull", muscleGroups: ["shoulders", "back"], createdAt: "2026-12-14T15:00:00.000Z" } },
+        { method: "PUT", path: "/api/exercise-library/:id", summary: "Rename or change muscle groups (both required); past workouts follow.", body: { name: "Cable face pull", muscleGroups: ["shoulders"] } },
+        { method: "DELETE", path: "/api/exercise-library/:id", summary: "Delete one no workout uses (409 otherwise). 204." },
+        { method: "GET", path: "/api/exercise-library/:id/history", summary: "Every logged workout that used it." },
+      ],
+    },
+    {
+      area: "Maintenance (Main House and Cabin)",
+      notes: [
+        "propertyId picks the home (see /api/properties). scheduleType is 'recurring' (needs frequencyDays 1-3650) or 'one-time' (needs nextDueDate).",
+        "categories: filter, water, seasonal, appliance, yard, cleaning, other.",
+        "Send timezone (IANA) so 'today' and overdue are the household's, not UTC.",
+      ],
+      endpoints: [
+        { method: "GET", path: "/api/maintenance-tasks", summary: "Tasks for every home, soonest due first.", query: { propertyId: "optional", includeCompleted: "optional true/false (finished one-offs)", externalId: "optional, returns [] or [that task]", timezone: "optional" }, response: [TASK] },
+        { method: "GET", path: "/api/maintenance-tasks/by-external-id/:externalId", summary: "The task with this externalId. 404 if none.", response: TASK },
+        { method: "POST", path: "/api/maintenance-tasks", summary: "Add a task (409 if that home already has one with the same title).", body: { title: "Change furnace filter", propertyId: "2", category: "filter", scheduleType: "recurring", frequencyDays: 90, startDate: "2026-12-14", timezone: "America/Chicago", externalId: "harper-cabin-furnace-filter" }, response: TASK },
+        { method: "PUT", path: "/api/maintenance-tasks/:id", summary: "Change a task; send only what changes. nextDueDate reschedules it; externalId null removes it.", body: { nextDueDate: "2027-01-05", description: "16x25x1", timezone: "America/Chicago" }, response: TASK },
+        { method: "DELETE", path: "/api/maintenance-tasks/:id", summary: "Delete a task. 204." },
+        { method: "POST", path: "/api/maintenance-tasks/:id/complete", summary: "Mark it done. A recurring task's next due date becomes completedOn + frequencyDays; a one-off is finished.", body: { completedOn: "2026-12-14", completedBy: "AJ", timezone: "America/Chicago" }, response: TASK },
+      ],
+    },
+    {
+      area: "To-dos",
+      notes: ["Complete, reopen or reschedule an item with PUT /api/todo-items/{id} (completed, dueDate). The 'House projects' list can't be deleted or renamed."],
+      endpoints: [
+        { method: "GET", path: "/api/todo-lists", summary: "Every list with item counts.", response: [{ id: "12", name: "Errands", kind: null, assigneeId: null, assigneeName: null, propertyId: null, propertyName: null, itemCount: 3, completedCount: 1, createdAt: "2026-11-02T18:00:00.000Z" }] },
+        { method: "POST", path: "/api/todo-lists", summary: "Make a list.", body: { name: "Errands", assigneeId: null, propertyId: null } },
+        { method: "PUT", path: "/api/todo-lists/:id", summary: "Rename a list or change whose it is.", body: { name: "Weekend errands", assigneeId: "1" }, response: { id: "12", name: "Weekend errands", assigneeId: "1", propertyId: null, createdAt: "2026-11-02T18:00:00.000Z" } },
+        { method: "DELETE", path: "/api/todo-lists/:id", summary: "Delete a list and its items. 204." },
+        { method: "GET", path: "/api/todo-lists/:id/items", summary: "A list's items.", response: [ITEM] },
+        { method: "POST", path: "/api/todo-lists/:id/items", summary: "Add an item.", body: { content: "Call the plumber", dueDate: "2026-12-18", assigneeId: null }, response: ITEM },
+        { method: "POST", path: "/api/todo-lists/:id/items/bulk", summary: "Add up to 50 items at once.", body: { defaultDueDate: "2026-12-18", items: [{ content: "Buy salt" }, { content: "Return library books", dueDate: "2026-12-20" }] } },
+        { method: "PUT", path: "/api/todo-items/:id", summary: "Complete, reopen, reschedule, reword or reassign an item.", body: { completed: true, dueDate: "2026-12-19" }, response: { ...ITEM, completed: true, dueDate: "2026-12-19" } },
+        { method: "DELETE", path: "/api/todo-items/:id", summary: "Delete an item. 204." },
+      ],
+    },
+  ],
+};
+
+/** Every documented endpoint as "METHOD /path" with the /api prefix removed. */
+export function documentedRoutes(): string[] {
+  return AGENT_DOCS.areas.flatMap(area => area.endpoints.map(endpoint => `${endpoint.method} ${endpoint.path.replace(/^\/api/, "")}`));
+}

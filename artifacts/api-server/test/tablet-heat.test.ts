@@ -161,6 +161,8 @@ for (const said of [
   "how hot is it outside", "is it hot today", "what's the temperature", "show the temperature on the screen", "what's the weather",
   "is it warm in the cabin", "how hot will it be tomorrow", "what's the temperature in the kitchen", "what's for hot lunch",
   "set a timer for the screen", "is the screen on",
+  // Thermostat questions have none of the tablet's words (voiceCommands.ts must not name thermostats: test:thermostat-alerts).
+  "what's the thermostat temperature", "is the thermostat too hot", "how warm is the thermostat",
 ]) {
   assert.equal(isTabletHeatQuestion(normalizeTranscript(said)), false, said);
   const action = parseVoiceCommand(said);

@@ -21,6 +21,8 @@ import { forgetVoiceNames, noteVoiceNames, transcriptionPrompt } from "../src/li
 import { placeForVoice, runMusicInRooms, type MusicLinks } from "../src/lib/voicePlaces";
 // @ts-expect-error plain JS test helper
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, fakePlay, startFakeSonos } from "./fake-sonos.mjs";
+/** The reply and outcome; `why` is only the log code (checked in music-play-matrix). */
+const noWhy = <T extends { why?: string }>(value: T) => { const { why: _why, ...rest } = value; return rest; };
 
 // ── the resolver ─────────────────────────────────────────────────────────────
 const ROOMS: PlaceRoom[] = [
@@ -98,18 +100,24 @@ assert.equal(spotifySpeakerForRoom("Sport Court", [{ id: "x", name: "Sport Court
 const missing = placeNotFoundReply("the garage", ["Kitchen", "Kitchen Echo<script>"]);
 assert.match(missing, /^I can't see the garage right now\. If it's an Echo, say "Alexa, play Spotify" on it once/);
 assert.ok(!missing.includes("<"));
-assert.ok(placeNotFoundReply("x", Array.from({ length: 20 }, (_, i) => `Speaker ${i}`)).includes("14 more"));
+assert.ok(placeNotFoundReply("x", Array.from({ length: 20 }, (_, i) => `Speaker ${i}`)).includes("14 other places"));
 
 // Voice: the place the person said, never one the AI made up.
 const heardPlace = (spoken: string | null, heard: string) => placeForVoice(spoken, heard, ROOMS, SPEAKERS);
 assert.deepEqual(heardPlace("sports court", "play the beatles in the sports court"), { kind: "rooms", rooms: [ROOMS[0]] });
 assert.deepEqual(heardPlace("kitchen echo", "play jazz on the kitchen echo"), { kind: "speaker", name: "Kitchen Echo" });
+// Transcription's ways of hearing "Sport Court" (2026-12-14, "play Holden's playlist in the scorecard").
+for (const [spoken, heard] of [["scorecard", "play holden's playlist in the scorecard"], ["sport cord", "play jazz in the sport cord"], ["sports court", "play jazz in the sports court"], ["the scorecard", "play jazz in the scorecard"]]) {
+  assert.deepEqual(heardPlace(spoken, heard), { kind: "rooms", rooms: [ROOMS[0]] }, spoken);
+}
+assert.deepEqual(heardPlace("score card 2", "play jazz in score card 2"), { kind: "rooms", rooms: [ROOMS[1]] }, "Sport Court 2 only when the 2 is said");
+assert.equal(heardPlace("scores", "play jazz in the scores").kind, "reply", "a loose listen still needs to be close");
 assert.deepEqual(heardPlace("Kitchen", "play the beatles"), { kind: "default" }, "the AI's own choice of room is ignored");
 assert.deepEqual(heardPlace("garage", "play the beatles"), { kind: "default" });
 assert.deepEqual(heardPlace(null, "play the beatles"), { kind: "default" });
 const notThere = heardPlace("garage", "play the beatles in the garage");
 assert.equal(notThere.kind, "reply");
-assert.match((notThere as { reply: string }).reply, /The places I can see are Sport Court, Sport Court 2, Kitchen, Living Room, Upstairs Bath, Upstairs Hall and 4 more\.$/, "Kitchen isn't listed twice");
+assert.match((notThere as { reply: string }).reply, /I can play in Sport Court, Sport Court 2, Kitchen, Living Room, Upstairs Bath, Upstairs Hall or 4 other places\. Which one\?$/, "Kitchen isn't listed twice");
 assert.match((heardPlace("echo", "play jazz on the echo") as { reply: string }).reply, /^Did you mean Kitchen Echo or Office Echo\?$/);
 
 // Voice phrases carry the place through.
@@ -150,7 +158,7 @@ assert.deepEqual(action("play dinner music on the kitchen echo"), { type: "music
 
   // No Echo talk when Spotify only lists the Sonos rooms themselves.
   const missingRoom = placeForVoice("garage", "play dinner in the garage", house, [{ id: "s", name: "Sport Court", type: "Speaker" }]);
-  assert.equal((missingRoom as { reply: string }).reply, "I can't see the garage right now. The places I can see are Sport Court and Sport Court 2.");
+  assert.equal((missingRoom as { reply: string }).reply, "I didn't catch a place called the garage. I can play in Sport Court or Sport Court 2. Which one?");
   const withEcho = placeForVoice("garage", "play dinner in the garage", house, [{ id: "e", name: "Kitchen Echo", type: "Speaker" }]);
   assert.match((withEcho as { reply: string }).reply, /If it's an Echo/);
   // The sound-alike counts as having said the place, so the AI step's pick of it stands.
@@ -284,12 +292,12 @@ try {
   const room = (name: string) => sonosState.rooms.find(r => r.name === name)!;
 
   let result = await runMusicInRooms({ type: "music.playlist", name: "here comes the sun", speaker: "sport court", prefer: null }, [room("Sport Court")], sonosState.groups, links);
-  assert.deepEqual(result, { done: true, reply: "Playing Here Comes the Sun by The Beatles in the Sport Court." });
+  assert.deepEqual(noWhy(result), { done: true, reply: "Playing Here Comes the Sun by The Beatles in the Sport Court." });
   assert.deepEqual(plays().at(-1), { method: "PUT", path: "/me/player/play?device_id=sp-sport", body: { uris: ["spotify:track:heresun"] } });
 
   // One of the household's playlists, in two rooms.
   result = await runMusicInRooms({ type: "music.playlist", name: "dinner", speaker: "sport court and kitchen", prefer: null }, [room("Sport Court"), room("Kitchen")], sonosState.groups, links);
-  assert.deepEqual(result, { done: true, reply: "Playing Dinner in the Sport Court and the Kitchen." });
+  assert.deepEqual(noWhy(result), { done: true, reply: "Playing Dinner in the Sport Court and the Kitchen." });
   assert.deepEqual(plays().at(-1), { method: "PUT", path: "/me/player/play?device_id=sp-sport", body: { context_uri: "spotify:playlist:dinner1" } });
   assert.deepEqual([...groupOf(SPORT).playerIds].sort(), [KITCHEN, SPORT].sort());
 
@@ -300,7 +308,7 @@ try {
   const playsBefore = plays().length;
   result = await runMusicInRooms({ type: "music.playlist", name: "dinner", speaker: "patio", prefer: null }, [room("Patio")], sonosState.groups, links);
   // Sonos plays the household's matching Sonos Favorite itself instead (lib/kioskSonos.ts playSonosFavorite).
-  assert.deepEqual(result, { done: true, reply: "Playing Dinner Jazz in the Patio." });
+  assert.deepEqual(noWhy(result), { done: true, reply: "Playing Dinner Jazz in the Patio." });
   assert.equal(plays().length, playsBefore, "not through Spotify");
 
   // "Play music on the patio" with Spotify not seeing it: Sonos carries on with what the room had.
@@ -314,10 +322,10 @@ try {
   const now = await getSonosState(10, sonosConfig, sonosStore);
   const pausesBefore = fakeState.calls.filter((call: string) => call.endsWith("/playback/pause")).length;
   result = await runMusicInRooms({ type: "music.control", command: "pause", speaker: "kitchen" }, [room("Kitchen"), room("Sport Court")], now.groups, links);
-  assert.deepEqual(result, { done: true, reply: "Paused in the Kitchen and the Sport Court." });
+  assert.deepEqual(noWhy(result), { done: true, reply: "Paused in the Kitchen and the Sport Court." });
   assert.equal(fakeState.calls.filter((call: string) => call.endsWith("/playback/pause")).length - pausesBefore, 1, "grouped rooms are paused once");
   result = await runMusicInRooms({ type: "music.volume", change: "set", percent: 50, speaker: "patio" }, [room("Patio")], now.groups, links);
-  assert.deepEqual(result, { done: true, reply: "Volume 5 in the Patio." });
+  assert.deepEqual(noWhy(result), { done: true, reply: "Volume 5 in the Patio." });
 
   // Nothing found: the speakers aren't touched.
   globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
@@ -327,7 +335,7 @@ try {
   }) as typeof fetch;
   const posts = fakeState.calls.filter((call: string) => call.startsWith("POST")).length;
   result = await runMusicInRooms({ type: "music.playlist", name: "zzzz", speaker: "sport court", prefer: null }, [room("Sport Court")], now.groups, links);
-  assert.deepEqual(result, { done: false, reply: "I couldn't find zzzz on Spotify or in your Sonos Favorites. I can play these there: Hailey's Mix, Dinner Jazz and Kids Radio." });
+  assert.deepEqual(noWhy(result), { done: false, reply: "I couldn't find zzzz on Spotify or in your Sonos Favorites. I can play these there: Hailey's Mix, Dinner Jazz and Kids Radio." });
   assert.equal(fakeState.calls.filter((call: string) => call.startsWith("POST")).length, posts);
   globalThis.fetch = stub;
 

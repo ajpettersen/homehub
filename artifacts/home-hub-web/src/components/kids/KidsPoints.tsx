@@ -268,7 +268,7 @@ function History({ memberId, isParent, onTakeBack }: { memberId: string; isParen
                   onClick={() => onTakeBack(row.id, row.description, row.points)}
                   className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                   aria-label={`Take back points for ${row.description}`}
-                  title="Take back (wasn't really done)"
+                  title="Take back"
                 >
                   <Undo2 className="w-4 h-4" />
                 </button>
@@ -635,7 +635,10 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
         open={!!takingBack}
         onOpenChange={open => !open && setTakingBack(null)}
         title="Take back these points?"
-        description={takingBack ? `Removes ${pts(takingBack.points)} for "${takingBack.description}". If it's still today's check-off, the chore goes back on the list.` : ""}
+        description={takingBack ? takingBack.description.startsWith("At the wall screen")
+          // Stars a parent gave at the wall screen (api-server lib/kioskStars.ts).
+          ? `Removes the ${pts(takingBack.points)} given ${takingBack.description.charAt(0).toLowerCase()}${takingBack.description.slice(1)}.`
+          : `Removes ${pts(takingBack.points)} for "${takingBack.description}". If it's still today's check-off, the chore goes back on the list.` : ""}
         confirmLabel="Take back"
         destructive
         pending={takeBack.isPending}

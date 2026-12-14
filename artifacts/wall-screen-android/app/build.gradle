@@ -8,6 +8,10 @@ plugins {
 def keystorePath = System.getenv("HOMEHUB_KEYSTORE")
 def keystorePassword = System.getenv("HOMEHUB_KEYSTORE_PASSWORD")
 def keyAliasName = System.getenv("HOMEHUB_KEY_ALIAS") ?: "homehub-wall"
+// The release's short name ("v9" from the tag wall-app-v9), shown next to the wall screen's Update button and on
+// the status screen. Empty for builds that aren't a tagged release.
+def releaseRef = System.getenv("GITHUB_REF") ?: ""
+def releaseName = releaseRef.startsWith("refs/tags/wall-app-v") ? releaseRef.substring("refs/tags/wall-app-".length()).replaceAll("[^A-Za-z0-9.-]", "") : ""
 
 android {
     namespace "com.homehub.wall"
@@ -21,6 +25,7 @@ android {
         versionName "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         // The only server this app talks to, and the only site its screen shows.
         buildConfigField "String", "HOMEHUB_HOST", '"homehub-production-5db0.up.railway.app"'
+        buildConfigField "String", "RELEASE", "\"${releaseName}\""
         // Only for the emulator check in CI (app/src/androidTest); never part of the APK people install.
         testInstrumentationRunner "com.homehub.wall.UpdateCheck"
     }

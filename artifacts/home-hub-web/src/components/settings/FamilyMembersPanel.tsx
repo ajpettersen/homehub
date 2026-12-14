@@ -46,7 +46,7 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
       {/* ── Family Members ──────────────────────────────────────────────────── */}
       <AccordionSection
         icon={<Users className="w-4 h-4" />}
-        title="Family Members"
+        title="Family members"
         summary={memberSummary}
         defaultOpen={false}
         action={

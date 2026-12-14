@@ -1,6 +1,8 @@
-import { Backpack, Sandwich, Shirt } from "lucide-react";
+import { useState } from "react";
+import { Backpack, ChevronRight, Sandwich, Shirt } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
 import { KIOSK_TEXT } from "./kioskSizes";
+import { SchoolMenuSheet, type FullMenu } from "./KioskMenuSheet";
 import { recessText, type RecessWeather, type SchoolMorning } from "./schoolMorning";
 
 // Home's school morning card (schoolMorning.ts decides what's on it): lunch
@@ -18,11 +20,24 @@ export function schoolMorningHeight(morning: SchoolMorning | null, compact: bool
 
 const or = (names: string[]) => names.length <= 1 ? names[0] ?? "" : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
 
-export function SchoolMorningCard({ morning, glass, compact, height }: { morning: SchoolMorning; glass: string; compact: boolean; height: number }) {
+/**
+ * `menus` is today's whole lunch (main dishes and sides): with it the card is one button that shows all of it,
+ * since a row this long often cuts the menu off.
+ */
+export function SchoolMorningCard({ morning, glass, compact, height, menus = [] }: { morning: SchoolMorning; glass: string; compact: boolean; height: number; menus?: FullMenu[] }) {
   const size = compact ? "compact" : "normal";
   const text = compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row;
+  const [open, setOpen] = useState(false);
+  const hasMenu = menus.length > 0 && morning.rows.some(row => row.kind === "lunch" || (row.kind === "kid" && row.entrees));
+  // A tappable card, not a <button>: it holds a heading and a list.
+  const tap = hasMenu ? {
+    role: "button", tabIndex: 0, onClick: () => setOpen(true),
+    onKeyDown: (event: React.KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(true); } },
+  } : {};
   return (
-    <section className={`flex shrink-0 flex-col overflow-hidden rounded-[1.75rem] ${compact ? "px-4 py-2" : "px-5 py-3"} ${glass}`} style={{ height }} aria-label="School morning">
+    <>
+    <section {...tap} aria-label={hasMenu ? "School today: tap for the whole lunch menu" : "School morning"}
+      className={`flex w-full shrink-0 flex-col overflow-hidden rounded-[1.75rem] text-left ${hasMenu ? "active:opacity-80" : ""} ${compact ? "px-4 py-2" : "px-5 py-3"} ${glass}`} style={{ height }}>
       <h2 className="flex h-10 shrink-0 items-center gap-3 text-muted-foreground">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-orange-500/15 text-orange-700 dark:text-orange-300"><Backpack className="h-[1.1rem] w-[1.1rem]" /></span>
         <span className={`shrink-0 ${KIOSK_TEXT.label}`}>School today</span>
@@ -31,6 +46,9 @@ export function SchoolMorningCard({ morning, glass, compact, height }: { morning
             <Shirt className="h-4 w-4 shrink-0" aria-hidden />
             <span className="min-w-0 truncate">{morning.wear}</span>
           </span>
+        )}
+        {hasMenu && (
+          <span className={`flex shrink-0 items-center gap-0.5 text-primary ${morning.wear ? "" : "ml-auto"} ${KIOSK_TEXT.button}`}>Menu <ChevronRight className="h-5 w-5" aria-hidden /></span>
         )}
       </h2>
       <ul className="flex min-h-0 flex-1 flex-col justify-center">
@@ -65,6 +83,8 @@ export function SchoolMorningCard({ morning, glass, compact, height }: { morning
         ))}
       </ul>
     </section>
+    {open && <SchoolMenuSheet title="Lunch at school today" menus={menus} onClose={() => setOpen(false)} />}
+    </>
   );
 }
 

@@ -103,6 +103,8 @@ export interface AiWeather {
   temperatureF: number; feelsLikeF: number; windMph: number; conditions: string;
   /** The wall screen's rule-based "what to wear" for 7 am–4 pm (lib/weatherWear.ts). */
   whatToWear?: string | null;
+  /** Active National Weather Service alerts, as one line ("There's a Winter Storm Warning until …"); null = none. */
+  alerts?: string | null;
   sunrise: string | null; sunset: string | null;
   forecast: AiForecastDay[];
 }
@@ -208,6 +210,7 @@ export function describeHousehold(context: VoiceAiContext): string {
   if (!context.weather) lines.push("Weather: not available.");
   else {
     const w = context.weather;
+    if (w.alerts) lines.push(`Weather alerts (National Weather Service): ${clip(w.alerts, 300)}`);
     lines.push(`Weather${w.place ? ` in ${clip(w.place, 40)}` : ""} now: ${Math.round(w.temperatureF)}°F, feels like ${Math.round(w.feelsLikeF)}°F, ${w.conditions}, wind ${Math.round(w.windMph)} mph.${w.sunrise ? ` Sunrise ${w.sunrise}.` : ""}${w.sunset ? ` Sunset ${w.sunset}.` : ""}`);
     for (const day of w.forecast.slice(0, 5)) {
       lines.push(`- ${day.dayLabel}: high ${Math.round(day.highF)}°F, low ${Math.round(day.lowF)}°F, ${day.conditions}, ${Math.round(day.rainChancePct)}% chance of rain`);

@@ -1,5 +1,6 @@
 import { failingCalendarCount } from "../lib/connectionHealth";
-import { recordActivity } from "../lib/householdActivity";
+import { WALL_SCREEN, recordActivity } from "../lib/householdActivity";
+import { giveStars } from "../lib/kioskStars";
 import { Router } from "express";
 import { MEAL_TYPE_ORDER } from "../lib/mealPlanSlots";
 import { forgetDuck } from "../lib/voiceDuck";
@@ -20,28 +21,34 @@ import {
 } from "@workspace/db";
 import { and, eq, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import {
-  KIOSK_COOKIE_MAX_AGE_MS,
   KIOSK_COOKIE_NAME,
-  createKioskCookieValue,
+  KIOSK_COOKIE_OPTIONS,
   getKioskScope,
   getPairingKey,
   keyMatches,
+  pairingCookieFor,
   pairingLocked,
+  readCookie,
   recordPairingFailure,
   requireKioskPairing,
+  resolveKioskHousehold,
 } from "../lib/kioskAccess";
+import { TooManyScreens } from "../lib/kioskScreens";
 import { getKioskWeather } from "../lib/kioskFeeds";
+import { getWeatherAlerts } from "../lib/weatherAlerts";
 import { withWearAndRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
-import { getSchoolSettings, getScreenLunches, recessTimesFor } from "../lib/schoolLunch";
+import { getSchoolSettings, getScreenBreakfasts, getScreenLunches, recessTimesFor } from "../lib/schoolLunch";
+import { getSchoolMorningSettings, hatchWakeToday } from "../lib/schoolMorningSettings";
+import { getWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete, reopenDueChoresIn } from "./chores";
 import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/kioskChores";
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
 import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
 import { grabChore, openPostings } from "../lib/choreGrabs";
-import { SCREEN_REQUEST_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { SCREEN_REQUEST_LIMITS, SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 import { reminderIsOn } from "../lib/reminders";
 import { departureTimeWithSchool, followsSchool, screenCountdowns } from "../lib/departures";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
@@ -72,6 +79,7 @@ import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
 import { addNote, notesNeedMigration, screenBoard } from "../lib/kioskNotes";
 import { kioskRoutines } from "../lib/kidRoutines";
+import { buildTicker } from "../lib/kioskTickerFeed";
 
 // Enough to tell from Railway's logs why a room couldn't play Spotify.
 reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
@@ -95,7 +103,7 @@ function mondayOf(dateOnly: string): string {
   return addMaintenanceDays(dateOnly, day === 0 ? -6 : 1 - day);
 }
 
-router.post("/kiosk/pair", (req, res) => {
+router.post("/kiosk/pair", async (req, res) => {
   const key = getPairingKey();
   if (!key) {
     res.status(503).json({ code: "not_configured", error: "The wall screen isn't set up yet. Add KIOSK_PAIRING_KEY (16+ characters) in Railway." });
@@ -110,14 +118,19 @@ router.post("/kiosk/pair", (req, res) => {
     res.status(401).json({ error: "That key isn't right." });
     return;
   }
-  res.cookie(KIOSK_COOKIE_NAME, createKioskCookieValue(key), {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/api/kiosk",
-    maxAge: KIOSK_COOKIE_MAX_AGE_MS,
-  });
-  res.json({ ok: true });
+  try {
+    const household = await resolveKioskHousehold();
+    const cookie = await pairingCookieFor(key, household?.id ?? null, readCookie(req.headers.cookie, KIOSK_COOKIE_NAME));
+    res.cookie(KIOSK_COOKIE_NAME, cookie, KIOSK_COOKIE_OPTIONS);
+    res.json({ ok: true });
+  } catch (err) {
+    if (err instanceof TooManyScreens) {
+      res.status(409).json({ error: "This home already has 10 paired screens. Remove one in Settings → Wall screen → Screens first." });
+      return;
+    }
+    req.log.error({ reason: err instanceof Error ? err.name : "unknown" }, "Failed to pair a wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
 });
 
 // The wall screen can show household info, check off chores, dismiss today's
@@ -160,6 +173,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .then(() => undefined, err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't reopen recurring chores"); });
 
     const feeds = await getKioskFeedConfig(scope.householdId);
+    // National Weather Service alerts for the weather place (lib/weatherAlerts.ts, cached; the screen
+    // never waits more than 2 s for weather.gov, and a slow read still lands in the cache for next time).
+    const weatherAlerts = feeds.location
+      ? Promise.race([
+        getWeatherAlerts(feeds.location.latitude, feeds.location.longitude),
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 2_000).unref()),
+      ])
+      : Promise.resolve(null);
     const calendarSources = feeds.calendars;
 
     const exitPinSet = getExitPinHash(scope.householdId).then(hash => hash !== null);
@@ -203,6 +224,27 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         ...((await schoolCalendar).days ? { days: (await schoolCalendar).days! } : {}),
       }))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
+    // The news ticker's lines (lib/kioskTickerFeed.ts): null when it's switched off or not ready in time,
+    // so Home can size its top band before it draws. Never takes the screen down.
+    const ticker = withinTime(buildTicker(scope, timeZone).then(answer => answer.items.length ? { items: answer.items } : null), SLOW_SOURCE_WAIT_MS, null)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the wall screen ticker"); return null; });
+    // The School morning view (lib/schoolMorningSettings.ts): whether it's on, the parent's fallback start
+    // time, today's earliest kids' Hatch wake-up ("HH:MM" only, never a device name) and the school
+    // breakfast. Hatch and breakfast are read only on weekdays while it's on. Never takes the screen down.
+    const weekday = (() => { const day = new Date(`${today}T12:00:00Z`).getUTCDay(); return day >= 1 && day <= 5; })();
+    // Falling snow and rain behind Home (Settings → Wall screen → Snow and rain): one switch, on by default.
+    const weatherEffects = getWeatherEffectsEnabled(scope.householdId).catch(() => true);
+    const schoolMorningInfo = getSchoolMorningSettings(scope.householdId)
+      .then(async settings => {
+        if (!settings.enabled) return { enabled: false, startTime: settings.startTime, hatchWake: null, breakfasts: [] };
+        const lunchMenus = (await school)?.settings.lunchMenus ?? [];
+        const [hatchWake, breakfasts] = await Promise.all([
+          weekday ? hatchWakeToday(scope.householdId, today).catch(() => null) : null,
+          weekday && lunchMenus.length ? getScreenBreakfasts(lunchMenus, today).catch(() => []) : [],
+        ]);
+        return { enabled: true, startTime: settings.startTime, hatchWake, breakfasts };
+      })
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the school morning"); return null; });
     // The family message board (lib/kioskNotes.ts). Like the photo, a problem here never takes the screen down.
     const notes = screenBoard(scope.householdId)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the message board"); return { enabled: false, notes: [] }; });
@@ -334,6 +376,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       weekEnd,
       // Plus what to wear (7 am–4 pm) and whether to offer the radar (lib/weatherWear.ts).
       weather: weather ? withWearAndRadar(weather) : null,
+      // One-line news ticker on Home (components/kiosk/KioskTicker.tsx): ready-made short lines, or null.
+      ticker: await ticker,
+      // Active weather alerts, most serious first ("breaking news" on Home); null = none set up or couldn't read.
+      weatherAlerts: await weatherAlerts,
       // Each kid's recess times go out as first name, colour and "HH:MM" only, for kids that have one.
       school: await school.then(found => {
         if (!found) return null;
@@ -344,6 +390,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         });
         return { ...rest, kidRecesses };
       }),
+      schoolMorning: await schoolMorningInfo,
+      weatherEffects: await weatherEffects,
       // Whether leaving the wall screen asks for a PIN (never the PIN itself).
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.
@@ -653,9 +701,19 @@ router.post("/kiosk/reminders/:id/done", requireKioskPairing, async (req, res) =
 // Leaving the wall screen for the app's home page, when a household admin set
 // an exit PIN. A right PIN unlocks nothing on the server: the app still needs
 // its own sign-in. Wrong tries are limited per household.
+// Tries per household and server-wide, on top of the 5-miss lock.
+const EXIT_PIN_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(10, 60_000), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(600, 24 * 60 * 60 * 1000), perHousehold: false },
+];
+
 router.post("/kiosk/exit-pin", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
+    if (!takeVoiceSlot(EXIT_PIN_LIMITS, scope.householdId)) {
+      res.status(429).json({ error: "Too many tries. Wait a minute." });
+      return;
+    }
     const result = await checkExitPin(scope.householdId, req.body?.pin);
     if (result === "ok") { res.json({ ok: true }); return; }
     if (result === "locked") { res.status(429).json({ error: "Too many wrong PINs. Try again in 15 minutes." }); return; }
@@ -663,6 +721,30 @@ router.post("/kiosk/exit-pin", requireKioskPairing, async (req, res) => {
     res.status(401).json({ error: "That PIN isn't right." });
   } catch (err) {
     req.log.error({ err }, "Failed to check the wall screen exit PIN");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// "Give stars": a parent gives a kid a few points at the screen. The exit
+// PIN comes with every give and is checked here (same misses and lock as
+// Exit); limits and the daily total are in lib/kioskStars.ts. Never log the PIN.
+router.post("/kiosk/give-stars", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const result = await giveStars(scope.householdId, {
+      memberId: req.body?.memberId, stars: req.body?.stars, reason: req.body?.reason, pin: req.body?.pin,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    await recordActivity({
+      householdId: scope.householdId, kind: "points.given", actor: WALL_SCREEN,
+      subjectMemberId: result.memberId, count: result.stars, target: result.reason,
+    });
+    res.status(201).json({ ok: true, stars: result.stars, leftToday: result.leftToday });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to give stars from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });
@@ -795,10 +877,20 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     res.json({ ok: false, problem: "not_set_up", error: "Spotify isn't set up for this screen yet." });
     return;
   }
+  // One line per play request from the screen, like voice's: where it was aimed and how it ended. Codes only.
+  const playStarted = Date.now();
+  const logPlay = (route: "rooms" | "spotify", why: string) => {
+    if (command.kind !== "play" && command.kind !== "play_item") return;
+    req.log.info({
+      event: "music_request", source: "screen", action: command.kind === "play" && !command.playlistId ? "control:play" : "music.playlist",
+      place: roomIds ? "named" : command.deviceId ? "named" : "active", route, outcome: why.startsWith("ok") ? "ok" : "failed", why, ms: Date.now() - playStarted,
+    }, "Music request");
+  };
   if (roomIds && (command.kind === "play" || command.kind === "play_item")) {
     // Sonos rooms: the same play as voice and the app's Music page (lib/playInRooms.ts).
     const sonos = sonosConfig();
     if (!sonos) {
+      logPlay("rooms", "sonos:not_set_up");
       res.json({ ok: false, problem: "not_set_up", error: "Sonos isn't set up for this screen yet." });
       return;
     }
@@ -809,6 +901,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       allowExplicit: await getAllowExplicit(scope.householdId),
     }, roomIds, command);
     if (result.ok) {
+      logPlay("rooms", `ok:${result.how}`);
       res.json({ ok: true, roomNames: result.roomNames });
       return;
     }
@@ -823,6 +916,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       if (found.kind === "match") {
         try {
           await playSonosFavorite(scope.householdId, roomIds, found.item, sonos, sonosTokenStore);
+          logPlay("rooms", "ok:sonos_favorite");
           res.json({ ok: true, sonosFavorite: found.item.name });
           return;
         } catch (favoriteErr) {
@@ -835,6 +929,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
         return;
       }
     }
+    logPlay("rooms", `${result.from}:${result.problem}`);
     res.json({ ok: false, problem: result.problem, error: result.reply });
     return;
   }
@@ -843,9 +938,11 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
     await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
     // Set by hand: voice mustn't later put its old volume back (only once it worked).
     if (command.kind === "volume" || command.kind === "transfer") forgetDuck(scope.householdId);
+    logPlay("spotify", "ok:spotify");
     res.json({ ok: true });
   } catch (err) {
     const known = err instanceof SpotifyError ? err.problem : "unavailable";
+    logPlay("spotify", `spotify:${known}`);
     if (known === "unavailable") req.log.warn({ err: err instanceof Error ? err.message : err }, "Spotify command failed");
     else req.log.warn({ action: command.kind, problem: `spotify:${known}` }, "Music command failed");
     res.json({ ok: false, problem: known, error: problemMessage(known) });

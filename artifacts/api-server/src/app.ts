@@ -4,6 +4,8 @@ import express, { type Express } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
 import { loadSignedInUser } from "./lib/userSessions";
+import { agentKeyAuth } from "./lib/agentAuth";
+import { installAgentActivity } from "./lib/agentActivity";
 import router from "./routes";
 import { logger } from "./lib/logger";
 import { serializeRequestForLog } from "./lib/requestLogging";
@@ -87,6 +89,10 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
 
 // Works out who is signed in (HomeHub's own session cookie) for every route.
 app.use(loadSignedInUser);
+// The owner's assistant: "Authorization: Bearer <key>" acts as his account,
+// minus a deny list (lib/agentAuth.ts). Without a Bearer header nothing changes.
+installAgentActivity();
+app.use("/api", agentKeyAuth);
 
 app.use("/api", router);
 

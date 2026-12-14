@@ -11,6 +11,7 @@ import { getKioskWeather } from "../lib/kioskFeeds";
 import { localNow, wearAdvice, wearReply } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
+import { getWeatherAlerts, weatherAlertsReply } from "../lib/weatherAlerts";
 import { getVoiceSettings } from "../lib/kioskVoiceSettings";
 import { getColoringSettings } from "../lib/coloringPages";
 import { holdLookup, takeLookup, type CommandBody } from "../lib/voiceLookupWait";
@@ -84,14 +85,15 @@ import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { pickBestResult, searchMusic } from "../lib/musicSearch";
 import { SonosError, sonosConfig, sonosProblemMessage, type SonosProblem, type SonosRoom as SonosRoomState } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { getSonosState, runSonosCommand, type SonosGroupState as SonosGroupStateT } from "../lib/kioskSonos";
+import { getSonosState, relayRoomsAsState, runSonosCommand, type SonosGroupState as SonosGroupStateT } from "../lib/kioskSonos";
 import { relayRooms } from "../lib/sonosRelay";
 import { missingRoomReply, rememberedSonosRooms } from "../lib/voiceSonosRooms";
 import { mightBeAboutRooms, runRoomAction, type RoomVoiceAction } from "../lib/voiceSonos";
 import { cameraReply, mightBeAboutCameras, type VoiceCamera } from "../lib/voiceCameras";
 import { lastCameraShown } from "../lib/voiceCameraMemory";
 import { cameraLabel, wallScreenCameras } from "../lib/ringCameras";
-import { placeForVoice, playsInRooms, runMusicInRooms, voiceMusicProblem, type VoiceMusicAction } from "../lib/voicePlaces";
+import { errorCode, personalSpeakerReply, placeForVoice, playsInHouse, playsInRooms, runMusicInRooms, voiceMusicProblem, type Outcome, type VoiceMusicAction } from "../lib/voicePlaces";
+import type { PlaceRoom } from "../lib/musicPlaces";
 import { getSchoolSettings, getScreenLunches } from "../lib/schoolLunch";
 import { schoolLunchReply, schoolLunchVoiceLines } from "../lib/voiceSchoolLunch";
 import { tabletHeatReply } from "../lib/tabletHeat";
@@ -357,8 +359,26 @@ async function loadEvents(scope: KioskScope, today: string, timeZone: string): P
 async function loadWeather(scope: KioskScope) {
   const { location } = await getKioskFeedConfig(scope.householdId);
   if (!location) return null;
-  const weather = await getKioskWeather(location.latitude, location.longitude);
-  return weather ? { ...weather, place: location.name } : null;
+  const [weather, alerts] = await Promise.all([
+    getKioskWeather(location.latitude, location.longitude),
+    loadAlertsAt(location),
+  ]);
+  return weather ? { ...weather, place: location.name, alerts } : null;
+}
+
+/** National Weather Service alerts (lib/weatherAlerts.ts, cached), never waiting more than 2 s; null = couldn't read. */
+function loadAlertsAt(location: { latitude: number; longitude: number }) {
+  return Promise.race([
+    getWeatherAlerts(location.latitude, location.longitude),
+    new Promise<null>(resolve => setTimeout(() => resolve(null), 2_000).unref()),
+  ]);
+}
+
+/** "Is there a weather warning?": the alerts, or why not. */
+async function loadAlertsReply(scope: KioskScope, timeZone: string): Promise<string> {
+  const { location } = await getKioskFeedConfig(scope.householdId);
+  if (!location) return weatherAlertsReply(null, false);
+  return weatherAlertsReply(await loadAlertsAt(location).catch(() => null), true, timeZone);
 }
 
 /** The household's Nutrislice lunches for today and tomorrow (cached in lib/schoolLunch.ts), or null when none is set. */
@@ -418,6 +438,8 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
       return weatherReply(await loadWeather(scope).catch(() => null));
     case "wear":
       return wearReply(await loadWeather(scope).catch(() => null), action.day);
+    case "weather_alerts":
+      return loadAlertsReply(scope, timeZone).catch(() => weatherAlertsReply(null, true));
     case "tablet_heat": {
       const heat = await getTabletHeat(scope.householdId).catch(() => null);
       return heat ? tabletHeatReply(heat.reading, heat.warnF, Date.now(), heat.alert !== null) : "Sorry, I couldn't check the tablet's temperature just now.";
@@ -558,7 +580,25 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
  * place is looked up once among the Sonos rooms and Spotify speakers
  * (lib/voicePlaces.ts); Sonos rooms get Spotify on them first.
  */
-async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard: string, lastPlace: string | null = null) {
+async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard: string, lastPlace: string | null = null): Promise<Outcome> {
+  const started = Date.now();
+  const trace: MusicTrace = { place: action.type !== "music.status" && action.speaker ? "named" : "none" };
+  const result = await runVoiceMusicSteps(action, scope, heard, lastPlace, trace).catch((error: unknown): Outcome => ({
+    done: false, reply: voiceMusicProblem(error instanceof SpotifyError ? error.problem : "unavailable"), why: errorCode(error),
+  }));
+  // One line per music request: what kind, where it was aimed, how it ended. Codes only: no titles,
+  // no names, nothing that was said.
+  logger.info({
+    event: "music_request", source: "voice", action: action.type === "music.control" ? `control:${action.command}` : action.type,
+    place: trace.place, route: trace.route ?? null, outcome: result.done ? "ok" : "failed", why: result.why ?? (result.done ? "ok" : "reply"), ms: Date.now() - started,
+  }, "Music request");
+  return result;
+}
+
+/** Where a voice music request went, for its log line. */
+interface MusicTrace { place: "named" | "none" | "fallback" | "active"; route?: "rooms" | "spotify" }
+
+async function runVoiceMusicSteps(action: VoiceMusicAction, scope: KioskScope, heard: string, lastPlace: string | null, trace: MusicTrace): Promise<Outcome> {
   const config = spotifyConfig();
   const spotify = config ? { config, store: spotifyTokenStore } : null;
   let state = config ? await getMusicState(scope.householdId, config, spotifyTokenStore) : null;
@@ -573,16 +613,17 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
     const place = placeForVoice(action.speaker, heard, found.rooms, state && !state.error ? state.speakers : [],
       spoken => missingRoomReply(spoken, rememberedSonosRooms(scope.householdId), found.rooms.length === 0 && found.down ? sonosDownReply(found.down) : null));
     // A place that might be a Spotify speaker we couldn't list: say the real problem.
-    if (place.kind === "reply" && unknownPlayer && state?.error) return { done: false, reply: voiceMusicProblem(state.error.problem) };
-    if (place.kind === "reply") return { done: false, reply: place.reply };
+    if (place.kind === "reply" && unknownPlayer && state?.error) return { done: false, reply: voiceMusicProblem(state.error.problem), why: errorCode(state.error) };
+    if (place.kind === "reply") return { done: false, reply: place.reply, why: "place_not_found" };
     // Sonos out for a moment: the wall screen app's relay can still start music on rooms it reaches.
     // Anything that needs Sonos itself says why it can't, rather than sending calls that will fail.
     if (place.kind === "rooms" && !sonos && found.down && playsInRooms(action)) {
       const relay = relayRooms(scope.householdId);
       const starts = action.type === "music.playlist" || (action.type === "music.control" && action.command === "play");
       if (!starts || !place.rooms.every(room => relay.some(item => item.uuid === room.id)) || !sonosConfig()) {
-        return { done: false, reply: sonosDownReply(found.down) };
+        return { done: false, reply: sonosDownReply(found.down), why: `sonos:${found.down}` };
       }
+      trace.route = "rooms";
       return runMusicInRooms(action, place.rooms, found.groups, {
         householdId: scope.householdId,
         spotify,
@@ -591,6 +632,7 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
       });
     }
     if (place.kind === "rooms" && sonos && playsInRooms(action)) {
+      trace.route = "rooms";
       return runMusicInRooms(action, place.rooms, sonos.state.groups, {
         householdId: scope.householdId,
         spotify,
@@ -633,29 +675,67 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
   }
 
   // "Play X" with no place and nothing playing on Spotify: the room that's playing, the last one, or the default.
+  // A speaker Spotify still calls active but that isn't playing (a phone's old, paused session, often hours
+  // old) doesn't count: "play X" at the wall screen means the house. Only with no such place does it go there.
   const startsMusic = action.type === "music.playlist" || (action.type === "music.control" && action.command === "play");
-  if (startsMusic && action.type !== "music.status" && !action.speaker && state && !state.error
-    && !(state.nowPlaying?.speaker ?? state.speakers.find(speaker => speaker.isActive))) {
+  const housePlace = async () => {
     const sonos = await loadSonos(scope);
-    const where = { rooms: sonos?.state.rooms ?? [], groups: sonos?.state.groups ?? [], speakers: state.speakers, lastPlace };
+    const where = { rooms: sonos?.state.rooms ?? [], groups: sonos?.state.groups ?? [], speakers: state && !state.error ? state.speakers : [], lastPlace };
     // The household's default is read only when nothing closer is known.
     const place = pickFallbackPlace({ ...where, defaultPlace: null }) ?? pickFallbackPlace({ ...where, defaultPlace: await getDefaultPlace(scope.householdId) });
-    if (place?.kind === "rooms" && sonos) {
-      return runMusicInRooms(action, place.rooms, sonos.state.groups, {
-        householdId: scope.householdId,
-        spotify,
-        sonos: { config: sonos.config, store: sonosTokenStore },
-        allowExplicit: () => getAllowExplicit(scope.householdId),
-      });
-    }
+    return { sonos, place };
+  };
+  const playInHouse = (rooms: PlaceRoom[], sonos: NonNullable<Awaited<ReturnType<typeof loadSonos>>>) => {
+    trace.route = "rooms";
+    return runMusicInRooms(action as Exclude<VoiceMusicAction, { type: "music.status" }>, rooms, sonos.state.groups, {
+      householdId: scope.householdId,
+      spotify,
+      sonos: { config: sonos.config, store: sonosTokenStore },
+      allowExplicit: () => getAllowExplicit(scope.householdId),
+    });
+  };
+  if (action.type !== "music.status" && playsInHouse({ startsMusic, placeNamed: !!action.speaker, spotifyAnswered: !!state && !state.error, spotifyPlaying: !!state?.nowPlaying?.isPlaying })) {
+    const { sonos, place } = await housePlace();
+    if (place) trace.place = "fallback";
+    if (place?.kind === "rooms" && sonos) return playInHouse(place.rooms, sonos);
     if (place?.kind === "speaker") action = { ...action, speaker: place.name };
   }
+  // Still no place, and Spotify's only speaker is someone's phone or computer: not there (lib/voicePlaces.ts).
+  if (action.type !== "music.status" && state && !state.error) {
+    const activeId = state.nowPlaying?.speaker?.id ?? state.speakers.find(item => item.isActive)?.id ?? null;
+    const active = activeId ? state.speakers.find(item => item.id === activeId) ?? null : null;
+    const personal = personalSpeakerReply({
+      action: action.type === "music.playlist" ? "music.playlist" : "other", placeNamed: !!action.speaker,
+      housePlaceFound: trace.place === "fallback", speaker: active, playing: !!state.nowPlaying?.isPlaying,
+    });
+    if (personal) return { done: false, ...personal };
+  }
+  if (trace.place === "none" && action.type !== "music.status" && !action.speaker) trace.place = "active";
+  // Spotify had no active speaker after all (404): once, the house's place instead of a refusal.
+  const noSpeakerRetry = async (error: unknown, deviceId: string | null): Promise<Outcome | null> => {
+    if (!startsMusic || deviceId || !(error instanceof SpotifyError) || error.problem !== "no_device" || action.type === "music.status") return null;
+    const { sonos, place } = await housePlace();
+    if (place?.kind === "rooms" && sonos) {
+      trace.place = "fallback";
+      return playInHouse(place.rooms, sonos);
+    }
+    return { done: false, reply: "Spotify has no speaker on right now. Say where, like \"play it in the kitchen\". A parent can set a usual speaker in HomeHub's Settings → Voice.", why: "spotify:no_device" };
+  };
+  trace.route = "spotify";
 
-  if (!config || !state) return { done: false, reply: "Spotify isn't set up for this screen yet." };
-  if (state.error && !unknownPlayer) return { done: false, reply: voiceMusicProblem(state.error.problem) };
-  if (state.error && action.type === "music.status") return { done: false, reply: voiceMusicProblem(state.error.problem) };
+  if (!config || !state) return { done: false, reply: "Spotify isn't set up for this screen yet.", why: "spotify:not_set_up" };
+  if (state.error && !unknownPlayer) return { done: false, reply: voiceMusicProblem(state.error.problem), why: errorCode(state.error) };
+  if (state.error && action.type === "music.status") return { done: false, reply: voiceMusicProblem(state.error.problem), why: errorCode(state.error) };
   const plan = planMusic(action, state, { unknownPlayer });
-  if (plan.kind === "reply") return { done: false, reply: plan.reply };
+  if (plan.kind === "reply") {
+    // "Which speaker?" with no speaker anywhere: the house's place, if there is one, rather than a question.
+    if (startsMusic && /^Which speaker\?/.test(plan.reply)) {
+      const retried = await noSpeakerRetry(new SpotifyError("no_device", "no speaker"), null);
+      // Played in the house, or a real reason it couldn't (better than the question).
+      if (retried && retried.why !== "spotify:no_device") return retried;
+    }
+    return { done: false, reply: plan.reply, why: /^Which speaker/.test(plan.reply) ? "ask_place" : "reply" };
+  }
   if (plan.kind === "search") {
     try {
       const allowExplicit = await getAllowExplicit(scope.householdId);
@@ -667,13 +747,16 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
           reply: results.hiddenExplicit > 0
             ? `What I found for ${plan.query} is marked explicit, and explicit music is off.`
             : `I couldn't find ${plan.query} on Spotify.`,
+          why: results.hiddenExplicit > 0 ? "explicit" : "not_found",
         };
       }
       const shuffle = action.type === "music.playlist" && action.shuffle === true && best.type !== "track";
       await runMusicCommand(scope.householdId, { kind: "play_item", item: { type: best.type, id: best.id }, deviceId: plan.deviceId, ...(shuffle ? { shuffle } : {}) }, config, spotifyTokenStore, allowExplicit);
-      return { done: true, reply: shuffledReply(searchPlayReply(best, allowExplicit, plan.where), shuffle) };
+      return { done: true, reply: shuffledReply(searchPlayReply(best, allowExplicit, plan.where), shuffle), why: "ok:spotify" };
     } catch (err) {
-      return { done: false, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
+      const retried = await noSpeakerRetry(err, plan.deviceId);
+      if (retried) return retried;
+      return { done: false, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable"), why: errorCode(err) };
     }
   }
   try {
@@ -681,9 +764,11 @@ async function runVoiceMusic(action: VoiceMusicAction, scope: KioskScope, heard:
     const shuffle = action.type === "music.playlist" && action.shuffle === true && plan.command.kind === "play" && !!plan.command.playlistId;
     const command = shuffle && plan.command.kind === "play" ? { ...plan.command, shuffle } : plan.command;
     await runMusicCommand(scope.householdId, command, config, spotifyTokenStore, allowExplicit);
-    return { done: true, reply: shuffledReply(plan.reply, shuffle) };
+    return { done: true, reply: shuffledReply(plan.reply, shuffle), why: "ok:spotify" };
   } catch (err) {
-    return { done: false, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable") };
+    const retried = await noSpeakerRetry(err, "deviceId" in plan.command ? plan.command.deviceId ?? null : null);
+    if (retried) return retried;
+    return { done: false, reply: voiceMusicProblem(err instanceof SpotifyError ? err.problem : "unavailable"), why: errorCode(err) };
   }
 }
 
@@ -722,9 +807,15 @@ async function loadSonosForPlace(scope: KioskScope): Promise<{
   const config = sonosConfig();
   if (!config) return { sonos: null, rooms: [], groups: [], down: null };
   const state = await getSonosState(scope.householdId, config, sonosTokenStore).catch(() => null);
-  if (!state) return { sonos: null, rooms: [], groups: [], down: "unavailable" };
+  if (!state) return { sonos: null, rooms: relayRoomsAsSonos(scope), groups: [], down: "unavailable" };
   if (!state.error) return { sonos: { config, state }, rooms: state.rooms, groups: state.groups, down: null };
-  return { sonos: null, rooms: state.rooms, groups: state.groups, down: state.error.problem };
+  // Sonos can't be read and remembers no rooms: the rooms the wall screen app's relay found at home can
+  // still be named (and played by the relay, below), rather than "Sonos isn't answering".
+  return { sonos: null, rooms: state.rooms.length ? state.rooms : relayRoomsAsSonos(scope), groups: state.groups, down: state.error.problem };
+}
+
+function relayRoomsAsSonos(scope: KioskScope): SonosRoomState[] {
+  return relayRoomsAsState(scope.householdId).rooms;
 }
 
 /**
@@ -918,6 +1009,8 @@ async function buildAiContext(scope: KioskScope, today: string, timeZone: string
       conditions: weatherWords(weather.code),
       // The screen's own rule-based line, so a spoken answer can't disagree with it.
       whatToWear: (() => { const now = localNow(weather); return now ? wearAdvice(weather.hourly ?? [], now)?.line ?? null : null; })(),
+      // National Weather Service alerts in one spoken line, or null when there are none / couldn't check.
+      alerts: weather.alerts && weather.alerts.length > 0 ? weatherAlertsReply(weather.alerts, true, timeZone) : null,
       sunrise: clockFromLocal(weather.sunrise),
       sunset: clockFromLocal(weather.sunset),
       forecast: weather.forecast.map(day => ({

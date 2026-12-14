@@ -33,6 +33,17 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-o
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import { parseRecipeImage } from "./ai";
+import {
+  AgentSyncNeedsMigration,
+  EXTERNAL_ID_FORBIDDEN,
+  EXTERNAL_ID_RULE,
+  ExternalIdTaken,
+  mayWriteExternalIds,
+  cleanExternalId,
+  externalIdsFor,
+  findByExternalId,
+  setExternalId,
+} from "../lib/agentSync";
 
 const router = Router();
 const muscleGroups = new Set<string>(MUSCLE_GROUPS);
@@ -132,8 +143,9 @@ function formatExercise(exercise: typeof workoutExercisesTable.$inferSelect) {
   };
 }
 
-async function formatWorkout(workout: typeof workoutsTable.$inferSelect, includeExercises = false) {
+export async function formatWorkout(workout: typeof workoutsTable.$inferSelect, includeExercises = false) {
   const participantMap = await participantsFor([workout.id]);
+  const externalIds = await externalIdsFor("workout", [workout.id]);
   const participants = participantMap.get(workout.id) ?? [];
   const exercises = await exerciseRows(workout.id);
   return {
@@ -154,6 +166,7 @@ async function formatWorkout(workout: typeof workoutsTable.$inferSelect, include
     title: workout.title,
     durationMinutes: workout.durationMinutes,
     notes: workout.notes,
+    externalId: externalIds.get(workout.id) ?? null,
     ...(includeExercises
       ? { exercises: exercises.map(formatExercise) }
       : { exerciseCount: exercises.length }),
@@ -165,17 +178,19 @@ async function ensureLibraryExercise(
   tx: any,
   householdId: number,
   name: string,
-  groups: string[],
+  groups: string[] | undefined,
 ) {
   const normalizedName = normalizeName(name);
+  // No muscle groups given: a known exercise keeps its own, a new one is full body.
+  const given = groups?.length ? groups : null;
   const [item] = await tx.insert(exerciseLibraryTable).values({
     householdId,
     name: name.trim(),
     normalizedName,
-    muscleGroups: groups,
+    muscleGroups: given ?? ["full_body"],
   }).onConflictDoUpdate({
     target: [exerciseLibraryTable.householdId, exerciseLibraryTable.normalizedName],
-    set: { name: name.trim(), muscleGroups: groups, updatedAt: new Date() },
+    set: { name: name.trim(), ...(given ? { muscleGroups: given } : {}), updatedAt: new Date() },
   }).returning();
   return item;
 }
@@ -234,9 +249,40 @@ async function assertNoWorkoutDuplicate(
   }
 }
 
+/** Answers for an external id problem; false when the error is something else. */
+function externalIdError(res: any, err: unknown): boolean {
+  if (err instanceof ExternalIdTaken) {
+    res.status(409).json({ error: "That externalId is already used by another workout" });
+    return true;
+  }
+  if (err instanceof AgentSyncNeedsMigration) {
+    res.status(503).json({ error: "External ids aren't set up on this server yet. Try again after the next update." });
+    return true;
+  }
+  return false;
+}
+
+/** An optional completedAt: a real time, not in the future. */
+function completedAtFrom(value: unknown): Date | null | "bad" {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") return "bad";
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf()) || date.valueOf() > Date.now() + 5 * 60_000) return "bad";
+  return date;
+}
+
 router.get("/workouts", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
+    // ?externalId= looks one workout up by the assistant's own id (0 or 1 results).
+    if (req.query.externalId !== undefined) {
+      const externalId = cleanExternalId(req.query.externalId);
+      if (typeof externalId !== "string") return badRequest(res, EXTERNAL_ID_RULE);
+      const found = await findByExternalId(scope.householdId, "workout", externalId);
+      const workout = found ? await authorizedWorkout(found, scope.householdId) : null;
+      res.json(workout ? [await formatWorkout(workout)] : []);
+      return;
+    }
     const requested = req.query.memberId === undefined ? null : id(req.query.memberId);
     if (req.query.memberId !== undefined && !requested) return badRequest(res, "Invalid memberId");
     if (requested && !(await validateAdultIds(db, [requested], scope.householdId))) {
@@ -254,6 +300,7 @@ router.get("/workouts", async (req, res) => {
       .orderBy(desc(workoutsTable.workoutDate), desc(workoutsTable.createdAt));
     res.json(await Promise.all(rows.map(row => formatWorkout(row.workout))));
   } catch (err) {
+    if (externalIdError(res, err)) return;
     req.log.error({ err }, "Failed to list workouts");
     res.status(500).json({ error: "Internal server error" });
   }
@@ -267,8 +314,13 @@ router.post("/workouts", async (req, res) => {
     : parsed.data.memberId ? [parsed.data.memberId] : [];
   const workoutDate = dateOnly(parsed.data.workoutDate);
   if (!workoutDate || !participantIds.length) return badRequest(res, "participantIds are required");
+  const externalId = cleanExternalId(req.body?.externalId);
+  if (externalId === false) return badRequest(res, EXTERNAL_ID_RULE);
+  const completedAt = completedAtFrom(req.body?.completedAt);
+  if (completedAt === "bad") return badRequest(res, "completedAt must be a time that has already happened");
   try {
     const scope = getApprovedHouseholdScope(res);
+    if (externalId !== undefined && !mayWriteExternalIds(req, scope)) return res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
     const members = await validateAdultIds(db, participantIds, scope.householdId);
     if (!members) return badRequest(res, "Every participant must be a unique active adult in this household");
     const workout = await db.transaction(async tx => {
@@ -280,7 +332,7 @@ router.post("/workouts", async (req, res) => {
         workoutDate,
         durationMinutes: parsed.data.durationMinutes ?? null,
         notes: parsed.data.notes ?? null,
-        completedAt: new Date(),
+        completedAt: completedAt ?? new Date(),
       }).returning();
       await tx.insert(workoutParticipantsTable).values(members.map(member => ({
         workoutId: created.id,
@@ -294,10 +346,12 @@ router.post("/workouts", async (req, res) => {
           parsed.data.exercises,
         );
       }
+      if (externalId) await setExternalId(tx, scope.householdId, "workout", created.id, externalId);
       return created;
     });
     res.status(201).json(await formatWorkout(workout));
   } catch (err) {
+    if (externalIdError(res, err)) return;
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "An identical workout is already logged for these participants and date" });
     req.log.error({ err }, "Failed to create workout");
     res.status(500).json({ error: "Internal server error" });
@@ -326,9 +380,14 @@ router.put("/workouts/:id", async (req, res) => {
     const scope = getApprovedHouseholdScope(res);
     const existing = await authorizedWorkout(workoutId, scope.householdId);
     if (!existing) return res.status(404).json({ error: "Workout not found" });
-    if (existing.sessionStatus === "scheduled") {
-      return badRequest(res, "Scheduled workouts must be changed through the session reschedule endpoint");
+    // A planned workout's date moves only through reschedule (it keeps its
+    // scheduled date in step); its title, people, length and notes can change here.
+    if (existing.sessionStatus === "scheduled" && parsed.data.workoutDate !== undefined) {
+      return badRequest(res, "Scheduled workouts must be moved through the session reschedule endpoint");
     }
+    const externalId = cleanExternalId(req.body?.externalId);
+    if (externalId === false) return badRequest(res, EXTERNAL_ID_RULE);
+    if (externalId !== undefined && !mayWriteExternalIds(req, scope)) return res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
     const replacementMembers = parsed.data.participantIds
       ? await validateAdultIds(db, parsed.data.participantIds, scope.householdId)
       : null;
@@ -375,17 +434,24 @@ router.put("/workouts/:id", async (req, res) => {
           memberId: member.id,
         })));
       }
-      const [row] = await tx.update(workoutsTable).set({
+      const changes = {
         ...(parsed.data.title !== undefined ? { title: parsed.data.title.trim() } : {}),
         ...(workoutDate ? { workoutDate } : {}),
         ...(parsed.data.durationMinutes !== undefined ? { durationMinutes: parsed.data.durationMinutes } : {}),
         ...(parsed.data.notes !== undefined ? { notes: parsed.data.notes } : {}),
         ...(replacementMembers ? { memberId: members[0].id } : {}),
-      }).where(eq(workoutsTable.id, workoutId)).returning();
+      };
+      // Sending only externalId (or nothing) still writes the row, so its
+      // updated_at moves and the change feed sees it.
+      const [row] = await tx.update(workoutsTable)
+        .set(Object.keys(changes).length > 0 ? changes : { title: locked.workout.title })
+        .where(eq(workoutsTable.id, workoutId)).returning();
+      if (externalId !== undefined) await setExternalId(tx, scope.householdId, "workout", workoutId, externalId);
       return row;
     });
     res.json(await formatWorkout(updated, true));
   } catch (err) {
+    if (externalIdError(res, err)) return;
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "An identical workout is already logged for these participants and date" });
     if ((err as Error).message === "MISSING") return res.status(404).json({ error: "Workout not found" });
     if ((err as Error).message === "INVALID_PARTICIPANTS") return badRequest(res, "Every participant must be a unique active adult in this household");
@@ -467,9 +533,12 @@ router.post("/workout-sessions", async (req, res) => {
   if (!parsed.success) return badRequest(res, "Invalid workout session", parsed.error.flatten());
   const scheduledDate = dateOnly(parsed.data.scheduledDate);
   if (!scheduledDate) return badRequest(res, "scheduledDate must be a date-only value");
+  const externalId = cleanExternalId(req.body?.externalId);
+  if (externalId === false) return badRequest(res, EXTERNAL_ID_RULE);
   try {
     Intl.DateTimeFormat(undefined, { timeZone: parsed.data.scheduledTimezone });
     const scope = getApprovedHouseholdScope(res);
+    if (externalId !== undefined && !mayWriteExternalIds(req, scope)) return res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
     const members = await validateAdultIds(db, parsed.data.participantIds, scope.householdId);
     if (!members) return badRequest(res, "Every participant must be a unique active adult in this household");
     const workout = await db.transaction(async tx => {
@@ -482,10 +551,12 @@ router.post("/workout-sessions", async (req, res) => {
       }).returning();
       await tx.insert(workoutParticipantsTable).values(members.map(member => ({ workoutId: created.id, memberId: member.id })));
       if (parsed.data.exercises?.length) await insertExercises(tx, created.id, scope.householdId, parsed.data.exercises);
+      if (externalId) await setExternalId(tx, scope.householdId, "workout", created.id, externalId);
       return created;
     });
     res.status(201).json(await formatWorkout(workout, true));
   } catch (err) {
+    if (externalIdError(res, err)) return;
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "An identical workout is already scheduled for these participants and date" });
     req.log.error({ err }, "Failed to schedule workout session");
     res.status(500).json({ error: "Internal server error" });
@@ -739,6 +810,168 @@ router.delete("/workout-exercises/:id", async (req, res) => {
     res.status(204).send();
   } catch (err) {
     req.log.error({ err }, "Failed to delete workout exercise");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Changes one exercise's sets, reps, weight, time or notes (and, with a new
+// name, which library exercise it is). Only what's sent changes.
+const UpdateExerciseBody = AddExerciseBody.partial();
+router.put("/workout-exercises/:id", async (req, res) => {
+  const exerciseId = id(req.params.id);
+  const parsed = UpdateExerciseBody.safeParse(req.body ?? {});
+  if (!exerciseId || !parsed.success) return badRequest(res, "Invalid exercise update", parsed.success ? undefined : parsed.error.flatten());
+  const name = parsed.data.name?.trim();
+  if (parsed.data.name !== undefined && !name) return badRequest(res, "name can't be empty");
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const [row] = await db.select({ workoutId: workoutExercisesTable.workoutId })
+      .from(workoutExercisesTable)
+      .where(eq(workoutExercisesTable.id, exerciseId)).limit(1);
+    if (!row || !(await authorizedWorkout(row.workoutId, scope.householdId))) {
+      return res.status(404).json({ error: "Exercise not found" });
+    }
+    const updated = await db.transaction(async tx => {
+      await lockWorkoutExercises(tx, row.workoutId);
+      const library = name || parsed.data.muscleGroups?.length
+        ? await (async () => {
+            const [current] = await tx.select({ name: workoutExercisesTable.name }).from(workoutExercisesTable)
+              .where(eq(workoutExercisesTable.id, exerciseId)).limit(1);
+            return ensureLibraryExercise(tx, scope.householdId, name ?? current.name, parsed.data.muscleGroups);
+          })()
+        : null;
+      const set = {
+        ...(library ? { libraryExerciseId: library.id, name: library.name, muscleGroups: library.muscleGroups } : {}),
+        ...(parsed.data.sets !== undefined ? { sets: parsed.data.sets } : {}),
+        ...(parsed.data.reps !== undefined ? { reps: parsed.data.reps } : {}),
+        ...(parsed.data.weightLbs !== undefined ? { weightLbs: parsed.data.weightLbs } : {}),
+        ...(parsed.data.durationSeconds !== undefined ? { durationSeconds: parsed.data.durationSeconds } : {}),
+        ...(parsed.data.notes !== undefined ? { notes: parsed.data.notes } : {}),
+      };
+      if (!Object.keys(set).length) {
+        const [unchanged] = await tx.select().from(workoutExercisesTable).where(eq(workoutExercisesTable.id, exerciseId)).limit(1);
+        return unchanged;
+      }
+      const [changed] = await tx.update(workoutExercisesTable).set(set)
+        .where(eq(workoutExercisesTable.id, exerciseId)).returning();
+      return changed;
+    });
+    res.json(formatExercise(updated));
+  } catch (err) {
+    req.log.error({ err }, "Failed to update workout exercise");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// By the assistant's own id (lib/agentSync.ts): look a workout up, or create
+// or replace it in one call, so syncing never makes a duplicate.
+
+router.get("/workout-sessions/by-external-id/:externalId", async (req, res) => {
+  const externalId = cleanExternalId(req.params.externalId);
+  if (typeof externalId !== "string") return badRequest(res, EXTERNAL_ID_RULE);
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const found = await findByExternalId(scope.householdId, "workout", externalId);
+    const workout = found ? await authorizedWorkout(found, scope.householdId) : null;
+    if (!workout) { res.status(404).json({ error: "Workout not found" }); return; }
+    res.json(await formatWorkout(workout, true));
+  } catch (err) {
+    if (externalIdError(res, err)) return;
+    req.log.error({ err }, "Failed to find a workout by external id");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * Creates or replaces the workout with this external id. The body is the
+ * same as POST /workouts, plus `status` ("completed", the default, for a
+ * logged workout; "scheduled" for one on the plan), `completedAt` (default:
+ * noon UTC on workoutDate for a past date, otherwise now) and, for a
+ * scheduled one, `scheduledTimezone` / `scheduledTime`. Sending `exercises`
+ * replaces them all; leaving it out keeps them.
+ */
+router.put("/workout-sessions/by-external-id/:externalId", async (req, res) => {
+  const externalId = cleanExternalId(req.params.externalId);
+  if (typeof externalId !== "string") return badRequest(res, EXTERNAL_ID_RULE);
+  const parsed = CreateWorkoutBody.safeParse(req.body);
+  if (!parsed.success) return badRequest(res, "Invalid workout", parsed.error.flatten());
+  const participantIds = parsed.data.participantIds?.length
+    ? parsed.data.participantIds
+    : parsed.data.memberId ? [parsed.data.memberId] : [];
+  const workoutDate = dateOnly(parsed.data.workoutDate);
+  if (!workoutDate || !participantIds.length) return badRequest(res, "workoutDate and participantIds are required");
+  const status = req.body?.status ?? "completed";
+  if (status !== "completed" && status !== "scheduled") return badRequest(res, "status must be completed or scheduled");
+  const givenCompletedAt = completedAtFrom(req.body?.completedAt);
+  if (givenCompletedAt === "bad") return badRequest(res, "completedAt must be a time that has already happened");
+  const today = new Date().toISOString().slice(0, 10);
+  const completedAt = status === "completed"
+    ? givenCompletedAt ?? (workoutDate < today ? new Date(`${workoutDate}T12:00:00Z`) : new Date())
+    : null;
+  const timezone = typeof req.body?.scheduledTimezone === "string" ? req.body.scheduledTimezone : "UTC";
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: timezone });
+  } catch {
+    return badRequest(res, "scheduledTimezone must be a valid IANA timezone");
+  }
+  const scheduledTime = req.body?.scheduledTime ?? null;
+  if (scheduledTime !== null && (typeof scheduledTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(scheduledTime))) {
+    return badRequest(res, "scheduledTime must be HH:MM");
+  }
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (!mayWriteExternalIds(req, scope)) return res.status(403).json({ error: EXTERNAL_ID_FORBIDDEN });
+    const members = await validateAdultIds(db, participantIds, scope.householdId);
+    if (!members) return badRequest(res, "Every participant must be a unique active adult in this household");
+    const memberIds = members.map(member => member.id);
+    const result = await db.transaction(async tx => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`agent-workout:${scope.householdId}:${externalId}`}))`);
+      const existingId = await findByExternalId(scope.householdId, "workout", externalId, tx);
+      const [locked] = existingId
+        ? await tx.select({ workout: workoutsTable }).from(workoutsTable)
+          .innerJoin(familyMembersTable, eq(workoutsTable.memberId, familyMembersTable.id))
+          .where(and(eq(workoutsTable.id, existingId), eq(familyMembersTable.householdId, scope.householdId)))
+          .for("update").limit(1)
+        : [];
+      const existing = locked?.workout ?? null;
+      for (const date of [...new Set([existing?.workoutDate, workoutDate].filter((d): d is string => !!d))].sort()) {
+        await lockWorkoutDate(tx, scope.householdId, date);
+      }
+      await assertNoWorkoutDuplicate(tx, scope.householdId, workoutDate, parsed.data.title, memberIds, existing?.id);
+      const fields = {
+        memberId: memberIds[0],
+        title: parsed.data.title.trim(),
+        workoutDate,
+        durationMinutes: parsed.data.durationMinutes ?? null,
+        notes: parsed.data.notes ?? null,
+        sessionStatus: status,
+        completedAt,
+        ...(status === "scheduled"
+          ? { scheduledDate: workoutDate, scheduledTime, scheduledTimezone: timezone }
+          : {}),
+      };
+      let workout: typeof workoutsTable.$inferSelect;
+      if (existing) {
+        [workout] = await tx.update(workoutsTable).set(fields).where(eq(workoutsTable.id, existing.id)).returning();
+        await tx.delete(workoutParticipantsTable).where(eq(workoutParticipantsTable.workoutId, existing.id));
+        if (parsed.data.exercises !== undefined) {
+          await lockWorkoutExercises(tx, existing.id);
+          await tx.delete(workoutExercisesTable).where(eq(workoutExercisesTable.workoutId, existing.id));
+        }
+      } else {
+        [workout] = await tx.insert(workoutsTable).values({ ...fields, sessionKind: "ad_hoc" }).returning();
+        await setExternalId(tx, scope.householdId, "workout", workout.id, externalId);
+      }
+      await tx.insert(workoutParticipantsTable).values(memberIds.map(memberId => ({ workoutId: workout.id, memberId })));
+      if (parsed.data.exercises?.length) await insertExercises(tx, workout.id, scope.householdId, parsed.data.exercises);
+      return { workout, created: !existing };
+    });
+    res.status(result.created ? 201 : 200).json(await formatWorkout(result.workout, true));
+  } catch (err) {
+    if (externalIdError(res, err)) return;
+    if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "An identical workout (same date, title and people) already exists without this externalId" });
+    req.log.error({ err }, "Failed to save a workout by external id");
     res.status(500).json({ error: "Internal server error" });
   }
 });
