@@ -37,6 +37,7 @@ import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
 import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
+import { SchoolMorningNeedsMigration, getSchoolMorningSettings, parseSchoolMorningSettings, saveSchoolMorningSettings } from "../lib/schoolMorningSettings";
 import { COLORING_DAILY_MAX, ColoringNeedsMigration, getColoringSettings, parseColoringSettings, saveColoringSettings } from "../lib/coloringPages";
 import { TimerAlarmNeedsMigration, getTimerAlarmSettings, parseTimerAlarmSettings, saveTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
 import { FRAME_IDLE_CHOICES, FrameNeedsMigration, getFramePhoto, getFrameSettings, parseIdleMinutes, parseSchedule, removeFramePhoto, saveFramePhoto, saveFrameTiming } from "../lib/kioskFrameSettings";
@@ -64,12 +65,13 @@ import {
   validLocation,
 } from "../lib/kioskFeedSettings";
 import {
-  KIOSK_COOKIE_MAX_AGE_MS,
   KIOSK_COOKIE_NAME,
-  createKioskCookieValue,
+  KIOSK_COOKIE_OPTIONS,
   getPairingKey,
+  pairingCookieFor,
   resolveKioskHousehold,
 } from "../lib/kioskAccess";
+import { TooManyScreens } from "../lib/kioskScreens";
 
 async function saveKioskBackground(householdId: number, background: string) {
   const updatedAt = new Date();
@@ -299,15 +301,17 @@ router.post("/household/kiosk-pair", async (req, res) => {
       res.status(403).json({ error: "The wall screen shows a different household." });
       return;
     }
-    res.cookie(KIOSK_COOKIE_NAME, createKioskCookieValue(key), {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/api/kiosk",
-      maxAge: KIOSK_COOKIE_MAX_AGE_MS,
-    });
+    // The kiosk cookie's path is /api/kiosk, so it isn't sent here: each
+    // pairing this way is a new screen. openWallScreen (lib/wallScreen.ts)
+    // skips this for a browser that's already paired.
+    const cookie = await pairingCookieFor(key, kioskHousehold.id, undefined);
+    res.cookie(KIOSK_COOKIE_NAME, cookie, KIOSK_COOKIE_OPTIONS);
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof TooManyScreens) {
+      res.status(409).json({ error: "This home already has 10 paired screens. Remove one in Settings → Wall screen → Screens first." });
+      return;
+    }
     req.log.error({ err }, "Failed to pair the wall screen by sign-in");
     res.status(500).json({ error: "Internal server error" });
   }
@@ -1553,6 +1557,46 @@ router.put("/household/kiosk-coloring", async (req, res) => {
       return;
     }
     req.log.error({ err }, "Failed to save wall screen coloring settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-school-morning — whether the wall screen shows School morning, and its fallback start time. Admin only. */
+router.get("/household/kiosk-school-morning", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    res.json(await getSchoolMorningSettings(scope.householdId));
+  } catch (err) {
+    req.log.error({ err }, "Failed to load school morning settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-school-morning {enabled, startTime: "HH:MM" | null} — admin only. */
+router.put("/household/kiosk-school-morning", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const settings = parseSchoolMorningSettings(req.body);
+    if (!settings) {
+      res.status(400).json({ error: "Pick on or off, and a start time like 06:30 (or none)." });
+      return;
+    }
+    await saveSchoolMorningSettings(scope.householdId, settings);
+    res.json({ ok: true, ...settings });
+  } catch (err) {
+    if (err instanceof SchoolMorningNeedsMigration) {
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0106)." });
+      return;
+    }
+    req.log.error({ err }, "Failed to save school morning settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });

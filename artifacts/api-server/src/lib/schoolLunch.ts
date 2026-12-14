@@ -225,6 +225,33 @@ export async function getScreenLunches(menus: KioskLunchMenu[], today: string, t
   return results;
 }
 
+export interface ScreenBreakfast { label: string; items: string[] }
+
+/**
+ * Today's school breakfast for the School morning view: the same school's
+ * Nutrislice "breakfast" menu, worked out from each lunch link (nothing more
+ * for a parent to paste). Breakfast menus have few or no "entree" items, so
+ * the first few foods count. A school with no breakfast menu just has none.
+ */
+export async function getScreenBreakfasts(menus: KioskLunchMenu[], today: string, waitMs = LUNCH_WAIT_MS): Promise<ScreenBreakfast[]> {
+  const seen = new Set<string>();
+  const breakfastMenus = menus.flatMap(entry => {
+    const menu = parseNutrisliceUrl(entry.url);
+    if (!menu || menu.menuType !== "lunch") return [];
+    const url = nutrisliceWebUrl({ ...menu, menuType: "breakfast" });
+    if (seen.has(url)) return [];
+    seen.add(url);
+    return [{ label: entry.label, url }];
+  });
+  if (!breakfastMenus.length) return [];
+  const read = await getScreenLunches(breakfastMenus, today, today, waitMs);
+  return read.flatMap(found => {
+    const day = found.today;
+    const items = day ? (day.entrees.length ? day.entrees : day.sides).slice(0, 4) : [];
+    return items.length ? [{ label: found.label, items }] : [];
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
