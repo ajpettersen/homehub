@@ -112,7 +112,8 @@
     "test:grocery-store-memory": "node ./test/run-test.mjs grocery-store-memory.integration.ts",
     "test:kitchen-setup": "node ./test/run-test.mjs kitchen-setup.test.ts",
     "test:home-setup": "node ./test/run-test.mjs home-setup.test.ts",
-    "test:home-setup-add": "node ./test/run-test.mjs home-setup-add.integration.ts"
+    "test:home-setup-add": "node ./test/run-test.mjs home-setup-add.integration.ts",
+    "test:sonos-household-pick": "node test/run-test.mjs sonos-household-pick.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",

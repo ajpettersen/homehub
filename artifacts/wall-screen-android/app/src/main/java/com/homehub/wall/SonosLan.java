@@ -89,15 +89,25 @@ final class SonosLan {
                 if (PRIVATE_IP.matcher(address).matches() && reply.contains("ZonePlayer")) ips.add(address);
             }
         }
+        // One speaker describes its whole Sonos system, but a home can have more than one system (a sport
+        // court or garage set up on its own): ask each speaker no system found so far covers, and merge.
+        List<Room> rooms = new ArrayList<>();
+        Set<String> covered = new LinkedHashSet<>();
         for (String ip : ips) {
+            if (covered.contains(ip)) continue;
             try {
-                return zoneGroupState(ip);
+                for (Room room : zoneGroupState(ip)) {
+                    covered.add(room.ip);
+                    if (rooms.size() < 32 && !contains(rooms, room.uuid)) rooms.add(room);
+                }
+                covered.add(ip);
             } catch (IOException ignored) {
                 // Try the next speaker.
             }
         }
-        return new ArrayList<>();
+        return rooms;
     }
+
 
     /** The rooms (not the hidden half of a stereo pair), with each room's group leader. */
     static List<Room> zoneGroupState(String ip) throws IOException {
