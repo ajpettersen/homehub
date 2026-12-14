@@ -50,12 +50,24 @@ const WAKE_FRESH_MS = 6 * 60 * 60_000;
 /** The summary never waits longer than this; a slow Hatch fills in on the next refresh. */
 const WAKE_WAIT_MS = 1_500;
 
+/** After Hatch fails (down, refused, no login), the wall screen's polls don't ask again for this long. */
+const WAKE_FAILURE_HOLD_MS = 15 * 60_000;
+const wakeFailures = new Map<number, number>();
+
 /** Today's earliest kids' Hatch wake-up, "HH:MM", or null (no Hatch, nothing today, or Hatch slow or down). */
 export async function hatchWakeToday(householdId: number, today: string): Promise<string | null> {
+  const failedAt = wakeFailures.get(householdId);
+  if (failedAt !== undefined && Date.now() - failedAt < WAKE_FAILURE_HOLD_MS) return null;
   const found = await loadHatchAccount(householdId);
   if (!found) return null;
-  const loading = getHatchSnapshot(found.account, undefined, { freshMs: WAKE_FRESH_MS }).catch(() => null);
+  const loading = getHatchSnapshot(found.account, undefined, { freshMs: WAKE_FRESH_MS })
+    .then(snapshot => {
+      // Null: Hatch refused or couldn't be reached and nothing is cached. Hold off, as the login back-off does.
+      if (snapshot) wakeFailures.delete(householdId); else wakeFailures.set(householdId, Date.now());
+      return snapshot;
+    }, () => { wakeFailures.set(householdId, Date.now()); return null; });
   let timer: NodeJS.Timeout | undefined;
+  // Slow: answer without it; the read carries on and the next poll finds it in Hatch's cache.
   const snapshot = await Promise.race([loading, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), WAKE_WAIT_MS); timer.unref?.(); })]);
   clearTimeout(timer);
   return earliestKidWake(snapshot, today);
