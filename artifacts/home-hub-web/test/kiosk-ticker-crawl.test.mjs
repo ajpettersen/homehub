@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { CRAWL_NIGHT_PX_PER_S, CRAWL_PX_PER_S, crawlDurationMs, crawlRepeats, crawlResumeAt } from "../src/lib/kioskTickerCrawl.ts";
 
 // Readable speeds, slower at night.
-assert.ok(CRAWL_PX_PER_S >= 60 && CRAWL_PX_PER_S <= 80);
-assert.ok(CRAWL_NIGHT_PX_PER_S < CRAWL_PX_PER_S && CRAWL_NIGHT_PX_PER_S >= 40);
+// Owner, 2026-12-14: slower, about 40 px/s (30 at night).
+assert.ok(CRAWL_PX_PER_S >= 35 && CRAWL_PX_PER_S <= 45);
+assert.ok(CRAWL_NIGHT_PX_PER_S < CRAWL_PX_PER_S && CRAWL_NIGHT_PX_PER_S >= 25);
 
 // A half always covers the strip, so the loop never shows a gap.
 assert.equal(crawlRepeats(3000, 1400), 1);

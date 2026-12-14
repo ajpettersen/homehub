@@ -6,7 +6,11 @@ import {
   countdownItems,
   easter,
   familyItems,
+  MAX_SPORTS,
+  RANK,
+  calmItems,
   finishItems,
+  type RankedItem,
   firstSnow,
   holidaysIn,
   localNow,
@@ -18,7 +22,7 @@ import {
   trashItem,
   type LocalNow,
 } from "../src/lib/kioskTicker";
-import { gameItem, parseTeamGame, ttlFor, LIVE_TTL_MS, QUIET_TTL_MS } from "../src/lib/kioskTickerSports";
+import { MORNING_ENDS_HOUR, gameItem, inTickerWindow, parseTeamGame, ttlFor, LIVE_TTL_MS, QUIET_TTL_MS } from "../src/lib/kioskTickerSports";
 import { FACTS, JOKES, factOfTheDay, funItems, jokeOfTheDay, kidSafeCandidates, onThisDayFor, resetOnThisDay } from "../src/lib/kioskTickerFun";
 
 const at = (date: string, hour: number): LocalNow => ({ date, hour, weekday: new Date(`${date}T00:00:00Z`).getUTCDay(), ms: Date.parse(`${date}T${String(hour).padStart(2, "0")}:00:00Z`) });
@@ -247,8 +251,19 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.equal(await onThisDayFor("2026-12-14", async () => false, async () => { throw new Error("404"); }), null);
 
   const fun = await funItems("2026-12-14", { onThisDay: async () => ({ year: 1911, text: "Amundsen reached the South Pole." }) });
-  assert.deepEqual(fun.map(i => i.icon), ["joke", "fact", "history"]);
+  // One fact a day: 2026-12-14 is an "on this day" day, the 15th a hand-picked fact.
+  assert.deepEqual(fun.map(i => i.icon), ["joke", "history"]);
+  assert.deepEqual(fun.map(i => i.kind), ["joke", "fun"]);
   assert.equal(fun[0].detail, jokeOfTheDay("2026-12-14")[1]);
+  let asked = false;
+  const even = await funItems("2026-12-15", { onThisDay: async () => { asked = true; return { year: 1, text: "x" }; } });
+  assert.deepEqual(even.map(i => i.icon), ["joke", "fact"]);
+  assert.equal(asked, false);
+  // Nothing on this day (or moderation down): the fact.
+  assert.deepEqual((await funItems("2026-12-14", { onThisDay: async () => null })).map(i => i.icon), ["joke", "fact"]);
+  // Each has its own switch.
+  assert.deepEqual((await funItems("2026-12-15", { kinds: { joke: false } })).map(i => i.icon), ["fact"]);
+  assert.deepEqual((await funItems("2026-12-15", { kinds: { fun: false } })).map(i => i.icon), ["joke"]);
 }
 
 // ── finishing ───────────────────────────────────────────────────────────────
@@ -263,6 +278,55 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.deepEqual(items.map(i => i.id), ["b", "d", "c", "a"]);
   assert.ok(items[2].text.length <= 90 && items[2].detail!.length <= 240);
   assert.ok(!("rank" in items[0]));
+}
+
+// ── the calm mix ────────────────────────────────────────────────────────────
+{
+  const item = (id: string, kind: RankedItem["kind"], rank: number, at = 0): RankedItem => ({ id, kind, icon: "note", text: id, detail: null, rank, at });
+  const all = [
+    item("g1", "sports", RANK.live), item("g2", "sports", RANK.final), item("g3", "sports", RANK.gameToday), item("g4", "sports", RANK.gameToday),
+    item("stars:leaderboard", "stars", RANK.leaderboard),
+    item("grocery", "family", RANK.familyJustNow), item("trash", "trash", RANK.trashTonight),
+    item("xmas", "countdowns", RANK.countdownLater, -11), item("bday", "countdowns", RANK.countdownWeek, -4),
+    item("fact", "fun", RANK.fun), item("joke", "joke", RANK.joke),
+    item("sunset", "season", RANK.season),
+  ];
+  const calm = finishItems(calmItems(all)).map(i => i.id);
+  assert.deepEqual(calm, ["g1", "trash", "g2", "g3", "bday", "fact", "joke"]);
+  // One family thing at most, and never the leaderboard.
+  assert.deepEqual(calmItems([item("stars:leaderboard", "stars", RANK.leaderboard)]), []);
+  assert.deepEqual(calmItems([]), []);
+  assert.equal(MAX_SPORTS, 3);
+}
+
+// ── settings: the joke's switch follows "fun" when it has none ──────────────
+{
+  assert.equal(parseTickerSettings({ enabled: true, kinds: { fun: false } })!.kinds.joke, false);
+  assert.equal(parseTickerSettings({ enabled: true, kinds: { fun: false, joke: true } })!.kinds.joke, true);
+  assert.equal(parseTickerSettings({ enabled: true })!.kinds.joke, true);
+}
+
+// ── which games the calm ticker shows ───────────────────────────────────────
+{
+  const tz = "America/Chicago";
+  const game = (state: "pre" | "in" | "post", startIso: string) => ({
+    state, start: Date.parse(startIso), completed: state === "post", status: null,
+    us: { id: "16", name: "Vikings", score: "1", home: true }, them: { id: "9", name: "Packers", score: "0", home: false },
+  }) as Parameters<typeof inTickerWindow>[0];
+  const nineAm = Date.parse("2026-12-14T15:00Z"); // 9 AM Chicago
+  const twoPm = Date.parse("2026-12-14T20:00Z"); // 2 PM Chicago
+  const lastNight = "2026-12-14T02:00Z"; // 8 PM Chicago on the 13th
+  // Morning: last night's final, not tonight's game.
+  assert.equal(inTickerWindow(game("post", lastNight), nineAm, tz), true);
+  assert.equal(inTickerWindow(game("pre", "2026-12-15T01:00Z"), nineAm, tz), false);
+  assert.equal(inTickerWindow(game("post", "2026-12-12T02:00Z"), nineAm, tz), false);
+  // A game on now always shows.
+  assert.equal(inTickerWindow(game("in", "2026-12-14T14:00Z"), nineAm, tz), true);
+  // Afternoon: tonight's game; last night's final is gone; tomorrow's isn't yet.
+  assert.equal(inTickerWindow(game("pre", "2026-12-15T01:00Z"), twoPm, tz), true);
+  assert.equal(inTickerWindow(game("post", lastNight), twoPm, tz), false);
+  assert.equal(inTickerWindow(game("pre", "2026-12-16T01:00Z"), twoPm, tz), false);
+  assert.equal(MORNING_ENDS_HOUR, 12);
 }
 
 console.log("kiosk ticker tests passed");

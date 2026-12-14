@@ -233,20 +233,26 @@ export function resetOnThisDay(): void {
   inFlight.clear();
 }
 
-export async function funItems(date: string, options: { onThisDay?: typeof onThisDayFor } = {}): Promise<RankedItem[]> {
-  const [setup, punchline] = jokeOfTheDay(date);
-  const items: RankedItem[] = [
-    { id: `joke:${date}`, kind: "fun", icon: "joke", text: setup, detail: punchline, rank: RANK.fun, at: 2 },
-    { id: `fact:${date}`, kind: "fun", icon: "fact", text: `Fun fact: ${factOfTheDay(date)}`, detail: null, rank: RANK.fun, at: 1 },
-  ];
-  const history = await (options.onThisDay ?? onThisDayFor)(date).catch(() => null);
-  if (history) {
-    items.push({
+/**
+ * The day's joke and one fact. Odd days try "on this day" (moderated, failing
+ * closed), even days and any failure use the hand-picked fact, so the line
+ * holds for the day rather than changing on each refresh.
+ */
+export async function funItems(date: string, options: { onThisDay?: typeof onThisDayFor; kinds?: { fun?: boolean; joke?: boolean } } = {}): Promise<RankedItem[]> {
+  const items: RankedItem[] = [];
+  if (options.kinds?.joke !== false) {
+    const [setup, punchline] = jokeOfTheDay(date);
+    items.push({ id: `joke:${date}`, kind: "joke", icon: "joke", text: setup, detail: punchline, rank: RANK.joke, at: 0 });
+  }
+  if (options.kinds?.fun === false) return items;
+  const history = dayNumber(date) % 2 === 1 ? await (options.onThisDay ?? onThisDayFor)(date).catch(() => null) : null;
+  items.push(history
+    ? {
       id: `history:${date}`, kind: "fun", icon: "history",
       text: `On this day in ${history.year}: ${history.text}`,
       detail: `${history.year}: ${history.text}`,
       rank: RANK.fun, at: 0,
-    });
-  }
+    }
+    : { id: `fact:${date}`, kind: "fun", icon: "fact", text: `Fun fact: ${factOfTheDay(date)}`, detail: null, rank: RANK.fun, at: 0 });
   return items;
 }

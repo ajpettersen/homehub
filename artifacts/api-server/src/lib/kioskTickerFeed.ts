@@ -14,23 +14,18 @@ import {
 } from "@workspace/db";
 
 import { kioskPoints } from "./chorePoints";
-import { getKioskWeather } from "./kioskFeeds";
-import { getKioskFeedConfig } from "./kioskFeedSettings";
 import { screenBoard } from "./kioskNotes";
 import { loadSchoolCalendar } from "./schoolCalendars";
 import {
   RECENT_FAMILY_MS,
   RECENT_STARS_MS,
   addDays,
+  calmItems,
   countdownItems,
   familyItems,
   finishItems,
-  firstSnow,
-  forecastNow,
   localNow,
   schoolItems,
-  seasonItems,
-  snowToday,
   starItems,
   trashItem,
   type RankedItem,
@@ -38,7 +33,7 @@ import {
   type TickerKind,
 } from "./kioskTicker";
 import { funItems } from "./kioskTickerFun";
-import { getTickerSettings, saveFirstSnow } from "./kioskTickerSettings";
+import { getTickerSettings } from "./kioskTickerSettings";
 import { sportsItems } from "./kioskTickerSports";
 
 export interface TickerAnswer {
@@ -63,7 +58,7 @@ export async function buildTicker(scope: { householdId: number; propertyIds: num
   const cached = cache.get(key);
   if (cached && now.getTime() - cached.at < CACHE_MS) return cached.answer;
 
-  const { settings, firstSnowOn } = await getTickerSettings(scope.householdId);
+  const { settings } = await getTickerSettings(scope.householdId);
   if (!settings.enabled) return { items: [], refreshSeconds: 300 };
   const on = (kind: TickerKind) => settings.kinds[kind] !== false;
   const local = localNow(timeZone, now);
@@ -124,25 +119,11 @@ export async function buildTicker(scope: { householdId: number; propertyIds: num
     ]).then(([groceries, board]) => familyItems({ groceries, notes: board.enabled ? board.notes : [], nowMs })), none)
     : Promise.resolve(none);
 
-  const fun = on("fun") ? within(funItems(local.date), none) : Promise.resolve(none);
+  const fun = on("fun") || on("joke") ? within(funItems(local.date, { kinds: { fun: on("fun"), joke: on("joke") } }), none) : Promise.resolve(none);
 
-  const season = on("season")
-    ? within((async () => {
-      const feeds = await getKioskFeedConfig(scope.householdId);
-      if (!feeds.location) return none;
-      const weather = await getKioskWeather(feeds.location.latitude, feeds.location.longitude);
-      if (!weather) return none;
-      // "Today" for the snow is the forecast place's own day, not the zone the screen sent.
-      const placeNow = forecastNow(weather.utcOffsetSeconds, now);
-      const placeToday = placeNow ? placeNow.slice(0, 10) : local.date;
-      const snow = firstSnow(firstSnowOn, snowToday(weather.hourly, placeToday), placeToday);
-      if (snow.store) await saveFirstSnow(scope.householdId, snow.store);
-      return seasonItems({ sunset: weather.sunset, nowLocal: placeNow, firstSnowToday: snow.isFirst, today: placeToday });
-    })(), none)
-    : Promise.resolve(none);
-
-  const all = (await Promise.all([sports, school, countdowns, trash, stars, family, fun, season])).flat();
-  const items = finishItems(all);
+  // Sunset, first snow and the leaderboard aren't shown any more (the calmer ticker).
+  const all = (await Promise.all([sports, school, countdowns, trash, stars, family, fun])).flat();
+  const items = finishItems(calmItems(all));
   const live = items.some(item => item.id.endsWith(":live"));
   const answer = { items, refreshSeconds: live ? 60 : 180 };
   cache.set(key, { at: nowMs, answer });

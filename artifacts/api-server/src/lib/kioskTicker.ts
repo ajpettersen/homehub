@@ -15,7 +15,8 @@ import type { SchoolDay } from "./schoolCalendar";
 
 export type { TickerTeam };
 
-export const TICKER_KINDS = ["sports", "school", "countdowns", "trash", "stars", "family", "fun", "season"] as const;
+/** Setting keys. "season" is kept so stored settings still read, but nothing shows it since the calmer ticker (2026-12-14). */
+export const TICKER_KINDS = ["sports", "school", "countdowns", "trash", "stars", "family", "fun", "joke", "season"] as const;
 export type TickerKind = typeof TICKER_KINDS[number];
 
 export const TICKER_ICONS = [
@@ -54,6 +55,7 @@ export const RANK = {
   countdownLater: 70,
   leaderboard: 75,
   fun: 90,
+  joke: 95,
 } as const;
 
 export const MAX_ITEMS = 24;
@@ -165,6 +167,8 @@ export function parseTickerSettings(value: unknown): TickerSettings | null {
       if (typeof on !== "boolean") return null;
       kinds[kind as TickerKind] = on;
     }
+    // The joke had no switch of its own before: it followed "fun".
+    if (!("joke" in (body.kinds as object)) && kinds.fun === false) kinds.joke = false;
   }
   const teams = body.teams === null || body.teams === undefined ? DEFAULT_TEAMS : parseTeams(body.teams);
   if (!teams) return null;
@@ -553,6 +557,27 @@ export function forecastNow(utcOffsetSeconds: number | undefined, now = new Date
 // Putting it together
 
 /** Most relevant first, then newest; ids unique; at most MAX_ITEMS; texts trimmed. Rank and time stay here. */
+// ---------------------------------------------------------------------------
+// The calm mix (owner, 2026-12-14: "slower and has less stuff"): the games
+// (one line each, at most MAX_SPORTS), then one family thing, the nearest
+// countdown, one fact and one joke. Everything else is left out.
+
+export const MAX_SPORTS = 3;
+/** Family things, one at a time, most relevant first (RANK). The leaderboard isn't one. */
+export const FAMILY_KINDS: readonly TickerKind[] = ["school", "trash", "stars", "family"];
+
+export function calmItems(items: RankedItem[]): RankedItem[] {
+  const byRank = items.slice().sort((a, b) => a.rank - b.rank || b.at - a.at);
+  const first = (pick: (item: RankedItem) => boolean) => byRank.find(pick);
+  const sports = byRank.filter(item => item.kind === "sports").slice(0, MAX_SPORTS);
+  const family = first(item => FAMILY_KINDS.includes(item.kind) && item.id !== "stars:leaderboard");
+  // Nearest first: `at` is minus the days to go.
+  const countdown = items.filter(item => item.kind === "countdowns").sort((a, b) => b.at - a.at || a.rank - b.rank)[0];
+  const fact = first(item => item.kind === "fun");
+  const joke = first(item => item.kind === "joke");
+  return [...sports, family, countdown, fact, joke].filter((item): item is RankedItem => !!item);
+}
+
 export function finishItems(items: RankedItem[]): TickerItem[] {
   const seen = new Set<string>();
   return items
