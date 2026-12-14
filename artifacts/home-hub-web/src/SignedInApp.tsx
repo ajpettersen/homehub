@@ -3,7 +3,6 @@ import { useAuth } from '@/context/AuthContext';
 import { useGetMe, getGetMeQueryKey } from '@workspace/api-client-react';
 import CalendarPage from '@/pages/Calendar';
 import MusicPage from '@/pages/Music';
-import TeamsPage from '@/pages/Teams';
 import { Shell } from '@/components/layout/Shell';
 import { useHomeHubSignOut } from '@/hooks/useHomeHubSignOut';
 import Onboarding from '@/pages/Onboarding';
@@ -24,11 +23,17 @@ import PersonalSetup from '@/pages/PersonalSetup';
 import KitchenSetup from '@/pages/KitchenSetup';
 import HomeSetup from '@/pages/HomeSetup';
 import { KitchenSetupPrompt } from '@/components/kitchen-setup/KitchenSetupPrompt';
-import { Redirect, Route, Switch, useLocation } from 'wouter';
+import { Redirect, Route, Switch, useLocation, useSearch } from 'wouter';
 
 // The signed-in app (and the signed-out landing page): its own chunk, loaded
 // by App.tsx only for paths that need it, so the wall screen (/kiosk) never
 // downloads these pages and they never download the wall screen.
+
+// Chores is a view of Kids now (one nav entry); old links keep their ?view.
+function ChoresRedirect() {
+  const search = useSearch();
+  return <Redirect to={`/kids${search ? `?${search}` : ""}`} replace />;
+}
 
 function SignInRedirect() {
   const [, setLocation] = useLocation();
@@ -138,13 +143,13 @@ function AuthenticatedApp() {
         <Switch>
           <Route path="/" component={Dashboard} />
           <Route path="/activity" component={ActivityHistory} />
-          <Route path="/chores" component={Chores} />
+          <Route path="/chores" component={ChoresRedirect} />
           <Route path="/kids" component={Chores} />
           <Route path="/meals" component={Kitchen} />
           <Route path="/calendar" component={CalendarPage} />
           <Route path="/assistant" component={AssistantPage} />
           <Route path="/music" component={MusicPage} />
-          <Route path="/teams" component={TeamsPage} />
+          <Route path="/teams"><Redirect to="/settings/kids#fantasy" replace /></Route>
           <Route path="/tasks" component={Tasks} />
           <Route path="/workouts" component={Workouts} />
           <Route path="/properties">
@@ -169,13 +174,13 @@ function AuthenticatedApp() {
         <Switch>
           <Route path="/" component={Dashboard} />
           <Route path="/activity" component={ActivityHistory} />
-          <Route path="/chores" component={Chores} />
+          <Route path="/chores" component={ChoresRedirect} />
           <Route path="/kids" component={Chores} />
           <Route path="/meals" component={Kitchen} />
           <Route path="/calendar" component={CalendarPage} />
           <Route path="/assistant" component={AssistantPage} />
           <Route path="/music" component={MusicPage} />
-          <Route path="/teams" component={TeamsPage} />
+          <Route path="/teams"><Redirect to="/settings/kids#fantasy" replace /></Route>
           <Route path="/tasks" component={Tasks} />
           <Route path="/workouts" component={Workouts} />
           <Route path="/properties">

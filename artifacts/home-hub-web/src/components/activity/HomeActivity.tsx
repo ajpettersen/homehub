@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { formatDistanceToNowStrict } from "date-fns";
-import { Bell, Check, CheckCheck, ChevronRight, CircleCheck } from "lucide-react";
+import { Bell, Check, CheckCheck, ChevronRight, CircleCheck, type LucideIcon } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
 
 /** One line of Home → Activity (GET /api/activity, routes/activity.ts). */
@@ -18,6 +18,18 @@ export interface ActivityItem {
   unread: boolean;
   /** Still waiting on someone (a kid's ask, a hot tablet…): stays on Home until it's dealt with. */
   needsAction: boolean;
+}
+
+/**
+ * Something Home already knows needs a parent that isn't an Activity item
+ * (overdue maintenance): shown first under "Needs a look", gone once it's
+ * dealt with. Never marked read: it's a count of what's still to do.
+ */
+export interface NeedsLookRow {
+  id: string;
+  text: string;
+  link: string;
+  icon: LucideIcon;
 }
 
 interface ActivityFeed {
@@ -78,7 +90,7 @@ export function timeAgo(iso: string, now = Date.now()): string {
  * and is archived on the next visit (or at once with "Mark all read");
  * everything stays in the full history at /activity.
  */
-export function HomeActivity({ className = "" }: { className?: string }) {
+export function HomeActivity({ className = "", needsLook = [] }: { className?: string; needsLook?: NeedsLookRow[] }) {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
   // A fresh key per visit, so the last visit's list never flashes up before it's archived.
@@ -231,7 +243,7 @@ export function HomeActivity({ className = "" }: { className?: string }) {
             Try again
           </button>
         </div>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && needsLook.length === 0 ? (
         // Caught up: one quiet line, not an empty card.
         undo ? (
           <div className="overflow-hidden rounded-2xl border border-border bg-card"><UndoLine undo={undo} onUndo={undoAll} first /></div>
@@ -250,6 +262,7 @@ export function HomeActivity({ className = "" }: { className?: string }) {
       ) : (
         <div className="overflow-hidden rounded-2xl border border-border bg-card">
           <ul className="divide-y divide-border">
+            {needsLook.map(row => <NeedsLookItem key={row.id} row={row} keepSpace={canMark} />)}
             {shown.map(item => (
               <ActivityRow key={item.id} item={item} onDone={canMark && !item.needsAction ? () => markOne(item) : undefined} keepSpace={canMark} />
             ))}
@@ -271,6 +284,30 @@ export function HomeActivity({ className = "" }: { className?: string }) {
         </div>
       )}
     </section>
+  );
+}
+
+function NeedsLookItem({ row, keepSpace = false }: { row: NeedsLookRow; keepSpace?: boolean }) {
+  const Icon = row.icon;
+  return (
+    <li className={keepSpace ? "flex items-center" : undefined}>
+      <Link href={row.link} className="block min-w-0 flex-1 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
+        <div className="flex min-h-14 items-center gap-3 px-4 py-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive" aria-hidden>
+            <Icon className="h-4 w-4" />
+          </span>
+          <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">
+            <span className="break-words font-semibold">{row.text}</span>
+            <span className="ml-1.5 inline-block rounded-full bg-accent px-2 py-0.5 align-middle text-[11px] font-bold text-accent-foreground">
+              Needs a look
+            </span>
+          </p>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        </div>
+      </Link>
+      {/* No check: it leaves when the work is done. Kept in line with rows that have one. */}
+      {keepSpace && <span className="mr-2 w-10 shrink-0" aria-hidden />}
+    </li>
   );
 }
 
