@@ -143,7 +143,7 @@ export async function getColoringSettings(householdId: number): Promise<Coloring
     .where(eq(kioskColoringSettingsTable.householdId, householdId))
     .then(rows => rows[0] ?? null)
     .catch(err => {
-      // Before migration 0103: off, as it is until a parent turns it on.
+      // Before migration 0104: off, as it is until a parent turns it on.
       if (!isMissingTable(err)) console.error("Failed to read wall screen coloring settings", sqlState(err) ?? (err as Error)?.name);
       return null;
     });
@@ -156,7 +156,7 @@ export async function saveColoringSettings(householdId: number, settings: Colori
     .values({ householdId, ...values })
     .onConflictDoUpdate({ target: kioskColoringSettingsTable.householdId, set: values })
     .catch(err => {
-      if (isMissingTable(err)) throw new ColoringNeedsMigration("Migration 0103 hasn't been applied");
+      if (isMissingTable(err)) throw new ColoringNeedsMigration("Migration 0104 hasn't been applied");
       throw err;
     });
 }

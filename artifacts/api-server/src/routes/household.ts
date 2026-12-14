@@ -1549,7 +1549,7 @@ router.put("/household/kiosk-coloring", async (req, res) => {
     res.json({ ok: true, ...settings });
   } catch (err) {
     if (err instanceof ColoringNeedsMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0103)." });
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0104)." });
       return;
     }
     req.log.error({ err }, "Failed to save wall screen coloring settings");

@@ -432,11 +432,11 @@ Emily's idea, approved by the owner 2026-12-13: a kid types or says a subject
 ("a dragon playing hockey"), HomeHub draws a black-and-white coloring page and
 they print it on the home printer (`lib/coloringPages.ts`,
 `routes/kioskColoring.ts`, `components/kiosk/KioskColoring.tsx`, migration
-0103). In the Kids tab, not Home, to keep the screen uncluttered.
+0104). In the Kids tab, not Home, to keep the screen uncluttered.
 
 - **Off by default.** Settings → Wall screen → Coloring pages
   (`kiosk_coloring_settings`, admins): on/off and pages a day (1–30, default
-  10). Until 0103 is applied it reads as off and saving answers 503.
+  10). Until 0104 is applied it reads as off and saving answers 503.
 - `POST /api/kiosk/coloring {subject}`: plain words (`cleanScreenText`, 60),
   OpenAI moderation (fails closed), then `gpt-image-1-mini`, 1024×1536,
   medium quality (about $0.015 a page), one call, never retried, 60 s

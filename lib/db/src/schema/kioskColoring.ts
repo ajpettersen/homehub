@@ -7,7 +7,7 @@ const bytea = customType<{ data: Buffer }>({
   },
 });
 
-// Coloring pages at the wall screen (migration 0103). Off until a household
+// Coloring pages at the wall screen (migration 0104). Off until a household
 // admin turns them on in Settings → Wall screen → Coloring pages.
 export const kioskColoringSettingsTable = pgTable("kiosk_coloring_settings", {
   householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
