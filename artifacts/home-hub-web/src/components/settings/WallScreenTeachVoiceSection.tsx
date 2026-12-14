@@ -143,8 +143,9 @@ export function WallScreenTeachVoiceSection({ refreshKey = 0 }: { refreshKey?: n
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         If the wall screen misses someone (kids especially), record them saying "{wakeName}" a few times on this phone or
-        computer. The screen then listens for their voice too. The sound stays on this device: only a short pattern of
-        numbers from each recording is saved, encrypted, and you can delete it any time.
+        computer. The screen then listens for their voice too. The sound stays on this device: only a pattern of numbers
+        from each recording is saved, encrypted, and sent to your paired wall screen so it can recognise them. Delete it
+        any time.
       </p>
       <ul className="divide-y divide-border rounded-xl border border-border">
         {data.people.map(person => {
@@ -158,7 +159,7 @@ export function WallScreenTeachVoiceSection({ refreshKey = 0 }: { refreshKey?: n
                   <span className="block truncate text-sm font-semibold">{person.name}</span>
                   <span className="block text-xs text-muted-foreground">
                     {current ? `Taught · ${person.takes} recordings`
-                      : taught ? `Recorded saying "${person.recordedFor}". Record again for "${wakeName}".`
+                      : taught ? `Recorded saying "${person.recordedFor}" (not used, but kept until deleted). Record again for "${wakeName}".`
                       : person.role === "child" ? "Not taught yet" : "Not taught (adults are usually heard fine)"}
                   </span>
                 </span>

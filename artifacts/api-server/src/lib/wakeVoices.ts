@@ -1,7 +1,8 @@
 // Taught voices for the wall screen's wake name (Settings → Voice → Teach
 // Homie a voice). A parent records a family member saying the name a few
 // times; the parent's browser turns each recording into a template (12
-// numbers per 10 ms: the shape of the voice, not sound that can be played)
+// numbers per 10 ms: not audio, but a weak voiceprint; a rough, robotic
+// version of the word could be rebuilt from them)
 // with public/kiosk-wake/voices.js, and only those numbers come here. No audio
 // is ever sent or stored. The tablet gets them back through the wake settings
 // route and compares what its microphone hears against them, next to the

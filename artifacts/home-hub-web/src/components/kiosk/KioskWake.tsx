@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { kioskRingingOrChiming, kioskSpeakingText, playChime } from "@/lib/kioskAudio";
 import { wakeNote } from "@/lib/kioskWakeNote";
 import { onFalseWake, wakeHeard, wakePauseDue } from "@/lib/kioskWakeBurst";
@@ -179,7 +179,7 @@ export function useWakeWord({ busy, onWake, paired = true }: {
   const lift = config?.enabled && typeof config.lift === "number" ? config.lift : 1;
   const paths = config?.enabled && typeof config.paths === "number" ? config.paths : 8;
   // As text, so the listener restarts only when the voices really change (the settings are re-read every 5 minutes).
-  const voicesText = config?.enabled && Array.isArray(config.voices) && config.voices.length ? JSON.stringify(config.voices) : "";
+  const voicesText = useMemo(() => (config?.enabled && Array.isArray(config.voices) && config.voices.length ? JSON.stringify(config.voices) : ""), [config]);
   nameRef.current = config?.name ?? null;
   const mentionsName = (line: string) => {
     const last = nameRef.current?.toLowerCase().split(/\s+/).filter(Boolean).pop();

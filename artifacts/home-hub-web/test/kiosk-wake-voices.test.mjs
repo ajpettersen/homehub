@@ -67,6 +67,12 @@ assert.equal(new V.Listener([]).size, 0);
 assert.equal(new V.Listener(null).size, 0);
 assert.equal(new V.Listener([[takes[0]]]).size, 0, "one take alone can't set a limit");
 assert.equal(new V.Listener([["nope", 3]]).size, 0, "garbage is ignored");
+assert.equal(new V.Listener([takes.map(t => t.map(f => f.slice(1)))]).size, 0, "frames of the wrong size are ignored");
+assert.equal(new V.Listener([takes.slice(0, 2).map(t => t.slice(0, 20))]).size, 0, "takes too short are ignored");
+assert.equal(new V.Listener(Array.from({ length: 12 }, () => takes)).size, 8 * 6, "at most 8 people");
+// Takes that disagree wildly can't make the limit loose enough to wake on anything.
+const scrambled = Array.from({ length: 6 }, () => Array.from({ length: 40 }, () => Array.from({ length: 12 }, () => (rnd() - 0.5) * 120)));
+assert.ok(V.limitFor(scrambled, V.SLACK) <= 20, "the limit has a ceiling");
 const people = [takes];
 let hits = 0;
 for (let i = 0; i < 10; i++) hits += heard(new V.Listener(people), pad(word(HOMIE), 1.5, 1)) > 0 ? 1 : 0;

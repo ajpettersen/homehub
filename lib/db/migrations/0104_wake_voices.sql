@@ -1,7 +1,8 @@
 -- Taught voices for the wall screen's wake name (Settings → Voice → Teach
 -- Homie a voice). A parent records a family member saying the name; the
--- browser turns each recording into numbers (the shape of the voice, not
--- sound that can be played) and only those are sent here, encrypted at rest
+-- browser turns each recording into numbers (not audio, but a weak
+-- voiceprint: a rough version of the word could be rebuilt from them) and
+-- only those are sent here, encrypted at rest
 -- (AES-GCM, key purpose wake-voice-templates-v1) and bound to the household.
 -- No audio is ever stored. Deleting the member deletes the voice.
 -- New table, additive only. Safe to run twice.

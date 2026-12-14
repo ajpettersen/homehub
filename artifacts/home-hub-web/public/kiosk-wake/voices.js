@@ -1,7 +1,8 @@
 // HomeHub: "taught voices" for the wall screen's wake name. A parent records
 // a family member saying the name a few times in Settings; this file turns
-// each recording into a short list of numbers (12 per 10 ms of sound, the
-// shape of the voice, not the sound itself), and on the tablet compares what
+// each recording into a short list of numbers (12 per 10 ms of sound: not a
+// recording, but enough to rebuild a rough, robotic version of that word and
+// to tell voices apart, so treat it as a weak voiceprint), and on the tablet compares what
 // the microphone hears against them. Same code in both places, so a recording
 // and the tablet measure sound the same way. Plain JavaScript, no imports:
 // loaded by worker.js with importScripts, by Settings with a <script>, and by
@@ -123,6 +124,12 @@
     return frames.slice(first, last + 1).map(x => Array.from(x.v, v => Math.round(v * 100) / 100));
   }
 
+  const MAX_LIMIT = 20;
+  /** What the tablet accepts, whatever it's sent (the server checks the same): 8 people, 8 takes, 25–160 frames of 12 finite numbers. */
+  const MAX_PEOPLE = 8, MAX_TAKES = 8, MIN_FRAMES = 25, MAX_FRAMES = 160;
+  const validTake = t => Array.isArray(t) && t.length >= MIN_FRAMES && t.length <= MAX_FRAMES
+    && t.every(f => Array.isArray(f) && f.length === DIMS && f.every(n => typeof n === "number" && Number.isFinite(n)));
+
   function distance(a, b) {
     let s = 0;
     for (let i = 0; i < DIMS; i++) { const d = a[i] - b[i]; s += d * d; }
@@ -153,7 +160,9 @@
     if (!fits.length) return null;
     fits.sort((a, b) => a - b);
     const median = fits[Math.floor(fits.length / 2)];
-    return Math.round(median * slack * 1000) / 1000;
+    // A ceiling, so takes that disagree (noise, odd recordings) can't make it wake on anything.
+    // Kid-like voices fit at 10.9–15.4 in dev/wake-voices-eval.mjs, so ×1.2 stays under it.
+    return Math.round(Math.min(median * slack, MAX_LIMIT) * 1000) / 1000;
   }
 
   /**
@@ -167,7 +176,8 @@
     constructor(templates) {
       this.items = templates.map(t => {
         const m = t.frames.length;
-        return { frames: t.frames, limit: t.limit, cost: new Float64Array(m).fill(Infinity), len: new Float64Array(m).fill(0) };
+        // Two rows each, swapped every frame (nothing allocated while listening).
+        return { frames: t.frames, limit: t.limit, cost: new Float64Array(m).fill(Infinity), len: new Float64Array(m), nextCost: new Float64Array(m), nextLen: new Float64Array(m) };
       });
       this.hit = false;
     }
@@ -176,9 +186,8 @@
       let best = Infinity;
       this.hit = false;
       for (const item of this.items) {
-        const { frames, cost, len } = item;
+        const { frames, cost, len, nextCost, nextLen } = item;
         const m = frames.length;
-        const nextCost = new Float64Array(m), nextLen = new Float64Array(m);
         for (let j = 0; j < m; j++) {
           const d = distance(x, frames[j]);
           if (j === 0) { nextCost[0] = d; nextLen[0] = 1; continue; }
@@ -189,7 +198,7 @@
           nextCost[j] = c + d;
           nextLen[j] = l + 1;
         }
-        item.cost = nextCost; item.len = nextLen;
+        item.cost = nextCost; item.len = nextLen; item.nextCost = cost; item.nextLen = len;
         const L = nextLen[m - 1];
         // The stretch must be roughly the name's own length (0.6× to 1.8×).
         if (L >= 0.6 * m && L <= 1.8 * m) {
@@ -236,8 +245,8 @@
   class Listener {
     constructor(people, slack = SLACK) {
       const templates = [];
-      for (const list of Array.isArray(people) ? people : []) {
-        const own = (Array.isArray(list) ? list : []).filter(t => Array.isArray(t) && t.length >= 2);
+      for (const list of (Array.isArray(people) ? people : []).slice(0, MAX_PEOPLE)) {
+        const own = (Array.isArray(list) ? list : []).slice(0, MAX_TAKES).filter(validTake);
         const limit = own.length >= 2 ? limitFor(own, slack) : null;
         if (!limit || !Number.isFinite(limit)) continue;
         for (const frames of own) templates.push({ frames, limit });
