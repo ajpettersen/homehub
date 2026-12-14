@@ -52,4 +52,21 @@ const OLD_IDS = ["family", "people", "family-colors", "wall-screen", "reminders"
   "appearance", "notifications", "ai", "setup"];
 for (const id of OLD_IDS) assert.ok(legacy.has(id) || sections.some(s => s.id === id), `old ?section=${id} has a home`);
 
+// Sections that live on a tab (`home: { href: "/x#<id>" }`): the anchor is the section's own id,
+// and some page draws it with <TabSection id="<id>" />, so search and old links land on it.
+const tabSections = new Map();
+for await (const file of files(src)) {
+  for (const m of (await readFile(file, "utf8")).matchAll(/<TabSection id="([a-z-]+)"/g)) tabSections.set(m[1], path.relative(src, file));
+}
+const homes = registry.split(/\n  \{ id: "/).slice(1).flatMap(chunk => {
+  const m = chunk.match(/^([a-z-]+)", group:[\s\S]*?\bhome: \{ tab: "([^"]+)", href: "([^"]+)"/);
+  return m ? [m] : [];
+});
+assert.ok(homes.length >= 8, `found the sections that live on tabs (${homes.length})`);
+for (const [, id, tab, href] of homes) {
+  assert.ok(href.endsWith(`#${id}`), `${id}'s home ${href} ends in #${id}`);
+  assert.ok(tabSections.has(id), `${id} lives on the ${tab} tab, but no page draws <TabSection id="${id}" />`);
+}
+for (const id of tabSections.keys()) assert.ok(homes.some(([, homeId]) => homeId === id), `<TabSection id="${id}" /> has no home in the registry`);
+
 console.log("settings links tests passed");

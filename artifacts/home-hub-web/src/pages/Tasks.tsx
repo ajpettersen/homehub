@@ -20,6 +20,7 @@ import { CheckSquare, Plus, Check, Trash2, ArrowUp, CalendarClock, X, Wrench, Li
 import { usePreferences } from "@/context/PreferencesContext";
 import { formatDateOnly, getLocalDateOnly } from "@/lib/dateOnly";
 import Maintenance from "./Maintenance";
+import { TabSection } from "@/components/settings/TabSection";
 import { ChoresView } from "./Chores";
 import { HouseProjectsCard, ProjectDialog, StepProgress } from "@/components/tasks/Projects";
 import { MAX_BULK_TODO_ITEMS, parseBulkTodos } from "@/lib/todoBulkParse";
@@ -122,6 +123,8 @@ export default function Tasks() {
       {activeTab === "maintenance" ? (
         <div className="animate-in fade-in duration-300">
           <Maintenance isEmbedded />
+          {/* Adding, renaming and removing homes (moved here from Settings, which keeps a link). */}
+          <div className="mt-10"><TabSection id="properties" /></div>
         </div>
       ) : activeTab === "chores" ? (
         <div className="animate-in fade-in duration-300">

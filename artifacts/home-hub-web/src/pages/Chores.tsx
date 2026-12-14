@@ -23,7 +23,8 @@ import { usePreferences } from "@/context/PreferencesContext";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { QuickSetupButton, QuickSetupCard, SHORT_LIST } from "@/components/home-setup/QuickSetupLinks";
-import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users, Gift, ArrowRight } from "lucide-react";
+import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users, Gift, ArrowRight, ListOrdered } from "lucide-react";
+import { TabSection } from "@/components/settings/TabSection";
 import { Link, useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
 import { KidsPoints } from "@/components/kids/KidsPoints";
@@ -845,8 +846,8 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
 
   const [location, setLocation] = useLocation();
   const viewParam = new URLSearchParams(useSearch()).get("view");
-  const view: "chores" | "points" | "wallet" | "alarms" = !isEmbedded && (viewParam === "points" || viewParam === "wallet" || viewParam === "alarms") ? viewParam : "chores";
-  const setView = (next: "chores" | "points" | "wallet" | "alarms") => setLocation(next === "chores" ? location : `${location}?view=${next}`);
+  const view: KidsView = !isEmbedded && (viewParam === "points" || viewParam === "wallet" || viewParam === "routines" || viewParam === "alarms") ? viewParam : "chores";
+  const setView = (next: KidsView) => setLocation(next === "chores" ? location : `${location}?view=${next}`);
 
   const choresParams = { timezone: getResolvedTimeZone() };
   const { data: chores, isLoading, isError: isChoresError, refetch: refetchChores } = useGetChores(choresParams, { query: { queryKey: getGetChoresQueryKey(choresParams), retry: false } });
@@ -1050,14 +1051,14 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       <div className={`flex flex-col sm:flex-row justify-between gap-4 ${isEmbedded ? "sm:items-center" : "sm:items-end"}`}>
         {isEmbedded ? (
           <Link href="/kids?view=points" className="inline-flex min-h-11 items-center gap-1.5 self-start text-sm font-semibold text-primary hover:underline sm:self-auto">
-            Points, wallet and alarms <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            Points, wallet, routines and alarms <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         ) : <div>
           <h1 className="font-serif text-4xl font-bold text-foreground flex items-center gap-3">
             <Smile className="w-8 h-8 text-foreground" aria-hidden="true" />
             Kids
           </h1>
-          <p className="text-muted-foreground mt-2 text-lg">Chores, points, allowance and wake-up alarms.</p>
+          <p className="text-muted-foreground mt-2 text-lg">Chores, points, allowance, routines and wake-up alarms.</p>
         </div>}
         {view === "chores" && (
           <div className="flex flex-wrap gap-2">
@@ -1077,11 +1078,12 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       </div>
 
       {/* Sections */}
-      {!isEmbedded && <div role="tablist" aria-label="Kids sections" className="grid grid-cols-4 gap-1 rounded-2xl bg-muted/60 p-1">
+      {!isEmbedded && <div role="tablist" aria-label="Kids sections" className="grid grid-cols-5 gap-1 rounded-2xl bg-muted/60 p-1">
         {([
           { id: "chores", label: "Chores", Icon: ListChecks },
           { id: "points", label: "Points", Icon: Star },
           { id: "wallet", label: "Wallet", Icon: Wallet },
+          { id: "routines", label: "Routines", Icon: ListOrdered },
           { id: "alarms", label: "Alarms", Icon: AlarmClock },
         ] as const).map(({ id, label, Icon }) => (
           <button
@@ -1183,6 +1185,9 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
 
       {/* Points */}
       {view === "points" && <KidsPoints isParent={isParent} activeMemberId={activeMember?.id ?? null} />}
+
+      {/* Routines (moved here from Settings, which keeps a link) */}
+      {view === "routines" && <TabSection id="routines" />}
 
       {/* Alarms */}
       {view === "alarms" && <KidsAlarms />}
@@ -1406,6 +1411,8 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
     </div>
   );
 }
+
+type KidsView = "chores" | "points" | "wallet" | "routines" | "alarms";
 
 export default function Chores() {
   return <ChoresView />;
