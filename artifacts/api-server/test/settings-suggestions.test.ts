@@ -6,15 +6,17 @@ const nothing: HouseholdSetupFacts = {
   hasKids: true, "exit-pin": false, calendars: false, weather: false, departures: false, "school-calendar": false,
   recess: false, spotify: false, "wake-name": false, reminders: false, sonos: false, hatch: false,
 };
-const admin = { role: "family" as const, isAdmin: true };
-const parent = { role: "family" as const, isAdmin: false };
+const admin = { role: "family" as const, isAdmin: true, linkedFamilyMemberId: 1 };
+const parent = { role: "family" as const, isAdmin: false, linkedFamilyMemberId: 2 };
 
 // An admin with nothing set up hears about everything but "push" (the browser decides that one), in list order.
 assert.deepEqual(suggestionsFor(admin, nothing), SUGGESTION_IDS.filter(id => id !== "push"));
 // A family account that isn't an admin only hears about sections it can see.
 assert.deepEqual(suggestionsFor(parent, nothing), ["departures", "reminders", "hatch"]);
+// An account linked to no one can't add those, so it's told nothing.
+assert.deepEqual(suggestionsFor({ ...parent, linkedFamilyMemberId: null }, nothing), []);
 // Cleaners get nothing.
-assert.deepEqual(suggestionsFor({ role: "cleaner", isAdmin: true }, nothing), []);
+assert.deepEqual(suggestionsFor({ role: "cleaner", isAdmin: true, linkedFamilyMemberId: 3 }, nothing), []);
 // Done things, and things that can't be told (null), are never suggested.
 assert.deepEqual(suggestionsFor(admin, { ...nothing, "exit-pin": true, calendars: null, spotify: true, hatch: null }),
   ["weather", "departures", "school-calendar", "recess", "wake-name", "reminders", "sonos"]);

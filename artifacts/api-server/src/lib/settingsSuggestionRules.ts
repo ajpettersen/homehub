@@ -25,7 +25,12 @@ export function isSuggestionId(value: unknown): value is SuggestionId {
 /** Set up or not, per check; null when it can't be told (a migration not applied yet), so it's never suggested. */
 export type HouseholdSetupFacts = { hasKids: boolean } & Record<Exclude<SuggestionId, "push">, boolean | null>;
 
-export interface SuggestionViewer { role: "family" | "cleaner"; isAdmin: boolean }
+export interface SuggestionViewer {
+  role: "family" | "cleaner";
+  isAdmin: boolean;
+  /** Linked to a person in the family: needed to add departures and reminders, so only then are they suggested. */
+  linkedFamilyMemberId: number | string | null;
+}
 
 /** The ids to suggest to this person: not set up, and something they'd see in Settings. */
 export function suggestionsFor(viewer: SuggestionViewer, facts: HouseholdSetupFacts): SuggestionId[] {
@@ -33,6 +38,7 @@ export function suggestionsFor(viewer: SuggestionViewer, facts: HouseholdSetupFa
   return SUGGESTION_IDS.filter(id => {
     if (id === "push") return false;
     if (ADMIN_ONLY.has(id) && !viewer.isAdmin) return false;
+    if (!ADMIN_ONLY.has(id) && !viewer.isAdmin && viewer.linkedFamilyMemberId === null) return false;
     if (NEEDS_KIDS.has(id) && !facts.hasKids) return false;
     return facts[id] === false;
   });
