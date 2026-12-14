@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { isMissingTable } from "./dbErrors";
 import { recordActivity } from "./householdActivity";
 import {
-  DEFAULT_WARN_F, clearForNewWarning, evaluateTabletHeat, type BatteryReport, type HeatResult, type TabletReading,
+  DEFAULT_WARN_F, MAX_RAISES_PER_DAY, clearForNewWarning, evaluateTabletHeat, type BatteryReport, type HeatResult, type TabletReading,
 } from "./tabletHeat";
 
 export class TabletHeatNeedsMigration extends Error {}
@@ -45,11 +45,23 @@ export async function getTabletHeat(householdId: number): Promise<TabletHeat> {
   }
 }
 
+// When the alert was raised, per household, over the last day (memory only: a
+// restart forgets, which at worst allows MAX_RAISES_PER_DAY more).
+const raises = new Map<number, number[]>();
+const DAY_MS = 24 * 60 * 60_000;
+
+function raisesToday(householdId: number, now: number): number {
+  const recent = (raises.get(householdId) ?? []).filter(at => now - at < DAY_MS);
+  raises.set(householdId, recent);
+  return recent.length;
+}
+
 function stateOf(row: Row | undefined) {
   return {
     warnF: row?.warnF ?? DEFAULT_WARN_F,
     reportedAt: row?.reportedAt?.getTime() ?? null,
     hotSince: row?.hotSince?.getTime() ?? null,
+    coolSince: row?.coolSince?.getTime() ?? null,
     alertStartedAt: row?.alertStartedAt?.getTime() ?? null,
     alertPeakF: row?.alertPeakF ?? null,
     alertClearedAt: row?.alertClearedAt?.getTime() ?? null,
@@ -60,6 +72,7 @@ function columns(result: HeatResult) {
   const date = (ms: number | null) => (ms === null ? null : new Date(ms));
   return {
     hotSince: date(result.hotSince),
+    coolSince: date(result.coolSince),
     alertStartedAt: date(result.alertStartedAt),
     alertPeakF: result.alertPeakF,
     alertClearedAt: date(result.alertClearedAt),
@@ -75,7 +88,7 @@ export async function saveBatteryReport(householdId: number, report: BatteryRepo
     outcome = await db.transaction(async tx => {
       await tx.insert(kioskTabletBatteryTable).values({ householdId }).onConflictDoNothing();
       const [row] = await tx.select().from(kioskTabletBatteryTable).where(eq(kioskTabletBatteryTable.householdId, householdId)).for("update");
-      const state = stateOf(row);
+      const state = { ...stateOf(row), raisesToday: raisesToday(householdId, now) };
       const result = evaluateTabletHeat(state, report.temperatureF, now);
       await tx.update(kioskTabletBatteryTable).set({
         temperatureF: report.temperatureF,
@@ -92,10 +105,13 @@ export async function saveBatteryReport(householdId: number, report: BatteryRepo
     throw err;
   }
   // Outside the transaction, after it succeeded (recordActivity never throws).
+  // Grouped: an alert that comes and goes within 30 minutes is one item, not many.
   if (outcome.result.raised) {
-    await recordActivity({ householdId, kind: "tablet.hot", actor: TABLET_ACTOR, target: null, detail: degrees(report.temperatureF) });
+    if (raises.size > 1_000) raises.clear();
+    raises.set(householdId, [...(raises.get(householdId) ?? []), now].slice(-MAX_RAISES_PER_DAY));
+    await recordActivity({ householdId, kind: "tablet.hot", actor: TABLET_ACTOR, target: null, detail: degrees(report.temperatureF), groupKey: "tablet" });
   } else if (outcome.result.cleared) {
-    await recordActivity({ householdId, kind: "tablet.ok", actor: TABLET_ACTOR, target: null, detail: degrees(report.temperatureF) });
+    await recordActivity({ householdId, kind: "tablet.ok", actor: TABLET_ACTOR, target: null, detail: degrees(report.temperatureF), groupKey: "tablet" });
   }
   return { warnF: outcome.warnF, saved: true };
 }
@@ -119,6 +135,6 @@ export async function saveWarnF(householdId: number, warnF: number, now = Date.n
     throw err;
   }
   if (cleared && temperature !== null) {
-    await recordActivity({ householdId, kind: "tablet.ok", actor: TABLET_ACTOR, target: null, detail: degrees(temperature) });
+    await recordActivity({ householdId, kind: "tablet.ok", actor: TABLET_ACTOR, target: null, detail: degrees(temperature), groupKey: "tablet" });
   }
 }

@@ -13,6 +13,7 @@ export const kioskTabletBatteryTable = pgTable("kiosk_tablet_battery", {
   charging: text("charging"),
   reportedAt: timestamp("reported_at", { withTimezone: true }),
   hotSince: timestamp("hot_since", { withTimezone: true }),
+  coolSince: timestamp("cool_since", { withTimezone: true }),
   alertStartedAt: timestamp("alert_started_at", { withTimezone: true }),
   alertPeakF: real("alert_peak_f"),
   alertClearedAt: timestamp("alert_cleared_at", { withTimezone: true }),

@@ -1,6 +1,6 @@
 // The wall tablet's battery report from the page (src/lib/tabletBattery.ts).
 import assert from "node:assert/strict";
-const { readBridge, shouldReport, warnFrom, MIN_GAP_MS, STEADY_EVERY_MS } = await import("../src/lib/tabletBattery.ts");
+const { appChannelOffer, readBridge, shouldReport, warnFrom, MIN_GAP_MS, STEADY_EVERY_MS } = await import("../src/lib/tabletBattery.ts");
 
 // What the app's bridge hands over.
 assert.deepEqual(readBridge('{"temperatureF":97.34,"percent":100,"charging":"charging"}'), { temperatureF: 97.3, percent: 100, charging: "charging" });
@@ -27,5 +27,15 @@ assert.equal(shouldReport({ at: 0, reading: r(106) }, r(106), at(1), 108), true,
 
 assert.equal(warnFrom({ warnF: 110, clearBelowF: 108 }), 110);
 for (const bad of [null, {}, { warnF: "110" }, { warnF: 99 }, { warnF: 130 }, { warnF: 110.5 }]) assert.equal(warnFrom(bad), null);
+
+// Only the app's own offer opens the channel.
+const self = {};
+const port = { name: "port" };
+assert.equal(appChannelOffer({ data: "homehub-wall", ports: [port], source: null }, self), port, "from the app");
+assert.equal(appChannelOffer({ data: "homehub-wall", ports: [port], source: self }, self), port);
+assert.equal(appChannelOffer({ data: "homehub-wall", ports: [port], source: { iframe: true } }, self), null, "an iframe can't pose as the app");
+assert.equal(appChannelOffer({ data: "something", ports: [port], source: null }, self), null);
+assert.equal(appChannelOffer({ data: "homehub-wall", ports: [], source: null }, self), null);
+assert.equal(appChannelOffer({ data: "homehub-wall", ports: [port, port], source: null }, self), null);
 
 console.log("tablet battery tests passed");

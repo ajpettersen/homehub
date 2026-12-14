@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { Router } from "express";
-import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
+import { KIOSK_COOKIE_NAME, getKioskScope, readCookie, requireKioskPairing } from "../lib/kioskAccess";
 import { clearBelowF, parseBatteryReport, takeReportSlot } from "../lib/tabletHeat";
 import { saveBatteryReport } from "../lib/tabletHeatStore";
 
@@ -7,7 +8,8 @@ import { saveBatteryReport } from "../lib/tabletHeatStore";
 // (which reads it from the HomeHub wall screen app). The only write here is
 // the household's latest reading, which can raise or clear the heat alert
 // parents see in the app (lib/tabletHeat.ts). JSON only, 1 KB (app.ts), three
-// checked numbers, at most one accepted per household every 45 s, and the
+// checked numbers, at most one accepted per paired screen every 45 s and 4 a
+// minute per household, and the
 // answer is only the warning temperature for the tablet's own banner.
 // Nothing is logged about the reading.
 
@@ -21,7 +23,9 @@ router.post("/kiosk/tablet-battery", requireKioskPairing, async (req, res) => {
     return;
   }
   const scope = getKioskScope(res);
-  if (!takeReportSlot(scope.householdId)) {
+  // Which paired screen: a hash of its pairing cookie (each pairing gets its own), never the cookie itself.
+  const screen = createHash("sha256").update(readCookie(req.headers.cookie, KIOSK_COOKIE_NAME) ?? "").digest("hex").slice(0, 16);
+  if (!takeReportSlot(scope.householdId, screen)) {
     res.status(429).json({ error: "Too soon." });
     return;
   }

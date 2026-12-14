@@ -10,10 +10,12 @@
 //   113 °F) and goes away below 2 °F under it (the app does that itself).
 // - The household alert (app banner, Home → Activity for parents) is raised
 //   once the battery has stayed at or above the warning temperature for
-//   SUSTAIN_MS, so one warm reading doesn't raise it. It clears as soon as a
-//   reading is below the clear point (warning − 2 °F).
+//   SUSTAIN_MS, so one warm reading doesn't raise it. It clears once readings
+//   have stayed below the clear point (warning − 2 °F) for SUSTAIN_MS too, so
+//   one cool reading (a glitch, or a forged report) can't take it down.
 // - Anti-flapping is on the raising side: for REARM_MS after a clear, it only
-//   comes back if the battery goes REARM_MARGIN_F past the warning.
+//   comes back if the battery goes REARM_MARGIN_F past the warning, and it's
+//   raised at most MAX_RAISES_PER_DAY times a day.
 
 export const DEFAULT_WARN_F = 113;
 export const WARN_RANGE_F: [number, number] = [104, 122];
@@ -22,24 +24,38 @@ export const CLEAR_GAP_F = 2;
 export const SUSTAIN_MS = 2 * 60_000;
 export const REARM_MS = 30 * 60_000;
 export const REARM_MARGIN_F = 1;
+export const MAX_RAISES_PER_DAY = 6;
 /** Hot readings further apart than this don't count as "stayed hot" (the tablet was off or the page closed). */
 export const HOT_GAP_MS = 15 * 60_000;
 /** Below warning − this is "fine"; up to the warning, "warm". */
 export const WARM_BAND_F = 9;
 /** A reading older than this is said with its age. */
 export const FRESH_MS = 20 * 60_000;
-/** The page reports at most this often; the server refuses quicker ones. */
+/** Each paired screen reports at most this often; the server refuses quicker ones. */
 export const REPORT_MIN_MS = 45_000;
+/** And a household takes at most this many a minute, from all its screens together. */
+export const HOUSEHOLD_REPORTS_PER_MINUTE = 4;
 
-const lastAccepted = new Map<number, number>();
+const lastFromScreen = new Map<string, number>();
+const householdRecent = new Map<number, number[]>();
 
-/** One accepted report per household per REPORT_MIN_MS (in memory). */
-export function takeReportSlot(householdId: number, now = Date.now()): boolean {
-  const last = lastAccepted.get(householdId);
+/**
+ * One accepted report per paired screen per REPORT_MIN_MS, and at most
+ * HOUSEHOLD_REPORTS_PER_MINUTE per household (in memory). Per screen (`screen`
+ * is a hash of its pairing cookie), so another paired browser can't use up
+ * the tablet's turn.
+ */
+export function takeReportSlot(householdId: number, screen: string, now = Date.now()): boolean {
+  const key = `${householdId}:${screen}`;
+  const last = lastFromScreen.get(key);
   if (last !== undefined && now - last < REPORT_MIN_MS) return false;
-  // Households are few; old entries are dropped so the map can't grow without bound.
-  if (lastAccepted.size > 1_000) lastAccepted.clear();
-  lastAccepted.set(householdId, now);
+  const recent = (householdRecent.get(householdId) ?? []).filter(at => now - at < 60_000);
+  if (recent.length >= HOUSEHOLD_REPORTS_PER_MINUTE) return false;
+  // Screens and households are few; this keeps the maps from growing without bound.
+  if (lastFromScreen.size > 1_000) lastFromScreen.clear();
+  if (householdRecent.size > 1_000) householdRecent.clear();
+  lastFromScreen.set(key, now);
+  householdRecent.set(householdId, [...recent, now]);
   return true;
 }
 
@@ -88,13 +104,18 @@ export interface HeatState {
   /** The previous reading's time (ms), if any. */
   reportedAt: number | null;
   hotSince: number | null;
+  /** While an alert is up: when readings first went below the clear point this time. */
+  coolSince: number | null;
   alertStartedAt: number | null;
   alertPeakF: number | null;
   alertClearedAt: number | null;
+  /** How many times the alert was raised in the last 24 hours. */
+  raisesToday?: number;
 }
 
 export interface HeatResult {
   hotSince: number | null;
+  coolSince: number | null;
   alertStartedAt: number | null;
   alertPeakF: number | null;
   alertClearedAt: number | null;
@@ -107,6 +128,7 @@ export function evaluateTabletHeat(state: HeatState, temperatureF: number, now: 
   const { warnF } = state;
   const result: HeatResult = {
     hotSince: state.hotSince,
+    coolSince: null,
     alertStartedAt: state.alertStartedAt,
     alertPeakF: state.alertPeakF,
     alertClearedAt: state.alertClearedAt,
@@ -122,10 +144,16 @@ export function evaluateTabletHeat(state: HeatState, temperatureF: number, now: 
 
   if (state.alertStartedAt !== null) {
     if (temperatureF < clearBelowF(warnF)) {
-      result.alertStartedAt = null;
-      result.alertPeakF = null;
-      result.alertClearedAt = now;
-      result.cleared = true;
+      const continuous = state.coolSince !== null && state.reportedAt !== null && now - state.reportedAt <= HOT_GAP_MS;
+      const coolSince = continuous && state.coolSince !== null ? state.coolSince : now;
+      result.coolSince = coolSince;
+      if (now - coolSince >= SUSTAIN_MS) {
+        result.coolSince = null;
+        result.alertStartedAt = null;
+        result.alertPeakF = null;
+        result.alertClearedAt = now;
+        result.cleared = true;
+      }
     } else if (temperatureF > (state.alertPeakF ?? -Infinity)) {
       result.alertPeakF = temperatureF;
     }
@@ -134,7 +162,8 @@ export function evaluateTabletHeat(state: HeatState, temperatureF: number, now: 
 
   const rearming = state.alertClearedAt !== null && now - state.alertClearedAt < REARM_MS;
   const needed = warnF + (rearming ? REARM_MARGIN_F : 0);
-  if (result.hotSince !== null && temperatureF >= needed && now - result.hotSince >= SUSTAIN_MS) {
+  const capped = (state.raisesToday ?? 0) >= MAX_RAISES_PER_DAY;
+  if (!capped && result.hotSince !== null && temperatureF >= needed && now - result.hotSince >= SUSTAIN_MS) {
     result.alertStartedAt = now;
     result.alertPeakF = temperatureF;
     result.raised = true;
@@ -147,9 +176,9 @@ export function evaluateTabletHeat(state: HeatState, temperatureF: number, now: 
  * new clear point goes away now (never raised here: that waits for readings).
  */
 export function clearForNewWarning(state: HeatState & { temperatureF: number | null }, now: number): HeatResult {
-  const keep: HeatResult = { hotSince: state.temperatureF !== null && state.temperatureF >= state.warnF ? state.hotSince : null, alertStartedAt: state.alertStartedAt, alertPeakF: state.alertPeakF, alertClearedAt: state.alertClearedAt, raised: false, cleared: false };
+  const keep: HeatResult = { hotSince: state.temperatureF !== null && state.temperatureF >= state.warnF ? state.hotSince : null, coolSince: state.coolSince, alertStartedAt: state.alertStartedAt, alertPeakF: state.alertPeakF, alertClearedAt: state.alertClearedAt, raised: false, cleared: false };
   if (state.alertStartedAt !== null && state.temperatureF !== null && state.temperatureF < clearBelowF(state.warnF)) {
-    return { ...keep, alertStartedAt: null, alertPeakF: null, alertClearedAt: now, cleared: true };
+    return { ...keep, coolSince: null, alertStartedAt: null, alertPeakF: null, alertClearedAt: now, cleared: true };
   }
   return keep;
 }

@@ -1,5 +1,5 @@
 // The wall tablet's battery temperature, read from the HomeHub wall screen
-// app (the Android wrapper's `HomeHubWall` bridge, app 8 and later) and sent to
+// app (the Android wrapper's message channel, app 8 and later) and sent to
 // the server for parents' heat alert and "how hot is the tablet?"
 // (POST /api/kiosk/tablet-battery, api-server lib/tabletHeat.ts). Nothing is
 // shown on the wall screen: the tablet draws its own amber banner. Pure, so
@@ -62,4 +62,18 @@ export function shouldReport(last: LastReport | null, reading: BatteryReading, n
 export function warnFrom(body: unknown): number | null {
   const warnF = (body as { warnF?: unknown } | null)?.warnF;
   return typeof warnF === "number" && Number.isInteger(warnF) && warnF >= 104 && warnF <= 122 ? warnF : null;
+}
+
+/**
+ * The app's offer of its message channel, or null for anything else. The app
+ * posts "homehub-wall" with one port from outside the page (no source window);
+ * a message from an iframe or another window has a source and is ignored.
+ */
+export function appChannelOffer(
+  event: { data: unknown; ports: ReadonlyArray<MessagePort>; source: unknown },
+  self: unknown,
+): MessagePort | null {
+  if (event.data !== "homehub-wall" || event.ports.length !== 1) return null;
+  if (event.source !== null && event.source !== self) return null;
+  return event.ports[0];
 }

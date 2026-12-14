@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CLEAR_GAP_F, DEFAULT_WARN_F, HOT_GAP_MS, REARM_MS, SUSTAIN_MS, clearBelowF, clearForNewWarning, evaluateTabletHeat,
+  CLEAR_GAP_F, DEFAULT_WARN_F, HOT_GAP_MS, MAX_RAISES_PER_DAY, REARM_MS, SUSTAIN_MS, clearBelowF, clearForNewWarning, evaluateTabletHeat,
   formatTabletHeat, heatBand, parseBatteryReport, parseWarnF, tabletHeatReply, takeReportSlot, type HeatState,
 } from "../src/lib/tabletHeat";
 import { isTabletHeatQuestion, normalizeTranscript, parseVoiceCommand, voiceNeedsAi } from "../src/lib/voiceCommands";
@@ -32,10 +32,10 @@ assert.equal(clearBelowF(113), 111, "the same clear point as the tablet's banner
 assert.equal(CLEAR_GAP_F, 2);
 
 // ── the alert rule ──────────────────────────────────────────────────────────
-const cool: HeatState = { warnF: 113, reportedAt: null, hotSince: null, alertStartedAt: null, alertPeakF: null, alertClearedAt: null };
+const cool: HeatState = { warnF: 113, reportedAt: null, hotSince: null, coolSince: null, alertStartedAt: null, alertPeakF: null, alertClearedAt: null };
 const step = (state: HeatState, f: number, now: number): HeatState => {
   const result = evaluateTabletHeat(state, f, now);
-  return { ...state, reportedAt: now, hotSince: result.hotSince, alertStartedAt: result.alertStartedAt, alertPeakF: result.alertPeakF, alertClearedAt: result.alertClearedAt };
+  return { ...state, reportedAt: now, hotSince: result.hotSince, coolSince: result.coolSince, alertStartedAt: result.alertStartedAt, alertPeakF: result.alertPeakF, alertClearedAt: result.alertClearedAt };
 };
 
 // One hot reading isn't enough: it has to stay at the warning for two minutes.
@@ -71,12 +71,25 @@ assert.equal(s.alertPeakF, 117);
 s = step(s, 111, 4 * MIN);
 assert.notEqual(s.alertStartedAt, null, "111 is not below the clear point");
 assert.equal(s.alertPeakF, 117);
-r = evaluateTabletHeat(s, 110.9, 5 * MIN);
+// One cool reading (a glitch, or a forged report) isn't enough: it has to stay below for two minutes.
+r = evaluateTabletHeat(s, 110.9, 4 * MIN + 30_000);
+assert.equal(r.cleared, false);
+s = step(s, 110.9, 4 * MIN + 30_000);
+assert.notEqual(s.alertStartedAt, null);
+// Back up at the clear point restarts that wait.
+let up = step(s, 112, 5 * MIN);
+assert.equal(up.coolSince, null);
+assert.notEqual(step(up, 110, 6 * MIN).alertStartedAt, null);
+s = step(s, 110.5, 5 * MIN);
+assert.notEqual(s.alertStartedAt, null);
+r = evaluateTabletHeat(s, 109, 6 * MIN + 30_000);
 assert.equal(r.cleared, true);
 assert.equal(r.raised, false);
-s = step(s, 110.9, 5 * MIN);
+s = step(s, 109, 6 * MIN + 30_000);
 assert.equal(s.alertStartedAt, null);
-assert.equal(s.alertClearedAt, 5 * MIN);
+assert.equal(s.coolSince, null);
+assert.equal(s.alertClearedAt, 6 * MIN + 30_000);
+s = { ...s, alertClearedAt: 5 * MIN };
 
 // Anti-flapping: soon after a clear, back at 113 for minutes doesn't raise it again; 114 does.
 let f = step(s, 113, 6 * MIN);
@@ -94,8 +107,14 @@ assert.notEqual(late.alertStartedAt, null);
 let p = step({ ...cool, warnF: 106 }, 107, 0);
 p = step(p, 107, SUSTAIN_MS);
 assert.notEqual(p.alertStartedAt, null);
-assert.equal(evaluateTabletHeat(p, 104.5, SUSTAIN_MS + MIN).cleared, false);
-assert.equal(evaluateTabletHeat(p, 103.9, SUSTAIN_MS + MIN).cleared, true);
+assert.equal(step(step(p, 104.5, SUSTAIN_MS + MIN), 104.5, 2 * SUSTAIN_MS + MIN).alertStartedAt, p.alertStartedAt);
+assert.equal(step(step(p, 103.9, SUSTAIN_MS + MIN), 103.9, 2 * SUSTAIN_MS + MIN).alertStartedAt, null);
+
+// At most MAX_RAISES_PER_DAY a day, however it flaps.
+let capped = step({ ...cool, raisesToday: MAX_RAISES_PER_DAY }, 120, 0);
+capped = step(capped, 120, SUSTAIN_MS);
+assert.equal(capped.alertStartedAt, null);
+assert.notEqual(step(step({ ...cool, raisesToday: MAX_RAISES_PER_DAY - 1 }, 120, 0), 120, SUSTAIN_MS).alertStartedAt, null);
 // Raising the warning clears an alert that's now below the clear point; never raises one.
 assert.equal(clearForNewWarning({ ...p, warnF: 113, temperatureF: 107 }, 10 * MIN).cleared, true);
 assert.equal(clearForNewWarning({ ...p, warnF: 108, temperatureF: 107 }, 10 * MIN).cleared, false);
@@ -139,10 +158,18 @@ for (const said of [
 }
 
 // ── the kiosk route ─────────────────────────────────────────────────────────
-assert.equal(takeReportSlot(7, 0), true);
-assert.equal(takeReportSlot(7, 30_000), false);
-assert.equal(takeReportSlot(8, 30_000), true, "per household");
-assert.equal(takeReportSlot(7, 45_000), true);
+assert.equal(takeReportSlot(7, "tablet", 0), true);
+assert.equal(takeReportSlot(7, "tablet", 30_000), false);
+assert.equal(takeReportSlot(8, "tablet", 30_000), true, "per household");
+assert.equal(takeReportSlot(7, "tablet", 45_000), true);
+// Another paired browser can't use up the tablet's turn…
+assert.equal(takeReportSlot(9, "laptop", 0), true);
+assert.equal(takeReportSlot(9, "tablet", 1_000), true);
+// …but a household takes at most 4 a minute from all its screens.
+assert.equal(takeReportSlot(9, "a", 2_000), true);
+assert.equal(takeReportSlot(9, "b", 3_000), true);
+assert.equal(takeReportSlot(9, "c", 4_000), false);
+assert.equal(takeReportSlot(9, "c", 60_001), true);
 const route = src("routes/kioskTablet.ts");
 assert.match(route, /router\.post\("\/kiosk\/tablet-battery", requireKioskPairing,/);
 assert.match(route, /req\.is\("application\/json"\) \? parseBatteryReport\(req\.body\)/);

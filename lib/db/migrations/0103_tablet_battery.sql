@@ -17,9 +17,13 @@ CREATE TABLE IF NOT EXISTS "kiosk_tablet_battery" (
   "reported_at" timestamp with time zone,
   -- When the reading first reached warn_f this time (the alert waits for it to stay there).
   "hot_since" timestamp with time zone,
+  -- While the alert is up: when readings first went below the clear point (it clears after 2 minutes of that).
+  "cool_since" timestamp with time zone,
   -- The alert: up while alert_started_at is set; alert_cleared_at is the last time one went away.
   "alert_started_at" timestamp with time zone,
   "alert_peak_f" real,
   "alert_cleared_at" timestamp with time zone,
   "updated_at" timestamp with time zone NOT NULL DEFAULT now()
 );
+-- For a database that ran an earlier draft of this file.
+ALTER TABLE "kiosk_tablet_battery" ADD COLUMN IF NOT EXISTS "cool_since" timestamp with time zone;
