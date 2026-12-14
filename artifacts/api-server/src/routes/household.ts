@@ -37,6 +37,7 @@ import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
 import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
+import { COLORING_DAILY_MAX, ColoringNeedsMigration, getColoringSettings, parseColoringSettings, saveColoringSettings } from "../lib/coloringPages";
 import { TimerAlarmNeedsMigration, getTimerAlarmSettings, parseTimerAlarmSettings, saveTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
 import { FRAME_IDLE_CHOICES, FrameNeedsMigration, getFramePhoto, getFrameSettings, parseIdleMinutes, parseSchedule, removeFramePhoto, saveFramePhoto, saveFrameTiming } from "../lib/kioskFrameSettings";
 import { stripPhotoMetadata } from "../lib/photoMetadata";
@@ -1512,6 +1513,46 @@ router.put("/household/kiosk-timer-alarm", async (req, res) => {
       return;
     }
     req.log.error({ err }, "Failed to save wall screen timer alarm settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-coloring — whether the wall screen makes coloring pages, and how many a day. Admin only. */
+router.get("/household/kiosk-coloring", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    res.json(await getColoringSettings(scope.householdId));
+  } catch (err) {
+    req.log.error({ err }, "Failed to load wall screen coloring settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-coloring {enabled, dailyLimit} — admin only. */
+router.put("/household/kiosk-coloring", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const settings = parseColoringSettings(req.body);
+    if (!settings) {
+      res.status(400).json({ error: `Pick on or off and a daily limit from 1 to ${COLORING_DAILY_MAX}.` });
+      return;
+    }
+    await saveColoringSettings(scope.householdId, settings);
+    res.json({ ok: true, ...settings });
+  } catch (err) {
+    if (err instanceof ColoringNeedsMigration) {
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0103)." });
+      return;
+    }
+    req.log.error({ err }, "Failed to save wall screen coloring settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });

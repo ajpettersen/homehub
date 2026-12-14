@@ -36,6 +36,7 @@
     "test:kiosk-background": "node ./test/run-test.mjs kiosk-background.test.ts",
     "test:kiosk-display-settings": "node ./test/run-test.mjs kiosk-display-settings.test.ts",
     "test:kiosk-timer-alarm": "node ./test/run-test.mjs kiosk-timer-alarm.test.ts",
+    "test:coloring-pages": "node ./test/run-test.mjs coloring-pages.test.ts",
     "test:kiosk-frame": "node ./test/run-test.mjs kiosk-frame.test.ts",
     "test:photo-metadata": "node ./test/run-test.mjs photo-metadata.test.ts",
     "test:kiosk-feeds": "node ./test/run-test.mjs kiosk-feeds.test.ts",

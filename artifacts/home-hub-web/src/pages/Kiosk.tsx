@@ -52,6 +52,7 @@ import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
 import { KioskFrame, useFrameSleep } from "@/components/kiosk/KioskFrame";
 import { frameScheduledNow, type KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
+import { ColoringSection } from "@/components/kiosk/KioskColoring";
 import { DotLabels, dotLabels, useDotLabel } from "@/components/kiosk/personDots";
 import { NotesSheet, NotesTile, type KioskNotesBoard } from "@/components/kiosk/KioskNotes";
 import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
@@ -85,6 +86,8 @@ interface KioskSummary {
   display?: KioskDisplay;
   /** How the timer-done alarm sounds; missing from an older server, so defaults then. */
   timerAlarm?: Partial<KioskTimerAlarm> | null;
+  /** Kids → Coloring is on (Settings → Wall screen → Coloring pages). */
+  coloringPages?: boolean;
   /** The picture frame (Settings → Wall screen → Picture frame): idle timing and/or schedule. Null when off; missing before migration 0095's server. */
   frame?: KioskFrameSettings | null;
   /** The household's colour theme id (lib/themes.ts); the screen wears it like the app. */
@@ -1416,6 +1419,8 @@ function KidsTab({ sections, section, onSection, summary, shape, onRefresh, fant
   const waiting = (summary.groceryRequests?.length ?? 0) + onTheWay.length;
   const body = section === "routines"
     ? <RoutinesSection data={routines} now={now} glass={GLASS} compact={shape.compact} wide={shape.wide} />
+    : section === "coloring"
+    ? <ColoringSection glass={GLASS} compact={shape.compact} wide={shape.wide} />
     : section === "teams"
     ? <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />
     : section === "grocery"
@@ -1972,7 +1977,7 @@ export default function Kiosk() {
   const tabs = TABS.filter(t => t.id !== "sitter" || babysitter.on);
   // Kids' sections: Teams once a parent set up fantasy teams, Grocery when there are kids to ask.
   const routines = useKioskRoutines(state.kind === "ready");
-  const kidsSections: KidsSection[] = ["chores", ...(routines.routines.length ? ["routines" as const] : []), ...(fantasy.configured ? ["teams" as const] : []), ...(state.kind === "ready" && state.summary.kids?.length ? ["grocery" as const] : [])];
+  const kidsSections: KidsSection[] = ["chores", ...(routines.routines.length ? ["routines" as const] : []), ...(fantasy.configured ? ["teams" as const] : []), ...(state.kind === "ready" && state.summary.kids?.length ? ["grocery" as const] : []), ...(state.kind === "ready" && state.summary.coloringPages ? ["coloring" as const] : [])];
   const kidsSectionShown: KidsSection = kidsSections.includes(kidsSection) ? kidsSection : "chores";
   // Switched off (or its time ran out) while open: back to Home.
   useEffect(() => { if (tab === "sitter" && !babysitter.on) setTab("home"); }, [tab, babysitter.on]);

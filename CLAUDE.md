@@ -113,7 +113,9 @@ a chore (paid chores still wait for a parent's approval in the app), asking
 for a reward with points (spends nothing until a parent approves), ticking a
 step of a kid's routine (`routes/kioskRoutines.ts`; a finished routine pays
 its points once a day, no approval: the owner chose that), tapping
-Done on today's reminder, controlling music playback, and, by voice only,
+Done on today's reminder, making a coloring page to print (Kids → Coloring,
+owner-approved 2026-12-13, off until a parent turns it on; see "Coloring
+pages" below), controlling music playback, and, by voice only,
 adding a one-off reminder for today or any of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
 "My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`).
@@ -423,6 +425,46 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
   hidden line; a "+N" button then says so and opens the list of everyone.
   (Before that, sharing the line with these buttons silently hid the last kid
   by age, and a parent thought he'd been deleted.)
+
+## Coloring pages (wall screen → Kids → Coloring)
+
+Emily's idea, approved by the owner 2026-12-13: a kid types or says a subject
+("a dragon playing hockey"), HomeHub draws a black-and-white coloring page and
+they print it on the home printer (`lib/coloringPages.ts`,
+`routes/kioskColoring.ts`, `components/kiosk/KioskColoring.tsx`, migration
+0103). In the Kids tab, not Home, to keep the screen uncluttered.
+
+- **Off by default.** Settings → Wall screen → Coloring pages
+  (`kiosk_coloring_settings`, admins): on/off and pages a day (1–30, default
+  10). Until 0103 is applied it reads as off and saving answers 503.
+- `POST /api/kiosk/coloring {subject}`: plain words (`cleanScreenText`, 60),
+  OpenAI moderation (fails closed), then `gpt-image-1-mini`, 1024×1536,
+  medium quality (about $0.015 a page), one call, never retried, 60 s
+  timeout. The server writes the prompt; the subject goes in last, quoted,
+  as only what to draw. The finished picture goes through moderation (image
+  input) before it's saved or shown; if that can't answer, it's thrown away.
+- Limits (in memory, like voice): 4 tries a minute and 40 a day per
+  household (every try, before moderation), the household's pages a day
+  (used just before the paid call, even if it then fails), 120 pages a day
+  for the whole server (about $1.80), one page at a time per household.
+- Pages (`kiosk_coloring_pages`, PNG bytes, 32-hex random id) are kept 24 h,
+  the newest 6 per household, for printing again; older ones are deleted on
+  each new page and hourly. **The subject is never stored or logged**: the
+  log line has the outcome and milliseconds only.
+- Voice: "make a coloring page of …" / "a dinosaur coloring page"
+  (`parseColoring` in `lib/voiceCommands.ts`; "coloring page/sheet/picture"
+  is the cue). The voice route only checks it's on; the action carries the
+  subject back to the screen, which opens Kids → Coloring and asks the
+  route above, with all its checks. The AI step has no coloring tool.
+- **Printing.** In the wall screen app, `window.HomeHubWallPrint
+  .printColoringPage(id)` (`ColoringPrinter.java`): the app checks the id's
+  shape and that the WebView is on HomeHub, fetches
+  `https://<HOMEHUB_HOST>/api/kiosk/coloring/<id>.png` itself with the
+  screen's cookie (PNG only, 4 MB cap), and prints it with Android's
+  `PrintManager` (one page, fitted, portrait). It never takes a URL or image
+  data from the page. One print at a time, 10 per 10 minutes. In a plain
+  browser, Print prints only the picture (a hidden frame). The tablet needs
+  a Wi-Fi printer and Android's Default Print Service (Mopria) on.
 
 ## Leaving & countdowns (wall screen → Home)
 
