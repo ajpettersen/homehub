@@ -12,6 +12,7 @@ const allowedTests = new Set([
   "reward-goals.integration.ts",
   "weather-wear.test.ts",
   "kiosk-radar.test.ts",
+  "kiosk-screens.test.ts",
   "tablet-heat.test.ts",
   "settings-suggestions.test.ts",
   "ai-context.integration.ts",

@@ -3,7 +3,7 @@ import type { UserProfile } from "@workspace/api-client-react";
 
 type WebTab = NonNullable<UserProfile["visibleTabs"]>[number];
 import {
-  AlarmClock, Baby, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
+  AlarmClock, Baby, Dumbbell, Bell, BellRing, Brain, Bus, CalendarClock, CalendarDays, CalendarRange, CloudSun, Contact, Frame, GitMerge, GraduationCap, Home, Image, KeyRound,
   ListChecks, ListMusic, ListOrdered, Mic, Monitor, Music, Palette, Sandwich, ShieldCheck, ShoppingBasket, SlidersHorizontal, Smile, Sparkle,
   Speaker, StickyNote, Store, SunMoon, Thermometer, Timer, Trophy, UserRound, Users, UserCog, type LucideIcon,
 } from "lucide-react";
@@ -44,6 +44,7 @@ import { FamilyMembersPanel } from "@/components/settings/FamilyMembersPanel";
 import { PropertiesPanel } from "@/components/settings/PropertiesPanel";
 import { NotificationsPanel } from "@/components/settings/NotificationsPanel";
 import { OpenWallScreenCard } from "@/components/settings/OpenWallScreenCard";
+import { WallScreenScreensSection } from "@/components/settings/WallScreenScreensSection";
 import { searchSettingsIndex, type SearchableSetting, type SettingsMatch } from "@/lib/settingsSearch";
 
 // ── Settings, in one list ────────────────────────────────────────────────────
@@ -171,6 +172,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "open", group: "wall-screen", subgroup: "Start here", title: "Open the wall screen", description: "Open it here, or pair the tablet with your sign-in",
     keywords: ["pair", "tablet", "key", "kiosk", "set up"], icon: Monitor, show: familyAdmin, legacy: ["wall-screen"],
     render: () => <AccordionSection icon={<Monitor className="w-4 h-4" />} title="Open the wall screen"><OpenWallScreenCard /></AccordionSection> },
+  { id: "screens", group: "wall-screen", subgroup: "Start here", title: "Screens", description: "Name each paired tablet; make one a workout screen for the gym",
+    keywords: ["screens", "tablets", "gym", "workout", "pair", "unpair", "remove", "role", "second screen", "exercise"], icon: Dumbbell, show: familyAdmin,
+    items: [
+      { label: "Make a tablet a workout screen", keywords: ["gym", "role", "exercise"], find: "Workout" },
+      { label: "Whose workouts the gym screen shows", keywords: ["people", "parents"], find: "Whose workouts it shows" },
+      { label: "Remove or un-pair a screen", keywords: ["unpair", "forget", "delete"], find: "Name" },
+    ],
+    render: () => <AccordionSection icon={<Dumbbell className="w-4 h-4" />} title="Screens"><WallScreenScreensSection /></AccordionSection> },
   { id: "exit-pin", group: "wall-screen", subgroup: "Start here", title: "Exit PIN", description: "Keeps kids on the wall screen, and lets a parent give stars there",
     keywords: ["pin", "lock", "leave", "exit", "code", "stars"], icon: KeyRound, show: familyAdmin,
     render: () => <AccordionSection icon={<KeyRound className="w-4 h-4" />} title="Exit PIN"><WallScreenExitPinSection /></AccordionSection> },
