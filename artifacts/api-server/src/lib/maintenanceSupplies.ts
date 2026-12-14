@@ -109,7 +109,8 @@ export function cleanBuyLink(value: unknown): string | null | "bad" {
     if (url.protocol !== "https:" && url.protocol !== "http:") return "bad";
     if (url.username || url.password) return "bad";
     if (!url.hostname.includes(".")) return "bad";
-    return url.toString();
+    const normalised = url.toString();
+    return normalised.length > SUPPLY_LIMITS.buyLink ? "bad" : normalised;
   } catch {
     return "bad";
   }
@@ -467,8 +468,9 @@ export async function addSupplyToShoppingList(
   const itemName = shoppingName(supply);
   const key = itemName.trim().toLowerCase();
   const store = await storeForNewItem(scope.householdId, itemName, list.storeId, ex);
-  // Same lock the grocery route takes, so a tap there can't add it twice.
-  await ex.execute(sql`SELECT pg_advisory_xact_lock(${list.id})`);
+  // Two supplies' completions at once can't both add it. Two-key form, so it
+  // never collides with other features' single-number locks.
+  await ex.execute(sql`SELECT pg_advisory_xact_lock(hashtext('maintenance-supply-list'), ${list.id})`);
   const [existing] = await ex.select().from(groceryItemsTable)
     .where(and(eq(groceryItemsTable.listId, list.id), sql`lower(btrim(${groceryItemsTable.name})) = ${key}`))
     .limit(1);

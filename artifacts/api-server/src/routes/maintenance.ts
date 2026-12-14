@@ -540,7 +540,7 @@ router.post("/maintenance-tasks/:id/complete", async (req, res) => {
 
     // The task is done either way; a supply count that fails to save is
     // reported, not a reason to undo the completion.
-    let supplyUpdate = null;
+    let supplyUpdate: Awaited<ReturnType<typeof recordSupplyCount>> | { failed: true } = null;
     if (supplyCount !== null) {
       try {
         supplyUpdate = await recordSupplyCount(scope, { id, propertyId: existing.propertyId }, supplyCount);
@@ -554,6 +554,10 @@ router.post("/maintenance-tasks/:id/complete", async (req, res) => {
       }
     }
 
+    // A cleaner hears that it went on the list, not which family list it is.
+    if (supplyUpdate && "shoppingList" in supplyUpdate && supplyUpdate.shoppingList && scope.role !== "family") {
+      supplyUpdate = { ...supplyUpdate, shoppingList: { ...supplyUpdate.shoppingList, listId: 0, listName: "the shopping list" } };
+    }
     const formatted = await fetchFormattedTask(id);
     res.json(supplyUpdate ? { ...formatted, supplyUpdate } : formatted);
   } catch (err) {
