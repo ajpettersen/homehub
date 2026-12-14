@@ -521,9 +521,10 @@ teams) and saving answers 503. Test: `test:kiosk-ticker`.
 - **Garbage night**: weekday plus none/weekly/every-other-week recycling
   counted from a recycling day; from 3 PM the evening before.
 - **Stars**: positive chore/routine/adjustment points in the last 3 hours per
-  kid, plus a leaderboard of balances. **Just added**: unchecked grocery items
-  from the last 4 hours (names only, not moderated: anything a parent
-  adds rolls across the kitchen wall, which is what the owner asked for) and message-board notes (only when the
+  kid, plus a leaderboard of balances. **Just added**: how many unchecked grocery
+  items were added in the last 4 hours ("3 items added to the grocery list"):
+  a count only, never names (the owner's choice, 2026-12-14; the query reads
+  only times) and message-board notes (only when the
   board is on).
 - **Fun**: a joke (setup; the punchline is the tap) and a fact from
   hand-picked lists in `lib/kioskTickerFun.ts`, plus Wikipedia's on-this-day:

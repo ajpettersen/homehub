@@ -109,7 +109,8 @@ export async function buildTicker(scope: { householdId: number; propertyIds: num
 
   const family = on("family")
     ? within(Promise.all([
-      scope.propertyIds.length === 0 ? Promise.resolve([]) : db.select({ name: groceryItemsTable.name, createdAt: groceryItemsTable.createdAt })
+      // Times only: item names are never read for the screen (a count, the owner's choice).
+      scope.propertyIds.length === 0 ? Promise.resolve([]) : db.select({ createdAt: groceryItemsTable.createdAt })
         .from(groceryItemsTable)
         .innerJoin(groceryListsTable, eq(groceryItemsTable.listId, groceryListsTable.id))
         .where(and(
@@ -118,7 +119,7 @@ export async function buildTicker(scope: { householdId: number; propertyIds: num
           gte(groceryItemsTable.createdAt, new Date(nowMs - RECENT_FAMILY_MS)),
         ))
         .orderBy(desc(groceryItemsTable.createdAt))
-        .limit(20),
+        .limit(100),
       screenBoard(scope.householdId).catch(() => ({ enabled: false, notes: [] })),
     ]).then(([groceries, board]) => familyItems({ groceries, notes: board.enabled ? board.notes : [], nowMs })), none)
     : Promise.resolve(none);

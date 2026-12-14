@@ -4,8 +4,8 @@
 // gathers the data and routes/kioskTicker.ts serves it.
 //
 // What may go in a line: team names and scores, school days off, countdowns
-// and birthdays, garbage night, kids' stars, names of grocery items added in
-// the last few hours (new on the screen: the owner asked for them, 2026-12-14),
+// and birthdays, garbage night, kids' stars, how many grocery items were added
+// in the last few hours (a count, never names: the owner's choice, 2026-12-14),
 // message-board notes (already on the screen, and moderated), kid-safe fun,
 // and sunset/first snow. Never adults' own things (workouts, to-dos, email, money,
 // project notes), never a link, an id or anything secret.
@@ -466,30 +466,24 @@ export function starItems(input: {
 
 export const RECENT_FAMILY_MS = 4 * 60 * 60_000;
 
-function listOf(names: string[], more: number): string {
-  if (more > 0) return `${names.join(", ")} and ${more} more`;
-  if (names.length <= 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-}
-
 export function familyItems(input: {
-  groceries: Array<{ name: string; createdAt: Date }>;
+  /** When each grocery item was added. Only times: the owner chose a count, never names (2026-12-14). */
+  groceries: Array<{ createdAt: Date }>;
   notes: Array<{ id: string; text: string; authorName: string | null; createdAt: string }>;
   nowMs: number;
 }): RankedItem[] {
   const items: RankedItem[] = [];
   const recent = input.groceries
-    .filter(item => input.nowMs - item.createdAt.getTime() <= RECENT_FAMILY_MS)
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-  const names = [...new Set(recent.map(item => cleanLine(item.name, 30)).filter(Boolean))];
-  if (names.length) {
-    const shown = names.slice(0, 3).map((name, index) => index === 0 ? capitalize(name) : name);
-    const more = names.length - shown.length;
+    .map(item => item.createdAt.getTime())
+    .filter(at => input.nowMs - at <= RECENT_FAMILY_MS)
+    .sort((a, b) => b - a);
+  if (recent.length) {
+    const count = recent.length;
     items.push({
-      id: `grocery:${recent[0].createdAt.getTime()}:${names.length}`, kind: "family", icon: "grocery",
-      text: cleanLine(`${listOf(shown, more)} added to the grocery list`, TEXT_MAX),
-      detail: names.length > 3 ? cleanLine(`Added lately: ${names.slice(0, 12).join(", ")}`, DETAIL_MAX) : null,
-      rank: RANK.familyJustNow, at: recent[0].createdAt.getTime(),
+      id: `grocery:${recent[0]}:${count}`, kind: "family", icon: "grocery",
+      text: `${count} item${count === 1 ? "" : "s"} added to the grocery list`,
+      detail: null,
+      rank: RANK.familyJustNow, at: recent[0],
     });
   }
   for (const note of input.notes) {

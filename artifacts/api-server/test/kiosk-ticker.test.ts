@@ -138,17 +138,20 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   const now = Date.parse("2026-12-14T20:00:00Z");
   const items = familyItems({
     groceries: [
-      { name: "milk", createdAt: new Date(now - 60_000) },
-      { name: "Eggs", createdAt: new Date(now - 120_000) },
-      { name: "old thing", createdAt: new Date(now - 5 * 3600_000) },
+      { createdAt: new Date(now - 60_000) },
+      { createdAt: new Date(now - 120_000) },
+      { createdAt: new Date(now - 5 * 3600_000) }, // too old
     ],
     notes: [{ id: "4", text: "Hockey moved to 6", authorName: "Holden P", createdAt: new Date(now - 600_000).toISOString() }],
     nowMs: now,
   });
-  assert.deepEqual(items.map(i => i.text), ["Milk and Eggs added to the grocery list", "New note from Holden on the board"]);
+  assert.deepEqual(items.map(i => i.text), ["2 items added to the grocery list", "New note from Holden on the board"]);
+  assert.equal(items[0].detail, null);
   assert.equal(items[1].detail, "Hockey moved to 6");
-  const many = familyItems({ groceries: ["a", "b", "c", "d", "e"].map(name => ({ name, createdAt: new Date(now) })), notes: [], nowMs: now });
-  assert.equal(many[0].text, "A, b, c and 2 more added to the grocery list");
+  assert.equal(familyItems({ groceries: [{ createdAt: new Date(now) }], notes: [], nowMs: now })[0].text, "1 item added to the grocery list");
+  // Names can't get in: the function takes only times.
+  const withName = familyItems({ groceries: [{ createdAt: new Date(now), name: "secret gift" } as never], notes: [], nowMs: now });
+  assert.ok(!JSON.stringify(withName).includes("secret"));
 }
 
 // ── season ──────────────────────────────────────────────────────────────────
