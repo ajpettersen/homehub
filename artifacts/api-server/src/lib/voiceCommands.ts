@@ -812,7 +812,7 @@ const TABLET_WORDS = /\b(tablet|tablet's|tablets|ipad|battery|battery's|wall scr
 const SCREEN_WORDS = /\b(screen|screen's)\b/;
 const HEAT_WORDS = /\b(hot|hotter|warm|warmer|heat|heating up|overheating|overheat|overheated|temperature|temp|cool|cooler|cooling|degrees)\b/;
 const SCREEN_HEAT_WORDS = /\b(hot|hotter|warm|heating up|overheating|overheat|overheated|running hot)\b/;
-const WEATHER_WORDS = /\b(outside|weather|forecast|today|tonight|tomorrow|this week|cabin|house|room|kitchen|basement|upstairs|thermostat)\b/;
+const WEATHER_WORDS = /\b(outside|weather|forecast|today|tonight|tomorrow|this week|cabin|house|room|kitchen|basement|upstairs)\b/;
 
 /** True for questions about the wall tablet's own battery heat. */
 export function isTabletHeatQuestion(text: string): boolean {
