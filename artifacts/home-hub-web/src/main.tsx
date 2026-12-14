@@ -6,10 +6,13 @@ import './index.css';
 import { applyTheme, cachedThemeId } from './lib/themes';
 import { reloadForNewBuild } from './lib/lazyPage';
 import { startWallAppBridge } from './lib/wallAppBridge';
+import { startWallAppCorner } from './lib/wallAppCorner';
 
 // Before anything else: the wall screen app offers its message channel once, when the page has loaded,
 // which is usually before the wall screen's own (lazily loaded) code arrives (lib/wallAppBridge.ts).
 startWallAppBridge();
+// And where the app's own Update button may sit without covering anything (lib/wallAppCorner.ts).
+startWallAppCorner();
 
 // Start in the theme this browser showed last; the household's choice loads after sign-in.
 applyTheme(cachedThemeId());

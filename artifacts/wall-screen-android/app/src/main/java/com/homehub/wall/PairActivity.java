@@ -20,7 +20,6 @@ import android.widget.TextView;
 
 import org.json.JSONObject;
 
-import java.io.IOException;
 import java.text.DateFormat;
 import java.util.Date;
 
@@ -225,44 +224,53 @@ public class PairActivity extends Activity {
             // Left out.
         }
         update.setVisibility(name != null ? android.view.View.VISIBLE : android.view.View.GONE);
+        if (!UpdateButton.release(BuildConfig.RELEASE).isEmpty()) installed = UpdateButton.release(BuildConfig.RELEASE) + " (" + installed + ")";
         String line = name != null ? "Update available: " + name + " (this is " + installed + ")." : "App " + installed + ". Up to date as of the last check.";
         updateLine.setText(message.isEmpty() ? line : line + " " + message);
     }
 
-    /** Pinned screen? PIN? Allowed to install? Then download, check and hand to Android's installer. */
+    /** Pinned screen? PIN? Allowed to install? Then download, check and hand to Android's installer (UpdateFlow). */
     private void startUpdate() {
-        android.app.ActivityManager activities = getSystemService(android.app.ActivityManager.class);
-        if (activities.getLockTaskModeState() != android.app.ActivityManager.LOCK_TASK_MODE_NONE) {
-            updateLine.setText("Unpin the screen first (hold Back and Recents together), then tap Update again.");
-            return;
-        }
         updating = true;
         update.setEnabled(false);
-        updateLine.setText("Checking…");
-        ExitPin.ask(this, "Updating the app needs the wall screen's exit PIN.", "Update", false, this::afterPin, this::finishUpdate);
-    }
-
-    private void afterPin() {
-        if (!getPackageManager().canRequestPackageInstalls()) {
-            // Once: Android's own switch for "allow this app to install updates". Back here afterwards.
-            finishUpdate("Turn on \"Allow from this source\" for HomeHub, come back, and tap Update again.");
-            startActivity(new android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    android.net.Uri.parse("package:" + getPackageName())));
-            return;
-        }
-        updateLine.setText("Downloading the update…");
-        new Thread(() -> {
-            String problem = null;
-            try {
-                Updates.downloadAndInstall(this);
-            } catch (Updates.UpdateException error) {
-                problem = error.getMessage();
-            } catch (IOException error) {
-                problem = "The download didn't finish. Check the Wi-Fi and try again.";
+        UpdateFlow.start(this, new UpdateFlow.Listener() {
+            @Override
+            public void checking() {
+                updateLine.setText("Checking…");
             }
-            final String shown = problem;
-            runOnUiThread(() -> finishUpdate(shown == null ? "Android will ask you to approve the update." : shown));
-        }).start();
+
+            @Override
+            public void downloading() {
+                updateLine.setText("Downloading the update…");
+            }
+
+            @Override
+            public void installing() {
+                updateLine.setText("Installing…");
+            }
+
+            @Override
+            public void handedToAndroid() {
+                finishUpdate("Android will ask you to approve the update.");
+            }
+
+            @Override
+            public void pinned() {
+                finishUpdate(UpdateFlow.UNPIN);
+            }
+
+            @Override
+            public void needsPermission() {
+                // Once: Android's own switch for "allow this app to install updates". Back here afterwards.
+                finishUpdate("Turn on \"Allow from this source\" for HomeHub, come back, and tap Update again.");
+                UpdateFlow.openPermission(PairActivity.this);
+            }
+
+            @Override
+            public void stopped(String message) {
+                finishUpdate(message);
+            }
+        });
     }
 
     private void finishUpdate(String message) {

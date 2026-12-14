@@ -31,12 +31,14 @@ import java.util.regex.Pattern;
 /**
  * Updates for this app, without the Play Store:
  *
- * 1. Now and then (when the relay starts, then about once a day) the app reads
- *    a small version file published with each release: its version number and
+ * 1. Now and then (when the wall screen opens or the screen wakes, then about
+ *    every 6 hours; UpdateButton.due) the app reads a small version file
+ *    published with each release: its version number, release name ("v9") and
  *    the APK's SHA-256. Fixed address; no GitHub API, no token.
- * 2. When it's newer, the status screen (hold volume-down) shows "Update
- *    available" and the relay's notification says so. Nothing downloads until
- *    a parent taps Update there (after the wall screen's exit PIN, if one is set).
+ * 2. When it's newer, the wall screen shows an "Update to v9" button in its
+ *    top-right corner, the status screen shows "Update available" and the
+ *    relay's notification says so. Nothing downloads until a parent taps Update
+ *    (after the wall screen's exit PIN, if one is set; UpdateFlow).
  * 3. The APK only ever comes from the fixed release address, over https, with
  *    redirects only to GitHub's own download hosts. Nothing from the version
  *    file or the web page can change where it comes from.
@@ -52,7 +54,7 @@ final class Updates {
     static final String RELEASE = "https://github.com/ajpettersen/homehub/releases/latest/download/";
     static final String VERSION_URL = RELEASE + "homehub-wall-screen.json";
     static final String APK_URL = RELEASE + "homehub-wall-screen.apk";
-    static final long CHECK_EVERY_MS = 24L * 60 * 60 * 1000;
+    static final long CHECK_EVERY_MS = UpdateButton.CHECK_EVERY_MS;
     private static final long MAX_APK_BYTES = 60L * 1024 * 1024;
     private static final Pattern SHA256 = Pattern.compile("^[0-9a-f]{64}$");
 
@@ -60,6 +62,7 @@ final class Updates {
     static final String KEY_AVAILABLE_CODE = "update_code";
     static final String KEY_AVAILABLE_NAME = "update_name";
     static final String KEY_AVAILABLE_SHA = "update_sha256";
+    static final String KEY_AVAILABLE_RELEASE = "update_release";
     static final String KEY_MESSAGE = "update_message";
 
     static final class UpdateException extends IOException {
@@ -91,10 +94,21 @@ final class Updates {
     private static final java.util.concurrent.atomic.AtomicBoolean checking = new java.util.concurrent.atomic.AtomicBoolean();
     private static final String CHANNEL = "updates";
 
-    /** Checks in the background when a day has passed since the last check; tells the parent quietly if there's news. */
+    /** The wall screen's Update button words ("Update to v9"), or null when nothing newer is published. */
+    static String buttonLabel(Context context) {
+        SharedPreferences prefs = prefs(context);
+        return UpdateButton.label(prefs.getLong(KEY_AVAILABLE_CODE, 0), installedCode(context), prefs.getString(KEY_AVAILABLE_RELEASE, ""));
+    }
+
+    /** Checks in the background when 6 hours have passed since the last check; tells the parent quietly if there's news. */
     static void checkSoon(Context context) {
+        checkSoon(context, false);
+    }
+
+    /** woke: the wall screen just opened or the screen just woke (checks unless one ran in the last 10 minutes). */
+    static void checkSoon(Context context, boolean woke) {
         Context app = context.getApplicationContext();
-        if (!due(app) || !checking.compareAndSet(false, true)) return;
+        if (!due(app, woke) || !checking.compareAndSet(false, true)) return;
         Thread thread = new Thread(() -> {
             try {
                 check(app);
@@ -131,7 +145,7 @@ final class Updates {
         PendingIntent tap = PendingIntent.getActivity(context, 2, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         manager.notify(2, new android.app.Notification.Builder(context, CHANNEL)
                 .setContentTitle("HomeHub update available")
-                .setContentText("Hold the top-right corner of the screen for 5 seconds (or volume-down for 2), then tap Update.")
+                .setContentText("Tap Update at the top right of the wall screen.")
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentIntent(tap)
                 .setAutoCancel(true)
@@ -139,7 +153,11 @@ final class Updates {
     }
 
     static boolean due(Context context) {
-        return System.currentTimeMillis() - prefs(context).getLong(KEY_CHECKED_AT, 0) > CHECK_EVERY_MS;
+        return due(context, false);
+    }
+
+    static boolean due(Context context, boolean woke) {
+        return UpdateButton.due(System.currentTimeMillis(), prefs(context).getLong(KEY_CHECKED_AT, 0), woke);
     }
 
     /** Reads the version file and remembers what it says. Never downloads the APK. Network thread only. */
@@ -148,11 +166,13 @@ final class Updates {
         long code;
         String name;
         String sha;
+        String release;
         try {
             JSONObject version = new JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
             code = version.getLong("versionCode");
             name = version.optString("versionName", "").replaceAll("[^0-9A-Za-z.\\-]", "");
             sha = version.getString("sha256").toLowerCase(Locale.ROOT);
+            release = UpdateButton.release(version.optString("release", ""));
         } catch (JSONException error) {
             throw new UpdateException("The version file couldn't be read.");
         }
@@ -162,6 +182,7 @@ final class Updates {
                 .putLong(KEY_AVAILABLE_CODE, code)
                 .putString(KEY_AVAILABLE_NAME, name.isEmpty() ? "version " + code : name.length() > 20 ? name.substring(0, 20) : name)
                 .putString(KEY_AVAILABLE_SHA, sha)
+                .putString(KEY_AVAILABLE_RELEASE, release)
                 .apply();
     }
 
@@ -170,6 +191,11 @@ final class Updates {
      * to Android's installer, which asks the parent to approve. Network thread only.
      */
     static void downloadAndInstall(Context context) throws IOException {
+        downloadAndInstall(context, null);
+    }
+
+    /** beforeInstall runs (on this thread) once the download passed every check, just before Android's installer gets it. */
+    static void downloadAndInstall(Context context, Runnable beforeInstall) throws IOException {
         // The latest version file first, so the hash matches the APK being served now.
         check(context);
         if (availableName(context) == null) throw new UpdateException("This is already the newest version.");
@@ -181,6 +207,7 @@ final class Updates {
         try {
             fetch(APK_URL, MAX_APK_BYTES, apk);
             verify(context, apk, expectedSha);
+            if (beforeInstall != null) beforeInstall.run();
             install(context, apk);
         } finally {
             if (!apk.delete()) apk.deleteOnExit();

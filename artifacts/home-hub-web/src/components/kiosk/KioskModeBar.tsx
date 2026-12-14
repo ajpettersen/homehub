@@ -45,7 +45,8 @@ export function KioskModeBar({ exitHint, inHero = false }: {
     // "inline": Home places it itself, in a column with its pills.
     const place = inHero === "inline" ? "" : `absolute right-2 z-10 ${inHero === "top" ? "top-2" : "bottom-2"}`;
     return (
-      <div className={`${place} ${fade}`} aria-hidden={!shown}>
+      // data-wall-corner-avoid: the wall app's Update button keeps clear of it (lib/wallAppCorner.ts).
+      <div className={`${place} ${fade}`} aria-hidden={!shown} data-wall-corner-avoid="">
         <span className="flex flex-col items-end gap-0.5 rounded-2xl bg-black/45 px-3 py-1.5 text-right text-xs font-medium text-white/85 backdrop-blur-md">
           <span className="flex items-center gap-2 uppercase tracking-[0.14em]"><span className="h-1.5 w-1.5 rounded-full bg-white/70" aria-hidden="true" />Kiosk mode</span>
           {exitHint && <span className="text-white/75">Hold the clock to exit</span>}
@@ -58,7 +59,7 @@ export function KioskModeBar({ exitHint, inHero = false }: {
       className={`absolute inset-x-0 top-0 z-40 flex justify-center pt-[max(0.375rem,env(safe-area-inset-top))] ${fade}`}
       aria-hidden={!shown}
     >
-      <span className="flex items-center gap-2 rounded-full bg-black/45 px-3 py-1 text-xs font-medium uppercase tracking-[0.14em] text-white/85 backdrop-blur-md">
+      <span data-wall-corner-avoid="" className="flex items-center gap-2 rounded-full bg-black/45 px-3 py-1 text-xs font-medium uppercase tracking-[0.14em] text-white/85 backdrop-blur-md">
         <span className="h-1.5 w-1.5 rounded-full bg-white/70" aria-hidden="true" />
         Kiosk mode
         {exitHint && <span className="normal-case tracking-normal text-white/75">· hold the clock to exit</span>}
