@@ -138,6 +138,12 @@ export function handleFakeSonos(state) {
     if (url.pathname === "/login/v3/oauth/access" && req.method === "POST") {
       const expected = `Basic ${Buffer.from(`${FAKE_CLIENT_ID}:${FAKE_CLIENT_SECRET}`).toString("base64")}`;
       if (req.headers.authorization !== expected) return send(401, { error: "invalid_client" });
+      // `state.tokenRateLimit`: the next N token requests answer 429 (Sonos limits per client key).
+      if (state.tokenRateLimit > 0) {
+        state.tokenRateLimit -= 1;
+        state.tokenLimited = (state.tokenLimited ?? 0) + 1;
+        return send(429, { error: "rate_limited" }, { "Retry-After": "30" });
+      }
       const form = new URLSearchParams(raw);
       if (form.get("grant_type") === "authorization_code") {
         if (form.get("code") !== "fake-code") return send(400, { error: "invalid_grant" });

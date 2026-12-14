@@ -1,0 +1,86 @@
+// Sonos rate-limiting HomeHub (2026-12-14: 429s, and the wall screen's places had no Sonos rooms):
+// one read serves every screen for STATE_FRESH_MS, a 429 holds every caller off for Sonos's pause,
+// and the rooms never vanish meanwhile (the last good ones, or after a restart the relay's).
+import assert from "node:assert/strict";
+import { STATE_FRESH_MS, forgetSonosCache, getSonosState, reportSpeakerEventsTo, type SpeakerEvent } from "../src/lib/kioskSonos";
+import { relayPoll, resetRelays } from "../src/lib/sonosRelay";
+import type { SonosTokenStore } from "../src/lib/sonosClient";
+import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, startFakeSonos } from "./fake-sonos.mjs";
+
+const SPORT = "RINCON_SPORT01400";
+const SPORT2 = "RINCON_SPORT201400";
+const fakeState = createFakeSonosState([[SPORT, "Sport Court"], [SPORT2, "Sport Court 2"]]);
+const fake = await startFakeSonos({ state: fakeState });
+process.env.SONOS_LOGIN_URL = fake.loginUrl;
+process.env.SONOS_API_URL = fake.apiUrl;
+const config = { clientId: FAKE_CLIENT_ID, clientSecret: FAKE_CLIENT_SECRET, redirectUri: "https://home.test/api/sonos/callback" };
+let row = { refreshToken: "rt-1", sonosHouseholdId: FAKE_HOUSEHOLD, needsReconnect: false };
+const store: SonosTokenStore = {
+  async load() { return { ...row }; },
+  async saveRefreshToken(_h, token) { row = { ...row, refreshToken: token }; },
+  async markNeedsReconnect() {},
+};
+const events: SpeakerEvent[] = [];
+reportSpeakerEventsTo(info => events.push(info));
+const groupReads = () => fakeState.calls.filter((call: string) => call.endsWith("/groups")).length;
+
+try {
+  assert.ok(STATE_FRESH_MS >= 10_000, "a 4 s screen poll is served from the cache");
+
+  // Two screens polling at once: one upstream read.
+  const [a, b] = await Promise.all([getSonosState(41, config, store), getSonosState(41, config, store)]);
+  assert.equal(a.rooms.length, 2);
+  assert.equal(b.rooms.length, 2);
+  for (let i = 0; i < 5; i++) await getSonosState(41, config, store);
+  assert.equal(groupReads(), 1, "one Sonos read for every poll inside the window");
+
+  // 429 after the cache: the last good rooms are kept, and nobody asks Sonos again during the pause.
+  forgetSonosCache(41);
+  // forgetSonosCache also drops the last good rooms, so prime it again first.
+  await getSonosState(41, config, store);
+  const before = groupReads();
+  // Force a fresh read with Sonos rate-limiting.
+  fakeState.rateLimit = 50;
+  const { forgetSonosStateCache } = await import("../src/lib/kioskSonos");
+  forgetSonosStateCache(41);
+  const limited = await getSonosState(41, config, store);
+  assert.equal(limited.error?.problem, "rate_limited");
+  assert.deepEqual(limited.rooms.map(room => room.name).sort(), ["Sport Court", "Sport Court 2"], "rooms don't vanish");
+  const afterFirst = fakeState.calls.length;
+  for (let i = 0; i < 10; i++) await getSonosState(41, config, store);
+  assert.equal(fakeState.calls.length, afterFirst, "held off: no calls to Sonos during its pause");
+  assert.ok(groupReads() - before <= 1);
+  assert.ok(events.some(event => event.event === "sonos_state" && event.outcome === "rate_limited" && event.kept === "last"), "logged with a code");
+  assert.equal(events.filter(event => event.event === "sonos_state").length, 1, "once a minute, not every poll");
+
+  // A restart (nothing kept) while rate limited: the relay's rooms stand in.
+  forgetSonosCache(42);
+  resetRelays();
+  void relayPoll(42, 9, [{ uuid: SPORT, name: "Sport Court" }, { uuid: SPORT2, name: "Sport Court 2" }], [], { waitMs: 1 });
+  fakeState.rateLimit = 50;
+  const cold = await getSonosState(42, config, store);
+  assert.equal(cold.error?.problem, "rate_limited");
+  assert.deepEqual(cold.rooms.map(room => room.id).sort(), [SPORT, SPORT2], "the relay's rooms, by Sonos player id");
+  assert.equal(cold.groups.length, 2);
+
+  // Anything but busy or down (a parent must reconnect) never shows the relay's rooms.
+  forgetSonosCache(43);
+  void relayPoll(43, 10, [{ uuid: SPORT, name: "Sport Court" }], [], { waitMs: 1 });
+  const gone = await getSonosState(43, config, { ...store, async load() { return null; } });
+  assert.equal(gone.error?.problem, "not_connected");
+  assert.deepEqual(gone.rooms, []);
+  // Sonos limits the token endpoint too: a fresh server (no access token yet) that gets 429 on the refresh
+  // pauses that household; polls in the pause send nothing, to Sonos's login or its API.
+  fakeState.rateLimit = 0;
+  fakeState.tokenRateLimit = 5;
+  const callsBefore = fakeState.calls.length;
+  const tokenFail = await getSonosState(44, config, store);
+  assert.equal(tokenFail.error?.problem, "rate_limited");
+  for (let i = 0; i < 10; i++) await getSonosState(44, config, store);
+  assert.equal(fakeState.tokenLimited, 1, "one token request, then held off");
+  assert.equal(fakeState.calls.length, callsBefore, "and no API calls");
+  console.log("sonos-state-limits: ok");
+} finally {
+  resetRelays();
+  await fake.close();
+}

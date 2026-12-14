@@ -35,7 +35,12 @@ import { forgetSonosRooms, rememberSonosRooms } from "./voiceSonosRooms";
 import { forgetHouseholdPick, pickHouseholdWithRooms } from "./sonosHouseholdPick";
 import { relayRooms } from "./sonosRelay";
 
-const STATE_FRESH_MS = 3_000;
+/**
+ * How long one look at Sonos serves every screen and voice in a household. The screens poll every 4 s;
+ * at 3 s nearly every poll was a fresh read (groups, then volume/track/playback per group), and on
+ * 2026-12-14 Sonos answered 429 to HomeHub's calls, connecting included. A command still clears it.
+ */
+export const STATE_FRESH_MS = 12_000;
 /** How long a failed look at Sonos (outage) is reused before trying again. */
 const OUTAGE_HOLD_MS = 20_000;
 const COMMAND_WINDOW_MS = 60_000;
@@ -123,7 +128,7 @@ export interface SonosState {
   groups: SonosGroupState[];
 }
 
-interface CachedState { at: number; value: Promise<SonosState>; failedAt?: number }
+interface CachedState { at: number; value: Promise<SonosState>; failedAt?: number; holdMs?: number }
 const stateCache = new Map<number, CachedState>();
 const lastGood = new Map<number, SonosState>();
 const commandTimes = new Map<number, number[]>();
@@ -200,7 +205,7 @@ async function loadState(householdId: number, session: SonosSession, store: Sono
 export async function getSonosState(householdId: number, config: SonosAppConfig, store: SonosTokenStore): Promise<SonosState & { error: SonosError | null }> {
   let cached = stateCache.get(householdId);
   const stale = !cached
-    || (cached.failedAt === undefined ? Date.now() - cached.at > STATE_FRESH_MS : Date.now() - cached.failedAt > OUTAGE_HOLD_MS);
+    || (cached.failedAt === undefined ? Date.now() - cached.at > STATE_FRESH_MS : Date.now() - cached.failedAt > (cached.holdMs ?? OUTAGE_HOLD_MS));
   if (stale) {
     const value = loadState(householdId, sonosSession(householdId, config, store), store);
     const entry: CachedState = cached = { at: Date.now(), value };
@@ -210,7 +215,11 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
     value.catch(error => {
       if (stateCache.get(householdId) !== entry) return;
       if (error instanceof SonosError && error.problem === "unavailable") entry.failedAt = Date.now();
-      else stateCache.delete(householdId);
+      // Rate limited: nobody asks again until Sonos's own pause (Retry-After) is over.
+      else if (error instanceof SonosError && error.problem === "rate_limited") {
+        entry.failedAt = Date.now();
+        entry.holdMs = Math.max(OUTAGE_HOLD_MS, error.retryAfterMs ?? 0);
+      } else stateCache.delete(householdId);
     });
   }
   try {
@@ -226,9 +235,34 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
     return { ...state, groups, error: null };
   } catch (err) {
     const error = err instanceof SonosError ? err : new SonosError("unavailable", err instanceof Error ? err.message : "Sonos request failed");
-    const keep = error.problem === "unavailable" || error.problem === "rate_limited" ? lastGood.get(householdId) : undefined;
-    return { rooms: keep?.rooms ?? [], groups: mergeRelayGroups(keep?.groups ?? [], relayGroups(householdId)), error };
+    const passing = error.problem === "unavailable" || error.problem === "rate_limited";
+    const keep = passing ? lastGood.get(householdId) : undefined;
+    // Nothing kept (the server just restarted): the rooms the wall screen app's relay found at home, so
+    // places never vanish while Sonos is busy. Their ids are the same Sonos player ids the cloud uses.
+    const fallback = !keep && passing ? relayRoomsAsState(householdId) : null;
+    noteStateFailure(householdId, error.problem, keep ? "last" : fallback?.rooms.length ? "relay" : "none");
+    const base = keep ?? fallback ?? { rooms: [], groups: [] };
+    return { rooms: base.rooms, groups: mergeRelayGroups(base.groups, relayGroups(householdId)), error };
   }
+}
+
+/** The relay's rooms as Sonos rooms, each on its own and idle (all that is known); shared with voice. */
+export function relayRoomsAsState(householdId: number): SonosState {
+  const rooms = relayRooms(householdId);
+  return {
+    rooms: rooms.map(room => ({ id: room.uuid, name: room.name, groupId: room.uuid })),
+    groups: rooms.map(room => ({ id: room.uuid, name: room.name, coordinatorId: room.uuid, roomIds: [room.uuid], playback: "idle" as const, volume: null, nowPlaying: null, playModes: null })),
+  };
+}
+
+/** One log line a minute per household and problem when Sonos can't be read: codes only. */
+const failureNoted = new Map<string, number>();
+function noteStateFailure(householdId: number, problem: string, kept: "last" | "relay" | "none"): void {
+  const key = `${householdId}:${problem}`;
+  const now = Date.now();
+  if (now - (failureNoted.get(key) ?? 0) < 60_000) return;
+  failureNoted.set(key, now);
+  reportSpeakerEvent({ event: "sonos_state", householdId, outcome: problem, kept });
 }
 
 /** Rooms whose names appear in `text` (e.g. "the kitchen and the basement"), longest names first. */
