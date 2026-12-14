@@ -161,7 +161,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       </AccordionSection>
     ) },
   { id: "people", group: "family", title: "People & babysitter info", description: "Neighbours, babysitters and what a sitter needs to know",
-    keywords: ["neighbors", "neighbours", "babysitter", "contacts", "phone numbers"], icon: Contact, show: tabVisible("people"), href: "/people", legacy: ["people"], searchOnly: true },
+    keywords: ["neighbors", "neighbours", "babysitter", "contacts", "phone numbers"], icon: Contact, show: tabVisible("people"), href: "/people", legacy: ["people"], searchOnly: true, movedTo: "People" },
 
   // ── Kids
   { id: "routines", group: "kids", title: "Routines", description: "Morning, after-school and bedtime steps, ticked off at the wall screen",

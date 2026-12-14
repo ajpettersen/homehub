@@ -739,18 +739,17 @@ export default function People() {
       </div>
     );
   }
-  if (loadingPeople) {
-    return <PageSkeleton label="Loading people…" className="mx-auto max-w-5xl"><HeadingBones /><div className="grid gap-4 sm:grid-cols-2">{[0, 1, 2, 3].map(index => <CardBones key={index} lines={2} />)}</div></PageSkeleton>;
-  }
-  if (isPeopleError) {
-    return (
-      <div className="mx-auto max-w-5xl text-center py-20">
-        <h1 className="font-serif text-3xl font-bold text-destructive">Something went wrong</h1>
-        <p className="mt-2 text-muted-foreground">{(peopleErrorObj as Error)?.message || "Unable to load people"}</p>
-        <button onClick={() => { void refetchPeople(); }} className="mt-4 rounded-xl bg-primary px-4 py-2 font-bold text-primary-foreground">Try again</button>
-      </div>
-    );
-  }
+  // Contacts load per home, so a household with no home yet can't list them; "Your family"
+  // (members and colours) doesn't need them, so it never waits on them.
+  const peopleNotReady = loadingPeople ? (
+    <PageSkeleton label="Loading people…"><div className="grid gap-4 sm:grid-cols-2">{[0, 1, 2, 3].map(index => <CardBones key={index} lines={2} />)}</div></PageSkeleton>
+  ) : isPeopleError ? (
+    <div className="py-16 text-center">
+      <h2 className="font-serif text-2xl font-bold text-destructive">Something went wrong</h2>
+      <p className="mt-2 text-muted-foreground">{(peopleErrorObj as Error)?.message || "Unable to load people"}</p>
+      <button onClick={() => { void refetchPeople(); }} className="mt-4 rounded-xl bg-primary px-4 py-2 font-bold text-primary-foreground">Try again</button>
+    </div>
+  ) : null;
 
   const showDirectory = preferences.tabs.people.layout === "compact";
   const renderPeople = (list: Person[]) => showDirectory ? (
@@ -810,7 +809,7 @@ export default function People() {
         </div>
       </header>
 
-      {view === "babysitter" ? (
+      {view !== "family" && peopleNotReady ? peopleNotReady : view === "babysitter" ? (
         <BabysitterInfoEditor people={people} />
       ) : view === "family" ? (
         // Who's in the family and their colours (moved here from Settings, which keeps a link).

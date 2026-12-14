@@ -99,7 +99,7 @@ export function AppearanceAndTabsSection() {
     { key: "tasks", label: "Tasks", description: "Shared household lists and projects." },
     { key: "properties", label: "Maintenance", description: "Recurring upkeep for each of your properties." },
     { key: "workouts", label: "Workouts", description: "Family exercise plans and progress." },
-    { key: "people", label: "People", description: "Friends, neighbors, and contractors, opened from Settings." },
+    { key: "people", label: "People", description: "Your family, friends, neighbors and babysitter info." },
   ];
 
   const toggleTab = async (tabKey: HomeHubWebTab) => {
@@ -124,7 +124,7 @@ export function AppearanceAndTabsSection() {
       >
         <div className="space-y-5">
           <p className="text-sm text-muted-foreground">
-            Colours for the whole household: the app on every device and the wall screen. Each theme comes with matching person colours you can hand out under Family colours.
+            Colours for the whole household: the app on every device and the wall screen. Each theme comes with matching person colours you can hand out under People → Your family → Family colours.
           </p>
           {([["pastel", "Bright pastels"], ["calm", "Calm"]] as const).map(([mood, heading]) => (
             <div key={mood}>
