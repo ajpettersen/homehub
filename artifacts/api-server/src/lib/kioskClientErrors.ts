@@ -13,7 +13,7 @@ export const CLIENT_ERROR_WINDOW_MS = 60 * 60 * 1000;
 export const CLIENT_ERROR_MAX_PER_HOUSEHOLD = 10;
 export const CLIENT_ERROR_MAX_SERVER_WIDE = 60;
 
-const SOURCES = ["tab", "error", "rejection"] as const;
+const SOURCES = ["tab", "error", "rejection", "bridge"] as const;
 const LIMITS = { tab: 24, name: 60, message: 240, stackLine: 160, stackLines: 8, build: 40 };
 
 export interface ClientErrorReport {
