@@ -3,6 +3,7 @@
 // autoplay setting), so `unlockKioskAudio` runs on every tap.
 
 import { TIMER_ALARM_DEFAULTS, type TimerAlarmSound, type TimerAlarmVolume } from "@/lib/kioskTimerAlarm";
+import { noteSpeechVoice, rememberSpeech, rememberedSpeech } from "@/lib/kioskSpeechMemory";
 
 let context: AudioContext | null = null;
 
@@ -233,6 +234,11 @@ export function stopTimerAlarmPreview(): void {
 // Longer than the server's own limits (moderation, then up to 10 s of speech), so it never pays for audio nobody waits for.
 const SERVER_SPEECH_TIMEOUT_MS = 15_000;
 let speechQueue: Promise<void> = Promise.resolve();
+/** Parts played from the screen's own copy since the page loaded (sent with /command's timings). */
+let keptPlays = 0;
+export function kioskKeptSpeechPlays(): number {
+  return keptPlays;
+}
 
 /** One queued line. `owner` lets the voice sheet drop its own reply without touching a reminder. */
 type Line = { text: string; parts: string[]; owner: string | null; cancelled: boolean; deviceOnly?: boolean; onFirstSound?: (at: number) => void };
@@ -316,6 +322,12 @@ interface StreamedPart {
 }
 
 function streamPart(text: string): StreamedPart {
+  // Said before in this voice (lib/kioskSpeechMemory.ts): play it at once.
+  const kept = rememberedSpeech(text);
+  if (kept) {
+    keptPlays++;
+    return { pieces: [...kept], finished: true, ok: true, wake: () => undefined };
+  }
   const part: StreamedPart = { pieces: [], finished: false, ok: true, wake: () => undefined };
   const controller = new AbortController();
   currentFetches.add(controller);
@@ -337,6 +349,11 @@ function streamPart(text: string): StreamedPart {
         signal: controller.signal,
       });
       if (!response.ok || !response.body) return done(false);
+      const voice = response.headers.get("X-Speech-Voice");
+      noteSpeechVoice(voice);
+      // Only a line the server sent whole (made and checked before) is kept: a
+      // stream can stop early, and a cut-off line must never be replayed.
+      const whole = response.headers.get("X-Speech-Whole") === "1";
       const reader = response.body.getReader();
       let carry: number | null = null; // an odd byte left over from the last piece
       for (;;) {
@@ -361,6 +378,7 @@ function streamPart(text: string): StreamedPart {
         part.pieces.push(samples);
         part.wake();
       }
+      if (whole) rememberSpeech(text, voice, part.pieces.slice());
       done(true);
     } catch {
       done(false);

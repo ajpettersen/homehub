@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
-import { kioskAudioLocked, kioskMakingSound, playChime, speak, stopSpeaking } from "@/lib/kioskAudio";
+import { kioskAudioLocked, kioskKeptSpeechPlays, kioskMakingSound, playChime, speak, stopSpeaking } from "@/lib/kioskAudio";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
@@ -442,6 +442,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     // How big the clip was (Opus is about a tenth of WAV): a number only, for the /command log.
     timing.current.clipKb = Math.round(blob.size / 102.4) / 10;
     timing.current.opus = blob.type === "audio/ogg" ? 1 : 0;
+    // Lines said from the screen's own copy since the page loaded (lib/kioskSpeechMemory.ts).
+    timing.current.keptSpeech = kioskKeptSpeechPlays();
     let actions: VoiceAction[] = [];
     try {
       // An early transcription of this same clip (nothing was said after it) is used as is.

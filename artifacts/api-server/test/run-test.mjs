@@ -56,6 +56,7 @@ const allowedTests = new Set([
     "voice-brain-live.test.ts",
     "voice-lookups.test.ts",
     "voice-speech.test.ts",
+    "voice-own-lines.test.ts",
     "voice-duck.test.ts",
     "wake-word.test.ts",
     "kiosk-background.test.ts",

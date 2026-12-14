@@ -841,6 +841,25 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   joins it. The shared call stops when every screen waiting on it gives up,
   or after 6 s if none asked. Lines the server didn't write are moderated
   before anything is made. On any failure the tablet's own voice says it.
+  **Fixed confirmations skip moderation** (`isOwnLine`, `lib/voiceOwnLines.ts`,
+  test `test:voice-own-lines`): exact shapes of the server's own wording
+  plus numbers ("Paused.", "Volume 4.", "Timer set for 10 minutes.", "It's
+  5:30 PM.", "Today is Monday, December 14th."). A timer label, a name or
+  any household text never fits one, so those are moderated as before. Keep
+  the shapes that strict. Timer starts are spoken ahead too (checks and
+  cancels aren't: the screen rewords them). Measured with the fake OpenAI
+  (2026-12-14): a timer's first sound went from 835 ms after `/command` to
+  663 ms with moderation taking 150 ms, and from 1,590 to 660 ms with it
+  taking 900 ms (production has seen 1.26 s). Time and date went from 905 to
+  660 ms when moderation was slow.
+  **The screen keeps lines it has said** (`lib/kioskSpeechMemory.ts`, test
+  `test:kiosk-speech-memory`): short parts (≤ 60 characters, 40 lines,
+  about 80 s of sound, an hour), memory only, played again without asking
+  the server. Only parts `/speak-stream` sent whole (`X-Speech-Whole`: from
+  the server's cache, so complete and already checked) are kept, never a
+  stream that could have stopped early, and all are dropped when
+  `X-Speech-Voice` names another voice. The server's cache is wiped by every
+  deploy; this isn't. `/command` logs `keptSpeech` (how many so far).
   The voice is asked to sound warm and conversational, at speed 1.1
   (`SPEECH_SPEED`). Its WebSocket must always have an `error` listener: an
   unhandled one crashes the whole server. The SDK always connects with

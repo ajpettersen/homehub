@@ -9,14 +9,18 @@
 //   node dev/voice-turn-sim.mjs [tries…]     e.g. node dev/voice-turn-sim.mjs 1 2
 //   SIM_BASE_MS=4000 node dev/voice-turn-sim.mjs 1 2   (OpenAI having a slow moment)
 //   SIM_UPLINK_KBPS=45 SIM_FORMAT=wav|opus node dev/voice-turn-sim.mjs 1 2   (the upload too)
+//   SIM_CHECK_MS=250 SIM_SILENCE_MS=700 SIM_SHORT_SILENCE_MS=1000 …   (other end-of-turn waits than the screen's)
+// 2026-12-14, SIM_BASE_MS=450 opus over 45 KB/s: the early try at 250 ms instead of 350 had the words
+// ~110 ms sooner but cut twice as many turns short (15 against 7 of 80), so it stays at 350.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { EARLY_CHECK_MS, EARLY_MIN_SPEECH_MS, speechGate, turnEnd } from "../src/lib/kioskTurn.ts";
+import { EARLY_CHECK_MS as CHECK_MS, EARLY_MIN_SPEECH_MS, speechGate, turnEnd } from "../src/lib/kioskTurn.ts";
+const EARLY_CHECK_MS = Number(process.env.SIM_CHECK_MS ?? CHECK_MS);
 
 const R = 48000;
 const CHUNK_MS = 20;
-const SILENCE_STOP_MS = 800, EARLY_SILENCE_STOP_MS = 1200, EARLY_SPEECH_MS = 1200, UNFINISHED_SILENCE_MS = 1600;
+const SILENCE_STOP_MS = Number(process.env.SIM_SILENCE_MS ?? 800), EARLY_SILENCE_STOP_MS = Number(process.env.SIM_SHORT_SILENCE_MS ?? 1200), EARLY_SPEECH_MS = 1200, UNFINISHED_SILENCE_MS = 1600;
 // SIM_BASE_MS: OpenAI's fixed part (about 1000 ms usually; 4000 for a slow moment like 2026-12-13 21:00).
 const transcribeMs = seconds => Number(process.env.SIM_BASE_MS ?? 1000) + 150 * seconds;
 // The upload, one at a time over the tablet's Wi-Fi uplink (SIM_UPLINK_KBPS, kilobytes a second;
