@@ -527,7 +527,11 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   cache reads, fails only on safety, and lists judgement calls as
   "differs"), then set `VOICE_BRAIN=claude`. Compare `modelMs` on the
   "Wall screen voice AI" log line before and after (OpenAI's AI round was
-  ~1.45 s typical, 1.2–2.7 s). To undo, remove `VOICE_BRAIN`.
+  ~1.45 s typical, 1.2–2.7 s). A round that thinks long enough to pass
+  the 6 s round timeout falls back like any failed AI step, so watch for
+  those too. Worst case per request is 3 rounds of 2,000 output tokens
+  (about a third of a cent on Haiku; the daily caps still bound the total).
+  To undo, remove `VOICE_BRAIN`.
 - Follow-ups ("make it 15") use the last two exchanges, kept only in the
   server's memory for two minutes, never in the database or logs.
 - **Speed.** The household data the AI step reads (calendar, Spotify, Sonos,

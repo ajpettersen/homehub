@@ -7,8 +7,9 @@
 // (about a dozen Haiku requests). Never prints the key. Moderation, actions,
 // reads and lookups are fakes: only the model rounds are real.
 //
-// Hard failures are safety ones (an action that wasn't asked for, a refusal
-// or cut-off round that acted, a failed request). Model judgement calls (the
+// Hard failures: an action that wasn't asked for, or a failed request.
+// (That a refused or cut-off round never acts is checked with fakes in
+// test:voice-brain-parity; a live model can't be made to refuse on cue.) Model judgement calls (the
 // kind of reply, expects_reply) are reported as "differs" for a person to
 // read, since a live model isn't deterministic. Prints each round's time and
 // tokens, including whether the cached tools + system prompt were read.

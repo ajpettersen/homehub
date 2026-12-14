@@ -264,13 +264,13 @@ const cases: Case[] = [
     expect: { type: "not_for_me", reply: "" },
   },
   {
-    name: "claude: plain words after an action report it (not a general answer)",
+    name: "claude: plain words after a failed action: the result is said, not the model's words",
     heard: "pause the music",
     claudeOnly: true,
     context: { generalQuestions: false },
     actionResults: { "music.control": { ok: false, result: "Couldn't pause." } },
     rounds: [{ calls: [call("music_control", { command: "pause", speaker: null })] }, { text: "I couldn't pause it." }],
-    expect: { type: "answer", reply: "I couldn't pause it.", general: false, actions: [] },
+    expect: { type: "answer", reply: "Couldn't pause.", general: false, actions: [] },
   },
   {
     name: "claude: plain words after a read are a household answer",
