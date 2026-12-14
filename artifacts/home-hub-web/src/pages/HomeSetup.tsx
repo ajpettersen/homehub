@@ -48,7 +48,7 @@ export default function HomeSetup() {
   if (part === "home") {
     if (!status.homes.length) {
       return <Message title="Add your home first" body="Quick setup asks about a home you've added. Add one in Settings, then come back."
-        action={<Link href={settingsLink("account", "properties")} className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Open Settings</Link>} />;
+        action={<Link href={settingsLink("connections", "properties")} className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Open Settings</Link>} />;
     }
     return <HomeFlow status={status} />;
   }
