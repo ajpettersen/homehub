@@ -71,14 +71,26 @@ export function parseNews(raw: unknown, league: TickerLeague): NewsItem[] {
   return found;
 }
 
-/** The leagues to read: the household's teams', in their order, at most three; the NFL when none. */
-export function newsLeagues(teams: TickerTeam[]): TickerLeague[] {
+/**
+ * The leagues to read: the household's teams', at most three, those in season
+ * first (a team with a game within ACTIVE_DAYS, from the ticker's cached games),
+ * otherwise in the teams' order; the NFL when there are none.
+ */
+export function newsLeagues(teams: TickerTeam[], inSeason: ReadonlySet<string> = new Set()): TickerLeague[] {
   const leagues: TickerLeague[] = [];
   for (const team of teams) {
     const league = team.league as TickerLeague;
     if (TICKER_LEAGUES[league] && !leagues.includes(league)) leagues.push(league);
   }
-  return (leagues.length ? leagues : ["nfl" as const]).slice(0, NEWS_LEAGUES_MAX);
+  const ordered = [...leagues.filter(league => inSeason.has(league)), ...leagues.filter(league => !inSeason.has(league))];
+  return (ordered.length ? ordered : ["nfl" as const]).slice(0, NEWS_LEAGUES_MAX);
+}
+
+export const ACTIVE_DAYS = 10;
+
+/** The leagues with a followed team's game within ACTIVE_DAYS of now. */
+export function leaguesInSeason(games: Array<{ team: TickerTeam; game: { start: number } }>, now = Date.now()): Set<string> {
+  return new Set(games.filter(({ game }) => Math.abs(game.start - now) <= ACTIVE_DAYS * 86_400_000).map(({ team }) => team.league));
 }
 
 /** Takes turns between leagues, so the top five aren't all one sport. */
@@ -137,10 +149,10 @@ async function leagueNews(league: TickerLeague, moderate: Moderator, fetchNews: 
 /** The household's top five headlines. Never throws: empty when ESPN or moderation can't answer. */
 export async function sportsNews(
   teams: TickerTeam[],
-  options: { moderate?: Moderator; fetchNews?: (path: string) => Promise<unknown | null> } = {},
+  options: { moderate?: Moderator; fetchNews?: (path: string) => Promise<unknown | null>; inSeason?: ReadonlySet<string> } = {},
 ): Promise<NewsItem[]> {
   const moderate = options.moderate ?? moderateScreenText;
   const fetchNews = options.fetchNews ?? (path => espnJsonOrNull(path, NEWS_MAX_BYTES));
-  const lists = await Promise.all(newsLeagues(teams).map(league => leagueNews(league, moderate, fetchNews).catch(() => [])));
+  const lists = await Promise.all(newsLeagues(teams, options.inSeason).map(league => leagueNews(league, moderate, fetchNews).catch(() => [])));
   return mixNews(lists);
 }

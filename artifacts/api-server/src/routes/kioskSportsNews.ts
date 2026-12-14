@@ -1,8 +1,9 @@
 import { Router } from "express";
 
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
-import { sportsNews } from "../lib/kioskSportsNews";
+import { leaguesInSeason, sportsNews } from "../lib/kioskSportsNews";
 import { getTickerSettings } from "../lib/kioskTickerSettings";
+import { followedGames } from "../lib/kioskTickerSports";
 
 // GET /api/kiosk/sports-news: the School morning screen's "Sports news" card
 // (lib/kioskSportsNews.ts). Read-only, the kitchen screen only, words only.
@@ -19,7 +20,9 @@ router.get("/kiosk/sports-news", requireKioskPairing, async (req, res) => {
       res.json({ available: false, items: [] });
       return;
     }
-    const items = await sportsNews(settings.teams);
+    // The ticker's cached games say which leagues are in season (an ESPN problem just means none are).
+    const games = await followedGames(settings.teams).catch(() => []);
+    const items = await sportsNews(settings.teams, { inSeason: leaguesInSeason(games) });
     res.json({ available: true, items });
   } catch (err) {
     req.log.warn({ err: { name: (err as Error)?.name } }, "Wall screen sports news failed");

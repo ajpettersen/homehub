@@ -23,7 +23,7 @@ import {
   type LocalNow,
 } from "../src/lib/kioskTicker";
 import { MORNING_ENDS_HOUR, gameItem, inTickerWindow, parseTeamGame, ttlFor, LIVE_TTL_MS, QUIET_TTL_MS } from "../src/lib/kioskTickerSports";
-import { NEWS_ITEMS, mixNews, newsLeagues, parseNews, resetSportsNews, sportsNews } from "../src/lib/kioskSportsNews";
+import { NEWS_ITEMS, leaguesInSeason, mixNews, newsLeagues, parseNews, resetSportsNews, sportsNews } from "../src/lib/kioskSportsNews";
 import { FACTS, JOKES, factOfTheDay, funItems, jokeOfTheDay, kidSafeCandidates, onThisDayFor, resetOnThisDay } from "../src/lib/kioskTickerFun";
 
 const at = (date: string, hour: number): LocalNow => ({ date, hour, weekday: new Date(`${date}T00:00:00Z`).getUTCDay(), ms: Date.parse(`${date}T${String(hour).padStart(2, "0")}:00:00Z`) });
@@ -356,6 +356,16 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
 
   assert.deepEqual(newsLeagues([{ league: "nhl", id: "30", name: "Wild" }, { league: "nhl", id: "1", name: "x" }, { league: "nfl", id: "16", name: "Vikings" }]), ["nhl", "nfl"]);
   assert.deepEqual(newsLeagues([]), ["nfl"]);
+  // In-season leagues first.
+  const four = [{ league: "nfl", id: "16", name: "a" }, { league: "nhl", id: "30", name: "b" }, { league: "mlb", id: "9", name: "c" }, { league: "nba", id: "16", name: "d" }];
+  assert.deepEqual(newsLeagues(four), ["nfl", "nhl", "mlb"]);
+  const nowMs = Date.parse("2026-12-14T12:00Z");
+  const inSeason = leaguesInSeason([
+    { team: four[0], game: { start: nowMs - 2 * 86_400_000 } }, { team: four[3], game: { start: nowMs + 86_400_000 } },
+    { team: four[2], game: { start: nowMs - 70 * 86_400_000 } },
+  ], nowMs);
+  assert.deepEqual([...inSeason].sort(), ["nba", "nfl"]);
+  assert.deepEqual(newsLeagues(four, inSeason), ["nfl", "nba", "nhl"]);
   assert.equal(newsLeagues(DEFAULT_TEAMS).length <= 3, true);
 
   const a = (h: string) => ({ id: h, league: "NFL", icon: "football" as const, headline: h, description: null });

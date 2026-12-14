@@ -630,6 +630,8 @@ const FORECAST_MIN_WIDTH = 400;
 const HERO_SIDE_BY_SIDE_MIN_WIDTH = 560;
 /** The hero height that fits two rows of pills plus the "Kiosk mode" label in its corner (48 + 8 + 48 + 8 + 28, py-2); its "hold the clock" line adds 16. */
 const HERO_CORNER_THREE_ROWS = 156;
+/** Two pills, the Radar button and the label one under another (48 + 8 + 48 + 8 + 48 + 8 + 28, py-2). */
+const HERO_CORNER_FOUR_ROWS = 212;
 
 /** Width and height of an element, kept current. */
 function useSize<T extends HTMLElement>(): [React.RefObject<T | null>, { width: number; height: number }] {
@@ -736,9 +738,12 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false, pills }: {
   // (two 48 px rows and their gap fill 104 of the 108 px, hence the slimmer padding).
   const short = !stacked && height !== undefined && height < HERO_CORNER_THREE_ROWS + (canExit ? 16 : 0);
   const radarInCorner = !stacked && !!(label || pills) && !!weather?.radar;
+  // A hero tall enough for every corner item one under another (two pills, the Radar button, the label) stacks them:
+  // a wrapping row is as wide as its items side by side, which took the clock's width (2026-12-14, the bigger clock).
+  const column = !stacked && !short && height !== undefined && height >= HERO_CORNER_FOUR_ROWS;
   const corner = (label || pills) && (
-    // Beside the clock the hero is short, so its items wrap into rows (width for height) rather than one tall column.
-    <div className={`z-20 flex max-w-[45%] shrink-0 gap-2 ${short ? "py-0.5" : "py-2"} ${atTop ? "flex-col items-end self-start" : short ? "flex-wrap content-start items-start justify-end self-stretch" : "flex-wrap content-end items-end justify-end self-stretch"}`}>
+    // Beside the clock a short hero's items wrap into rows (width for height) rather than one tall column.
+    <div className={`z-20 flex max-w-[45%] shrink-0 gap-2 ${short ? "py-0.5" : "py-2"} ${atTop ? "flex-col items-end self-start" : column ? "flex-col items-end justify-end self-stretch" : short ? "flex-wrap content-start items-start justify-end self-stretch" : "flex-wrap content-end items-end justify-end self-stretch"}`}>
       {atTop ? <>{label}{pills}</> : short ? <>{pills}{radarInCorner && <KioskRadarButton show />}{label}</> : <>{radarInCorner && <KioskRadarButton show />}{pills}{label}</>}
     </div>
   );
@@ -755,7 +760,7 @@ function HomeHero({ summary, now, stacked, height, modeLabel = false, pills }: {
   // The Radar button (fixed, ~114 px) beside the temperature takes width the clock would use: without the
   // extra cap, "12:58 PM" and "-12°" on a 1280×600 window ran the clock under the weather.
   const radarWidth = weather?.radar && !radarInCorner ? "calc(26cqw - 3rem), " : "";
-  const clock = stacked ? "min(47cqh, 30cqw, 9rem)" : `min(55cqh, ${weather ? 24 : 30}cqw, ${radarWidth}10rem)`;
+  const clock = stacked ? "min(50cqh, 33cqw, 11rem)" : `min(58cqh, ${weather ? 27 : 33}cqw, ${radarWidth}12rem)`;
   const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   // When pills or the weather leave the clock little width, "Mon, Dec 14" rather than "Monday, December …".
   const shortDate = now.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
