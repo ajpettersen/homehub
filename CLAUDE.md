@@ -1464,7 +1464,13 @@ Things to know:
   and found the rooms (`how: "relay"`); it falls back to the cloud only when
   the play never reached the relay (`relay_offline` / `relay_not_sent`),
   never after a timeout (no double play). Room names said on screen come from
-  the Sonos account, not the relay. The APK's release key lives outside git
+  the Sonos account, not the relay, except while the Sonos cloud is busy or
+  down and no rooms are cached: then the wall screen and voice use the
+  relay's rooms as places (cleaned in `cleanRelayRooms`: no markup, links or
+  addresses; project manager approved 2026-12-14, PR #200). Sonos reads are
+  shared per household for 12 s and a 429 pauses the household for its
+  Retry-After (`test:sonos-state-limits`); a stored Sonos system counts as
+  gone only after two looks 3+ minutes apart (#201). The APK's release key lives outside git
   (`~/.homehub-keys/` on the owner's Mac, GitHub secrets
   `WALL_APP_KEYSTORE_B64` / `_PASSWORD`): this repo is public. Tests:
   `test:sonos-relay`, `test:sonos-ready`.
