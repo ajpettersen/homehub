@@ -53,7 +53,7 @@ export function WallScreenWeatherEffectsSection() {
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         While it's snowing or raining at home right now, a few soft flakes or thin streaks fall behind the cards on the wall
-        screen's Home. They stop when the tablet is warm, at night they're fewer, and screens set to reduce motion never show them.
+        screen's Home. They stop when the tablet is warm and under the night clock, there are fewer in dark mode, and screens set to reduce motion never show them.
       </p>
       <label className="flex items-center gap-3 text-sm font-semibold">
         <input type="checkbox" className="h-5 w-5 accent-primary" checked={enabled} disabled={busy}

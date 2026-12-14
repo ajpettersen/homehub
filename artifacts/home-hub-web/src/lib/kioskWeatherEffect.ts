@@ -13,6 +13,6 @@ export function weatherEffectFor(code: number | null | undefined): WeatherEffect
 
 /** How many to draw: a few dozen, fewer in the dark. */
 export function effectCount(kind: WeatherEffectKind, dark: boolean): number {
-  const base = kind === "snow" ? 36 : 44;
+  const base = kind === "snow" ? 36 : 32;
   return dark ? Math.round(base * 0.55) : base;
 }

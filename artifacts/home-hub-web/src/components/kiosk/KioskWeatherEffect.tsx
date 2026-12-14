@@ -83,7 +83,7 @@ export function WeatherEffect({ code, enabled, dark }: { code: number | null | u
             left: `${piece.left}%`,
             width: 1.5, height: 26 + piece.size * 22,
             opacity: dark ? 0.25 : 0.45,
-            animation: `hh-rain-fall ${1.6 + piece.speed * 1.2}s linear ${-piece.delay * 3}s infinite`,
+            animation: `hh-rain-fall ${2.8 + piece.speed * 1.6}s linear ${-piece.delay * 4.4}s infinite`,
             willChange: "transform",
           }} />
       ))}
