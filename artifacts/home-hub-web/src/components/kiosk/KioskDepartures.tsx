@@ -82,8 +82,12 @@ function useSecondTick(on: boolean): Date {
  * screen's root. `now` is the screen's slower clock: it wakes this up near a
  * window, then it ticks every second on its own.
  */
-export function DepartureTakeover({ departures, today, now, compact = false }: {
-  departures: KioskDeparture[]; today: string; now: Date; compact?: boolean;
+/**
+ * `covered`: something on screen already counts down to the same departure (the School morning view),
+ * so the chime and the spoken line still happen but the full-screen countdown stays hidden.
+ */
+export function DepartureTakeover({ departures, today, now, compact = false, covered = false }: {
+  departures: KioskDeparture[]; today: string; now: Date; compact?: boolean; covered?: boolean;
 }) {
   // Wake a minute before a window opens, so the opening line isn't missed between slow ticks.
   const near = departures.some(departure => !!activeDeparture([{ ...departure, windowMinutes: departure.windowMinutes + 1 }], now));
@@ -115,7 +119,7 @@ export function DepartureTakeover({ departures, today, now, compact = false }: {
     return () => window.removeEventListener(DEPARTURE_REOPEN_EVENT, reopen);
   }, [today]);
 
-  if (!active || dismissed) return null;
+  if (!active || dismissed || covered) return null;
   return <TakeoverView active={active} compact={compact} onClose={() => setDismissed(today, active.key, true)} />;
 }
 

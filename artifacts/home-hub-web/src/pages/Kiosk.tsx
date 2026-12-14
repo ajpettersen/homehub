@@ -1219,7 +1219,8 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     // Each card ends at its last row; the rest of each column is photo.
     const columnWidth = width >= HOME_WIDE_SPLIT_MIN_WIDTH ? (width - HOME_GAP) * 5 / 11 : (width - HOME_GAP) / 2;
     const fold = !fullForecast || columnWidth < FORECAST_MIN_WIDTH;
-    heroHeight = compact ? heroMin : Math.max(HERO_WIDE, Math.round(contentHeight * (fold ? HERO_WIDE_FOLDED_SHARE : HERO_WIDE_SHARE)));
+    // A pill beside the clock needs a little more height than the bare clock (it clipped the countdown line by 4 px at 1024×768).
+    heroHeight = compact ? heroMin : Math.max(HERO_WIDE + (pillList.length > 0 ? 24 : 0), Math.round(contentHeight * (fold ? HERO_WIDE_FOLDED_SHARE : HERO_WIDE_SHARE)));
     let left = contentHeight - heroHeight - (rowInColumn && !tileOnRight ? rowTileHeight + HOME_GAP : 0);
     // The forecast (while it matters) only if Today still gets its short list under it.
     showForecast = !fold && left >= forecastHeight + HOME_GAP + todayMin + HOME_GAP;
@@ -2142,8 +2143,9 @@ export default function Kiosk() {
   }, []);
   /** A tab button: another tab opens; the tab you're on goes back to its top view (a sub-view is never a trap). */
   const selectTab = (id: Tab) => {
-    // The Home button always means Home: it leaves the School morning view for the day (Home's tile brings it back).
-    if (id === "home" && morningShowing) leaveMorning();
+    // From another tab, Home goes back to the School morning view while it's on; on the view itself, the
+    // Home button means Home: it leaves the view for the day (Home's tile brings it back).
+    if (id === "home" && tab === "home" && morningShowing) leaveMorning();
     const next = tapTab({ tab, reset: tabReset }, id);
     if (next.sameTab) {
       if (id === "kids") setKidsSection("chores");
@@ -2285,7 +2287,8 @@ export default function Kiosk() {
   if (state.kind === "error") return <Notice title="Can't reach HomeHub"><p>{state.message}. Trying again in a minute.</p></Notice>;
 
   const hour = now.getHours();
-  const isNight = hour >= 22 || hour < 6;
+  // The School morning view can start before 6 (an early Hatch wake): it wins over the night clock.
+  const isNight = (hour >= 22 || hour < 6) && !morningShowing;
   // A reminder or timer wakes the screen up, even at night.
   // So does talking to it: the clock never takes over mid-sentence.
   // During the picture frame's scheduled hours the frame replaces the night clock.
@@ -2418,7 +2421,7 @@ export default function Kiosk() {
       )}
       {/* Timers are started by voice (or a cooking step); when one runs out it takes over whatever tab is showing. */}
       {/* The bus countdown (z-[45]) sits under a ringing timer and the PIN pad (z-50) and the camera view. */}
-      <DepartureTakeover departures={summary.departures ?? []} today={summary.today} now={now} compact={shape.compact} />
+      <DepartureTakeover departures={summary.departures ?? []} today={summary.today} now={now} compact={shape.compact} covered={tab === "home" && morningShowing} />
       <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} alarm={timerAlarm} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />

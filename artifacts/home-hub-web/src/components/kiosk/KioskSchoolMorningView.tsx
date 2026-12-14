@@ -154,7 +154,7 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
   const routinesCard = <MorningRoutinesCard routines={props.routines} glass={glass} compact={compact} />;
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden pt-3" style={{ gap: size.gap }} aria-label="School morning">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden pt-3" style={{ gap: size.gap }} aria-label="School morning view">
       {header}
       {wide ? (
         <div className="flex min-h-0 flex-1" style={{ gap: size.gap }}>
@@ -207,7 +207,7 @@ function MorningCountdown({ morning, glass, compact, height }: { morning: Mornin
           <span className="shrink-0 text-muted-foreground">· {gone ? "left at" : "leaves"} {clockText(departure.time)}</span>
         </p>
         <p className={`truncate font-bold leading-none tabular-nums ${soon || gone ? "text-amber-700 dark:text-amber-300" : ""} ${compact ? "text-6xl" : "text-8xl"}`}>
-          {morningCountdownText(msLeft)}
+          {msLeft < -60_000 ? "Gone" : morningCountdownText(msLeft)}
         </p>
         <p className={`mt-1 flex min-w-0 items-center gap-2 truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>
           {people.slice(0, 4).map(person => (
