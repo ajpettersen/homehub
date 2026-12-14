@@ -485,8 +485,11 @@ they print it on the home printer (`lib/coloringPages.ts`,
 ## News ticker (wall screen → Home)
 
 A one-line strip at the top of Home (first in the top band, above the "now"
-lines; 48 px, 44 compact, counted in `stripHeight` before Home draws), one line at a time, fading to
-the next every 6 s (10 s and no fade with reduced motion); tap for a detail
+lines; 48 px, 44 compact, counted in `stripHeight` before Home draws). It crawls right to left as one
+looping line (owner's ask, 2026-12-14: "Can the ticker just be a scroll of all that news?"): one
+compositor transform (`lib/kioskTickerCrawl.ts`) at 70 px/s (50 in dark); a tap pauses it and opens a detail
+card; with reduced motion or a warm tablet it falls back to one line at a time, fading every 6 s. The crawl
+is the owner-approved exception to the wall screen's calm: nothing else moves or scrolls on its own. Tap for a detail
 card (`components/kiosk/KioskTicker.tsx`, `routes/kioskTicker.ts`,
 `lib/kioskTicker*.ts`, `lib/kioskTickerFeed.ts`, migration 0110 `kiosk_ticker_settings`). Approved by
 the owner (2026-12-14, "All of them"). Showing only. It renders nothing when
