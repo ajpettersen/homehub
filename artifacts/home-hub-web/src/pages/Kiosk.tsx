@@ -1,3 +1,4 @@
+import { WeatherEffect } from "@/components/kiosk/KioskWeatherEffect";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { noteScreenTab } from "@/lib/kioskMic";
 import { personStyle } from "@/lib/personColors";
@@ -94,6 +95,8 @@ interface KioskSummary {
   background?: KioskBackground;
   /** When the screen is light or dark. Missing from servers older than migration 0067's setting. */
   display?: KioskDisplay;
+  /** Falling snow and rain behind Home; missing (an older server) means on. */
+  weatherEffects?: boolean;
   /** How the timer-done alarm sounds; missing from an older server, so defaults then. */
   timerAlarm?: Partial<KioskTimerAlarm> | null;
   /** Kids → Coloring is on (Settings → Wall screen → Coloring pages). */
@@ -2351,6 +2354,8 @@ export default function Kiosk() {
     <ExitContext.Provider value={onExit}>
     <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
+      {/* Snow or rain falling behind Home's cards while it's snowing or raining now (Settings → Wall screen → Snow and rain). */}
+      {tab === "home" && !morningShowing && <WeatherEffect code={summary.weather?.code} enabled={summary.weatherEffects !== false} dark={isDark} />}
       {/* Floats over the top and fades away a few seconds after a tap: the screen is full-bleed. Home draws
           its own in the clock's corner (every shape), so it never sits over the ticker at the top. */}
       {tab !== "home" && <KioskModeBar exitHint={!!onExit} />}
