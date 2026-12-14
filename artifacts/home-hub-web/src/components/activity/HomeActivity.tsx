@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { formatDistanceToNowStrict } from "date-fns";
-import { Bell, CheckCheck, ChevronRight } from "lucide-react";
-import { personColor } from "@/lib/personColors";
+import { Bell, CheckCheck, ChevronRight, CircleCheck } from "lucide-react";
+import { personStyle } from "@/lib/personColors";
 
 /** One line of Home → Activity (GET /api/activity, routes/activity.ts). */
 export interface ActivityItem {
@@ -16,17 +16,39 @@ export interface ActivityItem {
   link: string | null;
   at: string;
   unread: boolean;
+  /** Still waiting on someone (a kid's ask, a hot tablet…): stays on Home until it's dealt with. */
+  needsAction: boolean;
 }
 
-interface ActivityFeed { items: ActivityItem[]; unreadCount: number }
+interface ActivityFeed {
+  items: ActivityItem[];
+  unreadCount: number;
+  /** Where "new" started for this visit; sent back as keepFrom so nothing vanishes while it's on screen. */
+  readAt: string;
+  /** Anything in the history that isn't on Home. */
+  hasEarlier: boolean;
+}
 
 export const ACTIVITY_QUERY_KEY = ["household-activity"] as const;
 const SHOWN_AT_FIRST = 5;
+/** How long the card has to be on screen before what it shows counts as seen. */
+const SEEN_AFTER_MS = 1500;
 
-async function loadActivity(): Promise<ActivityFeed> {
-  const response = await fetch("/api/activity", { credentials: "include" });
+async function loadActivity(keepFrom: string | null): Promise<ActivityFeed> {
+  const query = keepFrom ? `?keepFrom=${encodeURIComponent(keepFrom)}` : "";
+  const response = await fetch(`/api/activity${query}`, { credentials: "include" });
   if (!response.ok) throw new Error(`Activity failed: ${response.status}`);
   return response.json() as Promise<ActivityFeed>;
+}
+
+async function markReadUpTo(upTo: string | null): Promise<void> {
+  const response = await fetch("/api/activity/read", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(upTo ? { upTo } : {}),
+  });
+  if (!response.ok) throw new Error(`Mark read failed: ${response.status}`);
 }
 
 /** "just now", "5m", "3h", "2d": short enough for a phone row. */
@@ -40,37 +62,53 @@ export function timeAgo(iso: string, now = Date.now()): string {
 }
 
 /**
- * Home → Activity: what the family has been doing (chores checked off,
- * groceries added, meals planned…), newest first, with a dot on what this
- * account hasn't seen yet. Parents also see money, points and kids' requests.
+ * Home → Activity: only what this account hasn't seen yet (chores checked
+ * off, groceries added, meals planned…), plus anything still waiting on a
+ * parent. Once the card has been on screen, what it shows counts as read
+ * and is archived on the next visit (or at once with "Mark all read");
+ * everything stays in the full history at /activity.
  */
 export function HomeActivity({ className = "" }: { className?: string }) {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
+  // A fresh key per visit, so the last visit's list never flashes up before it's archived.
+  const [visit] = useState(() => Date.now());
+  const keepFrom = useRef<string | null>(null);
+  const queryKey = [...ACTIVITY_QUERY_KEY, visit] as const;
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ACTIVITY_QUERY_KEY,
-    queryFn: loadActivity,
+    queryKey,
+    queryFn: async () => {
+      const feed = await loadActivity(keepFrom.current);
+      keepFrom.current ??= feed.readAt;
+      return feed;
+    },
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
   });
-  const markRead = useMutation({
-    mutationFn: async () => {
-      const response = await fetch("/api/activity/read", { method: "POST", credentials: "include" });
-      if (!response.ok) throw new Error(`Mark read failed: ${response.status}`);
-    },
+
+  const markAllRead = useMutation({
+    mutationFn: () => markReadUpTo(null),
     onMutate: async () => {
-      await queryClient.cancelQueries({ queryKey: ACTIVITY_QUERY_KEY });
-      const before = queryClient.getQueryData<ActivityFeed>(ACTIVITY_QUERY_KEY);
+      await queryClient.cancelQueries({ queryKey });
+      const before = queryClient.getQueryData<ActivityFeed>(queryKey);
       if (before) {
-        queryClient.setQueryData<ActivityFeed>(ACTIVITY_QUERY_KEY, {
-          items: before.items.map(item => ({ ...item, unread: false })),
+        const left = before.items.filter(item => item.needsAction).map(item => ({ ...item, unread: false }));
+        queryClient.setQueryData<ActivityFeed>(queryKey, {
+          ...before,
+          items: left,
           unreadCount: 0,
+          hasEarlier: before.hasEarlier || left.length < before.items.length,
         });
       }
       return { before };
     },
+    // Archive now, not on the next visit: the next load starts from the new read time.
+    onSuccess: () => {
+      keepFrom.current = null;
+      void queryClient.invalidateQueries({ queryKey });
+    },
     onError: (_err, _vars, context) => {
-      if (context?.before) queryClient.setQueryData(ACTIVITY_QUERY_KEY, context.before);
+      if (context?.before) queryClient.setQueryData(queryKey, context.before);
     },
   });
 
@@ -78,8 +116,35 @@ export function HomeActivity({ className = "" }: { className?: string }) {
   const unread = data?.unreadCount ?? 0;
   const shown = expanded ? items : items.slice(0, SHOWN_AT_FIRST);
 
+  // Seen: once the card has been on screen a moment, what it shows is read
+  // (up to the newest item shown, so anything arriving later is still new).
+  const cardRef = useRef<HTMLElement>(null);
+  const seenUpTo = useRef<string | null>(null);
+  const newestUnread = items.filter(item => item.unread).reduce<string | null>((newest, item) => (!newest || item.at > newest ? item.at : newest), null);
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || !newestUnread || (seenUpTo.current && seenUpTo.current >= newestUnread)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new IntersectionObserver(([entry]) => {
+      clearTimeout(timer);
+      if (!entry?.isIntersecting) return;
+      timer = setTimeout(() => {
+        seenUpTo.current = newestUnread;
+        void markReadUpTo(newestUnread).catch(() => { seenUpTo.current = null; });
+      }, SEEN_AFTER_MS);
+    }, { threshold: 0.25 });
+    observer.observe(card);
+    return () => { clearTimeout(timer); observer.disconnect(); };
+  }, [newestUnread]);
+
+  const historyLink = (
+    <Link href="/activity" className="inline-flex min-h-10 items-center gap-1 font-semibold text-primary hover:underline">
+      See all activity <ChevronRight className="h-4 w-4" aria-hidden />
+    </Link>
+  );
+
   return (
-    <section className={`space-y-3 ${className}`} aria-labelledby="home-activity-heading">
+    <section ref={cardRef} className={`space-y-3 ${className}`} aria-labelledby="home-activity-heading">
       <div className="flex items-center gap-2">
         <h2 id="home-activity-heading" className="flex items-center gap-2">
           <Bell className="h-5 w-5 text-primary" />
@@ -93,8 +158,8 @@ export function HomeActivity({ className = "" }: { className?: string }) {
         {unread > 0 && (
           <button
             type="button"
-            onClick={() => markRead.mutate()}
-            disabled={markRead.isPending}
+            onClick={() => markAllRead.mutate()}
+            disabled={markAllRead.isPending}
             className="ml-auto inline-flex min-h-10 items-center gap-1 rounded-xl px-2 text-sm font-semibold text-primary hover:bg-primary/10 disabled:opacity-50"
           >
             <CheckCheck className="h-4 w-4" /> Mark all read
@@ -102,48 +167,61 @@ export function HomeActivity({ className = "" }: { className?: string }) {
         )}
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-border bg-card">
-        {isLoading ? (
-          <div className="space-y-3 p-4" aria-hidden>
-            {[0, 1, 2].map(i => <div key={i} className="hh-bone h-10 rounded-lg" />)}
+      {isLoading ? (
+        <div className="space-y-3 rounded-2xl border border-border bg-card p-4" aria-hidden>
+          {[0, 1].map(i => <div key={i} className="hh-bone h-10 rounded-lg" />)}
+        </div>
+      ) : isError ? (
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground" role="alert">
+          Couldn’t load activity.
+          <button type="button" onClick={() => void refetch()} className="min-h-10 rounded-lg border border-border px-3 font-semibold text-foreground hover:bg-muted">
+            Try again
+          </button>
+        </div>
+      ) : items.length === 0 ? (
+        // Caught up: one quiet line, not an empty card.
+        data?.hasEarlier ? (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-2xl border border-border bg-card px-4 py-2 text-sm">
+            <span className="inline-flex items-center gap-2 text-muted-foreground">
+              <CircleCheck className="h-4 w-4 text-primary" aria-hidden /> You’re all caught up.
+            </span>
+            {historyLink}
           </div>
-        ) : isError ? (
-          <div className="flex items-center justify-between gap-3 p-4 text-sm text-muted-foreground" role="alert">
-            Couldn’t load activity.
-            <button type="button" onClick={() => void refetch()} className="min-h-10 rounded-lg border border-border px-3 font-semibold text-foreground hover:bg-muted">
-              Try again
-            </button>
-          </div>
-        ) : items.length === 0 ? (
-          <p className="p-4 text-sm text-muted-foreground">
+        ) : (
+          <p className="rounded-2xl border border-border bg-card p-4 text-sm text-muted-foreground">
             Nothing yet. When someone checks off a chore, adds groceries or plans a meal, it shows up here.
           </p>
-        ) : (
+        )
+      ) : (
+        <div className="overflow-hidden rounded-2xl border border-border bg-card">
           <ul className="divide-y divide-border">
             {shown.map(item => <ActivityRow key={item.id} item={item} />)}
           </ul>
-        )}
-        {items.length > SHOWN_AT_FIRST && (
-          <button
-            type="button"
-            onClick={() => setExpanded(open => !open)}
-            className="flex min-h-11 w-full items-center justify-center border-t border-border text-sm font-semibold text-primary hover:bg-primary/5"
-            aria-expanded={expanded}
-          >
-            {expanded ? "Show less" : `Show ${items.length - SHOWN_AT_FIRST} more`}
-          </button>
-        )}
-      </div>
+          {items.length > SHOWN_AT_FIRST && (
+            <button
+              type="button"
+              onClick={() => setExpanded(open => !open)}
+              className="flex min-h-11 w-full items-center justify-center border-t border-border text-sm font-semibold text-primary hover:bg-primary/5"
+              aria-expanded={expanded}
+            >
+              {expanded ? "Show less" : `Show ${items.length - SHOWN_AT_FIRST} more`}
+            </button>
+          )}
+          {data?.hasEarlier && (
+            <div className="flex justify-center border-t border-border px-4 text-sm">{historyLink}</div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
 
-function ActivityRow({ item }: { item: ActivityItem }) {
+export function ActivityRow({ item }: { item: ActivityItem }) {
   const body = (
     <div className="flex min-h-14 items-center gap-3 px-4 py-2.5">
       <span
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white shadow-[0_0_0_1px_rgba(0,0,0,0.15)]"
-        style={{ backgroundColor: personColor(item.actorColor) }}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold shadow-[0_0_0_1px_rgba(0,0,0,0.15)]"
+        style={personStyle(item.actorColor)}
         aria-hidden
       >
         {item.actorName.trim().charAt(0).toUpperCase() || "?"}
@@ -151,6 +229,11 @@ function ActivityRow({ item }: { item: ActivityItem }) {
       <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">
         <span className="font-bold">{item.mine ? "You" : item.actorName}</span>{" "}
         <span className="break-words">{item.text}</span>
+        {item.needsAction && (
+          <span className="ml-1.5 inline-block rounded-full bg-accent px-2 py-0.5 align-middle text-[11px] font-bold text-accent-foreground">
+            Needs a look
+          </span>
+        )}
       </p>
       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
         <time dateTime={item.at} title={new Date(item.at).toLocaleString()}>{timeAgo(item.at)}</time>

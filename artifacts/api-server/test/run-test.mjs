@@ -13,6 +13,7 @@ const allowedTests = new Set([
   "weather-wear.test.ts",
   "kiosk-radar.test.ts",
   "tablet-heat.test.ts",
+  "activity-feed.test.ts",
   "settings-suggestions.test.ts",
   "ai-context.integration.ts",
   "household-migration.integration.ts",
