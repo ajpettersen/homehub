@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, Palette, Pencil, Printer, Square, X } from "lucide-react";
+import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { useSpeakToText } from "./KidRequests";
 import { KIOSK_TEXT } from "./kioskSizes";
 
@@ -111,7 +112,7 @@ export function ColoringSection({ glass, compact, wide }: { glass: string; compa
       const response = await fetch("/api/kiosk/coloring", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject: words }),
+        body: JSON.stringify({ subject: words, timezone: getResolvedTimeZone() }),
       });
       const body = await response.json().catch(() => null) as { id?: string; error?: string } | null;
       if (!shown.current) return;

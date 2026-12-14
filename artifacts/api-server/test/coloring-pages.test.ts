@@ -90,7 +90,7 @@ let daily = new HouseholdDailyPages();
 result = await makeColoringPage(1, "something bad", deps({ moderateText: async () => true, daily }));
 assert.equal(!result.ok && result.status, 422);
 assert.equal(drawn, 0);
-assert.ok(daily.allows(1, 1));
+assert.ok(await daily.allows(1, 1));
 
 // Moderation down: fails closed, nothing drawn.
 reset();
@@ -115,7 +115,7 @@ daily = new HouseholdDailyPages();
 result = await makeColoringPage(1, "a cat", deps({ draw: async () => { drawn++; throw new Error("timeout"); }, daily }));
 assert.equal(!result.ok && result.status, 502);
 assert.equal(drawn, 1);
-assert.ok(!daily.allows(1, 1), "a failed paid call still counts");
+assert.ok(!(await daily.allows(1, 1)), "a failed paid call still counts");
 result = await makeColoringPage(1, "a cat", deps({ draw: async () => Buffer.from("<html>"), daily: new HouseholdDailyPages() }));
 assert.equal(!result.ok && result.status, 502);
 

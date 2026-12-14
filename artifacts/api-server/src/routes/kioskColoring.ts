@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
+import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { moderateScreenText } from "../lib/kidScreenRequests";
 import {
   COLORING_IMAGE_MODEL, COLORING_IMAGE_QUALITY, COLORING_IMAGE_SIZE, COLORING_IMAGE_TIMEOUT_MS,
@@ -56,7 +57,11 @@ router.post("/kiosk/coloring", requireKioskPairing, async (req, res) => {
   const started = Date.now();
   try {
     const scope = getKioskScope(res);
-    const result = await makeColoringPage(scope.householdId, (req.body as { subject?: unknown } | undefined)?.subject, {
+    const body = req.body as { subject?: unknown; timezone?: unknown } | undefined;
+    // The daily limit counts the screen's own day (UTC if it didn't say).
+    const timeZone = resolveMaintenanceTimeZone(body?.timezone) ?? "UTC";
+    const result = await makeColoringPage(scope.householdId, body?.subject, {
+      day: dateInMaintenanceTimeZone(timeZone),
       settings: getColoringSettings,
       moderateText: moderateScreenText,
       moderateImage: moderatePicture,
@@ -94,7 +99,9 @@ router.get("/kiosk/coloring/:id.png", requireKioskPairing, async (req, res) => {
   const id = (req.params as Record<string, string>).id;
   try {
     const scope = getKioskScope(res);
-    const png = isColoringPageId(id) ? await getColoringPage(scope.householdId, id) : null;
+    // Turned off: the pages still kept aren't shown either.
+    const enabled = isColoringPageId(id) && (await getColoringSettings(scope.householdId)).enabled;
+    const png = enabled ? await getColoringPage(scope.householdId, id) : null;
     if (!png) {
       res.set("Cache-Control", "no-store");
       res.status(404).json({ error: "That page is gone. Make a new one." });

@@ -443,13 +443,16 @@ they print it on the home printer (`lib/coloringPages.ts`,
   timeout. The server writes the prompt; the subject goes in last, quoted,
   as only what to draw. The finished picture goes through moderation (image
   input) before it's saved or shown; if that can't answer, it's thrown away.
-- Limits (in memory, like voice): 4 tries a minute and 40 a day per
-  household (every try, before moderation), the household's pages a day
-  (used just before the paid call, even if it then fails), 120 pages a day
-  for the whole server (about $1.80), one page at a time per household.
+- Limits: the household's pages a day are counted in the database per the
+  screen's local day (`kiosk_coloring_usage`, one atomic upsert just before
+  the paid call, used even if it then fails), so a deploy doesn't reset
+  what Settings promises. In memory, like voice: 4 tries a minute and 40 a
+  day per household (every try, before moderation), 120 pages a day for the
+  whole server (about $1.80), one page at a time per household.
 - Pages (`kiosk_coloring_pages`, PNG bytes, 32-hex random id) are kept 24 h,
   the newest 6 per household, for printing again; older ones are deleted on
-  each new page and hourly. **The subject is never stored or logged**: the
+  each new page and hourly. Turning the feature off hides kept pages too.
+  **The subject is never stored or logged**: the
   log line has the outcome and milliseconds only.
 - Voice: "make a coloring page of …" / "a dinosaur coloring page"
   (`parseColoring` in `lib/voiceCommands.ts`; "coloring page/sheet/picture"
@@ -462,7 +465,12 @@ they print it on the home printer (`lib/coloringPages.ts`,
   `https://<HOMEHUB_HOST>/api/kiosk/coloring/<id>.png` itself with the
   screen's cookie (PNG only, 4 MB cap), and prints it with Android's
   `PrintManager` (one page, fitted, portrait). It never takes a URL or image
-  data from the page. One print at a time, 10 per 10 minutes. In a plain
+  data from the page. One print at a time, 10 per 10 minutes; pictures over
+  4096 px a side aren't decoded. The bridge is visible to every frame in the
+  WebView: if a third-party iframe ever goes on the kiosk, check the calling
+  frame's origin too (or move to `addWebMessageListener` with an allow-list).
+  Moderation of a picture covers sexual, violent and self-harm content, not
+  hate symbols; those rest on the words check. In a plain
   browser, Print prints only the picture (a hidden frame). The tablet needs
   a Wi-Fi printer and Android's Default Print Service (Mopria) on.
 

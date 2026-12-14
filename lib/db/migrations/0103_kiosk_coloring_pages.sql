@@ -22,3 +22,13 @@ CREATE TABLE IF NOT EXISTS "kiosk_coloring_pages" (
 
 CREATE INDEX IF NOT EXISTS "kiosk_coloring_pages_household_created_idx"
   ON "kiosk_coloring_pages" ("household_id", "created_at" DESC);
+
+-- Pages made per household per local day, against the daily limit. Kept in
+-- the database so a deploy doesn't hand out a fresh allowance. Rows older
+-- than a few days are deleted with the pages.
+CREATE TABLE IF NOT EXISTS "kiosk_coloring_usage" (
+  "household_id" integer NOT NULL REFERENCES "households"("id") ON DELETE CASCADE,
+  "day" date NOT NULL,
+  "count" integer NOT NULL DEFAULT 0,
+  PRIMARY KEY ("household_id", "day")
+);

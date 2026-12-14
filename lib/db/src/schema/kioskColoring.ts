@@ -1,4 +1,4 @@
-import { boolean, customType, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, customType, date, index, integer, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
 import { householdsTable } from "./households";
 
 const bytea = customType<{ data: Buffer }>({
@@ -25,3 +25,11 @@ export const kioskColoringPagesTable = pgTable("kiosk_coloring_pages", {
   png: bytea("png").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, table => [index("kiosk_coloring_pages_household_created_idx").on(table.householdId, table.createdAt)]);
+
+// Pages made per household per local day (the screen's date), against the
+// parent's daily limit. In the database so a deploy doesn't reset it.
+export const kioskColoringUsageTable = pgTable("kiosk_coloring_usage", {
+  householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+  day: date("day", { mode: "string" }).notNull(),
+  count: integer("count").notNull().default(0),
+}, table => [primaryKey({ columns: [table.householdId, table.day] })]);

@@ -12,7 +12,8 @@
  *   goes in only as quoted words of what to draw.
  * - The finished picture goes through moderation too before anyone sees it.
  * - Every try counts against per-minute limits before anything is paid for;
- *   the household's daily pages and a server-wide daily cap are used just
+ *   the household's daily pages (counted in the database per local day, so
+ *   a deploy doesn't reset them) and a server-wide daily cap are used just
  *   before the paid call. One page at a time per household. The image call
  *   is never retried and has a short timeout.
  * - Pages are kept 24 hours (the newest few per household) so they can be
@@ -20,8 +21,8 @@
  *   for are never stored or logged.
  */
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, gt, lt, notInArray } from "drizzle-orm";
-import { db, kioskColoringPagesTable, kioskColoringSettingsTable } from "@workspace/db";
+import { and, desc, eq, gt, lt, notInArray, sql } from "drizzle-orm";
+import { db, kioskColoringPagesTable, kioskColoringSettingsTable, kioskColoringUsageTable } from "@workspace/db";
 import { cleanScreenText } from "./kidScreenRequests";
 import { SlidingWindowLimiter, takeVoiceSlot, voiceSlotFree, type LimitRule } from "./voiceLimits";
 import { isMissingTable, sqlState } from "./dbErrors";
@@ -63,8 +64,35 @@ export const COLORING_SERVER_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(120, DAY), perHousehold: false },
 ];
 
-/** Each household's own daily page limit, which a parent sets, so it isn't a fixed rule. */
-export class HouseholdDailyPages {
+/**
+ * The household's pages today against the limit a parent set. In the
+ * database (kiosk_coloring_usage), so a deploy doesn't hand out a fresh
+ * allowance: Settings promises it. `day` is the screen's local date.
+ */
+export interface DailyPages {
+  allows(householdId: number, limit: number, day: string): Promise<boolean>;
+  take(householdId: number, limit: number, day: string): Promise<boolean>;
+}
+
+export const dbDailyPages: DailyPages = {
+  async allows(householdId, limit, day) {
+    const [row] = await db.select({ count: kioskColoringUsageTable.count }).from(kioskColoringUsageTable)
+      .where(and(eq(kioskColoringUsageTable.householdId, householdId), eq(kioskColoringUsageTable.day, day))).limit(1);
+    return (row?.count ?? 0) < limit;
+  },
+  async take(householdId, limit, day) {
+    // One statement: two pages at once can't both take the last one.
+    const result = await db.execute(sql`
+      INSERT INTO kiosk_coloring_usage (household_id, day, count) VALUES (${householdId}, ${day}, 1)
+      ON CONFLICT (household_id, day) DO UPDATE SET count = kiosk_coloring_usage.count + 1
+        WHERE kiosk_coloring_usage.count < ${limit}
+      RETURNING count`);
+    return (result.rows?.length ?? 0) > 0 && limit >= 1;
+  },
+};
+
+/** The same rule in memory, for tests (a rolling window rather than a date). */
+export class HouseholdDailyPages implements DailyPages {
   private made = new Map<number, number[]>();
   constructor(private readonly windowMs = DAY) {}
 
@@ -75,11 +103,11 @@ export class HouseholdDailyPages {
     return kept;
   }
 
-  allows(householdId: number, limit: number, now = Date.now()): boolean {
+  async allows(householdId: number, limit: number, _day?: string, now = Date.now()): Promise<boolean> {
     return this.recent(householdId, now).length < limit;
   }
 
-  take(householdId: number, limit: number, now = Date.now()): boolean {
+  async take(householdId: number, limit: number, _day?: string, now = Date.now()): Promise<boolean> {
     const kept = this.recent(householdId, now);
     if (kept.length >= limit) return false;
     kept.push(now);
@@ -175,7 +203,9 @@ export interface ColoringDeps {
   save: (householdId: number, png: Buffer) => Promise<string>;
   tryLimits?: LimitRule[];
   serverLimits?: LimitRule[];
-  daily?: HouseholdDailyPages;
+  daily?: DailyPages;
+  /** The screen's local date, "YYYY-MM-DD", for the daily limit. */
+  day?: string;
   now?: () => number;
 }
 
@@ -193,7 +223,6 @@ const DIFFERENT = "Let's draw something else. Try different words.";
 const DRAW_FAILED = "The drawing didn't work. Try again in a little while.";
 const PICTURE_FLAGGED = "That drawing didn't come out right. Try something else.";
 
-const defaultDaily = new HouseholdDailyPages();
 /** Households with a page being drawn now (one at a time each). */
 const drawing = new Set<number>();
 
@@ -210,7 +239,8 @@ export async function makeColoringPage(householdId: number, rawSubject: unknown,
   const now = deps.now ?? Date.now;
   const tryLimits = deps.tryLimits ?? COLORING_TRY_LIMITS;
   const serverLimits = deps.serverLimits ?? COLORING_SERVER_LIMITS;
-  const daily = deps.daily ?? defaultDaily;
+  const daily = deps.daily ?? dbDailyPages;
+  const day = deps.day ?? new Date(now()).toISOString().slice(0, 10);
 
   const settings = await deps.settings(householdId);
   if (!settings.enabled) return { ok: false, status: 403, error: OFF, code: "off" };
@@ -218,18 +248,18 @@ export async function makeColoringPage(householdId: number, rawSubject: unknown,
   if (!subject) return { ok: false, status: 400, error: WORDS, code: "words" };
   if (!takeVoiceSlot(tryLimits, householdId, now())) return { ok: false, status: 429, error: SLOW, code: "limit" };
   if (drawing.has(householdId)) return { ok: false, status: 429, error: BUSY, code: "busy" };
-  if (!daily.allows(householdId, settings.dailyLimit, now()) || !voiceSlotFree(serverLimits, householdId, now())) {
-    return { ok: false, status: 429, error: DAY_DONE, code: "limit" };
-  }
-
+  // Taken with no await since the check above, so two at once can't both pass.
   drawing.add(householdId);
   try {
+    if (!voiceSlotFree(serverLimits, householdId, now()) || !(await daily.allows(householdId, settings.dailyLimit, day))) {
+      return { ok: false, status: 429, error: DAY_DONE, code: "limit" };
+    }
     const flagged = await answered(() => deps.moderateText([subject]));
     if (flagged === null) return { ok: false, status: 503, error: CANT_CHECK, code: "check" };
     if (flagged) return { ok: false, status: 422, error: DIFFERENT, code: "words" };
 
     // The day's page is used now, just before the paid call, whatever comes of it.
-    if (!voiceSlotFree(serverLimits, householdId, now()) || !daily.take(householdId, settings.dailyLimit, now())) {
+    if (!voiceSlotFree(serverLimits, householdId, now()) || !(await daily.take(householdId, settings.dailyLimit, day))) {
       return { ok: false, status: 429, error: DAY_DONE, code: "limit" };
     }
     takeVoiceSlot(serverLimits, householdId, now());
@@ -276,6 +306,9 @@ export async function saveColoringPage(householdId: number, png: Buffer): Promis
 export async function pruneColoringPages(householdId?: number): Promise<void> {
   const cutoff = new Date(Date.now() - COLORING_KEEP_MS);
   await db.delete(kioskColoringPagesTable).where(lt(kioskColoringPagesTable.createdAt, cutoff));
+  // Day counts are only needed for today (in any time zone).
+  const oldDay = new Date(Date.now() - 3 * COLORING_KEEP_MS).toISOString().slice(0, 10);
+  await db.delete(kioskColoringUsageTable).where(lt(kioskColoringUsageTable.day, oldDay));
   if (householdId === undefined) return;
   const keep = await db.select({ id: kioskColoringPagesTable.id }).from(kioskColoringPagesTable)
     .where(eq(kioskColoringPagesTable.householdId, householdId))

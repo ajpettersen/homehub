@@ -75,7 +75,8 @@ export function WallScreenColoringSection() {
       <p className="text-sm text-muted-foreground">
         Kids type or say what to draw ("a dragon playing hockey") in the wall screen's Kids → Coloring, or ask Homie for "a coloring
         page of…". HomeHub draws a black-and-white page and they print it on the home printer. Their words and every picture are
-        checked first, and nothing grown-up is drawn. Each page costs about 1½ cents.
+        checked first and the picture is asked to be friendly. The checks are made for grown-up content, so something like "a
+        skeleton with a sword" can still be drawn. Each page costs about 1½ cents.
       </p>
 
       <label className="flex items-center gap-3 text-sm font-semibold">
