@@ -692,6 +692,8 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
   const invalidate = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: getGetMaintenanceTasksQueryKey(maintenanceQuery) }),
     queryClient.invalidateQueries({ queryKey: getGetDashboardQueryKey() }),
+    // New or renamed tasks can bring a "count filters for this?" suggestion.
+    supplies.reload(),
   ]);
 
   const handleComplete = (id: string) => {
@@ -733,7 +735,7 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
       setCountingTask(null);
       const text = supplyNotice(result.supplyUpdate);
       if (text) setNotice(text);
-      await Promise.all([invalidate(), supplies.reload()]);
+      await invalidate();
     } catch (err) {
       setCountError(err instanceof SupplyApiError ? err.message : "Could not complete that maintenance task. Please try again.");
     } finally {
@@ -921,10 +923,11 @@ export default function Properties({ isEmbedded }: { isEmbedded?: boolean }) {
 
   return (
     <div className={`space-y-6 ${!isEmbedded ? "animate-in fade-in duration-300" : ""}`}>
+      {/* Floats at the bottom: whoever tapped is scrolled down to the task or supply. */}
       {notice && (
-        <div className="flex items-start justify-between gap-3 rounded-xl border border-primary/30 bg-primary/10 px-4 py-3 text-sm font-medium" role="status">
+        <div className="fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5rem)] z-50 mx-auto flex max-w-md items-start justify-between gap-3 rounded-xl border border-primary/30 bg-card px-4 py-3 text-sm font-medium shadow-lg md:bottom-6" role="status" data-testid="supply-notice">
           <span>{notice}</span>
-          <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="-m-1 rounded-lg p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
+          <button type="button" aria-label="Dismiss" onClick={() => setNotice(null)} className="-m-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
         </div>
       )}
       {actionError && !adding && !editingTaskId && (

@@ -56,6 +56,12 @@ export function supplyNotice(update: SupplyUpdate | undefined): string | null {
   return `${supply.name}: ${left} left.`;
 }
 
+/** "Batteries" counted in "batteries": don't say "4 batteries of Batteries". */
+const sameAsUnit = (supply: Supply) => {
+  const unit = supply.unit.trim().toLowerCase();
+  return !!unit && supply.name.toLowerCase().includes(unit.replace(/s$/, ""));
+};
+
 // ── the done dialog ───────────────────────────────────────────────────────────
 
 /**
@@ -94,7 +100,7 @@ export function SupplyDoneDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Mark “{taskTitle}” done</AlertDialogTitle>
           <AlertDialogDescription>
-            You have about {countLabel(supply.quantity, supply.unit)} of {supply.name} left. How many now?
+            You have about {countLabel(supply.quantity, supply.unit)}{sameAsUnit(supply) ? "" : ` of ${supply.name}`} left. How many now?
           </AlertDialogDescription>
         </AlertDialogHeader>
         <form
@@ -139,11 +145,12 @@ export function SupplyDoneDialog({
               <Plus className="h-4 w-4" />
             </button>
           </div>
-          {supply.lowPoint !== null && parsed !== null && parsed <= supply.lowPoint && parsed < supply.quantity && (
-            <p className="text-center text-xs font-medium text-amber-700 dark:text-amber-400">
-              That's at the low point: HomeHub will put it on the shopping list.
-            </p>
-          )}
+          {/* Height kept either way, so the buttons don't jump as the count changes. */}
+          <p className="min-h-8 text-center text-xs font-medium text-amber-700 dark:text-amber-400" aria-live="polite">
+            {supply.lowPoint !== null && parsed !== null && parsed <= supply.lowPoint && parsed < supply.quantity
+              ? "That's at the low point: HomeHub will put it on the shopping list."
+              : ""}
+          </p>
           {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">{error}</p>}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <button type="button" onClick={onClose} disabled={pending} className="min-h-11 rounded-xl px-4 text-sm font-bold text-muted-foreground hover:bg-muted disabled:opacity-50">
@@ -423,17 +430,18 @@ export function SuppliesSection({
               <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-center gap-2">
-                    <p className="truncate text-sm font-semibold">{supply.name}</p>
+                    <p className="truncate text-sm font-semibold" title={supply.name}>{supply.name}</p>
                     <StatusBadge supply={supply} />
                   </div>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {[supply.partNumber, placeName(supply), usedBy(supply.id).length ? `Used by ${usedBy(supply.id).join(", ")}` : null].filter(Boolean).join(" · ")}
-                  </p>
+                  {(() => {
+                    const detail = [supply.partNumber, placeName(supply), usedBy(supply.id).length ? `Used by ${usedBy(supply.id).join(", ")}` : null].filter(Boolean).join(" · ");
+                    return <p className="truncate text-xs text-muted-foreground" title={detail}>{detail}</p>;
+                  })()}
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   {data.canEdit && (
                     <button type="button" aria-label={`One fewer ${supply.name}`} onClick={() => void nudge(supply, -1)} disabled={busyId === supply.id || supply.quantity <= 0}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:border-primary/40 disabled:opacity-40">
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-border hover:border-primary/40 disabled:opacity-40">
                       <Minus className="h-3.5 w-3.5" />
                     </button>
                   )}
@@ -442,7 +450,7 @@ export function SuppliesSection({
                   </span>
                   {data.canEdit && (
                     <button type="button" aria-label={`One more ${supply.name}`} onClick={() => void nudge(supply, 1)} disabled={busyId === supply.id || supply.quantity >= 9999}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-border hover:border-primary/40 disabled:opacity-40">
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-border hover:border-primary/40 disabled:opacity-40">
                       <Plus className="h-3.5 w-3.5" />
                     </button>
                   )}
@@ -468,11 +476,11 @@ export function SuppliesSection({
                 {data.canEdit && (
                   <>
                     <button type="button" aria-label={`Edit ${supply.name}`} onClick={() => { setEditingId(supply.id); setAdding(false); setError(null); }}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground">
+                      className="flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground">
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
                     <button type="button" aria-label={`Delete ${supply.name}`} onClick={() => setDeleting(supply)}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive">
+                      className="flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-destructive/10 hover:text-destructive">
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </>
@@ -646,16 +654,16 @@ export function SupplySuggestionPrompt({
     );
   } else {
     body = (
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-2">
         <Package className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-        <span className="text-xs font-medium">Count {unit} for this?</span>
+        <span className="min-w-0 flex-1 text-xs font-medium">Count {unit} for this? <span className="text-muted-foreground">({suggestion.name})</span></span>
         <button type="button" onClick={track} disabled={busy} data-testid={`button-track-supply-${suggestion.taskId}`}
           className="flex min-h-9 items-center gap-1.5 rounded-lg bg-primary/10 px-3 text-xs font-bold text-primary hover:bg-primary/20 disabled:opacity-50">
-          {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Track {suggestion.name.toLowerCase()}
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Track it
         </button>
         <button type="button" aria-label="No thanks" disabled={busy}
           onClick={() => void run(() => suppliesApi(`/maintenance-tasks/${suggestion.taskId}/supply-suggestion/dismiss`, { method: "POST" }))}
-          className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted">
+          className="flex h-10 w-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted">
           <X className="h-3.5 w-3.5" />
         </button>
       </div>

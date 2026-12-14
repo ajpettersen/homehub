@@ -434,7 +434,8 @@ export interface ShoppingAdd {
 
 /**
  * Puts a supply on the household's shopping list (household section): a list
- * at the supply's place called Groceries/Shopping, else its oldest, else the
+ * at the supply's place with "grocer" or "shopping" in its name (Groceries,
+ * Weekly Shopping), else its oldest, else the
  * same at the household's other places, else a new "Shopping List" at the
  * place. Any of the household's lists, not only the account's: a cleaner who
  * uses the cabin's last filter should put it where the family shops from.
@@ -459,7 +460,7 @@ export async function addSupplyToShoppingList(
     .where(inArray(groceryListsTable.propertyId, householdPlaces))
     .orderBy(asc(groceryListsTable.id));
   const preferred = (candidates: typeof lists) =>
-    candidates.find(list => /^(groceries|shopping|shopping list|grocery list)$/i.test(list.name.trim())) ?? candidates[0];
+    candidates.find(list => /(grocer|shopping)/i.test(list.name)) ?? candidates[0];
   let list = preferred(lists.filter(l => l.propertyId === propertyId)) ?? preferred(lists);
   if (!list) {
     [list] = await ex.insert(groceryListsTable).values({ name: "Shopping List", propertyId })
