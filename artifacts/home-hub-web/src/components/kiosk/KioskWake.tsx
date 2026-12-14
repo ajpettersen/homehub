@@ -70,6 +70,17 @@ function minutesOf(clock: string): number {
   return hours * 60 + minutes;
 }
 
+/**
+ * Dev builds only: `window.__kioskFakeWake = "<reason>"` shows the amber dot
+ * and its note with that reason (a Try again button too), so layouts can be
+ * checked without a broken microphone. Production builds drop it.
+ */
+export function withFakeWake(status: WakeStatus): WakeStatus {
+  if (!import.meta.env.DEV) return status;
+  const fake = (window as unknown as { __kioskFakeWake?: string }).__kioskFakeWake;
+  return fake ? { kind: "error", name: "Homie", message: fake, retry: () => {} } : status;
+}
+
 /** Inside the nightly quiet hours (which may run past midnight)? */
 export function inQuietHours(start: string | null, end: string | null, now: Date): boolean {
   if (!start || !end) return false;
@@ -375,7 +386,15 @@ export function wakeLabel(status: WakeStatus): string | null {
  * can't (amber), a short line above the Talk button saying why, plus "Try
  * again" after a failure. Drawn beside the Talk button, not inside it.
  */
-export function WakeIndicator({ status, compact = false }: { status: WakeStatus; compact?: boolean }) {
+export function WakeIndicator({ status, compact = false, onNoteSpace }: {
+  status: WakeStatus;
+  compact?: boolean;
+  /**
+   * The note's height while it shows (0 once it has faded), so the page can
+   * make room above the bar and the note never covers a card.
+   */
+  onNoteSpace?: (px: number) => void;
+}) {
   const [now, setNow] = useState(() => Date.now());
   const counting = status.kind === "error" && !!(status.resumesAt || status.retryAt);
   useEffect(() => {
@@ -384,10 +403,9 @@ export function WakeIndicator({ status, compact = false }: { status: WakeStatus;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [counting]);
-  // The note sits over the bottom of the screen's last card (Home's Music
-  // tile and its play button in portrait, the Music tab's volume and place
-  // buttons), so it shows for a few seconds when a new reason starts, then
-  // fades, leaving the amber dot. A tap on an empty part of the screen (not a
+  // The note shows for a few seconds when a new reason starts, then fades,
+  // leaving the amber dot; while it shows, the page above the bar makes room
+  // for it (onNoteSpace), so it never sits over a card or its buttons. A tap on an empty part of the screen (not a
   // button) shows it again; using the screen's controls never does, so it
   // can't land under a finger mid-use. Retries that fail the same way don't
   // bring it back until listening has worked once.
@@ -415,13 +433,32 @@ export function WakeIndicator({ status, compact = false }: { status: WakeStatus;
       window.clearTimeout(hideTimer.current);
     };
   }, [reason]);
+  const noteRef = useRef<HTMLDivElement>(null);
+  const spaceRef = useRef(onNoteSpace);
+  spaceRef.current = onNoteSpace;
+  const note = wakeNote(status, now);
+  const noteUp = noteShown && !!note && status.kind !== "off";
+  useEffect(() => {
+    if (!noteUp) {
+      // After the fade (duration-500), so it never fades over a card coming back into place.
+      const timer = window.setTimeout(() => spaceRef.current?.(0), 500);
+      return () => window.clearTimeout(timer);
+    }
+    const element = noteRef.current;
+    if (!element) return;
+    const report = () => spaceRef.current?.(element.offsetHeight);
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [noteUp]);
+  useEffect(() => () => spaceRef.current?.(0), []);
   if (status.kind === "off") return null;
   const label = wakeLabel(status) ?? "";
   const dot =
     status.kind === "listening" ? "bg-emerald-400"
       : status.kind === "error" ? "bg-amber-400"
       : "bg-white/50";
-  const note = wakeNote(status, now);
   return (
     <>
       <span
@@ -431,6 +468,7 @@ export function WakeIndicator({ status, compact = false }: { status: WakeStatus;
       />
       {note && (
         <div
+          ref={noteRef}
           role="status"
           aria-hidden={!noteShown}
           data-kiosk-wake-note=""

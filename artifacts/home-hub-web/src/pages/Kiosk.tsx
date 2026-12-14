@@ -24,7 +24,7 @@ import {
 import { KioskCooking } from "@/components/kiosk/KioskCooking";
 import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerFocus, TimerGrid, TimerStrip, fitTimers, useKioskTimers, type KioskTimer } from "@/components/kiosk/KioskTimers";
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
-import { WakeIndicator, useWakeWord, wakeLabel } from "@/components/kiosk/KioskWake";
+import { WakeIndicator, useWakeWord, wakeLabel, withFakeWake } from "@/components/kiosk/KioskWake";
 import { MusicTab, useQuickMusic, type QuickMusic } from "@/components/kiosk/KioskMusic";
 import { CountdownStrip, DeparturePill, useDeparturePillShowing, DepartureTakeover, type KioskCountdown, type KioskDeparture } from "@/components/kiosk/KioskDepartures";
 import { CamerasTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, TemperatureTile, TilePlaceholder, TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
@@ -587,6 +587,8 @@ const HOME_WIDE_SPLIT_MIN_WIDTH = 1400;
 const HOME_FIVE_TILES_MIN_WIDTH = 1200;
 /** "Coming up" takes as many rows as its column has room for (the owner found a 5-row cap left Home looking empty). */
 const HOME_COMING_UP_MAX = Number.POSITIVE_INFINITY;
+/** A quiet "Coming up" ends this far under its last row. */
+const COMING_UP_ROOM = 16;
 /** Pills on the clock (thermostat, bus, leave-by, routine), most urgent first. */
 const HOME_PILLS_MAX = 2;
 /** The Today card: padding, tonight's dinner (one row), the "Chores today" title, then whole chore rows. */
@@ -1159,6 +1161,8 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   let showLunch = false;
   let showToday = false;
   let todayHeight = 0;
+  /** Landscape, quiet calendar: "Coming up" ends at its last row, its column's cards at the bottom. */
+  let quiet = false;
   /** Whole extra chore rows for the Today card out of `space`, never more than there are chores; returns the height used. */
   const growToday = (space: number) => {
     if (!showToday) return 0;
@@ -1192,6 +1196,11 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
     heroHeight += Math.max(0, left);
     showLunch = !!morning && contentHeight >= lunchHeight + HOME_GAP + comingUpMin;
     comingUp = fitComingUp(contentHeight - (showLunch ? lunchHeight + HOME_GAP : 0) - (tileOnRight ? rowTileHeight + HOME_GAP : 0));
+    // A quiet calendar (every row shown, a chore row or more to spare): "Coming up" ends at its last row and the
+    // right column's cards sit at the bottom, photo above. The spare can't go left: the Today card already shows
+    // every chore that fits, and the clock is at its biggest (10rem, or the column's width).
+    quiet = !!comingUp && rows.length > 0 && comingUp.hidden === 0 && comingUp.hiddenWork === 0
+      && contentHeight - (showLunch ? lunchHeight + HOME_GAP : 0) - (tileOnRight ? rowTileHeight + HOME_GAP : 0) - (chrome + comingUp.height + COMING_UP_ROOM) >= CHORE_ROW;
   } else if (!compact && rows.length > 0) {
     // Portrait: the clock and (while it matters) the forecast at the top, the cards at the bottom, photo between.
     const baseHero = Math.max(heroMin, Math.round(contentHeight * HERO_TALL_SHARE.busy));
@@ -1235,7 +1244,8 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
 
   const comingUpCard = comingUp && (
     // Landscape: down to the bottom of its column, level with the Today card (a short card left a hole under it).
-    <section className={`flex flex-col rounded-[1.75rem] ${wide ? "min-h-0 flex-1" : "shrink-0"} ${compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"} ${GLASS}`} style={wide ? { minHeight: chrome + comingUp.height } : { height: chrome + comingUp.height }} aria-label="Coming up">
+    // A quiet calendar: it ends at its last row, with a little room.
+    <section className={`flex flex-col rounded-[1.75rem] ${wide && !quiet ? "min-h-0 flex-1" : "shrink-0"} ${compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"} ${GLASS}`} style={wide && !quiet ? { minHeight: chrome + comingUp.height } : { height: chrome + comingUp.height + (quiet ? COMING_UP_ROOM : 0) }} aria-label="Coming up">
       <h2 className={`flex h-12 shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label} ${compact ? "" : "mb-0.5"}`}>
         <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.primary}`}><CalendarDays className="h-[1.1rem] w-[1.1rem]" /></span>
         <span className="flex-1 truncate">Coming up</span>
@@ -1302,7 +1312,8 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
                 {todayCard}
                 {rowInColumn && !tileOnRight && <HomeTileGrid items={rowTiles} size="row" cols={1} height={rowTileHeight} width={leftWidth} />}
               </div>
-              {comingUpCard && <div className="flex min-h-0 min-w-0 flex-col gap-3">{lunchCard}{comingUpCard}{tileOnRight && <HomeTileGrid items={rowTiles} size="row" cols={1} height={rowTileHeight} width={width - leftWidth - HOME_GAP} />}</div>}
+              {/* A quiet calendar's cards sit at the bottom, level with the left column's, photo above. */}
+              {comingUpCard && <div className={`flex min-h-0 min-w-0 flex-col gap-3 ${quiet ? "justify-end" : ""}`}>{lunchCard}{comingUpCard}{tileOnRight && <HomeTileGrid items={rowTiles} size="row" cols={1} height={rowTileHeight} width={width - leftWidth - HOME_GAP} />}</div>}
             </div>
             {tileRow}
             {timerGrid}
@@ -2152,7 +2163,8 @@ export default function Kiosk() {
   const ringing = timers.some(timer => timer.endsAt <= now.getTime());
   // While an answer is up (or being said) the name still works: it interrupts and starts over.
   const voiceBusy = voice.phase.kind === "starting" || voice.phase.kind === "listening" || voice.phase.kind === "thinking";
-  const wake = useWakeWord({ busy: voiceBusy || pinPadOpen || ringing, onWake: () => void voice.listen(), paired: state.kind === "ready" });
+  const [wakeNoteSpace, setWakeNoteSpace] = useState(0);
+  const wake = withFakeWake(useWakeWord({ busy: voiceBusy || pinPadOpen || ringing, onWake: () => void voice.listen(), paired: state.kind === "ready" }));
 
   const serverReminders = state.kind === "ready" ? state.summary.reminders ?? NO_REMINDERS : NO_REMINDERS;
   const reminders = useMemo(
@@ -2267,7 +2279,8 @@ export default function Kiosk() {
       {tab !== "home" && <DeparturePill departures={summary.departures ?? []} today={summary.today} now={now} glass={GLASS} />}
       </div>
       {/* Nothing scrolls: every tab fits what it shows to the space it has. */}
-      <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3">
+      {/* While the wake note shows above Talk, the tab ends above it (its bottom sits at the bar's top edge). */}
+      <main className="min-h-0 flex-1 overflow-hidden px-4 pb-3" style={wakeNoteSpace ? { paddingBottom: wakeNoteSpace + HOME_GAP } : undefined}>
         {/* One tab's crash stays in that tab, never a white screen. */}
         <KioskTabBoundary key={`${tab}:${tabReset}`} glass={GLASS}>
         {tab === "home" && <HomeTab summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
@@ -2307,7 +2320,7 @@ export default function Kiosk() {
             <span className={`max-w-full truncate px-0.5 ${KIOSK_NAV.label}`}>{label}</span>
           </button>
         ))}
-        <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => void voice.listen()} onStop={voice.stop} wake={<WakeIndicator status={wake} compact={shape.compact} />} wakeLabel={wakeLabel(wake)} />
+        <VoiceButton compact={shape.compact} phase={voice.phase} onListen={() => void voice.listen()} onStop={voice.stop} wake={<WakeIndicator status={wake} compact={shape.compact} onNoteSpace={setWakeNoteSpace} />} wakeLabel={wakeLabel(wake)} />
       </nav>
       {cooking && (
         <KioskCooking
