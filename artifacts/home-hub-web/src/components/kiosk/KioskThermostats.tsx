@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, ChevronLeft, Droplets, Flame, Snowflake, Thermometer, WifiOff } from "lucide-react";
+import { AlertTriangle, ChevronLeft, Thermometer, WifiOff } from "lucide-react";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
+import type { ThermostatControl } from "./kioskThermostatControl";
+import { ThermostatPanel, panelMinHeight, panelMinWidth, type PanelLayout } from "./KioskThermostatPanel";
 
-// The wall screen's thermostats: a glance (the "main" one on Home's tile row),
-// a view with every thermostat including the cabin, and an alert banner.
-// READ-ONLY. It talks only to GET /api/kiosk/thermostats, which serves the
-// server's cache (never a provider call) and holds no keys, ids or tokens.
-// Changing the temperature happens in the signed-in app only.
+// The wall screen's thermostats: a glance (the "main" one on Home's tile row,
+// KioskThermostatTile.tsx), a view with every thermostat including the cabin,
+// and an alert banner. Styled like a thermostat's own display (a dark panel, a
+// big thin temperature), inspired by one, never its logo or artwork.
+// GET /api/kiosk/thermostats serves the server's cache (never a provider call).
+// While an exit PIN is set, a thermostat HomeHub could change carries an
+// opaque key and a range: the view then shows − / + and "Set 70°", which asks
+// for the PIN each time (KioskThermostatPin.tsx, POST
+// /api/kiosk/thermostats/change, owner's yes 2026-12-15). Never by voice.
 
 export type KioskAlertKind = "low" | "high" | "offline";
 
@@ -25,6 +31,9 @@ export interface KioskThermostat {
   main: boolean;
   alert: KioskAlertKind | null;
   asOf: string | null;
+  /** Only while an exit PIN is set and this one can be changed: the opaque key and the − / + range. */
+  key?: string;
+  control?: ThermostatControl;
 }
 
 export interface KioskThermostatAlert { name: string; place: string; kind: KioskAlertKind; temperature: number | null; unit: "F" | "C" }
@@ -33,6 +42,12 @@ export interface KioskThermostatAlert { name: string; place: string; kind: Kiosk
 export interface KioskThermostatsData { thermostats: KioskThermostat[]; alerts: KioskThermostatAlert[]; needsParent?: boolean }
 
 const EMPTY: KioskThermostatsData = { thermostats: [], alerts: [] };
+const RELOAD_EVENT = "homehub:kiosk-thermostats-reload";
+
+/** After a change at the screen: every useKioskThermostats asks again (the server's cache already holds the change). */
+export function reloadKioskThermostats(): void {
+  window.dispatchEvent(new Event(RELOAD_EVENT));
+}
 const POLL_MS = 5 * 60_000;
 const RETRY_MS = 60_000;
 
@@ -65,6 +80,10 @@ export function useKioskThermostats(): { data: KioskThermostatsData; reload: () 
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [nonce]);
   const reload = useCallback(() => setNonce(value => value + 1), []);
+  useEffect(() => {
+    window.addEventListener(RELOAD_EVENT, reload);
+    return () => window.removeEventListener(RELOAD_EVENT, reload);
+  }, [reload]);
   return { data, reload };
 }
 
@@ -143,72 +162,9 @@ function ageText(iso: string | null): string | null {
   return `${Math.round(minutes / 60)} hr ago`;
 }
 
-function RunningIcon({ running }: { running: KioskThermostat["running"] }) {
-  if (running === "heating") return <Flame className="h-5 w-5 shrink-0 text-orange-500" aria-label="Heating" />;
-  if (running === "cooling") return <Snowflake className="h-5 w-5 shrink-0 text-sky-500" aria-label="Cooling" />;
-  return null;
-}
-
 /** Text written straight on the photo (the view's title and footnote): the same as Kiosk's ON_PHOTO. */
 const ON_PHOTO = "text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.45)]";
-
-/**
- * Card sizes. "normal" is three lines (place, name, what it's doing) beside a
- * big temperature; "compact" folds the place into the name's line, for when
- * height runs out (8 thermostats on a short window or a small portrait screen).
- * Heights are what the card's content needs plus its padding, so a card is
- * never squeezed into clipping.
- */
-const CARD = {
-  normal: { minHeight: 92, minWidth: 330 },
-  compact: { minHeight: 64, minWidth: 280 },
-  /** Taller than this is empty glass: the rows stop growing and the photo shows below. */
-  tallest: 140,
-} as const;
 const GAP = 12;
-type Density = "normal" | "compact";
-
-function ThermostatCard({ t, glass, density }: { t: KioskThermostat; glass: string; density: Density }) {
-  const alert = t.alert !== null;
-  const compact = density === "compact";
-  // Compact cards keep the place (two rooms can share a name) but not "Main", so the name has room.
-  const where = `${t.place}${t.main && !compact ? " · Main" : ""}`;
-  return (
-    <div
-      className={`flex min-h-0 min-w-0 items-center overflow-hidden rounded-3xl ${compact ? "gap-3 px-4 py-2" : "gap-4 px-5 py-3"} ${glass} ${alert ? "ring-4 ring-red-500/80" : ""}`}
-      data-testid="kiosk-thermostat"
-    >
-      {/* A minimum width, so the names line up from card to card ("8°" and "104°" alike); "20.5°" may push it wider. */}
-      <span className={`shrink-0 text-center min-w-[2.6em] font-serif font-semibold leading-none tabular-nums ${compact ? "text-4xl" : "text-[clamp(2.25rem,5.5vh,3.5rem)]"} ${alert ? "text-red-600 dark:text-red-400" : "text-foreground"}`}>
-        {t.online ? kioskDegrees(t.temperature, t.unit) : "–"}
-      </span>
-      <div className="min-w-0 flex-1">
-        {compact ? (
-          // The place gets at most ~half the line, so a long one can't hide the name.
-          <p className={`flex min-w-0 ${KIOSK_TEXT.rowCompact} leading-tight text-foreground`}>
-            <span className="max-w-[45%] shrink-0 truncate text-muted-foreground">{where}</span>
-            <span className="shrink-0 whitespace-pre text-muted-foreground"> · </span>
-            <span className="min-w-0 flex-1 truncate">{t.name}</span>
-          </p>
-        ) : (
-          <>
-            <p className={`truncate ${KIOSK_TEXT.label} text-muted-foreground`}>{where}</p>
-            <p className={`truncate ${KIOSK_TEXT.row} leading-tight text-foreground`}>{t.name}</p>
-          </>
-        )}
-        <p className={`flex min-w-0 items-center gap-1.5 ${KIOSK_TEXT.meta} text-muted-foreground`}>
-          {!t.online ? <><WifiOff className="h-4 w-4 shrink-0" /><span className="truncate">Not reporting</span></> : (
-            <>
-              <RunningIcon running={t.running} />
-              <span className="truncate">{kioskTargetLabel(t)}</span>
-              {t.humidity !== null && <><Droplets className="ml-2 h-4 w-4 shrink-0" /><span className="shrink-0">{t.humidity}%</span></>}
-            </>
-          )}
-        </p>
-      </div>
-    </div>
-  );
-}
 
 function useLandscape(): boolean {
   const query = "(orientation: landscape)";
@@ -243,49 +199,48 @@ function useBox<T extends HTMLElement>(): [React.RefObject<T | null>, { width: n
 }
 
 /**
- * How to lay out `count` cards in a box: the fewest columns (at least two on a
- * landscape screen) at the roomier size that fits, else the compact size, else
- * as many columns as the width allows. Cards share the height, but never grow
- * past CARD.tallest.
+ * How to lay out the panels in a box: the roomy "tall" panel (the temperature
+ * centred above its controls) in as few columns as fit (at least two on a
+ * landscape screen with more than one), else "row" panels (temperature on the
+ * left, controls on the right), else "compact" rows. Every panel's height is
+ * what its own content needs, so nothing is ever squeezed into clipping.
  */
-function gridLayout(count: number, box: { width: number; height: number }, landscape: boolean): { columns: number; rows: number; density: Density } {
-  const preferred = landscape && box.width >= 2 * CARD.normal.minWidth + GAP ? 2 : 1;
-  const fits = (density: Density, columns: number) => {
+export function thermostatGrid(list: KioskThermostat[], box: { width: number; height: number }, landscape: boolean): { columns: number; rows: number; layout: PanelLayout } {
+  const count = Math.max(1, list.length);
+  const most = Math.min(count, 4);
+  const fits = (layout: PanelLayout, columns: number) => {
     const rows = Math.ceil(count / columns);
     const width = (box.width - GAP * (columns - 1)) / columns;
     const height = (box.height - GAP * (rows - 1)) / rows;
-    return width >= CARD[density].minWidth && height >= CARD[density].minHeight;
+    return list.every(t => width >= panelMinWidth(t, layout) && height >= panelMinHeight(t, layout));
   };
-  // A lone card on a landscape screen still takes half the width, not a wide strip of empty glass.
-  const most = Math.max(preferred, Math.min(count, 4));
-  const pick = (): { columns: number; density: Density } => {
-    if (box.width === 0) return { columns: preferred, density: "normal" };
-    for (const density of ["normal", "compact"] as const) {
-      for (let columns = preferred; columns <= most; columns++) {
-        if (fits(density, columns)) return { columns, density };
-      }
+  const start = landscape && count > 1 ? Math.min(2, most) : 1;
+  if (box.width === 0) return { columns: start, rows: Math.ceil(count / start), layout: "tall" };
+  for (const layout of ["tall", "row", "compact"] as const) {
+    for (let columns = layout === "tall" ? start : 1; columns <= most; columns++) {
+      if (fits(layout, columns)) return { columns, rows: Math.ceil(count / columns), layout };
     }
-    const columns = Math.max(1, Math.min(most, Math.floor((box.width + GAP) / (CARD.compact.minWidth + GAP))));
-    return { columns, density: "compact" };
-  };
-  const { columns, density } = pick();
-  const roomFor = Math.ceil((box.height + GAP) / (CARD.tallest + GAP));
-  return { columns, density, rows: Math.max(Math.ceil(count / columns), roomFor, 1) };
+  }
+  const columns = Math.max(1, Math.min(most, Math.floor((box.width + GAP) / (280 + GAP))));
+  return { columns, rows: Math.ceil(count / columns), layout: "compact" };
 }
 
 /**
- * Every thermostat (Home first, then the cabin), as cards that always fit the
- * space they're given: one column on a portrait screen, two side by side
- * otherwise, more columns or slimmer cards when height runs out. At most 8 come
- * from the server. Nothing scrolls and nothing here can change a thermostat.
+ * Every thermostat (Home first, then the cabin), as dark display panels that
+ * always fit the space they're given. At most 8 come from the server. Nothing
+ * scrolls. A panel with a control (an exit PIN is set) has − / + for its
+ * setpoint and asks for the PIN before anything is changed.
  */
 export function KioskThermostatsView({ data, onBack, glass = "bg-white/60 backdrop-blur-xl dark:bg-black/40" }: { data: KioskThermostatsData; onBack?: () => void; glass?: string }) {
   const list = data.thermostats;
   const landscape = useLandscape();
   const [gridRef, box] = useBox<HTMLDivElement>();
-  const { columns, rows, density } = gridLayout(list.length, box, landscape);
+  const { columns, rows, layout } = thermostatGrid(list, box, landscape);
   const ages = list.map(t => t.asOf).filter((iso): iso is string => !!iso).sort();
   const asOf = ageText(ages[0] ?? null);
+  const anyControl = list.some(t => t.control && t.key);
+  // A lone panel on a wide screen stays a sensible width, centred, not a wide strip.
+  const lone = list.length === 1 && layout === "tall" && box.width > 640;
   return (
     <div className="flex h-full min-h-0 w-full flex-col gap-3" data-testid="kiosk-thermostats">
       <div className="flex shrink-0 items-center gap-3">
@@ -308,13 +263,24 @@ export function KioskThermostatsView({ data, onBack, glass = "bg-white/60 backdr
       ) : (
         <div
           ref={gridRef}
-          className="grid min-h-0 flex-1"
-          style={{ gap: GAP, gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}
+          className={`grid min-h-0 flex-1 ${lone ? "justify-center" : ""}`}
+          style={{
+            gap: GAP,
+            gridTemplateColumns: lone ? "minmax(0, 36rem)" : `repeat(${columns}, minmax(0, 1fr))`,
+            // Panels never stretch into a wall of empty dark: at most a little taller than they need.
+            gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+          }}
         >
-          {list.map((t, index) => <ThermostatCard key={`${t.place}-${t.name}-${index}`} t={t} glass={glass} density={density} />)}
+          {list.map((t, index) => (
+            <ThermostatPanel key={t.key ?? `${t.place}-${t.name}-${index}`} t={t} layout={layout} />
+          ))}
         </div>
       )}
-      {list.length > 0 && <p className={`shrink-0 truncate ${KIOSK_TEXT.meta} ${ON_PHOTO} text-white/90`}>Change the temperature in the HomeHub app.</p>}
+      {list.length > 0 && (
+        <p className={`shrink-0 truncate ${KIOSK_TEXT.meta} ${ON_PHOTO} text-white/90`}>
+          {anyControl ? "Changes need the parent PIN and last until the next schedule." : "Change the temperature in the HomeHub app."}
+        </p>
+      )}
     </div>
   );
 }

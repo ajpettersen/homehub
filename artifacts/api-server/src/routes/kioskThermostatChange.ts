@@ -25,10 +25,11 @@ router.post("/kiosk/thermostats/change", requireKioskPairing, async (req, res) =
       return;
     }
     req.log.info({ resume: result.resume }, "Wall screen changed a thermostat");
-    // Adults only (thermostat.* kinds): "Wall screen changed Home to 70°".
+    // Adults only (thermostat.* kinds): "Wall screen changed Home to 70°" ("Home · Upstairs" when the name says more).
+    const where = result.name && result.name !== result.place ? `${result.place} · ${result.name}` : result.place || result.name;
     await recordActivity({
       householdId: scope.householdId, kind: "thermostat.changed", actor: WALL_SCREEN,
-      target: result.place || result.name, detail: wallChangeDetail(result),
+      target: where, detail: wallChangeDetail(result),
     });
     res.json({ ok: true, heat: result.heat, cool: result.cool, resume: result.resume });
   } catch (err) {
