@@ -98,6 +98,18 @@ const PERSON_CLASSES: Omit<CalendarColor, "vars"> = {
   ring: "ring-[var(--pc)] dark:ring-[var(--pc-ink-dark)]",
 };
 
+/**
+ * A start time sitting on its event's coloured wash. The person ink is made
+ * for the bare page (4.5:1 on white or night grey); the wash behind it costs
+ * about a third of that, so the time is drawn a little deeper by day and a
+ * little lighter by night (still the person's hue).
+ */
+function timeInk(color: CalendarColor): string {
+  return color.vars
+    ? "text-[color-mix(in_srgb,var(--pc-ink)_70%,black)] dark:text-[color-mix(in_srgb,var(--pc-ink-dark)_65%,white)]"
+    : color.text;
+}
+
 /** A person's dot (legend, PeopleDots): their colour by day, their night ink by night, like the events. */
 const PERSON_DOT = "bg-[var(--pc)] dark:bg-[var(--pc-ink-dark)]";
 
@@ -359,12 +371,12 @@ function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "op
 /**
  * One timed event as a block (the week grid): a soft wash and a solid edge in
  * its main person's colour, the start time in that colour and the title in
- * regular weight after it, wrapping to two lines (owner, 2026-12-15: times
- * back, nothing cut off). The type step (CALENDAR_TYPE) is the week's, so a
+ * regular weight after it, wrapping to two lines, or three in a day with
+ * the room (owner, 2026-12-15: times back, nothing cut off). The type step (CALENDAR_TYPE) is the week's, so a
  * busy day makes every day a little smaller rather than hiding things. Now
  * and soon get a ring; `data-fit-line` is what the fit checks for a third line.
  */
-function EventBlock({ event, colors, now, dayPast = false, level }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; dayPast?: boolean; level: number }) {
+function EventBlock({ event, colors, now, dayPast = false, level, lines = 2 }: { event: KioskEvent; colors: Map<string, CalendarColor>; now: Date; dayPast?: boolean; level: number; lines?: 2 | 3 }) {
   const color = colorOf(colors, event);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
@@ -377,8 +389,8 @@ function EventBlock({ event, colors, now, dayPast = false, level }: { event: Kio
       title={`${timeLabel(event.start)} ${event.title}`}
     >
       <span className={`absolute inset-y-0 left-0 w-1 ${color.dot} ${work ? "opacity-60" : ""}`} aria-hidden="true" />
-      <p data-fit-line className={`line-clamp-2 min-w-0 flex-1 break-words font-normal ${type.title} ${work ? "text-muted-foreground" : "text-foreground"}`}>
-        <span className={`mr-1.5 whitespace-nowrap tabular-nums ${work ? "text-muted-foreground" : color.text}`}>
+      <p data-fit-line className={`${lines === 3 ? "line-clamp-3" : "line-clamp-2"} min-w-0 flex-1 break-words font-normal ${type.title} ${work ? "text-muted-foreground" : "text-foreground"}`}>
+        <span className={`mr-1.5 whitespace-nowrap tabular-nums ${work ? "text-muted-foreground" : timeInk(color)}`}>
           <span className="sr-only">{status === "now" ? "Now" : timeLabel(event.start)}</span>
           <span aria-hidden="true">{status === "now" ? "Now" : shortTime(new Date(event.start))}</span>
         </span>
@@ -517,13 +529,16 @@ function WideWeek({ week, colors, now, today, shape, tight, loading, onOpen }: {
   );
 }
 
-interface DayFit { key: string; need: number; bars: number; from: number; to: number; hidden: number }
+interface DayFit { key: string; need: number; lines: 2 | 3; bars: number; from: number; to: number; hidden: number }
 
 /**
- * One day of the week grid. An invisible copy of every row (the measurer)
- * says how tall each one is at the week's type and whether any title wanted
- * a third line; the day asks the week for a smaller step until it all fits
- * (`onNeed`), and only at the smallest step keeps what fits plus "+N more".
+ * One day of the week grid. Invisible copies of every row (the measurers,
+ * titles wrapping to three lines and to two) say how tall each one is at the
+ * week's type and whether any title wanted more lines. A day whose titles all
+ * fit in three lines with room to spare shows them that way (a wide monitor
+ * keeps its large type instead of stepping down for width); otherwise it asks
+ * the week for a smaller step until it all fits (`onNeed`), and only at the
+ * smallest step keeps what fits at two lines plus "+N more".
  */
 function DayColumn({ day, index, week, lanes, colors, now, today, level, barHeight, small, loading, onOpen, onNeed }: {
   day: string; index: number; week: Week; lanes: number; colors: Map<string, CalendarColor>; now: Date; today: string;
@@ -531,6 +546,7 @@ function DayColumn({ day, index, week, lanes, colors, now, today, level, barHeig
 }) {
   const [ref, size] = useSize<HTMLDivElement>();
   const measurer = useRef<HTMLDivElement>(null);
+  const measurer3 = useRef<HTMLDivElement>(null);
   const events = week.timed[index];
   // Bars that didn't get a lane along the top go into the day itself, when there's room.
   const extraBars = barsOn(week, index).filter(bar => bar.lane >= lanes);
@@ -548,20 +564,29 @@ function DayColumn({ day, index, week, lanes, colors, now, today, level, barHeig
   const key = `${content}|${level}|${firstUpcoming}`;
   useEffect(() => { onNeed(day, own); }, [day, own, onNeed]);
   useLayoutEffect(() => {
-    const box = measurer.current;
-    if (!box || !size) return;
-    const rows = [...box.children] as HTMLElement[];
-    const barHeights = rows.slice(0, extraBars.length).map(row => row.offsetHeight);
-    const eventHeights = rows.slice(extraBars.length).map(row => row.offsetHeight);
-    const clamped = [...box.querySelectorAll<HTMLElement>("[data-fit-line]")].some(line => line.scrollHeight > line.clientHeight + 1);
-    const total = [...barHeights, ...eventHeights].reduce((sum, height) => sum + height, 0);
-    const need = (clamped || total > size.height) && level < SMALLEST_TYPE ? Math.max(own, level + 1) : own;
-    const rowsFit = fitDayRows({ barHeights, eventHeights, room: size.height, moreHeight, start: firstUpcoming });
-    const next: DayFit = { key, need, ...rowsFit };
-    setFit(old => old && old.key === next.key && old.need === next.need && old.bars === next.bars && old.from === next.from && old.to === next.to ? old : next);
+    if (!measurer.current || !measurer3.current || !size) return;
+    const measure = (box: HTMLElement) => {
+      const rows = [...box.children] as HTMLElement[];
+      const barHeights = rows.slice(0, extraBars.length).map(row => row.offsetHeight);
+      const eventHeights = rows.slice(extraBars.length).map(row => row.offsetHeight);
+      const clamped = [...box.querySelectorAll<HTMLElement>("[data-fit-line]")].some(line => line.scrollHeight > line.clientHeight + 1);
+      const total = [...barHeights, ...eventHeights].reduce((sum, height) => sum + height, 0);
+      return { barHeights, eventHeights, clamped, total };
+    };
+    const two = measure(measurer.current);
+    const three = measure(measurer3.current);
+    // Three lines when every title is whole that way and the day still has room.
+    const whole = !three.clamped && three.total <= size.height;
+    const need = !whole && level < SMALLEST_TYPE ? Math.max(own, level + 1) : own;
+    // At the smallest step: three lines if they fit (fewer "…"), else two and "+N more".
+    const lines: 2 | 3 = whole || three.total <= size.height ? 3 : 2;
+    const used = lines === 3 ? three : two;
+    const rowsFit = fitDayRows({ barHeights: used.barHeights, eventHeights: used.eventHeights, room: size.height, moreHeight, start: firstUpcoming });
+    const next: DayFit = { key, need, lines, ...rowsFit };
+    setFit(old => old && old.key === next.key && old.need === next.need && old.lines === next.lines && old.bars === next.bars && old.from === next.from && old.to === next.to ? old : next);
   });
   // Until measured: everything (the column clips it), for one frame at most.
-  const shown = fit && fit.key === key ? fit : { bars: extraBars.length, from: 0, to: events.length, hidden: 0 };
+  const shown = fit && fit.key === key ? fit : { lines: 2 as const, bars: extraBars.length, from: 0, to: events.length, hidden: 0 };
   const barRow = (bar: Bar) => (
     <div key={bar.event.id} style={{ height: barHeight }} className="flex shrink-0 items-center pb-1">
       <BarPill
@@ -571,9 +596,9 @@ function DayColumn({ day, index, week, lanes, colors, now, today, level, barHeig
       />
     </div>
   );
-  const eventRow = (event: KioskEvent) => (
+  const eventRow = (lines: 2 | 3) => (event: KioskEvent) => (
     <div key={event.id} className="shrink-0 pb-1">
-      <EventBlock event={event} colors={colors} now={now} dayPast={dayPast} level={level} />
+      <EventBlock event={event} colors={colors} now={now} dayPast={dayPast} level={level} lines={lines} />
     </div>
   );
   return (
@@ -586,10 +611,14 @@ function DayColumn({ day, index, week, lanes, colors, now, today, level, barHeig
       <div ref={ref} className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden">
         <div ref={measurer} className="pointer-events-none invisible absolute inset-x-0 top-0 flex flex-col" aria-hidden="true">
           {extraBars.map(barRow)}
-          {events.map(eventRow)}
+          {events.map(eventRow(2))}
+        </div>
+        <div ref={measurer3} className="pointer-events-none invisible absolute inset-x-0 top-0 flex flex-col" aria-hidden="true">
+          {extraBars.map(barRow)}
+          {events.map(eventRow(3))}
         </div>
         {extraBars.slice(0, shown.bars).map(barRow)}
-        {events.slice(shown.from, shown.to).map(eventRow)}
+        {events.slice(shown.from, shown.to).map(eventRow(shown.lines))}
         {shown.hidden > 0 && <MoreLine hidden={shown.hidden} height={moreHeight} small={small || level >= WEEK_START_STEP + 2} />}
         {events.length === 0 && extraBars.length === 0 && !loading && week.bars.every(bar => bar.from > index || bar.to < index) && (
           <span className="px-1 pt-1 text-lg font-medium text-muted-foreground">Free</span>
@@ -653,9 +682,9 @@ function Agenda({ weeks, colors, now, today, shape, loading, kit, onOpen }: {
             key,
             height: lines === 2 ? size.twoLines : size.row,
             node: (
-              <button type="button" onClick={() => onOpen(day)} style={color.vars} className={`flex h-[calc(100%-6px)] w-full min-w-0 items-center gap-4 rounded-2xl px-3 text-left ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
+              <button type="button" onClick={() => onOpen(day)} style={color.vars} className={`flex h-[calc(100%-6px)] w-full min-w-0 items-center gap-4 rounded-2xl px-3 text-left ${highlight ? `${color.soft} ring-2 ring-inset ${color.ring}` : ""}`}>
                 <span className={`h-9 w-2 shrink-0 rounded-full ${color.dot}`} />
-                <span className={`shrink-0 font-normal tabular-nums ${shape.compact ? "w-28 text-xl" : "w-32 text-2xl"} ${color.text}`}>{when}</span>
+                <span className={`shrink-0 font-normal tabular-nums ${shape.compact ? "w-28 text-xl" : "w-32 text-2xl"} ${highlight ? timeInk(color) : color.text}`}>{when}</span>
                 {work && <Briefcase className="h-6 w-6 shrink-0 text-foreground/60" aria-label="Work" />}
                 {/* Titles keep one column and wrap to two lines; the other people's dots follow the title. */}
                 <span className={`line-clamp-2 min-w-0 break-words leading-tight ${shape.compact ? "text-2xl" : "text-[1.75rem]"} font-normal ${work ? "text-foreground/75" : "text-foreground"}`}>{event.title}</span>
