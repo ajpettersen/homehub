@@ -9,7 +9,11 @@
 import { createHash } from "node:crypto";
 
 // HATCH_API_URL lets local tests point at a pretend Hatch server; it is ignored in production.
-const API_URL = process.env.NODE_ENV !== "production" && process.env.HATCH_API_URL ? process.env.HATCH_API_URL : "https://data.hatchbaby.com/";
+const API_URL_OVERRIDE = process.env.NODE_ENV !== "production" && process.env.HATCH_API_URL ? process.env.HATCH_API_URL : null;
+const API_URL = API_URL_OVERRIDE ?? "https://data.hatchbaby.com/";
+// The original Restore's alarm API: dahlb/hatch_rest_api tries data.hatchbaby.com first, then
+// prod-sleep.hatchbaby.com (what Hatch's own app uses). A local fake serves both paths itself.
+const RESTORE_ALARM_HOSTS = API_URL_OVERRIDE ? [API_URL_OVERRIDE] : [API_URL, "https://prod-sleep.hatchbaby.com/"];
 const REQUEST_TIMEOUT_MS = 10_000;
 const TOKEN_TTL_MS = 6 * 60 * 60_000;
 const ALARMS_FRESH_MS = 5 * 60_000;
@@ -76,7 +80,7 @@ export interface HatchDiagnostics {
 }
 
 /** Which request a failure came from, for the log. */
-export type HatchStep = "sign-in" | "member" | "devices" | "routines";
+export type HatchStep = "sign-in" | "member" | "devices" | "routines" | "alarms";
 
 /** Why there's nothing to show, for the Alarms page: only "sign_in" means the saved login is wrong. */
 export type HatchReadProblem = "sign_in" | "read" | "busy" | "unreachable";
@@ -118,6 +122,30 @@ export function wakeTimeOf(alarm: { startTime?: string | null; endTime?: string 
 }
 
 interface RawDevice { macAddress?: string; name?: string; product?: string; productDevice?: { marketingName?: string | null } }
+/** An original Restore's alarm, from service/app/alarm/v1/fetch/<mac>. `active: false` means deleted. */
+interface RawRestoreAlarm {
+  id?: number | string; active?: boolean; enabled?: boolean; daysOfWeek?: number | null; time?: string | null; isExpiredOneOff?: boolean;
+}
+
+/**
+ * Where a device's alarms come from, by Hatch's product code (dahlb/hatch_rest_api):
+ * the original Restore has its own alarm API; Restore (later first gen), 2 and 3 keep them as
+ * "alarm" routines in routine/v3; everything else (the Rest models) keeps wake and sleep routines
+ * in the untyped routine/v3 read.
+ */
+export function alarmSourceOf(product: string): "restore-alarms" | "typed-routines" | "routines" {
+  if (product === "restore") return "restore-alarms";
+  if (product === "restoreIot" || product === "restoreV4" || product === "restoreV5") return "typed-routines";
+  return "routines";
+}
+
+/** An original Restore's alarms as routines buildDevice understands; deleted and spent one-offs are left out. */
+export function restoreAlarmsAsRoutines(alarms: RawRestoreAlarm[]): RawAlarm[] {
+  return alarms
+    .filter(alarm => alarm && typeof alarm === "object" && alarm.id !== undefined && alarm.active !== false && alarm.isExpiredOneOff !== true)
+    .map(alarm => ({ id: alarm.id, type: "alarm", name: "Alarm", enabled: alarm.enabled === true, startTime: typeof alarm.time === "string" ? alarm.time : null, endTime: null, daysOfWeek: alarm.daysOfWeek ?? 0 }));
+}
+
 interface RawAlarm {
   id?: number | string; name?: string; type?: string; enabled?: boolean;
   startTime?: string | null; endTime?: string | null; daysOfWeek?: number | null; displayOrder?: number | null;
@@ -372,10 +400,29 @@ export function buildDevice(raw: RawDevice, routines: RawAlarm[] | null): HatchD
     id: Buffer.from(raw.macAddress).toString("base64url"),
     name: raw.name?.trim() || "Hatch",
     product: raw.product,
-    modelName: raw.productDevice?.marketingName?.trim() || null,
+    // Hatch's marketingName has been seen to disagree with the product code (an original Restore
+    // labelled "Restore 3"), so a product code we know names the model; the page shows its own
+    // name for it. Hatch's name is used only for a product this code doesn't know.
+    modelName: IOT_PRODUCTS.includes(raw.product) ? null : raw.productDevice?.marketingName?.trim() || null,
     alarmsSupported: routines !== null,
     alarms: [...wake, ...bedtimes],
   };
+}
+
+/** An original Restore's alarms, from data.hatchbaby.com, else prod-sleep.hatchbaby.com (as Hatch's app). */
+async function restoreAlarms(account: HatchAccount, state: AccountState, mac: string): Promise<RawRestoreAlarm[]> {
+  let lastError: unknown = null;
+  for (const host of RESTORE_ALARM_HOSTS) {
+    try {
+      const body = await authorizedGet(account, state, "alarms", new URL(`service/app/alarm/v1/fetch/${encodeURIComponent(mac)}`, host).toString(), new URLSearchParams()) as { payload?: unknown };
+      if (Array.isArray(body.payload)) return body.payload.filter((item): item is RawRestoreAlarm => !!item && typeof item === "object");
+      lastError = noteFailure(new Error("Hatch's alarm list wasn't a list"), { step: "alarms" });
+    } catch (error) {
+      if (error instanceof HatchRateError || error instanceof HatchAuthError) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 async function deviceList(account: HatchAccount, state: AccountState, products: string[]): Promise<RawDevice[]> {
@@ -459,17 +506,40 @@ async function fetchSnapshot(account: HatchAccount, state: AccountState, log?: H
   }, "Hatch account shape");
 
   const devices: HatchDevice[] = [];
+  const listOf = <T>(body: unknown): T[] => {
+    const payload = (body as { payload?: unknown } | null)?.payload;
+    return Array.isArray(payload) ? payload.filter((item): item is T => !!item && typeof item === "object") : [];
+  };
   for (const raw of rawDevices) {
     let routines: RawAlarm[] | null = null;
+    const product = typeof raw.product === "string" ? raw.product : "";
+    const source = alarmSourceOf(product);
+    let typedAlarmCount: number | null = null;
     if (typeof raw.macAddress === "string" && raw.macAddress) {
+      const mac = raw.macAddress;
       try {
-        // Everything Hatch holds for the device; wake-ups and bedtimes are picked out by type.
-        const payload = ((await authorizedGet(account, state, "routines", "service/app/routine/v3/fetch", new URLSearchParams({ macAddress: raw.macAddress }))) as { payload?: unknown }).payload;
-        routines = Array.isArray(payload) ? payload.filter((item): item is RawAlarm => !!item && typeof item === "object") : [];
+        if (source === "restore-alarms") {
+          routines = restoreAlarmsAsRoutines(await restoreAlarms(account, state, mac));
+        } else {
+          // Everything Hatch holds for the device; wake-ups and bedtimes are picked out by type.
+          routines = listOf<RawAlarm>(await authorizedGet(account, state, "routines", "service/app/routine/v3/fetch", new URLSearchParams({ macAddress: mac })));
+          // Restores keep their alarms as "alarm" routines, which the untyped read may leave out.
+          if (source === "typed-routines" && !routines.some(routine => WAKE_TYPES.has(routine.type ?? ""))) {
+            try {
+              const typed = listOf<RawAlarm>(await authorizedGet(account, state, "routines", "service/app/routine/v3/fetch", new URLSearchParams({ macAddress: mac, types: "alarm" })));
+              typedAlarmCount = typed.length;
+              const known = new Set(routines.map(routine => String(routine.id)));
+              routines = [...routines, ...typed.filter(routine => !known.has(String(routine.id))).map(routine => ({ ...routine, type: routine.type ?? "alarm" }))];
+            } catch (error) {
+              if (error instanceof HatchRateError) throw error;
+              log?.info({ ...hatchFailureDetails(error), product: product.slice(0, 40) }, "Hatch device alarm routines couldn't be read");
+            }
+          }
+        }
       } catch (error) {
         if (error instanceof HatchRateError) throw error;
         // One device failing shouldn't hide the others; it shows as "couldn't read its schedules".
-        log?.info({ ...hatchFailureDetails(error), product: typeof raw.product === "string" ? raw.product.slice(0, 40) : null }, "Hatch device schedules couldn't be read");
+        log?.info({ ...hatchFailureDetails(error), product: product.slice(0, 40) }, "Hatch device schedules couldn't be read");
         routines = null;
       }
     }
@@ -480,11 +550,22 @@ async function fetchSnapshot(account: HatchAccount, state: AccountState, log?: H
       device = null; // an odd-shaped device is left out rather than emptying the list
     }
     if (device) devices.push(device);
-    if (log && raw.macAddress && raw.product && routines && device && !device.alarms.some(alarm => alarm.kind === "wake")) {
+    if (log && product && routines && device && !device.alarms.some(alarm => alarm.kind === "wake")) {
+      // Counts and codes only: never names, times, MAC addresses or ids.
+      const types: Record<string, number> = {};
+      for (const routine of routines) {
+        const type = typeof routine.type === "string" && /^[A-Za-z0-9_-]{1,20}$/.test(routine.type) ? routine.type : "other";
+        types[type] = (types[type] ?? 0) + 1;
+      }
+      const marketingName = raw.productDevice?.marketingName;
       log.info({
-        product: raw.product,
+        product: product.slice(0, 40),
+        marketingName: typeof marketingName === "string" ? marketingName.slice(0, 40) : null,
+        alarmSource: source,
         routineCount: routines.length,
-        routines: routines.slice(0, 20).map(r => ({ type: r.type, name: r.name, enabled: r.enabled, start: r.startTime, end: r.endTime, days: r.daysOfWeek })),
+        typedAlarmCount,
+        alarmCount: device.alarms.length,
+        types,
       }, "Hatch device with no wake-up schedule");
     }
   }

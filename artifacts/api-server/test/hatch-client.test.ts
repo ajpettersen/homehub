@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { HatchAuthError, HatchRateError, IOT_PRODUCTS, buildDevice, shapeOf, daysOfWeekLabel, forgetHatchAccount, getHatchSnapshot, hatchReadProblem, verifyHatchLogin, wakeTimeOf, type HatchAccount } from "../src/lib/hatchClient";
+import { HatchAuthError, HatchRateError, IOT_PRODUCTS, alarmSourceOf, restoreAlarmsAsRoutines, buildDevice, shapeOf, daysOfWeekLabel, forgetHatchAccount, getHatchSnapshot, hatchReadProblem, verifyHatchLogin, wakeTimeOf, type HatchAccount } from "../src/lib/hatchClient";
 
 // ── pure helpers ──────────────────────────────────────────────────────────────
 assert.equal(daysOfWeekLabel(127), "Every day");
@@ -59,6 +59,10 @@ let devicesStatus = 200;
 let devicesErrorPayload = false;
 let failingRoutineMac: string | null = null;
 let oddDeviceInList = false;
+/** Adds an original Restore (alarm/v1) and a Restore 3 whose alarms only come back typed. */
+let restoresInList = false;
+/** Where the original Restore's alarms are served: data.hatchbaby.com, or only prod-sleep (as Hatch's app). */
+let restoreAlarmHost: "data" | "prod-sleep" | "none" = "data";
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -72,7 +76,20 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
     auth: headers.get("X-HatchBaby-Auth"),
     body: init?.body ? JSON.parse(String(init.body)) : undefined,
   });
-  assert.equal(url.origin, "https://data.hatchbaby.com", "only ever talks to Hatch");
+  assert.ok(url.origin === "https://data.hatchbaby.com" || url.origin === "https://prod-sleep.hatchbaby.com", "only ever talks to Hatch");
+  if (url.origin === "https://prod-sleep.hatchbaby.com") assert.ok(url.pathname.startsWith("/service/app/alarm/v1/fetch/"), "the second host is only asked for Restore alarms");
+  if (url.pathname.startsWith("/service/app/alarm/v1/fetch/")) {
+    const servedHere = (restoreAlarmHost === "data" && url.origin === "https://data.hatchbaby.com") || (restoreAlarmHost === "prod-sleep" && url.origin === "https://prod-sleep.hatchbaby.com");
+    if (!servedHere) return json({}, 404);
+    assert.equal(decodeURIComponent(url.pathname.split("/").pop() ?? ""), "AA:BB:CC:DD:EE:04");
+    // Shaped like dahlb/hatch_rest_api's docs/restore.md: a deleted alarm, a spent one-off, a weekend alarm switched off.
+    return json({ status: "success", payload: [
+      { id: 1002, active: true, enabled: true, daysOfWeek: 62, time: "2026-01-05 07:00:00", absoluteTime: 1767614400000, macAddress: "AA:BB:CC:DD:EE:04", isExpiredOneOff: false },
+      { id: 1001, active: false, enabled: true, daysOfWeek: 62, time: "2026-01-05 06:00:00", macAddress: "AA:BB:CC:DD:EE:04" },
+      { id: 1003, active: true, enabled: true, daysOfWeek: 0, time: "2026-01-04 09:00:00", isExpiredOneOff: true },
+      { id: 1004, active: true, enabled: false, daysOfWeek: 65, time: "2026-01-03 08:15:00" },
+    ] });
+  }
   if (url.pathname === "/public/v1/login") {
     if (loginMode === "real-failure") return json({ errorCode: "1001", message: "Login failed for [parent@example.com]", payload: null, status: "failure", sync: null });
     if (loginMode === "error-payload") return json({ status: "error", errorCode: "2002", message: "Invalid credentials" });
@@ -101,6 +118,12 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
       { macAddress: "AA:BB:CC:DD:EE:02", name: "Leo's Rest", product: "riot", productDevice: { marketingName: "Rest 2nd Gen" } },
       { macAddress: "AA:BB:CC:DD:EE:03", name: "Noor's night", product: "restoreFuture", productDevice: { marketingName: "Restore Next" } },
     ];
+    if (restoresInList) {
+      all.push(
+        { macAddress: "AA:BB:CC:DD:EE:04", name: "My Restore", product: "restore", productDevice: { marketingName: "Restore 3" } },
+        { macAddress: "AA:BB:CC:DD:EE:05", name: "Mom's Restore", product: "restoreV5", productDevice: { marketingName: "Restore 3" } },
+      );
+    }
     const listed = all.filter(device => requested.has(device.product as string));
     if (oddDeviceInList && requested.has("restoreV5")) listed.push({ macAddress: 42, product: { odd: true } }, { name: "No details" });
     return json({ status: "success", payload: oddDeviceInList ? [...listed, "not a device", null] : listed });
@@ -108,6 +131,12 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
   if (url.pathname === "/service/app/routine/v3/fetch") {
     const mac = url.searchParams.get("macAddress");
     if (mac && mac === failingRoutineMac) return json({}, 500);
+    if (mac === "AA:BB:CC:DD:EE:04") return json({ status: "success", payload: [] }); // the original Restore keeps none here
+    if (mac === "AA:BB:CC:DD:EE:05") {
+      return url.searchParams.get("types") === "alarm"
+        ? json({ status: "success", payload: [{ id: 51, type: "alarm", name: "Work", enabled: true, startTime: "2026-05-08T06:00:00", endTime: "2026-05-08T06:30:00", daysOfWeek: 62 }] })
+        : json({ status: "success", payload: [{ id: 52, type: "flex", name: "Reading", enabled: true, startTime: null, endTime: null, daysOfWeek: null }] });
+    }
     if (mac === "AA:BB:CC:DD:EE:02") {
       // Captured from a real Rest 2nd gen: a wake routine, the same bedtime listed twice, an unscheduled sleep, and favourites.
       return json({ status: "success", payload: [
@@ -135,7 +164,7 @@ assert.ok(first);
 assert.equal(first.stale, false);
 assert.equal(first.devices.length, 3, "every device the account owns is returned, including a model this code doesn't know by name");
 assert.equal(first.devices[0].alarms[0].wakeTime, "06:45");
-assert.equal(first.devices[0].modelName, "Restore 3", "Hatch's own model name is used");
+assert.equal(first.devices[0].modelName, null, "a product code we know names the model (the page has its name), not Hatch's marketingName");
 
 const rest = first.devices[1];
 assert.equal(rest.alarmsSupported, true, "a Rest's schedules are readable");
@@ -145,6 +174,7 @@ assert.deepEqual(rest.alarms.map(alarm => [alarm.kind, alarm.name, alarm.wakeTim
 ], "a Rest shows its wake-up and one bedtime; the duplicate, the unscheduled sleep and the favourites are left out");
 
 assert.equal(first.devices[2].product, "restoreFuture");
+assert.equal(first.devices[2].modelName, "Restore Next", "Hatch's own name is used for a product this code doesn't know");
 assert.equal(first.devices[2].alarms.length, 0, "a device with no schedules is still listed");
 
 const login = calls.find(call => call.path === "/public/v1/login");
@@ -409,6 +439,74 @@ assert.equal(hatchReadProblem("household:4"), "sign_in", "a refused password is 
   assert.equal(failure?.details.problem, "sign_in");
   neverLeaks(notes, acct);
   loginStatus = 200;
+}
+
+// ── alarms by product: the original Restore and the Restore 3 ────────────────
+assert.equal(alarmSourceOf("restore"), "restore-alarms");
+assert.equal(alarmSourceOf("restoreIot"), "typed-routines");
+assert.equal(alarmSourceOf("restoreV4"), "typed-routines");
+assert.equal(alarmSourceOf("restoreV5"), "typed-routines");
+assert.equal(alarmSourceOf("riot"), "routines");
+assert.deepEqual(restoreAlarmsAsRoutines([{ id: 1, active: false }, { active: true }, { id: 2, active: true, enabled: true, time: "2026-01-05 07:00:00", daysOfWeek: 62 }]).map(r => r.id), [2]);
+{
+  restoresInList = true;
+  const acct: HatchAccount = { key: "household:14", email: "restores@example.com", password: "restores-password" };
+  const notes: Note[] = [];
+  const from = calls.length;
+  const snap = await getHatchSnapshot(acct, sink(notes));
+  assert.ok(snap);
+  const daphne = snap.devices.find(d => d.name === "My Restore");
+  assert.ok(daphne);
+  assert.equal(daphne.product, "restore");
+  assert.equal(daphne.modelName, null, "Hatch calling an original Restore \"Restore 3\" isn't shown; the page names it from the product code");
+  assert.equal(daphne.alarmsSupported, true);
+  assert.deepEqual(daphne.alarms.map(a => [a.kind, a.wakeTime, a.days, a.enabled]), [
+    ["wake", "07:00", "Weekdays", true],
+    ["wake", "08:15", "Weekends", false],
+  ], "the original Restore's alarms come from alarm/v1; deleted and spent one-offs are left out");
+  const v5 = snap.devices.find(d => d.name === "Mom's Restore");
+  assert.deepEqual(v5?.alarms.map(a => [a.kind, a.name, a.wakeTime, a.days]), [["wake", "Work", "06:30", "Weekdays"]], "a Restore 3's typed alarm routines are read");
+  const asked = calls.slice(from);
+  assert.ok(asked.some(c => c.path.endsWith("/alarm/v1/fetch/AA%3ABB%3ACC%3ADD%3AEE%3A04") || c.path.endsWith("/alarm/v1/fetch/AA:BB:CC:DD:EE:04")), "the original Restore's own alarm API is used");
+  assert.ok(!asked.some(c => c.path === "/service/app/routine/v3/fetch" && c.search.includes("EE%3A04")), "and not the routine endpoints, which never hold its alarms");
+  assert.ok(asked.some(c => c.search.includes("EE%3A05") && c.search.includes("types=alarm")), "a Restore 3 is asked for its alarm routines");
+  assert.ok(!asked.some(c => c.search.includes("EE%3A02") && c.search.includes("types=")), "a Rest keeps the one untyped read");
+  assert.ok(!asked.some(c => c.search.includes("EE%3A01") && c.search.includes("types=")), "a Restore whose untyped read already has its alarm isn't asked twice");
+  assert.equal(notes.filter(n => n.message === "Hatch device with no wake-up schedule").length, 1, "only the device with none is noted");
+  neverLeaks(notes, acct);
+}
+
+// The alarm API answering only on prod-sleep.hatchbaby.com (as Hatch's app uses) still works...
+{
+  restoreAlarmHost = "prod-sleep";
+  const acct: HatchAccount = { key: "household:15", email: "sleephost@example.com", password: "sleephost-password" };
+  const snap = await getHatchSnapshot(acct);
+  assert.equal(snap?.devices.find(d => d.product === "restore")?.alarms.length, 2, "the second alarm host is tried");
+}
+// ...and neither answering only leaves that Restore unreadable, with a count-only note.
+{
+  restoreAlarmHost = "none";
+  const acct: HatchAccount = { key: "household:16", email: "nohost@example.com", password: "nohost-password" };
+  const notes: Note[] = [];
+  const snap = await getHatchSnapshot(acct, sink(notes));
+  assert.ok(snap);
+  assert.equal(snap.devices.find(d => d.product === "restore")?.alarmsSupported, false);
+  assert.equal(snap.devices.filter(d => d.alarmsSupported).length, snap.devices.length - 1, "the others are unaffected");
+  const failed = notes.find(n => n.message === "Hatch device schedules couldn't be read");
+  assert.equal(failed?.details.step, "alarms");
+  assert.equal(failed?.details.httpStatus, 404);
+  neverLeaks(notes, acct);
+}
+// A device with no schedule is noted with counts and codes only.
+{
+  restoreAlarmHost = "data";
+  const acct: HatchAccount = { key: "household:17", email: "counts@example.com", password: "counts-password" };
+  const notes: Note[] = [];
+  await getHatchSnapshot(acct, sink(notes));
+  const note = notes.find(n => n.message === "Hatch device with no wake-up schedule");
+  assert.deepEqual(note?.details, { product: "restoreFuture", marketingName: "Restore Next", alarmSource: "routines", routineCount: 2, typedAlarmCount: null, alarmCount: 0, types: { flex: 2 } });
+  assert.ok(!JSON.stringify(notes).includes("Stars") && !JSON.stringify(notes).includes("Reading"), "routine names are never logged");
+  restoresInList = false;
 }
 
 console.log("hatch-client: all checks passed");
