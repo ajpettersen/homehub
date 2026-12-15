@@ -25,6 +25,8 @@
 // Home brings it back while the window lasts. Pure, for
 // test/kiosk-school-morning-view.test.mjs.
 
+import { NIGHT_CLOCK } from "../../lib/kioskFrame.ts";
+
 /** With no Hatch wake-up and no start time, it starts this long before the first departure. */
 export const MORNING_FALLBACK_LEAD_MIN = 60;
 /** A wake-up earlier than this before the bus (a 4 am feed, a parent's alarm on a Rest) is ignored. */
@@ -145,18 +147,25 @@ export function lastMorningDeparture(departures: DepartureLike[]): string | null
   return morning.length ? morning[morning.length - 1].time : null;
 }
 
-// ── The verse of the day: mornings only (owner, 2026-12-15) ──
+// ── The verse of the day: the first hours after the night clock (owner, 2026-12-15) ──
 
-/** It shows from 4:00, before anyone's up. */
-export const VERSE_FROM_MIN = 4 * 60;
-/** With no morning departure today (a weekend, a day off), it stays until noon. */
-export const VERSE_NO_BUS_UNTIL_MIN = 12 * 60;
+/** How many hours it shows when the household hasn't picked (Settings → Wall screen → Verse of the day). */
+export const VERSE_DEFAULT_HOURS = 3;
 
-/** Whether the ticker's verse shows now: from 4:00 until the last morning departure leaves, else until noon. */
-export function verseShowing(now: Date, departures: DepartureLike[]): boolean {
+/** The hours the summary's ticker asks for: a whole number 1–12, else the default. */
+export function verseHours(ticker: { verseHours?: unknown } | null | undefined): number {
+  const hours = ticker?.verseHours;
+  return typeof hours === "number" && Number.isInteger(hours) && hours >= 1 && hours <= 12 ? hours : VERSE_DEFAULT_HOURS;
+}
+
+/**
+ * Whether the ticker's verse shows now: from the moment the night clock ends (`NIGHT_CLOCK.endHour`, 6 AM) for
+ * `hours` hours, every day alike, school day or not.
+ */
+export function verseShowing(now: Date, hours: number = VERSE_DEFAULT_HOURS, night: { endHour: number } = NIGHT_CLOCK): boolean {
+  const from = night.endHour * 60;
   const minute = minuteOfDay(now);
-  const last = minutesOf(lastMorningDeparture(departures));
-  return minute >= VERSE_FROM_MIN && minute < (last ?? VERSE_NO_BUS_UNTIL_MIN);
+  return minute >= from && minute < from + hours * 60;
 }
 
 // ── Chores wait for the bus: the routine is the morning's list (owner, 2026-12-15) ──

@@ -15,6 +15,18 @@ export interface KioskFrame {
   photoVersion: string;
 }
 
+/**
+ * The night clock's hours (`NightClock` in pages/Kiosk.tsx): from 10 PM until 6 AM the screen shows only a dim
+ * clock. The one place these hours live: the verse of the day starts when the night clock ends
+ * (components/kiosk/schoolMorningView.ts `verseShowing`), so moving the end, or making it a setting, moves the verse too.
+ */
+export const NIGHT_CLOCK = { startHour: 22, endHour: 6 } as const;
+
+/** Whether `hour` (0–23, the screen's clock) is in the night clock's hours. */
+export function inNightClockHours(hour: number, night: { startHour: number; endHour: number } = NIGHT_CLOCK): boolean {
+  return night.startHour > night.endHour ? hour >= night.startHour || hour < night.endHour : hour >= night.startHour && hour < night.endHour;
+}
+
 /** During scheduled hours, how long after the last touch the dashboard stays up. */
 export const FRAME_PEEK_MS = 2 * 60_000;
 
