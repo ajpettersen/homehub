@@ -1,34 +1,97 @@
-import { useEffect } from 'react';
+import { Suspense, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useGetMe, getGetMeQueryKey } from '@workspace/api-client-react';
-import CalendarPage from '@/pages/Calendar';
-import MusicPage from '@/pages/Music';
 import { Shell } from '@/components/layout/Shell';
 import { useHomeHubSignOut } from '@/hooks/useHomeHubSignOut';
-import Onboarding from '@/pages/Onboarding';
-import AssistantPage from "@/pages/Assistant";
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
-import Dashboard from '@/pages/Dashboard';
-import ActivityHistory from '@/pages/ActivityHistory';
-import Chores from '@/pages/Chores';
-import Kitchen from '@/pages/Kitchen';
-import Tasks from '@/pages/Tasks';
-import Workouts from '@/pages/Workouts';
-import Settings from '@/pages/Settings';
-import People from '@/pages/People';
 import NotFound from '@/pages/not-found';
-import Landing from '@/pages/Landing';
-import AccountSetup from '@/pages/AccountSetup';
-import PersonalSetup from '@/pages/PersonalSetup';
-import KitchenSetup from '@/pages/KitchenSetup';
-import HomeSetup from '@/pages/HomeSetup';
-import StartHere from '@/pages/StartHere';
 import { KitchenSetupPrompt } from '@/components/kitchen-setup/KitchenSetupPrompt';
+import { lazyPage, preloadablePage } from '@/lib/lazyPage';
 import { Redirect, Route, Switch, useLocation, useSearch } from 'wouter';
 
 // The signed-in app (and the signed-out landing page): its own chunk, loaded
 // by App.tsx only for paths that need it, so the wall screen (/kiosk) never
 // downloads these pages and they never download the wall screen.
+//
+// Each page is its own chunk too, so opening HomeHub downloads the Shell and
+// the page on screen, not Kitchen, Settings and Workouts as well. The rest are
+// fetched quietly once the first page has drawn (prefetchPages), so moving
+// between tabs doesn't wait on the network. A page that can't load (an old
+// tab after a deploy) reloads once, like App.tsx's chunks (lib/lazyPage.ts).
+const Dashboard = preloadablePage(() => import('@/pages/Dashboard'));
+const ActivityHistory = preloadablePage(() => import('@/pages/ActivityHistory'));
+const Chores = preloadablePage(() => import('@/pages/Chores'));
+const Kitchen = preloadablePage(() => import('@/pages/Kitchen'));
+const CalendarPage = preloadablePage(() => import('@/pages/Calendar'));
+const AssistantPage = preloadablePage(() => import('@/pages/Assistant'));
+const MusicPage = preloadablePage(() => import('@/pages/Music'));
+const Tasks = preloadablePage(() => import('@/pages/Tasks'));
+const Workouts = preloadablePage(() => import('@/pages/Workouts'));
+const Settings = preloadablePage(() => import('@/pages/Settings'));
+const People = preloadablePage(() => import('@/pages/People'));
+const KitchenSetup = preloadablePage(() => import('@/pages/KitchenSetup'));
+const HomeSetup = preloadablePage(() => import('@/pages/HomeSetup'));
+const StartHere = preloadablePage(() => import('@/pages/StartHere'));
+const PREFETCHED = [Dashboard, ActivityHistory, Chores, Kitchen, CalendarPage, AssistantPage, MusicPage, Tasks, Workouts, Settings, People, KitchenSetup, HomeSetup, StartHere];
+// Seen once per account, or by signed-out visitors: never prefetched.
+const Onboarding = lazyPage(() => import('@/pages/Onboarding'));
+const AccountSetup = lazyPage(() => import('@/pages/AccountSetup'));
+const PersonalSetup = lazyPage(() => import('@/pages/PersonalSetup'));
+const Landing = lazyPage(() => import('@/pages/Landing'));
+
+let prefetched = false;
+/** After the first page has drawn and the browser is idle, fetch the other pages' code (errors ignored: they load on demand). */
+function prefetchPages() {
+  if (prefetched) return;
+  prefetched = true;
+  const run = () => { for (const page of PREFETCHED) page.preload(); };
+  const idle = (window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
+  if (idle) idle(run, { timeout: 5_000 });
+  else window.setTimeout(run, 2_000);
+}
+
+/** In the page area while a page's code loads: the Shell (sidebar, tab bar, music) stays put. */
+function PageLoading() {
+  useEffect(() => () => prefetchPages(), []);
+  return (
+    <div className="flex min-h-[40vh] items-center justify-center" role="status" aria-live="polite">
+      <span className="sr-only">Loading…</span>
+      <span className="h-8 w-8 animate-spin rounded-full border-4 border-primary/20 border-t-primary" aria-hidden="true" />
+    </div>
+  );
+}
+
+/** The routes inside the Shell; `preview` is the dev preview's address for homes. */
+function AppRoutes({ preview = false }: { preview?: boolean }) {
+  return (
+    <Suspense fallback={<PageLoading />}>
+      <Switch>
+        <Route path="/" component={Dashboard} />
+        <Route path="/activity" component={ActivityHistory} />
+        <Route path="/chores" component={ChoresRedirect} />
+        <Route path="/kids" component={Chores} />
+        <Route path="/meals" component={Kitchen} />
+        <Route path="/calendar" component={CalendarPage} />
+        <Route path="/assistant" component={AssistantPage} />
+        <Route path="/music" component={MusicPage} />
+        <Route path="/teams"><Redirect to="/settings/kids#fantasy" replace /></Route>
+        <Route path="/tasks" component={Tasks} />
+        <Route path="/workouts" component={Workouts} />
+        <Route path="/properties">
+          <Redirect to={preview ? "/tasks?view=maintenance&preview=1" : "/tasks?view=maintenance"} />
+        </Route>
+        <Route path="/settings" component={Settings} />
+        <Route path="/settings/:group" component={Settings} />
+        <Route path="/setup" component={SetupRerun} />
+        <Route path="/kitchen-setup" component={KitchenSetup} />
+        <Route path="/home-setup" component={HomeSetup} />
+        <Route path="/start" component={StartHere} />
+        <Route path="/people" component={People} />
+        <Route component={NotFound} />
+      </Switch>
+    </Suspense>
+  );
+}
 
 // Chores is a view of Kids now (one nav entry); old links keep their ?view.
 function ChoresRedirect() {
@@ -141,30 +204,7 @@ function AuthenticatedApp() {
     return (
       <Shell>
         <KitchenSetupPrompt />
-        <Switch>
-          <Route path="/" component={Dashboard} />
-          <Route path="/activity" component={ActivityHistory} />
-          <Route path="/chores" component={ChoresRedirect} />
-          <Route path="/kids" component={Chores} />
-          <Route path="/meals" component={Kitchen} />
-          <Route path="/calendar" component={CalendarPage} />
-          <Route path="/assistant" component={AssistantPage} />
-          <Route path="/music" component={MusicPage} />
-          <Route path="/teams"><Redirect to="/settings/kids#fantasy" replace /></Route>
-          <Route path="/tasks" component={Tasks} />
-          <Route path="/workouts" component={Workouts} />
-          <Route path="/properties">
-            <Redirect to="/tasks?view=maintenance&preview=1" />
-          </Route>
-          <Route path="/settings" component={Settings} />
-          <Route path="/settings/:group" component={Settings} />
-          <Route path="/setup" component={SetupRerun} />
-          <Route path="/kitchen-setup" component={KitchenSetup} />
-          <Route path="/home-setup" component={HomeSetup} />
-          <Route path="/start" component={StartHere} />
-          <Route path="/people" component={People} />
-          <Route component={NotFound} />
-        </Switch>
+        <AppRoutes preview />
       </Shell>
     );
   }
@@ -173,30 +213,7 @@ function AuthenticatedApp() {
     <OnboardingGate>
       <Shell>
         <KitchenSetupPrompt />
-        <Switch>
-          <Route path="/" component={Dashboard} />
-          <Route path="/activity" component={ActivityHistory} />
-          <Route path="/chores" component={ChoresRedirect} />
-          <Route path="/kids" component={Chores} />
-          <Route path="/meals" component={Kitchen} />
-          <Route path="/calendar" component={CalendarPage} />
-          <Route path="/assistant" component={AssistantPage} />
-          <Route path="/music" component={MusicPage} />
-          <Route path="/teams"><Redirect to="/settings/kids#fantasy" replace /></Route>
-          <Route path="/tasks" component={Tasks} />
-          <Route path="/workouts" component={Workouts} />
-          <Route path="/properties">
-            <Redirect to="/tasks?view=maintenance" />
-          </Route>
-          <Route path="/settings" component={Settings} />
-          <Route path="/settings/:group" component={Settings} />
-          <Route path="/setup" component={SetupRerun} />
-          <Route path="/kitchen-setup" component={KitchenSetup} />
-          <Route path="/home-setup" component={HomeSetup} />
-          <Route path="/start" component={StartHere} />
-          <Route path="/people" component={People} />
-          <Route component={NotFound} />
-        </Switch>
+        <AppRoutes />
       </Shell>
     </OnboardingGate>
   );

@@ -1,4 +1,4 @@
-import { lazy, type ComponentType } from "react";
+import { createElement, lazy, useState, type ComponentProps, type ComponentType } from "react";
 
 // After a deploy, an open tab still asks for the old build's chunk names,
 // which are gone (the server answers 404). Reloading picks up the new build.
@@ -28,4 +28,27 @@ export function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ def
     if (reloadForNewBuild()) return new Promise<never>(() => undefined);
     throw error;
   }));
+}
+
+/**
+ * lazyPage plus `preload()`. A page whose code is already here (preloaded, or
+ * shown before) draws at once instead of suspending for a moment, so opening
+ * a tab that was prefetched never flashes the loading spinner. A failed
+ * preload is ignored: the page loads (and reloads once if it must) when shown.
+ */
+export function preloadablePage<T extends ComponentType<any>>(load: () => Promise<{ default: T }>) {
+  let loaded: T | null = null;
+  let loading: Promise<{ default: T }> | null = null;
+  const loadOnce = () => {
+    loading ??= load().then(module => { loaded = module.default; return module; }, error => { loading = null; throw error; });
+    return loading;
+  };
+  const Lazy = lazyPage(loadOnce);
+  function Page(props: ComponentProps<T>) {
+    // Chosen once per mount: switching from Lazy to the loaded page later would remount it.
+    const [Component] = useState<ComponentType<any>>(() => loaded ?? Lazy);
+    return createElement(Component, props);
+  }
+  Page.preload = () => { void loadOnce().catch(() => undefined); };
+  return Page;
 }
