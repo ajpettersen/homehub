@@ -41,7 +41,7 @@ export function parentOnlyChange(existing: ChoreForEditCheck, body: Record<strin
 
 export const PARENT_ONLY_MESSAGE: Record<ParentOnlyField, string> = {
   frequency: "Only a parent can change how often a chore repeats",
-  points: "Only a parent can change a chore's points",
+  points: "Only a parent can change a chore's stars",
   reward: "Only a parent can change a chore's reward",
   assignee: "Only a parent can change who a chore is for",
   upForGrabs: "Only a parent can change a chore's up-for-grabs settings",

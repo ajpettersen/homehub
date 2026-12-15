@@ -36,7 +36,7 @@ const GOAL_CARD = 104;
 const DONE_CLOSE_MS = 5_000;
 
 function pts(n: number) {
-  return `${n.toLocaleString()} ${n === 1 ? "pt" : "pts"}`;
+  return `${n.toLocaleString()} ${n === 1 ? "star" : "stars"}`;
 }
 
 function KidDot({ kid, size = "h-10 w-10 text-sm" }: { kid: KioskPointsKid; size?: string }) {
@@ -258,7 +258,7 @@ export function RewardsSheet({ points, compact, onClose, onRequested, kidId }: {
             <span className="flex h-24 w-24 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300"><Check className="h-14 w-14" /></span>
             <p className="line-clamp-2 max-w-2xl text-xl">{step.title}</p>
             <p className="max-w-2xl text-xl text-muted-foreground">
-              {step.already ? "Already asked. " : ""}A parent will say yes or no in the HomeHub app. No points are spent until then.
+              {step.already ? "Already asked. " : ""}A parent will say yes or no in the HomeHub app. No stars are spent until then.
             </p>
             <button type="button" onClick={onClose} className="mt-2 min-h-14 rounded-full bg-primary px-10 text-lg font-semibold text-primary-foreground">OK</button>
           </div>

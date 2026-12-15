@@ -205,11 +205,11 @@ export interface PointsRow {
 
 /** Points only: never a point's money value or wallets. */
 export function formatPoints(points: PointsRow | null): string {
-  if (!points || points.kids.length === 0) return "Points: no kids' points set up.";
-  const lines = ["Kids' chore points:"];
+  if (!points || points.kids.length === 0) return "Stars (chore points): no kids' stars set up.";
+  const lines = ["Kids' stars (chore points; always say \"stars\"):"];
   for (const kid of points.kids.slice(0, 12)) {
-    const goal = kid.goal ? `; saving for ${oneLine(kid.goal.title, 50)} (${kid.goal.cost} points, ${Math.max(0, kid.goal.cost - kid.available)} to go)` : "";
-    lines.push(`- ${oneLine(kid.name, 30)}: ${kid.balance} points${kid.available !== kid.balance ? ` (${kid.available} free to spend)` : ""}${goal}`);
+    const goal = kid.goal ? `; saving for ${oneLine(kid.goal.title, 50)} (${kid.goal.cost} stars, ${Math.max(0, kid.goal.cost - kid.available)} to go)` : "";
+    lines.push(`- ${oneLine(kid.name, 30)}: ${kid.balance} stars${kid.available !== kid.balance ? ` (${kid.available} free to spend)` : ""}${goal}`);
   }
   if (points.rewards.length) lines.push(`Rewards: ${points.rewards.slice(0, 20).map(reward => `${oneLine(reward.title, 50)} (${reward.cost})`).join("; ")}.`);
   return done(lines);

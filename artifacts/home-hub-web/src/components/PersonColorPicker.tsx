@@ -51,7 +51,7 @@ export function PersonColorPicker({ value, onChange, name, usedFor }: { value: s
       </div>
       <p className="text-xs text-muted-foreground">
         {chosen ? <>{chosen.name}. </> : null}
-        {usedFor ?? `Used for ${name ? `${name}'s` : "their"} calendar events, chores, reminders and points, here and on the wall screen.`}
+        {usedFor ?? `Used for ${name ? `${name}'s` : "their"} calendar events, chores, reminders and stars, here and on the wall screen.`}
       </p>
     </div>
   );

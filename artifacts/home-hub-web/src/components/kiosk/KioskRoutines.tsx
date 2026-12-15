@@ -309,7 +309,7 @@ export function RoutineSteps({ routine, mark, compact, onClose }: {
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-center">
           <PartyPopper className={`${iconSize} animate-bounce text-amber-500`} aria-hidden="true" />
           <p className="line-clamp-2 px-6 text-5xl font-bold leading-tight">{celebrate ? `You did it, ${routine.kidName}!` : "All done for today!"}</p>
-          {celebrate && celebrate.points > 0 && <p className="text-3xl font-semibold text-emerald-600 dark:text-emerald-400">+{celebrate.points} points</p>}
+          {celebrate && celebrate.points > 0 && <p className="text-3xl font-semibold text-emerald-600 dark:text-emerald-400">+{celebrate.points} ★</p>}
           {routine.streak > 1 && <p className="flex items-center gap-2 text-2xl text-muted-foreground"><Flame className="h-7 w-7 text-orange-500" aria-hidden="true" /> {routine.streak} days in a row</p>}
         </div>
       ) : (

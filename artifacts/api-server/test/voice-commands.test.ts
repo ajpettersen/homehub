@@ -596,14 +596,27 @@ check("points questions never go to the AI", () => {
     assert.equal(voiceNeedsAi(parse(text), text), false, text);
   }
 });
+check("stars are chore points too", () => {
+  for (const text of ["how many stars does Emma have", "how many stars do I have", "what are emma's stars"]) {
+    const action = parse(text);
+    assert.equal(action?.type, "read", text);
+    assert.equal((action as { topic?: string }).topic, "points", text);
+  }
+  assert.equal((parse("how many stars does emma have") as { person?: string | null }).person, "emma");
+  assert.deepEqual(parse("give Emma 5 stars"), { type: "refused", reply: POINTS_CHANGE_REPLY });
+  for (const text of ["how many stars are in the sky", "play star wars music", "did the dallas stars win"]) {
+    const action = parse(text);
+    assert.ok(!(action?.type === "read" && (action as { topic?: string }).topic === "points"), text);
+  }
+});
 check("points replies", () => {
   const kids = [{ name: "Emma Smith", balance: 120 }, { name: "Liam", balance: 1 }, { name: "Noah", balance: 0 }];
-  assert.equal(pointsReply(kids, "emma"), "Emma has 120 points.");
-  assert.equal(pointsReply(kids, "li"), "Liam has 1 point.");
-  assert.equal(pointsReply(kids, "zoe"), "I don't know anyone called zoe with points.");
-  assert.equal(pointsReply(kids, null), "Emma has 120 points, Liam has 1 point and Noah has 0 points.");
-  assert.equal(pointsReply([kids[1]], null), "Liam has 1 point.");
-  assert.equal(pointsReply([], null), "No one has any points yet. Checking off chores earns them.");
+  assert.equal(pointsReply(kids, "emma"), "Emma has 120 stars.");
+  assert.equal(pointsReply(kids, "li"), "Liam has 1 star.");
+  assert.equal(pointsReply(kids, "zoe"), "I don't know anyone called zoe with stars.");
+  assert.equal(pointsReply(kids, null), "Emma has 120 stars, Liam has 1 star and Noah has 0 stars.");
+  assert.equal(pointsReply([kids[1]], null), "Liam has 1 star.");
+  assert.equal(pointsReply([], null), "No one has any stars yet. Checking off chores earns them.");
 });
 
 if (failures > 0) {

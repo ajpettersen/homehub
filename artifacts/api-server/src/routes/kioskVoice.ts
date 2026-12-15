@@ -410,7 +410,7 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
   switch (action.topic) {
     case "points": {
       const found = await kioskPoints(scope.householdId).catch(() => null);
-      return found ? pointsReply(found.kids, action.person ?? null) : "Sorry, I couldn't check points just now.";
+      return found ? pointsReply(found.kids, action.person ?? null) : "Sorry, I couldn't check stars just now.";
     }
     case "fantasy":
       return fantasySpokenReply(await loadKioskFantasy(scope.householdId).catch(() => null), action.person ?? null);

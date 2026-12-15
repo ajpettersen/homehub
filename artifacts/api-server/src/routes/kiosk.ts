@@ -612,7 +612,7 @@ router.post("/kiosk/rewards/:id/request", requireKioskPairing, async (req, res) 
         res.status(404).json({ error: "That reward isn't on the list anymore." });
         return;
       case "notEnough":
-        res.status(409).json({ error: `Not enough points yet: ${result.available} of ${result.cost}.` });
+        res.status(409).json({ error: `Not enough stars yet: ${result.available} of ${result.cost}.` });
         return;
       case "tooManyPending":
         res.status(409).json({ error: "You already have a few waiting. Ask a parent to look at those first." });

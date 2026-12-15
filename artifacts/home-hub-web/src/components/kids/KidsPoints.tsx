@@ -33,7 +33,7 @@ function errorText(err: unknown, fallback: string) {
 }
 
 function pts(n: number) {
-  return `${n.toLocaleString()} ${Math.abs(n) === 1 ? "pt" : "pts"}`;
+  return `${n.toLocaleString()} ${Math.abs(n) === 1 ? "star" : "stars"}`;
 }
 
 function dollars(cents: number) {
@@ -72,7 +72,7 @@ function AdjustModal({ kid, onClose, onDone }: { kid: ChildPoints; onClose: () =
   const valid = Number.isInteger(n) && n > 0 && note.trim().length > 0;
 
   return (
-    <Modal title={`Adjust ${kid.name}'s points`} onClose={onClose}>
+    <Modal title={`Adjust ${kid.name}'s stars`} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={e => {
@@ -100,7 +100,7 @@ function AdjustModal({ kid, onClose, onDone }: { kid: ChildPoints; onClose: () =
           ))}
         </div>
         <label className="block">
-          <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Points</span>
+          <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Stars</span>
           <input type="number" min="1" step="1" inputMode="numeric" required value={amount} onChange={e => setAmount(e.target.value)} className={inputClass} placeholder="e.g. 20" />
         </label>
         <label className="block">
@@ -109,7 +109,7 @@ function AdjustModal({ kid, onClose, onDone }: { kid: ChildPoints; onClose: () =
         </label>
         {error && <p className="text-sm font-medium text-destructive">{error}</p>}
         <button type="submit" disabled={!valid || adjust.isPending} className={`${primaryButton} w-full`}>
-          {adjust.isPending ? "Saving…" : direction === "add" ? `Add ${n > 0 ? pts(n) : "points"}` : `Remove ${n > 0 ? pts(n) : "points"}`}
+          {adjust.isPending ? "Saving…" : direction === "add" ? `Add ${n > 0 ? pts(n) : "stars"}` : `Remove ${n > 0 ? pts(n) : "stars"}`}
         </button>
       </form>
     </Modal>
@@ -121,7 +121,7 @@ function GiveRewardModal({ kid, rewards, onClose, onDone }: { kid: ChildPoints; 
   const [error, setError] = useState("");
   return (
     <Modal title={`Give ${kid.name} a reward`} onClose={onClose}>
-      <p className="text-sm text-muted-foreground mb-4">{kid.name} has {pts(kid.balance)}. The points are spent now.</p>
+      <p className="text-sm text-muted-foreground mb-4">{kid.name} has {pts(kid.balance)}. The stars are spent now.</p>
       {rewards.length === 0 ? (
         <p className="text-sm text-muted-foreground">Add a reward first.</p>
       ) : (
@@ -163,7 +163,7 @@ function MoveToWalletModal({ kid, centsPerPoint, onClose, onDone }: { kid: Child
   const n = Number(amount);
   const valid = Number.isInteger(n) && n >= 1 && n <= available;
   return (
-    <Modal title={`Move ${kid.name}'s points to their wallet`} onClose={onClose}>
+    <Modal title={`Move ${kid.name}'s stars to their wallet`} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={e => {
@@ -172,16 +172,16 @@ function MoveToWalletModal({ kid, centsPerPoint, onClose, onDone }: { kid: Child
           setError("");
           move.mutate(
             { memberId: kid.memberId, data: { points: n } },
-            { onSuccess: onDone, onError: err => setError(errorText(err, "Couldn't move those points. Please try again.")) },
+            { onSuccess: onDone, onError: err => setError(errorText(err, "Couldn't move those stars. Please try again.")) },
           );
         }}
       >
         <p className="text-sm text-muted-foreground">
           {pts(available)} can move{kid.pendingPoints > 0 ? ` (${pts(kid.pendingPoints)} are held for rewards ${kid.name} asked for)` : ""}.
-          Each point is worth {dollars(centsPerPoint)}. This is a record in the wallet, not a payment.
+          Each star is worth {dollars(centsPerPoint)}. This is a record in the wallet, not a payment.
         </p>
         <div>
-          <label htmlFor="move-points" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Points to move</label>
+          <label htmlFor="move-points" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Stars to move</label>
           <input id="move-points" type="number" inputMode="numeric" min="1" max={available} step="1" value={amount} onChange={e => setAmount(e.target.value)} className={inputClass} />
         </div>
         {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
@@ -210,16 +210,16 @@ function PointValue({ centsPerPoint, onSaved }: { centsPerPoint: number | null; 
   return (
     <section className="bg-card border-2 border-border p-5 rounded-3xl shadow-sm" aria-labelledby="point-value-heading">
       <h2 id="point-value-heading" className="font-serif text-xl font-bold text-foreground flex items-center gap-2">
-        <DollarSign className="w-5 h-5 text-green-600" aria-hidden="true" /> Points to allowance
+        <DollarSign className="w-5 h-5 text-green-600" aria-hidden="true" /> Stars to allowance
       </h2>
       <p className="text-sm text-muted-foreground mt-1">
         {centsPerPoint
-          ? `Each point is worth ${dollars(centsPerPoint)}. Use "To wallet" on a kid to move points into their allowance wallet.`
-          : "Give points a dollar value to let kids turn points into allowance. You decide when points move."}
+          ? `Each star is worth ${dollars(centsPerPoint)}. Use "To wallet" on a kid to move stars into their allowance wallet.`
+          : "Give stars a dollar value to let kids turn stars into allowance. You decide when stars move."}
       </p>
       <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); if (valid) submit(cents); }}>
         <div className="w-28 sm:w-40">
-          <label htmlFor="point-value" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">1 point =</label>
+          <label htmlFor="point-value" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">1 star =</label>
           <div className="relative">
             <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground font-bold">$</span>
             <input id="point-value" type="number" inputMode="decimal" min="0.01" max="10" step="0.01" placeholder="0.05" value={draft} onChange={e => setDraft(e.target.value)} className={`${inputClass} pl-7`} />
@@ -242,7 +242,7 @@ function History({ memberId, isParent, onTakeBack }: { memberId: string; isParen
   const [showAll, setShowAll] = useState(false);
   if (isLoading) return <div className="mt-4 h-16 rounded-xl hh-bone" />;
   if (isError) return <p className="mt-4 border-t border-border pt-3 text-sm text-destructive">Couldn't load history.</p>;
-  if (!data?.length) return <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">No points yet. Checking off chores earns them.</p>;
+  if (!data?.length) return <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">No stars yet. Checking off chores earns them.</p>;
   const rows = showAll ? data : data.slice(0, 5);
   const anyTakeBack = isParent && rows.some(row => row.canTakeBack);
   return (
@@ -267,7 +267,7 @@ function History({ memberId, isParent, onTakeBack }: { memberId: string; isParen
                 <button
                   onClick={() => onTakeBack(row.id, row.description, row.points)}
                   className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                  aria-label={`Take back points for ${row.description}`}
+                  aria-label={`Take back stars for ${row.description}`}
                   title="Take back"
                 >
                   <Undo2 className="w-4 h-4" />
@@ -316,7 +316,7 @@ function RewardRow({ reward, isParent, onDelete }: { reward: Reward; isParent: b
           }}
         >
           <input aria-label="Reward name" required maxLength={60} value={title} onChange={e => setTitle(e.target.value)} className={`${inputClass} flex-1`} />
-          <input aria-label="Cost in points" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} />
+          <input aria-label="Cost in stars" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} />
           <div className="flex gap-2">
             <button type="submit" disabled={update.isPending} className={`${primaryButton} flex-1 sm:flex-none`} aria-label="Save reward"><Check className="w-4 h-4" /></button>
             <button type="button" onClick={() => { setEditing(false); setTitle(reward.title); setCost(String(reward.cost)); }} className={`${quietButton} flex-1 sm:flex-none`} aria-label="Cancel"><X className="w-4 h-4" /></button>
@@ -375,7 +375,7 @@ function AddReward() {
       }}
     >
       <input aria-label="New reward name" required maxLength={60} value={title} onChange={e => setTitle(e.target.value)} className={`${inputClass} flex-1`} placeholder="e.g. 30 min screen time" />
-      <input aria-label="Cost in points" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} placeholder="Points" />
+      <input aria-label="Cost in stars" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} placeholder="Points" />
       <button type="submit" disabled={create.isPending || !title.trim() || !cost} className={primaryButton}>
         <Plus className="w-4 h-4" /> Add
       </button>
@@ -470,7 +470,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
     return (
       <div className="rounded-3xl border-2 border-destructive/20 bg-destructive/5 p-4 flex items-center gap-3">
         <AlertTriangle className="text-destructive w-5 h-5 shrink-0" />
-        <p className="text-sm font-medium text-destructive flex-1">Failed to load points.</p>
+        <p className="text-sm font-medium text-destructive flex-1">Failed to load stars.</p>
         <button onClick={() => void refetch()} className="text-xs min-h-11 px-3 font-bold border border-destructive/30 rounded-lg hover:bg-destructive/10">Retry</button>
       </div>
     );
@@ -532,8 +532,8 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
       {kids.length === 0 ? (
         <div className="py-16 flex flex-col items-center justify-center bg-card rounded-[2rem] border-2 border-dashed border-border text-center px-4">
           <Star className="w-12 h-12 text-muted-foreground/30 mb-3" />
-          <h3 className="font-serif text-2xl font-bold text-foreground mb-2">No points yet</h3>
-          <p className="text-muted-foreground">Kids in the family earn points by checking off their chores.</p>
+          <h3 className="font-serif text-2xl font-bold text-foreground mb-2">No stars yet</h3>
+          <p className="text-muted-foreground">Kids in the family earn stars by checking off their chores.</p>
         </div>
       ) : (
         // Like the wallets: three across on wide screens (more wrap onto the next row), two on a tablet, one on phones.
@@ -543,14 +543,14 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1 basis-36">
                   <PersonAvatar memberId={kid.memberId} name={kid.name} color={kid.color} label={kid.name.charAt(0)} className="w-12 h-12 shrink-0 font-bold text-lg shadow-sm" decorative />
-                  <h3 className="font-bold text-foreground truncate">{isParent ? kid.name : "My Points"}</h3>
+                  <h3 className="font-bold text-foreground truncate">{isParent ? kid.name : "My Stars"}</h3>
                 </div>
                 {isParent && (
                   <div className="flex gap-2 shrink-0">
                     <button onClick={() => setGiving(kid)} className={kidActionButton} aria-label={`Give ${kid.name} a reward`}>
                       <Gift className="w-4 h-4" /> <span className="hidden @[19.5rem]:inline">Reward</span>
                     </button>
-                    <button onClick={() => setAdjusting(kid)} className={kidActionButton} aria-label={`Adjust points for ${kid.name}`}>
+                    <button onClick={() => setAdjusting(kid)} className={kidActionButton} aria-label={`Adjust stars for ${kid.name}`}>
                       <Plus className="w-4 h-4" /> <span className="hidden @[19.5rem]:inline">Adjust</span>
                     </button>
                     {data.centsPerPoint !== null && (
@@ -558,7 +558,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
                         onClick={() => setCashing(kid)}
                         disabled={kid.balance - kid.pendingPoints < 1}
                         className={kidActionButton}
-                        aria-label={`Move ${kid.name}'s points to their wallet`}
+                        aria-label={`Move ${kid.name}'s stars to their wallet`}
                       >
                         <Wallet className="w-4 h-4" /> <span className="hidden @[19.5rem]:inline">To wallet</span>
                       </button>
@@ -599,8 +599,8 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
         </h2>
         <p className="text-sm text-muted-foreground mt-1">
           {isParent
-            ? "What points can buy. Kids can ask for these at the wall screen; nothing is spent until you approve."
-            : "What your points can buy. Ask for one at the wall screen."}
+            ? "What stars can buy. Kids can ask for these at the wall screen; nothing is spent until you approve."
+            : "What your stars can buy. Ask for one at the wall screen."}
         </p>
         {data.rewards.length > 0 ? (
           <ul className="mt-3 divide-y divide-border border-t border-border">
@@ -632,7 +632,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
       <ConfirmActionDialog
         open={!!takingBack}
         onOpenChange={open => !open && setTakingBack(null)}
-        title="Take back these points?"
+        title="Take back these stars?"
         description={takingBack ? takingBack.description.startsWith("At the wall screen")
           // Stars a parent gave at the wall screen (api-server lib/kioskStars.ts).
           ? `Removes the ${pts(takingBack.points)} given ${takingBack.description.charAt(0).toLowerCase()}${takingBack.description.slice(1)}.`
@@ -649,7 +649,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
               refreshAll();
               void queryClient.invalidateQueries({ queryKey: getGetChoresQueryKey() });
             },
-            onError: err => setDialogError(errorText(err, "Couldn't take those points back. Please try again.")),
+            onError: err => setDialogError(errorText(err, "Couldn't take those stars back. Please try again.")),
           });
         }}
       />

@@ -312,7 +312,7 @@ function parseChore(raw: unknown, today: string): ChoreInput {
   const frequency = typeof item.frequency === "string" && CHORE_FREQUENCIES.has(item.frequency) ? item.frequency : null;
   if (!frequency) throw new HomeSetupInputError("A chore has an unknown repeat.");
   const points = Number(item.points ?? 0);
-  if (!Number.isInteger(points) || points < 0 || points > 1000) throw new HomeSetupInputError("Points are a whole number from 0 to 1000.");
+  if (!Number.isInteger(points) || points < 0 || points > 1000) throw new HomeSetupInputError("Stars are a whole number from 0 to 1000.");
   const rewardCents = Number(item.rewardCents ?? 0);
   if (!Number.isInteger(rewardCents) || rewardCents < 0 || rewardCents > 10_000) throw new HomeSetupInputError("Pay is from $0 to $100.");
   return { title, memberId, frequency, points, rewardCents, dueDate: dueDate(item.dueDate, today) };

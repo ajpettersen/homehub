@@ -72,7 +72,7 @@ export interface SettingsGroup { id: SettingsGroupId; title: string; description
 /** In menu order. A group with nothing this person can see is left out. Never change an id: links point at it. */
 export const SETTINGS_GROUPS: SettingsGroup[] = [
   { id: "family", title: "Family & people", description: "Who's in the family, who can sign in, and everyone's colour", icon: Users },
-  { id: "kids", title: "Kids", description: "Routines, chores, points, rewards and fantasy teams", icon: Smile },
+  { id: "kids", title: "Kids", description: "Routines, chores, stars, rewards and fantasy teams", icon: Smile },
   { id: "wall-screen", title: "Wall screen", description: "The kitchen tablet: what it shows, how it looks, and the PIN", icon: Monitor },
   { id: "voice", title: "Voice", description: "Homie's wake name, voice, and what it answers", icon: Mic },
   { id: "calendar", title: "Calendars & weather", description: "Family calendars, the forecast, school days, recess and lunch", icon: CalendarDays },
@@ -162,7 +162,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       <FamilyLinkingSection familyMembers={ctx.familyMembers ?? []} />
       <AccountsAndAccessSection familyMembers={ctx.familyMembers ?? []} />
     </> },
-  { id: "family-colors", group: "family", title: "Family colours", description: "Each person's colour on events, chores and points",
+  { id: "family-colors", group: "family", title: "Family colours", description: "Each person's colour on events, chores and stars",
     keywords: ["color", "colour"], icon: Palette, show: family, legacy: ["family-colors"],
     home: { tab: "People", href: "/people?view=family#family-colors", show: tabVisible("people") },
     render: ctx => (
@@ -190,7 +190,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
         <KidPicturesSection canEdit={canEdit(ctx)} />
       </AccordionSection>
     ) },
-  { id: "chores", group: "kids", title: "Points & rewards", description: "Kids' points, rewards and allowance, on the Kids tab",
+  { id: "chores", group: "kids", title: "Stars & rewards", description: "Kids' stars, rewards and allowance, on the Kids tab",
     keywords: ["chores", "points", "rewards", "allowance", "goals", "jobs", "stars"], icon: ListChecks, show: tabVisible("chores"), href: "/kids?view=points", legacy: ["kids-chores"], searchOnly: true, movedTo: "Kids" },
   { id: "chores-quick-setup", group: "kids", title: "Chores quick setup", description: "Answer a few questions, get chores for each kid by age",
     keywords: ["chores", "setup", "questions", "routines", "age", "bulk"], icon: Sparkle, show: ctx => ctx.canManageNotificationSchedule, href: "/home-setup?part=kids", searchOnly: true },

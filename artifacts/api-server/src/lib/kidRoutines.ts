@@ -72,7 +72,7 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
   if (!TIME.test(startsAt) || !TIME.test(endsAt)) return { ok: false, error: "Times look like 06:45" };
   if (startsAt >= endsAt) return { ok: false, error: "It has to end after it starts (on the same day)" };
   const points = input.points === undefined || input.points === null || input.points === "" ? 0 : Number(input.points);
-  if (!Number.isInteger(points) || points < 0 || points > ROUTINE_POINTS_MAX) return { ok: false, error: `Points are a whole number from 0 to ${ROUTINE_POINTS_MAX}` };
+  if (!Number.isInteger(points) || points < 0 || points > ROUTINE_POINTS_MAX) return { ok: false, error: `Stars are a whole number from 0 to ${ROUTINE_POINTS_MAX}` };
   if (!Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > STEPS_MAX) return { ok: false, error: `Give it 1 to ${STEPS_MAX} steps` };
   const steps: RoutineInput["steps"] = [];
   for (const raw of input.steps) {

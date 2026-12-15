@@ -235,7 +235,7 @@ function ChoreCard({
               >
                 <input
                   autoFocus
-                  aria-label={`Points for ${chore.title}`}
+                  aria-label={`Stars for ${chore.title}`}
                   type="number"
                   min="0"
                   max="1000"
@@ -244,7 +244,7 @@ function ChoreCard({
                   onChange={e => setPointsDraft(e.target.value)}
                   className="w-20 min-h-11 rounded-lg border-2 border-border bg-background px-2 text-sm font-bold focus:outline-none focus:border-primary"
                 />
-                <button type="submit" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-primary text-primary-foreground" aria-label="Save points"><Check className="w-4 h-4" /></button>
+                <button type="submit" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-primary text-primary-foreground" aria-label="Save stars"><Check className="w-4 h-4" /></button>
                 <button type="button" onClick={() => { setEditingPoints(false); setPointsDraft(String(chore.points)); }} className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-muted text-foreground" aria-label="Cancel"><X className="w-4 h-4" /></button>
               </form>
             ) : isParent && chore.status === "open" ? (
@@ -252,14 +252,14 @@ function ChoreCard({
                 type="button"
                 onClick={() => { setPointsDraft(String(chore.points)); setEditingPoints(true); }}
                 className="relative inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-xs font-bold shadow-sm hover:ring-2 hover:ring-amber-400/50 transition-shadow after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-['']"
-                aria-label={`${chore.points} points. Change points for ${chore.title}`}
-                title="Change points"
+                aria-label={`${chore.points} stars. Change stars for ${chore.title}`}
+                title="Change stars"
               >
-                <Star className="w-3.5 h-3.5" /> {chore.points} pts
+                <Star className="w-3.5 h-3.5" /> {chore.points} ★
               </button>
             ) : chore.points > 0 ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-xs font-bold shadow-sm">
-                <Star className="w-3.5 h-3.5" /> {chore.points} pts
+                <Star className="w-3.5 h-3.5" /> {chore.points} ★
               </span>
             ) : null}
             {hasReward && (
@@ -656,7 +656,7 @@ function ChoreForm({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
           {/* Points */}
           <div>
-            <label htmlFor="chore-points" className={fieldLabel}>Points</label>
+            <label htmlFor="chore-points" className={fieldLabel}>Stars</label>
             <div className="relative">
               <Star className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-amber-500" aria-hidden="true" />
               <input
@@ -672,7 +672,7 @@ function ChoreForm({
                 className="w-full bg-background border-2 border-border rounded-xl pl-9 pr-4 py-3 min-h-11 font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all disabled:opacity-60"
               />
             </div>
-            <p className="mt-1.5 text-xs text-muted-foreground">{editing && !isParent ? "Only a parent changes points." : !assigneeId ? "Go to the kid it's assigned to." : isPaid ? "Earned when you approve it." : "Earned when it's checked off."}</p>
+            <p className="mt-1.5 text-xs text-muted-foreground">{editing && !isParent ? "Only a parent changes stars." : !assigneeId ? "Go to the kid it's assigned to." : isPaid ? "Earned when you approve it." : "Earned when it's checked off."}</p>
           </div>
 
           {/* Reward */}
@@ -934,7 +934,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       { id, data: { points } },
       {
         onSuccess: invalidateChores,
-        onError: () => setActionErrors(prev => ({ ...prev, [id]: "Failed to update points. Please try again." }))
+        onError: () => setActionErrors(prev => ({ ...prev, [id]: "Failed to update stars. Please try again." }))
       }
     );
   };
@@ -1061,14 +1061,14 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       <div className={`flex flex-col sm:flex-row justify-between gap-4 ${isEmbedded ? "sm:items-center" : "sm:items-end"}`}>
         {isEmbedded ? (
           <Link href="/kids?view=points" className="inline-flex min-h-11 items-center gap-1.5 self-start text-sm font-semibold text-primary hover:underline sm:self-auto">
-            Points, wallet, routines and alarms <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            Stars, wallet, routines and alarms <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         ) : <div>
           <h1 className="font-serif text-4xl font-bold text-foreground flex items-center gap-3">
             <Smile className="w-8 h-8 text-foreground" aria-hidden="true" />
             Kids
           </h1>
-          <p className="text-muted-foreground mt-2 text-lg">Chores, points, allowance, routines and wake-up alarms.</p>
+          <p className="text-muted-foreground mt-2 text-lg">Chores, stars, allowance, routines and wake-up alarms.</p>
         </div>}
         {view === "chores" && (
           <div className="flex flex-wrap gap-2">
@@ -1091,7 +1091,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       {!isEmbedded && <div role="tablist" aria-label="Kids sections" className="grid grid-cols-5 gap-1 rounded-2xl bg-muted/60 p-1">
         {([
           { id: "chores", label: "Chores", Icon: ListChecks },
-          { id: "points", label: "Points", Icon: Star },
+          { id: "points", label: "Stars", Icon: Star },
           { id: "wallet", label: "Wallet", Icon: Wallet },
           { id: "routines", label: "Routines", Icon: ListOrdered },
           { id: "alarms", label: "Alarms", Icon: AlarmClock },
