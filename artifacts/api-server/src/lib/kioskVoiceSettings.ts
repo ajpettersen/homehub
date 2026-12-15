@@ -9,6 +9,8 @@ export interface VoiceSettings {
   speechVoice: SpeechVoice;
   /** Whether voice may look things up online (only with general questions on). On unless turned off. */
   webLookups: boolean;
+  /** Whether voice may say when rental guests arrive. On unless turned off (AJ, 2026-12-15). */
+  guestArrivals: boolean;
 }
 
 function errorCode(err: unknown): string | undefined {
@@ -22,41 +24,33 @@ function logReadError(err: unknown) {
 
 export async function getVoiceSettings(householdId: number): Promise<VoiceSettings> {
   const where = eq(kioskVoiceSettingsTable.householdId, householdId);
-  const row: { generalQuestions: boolean; speechVoice: string | null; webLookups?: boolean } | null = await db.select({
-    generalQuestions: kioskVoiceSettingsTable.generalQuestions,
-    speechVoice: kioskVoiceSettingsTable.speechVoice,
-    webLookups: kioskVoiceSettingsTable.webLookups,
-  })
-    .from(kioskVoiceSettingsTable).where(where)
-    .then(rows => rows[0] ?? null)
-    .catch(async err => {
-      // Before migration 0100 there's no web_lookups column (the default, on, applies).
-      if (errorCode(err) === "42703") {
-        const withVoice = await db.select({ generalQuestions: kioskVoiceSettingsTable.generalQuestions, speechVoice: kioskVoiceSettingsTable.speechVoice })
-          .from(kioskVoiceSettingsTable).where(where)
-          .then(rows => rows[0] ?? null)
-          .catch(inner => ({ failed: inner as unknown }));
-        if (!withVoice || !("failed" in withVoice)) return withVoice;
-        err = withVoice.failed;
-      }
-      // Before migration 0054 there's no speech_voice column: read what there is.
-      if (errorCode(err) === "42703") {
-        return db.select({ generalQuestions: kioskVoiceSettingsTable.generalQuestions })
-          .from(kioskVoiceSettingsTable).where(where)
-          .then(rows => (rows[0] ? { ...rows[0], speechVoice: null } : null))
-          .catch(inner => {
-            if (errorCode(inner) !== "42P01") logReadError(inner);
-            return null;
-          });
-      }
+  const t = kioskVoiceSettingsTable;
+  type Row = { generalQuestions: boolean; speechVoice?: string | null; webLookups?: boolean; guestArrivals?: boolean };
+  // Newest columns first; each missing column (42703: a migration not applied
+  // yet) drops back to the reads before it, and its default applies.
+  const reads: Array<() => Promise<Row[]>> = [
+    () => db.select({ generalQuestions: t.generalQuestions, speechVoice: t.speechVoice, webLookups: t.webLookups, guestArrivals: t.guestArrivals }).from(t).where(where), // 0117
+    () => db.select({ generalQuestions: t.generalQuestions, speechVoice: t.speechVoice, webLookups: t.webLookups }).from(t).where(where), // 0100
+    () => db.select({ generalQuestions: t.generalQuestions, speechVoice: t.speechVoice }).from(t).where(where), // 0054
+    () => db.select({ generalQuestions: t.generalQuestions }).from(t).where(where), // 0048
+  ];
+  let row: Row | null = null;
+  for (const read of reads) {
+    try {
+      row = (await read())[0] ?? null;
+      break;
+    } catch (err) {
+      if (errorCode(err) === "42703") continue;
       // Before migration 0048 the table doesn't exist yet: the defaults apply.
       if (errorCode(err) !== "42P01") logReadError(err);
-      return null;
-    });
+      break;
+    }
+  }
   return {
     generalQuestions: row?.generalQuestions ?? true,
     speechVoice: isSpeechVoice(row?.speechVoice) ? row.speechVoice : DEFAULT_SPEECH_VOICE,
     webLookups: row?.webLookups ?? true,
+    guestArrivals: row?.guestArrivals ?? true,
   };
 }
 
@@ -98,3 +92,24 @@ export async function saveVoiceWebLookups(householdId: number, webLookups: boole
 }
 
 export class WebLookupsNeedMigration extends Error {}
+
+export class GuestArrivalsNeedMigration extends Error {}
+
+export async function saveVoiceGuestArrivals(householdId: number, guestArrivals: boolean): Promise<void> {
+  await db.execute(sql`
+    INSERT INTO kiosk_voice_settings (household_id, guest_arrivals, updated_at)
+    VALUES (${householdId}, ${guestArrivals}, now())
+    ON CONFLICT (household_id) DO UPDATE SET guest_arrivals = EXCLUDED.guest_arrivals, updated_at = now()`)
+    .catch(err => {
+      if (errorCode(err) === "42703") throw new GuestArrivalsNeedMigration("Migration 0117 hasn't been applied");
+      throw err;
+    });
+}
+
+/** What the voice model reads for cabin_stays when a parent turned it off: no dates at all. */
+export const STAYS_OFF_NOTE = "Rental guests' dates are turned off for the wall screen. Say only: I can't share that here.";
+
+/** Whether voice may say when rental guests arrive (on unless a parent turned it off). */
+export async function voiceMayShareStays(householdId: number): Promise<boolean> {
+  return (await getVoiceSettings(householdId)).guestArrivals;
+}

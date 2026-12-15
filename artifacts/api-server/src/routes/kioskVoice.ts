@@ -47,6 +47,10 @@ import {
   describeDuration,
   dateReply,
   GROCERY_WHO_REPLY,
+  GUESTS_OFF_REPLY,
+  NOT_UNDERSTOOD_REPLY,
+  isGuestArrivalQuestion,
+  notUnderstoodReply,
   groceryAskReply,
   pickAsker,
   stripWakeName,
@@ -1417,10 +1421,18 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const cameras: VoiceCamera[] = await wallScreenCameras(scope.householdId).then(list => list.map(camera => ({
       key: camera.key, name: cameraLabel(camera), otherNames: camera.spokenName ? [camera.name] : [], kind: camera.kind,
     }))).catch(() => []);
-    const matched = parseVoiceCommand(plain, {
+    let matched = parseVoiceCommand(plain, {
       localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name),
       cameras, lastCameraKey: lastCameraShown(scope.householdId),
     });
+    // Rental guests' dates, when a parent switched them off for the screen: a fixed answer,
+    // never the AI (which also gets "can't share" from its cabin_stays read).
+    if (isGuestArrivalQuestion(normalizeTranscript(plain))) {
+      const allowed = await getVoiceSettings(scope.householdId).then(settings => settings.guestArrivals).catch(() => false);
+      if (!allowed) matched = { type: "refused", reply: GUESTS_OFF_REPLY };
+    }
+    // The short "didn't catch that", with one example only for a question.
+    if (matched.type === "not_understood" && matched.reply === NOT_UNDERSTOOD_REPLY) matched = { ...matched, reply: notUnderstoodReply(plain) };
 
     const aiWanted = voiceNeedsAi(matched, plain);
     if (aiWanted && takeVoiceSlot(AI_LIMITS, scope.householdId)) {

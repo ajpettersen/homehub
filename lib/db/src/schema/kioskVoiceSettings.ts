@@ -12,5 +12,7 @@ export const kioskVoiceSettingsTable = pgTable("kiosk_voice_settings", {
   speechVoice: text("speech_voice"),
   // Whether voice may look things up online (lib/voiceWebLookup.ts). Migration 0100.
   webLookups: boolean("web_lookups").notNull().default(true),
+  // Whether voice may say when rental guests arrive (cabin_stays). Migration 0117.
+  guestArrivals: boolean("guest_arrivals").notNull().default(true),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

@@ -32,6 +32,7 @@ import { REMINDER_TITLE_MAX } from "./reminders";
 import {
   MAX_TIMER_SECONDS,
   NOT_UNDERSTOOD_REPLY,
+  notUnderstoodReply,
   REMINDER_DAYS_AHEAD,
   VOICE_TEXT_MAX,
   speakTime,
@@ -793,7 +794,7 @@ export async function runVoiceAi(
   const fixed = (type: VoiceAiResult["type"], reply: string): VoiceAiResult => ({ reply, type, general: false, asks: false, actions, rounds, timings, ...extra });
   // Not understood: say so, unless it was heard in a follow-up, where it most
   // likely wasn't for the screen at all. Then nothing is said.
-  const didntGetIt = () => context.followUp ? fixed("not_for_me", "") : fixed("not_understood", NOT_UNDERSTOOD_REPLY);
+  const didntGetIt = () => context.followUp ? fixed("not_for_me", "") : fixed("not_understood", notUnderstoodReply(heard));
   // Talk that isn't for the screen. Only when nothing was done: an action had a cue word, so it was meant.
   if (final?.kind === "not_for_me" && actions.length === 0 && !webOutcome) return didntGetIt();
   if (webOutcome) {
