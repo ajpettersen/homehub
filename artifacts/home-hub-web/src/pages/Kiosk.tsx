@@ -582,7 +582,7 @@ export default function Kiosk() {
     : undefined;
   // Everyone the screen knows, so two people never share a dot's letters.
   const dotPeople = dotLabels([
-    ...(summary.people ?? []),
+    ...(summary.notes?.people ?? []),
     ...(summary.kids ?? []),
     ...(summary.points?.kids ?? []),
     ...summary.chores.flatMap(chore => (chore.assigneeName ? [{ name: chore.assigneeName, initials: chore.assigneeInitials }] : [])),

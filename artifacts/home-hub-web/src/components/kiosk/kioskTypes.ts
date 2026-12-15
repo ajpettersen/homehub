@@ -1,6 +1,7 @@
 // The shape of GET /api/kiosk/summary as the wall screen reads it, and the screen's tabs.
 // pages/Kiosk.tsx polls it; the tabs under components/kiosk/ draw it.
 
+import type { KioskNotesBoard } from "./KioskNotes";
 import type { KioskBackground } from "@/lib/kioskBackgrounds";
 import type { KioskDisplay } from "@/lib/kioskTheme";
 import type { KioskTimerAlarm } from "@/lib/kioskTimerAlarm";
@@ -71,8 +72,8 @@ export interface KioskSummary {
   kids?: KioskKid[];
   /** Kids' grocery requests waiting for a parent. */
   groceryRequests?: KioskGroceryRequest[];
-  /** The household's parents and kids, name and initials only, so dot letters stay distinct. Missing from older servers. */
-  people?: Array<{ name: string; initials: string | null }>;
+  /** The family message board (missing from a server that predates it). */
+  notes?: KioskNotesBoard;
   /** Bonus chores a kid can take (migration 0077). */
   upForGrabs?: KioskPosting[];
   /** Kids' routines today, progress only (pop-ups and Home's pill; lib/kioskPopups.ts). */

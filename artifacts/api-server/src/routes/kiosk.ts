@@ -82,7 +82,7 @@ import { spotifySpeakerStore } from "../lib/spotifySpeakerStore";
 import { didYouMeanFavorite, matchFavorite } from "../lib/favoriteMatch";
 import { checkExitPin, getExitPinHash } from "../lib/kioskExitPin";
 import { cookableKey, cookableMeals } from "../lib/kioskRecipes";
-import { addNote, notesNeedMigration } from "../lib/kioskNotes";
+import { addNote, notesNeedMigration, screenBoard } from "../lib/kioskNotes";
 import { kioskRoutines } from "../lib/kidRoutines";
 import { buildTicker } from "../lib/kioskTickerFeed";
 
@@ -252,6 +252,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         return { enabled: true, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake, breakfasts };
       })
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the school morning"); return null; });
+    // The family message board (lib/kioskNotes.ts). Like the photo, a problem here never takes the screen down.
+    const notes = screenBoard(scope.householdId)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the message board"); return { enabled: false, notes: [] }; });
     // Kids' routines today, for Home's "now" strip (lib/kioskNowRoutines.ts on the
     // screen): progress only; Kids → Routines loads the steps itself.
     const routines = kioskRoutines(db, scope.householdId, today)
@@ -372,11 +375,13 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       })),
       upForGrabs: (await upForGrabs).map(posting => ({ ...posting, icon: pictureFor(pictureChoices, "chore", posting.title) })),
       routines: await routines,
-      // The household's people (parents and kids, oldest first; never pets), name and initials only: the screen
-      // uses them to give everyone distinct dot letters. (The message board's notes left the summary with its tile.)
-      people: members.filter(member => member.role === "parent" || member.role === "child").map(member => ({
-        name: member.name, initials: member.initials,
-      })),
+      // The message board, and who a note can be from (the household's people, oldest first; never pets).
+      notes: {
+        ...(await notes),
+        people: members.filter(member => member.role === "parent" || member.role === "child").map(member => ({
+          id: String(member.id), name: member.name, color: member.color, initials: member.initials,
+        })),
+      },
       groceryRequests: (await groceryRequests).map(request => ({
         id: String(request.id),
         text: request.text,
