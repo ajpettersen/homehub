@@ -1596,6 +1596,22 @@ Things to know:
   then keeps playing", 2026-12-12). The screen shows paused only once the
   server says it worked, and failures log `{ action, problem }` codes only.
   Test: `test:music-control`.
+- **A Pause or Play sticks** (`lib/playbackHold.ts`, `components/kiosk/musicHold.ts`;
+  AJ's "pressed pause and it started playing again", 2026-12-15). Every
+  reading lags: the relay's report (laid over the cloud's, 5-15 s apart; a
+  Pause through the Sonos cloud isn't seen by it), Spotify noticing its own
+  pause, a poll that left before the tap. So once a Sonos or Spotify
+  pause/play worked, the server reports that state for that group (by its
+  rooms) or Spotify for 8 s and corrects the relay's stored report; the
+  screen spins until the answer, then holds it 6 s against late polls. After
+  that the speakers are believed again. A stale read held over logs once as
+  `event: "playback_hold"` with `source` (sonos_cloud / relay / spotify);
+  `music_control` lines carry `relay` (the group had a fresh relay report).
+  Nothing automatic plays over a Pause: `keepRoomsReady` only touches idle
+  rooms (a transfer onto a paused room could replace or restart its music),
+  and voice doesn't put back music someone paused during the conversation
+  (`pausedHereSince`). Tests: `test:music-control`, `test:sonos-ready`,
+  `test:kiosk-music-hold` (web).
 - **Grouped rooms**: Spotify lists a Sonos group only under the room leading
   it ("Kitchen + 1"). A room grouped under another is reached through that
   leader, which leaves the group once the music plays (`how: "group"`).

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Cast, ChevronLeft, ChevronRight, Loader2, Minus, Music, Pause, Play, Plus, Repeat2, SkipForward, Speaker, Waves, X } from "lucide-react";
+import { heldGroups, holdPlayback } from "@/components/kiosk/musicHold";
 
 // The wall screen's Rooms: where the music plays, through the household's
 // Sonos system. Spotify picks what plays (the rest of the Music tab); this
@@ -57,7 +58,9 @@ export function useSonosRooms(enabled = true) {
     try {
       const response = await fetch("/api/kiosk/sonos", { cache: "no-store" });
       if (!response.ok) throw new Error(String(response.status));
-      setState(await response.json() as SonosState);
+      const answer = await response.json() as SonosState;
+      // A Pause or Play just confirmed stays shown, even if this answer left before it (./musicHold.ts).
+      setState({ ...answer, groups: heldGroups(answer.groups ?? []) });
       setOffline(false);
     } catch {
       setOffline(true);
@@ -232,10 +235,18 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
     void run("volume", "volume", { roomId: group.coordinatorId, percent });
   };
 
-  const togglePlay = (group: SonosGroup) => {
+  /** Shows paused or playing once the server says it worked, and keeps it a few seconds (./musicHold.ts). */
+  const togglePlay = async (group: SonosGroup) => {
     const playing = group.playback === "playing";
-    setState(prev => prev && { ...prev, groups: prev.groups.map(g => (g.id === group.id ? { ...g, playback: playing ? "paused" : "playing" } : g)) });
-    void run("play", playing ? "pause" : "play", { roomId: group.coordinatorId });
+    setBusy("play");
+    setNote(null);
+    const problem = await send(playing ? "pause" : "play", { roomId: group.coordinatorId });
+    if (problem) setNote(problem);
+    else {
+      holdPlayback({ playing: !playing, roomIds: group.roomIds, spotify: false });
+      setState(prev => prev && { ...prev, groups: heldGroups(prev.groups) });
+    }
+    setBusy(null);
   };
 
   const everywhereDone = !!focus && focus.roomIds.length === state.rooms.length;
@@ -314,7 +325,7 @@ export function SonosRooms({ sonos, onClose, onOtherSpeakers }: {
         <button
           type="button"
           aria-label={focus.playback === "playing" ? "Pause" : "Play"}
-          onClick={() => togglePlay(focus)}
+          onClick={() => void togglePlay(focus)}
           disabled={busy === "play"}
           className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground active:scale-95 disabled:opacity-50"
         >

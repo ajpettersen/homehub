@@ -2,7 +2,8 @@ import { noteMusicPlaying } from "@/lib/kioskMusicState";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DEVICE_NAME, WEB_PLAYBACK_MESSAGES, type WebPlayback } from "@/components/music/useWebPlayback";
 import { KioskSonosFix } from "@/components/kiosk/KioskSonosFix";
-import { flipPlayback, lastRoomsFor, whatsPlaying } from "@/components/kiosk/musicNow";
+import { lastRoomsFor, whatsPlaying } from "@/components/kiosk/musicNow";
+import { heldGroups, heldSpotify, holdPlayback } from "@/components/kiosk/musicHold";
 import { SonosRooms, useSonosRooms, type PlayModes, type SonosFavorite, type SonosGroup, type SonosRoom } from "@/components/kiosk/KioskSonosRooms";
 import { hiddenExplicitNote, resultKindLabel, useMusicSearch, type MusicSearchResult } from "@/components/music/useMusicSearch";
 import {
@@ -765,7 +766,9 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
     try {
       const response = await fetch("/api/kiosk/music", { cache: "no-store" });
       if (!response.ok) throw new Error(String(response.status));
-      const next = await response.json() as MusicState;
+      const answer = await response.json() as MusicState;
+      // A Pause or Play just confirmed stays shown, even if this answer left before it (./musicHold.ts).
+      const next = { ...answer, nowPlaying: heldSpotify(answer.nowPlaying) };
       lastMusicState = next;
       setState(next);
       setOffline(false);
@@ -1083,29 +1086,23 @@ export function MusicTab({ webPlayback }: { webPlayback?: WebPlayback | null } =
 
   /**
    * Pause, play, next or previous for what's really playing. The server picks
-   * the Sonos group or Spotify (lib/musicControl.ts). Play/pause shows at once
-   * and goes back the moment the server says it didn't work, with the reason.
+   * the Sonos group or Spotify (lib/musicControl.ts). The button spins until
+   * the server answers; paused or playing shows only once it says it worked,
+   * then stays for a few seconds whatever a late poll says (./musicHold.ts).
    */
   const control = async (action: "pause" | "play" | "next" | "previous") => {
     const playingAfter = action === "pause" ? false : action === "play" ? true : null;
-    let undo: (() => void) | null = null;
-    if (playingAfter !== null && sourceGroup) {
-      const { id, playback } = sourceGroup;
-      sonos.setState(prev => prev && { ...prev, groups: prev.groups.map(g => (g.id === id ? { ...g, playback: playingAfter ? "playing" : "paused" } : g)) });
-      undo = () => sonos.setState(prev => prev && { ...prev, groups: prev.groups.map(g => (g.id === id ? { ...g, playback } : g)) });
-    } else if (playingAfter !== null && spotifyNow) {
-      const before = spotifyNow.isPlaying;
-      const flip = (isPlaying: boolean) => setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying } } : current);
-      flip(playingAfter);
-      undo = () => flip(before);
-    }
+    const roomIds = sourceGroup?.roomIds ?? null;
     const problem = await send(action, action === "play" ? { deviceId: null } : {});
+    if (problem) {
+      setStatus({ kind: "problem", text: problem });
+    } else if (playingAfter !== null) {
+      holdPlayback({ playing: playingAfter, roomIds, spotify: !roomIds });
+      sonos.setState(prev => prev && { ...prev, groups: heldGroups(prev.groups) });
+      setState(current => current && { ...current, nowPlaying: heldSpotify(current.nowPlaying) });
+    }
     // A Sonos group may have changed too.
     window.setTimeout(() => void sonos.reload(), 600);
-    if (problem) {
-      undo?.();
-      setStatus({ kind: "problem", text: problem });
-    }
   };
 
   const togglePlay = () => {
@@ -1827,7 +1824,8 @@ export function useQuickMusic(enabled = true): QuickMusic {
     try {
       const response = await fetch("/api/kiosk/music", { cache: "no-store" });
       if (!response.ok) throw new Error(String(response.status));
-      setState(await response.json() as MusicState);
+      const answer = await response.json() as MusicState;
+      setState({ ...answer, nowPlaying: heldSpotify(answer.nowPlaying) });
     } catch { /* keep what we had; the tile just doesn't change */ }
     setLoaded(true);
   }, []);
@@ -1898,34 +1896,27 @@ export function useQuickMusic(enabled = true): QuickMusic {
   }
 
   /**
-   * Like the Music tab's Play/Pause: it shows at once, and goes back the moment the server says it
-   * didn't work, with the reason. The Sonos rooms are read again afterwards, since a group changed.
+   * Like the Music tab's Play/Pause: the button spins until the server answers, then shows what it
+   * did and keeps that for a few seconds (./musicHold.ts); a failure says why. The Sonos rooms are
+   * read again afterwards, since a group changed.
    */
   const playingNow = !!nowPlaying?.isPlaying;
-  const sourceId = sourceGroup?.id ?? null;
-  const sourcePlayback = sourceGroup?.playback ?? null;
-  const spotifyPlaying = spotifyNow?.isPlaying ?? null;
+  const sourceRooms = sourceGroup?.roomIds.join(",") ?? null;
   const setSonos = sonos.setState;
   const reloadSonos = sonos.reload;
   const toggle = useCallback(async () => {
     const after = !playingNow;
-    let undo: (() => void) | null = null;
-    if (sourceId) {
-      const before = sourcePlayback;
-      setSonos(prev => prev && { ...prev, groups: flipPlayback(prev.groups, sourceId, after) });
-      undo = () => setSonos(prev => prev && { ...prev, groups: prev.groups.map(group => (group.id === sourceId && before ? { ...group, playback: before } : group)) });
-    } else if (spotifyPlaying !== null) {
-      const flip = (isPlaying: boolean) => setState(current => current && current.nowPlaying ? { ...current, nowPlaying: { ...current.nowPlaying, isPlaying } } : current);
-      flip(after);
-      undo = () => flip(spotifyPlaying);
-    }
     const problem = await send(after ? "play" : "pause", after ? { deviceId: null } : {});
-    window.setTimeout(() => void reloadSonos(), 600);
     if (problem) {
-      undo?.();
       setStatus({ ok: false, text: problem });
+    } else {
+      const roomIds = sourceRooms ? sourceRooms.split(",") : null;
+      holdPlayback({ playing: after, roomIds, spotify: !roomIds });
+      setSonos(prev => prev && { ...prev, groups: heldGroups(prev.groups) });
+      setState(current => current && { ...current, nowPlaying: heldSpotify(current.nowPlaying) });
     }
-  }, [send, playingNow, sourceId, sourcePlayback, spotifyPlaying, setSonos, reloadSonos]);
+    window.setTimeout(() => void reloadSonos(), 600);
+  }, [send, playingNow, sourceRooms, setSonos, reloadSonos]);
 
   const play = useCallback(async (playlist: QuickPlaylist) => {
     if (!target) return false;

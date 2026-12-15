@@ -4,10 +4,12 @@
 import assert from "node:assert/strict";
 import { controlFailedMessage, controlPlayback, controlProblem, pickPlaybackSource, type ControlTrace } from "../src/lib/musicControl";
 import { forgetSonosPlace } from "../src/lib/lastSonosPlace";
-import { forgetMusicCache } from "../src/lib/kioskMusic";
+import { PLAYBACK_HOLD, forgetPlaybackHolds } from "../src/lib/playbackHold";
+import { forgetMusicCache, getMusicState } from "../src/lib/kioskMusic";
 import { forgetSonosCache, getSonosState } from "../src/lib/kioskSonos";
 import { SonosError, type SonosTokenStore } from "../src/lib/sonosClient";
 import { SpotifyError, type SpotifyTokenStore } from "../src/lib/spotifyClient";
+import { cleanRelayGroups, forgetRelayGroups, noteRelayGroups } from "../src/lib/sonosRelayNowPlaying";
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, FAKE_HOUSEHOLD, createFakeSonosState, fakePlay, startFakeSonos } from "./fake-sonos.mjs";
 
 let failures = 0;
@@ -170,7 +172,7 @@ try {
     await getSonosState(1, sonos.config, sonos.store); // the screen's polling sees the group playing
     const trace: ControlTrace = {};
     assert.equal((await controlPlayback(1, { kind: "pause" }, { spotify, sonos }, trace)).via, "sonos");
-    assert.deepEqual(trace, { via: "sonos", why: "playing_group", outcome: "ok" });
+    assert.deepEqual(trace, { via: "sonos", why: "playing_group", outcome: "ok", relay: false });
     assert.equal(sportGroup().playback, "PLAYBACK_STATE_PAUSED");
     fresh();
     const again: ControlTrace = {};
@@ -199,6 +201,93 @@ try {
     player = { ...(player as object), is_playing: true, device: { id: "phone", name: "AJ's phone", type: "Smartphone", is_active: true, volume_percent: 50 } };
     pauseAnswer = () => Response.json({ error: { status: 403, message: "Player command failed: Restriction violated", reason: "UNKNOWN" } }, { status: 403 });
     await assert.rejects(controlPlayback(1, { kind: "pause" }, { spotify, sonos }), (error: unknown) => error instanceof SpotifyError && error.problem === "restricted");
+  });
+
+  // ── a pause sticks (AJ, 2026-12-15: "pressed pause, and it started playing again") ──
+  // The relay (the wall screen app) reports what the speakers play every 5-15 s, and its report is laid over the
+  // Sonos cloud's. A Pause that goes through the Sonos cloud isn't seen by the relay until its next look, so its
+  // last "playing" report kept saying playing and the Music tab, reading it 600 ms after the Pause, flipped back.
+  const relaySays = (state: string) => cleanRelayGroups([{ uuid: SPORT, state, title: "Relay song", artist: "Band", positionMs: 1_000, durationMs: 200_000, playMode: "NORMAL" }])!;
+  const sportState = async () => (await getSonosState(1, sonos.config, sonos.store)).groups.find(g => g.roomIds.includes(SPORT))?.playback;
+
+  await test("music the relay started: after Pause the player says paused, though the relay's last report says playing", async () => {
+    fresh();
+    forgetSonosPlace(1);
+    forgetRelayGroups(1);
+    forgetPlaybackHolds();
+    pauseAnswer = () => new Response(null, { status: 204 });
+    player = null;
+    fakeState.groups.clear();
+    fakePlay(fakeState, [SPORT], "Relay song");
+    fakeState.groups.set(`${KITCHEN}:idle`, { coordinatorId: KITCHEN, playerIds: [KITCHEN], playback: "PLAYBACK_STATE_IDLE", volume: 20, track: null });
+    await noteRelayGroups(1, relaySays("PLAYING"), null);
+    assert.equal(await sportState(), "playing");
+    const trace: ControlTrace = {};
+    await controlPlayback(1, { kind: "pause" }, { spotify, sonos }, trace);
+    assert.equal(trace.via, "sonos");
+    assert.equal(sportGroup().playback, "PLAYBACK_STATE_PAUSED", "the speaker paused");
+    assert.equal(await sportState(), "paused", "the screen's next look says paused, not the relay's old report");
+  });
+
+  await test("a relay report read before the pause and arriving after it doesn't flip it back", async () => {
+    await noteRelayGroups(1, relaySays("PLAYING"), null);
+    forgetSonosCache(1);
+    assert.equal(await sportState(), "paused");
+    // Pause again: it's paused already, so nothing is sent (no second command, no "resume").
+    const trace: ControlTrace = {};
+    await controlPlayback(1, { kind: "pause" }, { spotify, sonos }, trace);
+    assert.equal(trace.outcome, "already_paused");
+  });
+
+  await test("after the hold, the speakers are believed again: a real Play from the Sonos app shows", async () => {
+    const saved = PLAYBACK_HOLD.ms;
+    PLAYBACK_HOLD.ms = 0;
+    try {
+      await noteRelayGroups(1, relaySays("PAUSED_PLAYBACK"), null);
+      assert.equal(await sportState(), "paused");
+      const group = sportGroup();
+      group.playback = "PLAYBACK_STATE_PLAYING";
+      forgetSonosCache(1);
+      await noteRelayGroups(1, relaySays("PLAYING"), null);
+      assert.equal(await sportState(), "playing");
+    } finally {
+      PLAYBACK_HOLD.ms = saved;
+    }
+  });
+
+  await test("Play after Pause resumes the same group and shows playing at once", async () => {
+    fresh();
+    forgetPlaybackHolds();
+    await controlPlayback(1, { kind: "pause" }, { spotify, sonos });
+    await noteRelayGroups(1, relaySays("PAUSED_PLAYBACK"), null);
+    fresh();
+    const trace: ControlTrace = {};
+    assert.equal((await controlPlayback(1, { kind: "play" }, { spotify, sonos }, trace)).via, "sonos");
+    assert.equal(sportGroup().playback, "PLAYBACK_STATE_PLAYING");
+    // The relay hasn't looked yet: its report still says paused.
+    assert.equal(await sportState(), "playing");
+  });
+
+  await test("Spotify on a phone: after Pause, a Spotify answer that still says playing doesn't flip it back", async () => {
+    fresh();
+    forgetSonosPlace(1);
+    forgetRelayGroups(1);
+    forgetPlaybackHolds();
+    fakeState.groups.forEach((g: { track: unknown; playback: string }) => { g.track = null; g.playback = "PLAYBACK_STATE_IDLE"; });
+    player = {
+      is_playing: true,
+      item: { type: "track", name: "Phone song", artists: [{ name: "Someone" }], album: { images: [] }, duration_ms: 200_000 },
+      device: { id: "phone", name: "AJ's phone", type: "Smartphone", is_active: true, volume_percent: 50 },
+      actions: { disallows: {} },
+    };
+    const trace: ControlTrace = {};
+    await controlPlayback(1, { kind: "pause" }, { spotify, sonos }, trace);
+    assert.equal(trace.via, "spotify");
+    assert.ok(spotifyCalls.includes("PUT /me/player/pause"));
+    forgetMusicCache(1);
+    // Spotify takes a moment: its next answer still says playing.
+    const state = await getMusicState(1, spotify.config, spotify.store);
+    assert.equal(state.nowPlaying?.isPlaying, false);
   });
 } finally {
   globalThis.fetch = original;

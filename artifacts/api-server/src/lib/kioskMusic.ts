@@ -16,6 +16,7 @@ import {
   type SpotifyTokenStore,
 } from "./spotifyClient";
 import { noteVoiceNames } from "./voiceVocabulary";
+import { heldSpotifyNow, holdSpotifyPlayback } from "./playbackHold";
 import { getHouseholdPlaylists, mergeHouseholdPlaylists } from "./householdPlaylists";
 import { getPlaylistPeople } from "./playlistTags";
 import { ITEM_ID, MUSIC_ITEM_TYPES, playBodyFor, type MusicItemRef, type MusicItemType, type PlayBody } from "./musicSearch";
@@ -199,7 +200,9 @@ export async function getMusicState(householdId: number, config: SpotifyAppConfi
     // Words for the next voice transcription to expect (lib/voiceVocabulary.ts).
     noteVoiceNames(householdId, "speakers", speakers.map(speaker => speaker.name));
     if (playlists.length) noteVoiceNames(householdId, "playlists", playlists.flatMap(playlist => [playlist.name, ...(playlist.aliases ?? [])]));
-    return { nowPlaying, speakers, playlists, error: null };
+    // A Pause or Play that just worked here stays shown for a few seconds: Spotify takes a moment to notice its own
+    // pause, and its answer from before would flip the Music tab back (lib/playbackHold.ts).
+    return { nowPlaying: heldSpotifyNow(householdId, nowPlaying), speakers, playlists, error: null };
   } catch (err) {
     const error = err instanceof SpotifyError ? err : new SpotifyError("unavailable", err instanceof Error ? err.message : "Spotify request failed");
     // Don't call Spotify again while it's failing; the last list we had is still useful.
@@ -386,6 +389,9 @@ export async function runMusicCommand(householdId: number, command: MusicCommand
       await session.request("PUT", `/me/player/repeat?state=${command.mode === "one" ? "track" : command.mode === "all" ? "context" : "off"}`);
       break;
   }
+  // It worked: show that for a few seconds even if Spotify's next answer is from before it (lib/playbackHold.ts).
+  if (command.kind === "pause") holdSpotifyPlayback(householdId, false);
+  else if (command.kind === "play" || command.kind === "play_item" || command.kind === "transfer") holdSpotifyPlayback(householdId, true);
   // The next look at the player should show the change, not a cached copy.
   playerCache.delete(householdId);
 }
