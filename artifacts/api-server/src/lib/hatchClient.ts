@@ -902,6 +902,8 @@ export interface HatchAlarmSeen { enabled: boolean; wakeTime: string | null; day
 export interface HatchAlarmChange { enabled?: boolean; wakeTime?: string; daysMask?: number }
 
 export type HatchEditProblem =
+  /** Another change for this household is still being sent. */
+  | "in_progress"
   /** No such light or alarm (any more). */
   | "not_found"
   /** HomeHub can't change this one (model or shape). */
@@ -975,7 +977,24 @@ function writeProblem(error: unknown): HatchEditProblem {
  * the cached alarms are dropped so every screen reads them fresh.
  * `localNow`: the household's wall-clock time (localNowIn); needed for one-time alarms.
  */
+// One change at a time per Hatch login: read, compare and write aren't atomic at Hatch, so two
+// parents (or a parent and the agent key) saving together could otherwise undo each other.
+const editsInFlight = new Set<string>();
+
 export async function editHatchAlarm(
+  account: HatchAccount, deviceId: string, alarmId: string, seen: HatchAlarmSeen, change: HatchAlarmChange, localNow: number | null,
+): Promise<{ alarm: HatchAlarm; deviceName: string; sent: number }> {
+  const lockKey = account.key;
+  if (editsInFlight.has(lockKey)) throw new HatchEditError("in_progress");
+  editsInFlight.add(lockKey);
+  try {
+    return await editHatchAlarmNow(account, deviceId, alarmId, seen, change, localNow);
+  } finally {
+    editsInFlight.delete(lockKey);
+  }
+}
+
+async function editHatchAlarmNow(
   account: HatchAccount, deviceId: string, alarmId: string, seen: HatchAlarmSeen, change: HatchAlarmChange, localNow: number | null,
 ): Promise<{ alarm: HatchAlarm; deviceName: string; sent: number }> {
   const state = stateFor(account);

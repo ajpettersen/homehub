@@ -794,12 +794,25 @@ assert.deepEqual(restoreAlarmsAsRoutines([{ id: 1, active: false }, { active: tr
   assert.deepEqual(failure.details, { errorClass: "HatchRejectedError", errorCode: "3003", httpStatus: 200, step: "routines", causeCode: null });
   assert.ok(!JSON.stringify(failure.details).includes("AA:BB") && !failure.message.includes("AA:BB"), "never the MAC");
 
+  // One change at a time per login: a second one while the first is on its way sends nothing.
+  writes.length = 0;
+  const first = editHatchAlarm(acct, restore3.id, "501", { enabled: false, wakeTime: "06:15", daysMask: 10 }, { wakeTime: "06:20" }, null);
+  await expectEdit("in_progress", () => editHatchAlarm(acct, restore3.id, "501", { enabled: false, wakeTime: "06:15", daysMask: 10 }, { wakeTime: "06:25" }, null), "refused while another change is going");
+  assert.equal((await first).alarm.wakeTime, "06:20");
+  assert.equal(writes.filter(w => w.path.endsWith("editMultiple")).length, 1, "only the first change was sent");
+  const afterLock = await editHatchAlarm(acct, restore3.id, "501", { enabled: false, wakeTime: "06:20", daysMask: 10 }, { wakeTime: "06:15" }, null);
+  assert.equal(afterLock.alarm.wakeTime, "06:15", "the lock is let go afterwards");
+
   // Rate limits: 20 a household and 100 server-wide per 10 minutes, counted before sending.
   resetHatchEditLimits();
   const t0 = Date.now();
   for (let i = 0; i < HATCH_EDIT_LIMITS.household; i++) assert.equal(allowHatchEdit(1, t0).ok, true);
   assert.deepEqual(allowHatchEdit(1, t0), { ok: false, reason: "household" });
   assert.equal(allowHatchEdit(1, t0 + HATCH_EDIT_LIMITS.windowMs + 1).ok, true, "the window moves on");
+  resetHatchEditLimits();
+  for (let i = 0; i < 6; i++) assert.equal(allowHatchEdit(2, t0, 3).ok, true);
+  assert.deepEqual(allowHatchEdit(2, t0, 3), { ok: false, reason: "household" }, "each field changed counts as a write");
+  assert.equal(allowHatchEdit(2, t0, 2).ok, true, "up to exactly 20");
   resetHatchEditLimits();
   for (let h = 0; h < 5; h++) for (let i = 0; i < 20; i++) allowHatchEdit(100 + h, t0);
   assert.deepEqual(allowHatchEdit(200, t0), { ok: false, reason: "server" });

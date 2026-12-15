@@ -194,6 +194,7 @@ const ALARM_ID = /^[A-Za-z0-9_-]{1,40}$/;
 
 /** What the parent sees when a change didn't go through, by problem. */
 const EDIT_MESSAGES: Record<HatchEditProblem, { status: number; error: string }> = {
+  in_progress: { status: 409, error: "Another alarm change is still being saved. Try again in a moment. Nothing was changed." },
   not_found: { status: 404, error: "HomeHub can't find that alarm on Hatch any more. Nothing was changed." },
   not_editable: { status: 409, error: "Can't change this one from HomeHub yet. Use the Hatch app. Nothing was changed." },
   changed: { status: 409, error: "This alarm was changed meanwhile (maybe in the Hatch app). Nothing was changed: here's how it is now." },
@@ -236,12 +237,13 @@ router.patch("/hatch/lights/:deviceId/alarms/:alarmId", async (req, res) => {
       && (change.wakeTime === undefined || (typeof change.wakeTime === "string" && TIME.test(change.wakeTime)))
       && (change.daysMask === undefined || (typeof change.daysMask === "number" && Number.isInteger(change.daysMask) && change.daysMask >= 1 && change.daysMask <= 127))
       && Object.keys(change).length > 0
-      && (body.timezone === undefined || resolveMaintenanceTimeZone(body.timezone) !== null);
+      && (body.timezone === undefined || (typeof body.timezone === "string" && body.timezone.trim() !== "" && resolveMaintenanceTimeZone(body.timezone) !== null));
     if (!valid) {
       res.status(400).json({ error: "That change doesn't look right. Pick a time and at least one day." });
       return;
     }
-    const limit = allowHatchEdit(scope.householdId);
+    // Each changed field may be its own write to Hatch, so each one counts.
+    const limit = allowHatchEdit(scope.householdId, Date.now(), Object.keys(change).length);
     if (!limit.ok) {
       res.status(429).json({ error: limit.reason === "household" ? "That's a lot of alarm changes. Try again in a few minutes." : "HomeHub is changing a lot of alarms right now. Try again in a few minutes." });
       return;
@@ -280,7 +282,11 @@ router.patch("/hatch/lights/:deviceId/alarms/:alarmId", async (req, res) => {
       if (!(error instanceof HatchEditError)) throw error;
       // Outcome and codes only: never the email, token, MAC address or Hatch's reply.
       req.log.warn({ outcome: error.problem, sent: error.applied, fields: Object.keys(change), ms: Date.now() - started, ...(error.details ?? {}) }, "Hatch alarm change");
-      const message = EDIT_MESSAGES[error.problem];
+      // Days, time and on/off are separate writes: if one went through before another failed,
+      // "nothing was changed" would be wrong.
+      const message = error.applied > 0 && !["odd_reply", "unconfirmed", "no_answer"].includes(error.problem)
+        ? { status: 502, error: "Part of the change went through before Hatch stopped answering. Check the alarm in the Hatch app before trying again." }
+        : EDIT_MESSAGES[error.problem];
       res.status(message.status).json({ error: message.error, problem: error.problem });
     }
   } catch (err) {
