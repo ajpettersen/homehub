@@ -3,7 +3,7 @@ import { Router } from "express";
 import { isTickerLeague, parseTickerSettings, TICKER_LEAGUES } from "../lib/kioskTicker";
 import { forgetTicker } from "../lib/kioskTickerFeed";
 import { TickerNeedsMigration, getTickerSettings, saveTickerSettings } from "../lib/kioskTickerSettings";
-import { leagueTeams } from "../lib/kioskTickerSports";
+import { leagueTeams } from "../lib/espnSiteApi";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 
 

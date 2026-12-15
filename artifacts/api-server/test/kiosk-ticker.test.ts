@@ -3,33 +3,18 @@ import {
   DEFAULT_TEAMS,
   TICKER_DEFAULTS,
   cleanLine,
-  countdownItems,
-  easter,
-  familyItems,
-  MAX_SPORTS,
-  RANK,
-  calmItems,
   cutAtWord,
+  easter,
   finishItems,
   firstSentence,
   fitLine,
-  type RankedItem,
-  firstSnow,
   holidaysIn,
   localNow,
   nextBirthday,
   parseTickerSettings,
-  schoolItems,
-  seasonItems,
-  starItems,
-  trashItem,
-  type LocalNow,
 } from "../src/lib/kioskTicker";
-import { MORNING_ENDS_HOUR, gameItem, inTickerWindow, parseTeamGame, ttlFor, LIVE_TTL_MS, QUIET_TTL_MS } from "../src/lib/kioskTickerSports";
+import { parseTeamGame, ttlFor, LIVE_TTL_MS, QUIET_TTL_MS } from "../src/lib/espnSiteApi";
 import { NEWS_ITEMS, leaguesInSeason, mixNews, newsLeagues, parseNews, resetSportsNews, sportsNews } from "../src/lib/kioskSportsNews";
-import { FACTS, JOKES, factOfTheDay, funItems, jokeOfTheDay, kidSafeCandidates, onThisDayFor, resetOnThisDay } from "../src/lib/kioskTickerFun";
-
-const at = (date: string, hour: number): LocalNow => ({ date, hour, weekday: new Date(`${date}T00:00:00Z`).getUTCDay(), ms: Date.parse(`${date}T${String(hour).padStart(2, "0")}:00:00Z`) });
 
 // ── settings ────────────────────────────────────────────────────────────────
 {
@@ -80,109 +65,7 @@ assert.equal(nextBirthday("2016-02-29", "2027-01-10"), "2027-02-28");
 assert.equal(nextBirthday("2016-12-20", "2026-12-14"), "2026-12-20");
 assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
 
-// ── countdowns ──────────────────────────────────────────────────────────────
-{
-  const items = countdownItems({
-    today: "2026-12-14",
-    members: [{ id: 1, name: "Ava Pettersen", birthDate: "2018-12-15" }, { id: 2, name: "Holden", birthDate: null }],
-    countdowns: [{ id: 5, name: "Disney", onDate: "2027-01-20" }, { id: 6, name: "Too far", onDate: "2027-12-01" }],
-  });
-  const texts = items.map(item => item.text);
-  assert.ok(texts.includes("11 days to Christmas"));
-  assert.ok(texts.includes("Ava's birthday is tomorrow!"));
-  assert.ok(texts.includes("37 days to Disney"));
-  assert.ok(!texts.some(text => text.includes("Too far")));
-  assert.ok(texts.includes("18 days to New Year's Day"));
-  assert.equal(countdownItems({ today: "2026-12-25", members: [], countdowns: [] })[0].text, "Today is Christmas!");
-}
-
-// ── garbage night ───────────────────────────────────────────────────────────
-{
-  // Pickup Tuesday (2); Monday 2026-12-14.
-  const base = { trashWeekday: 2, recycling: "none" as const, recyclingStart: null };
-  assert.equal(trashItem(base, at("2026-12-14", 14)), null); // too early
-  assert.equal(trashItem(base, at("2026-12-14", 18))?.text, "Garbage night: bins out tonight");
-  assert.equal(trashItem(base, at("2026-12-15", 18)), null); // pickup day itself
-  const biweekly = { trashWeekday: 2, recycling: "biweekly" as const, recyclingStart: "2026-12-01" };
-  assert.equal(trashItem(biweekly, at("2026-12-14", 18))?.icon, "recycle"); // 12-15 is 2 weeks after 12-01
-  assert.equal(trashItem(biweekly, at("2026-12-21", 18))?.icon, "trash");
-  assert.equal(trashItem(biweekly, at("2026-11-23", 18))?.icon, "trash"); // before the start, odd week
-  assert.equal(trashItem(biweekly, at("2026-11-16", 18))?.icon, "recycle");
-  assert.equal(trashItem({ ...base, recycling: "weekly" }, at("2026-12-21", 20))?.icon, "recycle");
-  assert.equal(trashItem({ ...base, trashWeekday: null }, at("2026-12-14", 20)), null);
-}
-
-// ── school ──────────────────────────────────────────────────────────────────
-{
-  const days = [
-    { date: "2026-12-15", kind: "late" as const, time: null, delayMinutes: 120 },
-    { date: "2026-12-16", kind: "early" as const, time: "13:15", delayMinutes: null },
-    { date: "2026-12-21", kind: "off" as const, time: null, delayMinutes: null },
-    { date: "2026-12-22", kind: "off" as const, time: null, delayMinutes: null },
-  ];
-  assert.deepEqual(schoolItems(days, at("2026-12-14", 13)).map(i => i.text), ["Late start tomorrow (2 hours)"]);
-  assert.deepEqual(schoolItems(days, at("2026-12-14", 9)), []);
-  assert.deepEqual(schoolItems(days, at("2026-12-15", 13)).map(i => i.text), ["Late start today (2 hours)", "Early release tomorrow at 1:15 PM"]);
-  // Friday before a break: Monday isn't tomorrow, so nothing; Monday morning: "No school today". Tuesday: still off, no repeat.
-  assert.deepEqual(schoolItems(days, at("2026-12-18", 13)), []);
-  assert.deepEqual(schoolItems(days, at("2026-12-21", 8)).map(i => i.text), ["No school today"]);
-  assert.deepEqual(schoolItems(days, at("2026-12-21", 13)).map(i => i.text), ["No school today"]);
-  assert.deepEqual(schoolItems(days, at("2026-12-22", 8)), []);
-  assert.deepEqual(schoolItems(null, at("2026-12-14", 13)), []);
-}
-
-// ── stars ───────────────────────────────────────────────────────────────────
-{
-  const now = Date.parse("2026-12-14T20:00:00Z");
-  const items = starItems({
-    kids: [{ memberId: "1", name: "Ava P", balance: 40 }, { memberId: "2", name: "Holden", balance: 52 }],
-    recent: [
-      { memberId: 1, points: 2, createdAt: new Date(now - 60_000) },
-      { memberId: 1, points: 1, createdAt: new Date(now - 120_000) },
-      { memberId: 2, points: 5, createdAt: new Date(now - 4 * 3600_000) }, // too old
-      { memberId: 9, points: 5, createdAt: new Date(now - 60_000) }, // not a kid
-    ],
-    nowMs: now,
-  });
-  assert.deepEqual(items.map(i => i.text), ["Ava just earned 3 stars!", "Stars: Holden 52 · Ava 40"]);
-  assert.equal(starItems({ kids: [{ memberId: "1", name: "Ava", balance: 3 }], recent: [], nowMs: now }).length, 0);
-}
-
-// ── family ──────────────────────────────────────────────────────────────────
-{
-  const now = Date.parse("2026-12-14T20:00:00Z");
-  const items = familyItems({
-    groceries: [
-      { createdAt: new Date(now - 60_000) },
-      { createdAt: new Date(now - 120_000) },
-      { createdAt: new Date(now - 5 * 3600_000) }, // too old
-    ],
-    notes: [{ id: "4", text: "Hockey moved to 6", authorName: "Holden P", createdAt: new Date(now - 600_000).toISOString() }],
-    nowMs: now,
-  });
-  assert.deepEqual(items.map(i => i.text), ["2 items added to the grocery list", "New note from Holden on the board"]);
-  assert.equal(items[0].detail, null);
-  assert.equal(items[1].detail, "Hockey moved to 6");
-  assert.equal(familyItems({ groceries: [{ createdAt: new Date(now) }], notes: [], nowMs: now })[0].text, "1 item added to the grocery list");
-  // Names can't get in: the function takes only times.
-  const withName = familyItems({ groceries: [{ createdAt: new Date(now), name: "secret gift" } as never], notes: [], nowMs: now });
-  assert.ok(!JSON.stringify(withName).includes("secret"));
-}
-
-// ── season ──────────────────────────────────────────────────────────────────
-{
-  assert.deepEqual(seasonItems({ sunset: "2026-12-14T16:32", nowLocal: "2026-12-14T12:00", firstSnowToday: false, today: "2026-12-14" }).map(i => i.text), ["Sunset tonight at 4:32 PM"]);
-  assert.deepEqual(seasonItems({ sunset: "2026-12-14T16:32", nowLocal: "2026-12-14T17:00", firstSnowToday: false, today: "2026-12-14" }), []);
-  assert.deepEqual(firstSnow(null, true, "2026-11-02"), { isFirst: true, store: "2026-11-02" });
-  assert.deepEqual(firstSnow("2026-11-02", true, "2026-11-02"), { isFirst: true, store: null });
-  assert.deepEqual(firstSnow("2026-11-02", true, "2026-11-03"), { isFirst: false, store: null });
-  // Last season's first snow doesn't count for this one.
-  assert.deepEqual(firstSnow("2025-11-10", true, "2026-10-30"), { isFirst: true, store: "2026-10-30" });
-  assert.deepEqual(firstSnow("2025-11-10", true, "2026-03-01"), { isFirst: false, store: null });
-  assert.deepEqual(firstSnow(null, false, "2026-11-02"), { isFirst: false, store: null });
-}
-
-// ── sports ──────────────────────────────────────────────────────────────────
+// ── ESPN team games (Sports news reads them for which leagues are in season) ──
 {
   const team = { league: "nfl", id: "16", name: "Minnesota Vikings" };
   const raw = (state: string, extra: Record<string, unknown> = {}) => ({
@@ -206,19 +89,13 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   const post = parseTeamGame(raw("post"), team)!;
   assert.equal(post.us.name, "Vikings");
   assert.equal(post.them.score, "9");
-  const final = gameItem(team, post, start + 3 * 3600_000, "America/Chicago")!;
-  assert.equal(final.text, "Final: Vikings 10, Patriots 9");
-  assert.ok(final.detail!.startsWith("Vikings won"));
-  assert.equal(gameItem(team, post, start + 40 * 3600_000, "America/Chicago"), null); // old news
-  const live = gameItem(team, parseTeamGame(raw("in"), team)!, start + 3600_000, "America/Chicago")!;
-  assert.equal(live.text, "Vikings 10, Patriots 9 · 3rd 4:12");
-  assert.ok(live.id.endsWith(":live"));
+  assert.equal(post.us.score, "10");
+  assert.equal(post.start, start);
+  assert.equal(parseTeamGame(raw("in"), team)!.status, "3rd 4:12");
   const pre = parseTeamGame(raw("pre"), team)!;
-  assert.equal(gameItem(team, pre, start - 3 * 3600_000, "America/Chicago")!.text, "Vikings at Patriots tonight at 7:15 PM");
-  assert.equal(gameItem(team, pre, start - 2 * 86_400_000, "America/Chicago")!.text, "Vikings at Patriots Thursday at 7:15 PM");
-  assert.equal(gameItem(team, pre, start - 9 * 86_400_000, "America/Chicago"), null);
-  // No links or ids of the other side leave the parser.
-  assert.ok(!JSON.stringify(final).includes("https"));
+  assert.equal(pre.us.score, null);
+  // No links of the other side leave the parser.
+  assert.ok(!JSON.stringify(post).includes("https"));
   // A team that isn't in the game, or junk, is no game.
   assert.equal(parseTeamGame(raw("post"), { league: "nfl", id: "99" }), null);
   assert.equal(parseTeamGame({ team: { nextEvent: [] } }, team), null);
@@ -235,79 +112,18 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.equal(parseTeamGame(collegeRaw, college)!.us.name, "Golden Gophers women");
 }
 
-// ── fun ─────────────────────────────────────────────────────────────────────
-{
-  assert.ok(JOKES.length >= 30 && FACTS.length >= 30);
-  assert.notDeepEqual(jokeOfTheDay("2026-12-14"), jokeOfTheDay("2026-12-15"));
-  assert.notEqual(factOfTheDay("2026-12-14"), factOfTheDay("2026-12-15"));
-  const raw = { selected: [
-    { year: 2012, text: "A gunman shot twenty children at a school." },
-    { year: 1998, text: "Kosovo War: forces ambushed a group." },
-    { year: 1925, text: "An opera premiered at the Berlin State Opera." },
-    { year: 1911, text: "Norwegian explorer Roald Amundsen (pictured) and his team became the first people to reach the South Pole." },
-    { year: 1913, text: "A battlecruiser was launched and served in both world wars." },
-    { year: "x", text: "bad year" },
-  ] };
-  const candidates = kidSafeCandidates(raw);
-  assert.deepEqual(candidates.map(c => c.year), [1925, 1911]);
-  assert.ok(!candidates[1].text.includes("pictured"));
-
-  resetOnThisDay();
-  const passed = await onThisDayFor("2026-12-14", async texts => texts[0].includes("opera"), async () => raw);
-  assert.equal(passed?.year, 1911); // the first was flagged, the next passed
-  resetOnThisDay();
-  // Moderation can't answer: nothing (fails closed).
-  assert.equal(await onThisDayFor("2026-12-14", async () => { throw new Error("down"); }, async () => raw), null);
-  resetOnThisDay();
-  assert.equal(await onThisDayFor("2026-12-14", async () => false, async () => { throw new Error("404"); }), null);
-
-  const fun = await funItems("2026-12-14", { onThisDay: async () => ({ year: 1911, text: "Amundsen reached the South Pole." }) });
-  // One fact a day: 2026-12-14 is an "on this day" day, the 15th a hand-picked fact.
-  assert.deepEqual(fun.map(i => i.icon), ["joke", "history"]);
-  assert.deepEqual(fun.map(i => i.kind), ["joke", "fun"]);
-  assert.equal(fun[0].detail, jokeOfTheDay("2026-12-14")[1]);
-  let asked = false;
-  const even = await funItems("2026-12-15", { onThisDay: async () => { asked = true; return { year: 1, text: "x" }; } });
-  assert.deepEqual(even.map(i => i.icon), ["joke", "fact"]);
-  assert.equal(asked, false);
-  // Nothing on this day (or moderation down): the fact.
-  assert.deepEqual((await funItems("2026-12-14", { onThisDay: async () => null })).map(i => i.icon), ["joke", "fact"]);
-  // Each has its own switch.
-  assert.deepEqual((await funItems("2026-12-15", { kinds: { joke: false } })).map(i => i.icon), ["fact"]);
-  assert.deepEqual((await funItems("2026-12-15", { kinds: { fun: false } })).map(i => i.icon), ["joke"]);
-}
-
 // ── finishing ───────────────────────────────────────────────────────────────
 {
   const items = finishItems([
-    { id: "a", kind: "fun", icon: "joke", text: "fun", detail: null, rank: 90, at: 0 },
-    { id: "b", kind: "sports", icon: "hockey", text: "live", detail: null, rank: 10, at: 0 },
-    { id: "b", kind: "sports", icon: "hockey", text: "dupe", detail: null, rank: 10, at: 0 },
-    { id: "c", kind: "family", icon: "note", text: "x".repeat(200), detail: "y".repeat(400), rank: 35, at: 5 },
-    { id: "d", kind: "family", icon: "note", text: "newer", detail: null, rank: 35, at: 9 },
+    { id: "a", kind: "verse", icon: "verse", text: "later", detail: null, rank: 90, at: 0 },
+    { id: "b", kind: "verse", icon: "verse", text: "first", detail: null, rank: 10, at: 0 },
+    { id: "b", kind: "verse", icon: "verse", text: "dupe", detail: null, rank: 10, at: 0 },
+    { id: "c", kind: "verse", icon: "verse", text: "x".repeat(200), detail: "y".repeat(400), rank: 35, at: 5 },
+    { id: "d", kind: "verse", icon: "verse", text: "newer", detail: null, rank: 35, at: 9 },
   ]);
   assert.deepEqual(items.map(i => i.id), ["b", "d", "c", "a"]);
   assert.ok(items[2].text.length <= 200 && items[2].detail!.length <= 240);
   assert.ok(!("rank" in items[0]));
-}
-
-// ── the calm mix ────────────────────────────────────────────────────────────
-{
-  const item = (id: string, kind: RankedItem["kind"], rank: number, at = 0): RankedItem => ({ id, kind, icon: "note", text: id, detail: null, rank, at });
-  const all = [
-    item("g1", "sports", RANK.live), item("g2", "sports", RANK.final), item("g3", "sports", RANK.gameToday), item("g4", "sports", RANK.gameToday),
-    item("stars:leaderboard", "stars", RANK.leaderboard),
-    item("grocery", "family", RANK.familyJustNow), item("trash", "trash", RANK.trashTonight),
-    item("xmas", "countdowns", RANK.countdownLater, -11), item("bday", "countdowns", RANK.countdownWeek, -4),
-    item("fact", "fun", RANK.fun), item("joke", "joke", RANK.joke),
-    item("sunset", "season", RANK.season),
-  ];
-  const calm = finishItems(calmItems(all)).map(i => i.id);
-  assert.deepEqual(calm, ["g1", "trash", "g2", "g3", "bday", "fact", "joke"]);
-  // One family thing at most, and never the leaderboard.
-  assert.deepEqual(calmItems([item("stars:leaderboard", "stars", RANK.leaderboard)]), []);
-  assert.deepEqual(calmItems([]), []);
-  assert.equal(MAX_SPORTS, 3);
 }
 
 // ── settings: the joke's switch follows "fun" when it has none ──────────────
@@ -315,29 +131,6 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.equal(parseTickerSettings({ enabled: true, kinds: { fun: false } })!.kinds.joke, false);
   assert.equal(parseTickerSettings({ enabled: true, kinds: { fun: false, joke: true } })!.kinds.joke, true);
   assert.equal(parseTickerSettings({ enabled: true })!.kinds.joke, true);
-}
-
-// ── which games the calm ticker shows ───────────────────────────────────────
-{
-  const tz = "America/Chicago";
-  const game = (state: "pre" | "in" | "post", startIso: string) => ({
-    state, start: Date.parse(startIso), completed: state === "post", status: null,
-    us: { id: "16", name: "Vikings", score: "1", home: true }, them: { id: "9", name: "Packers", score: "0", home: false },
-  }) as Parameters<typeof inTickerWindow>[0];
-  const nineAm = Date.parse("2026-12-14T15:00Z"); // 9 AM Chicago
-  const twoPm = Date.parse("2026-12-14T20:00Z"); // 2 PM Chicago
-  const lastNight = "2026-12-14T02:00Z"; // 8 PM Chicago on the 13th
-  // Morning: last night's final, not tonight's game.
-  assert.equal(inTickerWindow(game("post", lastNight), nineAm, tz), true);
-  assert.equal(inTickerWindow(game("pre", "2026-12-15T01:00Z"), nineAm, tz), false);
-  assert.equal(inTickerWindow(game("post", "2026-12-12T02:00Z"), nineAm, tz), false);
-  // A game on now always shows.
-  assert.equal(inTickerWindow(game("in", "2026-12-14T14:00Z"), nineAm, tz), true);
-  // Afternoon: tonight's game; last night's final is gone; tomorrow's isn't yet.
-  assert.equal(inTickerWindow(game("pre", "2026-12-15T01:00Z"), twoPm, tz), true);
-  assert.equal(inTickerWindow(game("post", lastNight), twoPm, tz), false);
-  assert.equal(inTickerWindow(game("pre", "2026-12-16T01:00Z"), twoPm, tz), false);
-  assert.equal(MORNING_ENDS_HOUR, 12);
 }
 
 // ── the morning screen's sports news ────────────────────────────────────────
@@ -406,14 +199,11 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   const apollo = "Upon completing the third extra-vehicular activity of Apollo 17, Americans Gene Cernan and Harrison Schmitt became the last people to walk on the Moon.";
   // The line that was cut to "…Ame…" now shows whole.
   const line = `On this day in 1972: ${apollo}`;
-  assert.equal(finishItems([{ id: "h", kind: "fun", icon: "history", text: line, detail: null, rank: 90, at: 0 }])[0].text, line);
-  // First sentence only for on-this-day; abbreviations aren't ends.
+  assert.equal(finishItems([{ id: "h", kind: "verse", icon: "verse", text: line, detail: null, rank: 90, at: 0 }])[0].text, line);
+  // Abbreviations aren't sentence ends.
   assert.equal(firstSentence("The U.S. launched Explorer 1. It found the Van Allen belts."), "The U.S. launched Explorer 1.");
   assert.equal(firstSentence("Dr. Seuss published a book about a cat in a hat. It sold well."), "Dr. Seuss published a book about a cat in a hat.");
   assert.equal(firstSentence("No sentence end here"), "No sentence end here");
-  const history = await funItems("2026-12-14", { onThisDay: async () => ({ year: 1911, text: "Roald Amundsen's team reached the South Pole. They beat Scott's team by five weeks." }) });
-  assert.equal(history.find(i => i.icon === "history")!.text, "On this day in 1911: Roald Amundsen's team reached the South Pole.");
-  assert.ok(history.find(i => i.icon === "history")!.detail!.includes("five weeks")); // the whole entry on tap
   // Too long: whole sentences that fit, else a whole word, never mid-word.
   const long = `${"The team skated hard in the first period and scored twice. ".repeat(5)}`.trim();
   const fitted = fitLine(long);
@@ -424,7 +214,7 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.equal(cutAtWord("Americans Gene Cernan", 14), "Americans…");
   assert.equal(cutAtWord("x".repeat(30), 10), `${"x".repeat(9)}…`);
   // finishItems never cuts mid-word either.
-  const finished = finishItems([{ id: "w", kind: "fun", icon: "fact", text: words, detail: null, rank: 90, at: 0 }])[0].text;
+  const finished = finishItems([{ id: "w", kind: "verse", icon: "verse", text: words, detail: null, rank: 90, at: 0 }])[0].text;
   assert.ok(/word…$/.test(finished) && finished.length <= 200);
 }
 

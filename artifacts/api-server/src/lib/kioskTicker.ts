@@ -1,17 +1,10 @@
-// The wall screen's news ticker: short, ready-made lines, one shown at a time
-// (components/kiosk/KioskTicker.tsx). Everything here is pure, so the rules
-// can be tested without a database or the network; lib/kioskTickerFeed.ts
-// gathers the data and routes/kioskTicker.ts serves it.
-//
-// What may go in a line: team names and scores, school days off, countdowns
-// and birthdays, garbage night, kids' stars, how many grocery items were added
-// in the last few hours (a count, never names: the owner's choice, 2026-12-14),
-// message-board notes (already on the screen, and moderated), kid-safe fun,
-// and sunset/first snow. Never adults' own things (workouts, to-dos, email, money,
-// project notes), never a link, an id or anything secret.
+// The wall screen ticker's shared pieces: its settings (Settings → Wall screen → Verse of the day, plus the teams
+// the morning screen's Sports news follows), the line shape (components/kiosk/KioskTicker.tsx), plain-text
+// cleaning and a few date helpers. Since 2026-12-15 the only line is the verse of the day (lib/kioskVerse.ts,
+// lib/kioskTickerFeed.ts); the games, countdowns, garbage night, stars, family, fun and season lines were removed,
+// but their stored settings (kinds, garbage night) still read. Never a link, an id or anything secret in a line.
 
 import type { TickerTeam } from "@workspace/db";
-import type { SchoolDay } from "./schoolCalendar";
 
 export type { TickerTeam };
 
@@ -42,24 +35,6 @@ export interface TickerItem {
 
 /** A line plus how it sorts: lower rank first, then newer first. Rank never leaves the server. */
 export interface RankedItem extends TickerItem { rank: number; at: number }
-
-/** How relevant each sort of line is (lower shows first). */
-export const RANK = {
-  live: 10,
-  schoolSoon: 15,
-  trashTonight: 20,
-  starsJustNow: 30,
-  familyJustNow: 35,
-  final: 40,
-  gameToday: 45,
-  countdownWeek: 50,
-  gameLater: 60,
-  season: 65,
-  countdownLater: 70,
-  leaderboard: 75,
-  fun: 90,
-  joke: 95,
-} as const;
 
 export const MAX_ITEMS = 24;
 /** The crawl shows a line whole (owner, 2026-12-14: "This is getting cut off"); longer ones end at a sentence or a word. */
@@ -264,42 +239,12 @@ export function localNow(timeZone: string, now = new Date()): LocalNow {
   return { date, hour: Number(parts.hour) % 24, weekday: new Date(`${date}T00:00:00Z`).getUTCDay(), ms: now.getTime() };
 }
 
-export function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
 export function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
-function weekdayOf(date: string): number {
-  return new Date(`${date}T00:00:00Z`).getUTCDay();
-}
-
-/** "7 PM" / "7:30 PM" from "HH:MM". */
-export function clockTime(hhmm: string): string {
-  const [h, m] = hhmm.split(":").map(Number);
-  const suffix = h >= 12 ? "PM" : "AM";
-  const hour = h % 12 === 0 ? 12 : h % 12;
-  return m ? `${hour}:${String(m).padStart(2, "0")} ${suffix}` : `${hour} ${suffix}`;
-}
-
-const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-/** "today", "tomorrow", "Saturday", or "Dec 27" for something a week or more off. */
-export function dayWord(today: string, date: string): string {
-  const days = daysBetween(today, date);
-  if (days === 0) return "today";
-  if (days === 1) return "tomorrow";
-  if (days > 1 && days < 7) return DAY_NAMES[weekdayOf(date)];
-  const d = new Date(`${date}T00:00:00Z`);
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-}
-
 // ---------------------------------------------------------------------------
-// Countdowns: holidays, birthdays, a parent's own
+// Holidays and birthdays (lib/occasions.ts uses these)
 
 /** Western Easter (anonymous Gregorian computus). */
 export function easter(year: number): string {
@@ -334,21 +279,6 @@ export function holidaysIn(year: number): Array<{ name: string; date: string }> 
   ];
 }
 
-/** How far ahead each sort of countdown is worth a line. */
-export const HOLIDAY_DAYS_AHEAD = 30;
-export const BIRTHDAY_DAYS_AHEAD = 30;
-export const PARENT_COUNTDOWN_DAYS_AHEAD = 120;
-
-function countdownText(name: string, days: number): string {
-  if (days === 0) return `Today is ${name}!`;
-  if (days === 1) return `${capitalize(name)} is tomorrow!`;
-  return `${days} days to ${name}`;
-}
-
-function capitalize(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
 /** The next date (today or later) a birthday falls on; 29 Feb falls on 28 Feb in other years. */
 export function nextBirthday(birthDate: string, today: string): string | null {
   if (!isDateOnly(birthDate)) return null;
@@ -366,270 +296,10 @@ export function firstName(name: string): string {
   return cleanLine(name, 40).split(" ")[0] ?? "";
 }
 
-export function countdownItems(input: {
-  today: string;
-  members: Array<{ id: number; name: string; birthDate: string | null }>;
-  countdowns: Array<{ id: number; name: string; onDate: string }>;
-}): RankedItem[] {
-  const { today } = input;
-  const items: RankedItem[] = [];
-  const year = Number(today.slice(0, 4));
-  for (const holiday of [...holidaysIn(year), ...holidaysIn(year + 1)]) {
-    const days = daysBetween(today, holiday.date);
-    if (days < 0 || days > HOLIDAY_DAYS_AHEAD) continue;
-    items.push({
-      id: `holiday:${holiday.date}`, kind: "countdowns", icon: "holiday",
-      text: countdownText(holiday.name, days), detail: null,
-      rank: days <= 7 ? RANK.countdownWeek : RANK.countdownLater, at: -days,
-    });
-  }
-  for (const member of input.members) {
-    if (!member.birthDate) continue;
-    const date = nextBirthday(member.birthDate, today);
-    const name = firstName(member.name);
-    if (!date || !name) continue;
-    const days = daysBetween(today, date);
-    if (days > BIRTHDAY_DAYS_AHEAD) continue;
-    items.push({
-      id: `birthday:${member.id}:${date}`, kind: "countdowns", icon: "birthday",
-      text: days === 0 ? `Happy birthday, ${name}!` : days === 1 ? `${name}'s birthday is tomorrow!` : `${days} days to ${name}'s birthday`,
-      detail: null,
-      rank: days <= 7 ? RANK.countdownWeek : RANK.countdownLater, at: -days,
-    });
-  }
-  for (const countdown of input.countdowns) {
-    const name = cleanLine(countdown.name, 60);
-    const days = daysBetween(today, countdown.onDate);
-    if (!name || days < 0 || days > PARENT_COUNTDOWN_DAYS_AHEAD) continue;
-    items.push({
-      id: `countdown:${countdown.id}`, kind: "countdowns", icon: "countdown",
-      text: countdownText(name, days), detail: null,
-      rank: days <= 7 ? RANK.countdownWeek : RANK.countdownLater, at: -days,
-    });
-  }
-  return items;
-}
-
-// ---------------------------------------------------------------------------
-// Garbage and recycling night
-
-/** From this hour the evening before pickup, the ticker says to put the bins out. */
-export const TRASH_EVENING_HOUR = 15;
-
-export function trashItem(settings: Pick<TickerSettings, "trashWeekday" | "recycling" | "recyclingStart">, now: LocalNow): RankedItem | null {
-  if (settings.trashWeekday === null || now.hour < TRASH_EVENING_HOUR) return null;
-  const pickup = addDays(now.date, 1);
-  if (weekdayOf(pickup) !== settings.trashWeekday) return null;
-  let recycling = settings.recycling === "weekly";
-  if (settings.recycling === "biweekly" && settings.recyclingStart) {
-    const weeks = Math.floor(daysBetween(settings.recyclingStart, pickup) / 7);
-    recycling = ((weeks % 2) + 2) % 2 === 0;
-  }
-  return {
-    id: `trash:${pickup}`, kind: "trash", icon: recycling ? "recycle" : "trash",
-    text: recycling ? "Garbage and recycling night: bins out tonight" : "Garbage night: bins out tonight",
-    detail: recycling ? "Pickup is tomorrow, with recycling." : "Pickup is tomorrow. No recycling this week.",
-    rank: RANK.trashTonight, at: 0,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// School days off, late starts, early releases (from the school calendar)
-
-function isSchoolDay(days: SchoolDay[], date: string): boolean {
-  const weekday = weekdayOf(date);
-  if (weekday === 0 || weekday === 6) return false;
-  return days.find(day => day.date === date)?.kind !== "off";
-}
-
-function previousWeekday(date: string): string {
-  let d = addDays(date, -1);
-  while ([0, 6].includes(weekdayOf(d))) d = addDays(d, -1);
-  return d;
-}
-
-function schoolLine(day: SchoolDay, when: "today" | "tomorrow"): { text: string; icon: TickerIcon } {
-  if (day.kind === "off") return { text: `No school ${when}`, icon: "school" };
-  if (day.kind === "late") {
-    const delay = day.delayMinutes ? ` (${day.delayMinutes % 60 === 0 ? `${day.delayMinutes / 60} hour${day.delayMinutes === 60 ? "" : "s"}` : `${day.delayMinutes} minutes`})` : "";
-    return { text: `Late start ${when}${delay}`, icon: "school" };
-  }
-  return { text: `Early release ${when}${day.time ? ` at ${clockTime(day.time)}` : ""}`, icon: "school" };
-}
-
-/**
- * Today's (until 3 PM) and tomorrow's (from noon) school news. A day off only
- * makes a line when it breaks a run of school days, so a two-week break says
- * "No school tomorrow" once, not every day.
- */
-export function schoolItems(days: SchoolDay[] | null, now: LocalNow): RankedItem[] {
-  if (!days) return [];
-  const items: RankedItem[] = [];
-  const consider = (date: string, when: "today" | "tomorrow") => {
-    const weekday = weekdayOf(date);
-    if (weekday === 0 || weekday === 6) return;
-    const day = days.find(entry => entry.date === date);
-    if (!day) return;
-    if (day.kind === "off" && !isSchoolDay(days, previousWeekday(date))) return;
-    const line = schoolLine(day, when);
-    items.push({ id: `school:${date}:${day.kind}`, kind: "school", icon: line.icon, text: line.text, detail: null, rank: RANK.schoolSoon, at: when === "today" ? 1 : 0 });
-  };
-  if (now.hour < 15) consider(now.date, "today");
-  if (now.hour >= 12) consider(addDays(now.date, 1), "tomorrow");
-  return items;
-}
-
-// ---------------------------------------------------------------------------
-// Kids' stars
-
-/** How long "just earned" stays news. */
-export const RECENT_STARS_MS = 3 * 60 * 60_000;
-
-export function starItems(input: {
-  kids: Array<{ memberId: string; name: string; balance: number }>;
-  recent: Array<{ memberId: number; points: number; createdAt: Date }>;
-  nowMs: number;
-}): RankedItem[] {
-  const names = new Map(input.kids.map(kid => [kid.memberId, firstName(kid.name)]));
-  const earned = new Map<string, { points: number; at: number }>();
-  for (const row of input.recent) {
-    if (row.points <= 0 || input.nowMs - row.createdAt.getTime() > RECENT_STARS_MS) continue;
-    const key = String(row.memberId);
-    if (!names.get(key)) continue;
-    const found = earned.get(key) ?? { points: 0, at: 0 };
-    earned.set(key, { points: found.points + row.points, at: Math.max(found.at, row.createdAt.getTime()) });
-  }
-  const items: RankedItem[] = [...earned].map(([memberId, { points, at }]) => ({
-    id: `stars:${memberId}:${at}`, kind: "stars" as const, icon: "star" as const,
-    text: `${names.get(memberId)} just earned ${points} star${points === 1 ? "" : "s"}!`, detail: null,
-    rank: RANK.starsJustNow, at,
-  }));
-  const ranked = input.kids.filter(kid => names.get(kid.memberId)).slice().sort((a, b) => b.balance - a.balance);
-  if (ranked.length >= 2 && ranked.some(kid => kid.balance > 0)) {
-    const line = ranked.map(kid => `${names.get(kid.memberId)} ${kid.balance}`);
-    items.push({
-      id: "stars:leaderboard", kind: "stars", icon: "trophy",
-      text: cleanLine(`Stars: ${line.join(" · ")}`, TEXT_MAX),
-      detail: ranked.map((kid, index) => `${index + 1}. ${names.get(kid.memberId)}: ${kid.balance} star${kid.balance === 1 ? "" : "s"}`).join("\n"),
-      rank: RANK.leaderboard, at: 0,
-    });
-  }
-  return items;
-}
-
-// ---------------------------------------------------------------------------
-// Family additions: grocery items and message-board notes
-
-export const RECENT_FAMILY_MS = 4 * 60 * 60_000;
-
-export function familyItems(input: {
-  /** When each grocery item was added. Only times: the owner chose a count, never names (2026-12-14). */
-  groceries: Array<{ createdAt: Date }>;
-  notes: Array<{ id: string; text: string; authorName: string | null; createdAt: string }>;
-  nowMs: number;
-}): RankedItem[] {
-  const items: RankedItem[] = [];
-  const recent = input.groceries
-    .map(item => item.createdAt.getTime())
-    .filter(at => input.nowMs - at <= RECENT_FAMILY_MS)
-    .sort((a, b) => b - a);
-  if (recent.length) {
-    const count = recent.length;
-    items.push({
-      id: `grocery:${recent[0]}:${count}`, kind: "family", icon: "grocery",
-      text: `${count} item${count === 1 ? "" : "s"} added to the grocery list`,
-      detail: null,
-      rank: RANK.familyJustNow, at: recent[0],
-    });
-  }
-  for (const note of input.notes) {
-    const at = Date.parse(note.createdAt);
-    if (!Number.isFinite(at) || input.nowMs - at > RECENT_FAMILY_MS) continue;
-    const who = note.authorName ? firstName(note.authorName) : "";
-    items.push({
-      id: `note:${note.id}`, kind: "family", icon: "note",
-      text: who ? `New note from ${who} on the board` : "New note on the board",
-      detail: cleanLine(note.text, DETAIL_MAX) || null,
-      rank: RANK.familyJustNow, at,
-    });
-  }
-  return items;
-}
-
-// ---------------------------------------------------------------------------
-// Seasonal touches from the weather we already have
-
-/** A snow season starts on 1 August: the first snow after that is "the first snow of the year". */
-export function snowSeasonStart(date: string): string {
-  const year = Number(date.slice(0, 4));
-  return date.slice(5) >= "08-01" ? `${year}-08-01` : `${year - 1}-08-01`;
-}
-
-/** Snow (at least a tenth of an inch in some hour) in today's forecast. */
-export function snowToday(hourly: Array<{ time: string; snowfallIn?: number }> | undefined, today: string): boolean {
-  return (hourly ?? []).some(hour => hour.time.startsWith(today) && (hour.snowfallIn ?? 0) >= 0.1);
-}
-
-/** Whether today is the season's first snow, given the first snow day stored so far. Returns the day to store, if any. */
-export function firstSnow(stored: string | null, snowsToday: boolean, today: string): { isFirst: boolean; store: string | null } {
-  const seasonStart = snowSeasonStart(today);
-  const thisSeason = stored && stored >= seasonStart ? stored : null;
-  if (thisSeason) return { isFirst: thisSeason === today, store: null };
-  if (!snowsToday) return { isFirst: false, store: null };
-  return { isFirst: true, store: today };
-}
-
-export function seasonItems(input: { sunset: string | null; nowLocal: string | null; firstSnowToday: boolean; today: string }): RankedItem[] {
-  const items: RankedItem[] = [];
-  // Sunset is the forecast place's wall-clock time ("2026-12-14T16:32"); so is nowLocal.
-  if (input.sunset && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(input.sunset) && (!input.nowLocal || input.nowLocal < input.sunset)) {
-    items.push({
-      id: `sunset:${input.sunset.slice(0, 10)}`, kind: "season", icon: "sunset",
-      text: `Sunset tonight at ${clockTime(input.sunset.slice(11, 16))}`, detail: null,
-      rank: RANK.season, at: 0,
-    });
-  }
-  if (input.firstSnowToday) {
-    items.push({
-      id: `first-snow:${input.today}`, kind: "season", icon: "snow",
-      text: "First snow of the season today!", detail: "Time to find the mittens and the sleds.",
-      rank: RANK.live + 5, at: 0,
-    });
-  }
-  return items;
-}
-
-/** The forecast place's own "now" as "YYYY-MM-DDTHH:MM", from its UTC offset. */
-export function forecastNow(utcOffsetSeconds: number | undefined, now = new Date()): string | null {
-  if (typeof utcOffsetSeconds !== "number") return null;
-  return new Date(now.getTime() + utcOffsetSeconds * 1000).toISOString().slice(0, 16);
-}
-
 // ---------------------------------------------------------------------------
 // Putting it together
 
 /** Most relevant first, then newest; ids unique; at most MAX_ITEMS; texts trimmed. Rank and time stay here. */
-// ---------------------------------------------------------------------------
-// The calm mix (owner, 2026-12-14: "slower and has less stuff"): the games
-// (one line each, at most MAX_SPORTS), then one family thing, the nearest
-// countdown, one fact and one joke. Everything else is left out.
-
-export const MAX_SPORTS = 3;
-/** Family things, one at a time, most relevant first (RANK). The leaderboard isn't one. */
-export const FAMILY_KINDS: readonly TickerKind[] = ["school", "trash", "stars", "family"];
-
-export function calmItems(items: RankedItem[]): RankedItem[] {
-  const byRank = items.slice().sort((a, b) => a.rank - b.rank || b.at - a.at);
-  const first = (pick: (item: RankedItem) => boolean) => byRank.find(pick);
-  const sports = byRank.filter(item => item.kind === "sports").slice(0, MAX_SPORTS);
-  const family = first(item => FAMILY_KINDS.includes(item.kind) && item.id !== "stars:leaderboard");
-  // Nearest first: `at` is minus the days to go.
-  const countdown = items.filter(item => item.kind === "countdowns").sort((a, b) => b.at - a.at || a.rank - b.rank)[0];
-  const fact = first(item => item.kind === "fun");
-  const joke = first(item => item.kind === "joke");
-  return [...sports, family, countdown, fact, joke].filter((item): item is RankedItem => !!item);
-}
-
 export function finishItems(items: RankedItem[]): TickerItem[] {
   const seen = new Set<string>();
   return items
