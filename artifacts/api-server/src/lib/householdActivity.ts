@@ -236,8 +236,8 @@ export function activityText(item: {
     case "chore.approved": return n > 1 ? `approved ${n} chores` : `approved ${t ?? "a chore"} for ${who}${item.detail ? ` · ${item.detail}` : ""}`;
     case "chore.undone": return (n > 1 ? `undid ${n} chores` : `undid ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
     case "chore.grabbed": return `took the bonus chore ${t ?? ""}`.trim();
-    case "points.given": return `gave ${who} ${n} ${n === 1 ? "point" : "points"}${t ? ` for ${t}` : ""}`;
-    case "points.taken": return `took ${n} ${n === 1 ? "point" : "points"} from ${who}${t ? ` for ${t}` : ""}`;
+    case "points.given": return `gave ${who} ${n} ${n === 1 ? "star" : "stars"}${t ? ` for ${t}` : ""}`;
+    case "points.taken": return `took ${n} ${n === 1 ? "star" : "stars"} from ${who}${t ? ` for ${t}` : ""}`;
     case "reward.approved": return `approved ${who}'s reward ${t ?? ""}`.trim();
     case "wallet.added": return `added ${money(n)} to ${who}'s wallet${t ? ` · ${item.target}` : ""}`;
     case "wallet.taken": return `took ${money(n)} from ${who}'s wallet${t ? ` · ${item.target}` : ""}`;

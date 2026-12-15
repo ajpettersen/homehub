@@ -34,7 +34,7 @@ async function readJson<T>(response: Response): Promise<T> {
 /**
  * Settings → Family & accounts → Merge duplicates: one person who ended up
  * in HomeHub twice ("AJ" and "AJ Pettersen"). Pick who stays; everything of
- * the other's (chores, points, wallet, reminders, workouts, calendar, their
+ * the other's (chores, stars, wallet, reminders, workouts, calendar, their
  * sign-in…) moves over, then the extra copy is deleted. A preview shows what
  * moves first, and nothing changes until "Merge" is pressed. Household admins
  * only (the server checks too).
@@ -126,7 +126,7 @@ export function MergeDuplicatesSection({ members }: { members: Member[] }) {
     >
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          When one person is in HomeHub twice, keep one: everything of the other's (chores, points, wallet, reminders, workouts,
+          When one person is in HomeHub twice, keep one: everything of the other's (chores, stars, wallet, reminders, workouts,
           calendar events, their sign-in) moves to the one you keep, then the extra copy is deleted. The one you keep keeps their name and colour.
         </p>
 

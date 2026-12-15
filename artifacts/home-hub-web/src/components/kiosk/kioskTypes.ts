@@ -27,6 +27,8 @@ export interface KioskMeal { id: string; dayOfWeek: number; mealType: string; me
 export interface KioskMaintenance { id: string; title: string; propertyName: string; nextDueDate: string; isOverdue: boolean }
 export interface KioskSummary {
   householdName: string;
+  /** The surname for Home's greeting ("Pettersen"); null or missing (an older server): "Good morning!" alone. */
+  familyName?: string | null;
   /** National Weather Service alerts, most serious first (null = none set up or couldn't read). */
   weatherAlerts?: KioskWeatherAlert[] | null;
   today: string;

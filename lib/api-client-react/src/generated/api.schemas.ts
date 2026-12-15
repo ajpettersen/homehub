@@ -1184,6 +1184,10 @@ export interface Chore {
   propertyName: string;
   frequency: ChoreFrequency;
   dueDate?: string | null;
+  /** Not on the wall screen, read out or checked off before this day (migration 0126). */
+  startDate?: string | null;
+  /** The start date is still to come. */
+  notStarted?: boolean;
   completedAt?: string | null;
   completedBy?: string | null;
   completionNote?: string | null;
@@ -1221,6 +1225,8 @@ export interface CreateChoreInput {
   propertyId: string;
   frequency: CreateChoreInputFrequency;
   dueDate?: string | null;
+  /** Parent only. Not on the wall screen, read out or checked off before this day; a repeating chore's first occurrence is this day. */
+  startDate?: string | null;
   points?: number;
   /** @minimum 0 */
   rewardCents?: number;
@@ -1255,6 +1261,8 @@ export interface UpdateChoreInput {
   propertyId?: string;
   frequency?: UpdateChoreInputFrequency;
   dueDate?: string | null;
+  /** Parent only. Not on the wall screen, read out or checked off before this day; a repeating chore's first occurrence is this day. */
+  startDate?: string | null;
   points?: number;
   /** @minimum 0 */
   rewardCents?: number;

@@ -136,7 +136,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         While a routine's time is on, the wall screen shows it on Home and under Kids → Routines. Each kid taps through it one step at a time.
-        Finishing it keeps their streak going, and can earn points. Times follow the wall screen's clock.
+        Finishing it keeps their streak going, and can earn stars. Times follow the wall screen's clock.
       </p>
 
       {routines === null && !error && <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />}
@@ -156,7 +156,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                   <p className="truncate font-semibold text-foreground">{routine.name}{kid ? ` · ${kid.name}` : ""}</p>
                   <p className="text-xs text-muted-foreground">
                     {timeLabel(routine.startsAt)}–{timeLabel(routine.endsAt)} · {daysLabel(routine.days)} · {routine.steps.length} step{routine.steps.length === 1 ? "" : "s"}
-                    {routine.points > 0 ? ` · ${routine.points} pts` : ""}
+                    {routine.points > 0 ? ` · ${routine.points} ★` : ""}
                   </p>
                   <div className="mt-1 flex gap-1 text-muted-foreground">
                     {routine.steps.slice(0, 10).map(step => { const Icon = routineIcon(step.icon); return <Icon key={step.id} className="h-3.5 w-3.5" aria-hidden="true" />; })}
@@ -205,7 +205,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
               <Input type="time" value={draft.endsAt} required onChange={event => setDraft({ ...draft, endsAt: event.target.value })} />
             </label>
             <label className="col-span-2 space-y-1 text-sm font-semibold sm:col-span-1">
-              <span>Points for finishing</span>
+              <span>Stars for finishing</span>
               <Input type="number" inputMode="numeric" min={0} max={1000} value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.value })} />
             </label>
           </div>

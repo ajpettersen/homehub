@@ -263,6 +263,7 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm 
   };
   return (
     <div
+      data-kiosk-overlay
       className={`fixed inset-0 z-50 flex flex-col items-center justify-center bg-primary px-8 text-center text-primary-foreground ${compact ? "gap-4" : "gap-8"}`}
       role="alertdialog"
       aria-label="Timer done"

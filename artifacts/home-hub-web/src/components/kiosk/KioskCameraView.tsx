@@ -203,6 +203,7 @@ function CameraOverlay() {
   return (
     <div
       // No picture yet: the wall screen itself, frosted, behind a glass card. With a picture: black around it.
+      data-kiosk-overlay
       className={`fixed inset-0 z-[400] transition-colors duration-300 ${dark ? "dark" : ""} ${showing ? "bg-black text-white" : "bg-background/45 text-foreground backdrop-blur-2xl dark:bg-black/55"}`}
       role="dialog" aria-modal="true" aria-label={camera ? `${camera.name} camera` : "Which camera?"} data-testid="kiosk-camera">
       {camera ? (

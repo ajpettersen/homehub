@@ -5,6 +5,9 @@ import { getVoiceSettings } from "../lib/kioskVoiceSettings";
 import { isFlagged } from "../lib/voiceAi";
 import { SPEECH_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
 import { isOwnLine } from "../lib/voiceOwnLines";
+import { isCheerLine, mightBeCheer } from "../lib/voiceCheers";
+import { and, eq } from "drizzle-orm";
+import { db, familyMembersTable } from "@workspace/db";
 import {
   SpeechError,
   cachedSpeech,
@@ -29,6 +32,30 @@ import {
 // line with the tablet's own voice instead, as it always used to.
 
 const router = Router();
+
+/**
+ * Whether a line needs no moderation: one this server just wrote, its own
+ * fixed wording ("Paused."), or a cheer naming only this household's
+ * children (lib/voiceCheers.ts). The children are read only for a line that
+ * starts like a cheer.
+ */
+async function alreadyChecked(householdId: number, text: string): Promise<boolean> {
+  if (wasIssuedLine(householdId, text) || isOwnLine(text)) return true;
+  if (!mightBeCheer(text)) return false;
+  return isCheerLine(text, await childNames(householdId));
+}
+
+/** The household's children's names, kept 30 s so cheer-shaped lines can't each cost a database read. */
+const childNameCache = new Map<number, { at: number; names: string[] }>();
+async function childNames(householdId: number): Promise<string[]> {
+  const kept = childNameCache.get(householdId);
+  if (kept && Date.now() - kept.at < 30_000) return kept.names;
+  const kids = await db.select({ name: familyMembersTable.name }).from(familyMembersTable)
+    .where(and(eq(familyMembersTable.householdId, householdId), eq(familyMembersTable.role, "child")));
+  const names = kids.map(kid => kid.name);
+  childNameCache.set(householdId, { at: Date.now(), names });
+  return names;
+}
 
 // Opening the Realtime WebSocket (TCP, TLS, upgrade) is a noticeable part of
 // the wait before the first word, so when someone starts talking (/voice/warm)
@@ -233,8 +260,8 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
     const cancel = new AbortController();
     res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
     const outcome = await speakLineShared(scope.householdId, text, speechVoice, {
-      // The server's own fixed wording ("Paused.") needs no moderation.
-      checked: wasIssuedLine(scope.householdId, text) || isOwnLine(text),
+      // The server's own fixed wording ("Paused.") and cheers (lib/voiceCheers.ts) need no moderation.
+      checked: await alreadyChecked(scope.householdId, text),
       limits: SPEECH_LIMITS,
       signal: cancel.signal,
     });
@@ -295,7 +322,7 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
     const cancel = new AbortController();
     res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
     const outcome = await speakLineShared(scope.householdId, text, speechVoice, {
-      checked: wasIssuedLine(scope.householdId, text) || isOwnLine(text),
+      checked: await alreadyChecked(scope.householdId, text),
       limits: SPEECH_LIMITS,
       signal: cancel.signal,
       onAudio: send,

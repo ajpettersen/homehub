@@ -1,3 +1,4 @@
+import { familyGreetingName } from "../lib/familyGreeting";
 import { failingCalendarCount } from "../lib/connectionHealth";
 import { WALL_SCREEN, recordActivity } from "../lib/householdActivity";
 import { giveStars } from "../lib/kioskStars";
@@ -269,7 +270,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       })))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load kids' routines"); return []; });
     // Bonus chores a kid can take (lib/choreGrabs.ts).
-    const upForGrabs = openPostings(scope.propertyIds)
+    const upForGrabs = openPostings(scope.propertyIds, today)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load up-for-grabs chores"); return []; });
     // Chores' and rewards' pictures (lib/kidPictures.ts): a parent's pick, else guessed from the title.
     const pictures = loadPictureChoices(db, scope.householdId)
@@ -372,6 +373,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .catch(() => new Set<string>());
     res.json({
       householdName: scope.householdName,
+      // The surname for Home's greeting ("Good morning, Pettersen family"): from the household's name, else the
+      // parents' shared last name, else null. Never a first name (lib/familyGreeting.ts).
+      familyName: familyGreetingName(scope.householdName, members.filter(member => member.role === "parent").map(member => member.name)),
       // The household's kids, oldest first: chores are grouped in this order,
       // and kids pick their name from it to add a reminder or grocery request.
       kids: members.filter(member => member.role === "child").map(member => ({
@@ -524,7 +528,14 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
       res.status(404).json({ error: "That chore is already done or gone." });
       return;
     }
-    const result = await markChoreComplete(id, scope, chore.assigneeName ?? "Wall screen", null);
+    // The screen's own day, for a chore's start date (none sent: the latest day anywhere; a bad one: refused).
+    const choreZone = req.query.timezone === undefined ? null : resolveMaintenanceTimeZone(req.query.timezone);
+    if (req.query.timezone !== undefined && !choreZone) {
+      res.status(400).json({ error: "Invalid timezone" });
+      return;
+    }
+    const result = await markChoreComplete(id, scope, chore.assigneeName ?? "Wall screen", null, "assignee",
+      choreZone ? dateInMaintenanceTimeZone(choreZone) : undefined);
     if (result.kind === "missing") {
       res.status(404).json({ error: "That chore is already done or gone." });
       return;
@@ -608,7 +619,7 @@ router.post("/kiosk/rewards/:id/request", requireKioskPairing, async (req, res) 
         res.status(404).json({ error: "That reward isn't on the list anymore." });
         return;
       case "notEnough":
-        res.status(409).json({ error: `Not enough points yet: ${result.available} of ${result.cost}.` });
+        res.status(409).json({ error: `Not enough stars yet: ${result.available} of ${result.cost}.` });
         return;
       case "tooManyPending":
         res.status(409).json({ error: "You already have a few waiting. Ask a parent to look at those first." });

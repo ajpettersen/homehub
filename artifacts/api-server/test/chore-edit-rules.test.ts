@@ -31,3 +31,11 @@ assert.equal(parentOnlyChange(posting, { upForGrabs: false }), "upForGrabs");
 assert.equal(parentOnlyChange(posting, { upForGrabs: true, grabLimit: 5 }), "upForGrabs");
 
 console.log("chore edit rules tests passed");
+
+// When a chore starts (migration 0126) is a parent's call: it decides when it can earn.
+assert.equal(parentOnlyChange(chore, { startDate: "2026-12-20" }), "startDate");
+assert.equal(parentOnlyChange({ ...chore, startDate: "2026-12-20" }, { startDate: null }), "startDate");
+assert.equal(parentOnlyChange({ ...chore, startDate: "2026-12-20" }, { startDate: "2026-12-20" }), null, "resending it unchanged is fine");
+assert.equal(parentOnlyChange(chore, { startDate: null }), null, "no start date, still none");
+assert.equal(parentOnlyChange(chore, { startDate: "" }), null);
+console.log("chore start date edit rules passed");

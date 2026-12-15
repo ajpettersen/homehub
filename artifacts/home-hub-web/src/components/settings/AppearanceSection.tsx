@@ -94,7 +94,7 @@ export function AppearanceAndTabsSection() {
   const canAdministerHousehold = me?.role === "family" && me.isAdmin;
   const visibleTabs = new Set<HomeHubWebTab>(me?.visibleTabs ?? ["home", "properties", "chores", "meals", "tasks", "workouts", "people", "settings"]);
   const optionalTabs: Array<{ key: HomeHubWebTab; label: string; description: string }> = [
-    { key: "chores", label: "Chores & Kids", description: "Chores, points, allowance wallets, and wake-up alarms." },
+    { key: "chores", label: "Chores & Kids", description: "Chores, stars, allowance wallets, and wake-up alarms." },
     { key: "meals", label: "Kitchen", description: "Meal plans, cookbook, shopping list and pantry." },
     { key: "tasks", label: "Tasks", description: "Shared household lists and projects." },
     { key: "properties", label: "Maintenance", description: "Recurring upkeep for each of your properties." },

@@ -197,8 +197,8 @@ export function kidsAskMessage(kind: "grocery" | "reward", asks: KidAsk[]): { ti
   }
   const title = asks.length === 1 ? "Reward ask" : `${asks.length} reward asks`;
   const body = asks.length === 1
-    ? `${names[0]} asked for a reward with their points. Approve or decline it in Kids.`
-    : `${listNames(names)} asked for rewards with their points. Approve or decline them in Kids.`;
+    ? `${names[0]} asked for a reward with their stars. Approve or decline it in Kids.`
+    : `${listNames(names)} asked for rewards with their stars. Approve or decline them in Kids.`;
   return { title, body };
 }
 

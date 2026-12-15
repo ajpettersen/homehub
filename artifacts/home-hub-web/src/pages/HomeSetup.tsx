@@ -76,7 +76,7 @@ function Chooser({ status }: { status: HomeSetupStatus }) {
         <Link href={homeSetupHref("kids")} className={card}>
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Smile className="h-6 w-6" /></span>
           <span><span className="block font-bold text-foreground">Kids' chores</span>
-            <span className="block text-sm text-muted-foreground">Chores by age, points or pay, morning and bedtime routines{status.kidsAddedAt ? " · done before" : ""}</span></span>
+            <span className="block text-sm text-muted-foreground">Chores by age, stars or pay, morning and bedtime routines{status.kidsAddedAt ? " · done before" : ""}</span></span>
         </Link>
       </div>
     </div>
@@ -418,7 +418,7 @@ function KidsFlow({ status }: { status: HomeSetupStatus }) {
   const title = step === "again" ? "Done this before"
     : step === "ages" ? "How old is everyone?"
     : kidStep ? `What can ${kidStep.name} do?`
-    : step === "rewards" ? "Points, money, or neither?"
+    : step === "rewards" ? "Stars, money, or neither?"
     : step === "routines" ? "Morning and bedtime routines?"
     : "Your chore list";
   const hint = step === "ages" ? "Chores are suggested by age."
