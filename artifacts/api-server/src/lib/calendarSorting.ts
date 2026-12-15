@@ -361,10 +361,14 @@ export function createCalendarSorter(options: CalendarSorterOptions) {
       sources: Array<{ url: string; kind?: unknown }>,
       events: E[],
       waitMs: number,
+      // false: only what's already known (a parent's word, the calendar's label, earlier AI sorts,
+      // the title rule), never a new AI call. The app's month view uses it.
+      askAi = true,
     ): Promise<Array<SortedEvent<E>>> {
       const kinds = new Map(sources.map(source => [calendarTag(source.url), calendarKind(source.kind)]));
       const sorts = await sortsFor(householdId);
       const first = events.map(event => decide(event, sorts, kinds));
+      if (!askAi) return first;
 
       // One representative per key, only for keys nobody is sorting and that didn't just fail.
       const todo = new Map<string, E>();

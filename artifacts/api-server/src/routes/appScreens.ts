@@ -52,7 +52,9 @@ router.get("/app/calendar", async (req: Request, res: Response) => {
       res.json({ configured: false, events: [], failedCalendars: [], pending: [] });
       return;
     }
-    const calendar = await getWallScreenCalendar(scope.householdId, sources)
+    // ?range=months: the month view's longer window (this month and the next two), no new AI calls.
+    const months = req.query.range === "months";
+    const calendar = await getWallScreenCalendar(scope.householdId, sources, undefined, undefined, months ? "months" : "screen")
       .catch(() => ({ events: [], errors: sources.map(source => source.label), pending: [] as string[] }));
     res.json({ configured: true, events: calendar.events, failedCalendars: calendar.errors, pending: calendar.pending });
   } catch (err) {

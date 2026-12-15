@@ -159,6 +159,25 @@ const kinds = (results: Array<{ event: { title: string }; kind: string; by: stri
   assert.deepEqual(sent.map(item => item.title), ["Soccer at 5 (moved)"], "only the new one");
 }
 
+// The app's month view (askAi false): what's known is used, nothing new goes to the AI.
+{
+  const { store } = memoryStore();
+  const { client, calls } = fakeClient();
+  const sorter = sorterWith(client, store);
+  await sorter.sort(1, sources, [event(MIXED_URL, "Mine", "Sprint review")], 1_000);
+  assert.equal(calls.length, 1);
+  const results = await sorter.sort(1, sources, [
+    event(MIXED_URL, "Mine", "Sprint review"),
+    event(MIXED_URL, "Mine", "Quarterly planning call"),
+    event(MIXED_URL, "Mine", "Grandma's birthday"),
+    event(WORK_URL, "Work", "Standup"),
+  ], 1_000, false);
+  assert.equal(calls.length, 1, "no new call for the month view");
+  assert.equal(kinds(results)["Sprint review"], "work/ai", "an earlier AI sort is used");
+  assert.equal(kinds(results)["Grandma's birthday"], "family/unsorted");
+  assert.equal(kinds(results).Standup, "work/calendar");
+}
+
 // Batches: 90 new titles in batches of 40 is three calls.
 {
   const { store } = memoryStore();

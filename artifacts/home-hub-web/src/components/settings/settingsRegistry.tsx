@@ -379,7 +379,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
 
   // ── Advanced
   { id: "merge", group: "advanced", title: "Merge duplicates", description: "When the same person is listed twice",
-    keywords: ["duplicate", "same person", "combine", "twice"], icon: GitMerge,
+    keywords: ["duplicate", "same person", "combine", "twice"], icon: GitMerge, show: familyAdmin,
     render: ctx => <MergeDuplicatesSection members={ctx.familyMembers ?? []} /> },
   { id: "ai", group: "advanced", title: "AI memory", description: "What the assistant has learned about your family",
     keywords: ["assistant", "memory", "ai", "forget"], icon: Brain, legacy: ["ai"],

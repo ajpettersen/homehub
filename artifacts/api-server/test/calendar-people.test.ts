@@ -133,6 +133,16 @@ const limitsOf = (perDay: number) => [{ limiter: new SlidingWindowLimiter(perDay
   assert.ok(!system.content.includes("Rudolph") && !system.content.includes("Daphne"), "household data only in the user message");
 }
 
+// The app's month view (askAi false): name rules only, no AI call.
+{
+  const { store } = memoryStore();
+  const { client, calls } = fakeClient();
+  const assigner = createPeopleAssigner({ client: () => client, store, warn: () => undefined });
+  const [result] = await assigner.assign(1, FAMILY, [event(URL_A, "Daphne's recital", { uid: "month-1" })], 1_000, () => true, false);
+  assert.equal(calls.length, 0, "never asks the AI");
+  assert.deepEqual(result.memberIds, [3]);
+}
+
 // Cache: once per series; again only when the event changes; again when the people change.
 {
   const { store } = memoryStore();

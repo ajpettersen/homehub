@@ -21,19 +21,20 @@ export function useNow(intervalMs: number): Date {
   return now;
 }
 
-export function useAppCalendar(enabled = true) {
+/** `range` "months": this month and the next two, for Calendar → Month (no new AI sorting on the server). */
+export function useAppCalendar(enabled = true, range: "week" | "months" = "week") {
   const [calendar, setCalendar] = useState<KioskCalendar | null>(null);
   const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
     try {
-      const response = await fetch("/api/app/calendar", { cache: "no-store" });
+      const response = await fetch(range === "months" ? "/api/app/calendar?range=months" : "/api/app/calendar", { cache: "no-store" });
       if (!response.ok) throw new Error(String(response.status));
       setCalendar(await response.json() as KioskCalendar);
       setFailed(false);
     } catch {
       setFailed(true);
     }
-  }, []);
+  }, [range]);
   useEffect(() => {
     if (!enabled) return;
     void load();
@@ -87,7 +88,7 @@ function EventCard({ event, colors, now, dayPast }: { event: CalendarEvent; colo
   );
 }
 
-function EventRow({ event, colors, now, dayPast }: { event: CalendarEvent; colors: Map<string, CalendarColor>; now: Date; dayPast: boolean }) {
+export function EventRow({ event, colors, now, dayPast }: { event: CalendarEvent; colors: Map<string, CalendarColor>; now: Date; dayPast: boolean }) {
   const color = colorOf(colors, event);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
