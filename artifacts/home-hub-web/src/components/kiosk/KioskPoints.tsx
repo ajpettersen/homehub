@@ -3,6 +3,7 @@ import { personStyle } from "@/lib/personColors";
 import { useDotLabel } from "./personDots";
 import { GiveStarsButton } from "./GiveStars";
 import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
+import { KidPicture } from "./KidPicture";
 
 // Chore points on the wall screen: each kid's balance, and asking for a
 // reward. Asking spends nothing: a parent approves or declines it in the
@@ -19,7 +20,8 @@ export interface KioskPointsKid {
   /** The reward this kid is saving for (set in the app), or null. */
   goal?: { rewardId: string; title: string; cost: number } | null;
 }
-export interface KioskReward { id: string; title: string; cost: number }
+/** `icon`: its picture (a routine icon key), missing from older servers. */
+export interface KioskReward { id: string; title: string; cost: number; icon?: string }
 export interface KioskPoints { kids: KioskPointsKid[]; rewards: KioskReward[] }
 
 export const POINTS_BAR_HEIGHT = 64;
@@ -353,7 +355,7 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
         const isConfirming = confirming === reward.id;
         return (
           <div className="mb-3 flex shrink-0 items-center gap-4 rounded-3xl bg-amber-50 px-5 dark:bg-amber-500/10" style={{ height: GOAL_CARD - 12 }}>
-            <Gift className="h-9 w-9 shrink-0 text-amber-500" aria-hidden="true" />
+            <KidPicture icon={reward.icon ?? "gift"} tone="amber" size="lg" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-xl"><span className="text-muted-foreground">Saving for </span><span className="font-semibold">{goal.title}</span></p>
               <div className="mt-1.5 flex items-center gap-3">
@@ -382,6 +384,7 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
             const lastRow = index >= visible.length - (visible.length % cols || cols);
             return (
               <li key={reward.id} className={`flex min-w-0 items-center gap-4 ${lastRow ? "" : "border-b border-border/60"}`}>
+                <KidPicture icon={reward.icon ?? "gift"} tone="amber" />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-xl">{reward.title}</p>
                   <p className="text-lg tabular-nums text-muted-foreground">{pts(reward.cost)}</p>

@@ -25,7 +25,12 @@ export const MAX_TRAVEL_MINUTES = 180;
 
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-export interface DepartureException { date: string; time: string | null }
+/**
+ * A date with another time (or none). `quick`: set by the app's one-tap "No
+ * school today" / "Late start" (schoolTodayExceptions), so undoing it never
+ * removes a date a parent typed.
+ */
+export interface DepartureException { date: string; time: string | null; quick?: true }
 
 export interface DepartureInput {
   name: string;
@@ -74,7 +79,8 @@ export function parseDepartureInput(body: unknown, current: DepartureInput | nul
     if (!item || !isDateOnly(item.date)) return { ok: false, error: "One of the special dates isn't valid." };
     const other = item.time === null || item.time === undefined || item.time === "" ? null : item.time;
     if (other !== null && (typeof other !== "string" || !TIME_PATTERN.test(other))) return { ok: false, error: "One of the special times isn't valid." };
-    byDate.set(item.date, { date: item.date, time: other as string | null });
+    const quick = (raw as { quick?: unknown }).quick === true;
+    byDate.set(item.date, quick ? { date: item.date, time: other as string | null, quick: true } : { date: item.date, time: other as string | null });
   }
   const exceptions = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 
@@ -149,6 +155,64 @@ export function departureTimeWithSchool(
   if (schoolDay.kind === "off") return null;
   if (schoolDay.kind === "late") return schoolDay.delayMinutes ? addMinutes(time, schoolDay.delayMinutes) : null;
   return time;
+}
+
+// ── One tap for today: "No school today" / "Late start" (Calendar → Leaving) ──
+
+export type SchoolTodayChange = { kind: "off" } | { kind: "late"; delayMinutes: number } | { kind: "normal" };
+/** Late-start delays the app offers, in minutes. */
+export const LATE_START_DELAYS = [60, 90, 120] as const;
+/** Only morning departures move on a late start (an afternoon pick-up doesn't). */
+const LATE_MOVES_BEFORE = "12:00";
+
+/** Checks the app's one-tap change. */
+export function parseSchoolTodayChange(body: unknown): SchoolTodayChange | null {
+  const input = (body && typeof body === "object" ? body : {}) as { kind?: unknown; delayMinutes?: unknown };
+  if (input.kind === "off" || input.kind === "normal") return { kind: input.kind };
+  if (input.kind === "late" && (LATE_START_DELAYS as readonly number[]).includes(Number(input.delayMinutes))) {
+    return { kind: "late", delayMinutes: Number(input.delayMinutes) };
+  }
+  return null;
+}
+
+type SchoolTodayDeparture = Pick<DepartureInput, "time" | "days" | "exceptions" | "enabled">;
+
+/**
+ * A departure's special dates after the one-tap change for `today`, or null
+ * when it isn't touched: it's off, doesn't run on this weekday, or a parent
+ * typed a special date for today (theirs wins, as it does over the school
+ * calendar). "No school" takes every such departure off today; "Late start"
+ * moves the morning ones by the delay; "normal" removes only a one-tap date.
+ * The caller decides which departures follow school (followsSchool).
+ */
+export function schoolTodayExceptions(departure: SchoolTodayDeparture, today: string, change: SchoolTodayChange): DepartureException[] | null {
+  if (!departure.enabled || (departure.days & dayBit(today)) === 0) return null;
+  const exceptions = departure.exceptions ?? [];
+  const existing = exceptions.find(item => item.date === today);
+  if (existing && !existing.quick) return null;
+  const others = exceptions.filter(item => item.date !== today);
+  if (change.kind === "normal") return existing ? others : null;
+  let time: string | null = null;
+  if (change.kind === "late") {
+    if (departure.time >= LATE_MOVES_BEFORE) return existing ? others : null;
+    time = addMinutes(departure.time, change.delayMinutes);
+    if (!time) return null;
+  }
+  return [...others, { date: today, time, quick: true as const }].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** What the one tap has done today, read back from the departures' special dates. */
+export function schoolTodayState(departures: SchoolTodayDeparture[], today: string): { kind: "normal" } | { kind: "off" } | { kind: "late"; delayMinutes: number | null } {
+  for (const departure of departures) {
+    const quick = (departure.exceptions ?? []).find(item => item.date === today && item.quick);
+    if (!quick) continue;
+    if (quick.time === null) return { kind: "off" };
+    const [h1, m1] = departure.time.split(":").map(Number);
+    const [h2, m2] = quick.time.split(":").map(Number);
+    const delay = (h2 * 60 + m2) - (h1 * 60 + m1);
+    return { kind: "late", delayMinutes: delay > 0 ? delay : null };
+  }
+  return { kind: "normal" };
 }
 
 /** Special dates already gone are dropped when a departure is saved, so the list stays short. */

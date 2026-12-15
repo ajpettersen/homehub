@@ -1,12 +1,14 @@
 import {
-  Apple, Backpack, Bath, Bed, BookOpen, Brush, CookingPot, Dog, Footprints, GlassWater, Guitar, Heart, Moon,
-  MonitorOff, Music, NotebookPen, Package, Pill, Shirt, ShowerHead, Smile, Sparkles, Sprout, Star, Sun, TreePine,
-  Utensils, WashingMachine, type LucideIcon,
+  Apple, Backpack, Bath, Bed, BookOpen, Brush, Clapperboard, CookingPot, Dog, Footprints, Gamepad2, Gift, GlassWater, Guitar,
+  Heart, IceCreamCone, Moon, MonitorOff, Music, NotebookPen, Package, Pill, Shirt, ShowerHead, Smile, Sparkles, Sprout, Star,
+  Sun, Trash2, TreePine, Utensils, WashingMachine, type LucideIcon,
 } from "lucide-react";
 
-// The pictures a routine step can use: a fixed set, no uploads. The keys are
-// what the server stores; keep them in step with ROUTINE_ICONS in
-// api-server/src/lib/kidRoutines.ts (test:kid-routines checks).
+// The pictures a routine step, a chore or a reward can use: a fixed set, no
+// uploads. The keys are what the server stores; keep them in step with
+// ROUTINE_ICONS in api-server/src/lib/kidRoutines.ts (test:kid-routines and
+// test:kid-pictures check). Chores and rewards get theirs from the server
+// (guessed from the title, or a parent's pick: lib/kidPictures.ts).
 export const ROUTINE_ICON_SET: Record<string, { Icon: LucideIcon; label: string }> = {
   "sun": { Icon: Sun, label: "Wake up" },
   "moon": { Icon: Moon, label: "Night" },
@@ -35,6 +37,11 @@ export const ROUTINE_ICON_SET: Record<string, { Icon: LucideIcon; label: string 
   "outside": { Icon: TreePine, label: "Outside" },
   "screen-off": { Icon: MonitorOff, label: "Screens off" },
   "hug": { Icon: Heart, label: "Hug" },
+  "trash": { Icon: Trash2, label: "Trash" },
+  "movie": { Icon: Clapperboard, label: "Movie" },
+  "game": { Icon: Gamepad2, label: "Game" },
+  "treat": { Icon: IceCreamCone, label: "Treat" },
+  "gift": { Icon: Gift, label: "Gift" },
   "star": { Icon: Star, label: "Anything" },
 };
 

@@ -100,6 +100,8 @@ const allowedTests = new Set([
   "voice-cameras.test.ts",
     "chore-points.integration.ts",
     "kiosk-chores.integration.ts",
+    "kiosk-chore-undo.integration.ts",
+    "kid-pictures.test.ts",
     "kids-batch.integration.ts",
     "kiosk-stars.integration.ts",
     "kiosk-notes.integration.ts",

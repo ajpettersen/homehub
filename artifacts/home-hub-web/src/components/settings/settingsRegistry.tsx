@@ -21,6 +21,7 @@ import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylist
 import { WallScreenSonosSection } from "@/components/settings/WallScreenSonosSection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { KidRoutinesSection } from "@/components/settings/KidRoutinesSection";
+import { KidPicturesSection } from "@/components/settings/KidPicturesSection";
 import { CountdownsSection, DeparturesSection } from "@/components/settings/WallScreenDeparturesSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenSchoolSection } from "@/components/settings/WallScreenSchoolSection";
@@ -174,6 +175,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     render: ctx => (
       <AccordionSection icon={<ListOrdered className="w-4 h-4" />} title="Kids' routines">
         <KidRoutinesSection members={ctx.familyMembers ?? []} canEdit={canEdit(ctx)} />
+      </AccordionSection>
+    ) },
+  { id: "kid-pictures", group: "kids", title: "Chore & reward pictures", description: "The pictures kids see next to chores and rewards on the wall screen",
+    keywords: ["pictures", "icons", "images", "chores", "rewards", "kindergarten", "can't read", "wall screen"], icon: Smile, show: family,
+    home: { tab: "Kids", href: "/kids?view=routines#kid-pictures", show: tabVisible("chores") },
+    render: ctx => (
+      <AccordionSection icon={<Smile className="w-4 h-4" />} title="Chore & reward pictures" defaultOpen={false}>
+        <KidPicturesSection canEdit={canEdit(ctx)} />
       </AccordionSection>
     ) },
   { id: "chores", group: "kids", title: "Points & rewards", description: "Kids' points, rewards and allowance, on the Kids tab",
