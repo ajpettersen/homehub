@@ -41,7 +41,7 @@ export function SitterButton({ sitter, className = "" }: { sitter: ReturnType<ty
     <button type="button" onClick={() => void sitter.toggle()} disabled={sitter.busy} aria-pressed={sitter.on} data-testid="button-sitter-switch"
       title={sitter.status ? `${sitter.status}. Tap to turn it off.` : "Shows the Sitter tab on the wall screen until 8 AM"}
       aria-label={sitter.on ? `${sitter.status ?? "Sitter tab is on"}. Turn off` : "Sitter's here: show the Sitter tab on the wall screen"}
-      className={`inline-flex min-h-10 flex-auto items-center justify-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors disabled:opacity-60 sm:flex-none ${
+      className={`inline-flex min-h-11 flex-auto items-center justify-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors disabled:opacity-60 sm:min-h-10 sm:flex-none ${
         sitter.on ? "border-primary/40 bg-primary/10 text-foreground hover:bg-primary/15" : "border-border/70 bg-card/70 text-muted-foreground hover:border-primary/40 hover:text-foreground"
       } ${className}`}>
       {sitter.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Baby className={`h-4 w-4 ${sitter.on ? "text-primary" : ""}`} aria-hidden />}

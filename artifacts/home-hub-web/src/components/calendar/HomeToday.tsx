@@ -31,7 +31,7 @@ export function HomeToday({ className = "" }: { className?: string }) {
         <h2 id="home-today-heading" className="flex items-baseline gap-2 text-lg font-semibold text-foreground">
           Today <span className="text-sm font-normal text-muted-foreground">{weekdayLong(today)}</span>
         </h2>
-        <Link href="/calendar" className="ml-auto inline-flex min-h-10 items-center gap-0.5 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
+        <Link href="/calendar" className="ml-auto inline-flex min-h-11 items-center sm:min-h-10 gap-0.5 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
           This week <ChevronRight className="h-4 w-4" aria-hidden />
         </Link>
       </div>

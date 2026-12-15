@@ -39,7 +39,7 @@ export function HomeQuickActions({ grocery, todos, className = "" }: { grocery: 
             type="button"
             onClick={() => { setDone(null); setOpen(current => (current === id ? null : id)); }}
             aria-expanded={open === id}
-            className={`inline-flex min-h-10 flex-auto items-center justify-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors sm:flex-none ${
+            className={`inline-flex min-h-11 flex-auto items-center justify-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors sm:min-h-10 sm:flex-none ${
               open === id ? "border-primary bg-primary text-primary-foreground" : "border-border/70 bg-card/70 text-muted-foreground hover:border-primary/40 hover:text-foreground"
             }`}
           >
