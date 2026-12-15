@@ -10,7 +10,8 @@ export async function loadAnniversary(householdId: number): Promise<Anniversary 
     .where(eq(householdAnniversariesTable.householdId, householdId)).limit(1));
   const row = rows?.[0];
   if (!row) return null;
-  const ids = [row.partnerAId, row.partnerBId].filter((id): id is number => typeof id === "number");
+  // Distinct: a member merge can leave both columns on the kept parent.
+  const ids = [...new Set([row.partnerAId, row.partnerBId].filter((id): id is number => typeof id === "number"))];
   const members = ids.length === 0 ? [] : await db.select({ id: familyMembersTable.id, name: familyMembersTable.name })
     .from(familyMembersTable)
     .where(and(inArray(familyMembersTable.id, ids), eq(familyMembersTable.householdId, householdId)));
