@@ -55,6 +55,13 @@ for (const dir of ["routes", "lib"]) {
     if (!/^(kiosk|voice)/i.test(file) && file !== "ai.ts" && file !== "aiLiveContext.ts") continue;
     const text = read(`${dir}/${file}`);
     if (file === "kioskRing.ts") continue;
+    if (file === "kioskDoorbell.ts") {
+      // The doorbell pop-up: the watch's memory and the allowed list's names, never Ring itself.
+      assert.deepEqual([...text.matchAll(/from "\.\/([\w]+)"/g)].map(match => match[1]), ["ringCameraNames", "parentAlertsRing"]);
+      assert.ok(/import \{ deviceKey, type Ring \} from "\.\/parentAlertsRing"/.test(text));
+      assert.ok(!/ring(Client|Status|Connection|LiveView|ViewLimits)\b|recentRings\(/.test(text));
+      continue;
+    }
     if (file === "kioskVoice.ts") {
       assert.ok(!/ring(Client|Status|Connection|LiveView)\b/.test(text), "voice only reads which cameras are allowed");
       assert.deepEqual([...text.matchAll(/from "\.\.\/lib\/(ring\w+)"/g)].map(match => match[1]), ["ringCameras"]);
