@@ -99,7 +99,7 @@ function AlarmSwitch({ on, label, disabled, onToggle }: { on: boolean; label: st
       aria-label={label}
       disabled={disabled}
       onClick={onToggle}
-      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors after:absolute after:-inset-2 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50 ${on ? "bg-primary" : "bg-muted-foreground/30"}`}
+      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50 ${on ? "bg-primary" : "bg-muted-foreground/30"}`}
     >
       <span className={`inline-block h-5 w-5 rounded-full bg-background shadow transition-transform ${on ? "translate-x-6" : "translate-x-1"}`} />
     </button>
@@ -128,13 +128,13 @@ function AlarmEditor({ alarm, saving, onSave, onCancel }: {
           value={time}
           onChange={event => setTime(event.target.value)}
           required
-          className="mt-1 block w-40 rounded-xl border-2 border-border bg-background px-3 py-2 text-base font-normal tabular-nums focus:border-primary focus:outline-none"
+          className="mt-1 block w-full max-w-40 rounded-xl border-2 border-border bg-background px-3 py-2 text-base font-normal tabular-nums focus:border-primary focus:outline-none"
         />
       </label>
       {repeats ? (
         <fieldset>
           <legend className="text-sm font-bold">Days</legend>
-          <div className="mt-1 flex flex-wrap gap-1.5">
+          <div className="mt-1 grid max-w-80 grid-cols-7 gap-1">
             {DAY_BITS.map(day => {
               const on = (mask & day.bit) !== 0;
               return (
@@ -145,7 +145,7 @@ function AlarmEditor({ alarm, saving, onSave, onCancel }: {
                   aria-label={day.name}
                   title={day.name}
                   onClick={() => setMask(mask ^ day.bit)}
-                  className={`flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground hover:bg-muted"}`}
+                  className={`flex h-11 w-full items-center justify-center rounded-xl text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground hover:bg-muted"}`}
                 >
                   {day.short}
                 </button>
@@ -187,11 +187,11 @@ function AlarmRow({ deviceId, alarm, canEdit }: { deviceId: string; alarm: Hatch
   const editable = canEdit && alarm.editable === true;
   const label = alarm.kind === "wake" ? "wake-up" : "bedtime";
   return (
-    <li className="py-3">
+    <li className="@container py-3">
       <div className={`flex items-center justify-between gap-3 ${alarm.enabled ? "" : "[&_.alarm-text]:opacity-50"}`}>
         <div className="alarm-text min-w-0">
-          <p className="font-serif text-3xl font-bold tabular-nums">{formatWakeTime(alarm.wakeTime)}</p>
-          <p className="truncate text-sm text-muted-foreground">{alarm.name} · {alarm.days}</p>
+          <p className="whitespace-nowrap font-serif text-3xl font-bold tabular-nums">{formatWakeTime(alarm.wakeTime)}</p>
+          <p className="text-sm text-muted-foreground">{alarm.name} · {alarm.days}</p>
         </div>
         {editable ? (
           <div className="flex shrink-0 items-center gap-2">
@@ -201,9 +201,9 @@ function AlarmRow({ deviceId, alarm, canEdit }: { deviceId: string; alarm: Hatch
                 onClick={() => { mutation.reset(); setEditing(true); }}
                 disabled={mutation.isPending}
                 aria-label={`Change the ${formatWakeTime(alarm.wakeTime)} ${label}`}
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-bold hover:bg-muted disabled:opacity-50"
+                className="inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full border border-border text-xs font-bold hover:bg-muted disabled:opacity-50 @md:px-3"
               >
-                <Pencil className="h-3.5 w-3.5" aria-hidden /> Change
+                <Pencil className="h-4 w-4 @md:h-3.5 @md:w-3.5" aria-hidden /><span className="hidden @md:inline">Change</span>
               </button>
             )}
             {mutation.isPending && !editing ? <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label="Saving" /> : null}
@@ -515,7 +515,7 @@ export function KidsAlarms() {
           Hatch didn't answer just now, so these may be a little out of date.
         </p>
       )}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {orderedDevices(data.devices, data.people ?? []).map(device => (
           <DeviceCard key={device.id} device={device} canEdit={data.canEdit === true} people={data.people ?? []} />
         ))}
