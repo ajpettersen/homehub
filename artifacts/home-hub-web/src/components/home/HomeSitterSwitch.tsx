@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Baby, Loader2 } from "lucide-react";
 import { formatUntil, nextMorning, useBabysitterInfo } from "@/components/people/BabysitterInfo";
+import { useSitterCheckIn } from "@/components/people/SitterCheckIn";
 
 /**
  * Home's one-tap babysitter switch (AJ, 2026-12-15): "Sitter's here" turns
@@ -8,9 +9,12 @@ import { formatUntil, nextMorning, useBabysitterInfo } from "@/components/people
  * The same switch and route as People → Babysitter info (PUT
  * /api/babysitter/shown), so only an approved adult linked to a family record
  * sees it. While it's on, its button says so ("Sitter's here · Turn off").
+ * Turning it on asks the sitter check-in first (tonight's bedtimes, food,
+ * where you'll be…; SitterCheckIn.tsx), which can be skipped.
  */
 export function useSitterSwitch() {
-  const { data, setShown } = useBabysitterInfo();
+  const { data, setShown, saveTonight } = useBabysitterInfo();
+  const checkIn = useSitterCheckIn({ data, setShown, saveTonight });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const on = !!data?.shownNow;
@@ -19,7 +23,7 @@ export function useSitterSwitch() {
     setError("");
     try {
       if (on) await setShown("off");
-      else await setShown("until", nextMorning());
+      else await checkIn.turnOn("until", nextMorning());
     } catch (err) {
       setError((err as Error).message || "That didn't switch. Try again.");
     } finally {
@@ -28,7 +32,7 @@ export function useSitterSwitch() {
   };
   const status = !data || !on ? null
     : data.shownMode === "until" && data.shownUntil ? `Sitter tab on the wall screen until ${formatUntil(data.shownUntil)}` : "Sitter tab on the wall screen until you turn it off";
-  return { available: !!data?.canEdit, on, busy, error, status, toggle };
+  return { available: !!data?.canEdit, on, busy, error, status, toggle, dialog: checkIn.dialog };
 }
 
 /**
@@ -38,6 +42,7 @@ export function useSitterSwitch() {
  */
 export function SitterButton({ sitter, className = "" }: { sitter: ReturnType<typeof useSitterSwitch>; className?: string }) {
   return (
+    <>
     <button type="button" onClick={() => void sitter.toggle()} disabled={sitter.busy} aria-pressed={sitter.on} data-testid="button-sitter-switch"
       title={sitter.status ? `${sitter.status}. Tap to turn it off.` : "Shows the Sitter tab on the wall screen until 8 AM"}
       aria-label={sitter.on ? `${sitter.status ?? "Sitter tab is on"}. Turn off` : "Sitter's here: show the Sitter tab on the wall screen"}
@@ -48,6 +53,9 @@ export function SitterButton({ sitter, className = "" }: { sitter: ReturnType<ty
       Sitter&rsquo;s here
       {sitter.on && <><span className="text-muted-foreground" aria-hidden>·</span><span className="font-semibold text-primary">Turn off</span></>}
     </button>
+    {/* Beside the button, never inside it: clicks in a portal still bubble through React to its parent. */}
+    {sitter.dialog}
+    </>
   );
 }
 
