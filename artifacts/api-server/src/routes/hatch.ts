@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
-import { HatchAuthError, HatchRateError, forgetHatchAccount, getHatchSnapshot, verifyHatchLogin } from "../lib/hatchClient";
+import { HatchAuthError, HatchRateError, forgetHatchAccount, getHatchSnapshot, hatchReadProblem, verifyHatchLogin } from "../lib/hatchClient";
 import { deleteHatchConnection, loadHatchAccount, saveHatchConnection } from "../lib/hatchCredentials";
 
 const router = Router();
@@ -40,6 +40,9 @@ router.get("/hatch/alarms", async (req, res) => {
       ...base,
       configured: true,
       unavailable: snapshot === null,
+      // Why there's nothing to show: "sign_in" (Hatch refused the saved login), "read" (signed
+      // in, but the lights couldn't be read), "busy" (Hatch asked us to slow down), "unreachable".
+      problem: snapshot === null ? hatchReadProblem(found.account.key) ?? "unreachable" : null,
       stale: snapshot?.stale ?? false,
       devices: snapshot?.devices ?? [],
     });

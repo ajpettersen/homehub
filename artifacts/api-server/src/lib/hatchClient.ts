@@ -17,10 +17,16 @@ const ALARMS_STALE_OK_MS = 60 * 60_000;
 // After a failed login, wait before trying again so a wrong password or a
 // rate limit doesn't turn into a stream of login attempts.
 const LOGIN_FAILURE_BACKOFF_MS = 15 * 60_000;
+// After a refresh fails for another reason (Hatch signed us in but wouldn't list the
+// lights), wait this long before asking again, so the Alarms page, the wall screen's
+// school morning and voice don't each send Hatch a new round of requests.
+const REFRESH_FAILURE_BACKOFF_MS = 60_000;
 
-// Products asked for by default. The account's own list (from its member record) is added to this,
-// so a model this code doesn't know by name is still returned.
-const IOT_PRODUCTS = ["restMini", "restPlus", "riot", "riotPlus", "restBaby", "restoreIot", "restoreV4", "restoreV5"];
+// Products asked for by default: the list dahlb/hatch_rest_api asks for ("restore" is the
+// original Restore). The account's own list (from its member record) is added to this, so a
+// model this code doesn't know by name is still returned; if Hatch refuses that longer list,
+// it's asked again without the extras (see fetchDevices).
+export const IOT_PRODUCTS = ["restMini", "restPlus", "riot", "riotPlus", "restBaby", "restore", "restoreIot", "restoreV4", "restoreV5"];
 
 const WEEKDAY_BITS: Array<[string, number]> = [
   ["Mon", 2], ["Tue", 4], ["Wed", 8], ["Thu", 16], ["Fri", 32], ["Sat", 64], ["Sun", 1],
@@ -65,6 +71,23 @@ export interface HatchSnapshot {
 /** Where to note what Hatch returns for devices we can't read alarms from (e.g. a request logger). */
 export interface HatchDiagnostics {
   info: (details: object, message: string) => void;
+  /** Used for a failed refresh when given; otherwise that line goes to `info`. */
+  warn?: (details: object, message: string) => void;
+}
+
+/** Which request a failure came from, for the log. */
+export type HatchStep = "sign-in" | "member" | "devices" | "routines";
+
+/** Why there's nothing to show, for the Alarms page: only "sign_in" means the saved login is wrong. */
+export type HatchReadProblem = "sign_in" | "read" | "busy" | "unreachable";
+
+/**
+ * A sink that logs only failed refreshes, for callers without a request logger (the wall
+ * screen's school morning, voice): their failures reach the server log, without the
+ * per-refresh diagnostic lines.
+ */
+export function hatchFailuresOnly(sink: { warn: (details: object, message: string) => void }): HatchDiagnostics {
+  return { info: () => {}, warn: (details, message) => sink.warn(details, message) };
 }
 
 export interface HatchAccount {
@@ -109,19 +132,22 @@ interface AccountState {
   loginInFlight: Promise<string> | null;
   snapshot: { value: HatchSnapshot; at: number } | null;
   refreshInFlight: Promise<HatchSnapshot> | null;
+  /** When the last refresh failed (0 once one works), and what kind of failure it was. */
+  refreshFailedAt: number;
+  refreshProblem: HatchReadProblem | null;
 }
 
 const accounts = new Map<string, AccountState>();
 
 /** Thrown when Hatch itself rejects the email and password. */
-export class HatchAuthError extends Error {}
+export class HatchAuthError extends Error { override name = "HatchAuthError"; }
 
 function stateFor(account: HatchAccount): AccountState {
   const fingerprint = createHash("sha256").update(`${account.email}\n${account.password}`).digest("hex");
   let state = accounts.get(account.key);
   // New credentials for the same household: start clean rather than reuse the old session.
   if (!state || state.fingerprint !== fingerprint) {
-    state = { fingerprint, token: null, loginFailedAt: 0, authRejectedAt: 0, loginInFlight: null, snapshot: null, refreshInFlight: null };
+    state = { fingerprint, token: null, loginFailedAt: 0, authRejectedAt: 0, loginInFlight: null, snapshot: null, refreshInFlight: null, refreshFailedAt: 0, refreshProblem: null };
     accounts.set(account.key, state);
   }
   return state;
@@ -136,14 +162,62 @@ export function hatchSignInRejected(key: string): boolean {
   return (accounts.get(key)?.authRejectedAt ?? 0) > 0;
 }
 
+/**
+ * Why the last refresh for this account came back empty, or null if it didn't fail.
+ * From memory only. "read" means Hatch accepted the email and password but HomeHub
+ * couldn't read the lights, so the parent should not be told to sign in again.
+ */
+export function hatchReadProblem(key: string): HatchReadProblem | null {
+  const state = accounts.get(key);
+  if (!state) return null;
+  if (state.authRejectedAt > 0) return "sign_in";
+  return state.refreshFailedAt > 0 ? state.refreshProblem : null;
+}
+
 export function forgetHatchAccount(key: string): void {
   accounts.delete(key);
 }
 
 /** Hatch asked us to slow down (HTTP 429). */
-export class HatchRateError extends Error {}
+export class HatchRateError extends Error { override name = "HatchRateError"; }
 /** Hatch understood the request and said no: bad input, bad login, or an error payload. */
-class HatchRejectedError extends Error {}
+export class HatchRejectedError extends Error { override name = "HatchRejectedError"; }
+
+/**
+ * What a failed request said, for the log: HTTP status, Hatch's own errorCode, and
+ * which request it was. Never bodies, messages, tokens, emails or MAC addresses.
+ */
+interface HatchFailureDetails { httpStatus?: number; errorCode?: string; step?: HatchStep }
+
+function noteFailure<E extends Error>(error: E, details: HatchFailureDetails): E {
+  const target = error as E & HatchFailureDetails;
+  if (details.httpStatus !== undefined && target.httpStatus === undefined) target.httpStatus = details.httpStatus;
+  if (details.errorCode !== undefined && target.errorCode === undefined) target.errorCode = details.errorCode;
+  if (details.step !== undefined && target.step === undefined) target.step = details.step;
+  return error;
+}
+
+/** Hatch's errorCode, kept only when it's a short code (it is "1001"-style), never free text. */
+function safeErrorCode(value: unknown): string | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const code = String(value);
+  return /^[A-Za-z0-9_.-]{1,24}$/.test(code) ? code : undefined;
+}
+
+/** The log line for a failed refresh. Exported for tests. */
+export function hatchFailureDetails(error: unknown): { errorClass: string; errorCode: string | null; httpStatus: number | null; step: HatchStep | null; causeCode: string | null } {
+  const details = (error && typeof error === "object" ? error : {}) as HatchFailureDetails & { cause?: { code?: unknown } };
+  const errorClass = error instanceof Error ? error.name : typeof error;
+  // A network failure's cause carries a code like ECONNRESET or UND_ERR_CONNECT_TIMEOUT.
+  const causeCode = details.cause && typeof details.cause === "object" ? safeErrorCode(details.cause.code) ?? null : null;
+  return {
+    errorClass: /^[A-Za-z0-9_]{1,40}$/.test(errorClass) ? errorClass : "Error",
+    errorCode: details.errorCode ?? null,
+    httpStatus: typeof details.httpStatus === "number" ? details.httpStatus : null,
+    step: details.step ?? null,
+    causeCode,
+  };
+}
 
 // Hatch doesn't rely on HTTP status codes alone (see dahlb/hatch_rest_api,
 // hatch.py): replies carry `status: "success"`, and an expired session is
@@ -161,17 +235,19 @@ async function hatchFetch(path: string, init: { method?: string; body?: unknown;
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  if (response.status === 429) throw new HatchRateError("Hatch is rate limiting requests");
+  const httpStatus = response.status;
+  if (httpStatus === 429) throw noteFailure(new HatchRateError("Hatch is rate limiting requests"), { httpStatus });
 
   const json = await response.json().catch(() => null) as { status?: unknown; errorCode?: unknown; message?: unknown } | null;
   if (json && typeof json === "object" && "status" in json && json.status !== "success") {
-    if (String(json.errorCode) === "1001") throw new HatchAuthError("Hatch says the session is no longer valid");
-    throw new HatchRejectedError(`Hatch error ${String(json.errorCode ?? response.status)}`);
+    const errorCode = safeErrorCode(json.errorCode);
+    if (String(json.errorCode) === "1001") throw noteFailure(new HatchAuthError("Hatch says the session is no longer valid"), { httpStatus, errorCode });
+    throw noteFailure(new HatchRejectedError(`Hatch error ${errorCode ?? httpStatus}`), { httpStatus, errorCode });
   }
-  if (response.status === 401 || response.status === 403) throw new HatchAuthError(`Hatch refused the request (${response.status})`);
-  if (response.status >= 400 && response.status < 500) throw new HatchRejectedError(`Hatch rejected the request (${response.status})`);
-  if (!response.ok) throw new Error(`Hatch returned ${response.status}`);
-  if (json === null) throw new Error("Hatch sent a reply that isn't JSON");
+  if (httpStatus === 401 || httpStatus === 403) throw noteFailure(new HatchAuthError(`Hatch refused the request (${httpStatus})`), { httpStatus });
+  if (httpStatus >= 400 && httpStatus < 500) throw noteFailure(new HatchRejectedError(`Hatch rejected the request (${httpStatus})`), { httpStatus });
+  if (!response.ok) throw noteFailure(new Error(`Hatch returned ${httpStatus}`), { httpStatus });
+  if (json === null) throw noteFailure(new Error("Hatch sent a reply that isn't JSON"), { httpStatus });
   return json;
 }
 
@@ -182,8 +258,8 @@ async function requestToken(email: string, password: string): Promise<string> {
     return body.token;
   } catch (error) {
     // At sign-in, Hatch saying "no" in any form means the email or password was not accepted.
-    if (error instanceof HatchRejectedError) throw new HatchAuthError(error.message);
-    throw error;
+    if (error instanceof HatchRejectedError) throw noteFailure(new HatchAuthError(error.message), { ...(error as HatchFailureDetails), step: "sign-in" });
+    throw error instanceof Error ? noteFailure(error, { step: "sign-in" }) : error;
   }
 }
 
@@ -216,13 +292,19 @@ async function login(account: HatchAccount, state: AccountState): Promise<string
   return state.loginInFlight;
 }
 
-async function authorizedGet(account: HatchAccount, state: AccountState, path: string, params: URLSearchParams): Promise<unknown> {
+async function authorizedGet(account: HatchAccount, state: AccountState, step: HatchStep, path: string, params: URLSearchParams): Promise<unknown> {
+  const tag = (error: unknown) => (error instanceof Error ? noteFailure(error, { step }) : error);
   try {
     return await hatchFetch(path, { token: await login(account, state), params });
   } catch (error) {
-    if (!(error instanceof HatchAuthError)) throw error;
+    // Sign-in errors already say "sign-in"; anything else is this request's.
+    if (!(error instanceof HatchAuthError) || (error as HatchFailureDetails).step === "sign-in") throw tag(error);
     state.token = null;
-    return hatchFetch(path, { token: await login(account, state), params });
+    try {
+      return await hatchFetch(path, { token: await login(account, state), params });
+    } catch (retryError) {
+      throw tag(retryError);
+    }
   }
 }
 
@@ -296,44 +378,107 @@ export function buildDevice(raw: RawDevice, routines: RawAlarm[] | null): HatchD
   };
 }
 
+async function deviceList(account: HatchAccount, state: AccountState, products: string[]): Promise<RawDevice[]> {
+  const params = new URLSearchParams();
+  products.forEach(product => params.append("iotProducts", product));
+  const body = await authorizedGet(account, state, "devices", "service/app/iotDevice/v2/fetch", params) as { payload?: unknown };
+  // Anything that isn't a device-shaped object is skipped, never fatal.
+  return Array.isArray(body.payload) ? body.payload.filter((item): item is RawDevice => !!item && typeof item === "object" && !Array.isArray(item)) : [];
+}
+
+/**
+ * The account's devices. Hatch refuses the whole request when one product in it is one it
+ * doesn't take, so: every product (ours plus the account's own), then ours only, then each of
+ * ours on its own, so one product Hatch won't list can never empty the list. A rate limit or a
+ * refused session stops at once; an outage (5xx, timeout) isn't retried.
+ */
+async function fetchDevices(account: HatchAccount, state: AccountState, ownedProducts: string[], log?: HatchDiagnostics): Promise<{ devices: RawDevice[]; tried: string }> {
+  const extras = ownedProducts.filter(product => !IOT_PRODUCTS.includes(product));
+  const refused = (error: unknown) => error instanceof HatchRejectedError;
+  if (extras.length > 0) {
+    try {
+      return { devices: await deviceList(account, state, [...IOT_PRODUCTS, ...extras]), tried: "all" };
+    } catch (error) {
+      if (!refused(error)) throw error;
+      log?.info({ ...hatchFailureDetails(error), extras }, "Hatch refused the account's own products; asking for the usual ones");
+    }
+  }
+  try {
+    return { devices: await deviceList(account, state, IOT_PRODUCTS), tried: "usual" };
+  } catch (error) {
+    if (!refused(error)) throw error;
+    log?.info(hatchFailureDetails(error), "Hatch refused the usual product list; asking one product at a time");
+  }
+  const seen = new Set<string>();
+  const devices: RawDevice[] = [];
+  const refusedProducts: string[] = [];
+  let lastError: unknown = null;
+  for (const product of IOT_PRODUCTS) {
+    try {
+      for (const device of await deviceList(account, state, [product])) {
+        const mac = typeof device.macAddress === "string" ? device.macAddress : "";
+        if (mac && seen.has(mac)) continue;
+        if (mac) seen.add(mac);
+        devices.push(device);
+      }
+    } catch (error) {
+      if (!refused(error)) throw error;
+      refusedProducts.push(product);
+      lastError = error;
+    }
+  }
+  if (refusedProducts.length === IOT_PRODUCTS.length) throw lastError;
+  if (refusedProducts.length > 0) log?.info({ refusedProducts }, "Hatch refused some products");
+  return { devices, tried: "one by one" };
+}
+
 async function fetchSnapshot(account: HatchAccount, state: AccountState, log?: HatchDiagnostics): Promise<HatchSnapshot> {
+  // Sign in first, so a failure here is reported as sign-in rather than as the first read.
+  await login(account, state).catch(error => { throw error instanceof Error ? noteFailure(error, { step: "sign-in" }) : error; });
   // Ask for every product the account owns, not just the ones this code knows by name;
   // otherwise a newer model is silently left out of the list.
   let ownedProducts: string[] = [];
   let memberPayload: unknown = null;
   try {
-    const member = await authorizedGet(account, state, "service/app/v2/member", new URLSearchParams()) as { payload?: { products?: unknown } };
+    const member = await authorizedGet(account, state, "member", "service/app/v2/member", new URLSearchParams()) as { payload?: { products?: unknown } };
     memberPayload = member.payload;
     const products = member.payload?.products;
     if (Array.isArray(products)) ownedProducts = products.filter((item): item is string => typeof item === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(item));
   } catch (error) {
     if (error instanceof HatchRateError) throw error;
-    log?.info({ error: error instanceof Error ? error.message : String(error) }, "Hatch account look-up failed");
+    log?.info(hatchFailureDetails(error), "Hatch account look-up failed");
   }
-  const params = new URLSearchParams();
-  [...new Set([...IOT_PRODUCTS, ...ownedProducts])].forEach(product => params.append("iotProducts", product));
-  const devicesBody = await authorizedGet(account, state, "service/app/iotDevice/v2/fetch", params) as { payload?: RawDevice[] };
+  const { devices: rawDevices, tried } = await fetchDevices(account, state, ownedProducts, log);
 
   log?.info({
     memberShape: shapeOf(memberPayload),
-    deviceShape: shapeOf((devicesBody.payload ?? [])[0]),
-    deviceCount: (devicesBody.payload ?? []).length,
+    deviceShape: shapeOf(rawDevices[0]),
+    deviceCount: rawDevices.length,
     ownedProducts,
+    productsAsked: tried,
   }, "Hatch account shape");
 
   const devices: HatchDevice[] = [];
-  for (const raw of devicesBody.payload ?? []) {
+  for (const raw of rawDevices) {
     let routines: RawAlarm[] | null = null;
-    if (raw.macAddress) {
+    if (typeof raw.macAddress === "string" && raw.macAddress) {
       try {
         // Everything Hatch holds for the device; wake-ups and bedtimes are picked out by type.
-        routines = ((await authorizedGet(account, state, "service/app/routine/v3/fetch", new URLSearchParams({ macAddress: raw.macAddress }))) as { payload?: RawAlarm[] }).payload ?? [];
+        const payload = ((await authorizedGet(account, state, "routines", "service/app/routine/v3/fetch", new URLSearchParams({ macAddress: raw.macAddress }))) as { payload?: unknown }).payload;
+        routines = Array.isArray(payload) ? payload.filter((item): item is RawAlarm => !!item && typeof item === "object") : [];
       } catch (error) {
         if (error instanceof HatchRateError) throw error;
-        routines = null; // one device failing shouldn't hide the others
+        // One device failing shouldn't hide the others; it shows as "couldn't read its schedules".
+        log?.info({ ...hatchFailureDetails(error), product: typeof raw.product === "string" ? raw.product.slice(0, 40) : null }, "Hatch device schedules couldn't be read");
+        routines = null;
       }
     }
-    const device = buildDevice(raw, routines);
+    let device: HatchDevice | null = null;
+    try {
+      device = buildDevice(raw, routines);
+    } catch {
+      device = null; // an odd-shaped device is left out rather than emptying the list
+    }
     if (device) devices.push(device);
     if (log && raw.macAddress && raw.product && routines && device && !device.alarms.some(alarm => alarm.kind === "wake")) {
       log.info({
@@ -346,6 +491,13 @@ async function fetchSnapshot(account: HatchAccount, state: AccountState, log?: H
   return { devices, fetchedAt: new Date().toISOString(), stale: false };
 }
 
+function problemOf(error: unknown, state: AccountState): HatchReadProblem {
+  if (error instanceof HatchRateError) return "busy";
+  if (state.authRejectedAt > 0) return "sign_in";
+  // Hatch gave us a session, so the email and password are fine: the reading failed.
+  return state.token ? "read" : "unreachable";
+}
+
 /**
  * Returns Hatch devices and alarms, or null when there's no login or Hatch can't be reached and nothing is cached.
  * `freshMs` lets a caller that only needs schedules (the wall screen's school morning) take an older copy
@@ -355,15 +507,31 @@ export async function getHatchSnapshot(account: HatchAccount | null, log?: Hatch
   if (!account) return null;
   const state = stateFor(account);
   if (state.snapshot && Date.now() - state.snapshot.at < Math.max(ALARMS_FRESH_MS, options.freshMs ?? 0)) return state.snapshot.value;
+  const staleCopy = () => (state.snapshot && Date.now() - state.snapshot.at < ALARMS_STALE_OK_MS ? { ...state.snapshot.value, stale: true } : null);
+  // A refresh failed a moment ago: don't ask Hatch again yet.
+  if (!state.refreshInFlight && Date.now() - state.refreshFailedAt < REFRESH_FAILURE_BACKOFF_MS) return staleCopy();
   if (!state.refreshInFlight) {
     state.refreshInFlight = fetchSnapshot(account, state, log)
-      .then(value => { state.snapshot = { value, at: Date.now() }; return value; })
+      .then(value => {
+        state.snapshot = { value, at: Date.now() };
+        state.refreshFailedAt = 0;
+        state.refreshProblem = null;
+        return value;
+      })
+      .catch(error => {
+        state.refreshFailedAt = Date.now();
+        state.refreshProblem = problemOf(error, state);
+        // One line per failed refresh: what kind of error, Hatch's code, the HTTP status and
+        // which request. Never the email, password, token, MAC address or any reply body.
+        const details = { ...hatchFailureDetails(error), problem: state.refreshProblem, hadCopy: state.snapshot !== null };
+        (log?.warn ?? log?.info)?.call(log, details, "Hatch refresh failed");
+        throw error;
+      })
       .finally(() => { state.refreshInFlight = null; });
   }
   try {
     return await state.refreshInFlight;
   } catch {
-    if (state.snapshot && Date.now() - state.snapshot.at < ALARMS_STALE_OK_MS) return { ...state.snapshot.value, stale: true };
-    return null;
+    return staleCopy();
   }
 }

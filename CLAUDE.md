@@ -1273,6 +1273,18 @@ fallback. Things that cost time to learn:
   this code doesn't know by name silently disappears. Use `productDevice.marketingName` for display.
 - Sign-in is cached six hours, alarms five minutes, and a failed sign-in backs
   off fifteen minutes, so a wrong stored password can't loop against Hatch.
+  A failed read (signed in, but the device list or member record failed) backs
+  off one minute and logs one "Hatch refresh failed" line: `errorClass`,
+  Hatch's `errorCode`, `httpStatus`, `step` (sign-in, member, devices,
+  routines), `causeCode`, `problem`. Never the email, password, token, MAC or
+  a reply body. Callers without a request logger pass `hatchFailuresOnly(logger)`.
+- **The device list is asked in steps** (`fetchDevices`): our products plus
+  the account's own (`member.products`), then ours only, then one product at
+  a time, because Hatch may refuse the whole request over one product it
+  doesn't take. Odd entries and a device whose schedules fail are skipped,
+  never fatal. The Alarms page gets `problem` (`hatchReadProblem`): only
+  `sign_in` (Hatch refused the saved password) shows "Sign in again"; `read`
+  says HomeHub is signed in but couldn't read the lights.
 - `HATCH_API_URL` points the client at a fake server for local testing and is
   ignored in production. (Port 5060 can't be used: `fetch` blocks it.)
 - Tests: `test:hatch-client`, `test:hatch-crypto` (api-server).

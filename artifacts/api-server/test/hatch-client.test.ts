@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { HatchAuthError, HatchRateError, buildDevice, shapeOf, daysOfWeekLabel, forgetHatchAccount, getHatchSnapshot, verifyHatchLogin, wakeTimeOf, type HatchAccount } from "../src/lib/hatchClient";
+import { HatchAuthError, HatchRateError, IOT_PRODUCTS, buildDevice, shapeOf, daysOfWeekLabel, forgetHatchAccount, getHatchSnapshot, hatchReadProblem, verifyHatchLogin, wakeTimeOf, type HatchAccount } from "../src/lib/hatchClient";
 
 // ── pure helpers ──────────────────────────────────────────────────────────────
 assert.equal(daysOfWeekLabel(127), "Every day");
@@ -49,6 +49,16 @@ let rejectNextAuthedCall = false;
 let loginStatus = 200;
 let loginMode: "ok" | "error-payload" | "real-failure" = "ok";
 let expiredStyle: "http" | "payload" = "http";
+// Switches for the failure cases further down.
+let memberProducts: string[] = ["riot", "restoreFuture"];
+/** Products the device list refuses: a request naming any of them is turned down whole, as real Hatch is suspected to do. */
+let refusedProducts = new Set<string>();
+let refusalStyle: "payload" | "http" = "payload";
+/** Status the device list answers with instead of devices (500 = outage, 429 = slow down). */
+let devicesStatus = 200;
+let devicesErrorPayload = false;
+let failingRoutineMac: string | null = null;
+let oddDeviceInList = false;
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -74,20 +84,30 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
     return expiredStyle === "payload" ? json({ status: "error", errorCode: "1001", message: "session invalid" }) : json({}, 401);
   }
   if (url.pathname === "/service/app/v2/member") {
-    return json({ status: "success", payload: { id: 1, email: "probe@example.com", firstName: "Probe", products: ["riot", "restoreFuture"], locations: [{ id: 3, locationName: "Cabin" }] } });
+    return json({ status: "success", payload: { id: 1, email: "probe@example.com", firstName: "Probe", products: memberProducts, locations: [{ id: 3, locationName: "Cabin" }] } });
   }
   if (url.pathname === "/service/app/iotDevice/v2/fetch") {
     // Like Hatch, only devices of the requested products come back.
     const requested = new Set(url.searchParams.getAll("iotProducts"));
-    const all = [
+    if (devicesStatus !== 200) return json({}, devicesStatus);
+    if (devicesErrorPayload) return json({ status: "failure", errorCode: "5000", message: "Something went wrong for AA:BB:CC:DD:EE:01", payload: null });
+    if ([...requested].some(product => refusedProducts.has(product))) {
+      return refusalStyle === "http"
+        ? json({ status: "failure", errorCode: "400", message: "Invalid iotProducts" }, 400)
+        : json({ status: "failure", errorCode: "2001", message: "Unknown product", payload: null });
+    }
+    const all: Array<Record<string, unknown>> = [
       { macAddress: "AA:BB:CC:DD:EE:01", name: "Maya's room", product: "restoreV5", productDevice: { marketingName: "Restore 3" } },
       { macAddress: "AA:BB:CC:DD:EE:02", name: "Leo's Rest", product: "riot", productDevice: { marketingName: "Rest 2nd Gen" } },
       { macAddress: "AA:BB:CC:DD:EE:03", name: "Noor's night", product: "restoreFuture", productDevice: { marketingName: "Restore Next" } },
     ];
-    return json({ status: "success", payload: all.filter(device => requested.has(device.product)) });
+    const listed = all.filter(device => requested.has(device.product as string));
+    if (oddDeviceInList && requested.has("restoreV5")) listed.push({ macAddress: 42, product: { odd: true } }, { name: "No details" });
+    return json({ status: "success", payload: oddDeviceInList ? [...listed, "not a device", null] : listed });
   }
   if (url.pathname === "/service/app/routine/v3/fetch") {
     const mac = url.searchParams.get("macAddress");
+    if (mac && mac === failingRoutineMac) return json({}, 500);
     if (mac === "AA:BB:CC:DD:EE:02") {
       // Captured from a real Rest 2nd gen: a wake routine, the same bedtime listed twice, an unscheduled sleep, and favourites.
       return json({ status: "success", payload: [
@@ -260,5 +280,135 @@ const shape = JSON.stringify(shapeOf({
 assert.ok(shape.includes("Cabin"), "location names are shown");
 assert.ok(!shape.includes("mom@example.com") && !shape.includes("AA:BB") && !shape.includes("secret-token") && !shape.includes("Emily") && !shape.includes("1 Lake Rd"), "personal data and identifiers are never shown");
 assert.ok(shape.includes('"email":"string"') && shape.includes('"locations":{"array":1'), "structure and types are still visible");
+
+// ── when reading the lights fails after a good sign-in ────────────────────────
+type Note = { level: "info" | "warn"; details: Record<string, unknown>; message: string };
+const sink = (notes: Note[]) => ({
+  info: (details: object, message: string) => notes.push({ level: "info", details: details as Record<string, unknown>, message }),
+  warn: (details: object, message: string) => notes.push({ level: "warn", details: details as Record<string, unknown>, message }),
+});
+const deviceCalls = (from: number) => calls.slice(from).filter(call => call.path === "/service/app/iotDevice/v2/fetch");
+const neverLeaks = (notes: Note[], account: HatchAccount) => {
+  const text = JSON.stringify(notes);
+  assert.ok(!text.includes(account.email) && !text.includes(account.password), "credentials are never logged");
+  assert.ok(!text.includes("AA:BB") && !/token-\d/.test(text), "no MAC addresses or tokens in the log");
+  assert.ok(!text.includes("Unknown product") && !text.includes("Something went wrong"), "Hatch's reply bodies and messages are never logged");
+};
+
+// The account lists a product the device list won't take: asked again without the extras.
+{
+  memberProducts = ["riot", "hatchSleepApp"];
+  refusedProducts = new Set(["hatchSleepApp"]);
+  const acct: HatchAccount = { key: "household:7", email: "extras@example.com", password: "extras-password" };
+  const notes: Note[] = [];
+  const from = calls.length;
+  const snap = await getHatchSnapshot(acct, sink(notes));
+  assert.ok(snap, "an unknown product on the account no longer empties the list");
+  assert.deepEqual(snap.devices.map(d => d.product), ["restoreV5", "riot"]);
+  const asked = deviceCalls(from);
+  assert.equal(asked.length, 2, "one try with the extras, one without");
+  assert.ok(asked[0].search.includes("iotProducts=hatchSleepApp") && !asked[1].search.includes("hatchSleepApp"));
+  const retried = notes.find(note => note.message.startsWith("Hatch refused the account's own products"));
+  assert.equal(retried?.details.errorCode, "2001");
+  assert.equal(retried?.details.step, "devices");
+  assert.equal(notes.filter(note => note.level === "warn").length, 0, "a refresh that recovered isn't a failure");
+  assert.equal(hatchReadProblem(acct.key), null);
+  neverLeaks(notes, acct);
+}
+
+// Even one of our own products refused (as an HTTP 400): each product is asked on its own.
+{
+  memberProducts = [];
+  refusedProducts = new Set(["restore"]);
+  refusalStyle = "http";
+  const acct: HatchAccount = { key: "household:8", email: "oneby@example.com", password: "oneby-password" };
+  const notes: Note[] = [];
+  const from = calls.length;
+  const snap = await getHatchSnapshot(acct, sink(notes));
+  assert.ok(snap, "one refused product doesn't empty the list");
+  assert.deepEqual(snap.devices.map(d => d.product).sort(), ["restoreV5", "riot"]);
+  assert.equal(deviceCalls(from).length, 1 + IOT_PRODUCTS.length, "the usual list once, then each product");
+  assert.deepEqual(notes.find(note => note.message === "Hatch refused some products")?.details.refusedProducts, ["restore"]);
+  refusalStyle = "payload";
+  refusedProducts = new Set();
+  memberProducts = ["riot", "restoreFuture"];
+}
+
+// One device whose schedules fail, plus odd entries in the list: the rest still show.
+{
+  failingRoutineMac = "AA:BB:CC:DD:EE:01";
+  oddDeviceInList = true;
+  const acct: HatchAccount = { key: "household:9", email: "odd@example.com", password: "odd-password" };
+  const notes: Note[] = [];
+  const snap = await getHatchSnapshot(acct, sink(notes));
+  assert.ok(snap);
+  assert.deepEqual(snap.devices.map(d => d.product), ["restoreV5", "riot", "restoreFuture"], "odd entries are skipped, real devices kept");
+  assert.equal(snap.devices[0].alarmsSupported, false, "the failing device shows as unreadable");
+  assert.equal(snap.devices[1].alarms.length, 2, "the others keep their schedules");
+  const failed = notes.find(note => note.message === "Hatch device schedules couldn't be read");
+  assert.equal(failed?.details.step, "routines");
+  assert.equal(failed?.details.httpStatus, 500);
+  neverLeaks(notes, acct);
+  failingRoutineMac = null;
+  oddDeviceInList = false;
+}
+
+// The device list itself is down: one warn line says why, the parent isn't told to sign in again,
+// and Hatch isn't asked again straight away.
+{
+  devicesStatus = 500;
+  const acct: HatchAccount = { key: "household:10", email: "down@example.com", password: "down-password" };
+  const notes: Note[] = [];
+  assert.equal(await getHatchSnapshot(acct, sink(notes)), null);
+  const failures = notes.filter(note => note.message === "Hatch refresh failed");
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].level, "warn", "failures go to warn when the sink has it");
+  assert.deepEqual(failures[0].details, { errorClass: "Error", errorCode: null, httpStatus: 500, step: "devices", causeCode: null, problem: "read", hadCopy: false });
+  assert.equal(hatchReadProblem(acct.key), "read", "Hatch accepted the login, so this isn't a sign-in problem");
+  const from = calls.length;
+  assert.equal(await getHatchSnapshot(acct, sink(notes)), null);
+  assert.equal(calls.length, from, "a failed refresh isn't retried at once");
+  neverLeaks(notes, acct);
+  devicesStatus = 200;
+}
+
+// An error inside the reply (HTTP 200, status "failure") is reported with Hatch's code.
+{
+  devicesErrorPayload = true;
+  const acct: HatchAccount = { key: "household:11", email: "payload@example.com", password: "payload-pass" };
+  const notes: Note[] = [];
+  assert.equal(await getHatchSnapshot(acct, sink(notes)), null);
+  const failure = notes.find(note => note.message === "Hatch refresh failed");
+  assert.equal(failure?.details.errorClass, "HatchRejectedError");
+  assert.equal(failure?.details.errorCode, "5000");
+  assert.equal(failure?.details.step, "devices");
+  assert.equal(hatchReadProblem(acct.key), "read");
+  neverLeaks(notes, acct);
+  devicesErrorPayload = false;
+}
+
+// Hatch slowing us down is "busy"; a refused password is "sign_in"; a sink with only info still gets the line.
+{
+  devicesStatus = 429;
+  const acct: HatchAccount = { key: "household:12", email: "busy@example.com", password: "busy-password" };
+  const notes: Note[] = [];
+  assert.equal(await getHatchSnapshot(acct, { info: (details, message) => notes.push({ level: "info", details: details as Record<string, unknown>, message }) }), null);
+  assert.equal(notes.find(note => note.message === "Hatch refresh failed")?.details.errorClass, "HatchRateError");
+  assert.equal(hatchReadProblem(acct.key), "busy");
+  devicesStatus = 200;
+}
+assert.equal(hatchReadProblem("household:4"), "sign_in", "a refused password is the one case that asks to sign in again");
+{
+  loginStatus = 401;
+  const acct: HatchAccount = { key: "household:13", email: "nope@example.com", password: "nope-password" };
+  const notes: Note[] = [];
+  assert.equal(await getHatchSnapshot(acct, sink(notes)), null);
+  const failure = notes.find(note => note.message === "Hatch refresh failed");
+  assert.equal(failure?.details.step, "sign-in");
+  assert.equal(failure?.details.errorClass, "HatchAuthError");
+  assert.equal(failure?.details.problem, "sign_in");
+  neverLeaks(notes, acct);
+  loginStatus = 200;
+}
 
 console.log("hatch-client: all checks passed");
