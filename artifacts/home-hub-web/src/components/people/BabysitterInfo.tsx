@@ -91,16 +91,22 @@ export function useBabysitterInfo() {
   }, []);
   /** Tonight's notes; with `shown`, sitter mode is turned on in the same call. */
   const saveTonight = useCallback(async (tonight: SitterTonight, shown?: ShownRequest) => {
-    const next = await readJson<BabysitterInfoData>(await fetch("/api/babysitter/tonight", {
+    const response = await fetch("/api/babysitter/tonight", {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...tonight,
         shown: shown ? { mode: shown.mode, until: shown.mode === "until" ? shown.until.toISOString() : undefined } : undefined,
       }),
-    }));
+    });
+    if (response.status === 409) {
+      // Sitter mode ran out while this page was open: show it as off.
+      void reload();
+      throw new Error("Sitter mode has already turned off. Turn it on again to add tonight's notes.");
+    }
+    const next = await readJson<BabysitterInfoData>(response);
     setData(next);
     return next;
-  }, []);
+  }, [reload]);
   return { data, loadError, reload, save, setShown, saveTonight };
 }
 

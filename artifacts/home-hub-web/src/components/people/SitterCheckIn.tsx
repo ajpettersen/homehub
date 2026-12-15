@@ -96,9 +96,11 @@ export function SitterCheckInDialog({ data, purpose, open, busy, error, onSave, 
   onSkip: () => void;
   onClose: () => void;
 }) {
-  const start = purpose === "edit" ? data.tonight : data.tonightDefaults;
+  // Editing: tonight's notes, or last time's when there are none yet (after a Skip).
+  const start = purpose === "edit" && data.tonight ? data.tonight : data.tonightDefaults;
   const [form, setForm] = useState<FormState>(() => formFrom(start, data.kids));
-  const fromLastTime = purpose === "turn-on" && !!data.tonightDefaults;
+  const [cleared, setCleared] = useState(false);
+  const fromLastTime = !cleared && !(purpose === "edit" && data.tonight) && !!data.tonightDefaults;
   const max = data.tonightLimits?.textChars ?? 300;
   const update = (patch: Partial<FormState>) => setForm(current => ({ ...current, ...patch }));
   const setBedtime = (id: string, patch: Partial<BedtimeForm>) => setForm(current => ({
@@ -124,7 +126,7 @@ export function SitterCheckInDialog({ data, purpose, open, busy, error, onSave, 
           {fromLastTime && (
             <p className="mt-2 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
               Filled in from last time.
-              <button type="button" onClick={() => setForm(formFrom(null, data.kids))} className="font-semibold text-primary hover:underline">Clear all</button>
+              <button type="button" onClick={() => { setForm(formFrom(null, data.kids)); setCleared(true); }} className="font-semibold text-primary hover:underline">Clear all</button>
             </p>
           )}
         </header>

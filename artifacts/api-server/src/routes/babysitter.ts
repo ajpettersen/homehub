@@ -173,7 +173,7 @@ router.put("/babysitter/tonight", async (req, res) => {
     const info = await loadBabysitterInfo(scope.householdId);
     const wasOn = isShown(info);
     if (!wasOn && !shown) {
-      res.status(409).json({ error: "Sitter mode is off. Turn it on first, or send shown with the notes." });
+      res.status(409).json({ error: "Sitter mode is off. Turn it on first (or send shown with the notes)." });
       return;
     }
     // loadTonight already wiped notes left from a sitter mode that ran out.
