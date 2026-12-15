@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { AlertTriangle, CalendarClock, Droplets, Loader2, Minus, Plus, Thermometer, WifiOff } from "lucide-react";
+import { AlertTriangle, CalendarClock, Droplets, Loader2, Minus, Plus, WifiOff } from "lucide-react";
 import { settingsLink } from "@/lib/settingsLinks";
 
 /** One thermostat as /api/thermostats returns it. */
@@ -285,10 +285,8 @@ export function HomeThermostats({ className = "" }: { className?: string }) {
   return (
     <section className={`space-y-2 ${className}`} aria-label="Thermostats" data-testid="home-thermostats">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
-          <Thermometer className="h-4 w-4 text-primary" /> Thermostats
-        </h2>
-        <Link href={settingsLink("connections", "thermostats")} className="inline-flex min-h-10 items-center rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">Settings</Link>
+        <h2 className="text-lg font-semibold text-foreground">Thermostats</h2>
+        <Link href={settingsLink("connections", "thermostats")} className="inline-flex min-h-11 items-center sm:min-h-10 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
       <ThermostatList snapshot={snapshot} onChanged={replaceReading} />
     </section>

@@ -174,10 +174,8 @@ export function HomeRing({ className = "" }: { className?: string }) {
   return (
     <section className={`space-y-2 ${className}`} aria-label="Ring" data-testid="home-ring">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
-          <BellRing className="h-4 w-4 text-primary" /> At the door
-        </h2>
-        <Link href={settingsLink("connections", "ring")} className="inline-flex min-h-10 items-center rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">Settings</Link>
+        <h2 className="text-lg font-semibold text-foreground">At the door</h2>
+        <Link href={settingsLink("connections", "ring")} className="inline-flex min-h-11 items-center sm:min-h-10 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
       <RingProblem snapshot={snapshot} />
       <RingWatchButtons />

@@ -153,10 +153,8 @@ export function HomeCabinSecurity({ className = "" }: { className?: string }) {
   return (
     <section className={`space-y-2 ${className}`} aria-label="Security" data-testid="home-security">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
-          <ShieldCheck className="h-4 w-4 text-primary" /> Security
-        </h2>
-        <Link href={settingsLink("connections", "security")} className="inline-flex min-h-10 items-center rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">Settings</Link>
+        <h2 className="text-lg font-semibold text-foreground">Security</h2>
+        <Link href={settingsLink("connections", "security")} className="inline-flex min-h-11 items-center sm:min-h-10 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
       <SecurityList snapshot={snapshot} />
     </section>
