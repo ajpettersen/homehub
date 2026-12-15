@@ -177,20 +177,47 @@ function SectionReader({ section, onClose }: { section: KioskBabysitter["section
   );
 }
 
-/** Whether a box's content runs past its bottom (it then shows "Tap to read all"). */
-function useOverflowing<T extends HTMLElement>(content: unknown): [React.RefObject<T | null>, boolean] {
-  const ref = useRef<T | null>(null);
-  const [over, setOver] = useState(false);
+/**
+ * Whether a tile's text runs past the bottom of its box (it then shows "Tap
+ * to read all"), and if so where to stop it: the bottom of the last whole
+ * line or row that fits, so the tile never ends on half a line.
+ */
+function useWholeLines(content: unknown): [React.RefObject<HTMLDivElement | null>, React.RefObject<HTMLDivElement | null>, number | null] {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const linesRef = useRef<HTMLDivElement | null>(null);
+  const [clip, setClip] = useState<number | null>(null);
   useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const check = () => setOver(element.scrollHeight > element.clientHeight + 1);
+    const box = boxRef.current;
+    const lines = linesRef.current;
+    if (!box || !lines) return;
+    const check = () => {
+      const room = box.clientHeight;
+      // "Tap to read all" (when showing) takes room the text would get back without it.
+      const more = box.parentElement?.querySelector<HTMLElement>("[data-tonight-more]");
+      const freed = more ? more.offsetHeight + (parseFloat(getComputedStyle(more).marginTop) || 0) : 0;
+      if (lines.scrollHeight <= room + freed + 1) { setClip(null); return; }
+      let best = 0;
+      lines.querySelectorAll<HTMLElement>("li, p").forEach(element => {
+        if (element.tagName === "LI") {
+          const bottom = element.offsetTop + element.offsetHeight;
+          if (bottom <= room) best = Math.max(best, bottom);
+          return;
+        }
+        const lineHeight = parseFloat(getComputedStyle(element).lineHeight) || 24;
+        const count = Math.max(1, Math.round(element.offsetHeight / lineHeight));
+        for (let line = 1; line <= count; line += 1) {
+          const bottom = element.offsetTop + line * lineHeight;
+          if (bottom <= room + 0.5) best = Math.max(best, Math.ceil(bottom));
+        }
+      });
+      setClip(best);
+    };
     check();
     const observer = new ResizeObserver(check);
-    observer.observe(element);
+    observer.observe(box);
     return () => observer.disconnect();
   }, [content]);
-  return [ref, over];
+  return [boxRef, linesRef, clip];
 }
 
 interface TonightTileData { key: string; title: string; text: string; lead?: string | null; rows?: Array<{ name: string; time: string }> }
@@ -200,36 +227,39 @@ interface TonightTileData { key: string; title: string; text: string; lead?: str
  * fits. When it doesn't all fit, the tile says so and a tap opens the whole
  * thing full screen (never a scroll, and no "…").
  */
-function TonightTile({ tile, onOpen }: { tile: TonightTileData; onOpen: () => void }) {
-  const [ref, over] = useOverflowing<HTMLDivElement>(tile);
-  const body = (
-    <>
+function TonightTile({ tile, span, onOpen }: { tile: TonightTileData; span: number; onOpen: () => void }) {
+  // Measured again when the words change, not on every render (the clock re-renders the screen each second).
+  const [boxRef, linesRef, clip] = useWholeLines(`${tile.lead ?? ""}\n${tile.text}\n${tile.rows?.length ?? 0}`);
+  const over = clip !== null;
+  // The tile is always the same element, so the measuring refs stay attached
+  // when it starts or stops overflowing; a tap target covers it only then.
+  return (
+    <div data-tonight-tile style={span > 1 ? { gridColumn: `span ${span}` } : undefined} className="relative flex min-h-0 min-w-0 flex-col rounded-2xl bg-white/55 px-4 py-3 text-left dark:bg-white/5">
       <span className={`${KIOSK_TEXT.label} block shrink-0 text-muted-foreground`}>{tile.title}</span>
-      <div ref={ref} className="relative mt-1.5 min-h-0 flex-1 overflow-hidden">
-        {tile.rows ? (
-          <ul className="space-y-1">
-            {tile.rows.map(row => (
-              <li key={row.name} className="flex min-w-0 items-baseline gap-3">
-                <span className={`${KIOSK_TEXT.body} min-w-0 flex-1 truncate`}>{row.name}</span>
-                <span className="shrink-0 text-xl font-medium tabular-nums">{row.time}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <>
-            {tile.lead && <p className="text-2xl font-medium leading-tight tabular-nums">{tile.lead}</p>}
-            {tile.text && <p className={`${KIOSK_TEXT.body} whitespace-pre-line break-words leading-snug ${tile.lead ? "mt-1" : ""}`}>{tile.text}</p>}
-          </>
-        )}
-        {over && <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-white/90 to-transparent dark:from-neutral-900/90" />}
+      <div ref={boxRef} data-tonight-box className="mt-1.5 min-h-0 flex-1 overflow-hidden">
+        <div ref={linesRef} data-tonight-lines className="relative overflow-hidden" style={over ? { height: clip } : undefined}>
+          {tile.rows ? (
+            <ul className="space-y-1">
+              {tile.rows.map((row, index) => (
+                <li key={`${index}:${row.name}`} className="flex min-w-0 items-baseline gap-3">
+                  <span className={`${KIOSK_TEXT.body} min-w-0 flex-1 truncate`}>{row.name}</span>
+                  <span className="shrink-0 text-xl font-medium tabular-nums">{row.time}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <>
+              {tile.lead && <p className="text-2xl font-medium leading-tight tabular-nums">{tile.lead}</p>}
+              {tile.text && <p className={`${KIOSK_TEXT.body} whitespace-pre-line break-words leading-snug ${tile.lead ? "mt-1" : ""}`}>{tile.text}</p>}
+            </>
+          )}
+          {over && <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-white/80 to-transparent dark:from-neutral-900/80" />}
+        </div>
       </div>
-      {over && <span className={`${KIOSK_TEXT.button} mt-1 flex shrink-0 items-center gap-1 text-primary`}>Tap to read all <ChevronRight className="h-4 w-4" /></span>}
-    </>
+      {over && <span data-tonight-more className={`${KIOSK_TEXT.button} mt-1 flex shrink-0 items-center gap-1 text-primary`}>Tap to read all <ChevronRight className="h-4 w-4" /></span>}
+      {over && <button type="button" onClick={onOpen} className="absolute inset-0 rounded-2xl active:bg-primary/10" aria-label={`${tile.title}: read all`} />}
+    </div>
   );
-  const tileClass = "flex min-h-0 min-w-0 flex-col rounded-2xl bg-white/55 px-4 py-3 text-left dark:bg-white/5";
-  return over
-    ? <button type="button" onClick={onOpen} className={`${tileClass} active:bg-primary/10`} aria-label={`${tile.title}: read all`}>{body}</button>
-    : <div className={tileClass}>{body}</div>;
 }
 
 function tonightTiles(tonight: KioskTonight): TonightTileData[] {
@@ -253,26 +283,108 @@ function tonightTiles(tonight: KioskTonight): TonightTileData[] {
   return tiles;
 }
 
-/** The "Tonight" card: up to five tiles in one row when wide, two or three to a row when narrow. */
-function TonightCard({ tonight, until, GLASS, wide, style, onRead }: {
+/** The card's padding and heading (pt-4, the heading's 28 px and mb-2, pb-4). */
+const CARD_CHROME = 16 + 28 + 8 + 16;
+const TILE_GAP = 8;
+
+/** Enough for a tile's title, three lines and "Tap to read all". */
+const ROW_FLOOR = 150;
+
+/**
+ * Splits `room` between rows of tiles that need `needs`: every row gets what
+ * it needs when that fits; otherwise each first gets up to ROW_FLOOR (so no
+ * row is squeezed to its titles) and the rest goes to rows by what they still lack.
+ */
+function shareRows(needs: number[], room: number): number[] {
+  const total = needs.reduce((sum, need) => sum + need, 0);
+  if (total <= room || room <= 0) return needs;
+  const floor = Math.min(ROW_FLOOR, room / needs.length);
+  const floors = needs.map(need => Math.min(need, floor));
+  const left = room - floors.reduce((sum, size) => sum + size, 0);
+  const lacking = needs.reduce((sum, need, index) => sum + need - floors[index], 0);
+  return needs.map((need, index) => floors[index] + (lacking > 0 ? left * (need - floors[index]) / lacking : 0));
+}
+
+/**
+ * The "Tonight" card: up to five tiles in one row when wide, two or three to a
+ * row when narrow (a short last row stretches its longest tile, so no hole). It
+ * is at most `maxHeight` tall, and no taller than its tiles' text needs, so a
+ * short evening leaves the photo showing instead of empty glass.
+ */
+function TonightCard({ tonight, until, GLASS, wide, maxHeight, onRead }: {
   tonight: KioskTonight;
   until: string | null;
   GLASS: string;
   wide: boolean;
-  style: React.CSSProperties;
+  maxHeight: number;
   onRead: (tile: TonightTileData) => void;
 }) {
   const tiles = tonightTiles(tonight);
   const columns = wide ? tiles.length : Math.min(tiles.length, tiles.length > 4 ? 3 : 2);
+  // A short last row has a hole; its longest tile stretches across it.
+  const spare = tiles.length % columns;
+  const lastRow = tiles.slice(tiles.length - spare);
+  const stretch = spare ? tiles.length - spare + lastRow.reduce((best, tile, index) => (
+    (tile.lead ?? "").length + tile.text.length > (lastRow[best].lead ?? "").length + lastRow[best].text.length ? index : best
+  ), 0) : -1;
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [natural, setNatural] = useState(0);
+  // Each row of tiles needs as much as its tallest tile's text; when the card
+  // can't give every row that, rows give way in proportion (a long bedtime
+  // list keeps more of its room than a row of one-liners).
+  const [rowNeeds, setRowNeeds] = useState<number[]>([]);
+  const [chrome, setChrome] = useState(CARD_CHROME);
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const measure = () => {
+      // What each tile would need to show everything: its own height, less
+      // the text box and any "Tap to read all", plus the text's full height.
+      const heights = [...grid.querySelectorAll<HTMLElement>("[data-tonight-tile]")].map(tile => {
+        const box = tile.querySelector<HTMLElement>("[data-tonight-box]");
+        const lines = tile.querySelector<HTMLElement>("[data-tonight-lines]");
+        const more = tile.querySelector<HTMLElement>("[data-tonight-more]");
+        if (!box || !lines) return 0;
+        const moreHeight = more ? more.offsetHeight + parseFloat(getComputedStyle(more).marginTop || "0") : 0;
+        return tile.offsetHeight - box.offsetHeight - moreHeight + lines.scrollHeight;
+      });
+      const needs = Array.from({ length: Math.ceil(heights.length / columns) }, (_, row) => (
+        Math.ceil(Math.max(0, ...heights.slice(row * columns, row * columns + columns)))
+      ));
+      const card = grid.parentElement;
+      const chrome = card ? card.offsetHeight - grid.offsetHeight : CARD_CHROME;
+      setChrome(previous => previous === chrome ? previous : chrome);
+      setNatural(Math.ceil(chrome + Math.max(0, needs.length - 1) * TILE_GAP + needs.reduce((sum, need) => sum + need, 0)) + 1);
+      setRowNeeds(previous => previous.join() === needs.join() ? previous : needs);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [tonight, columns]);
+  const height = natural > 0 ? Math.min(maxHeight, natural) : maxHeight;
+  const rowCount = Math.ceil(tiles.length / columns);
+  const rowSizes = rowNeeds.length === rowCount ? shareRows(rowNeeds, height - chrome - (rowCount - 1) * TILE_GAP) : null;
   return (
-    <section style={style} className={`flex min-h-0 shrink-0 flex-col rounded-[1.75rem] px-4 pb-4 pt-4 ${GLASS}`} aria-label="Tonight">
+    <section style={{ height }} className={`flex min-h-0 shrink-0 flex-col rounded-[1.75rem] px-4 pb-4 pt-4 ${GLASS}`} aria-label="Tonight">
       <h2 className="mb-2 flex min-h-7 shrink-0 items-center gap-2">
         <Moon className="h-4 w-4 shrink-0 text-primary" aria-hidden />
         <span className={`${KIOSK_TEXT.label} truncate text-muted-foreground`}>Tonight</span>
         {until && <span className="ml-auto shrink-0 text-base font-medium text-foreground/80">{until}</span>}
       </h2>
-      <div className="grid min-h-0 flex-1 gap-2" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: "minmax(0, 1fr)" }}>
-        {tiles.map(tile => <TonightTile key={tile.key} tile={tile} onOpen={() => onRead(tile)} />)}
+      <div ref={gridRef} className="grid min-h-0 flex-1 gap-2" style={{
+        gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+        gridTemplateRows: rowSizes ? rowSizes.map(size => `minmax(0, ${Math.max(1, size)}fr)`).join(" ") : undefined,
+        gridAutoRows: "minmax(0, 1fr)",
+      }}>
+        {tiles.map((tile, index) => (
+          <TonightTile
+            key={tile.key}
+            tile={tile}
+            span={index === stretch ? columns - spare + 1 : 1}
+            onOpen={() => onRead(tile)}
+          />
+        ))}
       </div>
     </section>
   );
@@ -341,11 +453,18 @@ function FittedList({ count, pager, PagedList, build }: {
   );
 }
 
-/** The Tonight card's share of the tab: enough for two rows of tiles, leaving the phone numbers most of it. */
-function tonightCardHeight(outer: number, wide: boolean, rest: boolean): number {
+/**
+ * The most the Tonight card may take: at least enough for a few lines in every
+ * tile, plus whatever the phone numbers and instructions don't need at full
+ * row height (`restNeed`), up to about half the tab. On its own it may take
+ * the whole tab (it still stops at what its text needs).
+ */
+function tonightCardHeight(outer: number, wide: boolean, restNeed: number | null): number {
   if (outer <= 0) return 260;
-  if (!rest) return Math.min(outer, wide ? 380 : 460);
-  return Math.max(200, Math.min(wide ? 340 : 400, Math.round(outer * (wide ? 0.4 : 0.34))));
+  if (restNeed === null) return outer;
+  const base = Math.max(236, Math.min(wide ? 340 : 400, Math.round(outer * (wide ? 0.4 : 0.34))));
+  const spare = outer - 12 - restNeed;
+  return Math.max(base, Math.min(spare, Math.round(outer * (wide ? 0.55 : 0.5))));
 }
 
 export function BabysitterTab({ babysitter, kit }: { babysitter: KioskBabysitter; kit: KioskBabysitterKit }) {
@@ -377,7 +496,11 @@ export function BabysitterTab({ babysitter, kit }: { babysitter: KioskBabysitter
   // phone numbers and instructions share what's left, as before.
   const rest = contacts.length > 0 || sections.length > 0;
   const [outerRef, outerHeight] = useBoxHeight();
-  const tonightStyle: React.CSSProperties = { height: tonightCardHeight(outerHeight, wide, rest) };
+  const sideBySide = wide && contacts.length > 0 && sections.length > 0;
+  const restNeed = !rest ? null
+    : sideBySide ? Math.max(cardHeight(contacts.length), cardHeight(sections.length))
+    : (contacts.length ? cardHeight(contacts.length) : 0) + (sections.length ? cardHeight(sections.length) : 0) + (contacts.length && sections.length ? 12 : 0);
+  const tonightMax = tonightCardHeight(outerHeight, wide, restNeed);
   // "Until…" shows once, at the top.
   const restUntil = tonight ? null : until;
 
@@ -403,7 +526,7 @@ export function BabysitterTab({ babysitter, kit }: { babysitter: KioskBabysitter
   const card = `flex min-h-0 flex-col rounded-[1.75rem] px-4 pb-3 pt-4 ${GLASS}`;
   return (
     <div ref={outerRef} className="flex h-full min-h-0 flex-col gap-3">
-      {tonight && <TonightCard tonight={tonight} until={until} GLASS={GLASS} wide={wide} style={tonightStyle} onRead={tile => setTonightOpen({ key: tile.key, title: tile.title, text: tile.text })} />}
+      {tonight && <TonightCard tonight={tonight} until={until} GLASS={GLASS} wide={wide} maxHeight={tonightMax} onRead={tile => setTonightOpen({ key: tile.key, title: tile.title, text: [tile.lead, tile.text].filter(Boolean).join("\n") })} />}
       {rest && (
         <div ref={boxRef} className={`min-h-0 flex-1 gap-3 ${wide && both ? "grid grid-cols-2 grid-rows-1 items-start" : "flex flex-col"}`}>
           {contacts.length > 0 && (
