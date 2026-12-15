@@ -92,12 +92,6 @@ export function heldSpotifyNow<T extends { isPlaying: boolean }>(householdId: nu
   return { ...nowPlaying, isPlaying: hold.playing };
 }
 
-/** Whether music on these rooms was paused here within the hold (anything automatic leaves it alone). */
-export function pausedHereJustNow(householdId: number, roomIds: string[], now = Date.now()): boolean {
-  const entry = sonosHolds.get(householdId);
-  return !!entry && live(entry.hold, now) && !entry.hold.playing && roomIds.some(id => entry.roomIds.includes(id));
-}
-
 export function forgetPlaybackHolds(householdId?: number): void {
   if (householdId === undefined) { sonosHolds.clear(); spotifyHolds.clear(); reported.clear(); return; }
   sonosHolds.delete(householdId);
