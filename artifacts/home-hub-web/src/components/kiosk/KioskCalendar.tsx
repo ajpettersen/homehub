@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Briefcase, CalendarDays, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
+import { Bell, Briefcase, Bus, CalendarDays, Check, ChevronLeft, ChevronRight, Loader2, X } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 import { personVars } from "@/lib/personColors";
 import { CALENDAR_TYPE, SMALLEST_TYPE, WEEK_START_STEP, fitDayRows, shortTime } from "./kioskCalendarFit";
@@ -813,8 +813,67 @@ function DaySheet({ day, week, colors, now, today, shape, tight, kit, onClose }:
 // The tab
 // ---------------------------------------------------------------------------
 
-export function CalendarTab({ calendar, today, now, shape, kit, focusDay = null }: {
+/** Today's reminders and leaving times, for the Calendar tab with no calendar connected. */
+export interface CalendarTodayItems {
+  reminders: Array<{ id: string; title: string; time: string; personName: string | null; personColor: string | null; doneToday: boolean }>;
+  departures: Array<{ id: string; name: string; time: string }>;
+}
+
+const TODAY_ROW = 64;
+
+function hhmmLabel(time: string): string {
+  const [hour, minute] = time.split(":").map(Number);
+  const at = new Date(2000, 0, 1, hour, minute);
+  return shortTime(at);
+}
+
+/**
+ * No calendar connected: instead of one big empty card (family survey, 2026-12-15), today's reminders and
+ * leaving times by time, as many fixed rows as fit, and one quiet line about connecting a calendar.
+ */
+function CalendarEmpty({ items, glass }: { items: CalendarTodayItems | null; glass: string }) {
+  const [ref, size] = useSize<HTMLUListElement>();
+  const rows = [
+    ...(items?.departures ?? []).map(departure => ({ key: `d:${departure.id}`, time: departure.time, title: departure.name, leave: true, who: null as string | null, color: null as string | null, done: false })),
+    ...(items?.reminders ?? []).map(reminder => ({ key: `r:${reminder.id}`, time: reminder.time, title: reminder.title, leave: false, who: reminder.personName, color: reminder.personColor, done: reminder.doneToday })),
+  ].sort((a, b) => a.time.localeCompare(b.time) || a.title.localeCompare(b.title));
+  const fits = size ? Math.max(1, Math.floor(size.height / TODAY_ROW)) : rows.length;
+  const shown = rows.length > fits ? rows.slice(0, fits - 1) : rows;
+  const hidden = rows.length - shown.length;
+  return (
+    <section className={`flex h-full min-h-0 flex-col rounded-[1.75rem] px-6 py-4 ${glass}`}>
+      <h2 className="flex shrink-0 items-center gap-3 text-xl font-semibold" style={{ height: 48 }}>
+        <CalendarDays className="h-6 w-6 shrink-0 text-primary" aria-hidden="true" /> Today
+      </h2>
+      {/* Always there, so its height is measured from the start (useSize measures once it's mounted). */}
+      <ul ref={ref} className="min-h-0 flex-1 overflow-hidden">
+          {rows.length === 0 && <li className="py-2 text-xl text-muted-foreground">No reminders or leaving times today.</li>}
+          {shown.map(row => (
+            <li key={row.key} className={`flex items-center gap-4 border-b border-border/50 ${row.done ? "text-muted-foreground" : ""}`} style={{ height: TODAY_ROW }}>
+              <span className="w-24 shrink-0 text-lg tabular-nums text-muted-foreground">{hhmmLabel(row.time)}</span>
+              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${row.leave ? "bg-sky-500/15 text-sky-700 dark:text-sky-300" : "bg-primary/12 text-primary"}`} aria-hidden="true">
+                {row.leave ? <Bus className="h-5 w-5" /> : row.done ? <Check className="h-5 w-5" /> : <Bell className="h-5 w-5" />}
+              </span>
+              <span className={`min-w-0 flex-1 truncate text-xl ${row.done ? "line-through" : ""}`}>{row.leave ? `Leave: ${row.title}` : row.title}</span>
+              {row.who && (
+                <span className="flex max-w-[30%] shrink-0 items-center gap-2 text-lg text-muted-foreground">
+                  <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: row.color ?? "currentColor" }} aria-hidden="true" />
+                  <span className="truncate">{row.who}</span>
+                </span>
+              )}
+            </li>
+          ))}
+          {hidden > 0 && <li className="flex items-center text-lg text-muted-foreground" style={{ height: TODAY_ROW }}>+{hidden} more today</li>}
+      </ul>
+      <p className="mt-auto shrink-0 truncate pt-2 text-base text-muted-foreground">No calendar is connected yet. A parent can add one in the HomeHub app.</p>
+    </section>
+  );
+}
+
+export function CalendarTab({ calendar, today, now, shape, kit, focusDay = null, todayItems = null }: {
   calendar: KioskCalendar; today: string; now: Date; shape: Shape; kit: CalendarKit;
+  /** Shown in place of the week when no calendar is connected. */
+  todayItems?: CalendarTodayItems | null;
   /** Open on the page with this day (Home's "+N more"); otherwise the usual first page. */
   focusDay?: string | null;
 }) {
@@ -844,11 +903,7 @@ export function CalendarTab({ calendar, today, now, shape, kit, focusDay = null 
   const nothingYet = pending.length > 0 && calendar.events.length === 0;
 
   if (!calendar.configured) {
-    return (
-      <section className={`flex h-full flex-col rounded-[1.75rem] px-6 py-4 ${kit.GLASS}`}>
-        <p className="py-2 text-xl text-muted-foreground">No calendar is connected yet. Ask whoever set up this screen to add one.</p>
-      </section>
-    );
+    return <CalendarEmpty items={todayItems} glass={kit.GLASS} />;
   }
 
   const go = (next: number) => { setOffset(next); setOpenDay(null); };

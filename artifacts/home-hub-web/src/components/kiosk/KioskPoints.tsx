@@ -4,6 +4,7 @@ import { KioskAvatar } from "./KioskAvatar";
 import { GiveStarsButton } from "./GiveStars";
 import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
 import { KidPicture } from "./KidPicture";
+import { routineIcon } from "./routineIcons";
 
 // Chore points on the wall screen: each kid's balance, and asking for a
 // reward. Asking spends nothing: a parent approves or declines it in the
@@ -25,10 +26,13 @@ export interface KioskReward { id: string; title: string; cost: number; icon?: s
 export interface KioskPoints { kids: KioskPointsKid[]; rewards: KioskReward[] }
 
 export const POINTS_BAR_HEIGHT = 64;
-const ROW = 80;
+/** A reward tile (big picture, name, cost, Ask) and the gap under it; the sheet's height is counted in these. */
+const TILE = 196;
+const TILE_GAP = 12;
+const ROW = TILE + TILE_GAP;
+/** A tile's narrowest: four across on the landscape tablet's sheet. */
+const TILE_MIN = 220;
 const PAGER = 72;
-/** Rewards go in two columns once the list is this wide (landscape, laptop, monitor). */
-const TWO_COLUMNS = 840;
 /** The sheet's padding, title row and "to spend" line around the rewards, plus room for an error line. */
 const PICK_CHROME = { compact: 148 + 40, normal: 172 + 40 };
 const CONFIRM_MS = 4_000;
@@ -96,6 +100,11 @@ export interface PointsBarGive { pinSet: boolean; compact: boolean; onGiven: () 
 /** What the Give stars button takes on the line. */
 const GIVE_WIDTH = 64;
 
+/** The picture of the reward a kid is saving for (the gift when the reward isn't in the list). */
+function goalIcon(kid: KioskPointsKid, rewards: KioskReward[]): string {
+  return rewards.find(reward => reward.id === kid.goal?.rewardId)?.icon ?? "gift";
+}
+
 export function PointsBar({ points, onOpen, give }: { points: KioskPoints; onOpen: (memberId?: string) => void; give?: PointsBarGive }) {
   // Kids that don't fit wrap onto a hidden second line (never one cut in
   // half), and a "+N" button says so and opens the sheet that lists everyone.
@@ -150,12 +159,16 @@ export function PointsBar({ points, onOpen, give }: { points: KioskPoints; onOpe
             <KidDot kid={kid} size="h-9 w-9 text-sm" />
             <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />
             {kid.balance.toLocaleString()}
-            {kid.goal && (
-              <span className="ml-1 flex items-center gap-1">
-                <Gift className={`h-4 w-4 ${goalProgress(kid) >= 1 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-300"}`} aria-hidden="true" />
-                <GoalBar kid={kid} className="h-2 w-12" />
-              </span>
-            )}
+            {kid.goal && (() => {
+              // The goal on the line (family survey, 2026-12-15): its picture and how far along, green once it's reached.
+              const GoalIcon = routineIcon(goalIcon(kid, points.rewards));
+              return (
+                <span className="ml-1 flex items-center gap-1.5">
+                  <GoalIcon className={`h-5 w-5 ${goalProgress(kid) >= 1 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-300"}`} aria-hidden="true" />
+                  <GoalBar kid={kid} className="h-2.5 w-16" />
+                </span>
+              );
+            })()}
           </button>
         ))}
       </div>
@@ -308,10 +321,10 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
     return () => window.clearTimeout(timer);
   }, [confirming]);
 
-  const cols = width >= TWO_COLUMNS ? 2 : 1;
+  const cols = Math.max(1, Math.min(4, Math.floor((width + TILE_GAP) / (TILE_MIN + TILE_GAP))));
   const rowsNeeded = Math.max(1, Math.ceil(rewards.length / cols));
   useEffect(() => { if (width > 0) onRows(rowsNeeded); }, [width, rowsNeeded, onRows]);
-  const fitsAll = height === 0 || Math.ceil(rewards.length / cols) * ROW <= height;
+  const fitsAll = height === 0 || Math.ceil(rewards.length / cols) * ROW - TILE_GAP <= height;
   const perPage = fitsAll ? Math.max(1, rewards.length) : Math.max(1, Math.floor((height - PAGER) / ROW)) * cols;
   const pages = Math.max(1, Math.ceil(rewards.length / perPage));
   const shown = Math.min(page, pages - 1);
@@ -372,37 +385,39 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
       })()}
       {error && <p role="alert" className="mb-2 shrink-0 truncate text-lg font-semibold text-destructive">{error}</p>}
       <div ref={ref} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <ul className="grid min-h-0 flex-1 content-start gap-x-10 overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: ROW }}>
-          {visible.map((reward, index) => {
+        <ul className="grid min-h-0 flex-1 content-start overflow-hidden" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: TILE, gap: TILE_GAP }}>
+          {visible.map(reward => {
             const short = reward.cost - kid.available;
             const canAsk = short <= 0;
             const isConfirming = confirming === reward.id;
-            const lastRow = index >= visible.length - (visible.length % cols || cols);
+            // A tile a kid who can't read yet can still pick: the picture big, what it costs in stars beside the button.
             return (
-              <li key={reward.id} className={`flex min-w-0 items-center gap-4 ${lastRow ? "" : "border-b border-border/60"}`}>
-                <KidPicture icon={reward.icon ?? "gift"} tone="amber" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-xl">{reward.title}</p>
-                  <p className="text-lg tabular-nums text-muted-foreground">{pts(reward.cost)}</p>
-                </div>
-                {canAsk ? (
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => void ask(reward)}
-                    aria-label={isConfirming ? `Confirm asking for ${reward.title}` : `Ask for ${reward.title}`}
-                    className={`flex min-h-14 shrink-0 items-center gap-2 rounded-full px-5 text-base font-semibold transition-colors ${isConfirming
-                      ? "bg-amber-500 text-white shadow-md shadow-amber-500/30"
-                      : "border-2 border-amber-500/50 text-amber-800 active:bg-amber-500/10 dark:text-amber-300"}`}
-                  >
-                    {saving && isConfirming ? <Loader2 className="h-6 w-6 animate-spin" /> : <Gift className="h-6 w-6" />}
-                    {isConfirming ? "Tap to ask" : "Ask"}
-                  </button>
-                ) : (
-                  <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-muted px-4 py-2 text-lg font-semibold tabular-nums text-muted-foreground" aria-label={`${pts(short)} to go`}>
-                    <Star className="h-4 w-4 text-amber-500" aria-hidden="true" />{short.toLocaleString()} to go
+              <li key={reward.id} className={`flex min-w-0 flex-col items-center gap-2 rounded-3xl border-2 px-3 py-3 ${canAsk ? "border-amber-400/60 bg-amber-50/70 dark:bg-amber-500/10" : "border-border/60 bg-background/50"}`}>
+                <KidPicture icon={reward.icon ?? "gift"} tone="amber" size="xl" />
+                <p className="w-full truncate text-center text-lg font-semibold leading-7">{reward.title}</p>
+                <div className="flex w-full min-w-0 items-center gap-2">
+                  <span className="flex shrink-0 items-center gap-1 text-lg font-semibold tabular-nums" aria-label={pts(reward.cost)}>
+                    <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />{reward.cost.toLocaleString()}
                   </span>
-                )}
+                  {canAsk ? (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void ask(reward)}
+                      aria-label={isConfirming ? `Confirm asking for ${reward.title}` : `Ask for ${reward.title}`}
+                      className={`flex h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-base font-semibold transition-colors ${isConfirming
+                        ? "bg-amber-500 text-white shadow-md shadow-amber-500/30"
+                        : "border-2 border-amber-500/50 text-amber-800 active:bg-amber-500/10 dark:text-amber-300"}`}
+                    >
+                      {saving && isConfirming ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : <Gift className="h-5 w-5 shrink-0" />}
+                      <span className="truncate">{isConfirming ? "Tap to ask" : "Ask"}</span>
+                    </button>
+                  ) : (
+                    <span className="flex h-12 min-w-0 flex-1 items-center justify-center rounded-full bg-muted px-3 text-base font-semibold tabular-nums text-muted-foreground" aria-label={`${pts(short)} to go`}>
+                      <span className="truncate">{short.toLocaleString()} to go</span>
+                    </span>
+                  )}
+                </div>
               </li>
             );
           })}
