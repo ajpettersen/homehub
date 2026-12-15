@@ -26,7 +26,7 @@ const COPY = {
   },
   kids: {
     title: "Set up chores for every kid at once",
-    body: "Pick each kid's age and what they can do. Get chores, points and routines to look over and add at once.",
+    body: "Pick each kid's age and what they can do. Get chores, stars and routines to look over and add at once.",
   },
 };
 

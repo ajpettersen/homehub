@@ -22,6 +22,8 @@ import {
   takeBackChorePoints,
 } from "../src/lib/chorePoints";
 
+import { completeChoreTx } from "../src/routes/chores";
+
 class Rollback extends Error {}
 
 // Pure parsing first.
@@ -49,6 +51,11 @@ const migration0064 = await readFile(
 // 0093 adds kids' routines and their column on the ledger; the schema code expects it.
 const migration0093 = await readFile(
   path.resolve(process.cwd(), "../../lib/db/migrations/0093_kid_routines.sql"),
+  "utf8",
+);
+// 0126 adds chores' start dates.
+const migration0126 = await readFile(
+  path.resolve(process.cwd(), "../../lib/db/migrations/0126_chore_start_date.sql"),
   "utf8",
 );
 // 0077 adds the up-for-grabs columns to chores.
@@ -106,6 +113,7 @@ try {
     await tx.execute(sql.raw(migration0064));
     await tx.execute(sql.raw(migration0077));
     await tx.execute(sql.raw(migration0093));
+    await tx.execute(sql.raw(migration0126));
 
     const H = 1;
     const SAM = 1;
@@ -118,7 +126,20 @@ try {
       return chore;
     }
 
-    // ── Chore points: earned once per completion ──────────────────────────
+    // ── A chore that hasn't started can't be checked off (0126) ───────────
+    const [piano] = await tx.insert(choresTable).values({
+      title: "Piano", assigneeId: SAM, propertyId: 1, points: 7, frequency: "daily",
+      dueDate: "2026-12-14", startDate: "2026-12-14",
+    }).returning();
+    const early = await completeChoreTx(piano.id, { householdId: H, propertyIds: [1] }, "Sam", null, "2026-12-13", tx);
+    assert.deepEqual(early, { kind: "conflict", error: "That chore hasn't started yet" });
+    assert.equal(await balanceOf(tx, H, SAM), 0, "no stars before it starts");
+    const onTime = await completeChoreTx(piano.id, { householdId: H, propertyIds: [1] }, "Sam", null, "2026-12-14", tx);
+    assert.equal(onTime.kind, "ok");
+    assert.equal(onTime.kind === "ok" && onTime.pointsEarned, 7);
+    await tx.execute(sql.raw(`DELETE FROM point_transactions WHERE chore_id = ${piano.id}; DELETE FROM chores WHERE id = ${piano.id}`));
+
+        // ── Chore points: earned once per completion ──────────────────────────
     const [dishes] = await tx.insert(choresTable).values({
       title: "Dishes", assigneeId: SAM, propertyId: 1, points: 10,
     }).returning();

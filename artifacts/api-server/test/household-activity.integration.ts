@@ -16,7 +16,7 @@ assert.equal(text("grocery.added", 1, "Milk", "Groceries"), "added “Milk” to
 assert.equal(text("grocery.added", 1, "Milk"), "added “Milk” to the grocery list");
 assert.equal(text("chore.done", 1, "Feed the dog"), "did “Feed the dog”");
 assert.equal(text("chore.done", 1, "Feed the dog", "at the wall screen"), "did “Feed the dog” · at the wall screen");
-assert.equal(text("points.given", 10, "Helped a neighbor", null, "Brody"), "gave Brody 10 points for “Helped a neighbor”");
+assert.equal(text("points.given", 10, "Helped a neighbor", null, "Brody"), "gave Brody 10 stars for “Helped a neighbor”");
 assert.equal(text("wallet.added", 500, "Birthday", null, "Brody"), "added $5 to Brody's wallet · Birthday");
 assert.equal(text("wallet.taken", 250, null, null, "Ava"), "took $2.50 from Ava's wallet");
 assert.equal(text("meal.planned", 4), "made 4 changes to the meal plan");

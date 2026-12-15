@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Backpack, Bell, Bus, Check, ChevronRight, Clock, Coffee, House, PartyPopper, Sandwich, Sun } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
 import { PersonAvatar } from "@/components/PersonAvatar";
+import { StarBadge } from "./StarBadge";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { SportsNewsButton } from "./KioskSportsNews";
 import { RoutineSteps, type KioskRoutine, type KioskRoutines } from "./KioskRoutines";
@@ -191,8 +192,8 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
           {now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "")}
         </span>,
       )}
-      {/* The reward for finishing: only once every morning routine is done. */}
-      {allDone && <SportsNewsButton glass={glass} label={wide ? "Sports news" : "News"} autoOpen={props.popupsBlocked ? null : today} />}
+      {/* Always there while Settings' Sports switch is on; opens on a tap (owner, 2026-12-15: no longer a reward, no pop-up). */}
+      <SportsNewsButton glass={glass} label={wide ? "Sports news" : "News"} />
       <button type="button" onClick={onHome} style={{ minHeight: KIOSK_TAP }} aria-label="Home: leave School morning for today"
         className={`flex shrink-0 items-center gap-2 rounded-2xl px-5 active:scale-[0.98] ${glass} ${KIOSK_TEXT.button}`}>
         <House className="h-5 w-5" /> Home
@@ -274,8 +275,9 @@ function MorningCountdown({ morning, glass, compact, narrow, height }: { morning
         </p>
         <p className={`mt-1 flex min-w-0 items-center gap-2 truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>
           {people.slice(0, 4).map(person => (
-            <span key={person.name} className="flex shrink-0 items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: personStyle(person.color).backgroundColor }} aria-hidden />{person.name}
+            // A narrow card shortens the names ("Maximilian-Al…") rather than cutting the last one off at the edge.
+            <span key={person.name} className="flex min-w-0 items-center gap-1.5">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: personStyle(person.color).backgroundColor }} aria-hidden /><span className="min-w-0 truncate">{person.name}</span>
             </span>
           ))}
           {later && <span className="min-w-0 truncate">{people.length ? "· " : ""}Then {later.name} {clockText(later.time)}</span>}
@@ -386,6 +388,7 @@ function KidColumn({ name, color, routine, info, state, sharedTier, onTier, room
         </span>
         {departure && <span className={`flex shrink-0 items-center gap-1 text-muted-foreground ${KIOSK_TEXT.meta}`}><Bus className="h-4 w-4" aria-hidden />{clockText(departure.time)}</span>}
         {routine && !departure && <span className={`shrink-0 text-muted-foreground ${KIOSK_TEXT.meta}`}>{doneCount}/{steps.length}</span>}
+        {routine && state === "going" && <StarBadge stars={routine.points} size="sm" />}
       </div>
       {/* The body takes its natural height; when the column is capped by its row, the overflow is what the step-down measures. */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

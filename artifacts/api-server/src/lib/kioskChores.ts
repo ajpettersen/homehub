@@ -18,6 +18,7 @@ import { choresTable } from "@workspace/db";
 export function choreOnScreenBy(today: string): SQL {
   return and(
     eq(choresTable.upForGrabs, false),
+    choreStartedBy(today),
     or(
       isNull(choresTable.dueDate),
       lte(choresTable.dueDate, today),
@@ -39,8 +40,23 @@ export function choreLeftToday(today: string): SQL {
   return and(
     eq(choresTable.upForGrabs, false),
     ne(choresTable.status, "pending"),
+    choreStartedBy(today),
     or(isNull(choresTable.dueDate), lte(choresTable.dueDate, today)),
   )!;
+}
+
+/**
+ * A chore with a start date (migration 0126) doesn't exist yet for the wall
+ * screen, voice or "left today" until that day: no start date means started.
+ * markChoreComplete refuses it the same way (`choreNotStartedYet`).
+ */
+export function choreStartedBy(today: string): SQL {
+  return or(isNull(choresTable.startDate), lte(choresTable.startDate, today))!;
+}
+
+/** Whether a chore's start date is still to come on `today` (both "YYYY-MM-DD"). */
+export function choreNotStartedYet(chore: { startDate: string | null }, today: string): boolean {
+  return chore.startDate != null && chore.startDate > today;
 }
 
 /** Soonest due first; chores with no date after the dated ones. */

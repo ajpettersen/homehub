@@ -14,6 +14,8 @@ export const choresTable = pgTable(
     propertyId: integer("property_id").notNull().references(() => propertiesTable.id, { onDelete: "cascade" }),
     frequency: text("frequency").notNull().default("weekly"), // daily | weekly | biweekly | monthly | custom
     dueDate: date("due_date", { mode: "string" }),
+    /** Migration 0126: not on the screen, read out or checked off before this day (household's local date). Null: started. */
+    startDate: date("start_date", { mode: "string" }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     completedBy: text("completed_by"),
     points: integer("points").notNull().default(10),

@@ -4,11 +4,17 @@ import { presetFor, themeBackdropStyle, presetStyle } from "@/lib/kioskBackgroun
 import { themeById } from "@/lib/themes";
 import type { KioskSummary } from "./kioskTypes";
 
-/** The house photo or a preset, covering the whole screen behind everything. */
-export function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary; isDay: boolean; calm: boolean; now: Date }) {
+/** Whether the screen shows the household's own photo (then the cards are more see-through, lib/kioskGlass.ts). */
+export function backdropIsPhoto(summary: Pick<KioskSummary, "background" | "photoVersion">): boolean {
   // No choice saved (or a photo that's gone): the household theme's own background.
   const background = summary.background ?? (summary.photoVersion ? "photo" : "theme");
-  const usePhoto = background === "photo" && !!summary.photoVersion;
+  return background === "photo" && !!summary.photoVersion;
+}
+
+/** The house photo or a preset, covering the whole screen behind everything. */
+export function Backdrop({ summary, isDay, calm, now }: { summary: KioskSummary; isDay: boolean; calm: boolean; now: Date }) {
+  const background = summary.background ?? (summary.photoVersion ? "photo" : "theme");
+  const usePhoto = backdropIsPhoto(summary);
   const themed = !usePhoto && (background === "theme" || background === "photo");
   return (
     <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden" aria-hidden="true">

@@ -17,6 +17,10 @@ export interface Chore {
   propertyName: string;
   frequency: ChoreFrequency;
   dueDate?: Date | null;
+  /** Not on the wall screen, read out or checked off before this day (migration 0126). */
+  startDate?: Date | null;
+  /** The start date is still to come. */
+  notStarted?: boolean;
   completedAt?: Date | null;
   completedBy?: string | null;
   completionNote?: string | null;

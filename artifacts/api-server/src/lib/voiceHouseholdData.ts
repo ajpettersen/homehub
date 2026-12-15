@@ -22,6 +22,7 @@ import { screenBoard } from "./kioskNotes";
 import { kioskPoints } from "./chorePoints";
 import { kioskRoutines } from "./kidRoutines";
 import { loadHatchAccount } from "./hatchCredentials";
+import { loadHatchLightOwners } from "./hatchLightOwners";
 import { getHatchSnapshot, hatchFailuresOnly } from "./hatchClient";
 import { logger } from "./logger";
 import { houseProjectsForVoice } from "./houseProjects";
@@ -180,8 +181,10 @@ async function hatchAlarms(scope: KioskScope) {
   if (!found) return formatHatchAlarms(null);
   const snapshot = await within(getHatchSnapshot(found.account, hatchFailuresOnly(logger)), HATCH_WAIT_MS, null).catch(() => null);
   if (!snapshot) return formatHatchAlarms("unavailable");
+  // Whose light, when a parent said (Kids → Alarms): "Daphne's light" reads better than "My Restore".
+  const owners = await loadHatchLightOwners(scope.householdId).catch(() => new Map<string, { name: string }>());
   return formatHatchAlarms(snapshot.devices.map(device => ({
-    name: device.name,
+    name: owners.get(device.id) ? `${owners.get(device.id)!.name.trim().split(/\s+/)[0]}'s light` : device.name,
     alarms: device.alarms.map(alarm => ({ kind: alarm.kind, name: alarm.name, enabled: alarm.enabled, wakeTime: alarm.wakeTime, days: alarm.days })),
   })));
 }

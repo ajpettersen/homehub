@@ -408,7 +408,7 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
   switch (action.topic) {
     case "points": {
       const found = await kioskPoints(scope.householdId).catch(() => null);
-      return found ? pointsReply(found.kids, action.person ?? null) : "Sorry, I couldn't check points just now.";
+      return found ? pointsReply(found.kids, action.person ?? null) : "Sorry, I couldn't check stars just now.";
     }
     case "fantasy":
       return fantasySpokenReply(await loadKioskFantasy(scope.householdId).catch(() => null), action.person ?? null);
@@ -575,7 +575,7 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
   if (chore.status === "pending") {
     return { ok: false as const, reply: `${chore.title} is already waiting for a parent to approve it.` };
   }
-  const result = await markChoreComplete(chore.id, scope, chore.assigneeName ?? "Wall screen", null);
+  const result = await markChoreComplete(chore.id, scope, chore.assigneeName ?? "Wall screen", null, "assignee", today);
   if (result.kind === "missing") return { ok: false as const, reply: `${chore.title} is already done.` };
   if (result.kind === "conflict") {
     return {

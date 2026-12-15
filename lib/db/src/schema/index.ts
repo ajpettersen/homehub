@@ -43,6 +43,7 @@ export * from "./oneTimeCleanups";
 export * from "./chatAttachmentBlobs";
 export * from "./kioskPhotos";
 export * from "./hatchConnections";
+export * from "./hatchLightOwners";
 export * from "./spotifyConnections";
 export * from "./honeywellConnections";
 export * from "./ecobeeConnections";

@@ -142,7 +142,7 @@ export function ChoresReview({ chores, setChores, routines, setRoutines, kids, t
                 detail={[
                   CHORE_FREQUENCY_LABEL[chore.frequency],
                   chore.frequency === "daily" ? null : `first ${dayLabel(chore.dueDate, today)}`,
-                  chore.points ? `${chore.points} pts` : null,
+                  chore.points ? `${chore.points} ★` : null,
                   chore.rewardCents ? money(chore.rewardCents) : null,
                 ].filter(Boolean).join(" · ")}
                 editor={(
@@ -156,7 +156,7 @@ export function ChoresReview({ chores, setChores, routines, setRoutines, kids, t
                           {Object.entries(CHORE_FREQUENCY_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                         </select>
                       </label>
-                      <label className={fieldLabel}>Points
+                      <label className={fieldLabel}>Stars
                         <input type="number" inputMode="numeric" min={0} max={1000} value={chore.points}
                           onChange={event => change(chore.key, { points: Math.max(0, Math.min(1000, Math.round(Number(event.target.value) || 0))) })} className={`${inputClass} mt-1`} />
                       </label>

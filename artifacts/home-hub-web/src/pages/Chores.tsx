@@ -27,7 +27,7 @@ import { TabSection } from "@/components/settings/TabSection";
 import { Link, useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
 import { KidsPoints } from "@/components/kids/KidsPoints";
-import { addDays, isToday, parseISO } from "date-fns";
+import { addDays, differenceInCalendarDays, isToday, parseISO } from "date-fns";
 import { formatDateOnly, getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { PersonAvatar } from "@/components/PersonAvatar";
 
@@ -48,6 +48,18 @@ const FREQUENCIES: { value: Frequency; label: string }[] = [
 // tomorrow during US evenings; compare against the viewer's local day instead.
 function isChoreOverdue(chore: { completedAt?: string | null; dueDate?: string | null }): boolean {
   return !chore.completedAt && !!chore.dueDate && chore.dueDate < getLocalDateOnly();
+}
+
+/** A start date still to come, by the viewer's own day (migration 0126). */
+function choreNotStarted(chore: { startDate?: string | null }): boolean {
+  return !!chore.startDate && chore.startDate > getLocalDateOnly();
+}
+
+/** "Starts Fri" within the week, else "Starts Jan 9". */
+function startsLabel(startDate: string): string {
+  const days = differenceInCalendarDays(parseISO(startDate), new Date());
+  if (days === 1) return "Starts tomorrow";
+  return `Starts ${formatDateOnly(startDate, days < 7 ? "EEE" : "MMM d")}`;
 }
 
 function formatMoney(cents: number) {
@@ -88,7 +100,8 @@ function ChoreCard({
   const [pickedDate, setPickedDate] = useState(chore.dueDate ?? getLocalDateOnly());
   const isDone = chore.status === "approved";
   const isPending = chore.status === "pending";
-  const overdue = chore.status === "open" && isChoreOverdue(chore);
+  const notStarted = chore.status === "open" && !chore.completedAt && choreNotStarted(chore);
+  const overdue = chore.status === "open" && !notStarted && isChoreOverdue(chore);
   const dueToday = chore.status === "open" && chore.dueDate && isToday(parseISO(chore.dueDate));
   const hasReward = chore.rewardCents > 0;
   const [editingPoints, setEditingPoints] = useState(false);
@@ -139,7 +152,13 @@ function ChoreCard({
               <Gift className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
             </div>
           )}
-          {!chore.upForGrabs && !isDone && !isPending && (
+          {notStarted && !chore.upForGrabs && (
+            // Not anyone's job yet: nothing to check off until it starts.
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 border-dashed border-muted-foreground/30 flex items-center justify-center text-muted-foreground" title="Coming up" role="img" aria-label="Coming up">
+              <CalendarClock className="w-4 h-4" aria-hidden="true" />
+            </div>
+          )}
+          {!chore.upForGrabs && !notStarted && !isDone && !isPending && (
             <button
               onClick={onComplete}
               disabled={updating}
@@ -206,7 +225,13 @@ function ChoreCard({
 
           <div className="flex flex-wrap items-center gap-3 mt-1.5 text-sm text-muted-foreground font-medium">
             <span className="bg-muted px-2 py-0.5 rounded-md text-xs">{FREQUENCIES.find(f => f.value === chore.frequency)?.label ?? chore.frequency}</span>
-            {chore.dueDate && (
+            {notStarted && chore.startDate && (
+              <span className="flex items-center gap-1.5">
+                <CalendarClock className="w-3.5 h-3.5" />
+                Coming up · {startsLabel(chore.startDate)}
+              </span>
+            )}
+            {chore.dueDate && !(notStarted && chore.frequency !== "once") && (
               <span className={`flex items-center gap-1.5 ${overdue ? "text-destructive font-bold" : dueToday ? "text-accent-foreground font-bold" : ""}`}>
                 <CalendarClock className="w-3.5 h-3.5" />
                 {overdue
@@ -235,7 +260,7 @@ function ChoreCard({
               >
                 <input
                   autoFocus
-                  aria-label={`Points for ${chore.title}`}
+                  aria-label={`Stars for ${chore.title}`}
                   type="number"
                   min="0"
                   max="1000"
@@ -244,7 +269,7 @@ function ChoreCard({
                   onChange={e => setPointsDraft(e.target.value)}
                   className="w-20 min-h-11 rounded-lg border-2 border-border bg-background px-2 text-sm font-bold focus:outline-none focus:border-primary"
                 />
-                <button type="submit" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-primary text-primary-foreground" aria-label="Save points"><Check className="w-4 h-4" /></button>
+                <button type="submit" className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-primary text-primary-foreground" aria-label="Save stars"><Check className="w-4 h-4" /></button>
                 <button type="button" onClick={() => { setEditingPoints(false); setPointsDraft(String(chore.points)); }} className="min-h-11 min-w-11 flex items-center justify-center rounded-lg bg-muted text-foreground" aria-label="Cancel"><X className="w-4 h-4" /></button>
               </form>
             ) : isParent && chore.status === "open" ? (
@@ -252,14 +277,14 @@ function ChoreCard({
                 type="button"
                 onClick={() => { setPointsDraft(String(chore.points)); setEditingPoints(true); }}
                 className="relative inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-xs font-bold shadow-sm hover:ring-2 hover:ring-amber-400/50 transition-shadow after:absolute after:inset-x-0 after:-inset-y-2.5 after:content-['']"
-                aria-label={`${chore.points} points. Change points for ${chore.title}`}
-                title="Change points"
+                aria-label={`${chore.points} stars. Change stars for ${chore.title}`}
+                title="Change stars"
               >
-                <Star className="w-3.5 h-3.5" /> {chore.points} pts
+                <Star className="w-3.5 h-3.5" aria-hidden="true" /> {chore.points}
               </button>
             ) : chore.points > 0 ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-xs font-bold shadow-sm">
-                <Star className="w-3.5 h-3.5" /> {chore.points} pts
+                <Star className="w-3.5 h-3.5" aria-hidden="true" /> {chore.points}<span className="sr-only"> stars</span>
               </span>
             ) : null}
             {hasReward && (
@@ -403,6 +428,7 @@ function ChoreForm({
   const [assigneeId, setAssigneeId] = useState(initial?.upForGrabs ? UP_FOR_GRABS : initial?.assigneeId ?? presetAssigneeId ?? "");
   const [grabLimit, setGrabLimit] = useState(initial?.grabLimit ?? 1);
   const [dueDate, setDueDate] = useState(initial?.dueDate ?? "");
+  const [startDate, setStartDate] = useState(initial?.startDate ?? "");
   const [rewardAmount, setRewardAmount] = useState(initial && initial.rewardCents > 0 ? (initial.rewardCents / 100).toFixed(2) : "");
   const [pointsAmount, setPointsAmount] = useState(String(initial?.points ?? 10));
   const [bundleItems, setBundleItems] = useState<string[]>(initial?.bundleItems ?? []);
@@ -453,6 +479,10 @@ function ChoreForm({
       setFormError("Pick the day it's due.");
       return;
     }
+    if (frequency === "once" && startDate && dueDate && dueDate < startDate) {
+      setFormError("The due day can't be before it starts.");
+      return;
+    }
 
     onSubmit({
       title: title.trim(),
@@ -464,6 +494,8 @@ function ChoreForm({
           ? { assignToAllKids: true }
           : { assigneeId: assigneeId || null, ...(initial?.upForGrabs ? { upForGrabs: false } : {}) }),
       dueDate: dueDate || null,
+      // When it starts is a parent's call (the server checks too).
+      ...(isParent ? { startDate: startDate || null } : {}),
       // Only a parent sets what a chore is worth; others leave it as it was.
       ...(isParent || !editing ? { points: Math.min(1000, Math.max(0, Math.round(Number(pointsAmount) || 0))) } : {}),
       rewardCents,
@@ -653,10 +685,39 @@ function ChoreForm({
             </p>
           </div>
 
+          {/* Start date: parents only; a chore stays off the wall screen until then */}
+          {isParent ? (
+            <div>
+              <label htmlFor="chore-starts" className={fieldLabel}>Starts (optional)</label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="chore-starts"
+                  type="date"
+                  value={startDate}
+                  min={editing ? undefined : getLocalDateOnly()}
+                  onChange={e => setStartDate(e.target.value)}
+                  className={`${fieldInput} sm:max-w-[14rem]`}
+                />
+                {startDate && (
+                  <button type="button" onClick={() => setStartDate("")} className="min-h-11 px-3 rounded-xl text-sm font-bold text-muted-foreground hover:bg-muted">
+                    Clear
+                  </button>
+                )}
+              </div>
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                {startDate
+                  ? "Not on the wall screen and can't be checked off until then."
+                  : "Leave empty to start now."}
+              </p>
+            </div>
+          ) : initial?.startDate && choreNotStarted(initial) ? (
+            <p className="text-sm text-muted-foreground">{startsLabel(initial.startDate)}. Only a parent changes when it starts.</p>
+          ) : null}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
           {/* Points */}
           <div>
-            <label htmlFor="chore-points" className={fieldLabel}>Points</label>
+            <label htmlFor="chore-points" className={fieldLabel}>Stars</label>
             <div className="relative">
               <Star className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-amber-500" aria-hidden="true" />
               <input
@@ -672,7 +733,7 @@ function ChoreForm({
                 className="w-full bg-background border-2 border-border rounded-xl pl-9 pr-4 py-3 min-h-11 font-medium focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/10 transition-all disabled:opacity-60"
               />
             </div>
-            <p className="mt-1.5 text-xs text-muted-foreground">{editing && !isParent ? "Only a parent changes points." : !assigneeId ? "Go to the kid it's assigned to." : isPaid ? "Earned when you approve it." : "Earned when it's checked off."}</p>
+            <p className="mt-1.5 text-xs text-muted-foreground">{editing && !isParent ? "Only a parent changes stars." : !assigneeId ? "Go to the kid it's assigned to." : isPaid ? "Earned when you approve it." : "Earned when it's checked off."}</p>
           </div>
 
           {/* Reward */}
@@ -934,7 +995,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       { id, data: { points } },
       {
         onSuccess: invalidateChores,
-        onError: () => setActionErrors(prev => ({ ...prev, [id]: "Failed to update points. Please try again." }))
+        onError: () => setActionErrors(prev => ({ ...prev, [id]: "Failed to update stars. Please try again." }))
       }
     );
   };
@@ -1061,14 +1122,14 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       <div className={`flex flex-col sm:flex-row justify-between gap-4 ${isEmbedded ? "sm:items-center" : "sm:items-end"}`}>
         {isEmbedded ? (
           <Link href="/kids?view=points" className="inline-flex min-h-11 items-center gap-1.5 self-start text-sm font-semibold text-primary hover:underline sm:self-auto">
-            Points, wallet, routines and alarms <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            Stars, wallet, routines and alarms <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         ) : <div>
           <h1 className="font-serif text-4xl font-bold text-foreground flex items-center gap-3">
             <Smile className="w-8 h-8 text-foreground" aria-hidden="true" />
             Kids
           </h1>
-          <p className="text-muted-foreground mt-2 text-lg">Chores, points, allowance, routines and wake-up alarms.</p>
+          <p className="text-muted-foreground mt-2 text-lg">Chores, stars, allowance, routines and wake-up alarms.</p>
         </div>}
         {view === "chores" && (
           <div className="flex flex-wrap gap-2">
@@ -1091,7 +1152,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       {!isEmbedded && <div role="tablist" aria-label="Kids sections" className="grid grid-cols-5 gap-1 rounded-2xl bg-muted/60 p-1">
         {([
           { id: "chores", label: "Chores", Icon: ListChecks },
-          { id: "points", label: "Points", Icon: Star },
+          { id: "points", label: "Stars", Icon: Star },
           { id: "wallet", label: "Wallet", Icon: Wallet },
           { id: "routines", label: "Routines", Icon: ListOrdered },
           { id: "alarms", label: "Alarms", Icon: AlarmClock },

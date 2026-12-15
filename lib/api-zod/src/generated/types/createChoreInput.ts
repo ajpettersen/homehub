@@ -13,6 +13,8 @@ export interface CreateChoreInput {
   propertyId: string;
   frequency: CreateChoreInputFrequency;
   dueDate?: Date | null;
+  /** Parent only. Not on the wall screen, read out or checked off before this day; a repeating chore's first occurrence is this day. */
+  startDate?: Date | null;
   points?: number;
   /** @minimum 0 */
   rewardCents?: number;

@@ -148,6 +148,7 @@ function TakeoverView({ active, compact, onClose: close }: { active: ActiveDepar
       aria-modal="true"
       aria-label={`${active.departure.name} countdown. Tap to close.`}
       onClick={onClose}
+      data-kiosk-overlay
       className={`fixed inset-0 z-[45] flex cursor-pointer flex-col items-center justify-center overflow-hidden px-8 text-center backdrop-blur-2xl ${
         urgent ? "bg-amber-100/95 text-amber-950 dark:bg-amber-950/95 dark:text-amber-50" : "bg-background/92 text-foreground"} ${compact ? "gap-2" : "gap-5"}`}
     >

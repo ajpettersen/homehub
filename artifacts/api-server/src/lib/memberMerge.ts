@@ -100,6 +100,8 @@ const REFS: Ref[] = [
   { key: "parentAlerts", label: "Phone alert settings", table: "parent_alert_settings", column: "member_id", sameAs: "household_id", scope: true },
   // A photo avatar moves with the person; if the kept copy has its own, the old copy's is dropped (migration 0124).
   { key: "avatar", label: "Photo", table: "member_avatars", column: "family_member_id", sameAs: "household_id", scope: true },
+  // Whose Hatch light (migration 0127): each light keeps one owner, so lights just move to the kept copy.
+  { key: "hatchLights", label: "Hatch lights", table: "hatch_light_owners", column: "family_member_id", scope: true },
 ];
 const KNOWN = new Set(REFS.map(ref => `${ref.table}.${ref.column}`));
 

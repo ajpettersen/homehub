@@ -120,6 +120,42 @@ export function playHeardCue(): void {
   soundFor(HEARD_CUE_MS + 300);
 }
 export const HEARD_CUE_MS = 150;
+
+/**
+ * "Everyone's ready!" (components/kiosk/KioskReadyCelebration.tsx): a short,
+ * bright fanfare, about 1.4 s. A rising major arpeggio and a held chord,
+ * triangle waves at a moderate level, synthesized here (no files). The caller
+ * keeps it out of quiet hours (10 PM–6 AM); it counts as the screen's own
+ * sound, so the wake listener ignores it. Silent while sound is locked.
+ */
+export function playFanfare(): void {
+  const ctx = audioContext();
+  if (!ctx || ctx.state !== "running") return;
+  const start = ctx.currentTime + 0.02;
+  const notes: Array<{ f: number; at: number; len: number }> = [
+    { f: 523.25, at: 0, len: 0.16 },    // C5
+    { f: 659.25, at: 0.14, len: 0.16 }, // E5
+    { f: 783.99, at: 0.28, len: 0.16 }, // G5
+    // The held chord: C6 over E5 and G5.
+    { f: 1046.5, at: 0.44, len: 0.9 },
+    { f: 783.99, at: 0.44, len: 0.9 },
+    { f: 659.25, at: 0.44, len: 0.9 },
+  ];
+  for (const note of notes) {
+    const oscillator = ctx.createOscillator();
+    const gain = ctx.createGain();
+    oscillator.type = "triangle";
+    oscillator.frequency.value = note.f;
+    const at = start + note.at;
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.18, at + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + note.len);
+    oscillator.connect(gain).connect(ctx.destination);
+    oscillator.start(at);
+    oscillator.stop(at + note.len + 0.02);
+  }
+  soundFor(1_400 + 300);
+}
 /** Audio-clock time the "got it" note has faded out; a reply starts no sooner. */
 let heardCueEndsAt = 0;
 
