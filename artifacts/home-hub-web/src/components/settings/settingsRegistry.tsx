@@ -21,6 +21,7 @@ import { WallScreenPlaylistTags } from "@/components/settings/WallScreenPlaylist
 import { WallScreenSonosSection } from "@/components/settings/WallScreenSonosSection";
 import { WallScreenRemindersSection } from "@/components/settings/WallScreenRemindersSection";
 import { KidRoutinesSection } from "@/components/settings/KidRoutinesSection";
+import { KidPicturesSection } from "@/components/settings/KidPicturesSection";
 import { CountdownsSection, DeparturesSection } from "@/components/settings/WallScreenDeparturesSection";
 import { WallScreenFeedsSection } from "@/components/settings/WallScreenFeedsSection";
 import { WallScreenSchoolSection } from "@/components/settings/WallScreenSchoolSection";
@@ -174,6 +175,14 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     render: ctx => (
       <AccordionSection icon={<ListOrdered className="w-4 h-4" />} title="Kids' routines">
         <KidRoutinesSection members={ctx.familyMembers ?? []} canEdit={canEdit(ctx)} />
+      </AccordionSection>
+    ) },
+  { id: "kid-pictures", group: "kids", title: "Chore & reward pictures", description: "The pictures kids see next to chores and rewards on the wall screen",
+    keywords: ["pictures", "icons", "images", "chores", "rewards", "kindergarten", "can't read", "wall screen"], icon: Smile, show: family,
+    home: { tab: "Kids", href: "/kids?view=routines#kid-pictures", show: tabVisible("chores") },
+    render: ctx => (
+      <AccordionSection icon={<Smile className="w-4 h-4" />} title="Chore & reward pictures" defaultOpen={false}>
+        <KidPicturesSection canEdit={canEdit(ctx)} />
       </AccordionSection>
     ) },
   { id: "chores", group: "kids", title: "Points & rewards", description: "Kids' points, rewards and allowance, on the Kids tab",
@@ -370,9 +379,11 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       { label: "Tabs your household uses", keywords: ["hide tab", "menu", "sidebar"] },
     ],
     render: () => <AppearanceAndTabsSection /> },
-  { id: "notifications", group: "account", title: "Notifications", description: "Alerts on this phone, and the household's reminder times",
+  { id: "notifications", group: "account", title: "Notifications", description: "What reaches your phone, quiet hours and reminder times",
     keywords: ["push", "phone", "alerts", "notify"], icon: Bell, legacy: ["notifications"],
     items: [
+      { label: "What to tell me", keywords: ["thermostat", "doorbell", "ring", "tablet", "hot", "sign in", "connection", "grocery ask", "reward ask"], find: "What to tell me" },
+      { label: "Quiet hours", keywords: ["night", "do not disturb", "sleep", "quiet"], find: "Quiet hours" },
       { label: "Notifications on this phone", keywords: ["push", "alerts", "turn on"], find: "This phone" },
       { label: "Household reminder schedule", keywords: ["schedule", "times", "quiet"] },
       { label: "Remind me to mark my workouts", keywords: ["workout", "exercise", "skipped", "pushed", "check off"], find: "Remind me to mark my workouts" },

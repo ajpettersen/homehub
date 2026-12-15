@@ -3,6 +3,18 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createKioskCookieValue, legacyScreenId, readKioskCookie } from "../src/lib/kioskAccess";
+import { nextScreenName } from "../src/lib/kioskScreenNames";
+
+// New screens never reuse a listed screen's name (the survey found several "Screen 9"s).
+assert.equal(nextScreenName([]), "Wall screen");
+assert.equal(nextScreenName(["Wall screen"]), "Screen 2");
+assert.equal(nextScreenName(["Wall screen", "Screen 2", "Screen 3"]), "Screen 4");
+// A removed "Screen 2" left a gap: fill it rather than repeat "Screen 4".
+assert.equal(nextScreenName(["Wall screen", "Screen 3", "Screen 4"]), "Screen 2");
+// The first one renamed: "Wall screen" is free again.
+assert.equal(nextScreenName(["Kitchen", "Screen 2"]), "Wall screen");
+// Case and spacing don't make a different name.
+assert.equal(nextScreenName(["wall  SCREEN", " screen 2 "]), "Screen 3");
 
 const key = "a-pairing-key-of-16+";
 const otherKey = "another-pairing-key!";

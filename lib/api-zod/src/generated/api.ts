@@ -963,6 +963,7 @@ export const GetGroceryRequestsResponseItem = zod.object({
   "memberId": zod.string(),
   "memberName": zod.string(),
   "text": zod.string(),
+  "itemKey": zod.string().describe('The item\'s grocery key (lowercase, plural folded); asks with the same key are the same item.'),
   "createdAt": zod.coerce.date()
 })
 export const GetGroceryRequestsResponse = zod.array(GetGroceryRequestsResponseItem)
@@ -981,7 +982,8 @@ export const ApproveGroceryRequestBody = zod.object({
 
 export const ApproveGroceryRequestResponse = zod.object({
   "id": zod.string(),
-  "status": zod.enum(['approved', 'declined'])
+  "status": zod.enum(['approved', 'declined']),
+  "alsoApproved": zod.number().optional().describe('How many other waiting asks for the same item were approved with this one.')
 })
 
 
@@ -994,7 +996,8 @@ export const DeclineGroceryRequestParams = zod.object({
 
 export const DeclineGroceryRequestResponse = zod.object({
   "id": zod.string(),
-  "status": zod.enum(['approved', 'declined'])
+  "status": zod.enum(['approved', 'declined']),
+  "alsoApproved": zod.number().optional().describe('How many other waiting asks for the same item were approved with this one.')
 })
 
 

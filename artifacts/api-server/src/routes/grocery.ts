@@ -16,6 +16,7 @@ import { saveArchive, shortDate, toArchivedGroceryItems } from "../lib/kitchenHi
 import { localToday } from "../lib/maintenanceDates";
 import { checkGroceryItemUpdate } from "../lib/groceryItemUpdate";
 import { forgetStore, householdOfProperty, rememberStore, storeForNewItem } from "../lib/groceryStoreMemory";
+import { guessGroceryCategory } from "../lib/groceryCategoryGuess";
 
 const router = Router();
 
@@ -334,6 +335,11 @@ router.post("/grocery-lists/:id/items", async (req, res) => {
       return;
     }
     const trimmedName = name.trim();
+    // A grocery name is a few words; a huge one is a mistake (or an attempt to slow the server).
+    if (trimmedName.length > 500) {
+      res.status(400).json({ error: "That name is too long" });
+      return;
+    }
 
     const [list] = await db
       .select()
@@ -372,6 +378,8 @@ router.post("/grocery-lists/:id/items", async (req, res) => {
       categoryToSave ??= usual.categoryKey;
       storeChosen = usual.remembered;
     }
+    // Typed without picking from the search: file it under its usual aisle.
+    categoryToSave ??= guessGroceryCategory(trimmedName);
 
     // A transaction-scoped PostgreSQL advisory lock serializes only additions
     // to this list. It avoids cross-list contention while ensuring repeated or

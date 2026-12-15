@@ -7,6 +7,7 @@ import { build } from "esbuild";
 const [testFile] = process.argv.slice(2);
 const allowedTests = new Set([
   "sonos-state-limits.test.ts",
+  "grocery-category-guess.test.ts",
   "sonos-household-pick.test.ts",
   "provider-status.test.ts",
   "school-morning.test.ts",
@@ -22,6 +23,8 @@ const allowedTests = new Set([
   "settings-suggestions.test.ts",
   "workout-health.test.ts",
   "workout-reminder.integration.ts",
+  "parent-alerts.test.ts",
+  "parent-alerts.integration.ts",
   "ai-context.integration.ts",
   "household-migration.integration.ts",
   "ipAddress.test.ts",
@@ -100,6 +103,8 @@ const allowedTests = new Set([
   "voice-cameras.test.ts",
     "chore-points.integration.ts",
     "kiosk-chores.integration.ts",
+    "kiosk-chore-undo.integration.ts",
+    "kid-pictures.test.ts",
     "kids-batch.integration.ts",
     "kiosk-stars.integration.ts",
     "kiosk-notes.integration.ts",

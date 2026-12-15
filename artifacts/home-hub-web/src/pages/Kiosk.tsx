@@ -4,7 +4,7 @@ import { noteScreenTab } from "@/lib/kioskMic";
 import { personStyle } from "@/lib/personColors";
 import {
   Backpack, CalendarClock, CalendarDays, Check, Users,
-  Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, X, Home, ListChecks, Loader2, Moon, Music, ShoppingCart, Smile, UtensilsCrossed, Volume2, Wrench, WifiOff,
+  Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, X, Home, ListChecks, Loader2, Moon, Music, PartyPopper, ShoppingCart, Smile, Undo2, UtensilsCrossed, Volume2, Wrench, WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
@@ -28,6 +28,7 @@ import { MAX_TIMERS, TIMER_CARD, TimerAlarm, TimerFocus, TimerGrid, TimerStrip, 
 import { VoiceButton, VoiceSheet, useKioskVoice } from "@/components/kiosk/KioskVoice";
 import { WakeIndicator, useWakeWord, wakeLabel, withFakeWake } from "@/components/kiosk/KioskWake";
 import { MusicTab, useQuickMusic, type QuickMusic } from "@/components/kiosk/KioskMusic";
+import { activeDeparture } from "@/components/kiosk/departureTimes";
 import { CountdownStrip, DeparturePill, useDeparturePillShowing, DepartureTakeover, type KioskCountdown, type KioskDeparture } from "@/components/kiosk/KioskDepartures";
 import { CamerasTile, HOME_ROW_TILE, NARROW_ROW_TILE, MusicTile, TemperatureTile, TilePlaceholder, TileShell, type TileSize } from "@/components/kiosk/KioskHomeTiles";
 import { kioskCameraOpen, loadKioskCameras, openKioskCamera, useKioskCameras } from "@/components/kiosk/KioskCameraView";
@@ -38,6 +39,8 @@ import { BabysitterTab, useKioskBabysitter } from "@/components/kiosk/KioskBabys
 import { PointsBar, RewardsSheet, type KioskPoints } from "@/components/kiosk/KioskPoints";
 import { GroceryAskLine, KID_BAR_HEIGHT, KidRequestSheet, KidRequestsBar, useGroceryOnTheWay, type KioskGroceryRequest, type KioskKid } from "@/components/kiosk/KidRequests";
 import { UpForGrabsSheet, type KioskPosting } from "@/components/kiosk/UpForGrabs";
+import { KidPicture } from "@/components/kiosk/KidPicture";
+import { choreColumns, columnGrid, columnPage, withRecentlyDone } from "@/components/kiosk/kidChoreColumns";
 import {
   CalendarTab, PeopleDots, WORK_TITLE, WorkMark, calendarColors, colorOf, isWorkEvent, type CalendarColor, type KioskCalendar, type KioskEvent,
   eventWhen,
@@ -70,7 +73,8 @@ import { isSchoolDay, type KioskSchool } from "@/components/kiosk/KioskLunch";
 import { MealsLunchStrip, mealsTabLunch, schoolMenusOn } from "@/components/kiosk/KioskMealsLunch";
 
 interface KioskChore {
-  id: string; title: string; assigneeName: string | null; assigneeColor: string | null;
+  /** `icon`: its picture (a routine icon key: a parent's pick, else guessed from the title); missing from older servers. */
+  id: string; title: string; icon?: string; assigneeName: string | null; assigneeColor: string | null;
   assigneeInitials: string | null; dueDate: string | null; isOverdue: boolean; points: number; awaitingApproval: boolean;
 }
 interface KioskMeal { id: string; dayOfWeek: number; mealType: string; meal: string; hasRecipe?: boolean }
@@ -153,12 +157,13 @@ const NAV_ICON = KIOSK_NAV.icon;
 
 const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
   { id: "home", label: "Home", Icon: Home },
-  // Only while a parent has the Babysitter tab switched on (People → Babysitter info).
-  { id: "sitter", label: "Sitter", Icon: Baby },
   { id: "calendar", label: "Calendar", Icon: CalendarDays },
   { id: "kids", label: "Kids", Icon: Smile },
   { id: "meals", label: "Meals", Icon: UtensilsCrossed },
   { id: "music", label: "Music", Icon: Music },
+  // Only while a parent has the Babysitter tab switched on (People → Babysitter info).
+  // Last, so switching it on never moves the tabs the kids know by place (family survey, 2026-12-15).
+  { id: "sitter", label: "Sitter", Icon: Baby },
 ];
 
 /** Open-Meteo gives sunrise/sunset as local wall-clock text like "2026-10-07T18:24". */
@@ -413,43 +418,93 @@ function pagerFor(shape: ScreenShape): "below" | "compact" | "side" {
   return shape.compact ? "compact" : "below";
 }
 
-/** Lets a chore row check itself off; null where the screen can't (it never is today). */
-const CompleteChoreContext = createContext<((id: string) => Promise<string | null>) | null>(null);
+/**
+ * Lets a chore row check itself off, and undo that for a few seconds
+ * (api-server lib/kioskChoreUndo.ts); null where the screen can't (it never is today).
+ * `recent`: chores checked off here moments ago, still shown, with Undo.
+ */
+interface ChoreActions {
+  complete: (chore: KioskChore) => Promise<string | null>;
+  undo: (id: string) => Promise<string | null>;
+  recent: ReadonlySet<string>;
+}
+const ChoreActionsContext = createContext<ChoreActions | null>(null);
 const CONFIRM_MS = 4_000;
+/** How long Undo shows after Done (the server allows a little longer, for a slow network). */
+const UNDO_SHOW_MS = 10_000;
 
-function DoneButton({ chore }: { chore: KioskChore }) {
-  const complete = useContext(CompleteChoreContext);
+/**
+ * Done (tap, then tap again to confirm), then Undo for a few seconds.
+ * `tile`: the Kids tab's narrow columns, where it's a round button with just
+ * the check (words only once it's confirming or undoing).
+ */
+function DoneButton({ chore, tile = false }: { chore: KioskChore; tile?: boolean | "narrow" }) {
+  const actions = useContext(ChoreActionsContext);
   const [step, setStep] = useState<"idle" | "confirm" | "saving">("idle");
   const [error, setError] = useState<string | null>(null);
+  const justDone = !!actions?.recent.has(chore.id);
 
   useEffect(() => {
     if (step !== "confirm") return;
     const timer = window.setTimeout(() => setStep("idle"), CONFIRM_MS);
     return () => window.clearTimeout(timer);
   }, [step]);
+  useEffect(() => {
+    if (!error) return;
+    const timer = window.setTimeout(() => setError(null), 6_000);
+    return () => window.clearTimeout(timer);
+  }, [error]);
 
-  if (!complete || chore.awaitingApproval) return null;
+  if (!actions || chore.awaitingApproval) return null;
   const onTap = async () => {
+    if (justDone) {
+      if (step === "saving") return;
+      setStep("saving");
+      const problem = await actions.undo(chore.id);
+      setStep("idle");
+      if (problem) setError(problem);
+      return;
+    }
     if (step === "idle") { setError(null); setStep("confirm"); return; }
     if (step !== "confirm") return;
     setStep("saving");
-    const problem = await complete(chore.id);
-    if (problem) { setError(problem); setStep("idle"); }
+    const problem = await actions.complete(chore);
+    setStep("idle");
+    if (problem) setError(problem);
   };
+  const errorLine = error && <p role="alert" className={`${tile ? "max-w-[8rem] text-xs" : "max-w-[11rem] text-sm"} font-semibold leading-tight text-destructive`}>{error}</p>;
+  if (justDone) {
+    return (
+      <div className="flex shrink-0 items-center gap-2">
+        {errorLine}
+        <button
+          type="button"
+          onClick={() => void onTap()}
+          disabled={step === "saving"}
+          aria-label={`Undo: ${chore.title} isn't done`}
+          className={`flex min-h-12 items-center rounded-full border-2 border-amber-500/60 bg-amber-50 font-semibold text-amber-900 active:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-200 ${tile === "narrow" ? "gap-1 px-2.5 text-sm" : tile ? "gap-2 px-3 text-base" : "gap-2 px-4 text-base"}`}
+        >
+          {step === "saving" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Undo2 className="h-6 w-6" />}
+          Undo
+        </button>
+      </div>
+    );
+  }
+  const label = step === "idle" ? "Done" : step === "confirm" ? (tile ? "Sure?" : "Tap to confirm") : "Saving";
   return (
     <div className="flex shrink-0 items-center gap-2">
-      {error && <p role="alert" className="max-w-[11rem] text-sm font-semibold leading-tight text-destructive">{error}</p>}
+      {errorLine}
       <button
         type="button"
         onClick={() => void onTap()}
         disabled={step === "saving"}
         aria-label={step === "confirm" ? `Confirm ${chore.title} is done` : `Mark ${chore.title} done`}
-        className={`flex min-h-12 items-center gap-2 rounded-full px-4 text-base font-semibold transition-colors ${step === "idle"
+        className={`flex min-h-12 items-center justify-center gap-2 rounded-full text-base font-semibold transition-colors ${tile && step === "idle" ? (tile === "narrow" ? "w-12" : "w-14 min-h-14") : tile === "narrow" ? "px-3" : "px-4"} ${step === "idle"
           ? "border-2 border-emerald-500/40 text-emerald-700 active:bg-emerald-500/10 dark:text-emerald-400"
           : "bg-emerald-600 text-white shadow-md shadow-emerald-600/30"}`}
       >
-        {step === "saving" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check className="h-6 w-6" />}
-        {step === "idle" ? "Done" : step === "confirm" ? "Tap to confirm" : "Saving"}
+        {step === "saving" ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check className={tile && step === "idle" ? (tile === "narrow" ? "h-7 w-7" : "h-8 w-8") : "h-6 w-6"} />}
+        {!(tile && step === "idle") && label}
       </button>
     </div>
   );
@@ -467,10 +522,12 @@ function Avatar({ name, initials, color, size = "h-10 w-10 text-sm" }: { name: s
 
 const CHORE_ROW = KIOSK_ROW.normal;
 function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; showPerson?: boolean }) {
+  const justDone = !!useContext(ChoreActionsContext)?.recent.has(chore.id);
   return (
-    <div className="flex w-full items-center gap-4 border-b border-border/60 last:border-0" style={{ height: CHORE_ROW }}>
+    <div className="flex w-full items-center gap-3 border-b border-border/60 last:border-0" style={{ height: CHORE_ROW }}>
       {showPerson && <Avatar name={chore.assigneeName} initials={chore.assigneeInitials} color={chore.assigneeColor} />}
-      <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row}`}>{chore.title}</span>
+      <KidPicture icon={chore.icon} size="sm" done={justDone} />
+      <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</span>
       {chore.awaitingApproval && <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">Check pending</span>}
       {chore.isOverdue && <span className="shrink-0 rounded-full bg-destructive/10 px-3 py-1 text-sm font-medium text-destructive">Overdue</span>}
       <DoneButton chore={chore} />
@@ -1458,34 +1515,7 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
   const postings = summary.upForGrabs ?? [];
   const points = summary.points?.kids.length ? summary.points : null;
   const kids = summary.kids ?? [];
-  const rows = useMemo<PagedRow[]>(() => {
-    const byPerson = new Map<string, KioskChore[]>();
-    for (const chore of summary.chores) {
-      const key = chore.assigneeName ?? "Anyone";
-      byPerson.set(key, [...(byPerson.get(key) ?? []), chore]);
-    }
-    const groups = [...byPerson.entries()].sort(([a], [b]) => byKidOrder(kids)(a, b));
-    // A short window can't spare a heading row per person: each chore shows its own avatar instead.
-    if (shape.compact) {
-      return groups.flatMap(([, chores]) => chores.map(chore => ({ key: chore.id, height: CHORE_ROW, node: <ChoreRow chore={chore} /> })));
-    }
-    return groups.flatMap(([person, chores]) => [
-      {
-        key: `p-${person}`,
-        heading: true,
-        height: 60,
-        node: (
-          <h2 className="flex w-full items-center gap-3 pt-2 text-lg font-semibold">
-            <Avatar name={chores[0].assigneeName} initials={chores[0].assigneeInitials} color={chores[0].assigneeColor} size="h-10 w-10 text-sm" />
-            {person}
-            <span className="rounded-full bg-muted px-3 py-0.5 text-base font-medium tabular-nums">{chores.length}</span>
-          </h2>
-        ),
-      },
-      ...chores.map(chore => ({ key: chore.id, height: CHORE_ROW, node: <div className="w-full pl-[3.25rem]"><ChoreRow chore={chore} showPerson={false} /></div> })),
-    ]);
-  }, [summary.chores, shape.compact, kids]);
-
+  const anyChores = summary.chores.length > 0;
   const sheet = rewardsOpen !== false && points ? (
     <RewardsSheet points={points} kidId={rewardsOpen} compact={shape.compact} onClose={() => setRewardsOpen(false)} onRequested={onRefresh} />
   ) : kidSheet === "grab" && kids.length && postings.length ? (
@@ -1493,13 +1523,13 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
   ) : (kidSheet === "reminder" || kidSheet === "grocery") && kids.length ? (
     <KidRequestSheet mode={kidSheet} kids={kids} waiting={summary.groceryRequests ?? []} compact={shape.compact} onClose={() => setKidSheet(null)} onDone={onRefresh} />
   ) : null;
-  if (rows.length === 0 && !points && !kids.length) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
+  if (!anyChores && !points && !kids.length) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
   // The sheet sits outside the glass: its backdrop blur would otherwise hold a
   // fixed overlay inside the card instead of over the whole screen.
   return (
     <>
       {/* With nothing due, the card ends after its one line and the photo shows below. */}
-      <section className={`flex flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${rows.length === 0 ? "" : "h-full"} ${GLASS}`}>
+      <section className={`flex flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${anyChores ? "h-full" : ""} ${GLASS}`}>
         {/* Wide screens have room across: points and the kids' buttons share one line, leaving the height to chores. */}
         {points && kids.length > 0 && shape.wide ? (
           <div className="flex shrink-0 items-center gap-4 border-b border-border/60">
@@ -1512,12 +1542,109 @@ function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape
             {kids.length > 0 && <KidRequestsBar more grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />}
           </>
         )}
-        {rows.length === 0
+        {!anyChores
           ? <div className={`flex h-20 shrink-0 items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing due. Nice work, everyone. 🎉</div>
-          : <PagedList rows={rows} pager={pagerFor(shape)} />}
+          : <KidChoreColumns chores={summary.chores} kids={kids} compact={shape.compact} />}
       </section>
       {sheet}
     </>
+  );
+}
+
+/** A chore in a kid's column: its picture, its name (two lines at most) and Done. Fixed heights, so a column knows what fits. */
+const COLUMN_SIZES = {
+  normal: { minWidth: 220, gap: 12, head: 56, tile: 84, pad: 4 },
+  compact: { minWidth: 220, gap: 12, head: 48, tile: 72, pad: 4 },
+} as const;
+/** Columns narrower than this get the smaller picture and Done, leaving the chore's name room to read. */
+const COLUMN_NARROW = 280;
+
+/**
+ * Kids → Chores: one column per kid, oldest first (kidChoreColumns.ts), so
+ * every kid sees theirs on the first screen without paging (family survey,
+ * 2026-12-15). A kid with nothing left keeps their column ("All done!"). A
+ * column with more than fits pages itself with arrows in its heading, so
+ * every slot below holds a chore (a short laptop window may only fit one).
+ */
+function KidChoreColumns({ chores, kids, compact }: { chores: KioskChore[]; kids: KioskKid[]; compact: boolean }) {
+  const [ref, size] = useSize<HTMLDivElement>();
+  const columns = useMemo(() => choreColumns(chores, kids), [chores, kids]);
+  // The smaller sizes on a short screen, or when the usual ones would leave a kid one chore at a time.
+  const normal = columnGrid(columns.length, size.width, size.height, COLUMN_SIZES.normal);
+  const small = compact || normal.fits < 2;
+  const sizes = COLUMN_SIZES[small ? "compact" : "normal"];
+  const { cols, rows, fits } = small ? columnGrid(columns.length, size.width, size.height, sizes) : normal;
+  const cellHeight = rows > 0 ? Math.floor((size.height - (rows - 1) * sizes.gap) / rows) : 0;
+  const narrow = (size.width - (cols - 1) * sizes.gap) / cols < COLUMN_NARROW;
+  return (
+    // The gap above sits outside the measured box: clientHeight counts padding, so padding here cut the columns' bottoms off.
+    <div className="flex min-h-0 flex-1 flex-col pt-3">
+      <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
+        {size.width > 0 && (
+          <div className="grid h-full" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: cellHeight, gap: sizes.gap }}>
+            {columns.map(column => (
+              <KidChoreColumn key={column.person ?? "anyone"} person={column.person} chores={column.chores} kid={kids.find(kid => kid.name === column.person) ?? null}
+                fits={fits} head={sizes.head} tile={sizes.tile} small={small} narrow={narrow} />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function KidChoreColumn({ person, chores, kid, fits, head, tile, small, narrow }: {
+  person: string | null; chores: KioskChore[]; kid: KioskKid | null; fits: number; head: number; tile: number; small: boolean; narrow: boolean;
+}) {
+  const [page, setPage] = useState(0);
+  const recent = useContext(ChoreActionsContext)?.recent;
+  const { shown, pages, page: current } = columnPage(chores, fits, page);
+  const first = chores[0];
+  const color = kid?.color ?? first?.assigneeColor ?? null;
+  const initials = kid?.initials ?? first?.assigneeInitials ?? null;
+  const left = chores.filter(chore => !recent?.has(chore.id)).length;
+  const name = person ?? "Anyone";
+  return (
+    <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-3xl border border-border/60 bg-background/45 px-3" aria-label={name}>
+      <h2 className="flex shrink-0 items-center gap-2 border-b border-border/60 text-lg font-semibold" style={{ height: head }}>
+        <Avatar name={person} initials={initials} color={color} size={small ? "h-9 w-9 text-sm" : "h-10 w-10 text-sm"} />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        {pages > 1 ? (
+          <span className="flex shrink-0 items-center gap-1">
+            {/* Back only once there's somewhere to go back to: on the first page the kid's name gets that room. */}
+            {current > 0 && <button type="button" onClick={() => setPage(current - 1)} aria-label={`${name}: earlier chores`}
+              className="flex h-12 w-11 items-center justify-center rounded-2xl bg-muted/70 active:bg-muted"><ChevronLeft className="h-6 w-6" /></button>}
+            <button type="button" disabled={current >= pages - 1} onClick={() => setPage(current + 1)} aria-label={`${name}: more chores (page ${current + 1} of ${pages})`}
+              className="flex h-12 w-11 items-center justify-center rounded-2xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-35"><ChevronRight className="h-6 w-6" /></button>
+          </span>
+        ) : left > 0 && <span className="shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-base font-medium tabular-nums">{left}</span>}
+      </h2>
+      {chores.length === 0 ? (
+        <p className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-center text-emerald-700 dark:text-emerald-400 ${KIOSK_TEXT.body}`}>
+          <PartyPopper className="h-10 w-10" aria-hidden="true" /> All done!
+        </p>
+      ) : (
+        <ul className="min-h-0 pt-1">
+          {shown.map(chore => <li key={chore.id} style={{ height: tile }} className="flex items-center"><ChoreTile chore={chore} small={small} narrow={narrow} /></li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function ChoreTile({ chore, small, narrow }: { chore: KioskChore; small: boolean; narrow: boolean }) {
+  const justDone = !!useContext(ChoreActionsContext)?.recent.has(chore.id);
+  return (
+    <div className={`flex w-full min-w-0 items-center ${narrow ? "gap-2" : "gap-3"}`}>
+      <KidPicture icon={chore.icon} size={small || narrow ? "md" : "lg"} done={justDone} />
+      <div className="min-w-0 flex-1">
+        <p className={`line-clamp-2 break-words leading-snug ${small || narrow ? "text-base" : "text-lg"} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</p>
+        {(chore.isOverdue || chore.awaitingApproval) && (
+          <p className={`truncate text-sm font-medium ${chore.awaitingApproval ? "text-amber-700 dark:text-amber-300" : "text-destructive"}`}>{chore.awaitingApproval ? "Check pending" : "Overdue"}</p>
+        )}
+      </div>
+      <DoneButton chore={chore} tile={narrow ? "narrow" : true} />
+    </div>
   );
 }
 
@@ -2121,6 +2248,16 @@ export default function Kiosk() {
     writeMorningDay(MORNING_POPPED_KEY, morningDay);
     setTab("home");
   }, [morningShowing, morningDay]);
+  // The bus countdown opening during the School morning view: on the view (its own big countdown and every
+  // kid's routine), not the full-screen countdown over another tab, which would hide the last steps (family
+  // survey, 2026-12-15). Once per departure, so a tap away afterwards stays away.
+  const busKey = morningShowing && readySummary ? activeDeparture(readySummary.departures ?? [], now)?.key ?? null : null;
+  const busShownFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!busKey || busShownFor.current === busKey) return;
+    busShownFor.current = busKey;
+    setTab("home");
+  }, [busKey]);
   const loadedDay = useRef<string | null>(null);
   const lastTouch = useRef(Date.now());
   /** The last real touch, 0 until the first (the picture frame's schedule doesn't count the page loading as one). */
@@ -2226,21 +2363,52 @@ export default function Kiosk() {
 
   const touch = () => { lastTouch.current = Date.now(); lastTap.current = lastTouch.current; };
 
+  // Chores checked off here moments ago: they stay where they were, with Undo, for UNDO_SHOW_MS.
+  const [recentDone, setRecentDone] = useState<Array<{ chore: KioskChore; index: number; until: number }>>([]);
+  useEffect(() => {
+    if (!recentDone.length) return;
+    const next = Math.min(...recentDone.map(item => item.until));
+    const timer = window.setTimeout(() => setRecentDone(list => list.filter(item => item.until > Date.now())), Math.max(0, next - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [recentDone]);
+
   /** Checks a chore off, then refreshes. Returns a message if it didn't work. */
-  const completeChore = useCallback(async (id: string): Promise<string | null> => {
+  const completeChore = useCallback(async (chore: KioskChore): Promise<string | null> => {
+    const index = state.kind === "ready" ? Math.max(0, state.summary.chores.findIndex(item => item.id === chore.id)) : 0;
     try {
-      const response = await fetch(`/api/kiosk/chores/${encodeURIComponent(id)}/complete`, { method: "POST" });
+      const response = await fetch(`/api/kiosk/chores/${encodeURIComponent(chore.id)}/complete`, { method: "POST" });
+      const body = await response.json().catch(() => null) as { error?: string; undoMs?: number } | null;
       if (!response.ok) {
-        const body = await response.json().catch(() => null) as { error?: string } | null;
         await load();
         return body?.error ?? "Couldn't save that. Try again.";
+      }
+      // A plain chore: Undo for a few seconds (a paid one waits for a parent, so the server says 0).
+      if ((body?.undoMs ?? 0) > 0) {
+        const until = Date.now() + Math.min(UNDO_SHOW_MS, body!.undoMs! - 3_000);
+        setRecentDone(list => [...list.filter(item => item.chore.id !== chore.id), { chore, index, until }]);
       }
       await load();
       return null;
     } catch {
       return "No connection. Try again in a moment.";
     }
+  }, [load, state]);
+
+  /** Takes back a chore checked off here moments ago (POST /api/kiosk/chores/:id/undo). */
+  const undoChore = useCallback(async (id: string): Promise<string | null> => {
+    try {
+      const response = await fetch(`/api/kiosk/chores/${encodeURIComponent(id)}/undo`, { method: "POST" });
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      setRecentDone(list => list.filter(item => item.chore.id !== id));
+      await load();
+      return response.ok ? null : body?.error ?? "Couldn't undo that.";
+    } catch {
+      return "No connection. Try again in a moment.";
+    }
   }, [load]);
+  const choreActions = useMemo<ChoreActions>(() => ({
+    complete: completeChore, undo: undoChore, recent: new Set(recentDone.map(item => item.chore.id)),
+  }), [completeChore, undoChore, recentDone]);
 
   /** Marks a reminder done for today, then refreshes. Returns a message if it didn't work. */
   const completeReminder = useCallback(async (id: string): Promise<string | null> => {
@@ -2365,7 +2533,7 @@ export default function Kiosk() {
     return <NightClock now={now} onWake={() => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); }} />;
   }
 
-  const summary = { ...state.summary, reminders };
+  const summary = { ...state.summary, reminders, chores: withRecentlyDone(state.summary.chores, recentDone) };
   const soundOff = kioskAudioLocked() && (reminders.length > 0 || timers.length > 0);
   // Settings → Wall screen → Light & dark; automatic is dark from sunset to sunrise.
   const isDark = kioskIsDark(summary.display, now, summary.weather ? summary.weather.isDay : null);
@@ -2385,7 +2553,7 @@ export default function Kiosk() {
   ]);
   return (
     <DotLabels.Provider value={dotPeople}>
-    <CompleteChoreContext.Provider value={completeChore}>
+    <ChoreActionsContext.Provider value={choreActions}>
     <ExitContext.Provider value={onExit}>
     <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
@@ -2502,7 +2670,7 @@ export default function Kiosk() {
       {frameUsable && <KioskFrame frame={frameUsable} asleep={frameAsleep} dim={isDark} onWake={() => { wakeFrame(); unlockKioskAudio(); }} onBroken={setBrokenFrame} />}
     </div>
     </ExitContext.Provider>
-    </CompleteChoreContext.Provider>
+    </ChoreActionsContext.Provider>
     </DotLabels.Provider>
   );
 }

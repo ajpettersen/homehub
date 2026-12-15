@@ -4,9 +4,10 @@ import { and, asc, eq, gte, inArray, lt } from "drizzle-orm";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import {
-  MAX_COUNTDOWNS, MAX_DEPARTURES, parseCountdownInput, parseDepartureInput, pruneExceptions,
-  type CountdownInput, type DepartureInput,
+  MAX_COUNTDOWNS, MAX_DEPARTURES, dayBit, departureTimeOn, followsSchool, parseCountdownInput, parseDepartureInput, parseSchoolTodayChange, pruneExceptions,
+  schoolTodayExceptions, schoolTodayState, type CountdownInput, type DepartureInput,
 } from "../lib/departures";
+import { getSchoolCalendarSettings } from "../lib/schoolCalendars";
 
 // School-run departures and countdowns for the wall screen (Settings →
 // Wall Screen). Anyone in the household can see them; only a linked parent
@@ -111,6 +112,83 @@ router.patch("/departures/:id", async (req, res) => {
     res.json(departureJson(updated));
   } catch (err) {
     req.log.error({ code: (err as { code?: string })?.code ?? (err as Error)?.name }, "Failed to update departure");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// "No school today" / "Late start" in one tap (Calendar → Leaving): writes
+// today's special date on every departure that follows the school calendar,
+// so the wall screen's bus countdown and School morning view follow it. Marked
+// `quick`, so "Back to normal" removes only these, never a date a parent typed.
+function schoolRules(householdId: number) {
+  return getSchoolCalendarSettings(householdId).catch(() => ({ departureRules: {} as Record<string, boolean> }));
+}
+
+async function schoolRunDepartures(householdId: number) {
+  const [rows, school] = await Promise.all([
+    db.select().from(kioskDeparturesTable).where(eq(kioskDeparturesTable.householdId, householdId))
+      .orderBy(asc(kioskDeparturesTable.time), asc(kioskDeparturesTable.id)),
+    schoolRules(householdId),
+  ]);
+  return rows.filter(row => followsSchool(row, school.departureRules));
+}
+
+function schoolTodayJson(rows: KioskDeparture[], today: string) {
+  return {
+    today,
+    state: schoolTodayState(rows.map(row => ({ ...row, exceptions: row.exceptions ?? [] })), today),
+    // What each one does today, after the one tap (null: it doesn't run today).
+    departures: rows.filter(row => row.enabled && (row.days & dayBit(today)) !== 0).map(row => ({
+      id: String(row.id), name: row.name, time: row.time, today: departureTimeOn({ ...row, exceptions: row.exceptions ?? [] }, today),
+    })),
+  };
+}
+
+router.get("/departures/school-today", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    const today = todayFrom(req.query.timezone);
+    if (!today) return badRequest(res, "Invalid timezone");
+    res.json(schoolTodayJson(await schoolRunDepartures(scope.householdId), today));
+  } catch (err) {
+    req.log.error({ code: (err as { code?: string })?.code ?? (err as Error)?.name }, "Failed to read today's school run");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.post("/departures/school-today", async (req, res) => {
+  try {
+    const scope = requireApprovedLinkedAdult(res);
+    if (!scope) return;
+    const today = todayFrom(req.body?.timezone);
+    if (!today) return badRequest(res, "Invalid timezone");
+    const change = parseSchoolTodayChange(req.body);
+    if (!change) return badRequest(res, "Pick no school, a late start or back to normal.");
+    const school = await schoolRules(scope.householdId);
+    // One transaction with the household's departures locked, so two parents
+    // tapping at once (or an edit in the list) can't overwrite each other.
+    const { changed, kept } = await db.transaction(async tx => {
+      const rows = (await tx.select().from(kioskDeparturesTable)
+        .where(eq(kioskDeparturesTable.householdId, scope.householdId))
+        .orderBy(asc(kioskDeparturesTable.id)).for("update"))
+        .filter(row => followsSchool(row, school.departureRules));
+      let changed = 0;
+      let kept = 0;
+      for (const row of rows) {
+        const exceptions = schoolTodayExceptions({ ...row, exceptions: row.exceptions ?? [] }, today, change);
+        if (exceptions === null) {
+          if ((row.exceptions ?? []).some(item => item.date === today && !item.quick)) kept++;
+          continue;
+        }
+        await tx.update(kioskDeparturesTable).set({ exceptions: pruneExceptions(exceptions, today) })
+          .where(and(eq(kioskDeparturesTable.id, row.id), eq(kioskDeparturesTable.householdId, scope.householdId)));
+        changed++;
+      }
+      return { changed, kept };
+    });
+    res.json({ ...schoolTodayJson(await schoolRunDepartures(scope.householdId), today), changed, kept });
+  } catch (err) {
+    req.log.error({ code: (err as { code?: string })?.code ?? (err as Error)?.name }, "Failed to change today's school run");
     res.status(500).json({ error: "Internal server error" });
   }
 });

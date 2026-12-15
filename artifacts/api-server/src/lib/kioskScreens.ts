@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, asc, count, eq, gt, isNull, lt, isNotNull, or } from "drizzle-orm";
 import { db, kioskScreensTable } from "@workspace/db";
 import type { KioskRole, KioskScreen } from "./kioskAccess";
+import { nextScreenName } from "./kioskScreenNames";
 
 // Paired screens and their roles (migration 0106). Settings → Wall screen →
 // Screens names them and picks each one's role. Until 0106 is applied every
@@ -97,10 +98,13 @@ export async function createKioskScreen(householdId: number, fixedId?: string): 
         or(gt(kioskScreensTable.lastSeenAt, staleBefore), gt(kioskScreensTable.createdAt, staleBefore)),
       ));
     if (total >= MAX_SCREENS_PER_HOUSEHOLD) throw new TooManyScreens();
+    // Named after every screen still listed (stale ones too), so names don't repeat.
+    const taken = await db.select({ name: kioskScreensTable.name }).from(kioskScreensTable)
+      .where(and(eq(kioskScreensTable.householdId, householdId), isNull(kioskScreensTable.removedAt)));
     const [row] = await db.insert(kioskScreensTable).values({
       id: fixedId ?? randomBytes(18).toString("base64url"),
       householdId,
-      name: total === 0 ? "Wall screen" : `Screen ${total + 1}`,
+      name: nextScreenName(taken.map(screen => screen.name)),
       role: "home",
       lastSeenAt: new Date(),
     }).onConflictDoNothing().returning();

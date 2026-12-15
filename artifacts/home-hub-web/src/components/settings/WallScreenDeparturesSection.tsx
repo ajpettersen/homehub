@@ -5,13 +5,15 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { personStyle } from "@/lib/personColors";
+import { SchoolTodaySwitch } from "./SchoolTodaySwitch";
 
 // Settings → Wall screen → Leaving & countdowns. School-run departures the
 // wall screen counts down to ("Bus in 12 min"), and countdowns to big days
 // ("Disney in 23 days"). Parents (linked adults) change them; the wall
 // screen only reads them. Server: routes/departures.ts, lib/departures.ts.
 
-interface DepartureException { date: string; time: string | null }
+/** `quick`: from the one-tap "No school today" / "Late start" (SchoolTodaySwitch), kept when the departure is saved so "Back to normal" still finds it. */
+interface DepartureException { date: string; time: string | null; quick?: true }
 interface Departure {
   id: string; name: string; time: string; days: number; exceptions: DepartureException[];
   windowMinutes: number; announce: boolean; memberIds: number[]; enabled: boolean;
@@ -71,8 +73,12 @@ export function DeparturesSection({ canEdit, members }: { canEdit: boolean; memb
   const [special, setSpecial] = useState<{ date: string; time: string; none: boolean }>({ date: getLocalDateOnly(), time: "09:00", none: true });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
 
   const load = useCallback(async () => {
+    try { setItems(await call<Departure[]>("/api/departures", "GET")); setVersion(v => v + 1); } catch (err) { setError((err as Error).message); }
+  }, []);
+  const reloadList = useCallback(async () => {
     try { setItems(await call<Departure[]>("/api/departures", "GET")); } catch (err) { setError((err as Error).message); }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -104,6 +110,7 @@ export function DeparturesSection({ canEdit, members }: { canEdit: boolean; memb
       <p className="text-sm text-muted-foreground">
         Before each one, the wall screen chimes, says it ("School bus in 10 minutes") and flips to a full-screen countdown, amber in the last 5 minutes. A tap closes it; a small countdown stays at the top until it's time. Voice answers "when's the bus?" too.
       </p>
+      <SchoolTodaySwitch canEdit={canEdit} version={version} onChanged={() => void reloadList()} />
       {items.length === 0 && !draft && <p className="text-sm text-muted-foreground">No departures yet.</p>}
       <ul className="space-y-2">
         {items.map(item => (

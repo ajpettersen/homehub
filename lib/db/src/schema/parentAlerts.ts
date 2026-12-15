@@ -1,0 +1,19 @@
+import { boolean, integer, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
+import { familyMembersTable } from "./familyMembers";
+import { householdsTable } from "./households";
+
+/** A parent's own phone alerts: a switch per kind and quiet hours (migration 0121). No row = defaults. */
+export const parentAlertSettingsTable = pgTable("parent_alert_settings", {
+  householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
+  memberId: integer("member_id").notNull().references(() => familyMembersTable.id, { onDelete: "cascade" }),
+  connections: boolean("connections").notNull().default(true),
+  tabletHeat: boolean("tablet_heat").notNull().default(true),
+  thermostats: boolean("thermostats").notNull().default(true),
+  doorbell: boolean("doorbell").notNull().default(false),
+  kidsAsks: boolean("kids_asks").notNull().default(false),
+  quietHours: boolean("quiet_hours").notNull().default(true),
+  quietStart: text("quiet_start").notNull().default("22:00"),
+  quietEnd: text("quiet_end").notNull().default("06:30"),
+  timezone: text("timezone"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, table => [primaryKey({ columns: [table.householdId, table.memberId] })]);

@@ -27,6 +27,8 @@ type Executor = Db | Tx;
 
 export const ACTIVITY_KINDS = [
   "chore.done", "chore.approved", "chore.grabbed",
+  // A wall-screen Done taken back with its Undo button (routes/kiosk.ts).
+  "chore.undone",
   "points.given", "points.taken", "reward.approved",
   "wallet.added", "wallet.taken",
   "grocery.added", "meal.planned", "recipe.saved",
@@ -64,6 +66,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "chore.done": "/chores",
   "chore.approved": "/chores",
   "chore.grabbed": "/chores",
+  "chore.undone": "/chores",
   "points.given": "/kids?view=points",
   "points.taken": "/kids?view=points",
   "reward.approved": "/kids?view=points",
@@ -231,6 +234,7 @@ export function activityText(item: {
   switch (item.kind) {
     case "chore.done": return (n > 1 ? `did ${n} chores` : `did ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
     case "chore.approved": return n > 1 ? `approved ${n} chores` : `approved ${t ?? "a chore"} for ${who}${item.detail ? ` · ${item.detail}` : ""}`;
+    case "chore.undone": return (n > 1 ? `undid ${n} chores` : `undid ${t ?? "a chore"}`) + (item.detail ? ` · ${item.detail}` : "");
     case "chore.grabbed": return `took the bonus chore ${t ?? ""}`.trim();
     case "points.given": return `gave ${who} ${n} ${n === 1 ? "point" : "points"}${t ? ` for ${t}` : ""}`;
     case "points.taken": return `took ${n} ${n === 1 ? "point" : "points"} from ${who}${t ? ` for ${t}` : ""}`;
