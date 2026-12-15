@@ -28,6 +28,7 @@ import { EditableDraftWorkout } from "./EditableDraftWorkout";
 import { WorkoutWeekGrid } from "./WorkoutWeekGrid";
 import { WorkoutImportPanel } from "./WorkoutImportPanel";
 import { CopyForGrokButton } from "./CopyForGrokButton";
+import { PushDayPicker } from "./MarkWorkout";
 import { personStyle } from "@/lib/personColors";
 import { useGetWorkout, getGetWorkoutQueryKey } from "@workspace/api-client-react";
 import { formatDateOnly, isValidDateOnly } from "../../lib/dateOnly";
@@ -168,6 +169,7 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
     queryClient.invalidateQueries({ queryKey: getGetWorkoutSessionsQueryKey({ weekStart: validWeekStart }), exact: true });
     queryClient.invalidateQueries({ queryKey: getGetWorkoutsQueryKey() });
     queryClient.invalidateQueries({ queryKey: getGetOverdueWorkoutSessionsQueryKey() });
+    queryClient.invalidateQueries({ queryKey: ["workout-health"] });
     if (selectedSessionId) {
       queryClient.invalidateQueries({ queryKey: getGetWorkoutQueryKey(selectedSessionId) });
     }
@@ -220,10 +222,15 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
     }
   };
 
-  const reschedule = async (id: string) => {
+  // Reschedule opens the same day picker as the reminder's "Pushed".
+  const [pickingDayFor, setPickingDayFor] = useState<string | null>(null);
+  const reschedule = (id: string) => {
     if (resolvingId) return;
-    const scheduledDate = window.prompt("Move this session to (YYYY-MM-DD):");
-    if (!scheduledDate) return;
+    setSessionError(id, null);
+    setPickingDayFor(id);
+  };
+  const rescheduleTo = async (id: string, scheduledDate: string) => {
+    if (resolvingId) return;
     if (!isValidDateOnly(scheduledDate)) {
       setSessionError(id, "Invalid calendar date. Use a real date in YYYY-MM-DD format.");
       return;
@@ -232,6 +239,7 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
     setSessionError(id, null);
     try {
       await rescheduleSession.mutateAsync({ id, data: { scheduledDate, scheduledTimezone: prefData?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } });
+      setPickingDayFor(null);
       invalidateSessions();
     } catch (e) {
       setSessionError(id, "Failed to reschedule session.");
@@ -492,6 +500,17 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
             ) : null}
 
             {sessionErrors[selectedSession.id] && <p className="mt-4 text-sm font-medium text-destructive" role="alert">{sessionErrors[selectedSession.id]}</p>}
+            {pickingDayFor === selectedSession.id ? (
+              <div className="mt-4">
+                <PushDayPicker
+                  today={prefData?.currentLocalDate ?? format(new Date(), "yyyy-MM-dd")}
+                  currentDate={selectedSession.scheduledDate ?? selectedSession.workoutDate}
+                  busy={resolvingId === selectedSession.id}
+                  onCancel={() => setPickingDayFor(null)}
+                  onPick={date => rescheduleTo(selectedSession.id, date)}
+                />
+              </div>
+            ) : (
             <div className="mt-4 flex flex-wrap gap-2">
               {selectedSession.sessionStatus === "scheduled" && (
                 <>
@@ -507,6 +526,7 @@ export function WorkoutWeeklyPlan({ participantIds, parents = [], importRequest 
                 </>
               )}
             </div>
+            )}
           </div>
         ) : (
           <p className="mt-3 text-xs text-muted-foreground">Tap a workout to see its exercises. Tap the circle when it's done.</p>

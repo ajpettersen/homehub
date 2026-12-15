@@ -117,6 +117,9 @@ export const AGENT_DENY_LIST: DenyRule[] = [
   { path: "/ai", prefix: true, why: "paid AI calls, and the owner's private AI memories and chats" },
   { path: "/properties", prefix: true, methods: ["DELETE"], why: "deleting a home removes a cleaner's access to it" },
   { path: "/babysitter", prefix: true, why: "door and alarm codes" },
+  { path: "/workout-health", why: "a person's own workout health stays with their own sign-in" },
+  { path: "/workout-reminder", why: "a person's own reminder: where and when their phone is notified" },
+  { path: "/workout-reminders", prefix: true, why: "answering a person's own workout reminder" },
 ];
 
 /** Exceptions to a deny rule above (exact path and method). */

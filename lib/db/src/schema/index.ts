@@ -80,3 +80,4 @@ export * from "./settingsSuggestions";
 export * from "./kioskTicker";
 export * from "./maintenanceSupplies";
 export * from "./kioskWeatherEffects";
+export * from "./workoutHealth";
