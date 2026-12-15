@@ -115,10 +115,13 @@ export function playHeardCue(): void {
   oscillator.connect(gain).connect(ctx.destination);
   oscillator.start(at);
   oscillator.stop(at + HEARD_CUE_MS / 1000 + 0.02);
+  heardCueEndsAt = at + HEARD_CUE_MS / 1000 + 0.03;
   // The note, plus the room's echo of it.
   soundFor(HEARD_CUE_MS + 300);
 }
 export const HEARD_CUE_MS = 150;
+/** Audio-clock time the "got it" note has faded out; a reply starts no sooner. */
+let heardCueEndsAt = 0;
 
 // The timer alarm: a repeating sound (Settings → Wall screen → Timer alarm;
 // the default is loud beeps, like an alarm clock) until stopAlarm(), and
@@ -429,6 +432,8 @@ async function playStreamed(line: Line, part: StreamedPart, ctx: AudioContext): 
       source.connect(ctx.destination);
       // Late (or first): start a moment from now; otherwise right after the piece before.
       if (at < ctx.currentTime + 0.02) at = ctx.currentTime + STREAM_LEAD_S;
+      // Never over the "got it" note: a reply from memory can be ready within its 150 ms.
+      if (at < heardCueEndsAt) at = heardCueEndsAt;
       source.start(at);
       firstSound(line, performance.now() + Math.max(0, at - ctx.currentTime) * 1000);
       at += buffer.duration;
