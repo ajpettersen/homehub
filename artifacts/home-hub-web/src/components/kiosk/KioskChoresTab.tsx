@@ -1,6 +1,6 @@
 // The Kids tab's Chores section: one column per kid, chores as tiles with Done.
 
-import { useContext, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ListChecks, PartyPopper } from "lucide-react";
 import { KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { PointsBar, RewardsSheet } from "@/components/kiosk/KioskPoints";
@@ -13,7 +13,7 @@ import { GLASS, Card, Empty, type ScreenShape, Avatar, useSize } from "./kioskLa
 import { ChoreActionsContext, DoneButton } from "./KioskChoreRow";
 import { StarBadge } from "./StarBadge";
 
-export function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape: ScreenShape; onRefresh: () => void }) {
+export function ChoresTab({ summary, shape, onRefresh, focusKid = null }: { summary: KioskSummary; shape: ScreenShape; onRefresh: () => void; focusKid?: string | null }) {
   // false = closed; otherwise which kid's stars were tapped (null = the Rewards button).
   const [rewardsOpen, setRewardsOpen] = useState<false | string | null>(false);
   const [kidSheet, setKidSheet] = useState<"reminder" | "grocery" | "grab" | null>(null);
@@ -49,7 +49,7 @@ export function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary
         )}
         {!anyChores
           ? <div className={`flex h-20 shrink-0 items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing due. Nice work, everyone. 🎉</div>
-          : <KidChoreColumns chores={summary.chores} kids={kids} compact={shape.compact} />}
+          : <KidChoreColumns chores={summary.chores} kids={kids} compact={shape.compact} focusKid={focusKid} />}
       </section>
       {sheet}
     </>
@@ -63,6 +63,8 @@ const COLUMN_SIZES = {
 } as const;
 /** Columns narrower than this get the smaller picture and Done, leaving the chore's name room to read. */
 const COLUMN_NARROW = 280;
+/** How long a column opened from Home's "+N more" stays ringed. */
+const FOCUS_MS = 4000;
 
 /**
  * Kids → Chores: one column per kid, oldest first (kidChoreColumns.ts), so
@@ -71,7 +73,15 @@ const COLUMN_NARROW = 280;
  * column with more than fits pages itself with arrows in its heading, so
  * every slot below holds a chore (a short laptop window may only fit one).
  */
-function KidChoreColumns({ chores, kids, compact }: { chores: KioskChore[]; kids: KioskKid[]; compact: boolean }) {
+function KidChoreColumns({ chores, kids, compact, focusKid }: { chores: KioskChore[]; kids: KioskKid[]; compact: boolean; focusKid: string | null }) {
+  // Home's "+N more" names whose chores didn't fit there: that kid's column is ringed for a few seconds.
+  const [marked, setMarked] = useState(focusKid);
+  useEffect(() => {
+    setMarked(focusKid);
+    if (!focusKid) return;
+    const timer = window.setTimeout(() => setMarked(null), FOCUS_MS);
+    return () => window.clearTimeout(timer);
+  }, [focusKid]);
   const [ref, size] = useSize<HTMLDivElement>();
   const columns = useMemo(() => choreColumns(chores, kids), [chores, kids]);
   // The smaller sizes on a short screen, or when the usual ones would leave a kid one chore at a time.
@@ -89,7 +99,7 @@ function KidChoreColumns({ chores, kids, compact }: { chores: KioskChore[]; kids
           <div className="grid h-full" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: cellHeight, gap: sizes.gap }}>
             {columns.map(column => (
               <KidChoreColumn key={column.person ?? "anyone"} person={column.person} chores={column.chores} kid={kids.find(kid => kid.name === column.person) ?? null}
-                fits={fits} head={sizes.head} tile={sizes.tile} small={small} narrow={narrow} />
+                fits={fits} head={sizes.head} tile={sizes.tile} small={small} narrow={narrow} marked={!!marked && column.person === marked} />
             ))}
           </div>
         )}
@@ -98,8 +108,8 @@ function KidChoreColumns({ chores, kids, compact }: { chores: KioskChore[]; kids
   );
 }
 
-function KidChoreColumn({ person, chores, kid, fits, head, tile, small, narrow }: {
-  person: string | null; chores: KioskChore[]; kid: KioskKid | null; fits: number; head: number; tile: number; small: boolean; narrow: boolean;
+function KidChoreColumn({ person, chores, kid, fits, head, tile, small, narrow, marked }: {
+  person: string | null; chores: KioskChore[]; kid: KioskKid | null; fits: number; head: number; tile: number; small: boolean; narrow: boolean; marked: boolean;
 }) {
   const [page, setPage] = useState(0);
   const recent = useContext(ChoreActionsContext)?.recent;
@@ -110,7 +120,7 @@ function KidChoreColumn({ person, chores, kid, fits, head, tile, small, narrow }
   const left = chores.filter(chore => !recent?.has(chore.id)).length;
   const name = person ?? "Anyone";
   return (
-    <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-3xl border border-border/60 bg-background/45 px-3" aria-label={name}>
+    <section className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-3xl border bg-background/45 px-3 transition-shadow duration-500 ${marked ? "border-primary ring-4 ring-primary/40" : "border-border/60"}`} aria-label={name}>
       <h2 className="flex shrink-0 items-center gap-2 border-b border-border/60 text-lg font-semibold" style={{ height: head }}>
         <Avatar name={person} initials={initials} color={color} size={small ? "h-9 w-9 text-sm" : "h-10 w-10 text-sm"} />
         <span className="min-w-0 flex-1 truncate">{name}</span>

@@ -1,5 +1,5 @@
-import { babysitterInfoTable, db, peopleTable } from "@workspace/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { babysitterInfoTable, db, familyMembersTable, peopleTable } from "@workspace/db";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 
 // Babysitter info: instructions and phone numbers parents write in the app,
 // shown on the wall screen's Babysitter tab only while a parent has it on.
@@ -85,10 +85,42 @@ export function parseContacts(value: unknown): BabysitterContactPick[] {
   return result;
 }
 
-/** "Show on the wall screen": off, on, or on until a time (soon, in the future). */
-export function parseShown(body: { mode?: unknown; until?: unknown }, now = Date.now()): { shownMode: ShownMode; shownUntil: Date | null } {
+/** "On" (no end picked) ends at this hour, household time (AJ, 2026-12-15). */
+export const SITTER_CLEARS_AT_HOUR = 22;
+
+function localParts(at: number, timeZone: string): { y: number; m: number; d: number; h: number; min: number; s: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(at));
+  const get = (type: string) => Number(parts.find(part => part.type === type)?.value);
+  return { y: get("year"), m: get("month"), d: get("day"), h: get("hour"), min: get("minute"), s: get("second") };
+}
+
+/** The household's next 10 PM after `now` (today's, or tomorrow's once it's past). */
+export function nextSitterClear(now: number, timeZone: string): Date {
+  let zone = timeZone;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { zone = "UTC"; }
+  const local = localParts(now, zone);
+  const day = new Date(Date.UTC(local.y, local.m - 1, local.d + (local.h >= SITTER_CLEARS_AT_HOUR ? 1 : 0), SITTER_CLEARS_AT_HOUR));
+  // Wall-clock 22:00 on that day, turned into an instant: correct the guess by the zone's offset (twice, for DST edges).
+  let guess = day.getTime();
+  for (let i = 0; i < 2; i += 1) {
+    const seen = localParts(guess, zone);
+    const seenUtc = Date.UTC(seen.y, seen.m - 1, seen.d, seen.h, seen.min, seen.s);
+    guess += day.getTime() - seenUtc;
+  }
+  return new Date(guess);
+}
+
+/**
+ * "Show on the wall screen": off, on, or on until a time (soon, in the future).
+ * "On" without an end lasts until the household's next 10 PM, when sitter
+ * mode and tonight's notes clear by themselves (stored as mode "on" with that
+ * time; an older "on" row with no time stays on until turned off).
+ */
+export function parseShown(body: { mode?: unknown; until?: unknown }, now = Date.now(), timeZone = "UTC"): { shownMode: ShownMode; shownUntil: Date | null } {
   if (body.mode === "off") return { shownMode: "off", shownUntil: null };
-  if (body.mode === "on") return { shownMode: "on", shownUntil: null };
+  if (body.mode === "on") return { shownMode: "on", shownUntil: nextSitterClear(now, timeZone) };
   if (body.mode === "until") {
     const until = typeof body.until === "string" ? new Date(body.until) : null;
     if (!until || Number.isNaN(until.getTime())) throw new BabysitterInputError("Pick when it should turn off.");
@@ -100,7 +132,7 @@ export function parseShown(body: { mode?: unknown; until?: unknown }, now = Date
 }
 
 export function isShown(info: Pick<BabysitterInfo, "shownMode" | "shownUntil">, now = Date.now()): boolean {
-  if (info.shownMode === "on") return true;
+  if (info.shownMode === "on") return !info.shownUntil || info.shownUntil.getTime() > now;
   return info.shownMode === "until" && !!info.shownUntil && info.shownUntil.getTime() > now;
 }
 
@@ -152,7 +184,48 @@ export async function saveBabysitterInfo(householdId: number, values: Partial<Om
   return rowToInfo(row);
 }
 
-export interface KioskBabysitterContact { key: string; name: string; label: string; phone: string; tel: string; kind: "emergency" | "poison" | "person" }
+export interface KioskBabysitterContact { key: string; name: string; label: string; phone: string; tel: string; kind: "emergency" | "poison" | "parent" | "person" }
+
+/** A parent's own number: a People → Family entry with a phone whose name matches a parent's (survey ask, 2026-12-15). */
+export interface ParentPhone { personId: number; name: string; phone: string }
+
+const firstWord = (name: string) => name.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+
+/**
+ * The parents' numbers for the Sitter tab: People entries in the Family group
+ * whose full name or first name is a parent's, oldest-first by parent. Only
+ * parents (never kids, grandparents typed as People, or anyone else), one
+ * entry per parent, and only entries with a number that dials.
+ */
+function surname(name: string): string | null {
+  const words = name.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return words.length > 1 ? words[words.length - 1] : null;
+}
+function surnamesAgree(a: string, b: string): boolean {
+  const left = surname(a); const right = surname(b);
+  return !left || !right || left === right;
+}
+
+export function matchParentPhones(
+  parents: Array<{ id: number; name: string }>,
+  familyPeople: Array<{ id: number; name: string; phone: string | null }>,
+): ParentPhone[] {
+  const out: ParentPhone[] = [];
+  const used = new Set<number>();
+  for (const parent of parents) {
+    const full = parent.name.trim().toLowerCase();
+    const first = firstWord(parent.name);
+    if (!first) continue;
+    const person = familyPeople.find(found => !used.has(found.id) && telNumber(found.phone) && found.name.trim().toLowerCase() === full)
+      // First name only when the surnames don't disagree ("Emily" or "Emily Pettersen" for "Emily Pettersen", never
+      // a grandmother "Emily Larson"), so a relative isn't labelled "Parent".
+      ?? familyPeople.find(found => !used.has(found.id) && telNumber(found.phone) && firstWord(found.name) === first && surnamesAgree(parent.name, found.name));
+    if (!person) continue;
+    used.add(person.id);
+    out.push({ personId: person.id, name: person.name.trim(), phone: person.phone!.trim() });
+  }
+  return out;
+}
 export interface KioskBabysitterView {
   on: boolean;
   until: string | null;
@@ -165,6 +238,7 @@ export function kioskBabysitterView(
   info: BabysitterInfo,
   people: Array<{ id: number; name: string; phone: string | null }>,
   now = Date.now(),
+  parentPhones: ParentPhone[] = [],
 ): KioskBabysitterView {
   if (!isShown(info, now)) return { on: false, until: null, sections: [], contacts: [] };
   const byId = new Map(people.map(person => [person.id, person]));
@@ -174,7 +248,16 @@ export function kioskBabysitterView(
   if (info.showPoisonControl) {
     contacts.push({ key: "poison", name: "Poison Control", label: "Swallowed something?", phone: POISON_CONTROL_PHONE, tel: "18002221222", kind: "poison" });
   }
+  // Mom's and Dad's numbers next, whether or not a parent picked them.
+  const shownIds = new Set<number>();
+  for (const [index, parent] of parentPhones.entries()) {
+    const tel = telNumber(parent.phone);
+    if (!tel) continue;
+    shownIds.add(parent.personId);
+    contacts.push({ key: `p${index}`, name: parent.name, label: "Parent", phone: parent.phone, tel, kind: "parent" });
+  }
   for (const [index, pick] of info.contacts.entries()) {
+    if (shownIds.has(pick.personId)) continue;
     const person = byId.get(pick.personId);
     const tel = telNumber(person?.phone);
     if (!person || !tel) continue;
@@ -183,7 +266,8 @@ export function kioskBabysitterView(
   const titles = new Map<string, string>(BABYSITTER_SECTIONS.map(section => [section.key, section.title]));
   return {
     on: true,
-    until: info.shownMode === "until" && info.shownUntil ? info.shownUntil.toISOString() : null,
+    // "until" mode's time, or 10 PM for plain "on" (older "on" rows have none).
+    until: info.shownUntil ? info.shownUntil.toISOString() : null,
     sections: info.sections.map(section => ({ key: section.key, title: titles.get(section.key) ?? section.key, text: section.text })),
     contacts,
   };
@@ -204,9 +288,27 @@ export async function loadKioskBabysitter(householdId: number, propertyIds: numb
   const info = loaded ?? await loadBabysitterInfo(householdId);
   if (!isShown(info, now)) return kioskBabysitterView(info, [], now);
   const ids = info.contacts.map(contact => contact.personId);
-  const people = ids.length === 0 || propertyIds.length === 0 ? [] : await db
-    .select({ id: peopleTable.id, name: peopleTable.name, phone: peopleTable.phone })
-    .from(peopleTable)
-    .where(and(inArray(peopleTable.id, ids), inArray(peopleTable.propertyId, propertyIds)));
-  return kioskBabysitterView(info, people, now);
+  const [people, parentPhones] = await Promise.all([
+    ids.length === 0 || propertyIds.length === 0 ? [] : db
+      .select({ id: peopleTable.id, name: peopleTable.name, phone: peopleTable.phone })
+      .from(peopleTable)
+      .where(and(inArray(peopleTable.id, ids), inArray(peopleTable.propertyId, propertyIds))),
+    loadParentPhones(householdId, propertyIds).catch(() => []),
+  ]);
+  return kioskBabysitterView(info, people, now, parentPhones);
+}
+
+/** The parents' own numbers from People → Family (only the household's own properties). Name and phone only. */
+export async function loadParentPhones(householdId: number, propertyIds: number[]): Promise<ParentPhone[]> {
+  if (propertyIds.length === 0) return [];
+  const [parents, familyPeople] = await Promise.all([
+    db.select({ id: familyMembersTable.id, name: familyMembersTable.name }).from(familyMembersTable)
+      .where(and(eq(familyMembersTable.householdId, householdId), eq(familyMembersTable.role, "parent")))
+      .orderBy(familyMembersTable.id),
+    db.select({ id: peopleTable.id, name: peopleTable.name, phone: peopleTable.phone }).from(peopleTable)
+      .where(and(inArray(peopleTable.propertyId, propertyIds), eq(peopleTable.category, "family"), isNotNull(peopleTable.phone)))
+      .orderBy(peopleTable.id)
+      .limit(50),
+  ]);
+  return matchParentPhones(parents, familyPeople);
 }

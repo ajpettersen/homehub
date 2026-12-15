@@ -31,7 +31,7 @@ export function useSitterSwitch() {
     }
   };
   const status = !data || !on ? null
-    : data.shownMode === "until" && data.shownUntil ? `Sitter tab on the wall screen until ${formatUntil(data.shownUntil)}` : "Sitter tab on the wall screen until you turn it off";
+    : data.shownUntil ? `Sitter tab on the wall screen until ${formatUntil(data.shownUntil)}` : "Sitter tab on the wall screen until you turn it off";
   return { available: !!data?.canEdit, on, busy, error, status, toggle, dialog: checkIn.dialog };
 }
 

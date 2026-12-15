@@ -40,7 +40,10 @@ import { getWeatherAlerts } from "../lib/weatherAlerts";
 import { withRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
-import { getSchoolSettings, getScreenBreakfasts, getScreenLunches, recessTimesFor } from "../lib/schoolLunch";
+import { webBuildId } from "../lib/webBuildId";
+import { getTickerSettings } from "../lib/kioskTickerSettings";
+import { pickupOn } from "../lib/kioskTomorrow";
+import { getSchoolSettings, getScreenBreakfasts, getScreenLunches, getScreenMenuWeek, recessTimesFor } from "../lib/schoolLunch";
 import { getSchoolMorningSettings, hatchWakeToday } from "../lib/schoolMorningSettings";
 import { NIGHT_DIM_DEFAULTS, getNightDim } from "../lib/kioskNightDim";
 import { getWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
@@ -230,6 +233,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         // Each kid's recess times (the school morning card), filled in below once the family is loaded.
         settings,
         lunches: settings.lunchMenus.length ? await getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1)) : [],
+        // This week's school lunch and breakfast by day (the Meals tab): food names only.
+        menuWeek: settings.lunchMenus.length || settings.breakfastMenus.length
+          ? await getScreenMenuWeek(settings.lunchMenus, settings.breakfastMenus, weekStart).catch(() => [])
+          : [],
         // Absent when no school calendar is set up (the screen keeps its old rules).
         ...((await schoolCalendar).days ? { days: (await schoolCalendar).days! } : {}),
       }))
@@ -242,6 +249,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // before the bus, or the older clock time), today's earliest kids' Hatch wake-up ("HH:MM" only, never a device name) and the school
     // breakfast. Hatch and breakfast are read only on weekdays while it's on. Never takes the screen down.
     const weekday = (() => { const day = new Date(`${today}T12:00:00Z`).getUTCDay(); return day >= 1 && day <= 5; })();
+    // Garbage and recycling day (stored with the ticker's settings), for the Tomorrow tile's "garbage night".
+    const pickupSettings = getTickerSettings(scope.householdId).then(found => found.settings).catch(() => null);
     // Falling snow and rain behind Home (Settings → Wall screen → Snow and rain): one switch, on by default.
     const weatherEffects = getWeatherEffectsEnabled(scope.householdId).catch(() => true);
     // Dimming the tablet's screen under the night clock (Settings → Wall screen → Dim at night; app 11 and later).
@@ -250,9 +259,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .then(async settings => {
         if (!settings.enabled) return { enabled: false, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake: null, breakfasts: [] };
         const lunchMenus = (await school)?.settings.lunchMenus ?? [];
+        const breakfastMenus = (await school)?.settings.breakfastMenus ?? [];
         const [hatchWake, breakfasts] = await Promise.all([
           weekday ? hatchWakeToday(scope.householdId, today).catch(() => null) : null,
-          weekday && lunchMenus.length ? getScreenBreakfasts(lunchMenus, today).catch(() => []) : [],
+          weekday && (lunchMenus.length || breakfastMenus.length) ? getScreenBreakfasts(lunchMenus, today, undefined, breakfastMenus).catch(() => []) : [],
         ]);
         return { enabled: true, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake, breakfasts };
       })
@@ -373,6 +383,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .catch(() => new Set<string>());
     res.json({
       householdName: scope.householdName,
+      // Which web build this server hands out (lib/webBuildId.ts): when it changes, the screen reloads once idle.
+      buildId: webBuildId(),
       // The surname for Home's greeting ("Good morning, Pettersen family"): from the household's name, else the
       // parents' shared last name, else null. Never a first name (lib/familyGreeting.ts).
       familyName: familyGreetingName(scope.householdName, members.filter(member => member.role === "parent").map(member => member.name)),
@@ -485,6 +497,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         });
         return time ? [{ id: String(row.id), name: row.name, time, windowMinutes: row.windowMinutes, announce: row.announce, people }] : [];
       }).sort((a, b) => a.time.localeCompare(b.time)),
+      // Home's Tomorrow tile (3–10 PM): the first morning departure ("HH:MM", after the school calendar) and whether
+      // tomorrow is garbage day ("trash", "trash_recycling" or null). Nothing else about tomorrow is new here.
+      tomorrow: {
+        morningDeparture: departureRows.flatMap(row => {
+          const schoolTomorrow = schoolDays ? schoolDayOn(schoolDays, tomorrow).day : null;
+          const time = departureTimeWithSchool(row, tomorrow, schoolTomorrow, followsSchool(row, schoolRules));
+          return time && time < "12:00" ? [time] : [];
+        }).sort()[0] ?? null,
+        pickup: pickupOn(await pickupSettings, tomorrow),
+      },
       // Birthdays, the anniversary and holidays in the next 3 days (lib/occasions.ts):
       // first names and the occasion only; an age only on a kid's own birthday.
       occasions: await anniversary.then(found => upcomingOccasions({
@@ -816,16 +838,18 @@ router.post("/kiosk/give-stars", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
     const result = await giveStars(scope.householdId, {
-      memberId: req.body?.memberId, stars: req.body?.stars, reason: req.body?.reason, pin: req.body?.pin,
+      memberId: req.body?.memberId, memberIds: req.body?.memberIds, stars: req.body?.stars, reason: req.body?.reason, pin: req.body?.pin,
     });
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    await recordActivity({
-      householdId: scope.householdId, kind: "points.given", actor: WALL_SCREEN,
-      subjectMemberId: result.memberId, count: result.stars, target: result.reason,
-    });
+    for (const memberId of result.memberIds) {
+      await recordActivity({
+        householdId: scope.householdId, kind: "points.given", actor: WALL_SCREEN,
+        subjectMemberId: memberId, count: result.stars, target: result.reason,
+      });
+    }
     res.status(201).json({ ok: true, stars: result.stars, leftToday: result.leftToday });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to give stars from the wall screen");

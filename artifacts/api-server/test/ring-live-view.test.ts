@@ -18,10 +18,12 @@ const kiosk = read("routes/kioskRing.ts");
 const kioskRoutes = [...kiosk.matchAll(/^router\.(\w+)\("([^"]+)", (\w+)/gm)].map(match => `${match[1]} ${match[2]} ${match[3]}`);
 assert.deepEqual(kioskRoutes, [
   "get /kiosk/ring/cameras requireKioskPairing",
+  // The doorbell pop-up: reads the parents' watch memory only (test/kiosk-doorbell.test.ts).
+  "get /kiosk/ring/doorbell requireKioskPairing",
   "post /kiosk/ring/view requireKioskPairing",
   "delete /kiosk/ring/view/:id requireKioskPairing",
   "post /kiosk/ring/still requireKioskPairing",
-], "the wall screen can list the cameras it is allowed, open a view, close it, and get a still: nothing else");
+], "the wall screen can list the cameras it is allowed, hear of a doorbell ring, open a view, close it, and get a still: nothing else");
 // The list: allowed cameras only, a key and a name each, never Ring's id or anything about the others.
 assert.ok(/res\.json\(\{ cameras: kioskCameraList\(await wallScreenCameras\(getKioskScope\(res\)\.householdId\)\) \}\)/.test(kiosk), "the list is the allowed cameras of the screen's own household, from HomeHub's table");
 const listRoute = kiosk.slice(kiosk.indexOf('router.get("/kiosk/ring/cameras"'), kiosk.indexOf('router.post("/kiosk/ring/view"'));
@@ -53,6 +55,13 @@ for (const dir of ["routes", "lib"]) {
     if (!/^(kiosk|voice)/i.test(file) && file !== "ai.ts" && file !== "aiLiveContext.ts") continue;
     const text = read(`${dir}/${file}`);
     if (file === "kioskRing.ts") continue;
+    if (file === "kioskDoorbell.ts") {
+      // The doorbell pop-up: the watch's memory and the allowed list's names, never Ring itself.
+      assert.deepEqual([...text.matchAll(/from "\.\/([\w]+)"/g)].map(match => match[1]), ["ringCameraNames", "parentAlertsRing"]);
+      assert.ok(/import \{ deviceKey, type Ring \} from "\.\/parentAlertsRing"/.test(text));
+      assert.ok(!/ring(Client|Status|Connection|LiveView|ViewLimits)\b|recentRings\(/.test(text));
+      continue;
+    }
     if (file === "kioskVoice.ts") {
       assert.ok(!/ring(Client|Status|Connection|LiveView)\b/.test(text), "voice only reads which cameras are allowed");
       assert.deepEqual([...text.matchAll(/from "\.\.\/lib\/(ring\w+)"/g)].map(match => match[1]), ["ringCameras"]);

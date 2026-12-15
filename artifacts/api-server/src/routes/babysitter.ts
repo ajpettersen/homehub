@@ -1,6 +1,8 @@
 import { Router, type Response } from "express";
 import { db, peopleTable } from "@workspace/db";
 import { and, inArray } from "drizzle-orm";
+import { resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
+import { householdZones } from "../lib/parentAlerts";
 import { getApprovedHouseholdScope, isApprovedLinkedAdultScope } from "../middlewares/requireApprovedHousehold";
 import {
   BABYSITTER_SECTIONS, BabysitterInputError, CONTACT_LABEL_MAX, MAX_CONTACTS, POISON_CONTROL_PHONE, SECTION_MAX_CHARS,
@@ -135,12 +137,19 @@ router.put("/babysitter", async (req, res) => {
   }
 });
 
+/** The clock "on" ends by (10 PM): the browser's zone, else the household's (Notifications, then Workouts), else UTC. */
+async function sitterZone(householdId: number, body: unknown): Promise<string> {
+  const asked = resolveMaintenanceTimeZone((body as { timezone?: unknown } | null)?.timezone);
+  if (asked) return asked;
+  return (await householdZones([householdId]).catch(() => new Map<number, string>())).get(householdId) ?? "UTC";
+}
+
 /** PUT /api/babysitter/shown {mode: "off" | "on" | "until", until?} — whether the wall screen shows it. */
 router.put("/babysitter/shown", async (req, res) => {
   try {
     const scope = parentScope(res);
     if (!scope) return;
-    const shown = parseShown(req.body ?? {});
+    const shown = parseShown(req.body ?? {}, Date.now(), await sitterZone(scope.householdId, req.body));
     const before = await loadBabysitterInfo(scope.householdId);
     // Off, or on afresh: tonight's notes are from an evening that's over.
     if (shown.shownMode === "off" || !isShown(before)) await clearTonight(scope.householdId);
@@ -167,7 +176,7 @@ router.put("/babysitter/tonight", async (req, res) => {
     let shown: ReturnType<typeof parseShown> | null = null;
     if (shownBody !== undefined && shownBody !== null) {
       if (typeof shownBody !== "object") throw new BabysitterInputError("shown must be {mode, until}");
-      shown = parseShown(shownBody as { mode?: unknown; until?: unknown });
+      shown = parseShown(shownBody as { mode?: unknown; until?: unknown }, Date.now(), await sitterZone(scope.householdId, body));
       if (shown.shownMode === "off") throw new BabysitterInputError("To turn sitter mode off, use PUT /api/babysitter/shown.");
     }
     const info = await loadBabysitterInfo(scope.householdId);

@@ -9,7 +9,7 @@ import { KIOSK_TEXT } from "./kioskSizes";
 // Tonight's check-in notes (asked when a parent turns sitter mode on) sit in a
 // "Tonight" card above the rest; the server sends them only while it's on.
 
-export interface KioskBabysitterContact { key: string; name: string; label: string; phone: string; tel: string; kind: "emergency" | "poison" | "person" }
+export interface KioskBabysitterContact { key: string; name: string; label: string; phone: string; tel: string; kind: "emergency" | "poison" | "parent" | "person" }
 export interface KioskBabysitter {
   on: boolean;
   until: string | null;

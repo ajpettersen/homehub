@@ -45,8 +45,9 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
       style={{ height, containerType: "size" }}
       aria-label="Greeting, clock and weather"
     >
-      {/* The greeting over the clock; the date and countdown beside it. Holding the clock leaves the wall screen. */}
-      <div className={`flex min-w-0 flex-col justify-center ${stacked ? "shrink" : "shrink-0"}`}>
+      {/* The greeting over the clock; the date and countdown beside it. Holding the clock leaves the wall screen.
+          It may shrink (a long countdown truncates), so the weather and the pills always keep their room. */}
+      <div className="flex min-w-0 shrink flex-col justify-center">
         <p className="truncate font-medium leading-tight text-foreground" style={{ fontSize: compact ? "max(1.125rem, 15cqh)" : stacked ? "max(1.25rem, min(11cqh, 1.625rem))" : "max(1.25rem, min(13cqh, 2.25rem))" }} data-testid="kiosk-home-greeting">
           {greeting}
         </p>
@@ -54,7 +55,7 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
           <p className="font-serif font-medium leading-[0.9] tracking-tight tabular-nums text-foreground" style={{ fontSize: clock }}>
             {time}<span className="ml-[0.1em] font-normal tracking-normal text-muted-foreground" style={{ fontSize: `calc(${clock} * 0.3)` }}>{meridiem}</span>
           </p>
-          <div className={`flex min-w-0 max-w-full flex-col ${stacked ? "mt-[0.2em]" : "mb-[0.35em] ml-[0.6em]"}`} style={{ fontSize: `max(1.125rem, calc(${clock} * 0.17))` }}>
+          <div className={`flex min-w-0 flex-col ${stacked ? "mt-[0.2em] max-w-full" : "mb-[0.35em] ml-[0.6em] max-w-[15em]"}`} style={{ fontSize: `max(1.125rem, calc(${clock} * 0.17))` }}>
             <p className="truncate font-medium leading-tight text-foreground">{date}</p>
             {countdown && (
               // Gone when the bar is too short to spare the line.

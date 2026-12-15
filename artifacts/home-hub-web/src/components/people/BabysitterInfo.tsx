@@ -1,3 +1,4 @@
+import { getResolvedTimeZone } from "@/lib/dateOnly";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getGetPeopleQueryKey, useCreatePerson, type Person } from "@workspace/api-client-react";
@@ -84,7 +85,8 @@ export function useBabysitterInfo() {
   const setShown = useCallback(async (mode: ShownMode, until?: Date) => {
     const next = await readJson<BabysitterInfoData>(await fetch("/api/babysitter/shown", {
       method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode, until: until?.toISOString() }),
+      // The zone decides when plain "on" ends (10 PM here).
+      body: JSON.stringify({ mode, until: until?.toISOString(), timezone: getResolvedTimeZone() }),
     }));
     setData(next);
     return next;
@@ -95,6 +97,7 @@ export function useBabysitterInfo() {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...tonight,
+        timezone: getResolvedTimeZone(),
         shown: shown ? { mode: shown.mode, until: shown.mode === "until" ? shown.until.toISOString() : undefined } : undefined,
       }),
     });
@@ -157,7 +160,7 @@ export function BabysitterShowSwitch({ data, setShown, saveTonight }: {
   const options: Array<{ id: string; label: string; active: boolean; onClick: () => void }> = [
     { id: "off", label: "Off", active: current === "off", onClick: () => void pick("off") },
     { id: "morning", label: morningLabel, active: current === "until", onClick: () => void pick("until", morning) },
-    { id: "on", label: "On until I turn it off", active: current === "on", onClick: () => void pick("on") },
+    { id: "on", label: "On until 10 PM", active: current === "on", onClick: () => void pick("on") },
   ];
   return (
     <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
@@ -172,7 +175,9 @@ export function BabysitterShowSwitch({ data, setShown, saveTonight }: {
               ? "Off. The wall screen shows no phone numbers or instructions."
               : data.shownMode === "until" && data.shownUntil
                 ? `Showing until ${formatUntil(data.shownUntil)}, then it turns itself off.`
-                : "Showing until someone turns it off."}
+                : data.shownUntil
+                  ? `Showing until ${formatUntil(data.shownUntil)}, then it turns itself off with tonight's notes.`
+                  : "Showing until someone turns it off."}
           </p>
         </div>
       </div>

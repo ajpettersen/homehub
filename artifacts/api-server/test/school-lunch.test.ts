@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { lunchMenuOf, lunchWeekKind, nutrisliceWeekUrl, nutrisliceWebUrl, parseNutrisliceUrl, parseNutrisliceWeek, type ScreenLunch } from "../src/lib/schoolLunch";
+import { breakfastMenusToRead, isBreakfastMenu, lunchMenuOf, lunchWeekKind, nutrisliceWeekUrl, nutrisliceWebUrl, parseNutrisliceUrl, parseNutrisliceWeek, type ScreenLunch } from "../src/lib/schoolLunch";
 import { schoolLunchReply, schoolLunchVoiceLines } from "../src/lib/voiceSchoolLunch";
 import { parseVoiceCommand, voiceNeedsAi } from "../src/lib/voiceCommands";
 
@@ -117,5 +117,18 @@ assert.deepEqual(schoolLunchVoiceLines([liam, { ...brody, status: "failed" }]), 
   "Brody: menu not available right now",
 ]);
 assert.deepEqual(schoolLunchVoiceLines(null), []);
+
+// Breakfast links (Settings → School, next to lunch): told apart by the link; a school with its own breakfast link isn't guessed.
+assert.equal(isBreakfastMenu(parseNutrisliceUrl("https://minnetonka.nutrislice.com/menu/clear-springs/breakfast")!), true);
+assert.equal(isBreakfastMenu(parseNutrisliceUrl("https://minnetonka.nutrislice.com/menu/clear-springs/grab-n-go-breakfast")!), true);
+assert.equal(isBreakfastMenu(parseNutrisliceUrl("https://minnetonka.nutrislice.com/menu/clear-springs/lunch")!), false);
+assert.deepEqual(breakfastMenusToRead(
+  [{ label: "Brody", url: "https://minnetonka.nutrislice.com/menu/clear-springs/lunch" }, { label: "Holden", url: "https://minnetonka.nutrislice.com/menu/mme/lunch" }],
+  [{ label: "Brody", url: "https://minnetonka.nutrislice.com/menu/clear-springs/breakfast-2" }, { label: "Bad", url: "https://minnetonka.nutrislice.com/menu/clear-springs/lunch" }],
+), [
+  { label: "Brody", url: "https://minnetonka.nutrislice.com/menu/clear-springs/breakfast-2" },
+  { label: "Holden", url: "https://minnetonka.nutrislice.com/menu/mme/breakfast" },
+]);
+assert.deepEqual(breakfastMenusToRead([], [{ label: "x", url: "https://evil.example.com/menu/a/breakfast" }]), [], "only Nutrislice links");
 
 console.log("school-lunch tests passed");

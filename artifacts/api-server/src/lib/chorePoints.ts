@@ -482,14 +482,18 @@ export async function setRewardGoal(
  * household's rewards.
  */
 export async function kioskPoints(householdId: number) {
+  // Balances are the points bar itself; rewards and goals are extras, so one of
+  // them failing (a missing table, a slow query) never takes the bar down.
   const [kids, rewards, goals] = await Promise.all([
     childPointSummaries(db, householdId),
     db.select({ id: rewardsTable.id, title: rewardsTable.title, cost: rewardsTable.cost })
       .from(rewardsTable)
       .where(eq(rewardsTable.householdId, householdId))
       .orderBy(rewardsTable.cost, rewardsTable.id)
-      .limit(50),
-    rewardGoals(db, householdId),
+      .limit(50)
+      .catch(err => { console.warn("Wall screen rewards didn't load", (err as Error)?.name); return []; }),
+    rewardGoals(db, householdId)
+      .catch(err => { console.warn("Wall screen reward goals didn't load", (err as Error)?.name); return new Map<number, RewardGoal>(); }),
   ]);
   return {
     kids: kids.map(kid => ({

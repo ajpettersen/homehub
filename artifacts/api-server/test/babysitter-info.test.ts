@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   EMPTY_BABYSITTER_INFO, MAX_CONTACTS, SECTION_MAX_CHARS, SHOW_UNTIL_MAX_MS,
-  isShown, kioskBabysitterView, parseContacts, parseSections, parseShown, telNumber,
+  isShown, kioskBabysitterView, matchParentPhones, nextSitterClear, parseContacts, parseSections, parseShown, telNumber,
   type BabysitterInfo,
 } from "../src/lib/babysitterInfo";
 import {
@@ -27,7 +27,17 @@ assert.throws(() => parseContacts(Array.from({ length: MAX_CONTACTS + 1 }, (_, i
 // Showing: off / on / until a time in the next week.
 const now = Date.UTC(2026, 11, 11, 20);
 assert.deepEqual(parseShown({ mode: "off" }, now), { shownMode: "off", shownUntil: null });
-assert.deepEqual(parseShown({ mode: "on" }, now), { shownMode: "on", shownUntil: null });
+// "On" ends at the household's next 10 PM (20:00 UTC is 2 PM in Chicago: 10 PM that evening, 04:00 UTC).
+assert.deepEqual(parseShown({ mode: "on" }, now, "America/Chicago"), { shownMode: "on", shownUntil: new Date(Date.UTC(2026, 11, 12, 4)) });
+assert.deepEqual(parseShown({ mode: "on" }, now), { shownMode: "on", shownUntil: new Date(Date.UTC(2026, 11, 11, 22)) });
+// Turned on at 10:30 PM: tomorrow's 10 PM. Exactly 10 PM counts as past.
+assert.equal(nextSitterClear(Date.UTC(2026, 11, 12, 4, 30), "America/Chicago").toISOString(), "2026-12-13T04:00:00.000Z");
+assert.equal(nextSitterClear(Date.UTC(2026, 11, 12, 4), "America/Chicago").toISOString(), "2026-12-13T04:00:00.000Z");
+// Across a clock change (US DST starts 2027-03-14): 10 PM CDT is 03:00 UTC.
+assert.equal(nextSitterClear(Date.UTC(2027, 2, 14, 12), "America/Chicago").toISOString(), "2027-03-15T03:00:00.000Z");
+assert.equal(nextSitterClear(now, "Not/AZone").toISOString(), "2026-12-11T22:00:00.000Z");
+assert.equal(isShown({ shownMode: "on", shownUntil: null }, now), true, "older 'on' rows with no end stay on");
+assert.equal(isShown({ shownMode: "on", shownUntil: new Date(now - 1) }, now), false, "past 10 PM: off");
 const tomorrow = new Date(now + 12 * 3600_000);
 assert.deepEqual(parseShown({ mode: "until", until: tomorrow.toISOString() }, now), { shownMode: "until", shownUntil: tomorrow });
 assert.throws(() => parseShown({ mode: "until", until: new Date(now - 1).toISOString() }, now));
@@ -117,5 +127,32 @@ assert.deepEqual(kioskTonightView({ shownMode: "until", shownUntil: tomorrow }, 
 // A kid no longer in the household drops off; nothing left means no card.
 assert.equal(kioskTonightView({ shownMode: "on", shownUntil: null }, parseTonight({ bedtimes: [{ memberId: 11, time: "20:00" }] }, kidIds), [], now), null);
 assert.equal(kioskTonightView({ shownMode: "on", shownUntil: null }, parseTonight({ screenChoice: "until_8", screenNote: "PBS only" }, kidIds), kids, now)?.screens, "Until 8 PM · PBS only");
+
+
+
+// Mom's and Dad's numbers: People → Family entries that match a parent's name.
+{
+  const parents = [{ id: 1, name: "AJ Pettersen" }, { id: 2, name: "Emily" }, { id: 3, name: "Nobody" }];
+  const people = [
+    { id: 10, name: "Emily Pettersen", phone: "952-555-0101" },
+    { id: 11, name: "AJ", phone: "952-555-0100" },
+    { id: 12, name: "AJ Pettersen", phone: "952 555 0199" },
+    { id: 13, name: "Grandma Jo", phone: "952-555-0102" },
+    { id: 14, name: "Nobody", phone: "no number" },
+    { id: 15, name: "Emily Larson", phone: "952-555-0103" },
+  ];
+  assert.deepEqual(matchParentPhones(parents, people), [
+    { personId: 12, name: "AJ Pettersen", phone: "952 555 0199" },
+    { personId: 10, name: "Emily Pettersen", phone: "952-555-0101" },
+  ], "full name first, then first name; never a non-parent or a number that doesn't dial");
+  assert.deepEqual(matchParentPhones([{ id: 2, name: "Emily Pettersen" }], [{ id: 15, name: "Emily Larson", phone: "952-555-0103" }]), [], "a relative with a parent's first name and another surname isn't a parent");
+  const on: BabysitterInfo = { ...EMPTY_BABYSITTER_INFO, shownMode: "on", shownUntil: null, contacts: [{ personId: 10, label: "Mom" }, { personId: 13, label: "Grandma" }] };
+  const view = kioskBabysitterView(on, [people[0], people[3]], Date.now(), matchParentPhones(parents, people));
+  assert.deepEqual(view.contacts.map(contact => [contact.kind, contact.name]), [
+    ["emergency", "911"], ["poison", "Poison Control"], ["parent", "AJ Pettersen"], ["parent", "Emily Pettersen"], ["person", "Grandma Jo"],
+  ], "parents after 911 and Poison Control, never twice");
+  const off = kioskBabysitterView({ ...on, shownMode: "off" }, people, Date.now(), matchParentPhones(parents, people));
+  assert.deepEqual(off.contacts, [], "nothing while sitter mode is off");
+}
 
 console.log("babysitter info tests passed");

@@ -103,6 +103,8 @@ const allowedTests = new Set([
     "simplisafe-client.test.ts",
     "ring-client.test.ts",
   "ring-live-view.test.ts",
+  "kiosk-doorbell.test.ts",
+  "kiosk-tomorrow.test.ts",
   "voice-cameras.test.ts",
     "chore-points.integration.ts",
     "kiosk-chores.integration.ts",

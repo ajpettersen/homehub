@@ -75,7 +75,7 @@ try {
       );
       INSERT INTO households (id) VALUES (1), (2);
       INSERT INTO family_members (id, household_id, name, role) VALUES
-        (1, 1, 'Holden', 'child'), (2, 1, 'Mom', 'parent'), (3, 2, 'Other kid', 'child');
+        (1, 1, 'Holden', 'child'), (2, 1, 'Mom', 'parent'), (3, 2, 'Other kid', 'child'), (4, 1, 'Brody', 'child');
     `));
     await tx.execute(sql.raw(points0058));
     await tx.execute(sql.raw(kids0064));
@@ -138,6 +138,21 @@ try {
     assert.equal(canTakeBack(parentRow), false);
     assert.equal((await takeBackChorePoints(tx, { householdId: 1, transactionId: parentRow.id, createdBy: "parent" })).kind, "missing");
     assert.equal((await takeBackChorePoints(tx, { householdId: 2, transactionId: row.id, createdBy: "parent" })).kind, "missing");
+
+    // Several kids with one PIN (two days on, so the daily total starts again): all or none.
+    const later = () => new Date(Date.now() + 2 * 24 * 60 * 60_000);
+    const giveMany = (input: Record<string, unknown>) =>
+      giveStars(1, { stars: 2, reason: "Being kind", pin: "2468", ...input } as never, { ex: tx, checkPin: rightPin, limits: roomy(), now: later });
+    const before1 = await balanceOf(tx, 1, 1);
+    const both = await giveMany({ memberIds: [1, 4] });
+    assert.ok(both.ok && both.memberIds.length === 2 && both.leftToday === STARS_PER_DAY - 4, "the daily total counts every kid");
+    assert.equal(await balanceOf(tx, 1, 1), before1 + 2);
+    assert.equal(await balanceOf(tx, 1, 4), 2);
+    assert.deepEqual(await giveMany({ memberIds: [1, 3] }).then(r => !r.ok && r.status), 404, "a kid from another household undoes it all");
+    assert.equal(await balanceOf(tx, 1, 1), before1 + 2, "nothing written for the first kid either");
+    assert.deepEqual(await giveMany({ memberIds: [1, 1] }).then(r => !r.ok && r.status), 400);
+    assert.deepEqual(await giveMany({ memberIds: [] }).then(r => !r.ok && r.status), 400);
+    assert.deepEqual(await giveMany({ memberIds: [1, 2, 3, 4, 5, 6, 7, 8, 9] }).then(r => !r.ok && r.status), 400, "at most 8 kids");
 
     throw new Rollback();
   });

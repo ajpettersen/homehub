@@ -207,7 +207,8 @@ export async function clearTonight(householdId: number, options: { onlyIfOff?: b
   // The expiry wipe re-checks sitter mode in the same statement, so it never
   // races a parent's "Save & turn on".
   const stillOff = sql`NOT EXISTS (SELECT 1 FROM ${babysitterInfoTable} WHERE ${babysitterInfoTable.householdId} = ${householdId}
-    AND (${babysitterInfoTable.shownMode} = 'on' OR (${babysitterInfoTable.shownMode} = 'until' AND ${babysitterInfoTable.shownUntil} > now())))`;
+    AND ((${babysitterInfoTable.shownMode} = 'on' AND (${babysitterInfoTable.shownUntil} IS NULL OR ${babysitterInfoTable.shownUntil} > now()))
+      OR (${babysitterInfoTable.shownMode} = 'until' AND ${babysitterInfoTable.shownUntil} > now())))`;
   try {
     await db.update(babysitterTonightTable).set({ tonight: null, updatedAt: new Date() })
       .where(and(eq(babysitterTonightTable.householdId, householdId), isNotNull(babysitterTonightTable.tonight), options.onlyIfOff ? stillOff : undefined));

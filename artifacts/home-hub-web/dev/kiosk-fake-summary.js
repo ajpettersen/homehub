@@ -37,6 +37,12 @@
 // older server. It needs a school-day morning: set __kioskFakeDay to a weekday and __kioskFakeTime before noon, and a
 // morning departure (__kioskFakeLeave "school" or "bus"). Leaving it with Home is remembered for the day
 // (localStorage homehub.kiosk.schoolMorning.away; .popped remembers it popped up); clear both to see it pop up again.
+// Home's time tile and Meals tab (this round): summary.tomorrow (bus 7:55, garbage & recycling night), one occasion
+// (window.__kioskFakeOccasion = "today" | "tomorrow" (default) | "off"), the Notes board (window.__kioskFakeNotes = "off"
+// switches it off, "empty" has no notes), and school.menuWeek (a shared lunch menu and a breakfast menu, Monday to
+// Friday). window.__kioskFakeMeals = "few" plans only four dinners (so school breakfast and lunch fill in).
+// window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen) or "other" (a doorbell not
+// allowed: no name, no tap) answers /api/kiosk/ring/doorbell with a ring just now.
 // Reload the page to go back to real data.
 (() => {
   // Weather alerts as the server sends them (api-server lib/weatherAlerts.ts), or null.
@@ -172,6 +178,11 @@
       });
     }
     const response = await real(input, init);
+    if (path === "/api/kiosk/ring/doorbell" && window.__kioskFakeDoorbell) {
+      if (!window.__fakeDoorbellAt) window.__fakeDoorbellAt = new Date().toISOString();
+      const allowed = window.__kioskFakeDoorbell === "allowed";
+      return fakeJson({ doorbell: { id: `fake-${window.__fakeDoorbellAt}`, at: window.__fakeDoorbellAt, cameraKey: allowed ? "fake-front" : null, name: allowed ? "Front Door" : null } });
+    }
     if (!url.includes("/api/kiosk/summary") || !response.ok) return response;
     const s = await response.json();
     if (window.__kioskFakeDay) s.today = window.__kioskFakeDay;
@@ -346,7 +357,24 @@
         breakfasts: mode === "long" ? [{ label: "Lincoln Elementary breakfast", items: ["Whole Grain Mini Maple Pancakes with Syrup", "Cinnamon Toast Crunch Cereal Bowl", "Strawberry Yogurt Cup", "Apple Juice"] }]
           : [{ label: "Breakfast", items: ["Mini Pancakes", "Yogurt Cup", "Apple Juice"] }] }
       : null;
-    const merged = { ...s, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
+    if (window.__kioskFakeMeals === "few") { meals.length = 0; for (const dow of [1, 2, 3, 4]) meals.push({ id: `few${dow}`, dayOfWeek: dow, mealType: "dinner", meal: mode === "long" ? "Grandma's slow-cooker beef stew with crusty bread and a side salad" : ["Tacos", "Spaghetti", "Chicken stir-fry", "Pizza night"][dow - 1] }); }
+    const weekdays = [0, 1, 2, 3, 4].map(n => day(monday + n));
+    school.menuWeek = [
+      { label: kids.map(k => k.name).join("/"), kind: "lunch", days: weekdays.map((date, i) => ({ date, items: mode === "long" ? ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets"] : [menus[i % 3][0], menus[(i + 1) % 3][1]] })) },
+      { label: "Breakfast", kind: "breakfast", days: weekdays.map(date => ({ date, items: ["Mini Pancakes", "Yogurt Cup"] })) },
+    ];
+    const occasionMode = window.__kioskFakeOccasion || "tomorrow";
+    const occasions = occasionMode === "off" ? [] : occasionMode === "today"
+      ? [{ id: "birthday:emma", kind: "birthday", text: mode === "long" ? "Happy birthday, Emma! Daphne turns 6 today too!" : "Happy birthday, Emma!", daysAway: 0, names: ["Emma"] }]
+      : [{ id: "birthday:emma", kind: "birthday", text: "Emma turns 8 tomorrow!", daysAway: 1, names: ["Emma"] }];
+    const notesMode = window.__kioskFakeNotes;
+    const notes = { enabled: notesMode !== "off", people: [{ id: "1", name: "Emily", color: "#e11d48", initials: "E" }, { id: "2", name: "Noah", color: "#9333ea", initials: "N" }],
+      notes: notesMode === "empty" ? [] : [
+        { id: "n1", text: mode === "long" ? "Grandma is picking everyone up from school today, so please wait by the front doors after the bell" : "Grandma picks you up today!", authorName: "Emily", authorColor: "#e11d48", authorInitials: "E", createdAt: new Date(Date.now() - 40 * 60_000).toISOString() },
+        { id: "n2", text: "Out of milk", authorName: "Noah", authorColor: "#9333ea", authorInitials: "N", createdAt: new Date(Date.now() - 3 * 3600_000).toISOString() },
+      ] };
+    const tomorrowInfo = { morningDeparture: "07:55", pickup: "trash_recycling" };
+    const merged = { ...s, occasions, notes, tomorrow: tomorrowInfo, weatherAlerts: fakeAlerts(), schoolMorning, weather, school, meals, chores, reminders, departures, countdowns, points, kids, groceryRequests, upForGrabs, routines, maintenance: [{ id: "m1", title: "Replace furnace filter", propertyName: "Home", nextDueDate: s.today, isOverdue: true }],
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };

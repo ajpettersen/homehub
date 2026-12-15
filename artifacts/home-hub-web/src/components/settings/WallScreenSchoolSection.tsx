@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Plus, Sandwich, Timer, Trash2 } from "lucide-react";
+import { Coffee, Loader2, Plus, Sandwich, Timer, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
@@ -9,8 +9,11 @@ interface KidRecess { memberId: number; name: string; color: string | null; time
 interface School {
   kidRecesses?: KidRecess[];
   maxRecesses?: number;
-  lunchMenus: Array<{ label: string; url: string; school: string | null }>;
+  /** `index`: the menu's place in the stored list (both kinds), for removing it; missing from older servers. */
+  lunchMenus: Array<{ index?: number; label: string; url: string; school: string | null }>;
   maxLunchMenus: number;
+  breakfastMenus?: Array<{ index: number; label: string; url: string; school: string | null }>;
+  maxBreakfastMenus?: number;
 }
 interface LunchSample { date: string; entrees: string[] }
 
@@ -93,9 +96,15 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
       }
       return response;
     }, "Couldn't add that menu.", async response => {
-      const body = await response.json().catch(() => null) as { sample?: LunchSample | null; found?: "mains" | "no_mains" | "empty" } | null;
+      const body = await response.json().catch(() => null) as { kind?: "lunch" | "breakfast"; sample?: LunchSample | null; found?: "mains" | "no_mains" | "empty" } | null;
       setMenuLabel("");
       setMenuUrl("");
+      if (body?.kind === "breakfast") {
+        setSaved(body.sample?.entrees.length
+          ? `Added as a breakfast menu. This week has ${body.sample.entrees.slice(0, 2).join(" and ")}, for one.`
+          : "Added as a breakfast menu. Nutrislice has nothing on it this week yet; it'll show once it does.");
+        return;
+      }
       setSaved(body?.sample?.entrees.length
         ? `Added. This week has ${body.sample.entrees.join(" or ")}, for one.`
         : body?.found === "no_mains"
@@ -105,7 +114,7 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   };
 
   const removeMenu = (index: number, name: string) => {
-    if (!window.confirm(`Take ${name}'s lunch menu off the wall screen?`)) return;
+    if (!window.confirm(`Take ${name}'s menu off the wall screen?`)) return;
     void run(`remove-${index}`, () => fetch(`/api/household/kiosk-school/lunch/${index}`, { method: "DELETE" }), "Couldn't remove that menu.");
   };
 
@@ -180,39 +189,44 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        On school-day mornings the wall screen shows today's lunch. Open the school's lunch menu on Nutrislice
-        (for Minnetonka: <strong>minnetonka.nutrislice.com</strong> → the school → Lunch) and copy the link from the
-        address bar, like https://minnetonka.nutrislice.com/menu/clear-springs/lunch.
+        On school days the wall screen shows the school's lunch (and breakfast, if you add it) on the Meals tab and on
+        school mornings. Open the school's menu on Nutrislice (for Minnetonka: <strong>minnetonka.nutrislice.com</strong> →
+        the school → Lunch or Breakfast) and copy the link from the address bar, like
+        https://minnetonka.nutrislice.com/menu/clear-springs/lunch. Without a breakfast link, HomeHub tries the same
+        school's breakfast menu by itself.
       </p>
-      {school.lunchMenus.length > 0 ? (
+      {school.lunchMenus.length + (school.breakfastMenus?.length ?? 0) > 0 ? (
         <ul className="divide-y divide-border rounded-xl border border-border">
-          {school.lunchMenus.map((menu, index) => (
-            <li key={`${menu.label}-${index}`} className="flex items-center gap-3 px-4 py-3">
-              <Sandwich className="h-5 w-5 shrink-0 text-primary" />
+          {[
+            ...school.lunchMenus.map((menu, index) => ({ ...menu, index: menu.index ?? index, breakfast: false })),
+            ...(school.breakfastMenus ?? []).map(menu => ({ ...menu, breakfast: true })),
+          ].map(menu => (
+            <li key={`${menu.label}-${menu.index}`} className="flex items-center gap-3 px-4 py-3">
+              {menu.breakfast ? <Coffee className="h-5 w-5 shrink-0 text-primary" /> : <Sandwich className="h-5 w-5 shrink-0 text-primary" />}
               <div className="min-w-0 flex-1">
-                <p className="truncate font-semibold">{menu.label}</p>
+                <p className="truncate font-semibold">{menu.label} <span className="font-normal text-muted-foreground">· {menu.breakfast ? "Breakfast" : "Lunch"}</span></p>
                 <a href={menu.url} target="_blank" rel="noreferrer noopener" className="block truncate text-xs text-muted-foreground underline-offset-2 hover:underline">{menu.url.replace(/^https:\/\//, "")}</a>
               </div>
-              <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${menu.label}`} onClick={() => removeMenu(index, menu.label)} disabled={busy !== null}>
-                {busy === `remove-${index}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${menu.label}'s ${menu.breakfast ? "breakfast" : "lunch"} menu`} onClick={() => removeMenu(menu.index, menu.label)} disabled={busy !== null}>
+                {busy === `remove-${menu.index}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               </Button>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-muted-foreground">No lunch menus on the wall screen yet.</p>
+        <p className="text-sm text-muted-foreground">No school menus on the wall screen yet.</p>
       )}
-      {school.lunchMenus.length < school.maxLunchMenus ? (
+      {school.lunchMenus.length < school.maxLunchMenus || (school.breakfastMenus?.length ?? 0) < (school.maxBreakfastMenus ?? 0) ? (
         <form className="grid gap-2 rounded-xl border border-dashed border-border p-4" onSubmit={event => { event.preventDefault(); void addMenu(); }}>
-          <Input value={menuLabel} onChange={event => setMenuLabel(event.target.value)} placeholder="Whose lunch, like Brody" aria-label="Whose lunch" maxLength={40} className="h-11" />
+          <Input value={menuLabel} onChange={event => setMenuLabel(event.target.value)} placeholder="Whose menu, like Brody" aria-label="Whose menu" maxLength={40} className="h-11" />
           <Input value={menuUrl} onChange={event => setMenuUrl(event.target.value)} placeholder="https://….nutrislice.com/menu/…" aria-label="Nutrislice menu link" className="h-11" autoComplete="off" spellCheck={false} />
           <Button type="submit" className="h-11 justify-self-start" disabled={busy !== null || !menuLabel.trim() || !menuUrl.trim()}>
             {busy === "add" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
-            {busy === "add" ? "Checking the menu…" : "Add lunch menu"}
+            {busy === "add" ? "Checking the menu…" : "Add menu"}
           </Button>
         </form>
       ) : (
-        <p className="text-sm text-muted-foreground">That's the most the wall screen shows ({school.maxLunchMenus}).</p>
+        <p className="text-sm text-muted-foreground">That's the most the wall screen shows ({school.maxLunchMenus} lunch{school.maxBreakfastMenus ? `, ${school.maxBreakfastMenus} breakfast` : ""}).</p>
       )}
       {messages}
       {suggestedUrl && (

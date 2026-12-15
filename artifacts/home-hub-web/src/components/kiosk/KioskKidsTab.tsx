@@ -15,10 +15,12 @@ import { ChoresTab } from "./KioskChoresTab";
 const GROCERY_ROW = 64;
 
 /** The Kids tab: Chores, Teams and Grocery, switched by a row of big buttons (none when Chores is all there is). */
-export function KidsTab({ sections, section, onSection, summary, shape, onRefresh, fantasy, routines, now }: {
+export function KidsTab({ sections, section, onSection, summary, shape, onRefresh, fantasy, routines, now, focusKid = null }: {
   sections: KidsSection[]; section: KidsSection; onSection: (section: KidsSection) => void;
   summary: KioskSummary; shape: ScreenShape; onRefresh: () => void; fantasy: KioskFantasy;
   routines: KioskRoutines; now: Date;
+  /** Home's "+N more" opened Chores for this kid (first name): their column is marked for a moment. */
+  focusKid?: string | null;
 }) {
   const onTheWay = useGroceryOnTheWay();
   const live = fantasy.teams.some(entry => (entry.matchup?.playingNow ?? 0) > 0);
@@ -31,7 +33,7 @@ export function KidsTab({ sections, section, onSection, summary, shape, onRefres
     ? <FantasyTab fantasy={fantasy} kit={{ GLASS, PagedList }} />
     : section === "grocery"
       ? <GrocerySection summary={summary} shape={shape} onRefresh={onRefresh} onTheWay={onTheWay} />
-      : <ChoresTab summary={summary} shape={shape} onRefresh={onRefresh} />;
+      : <ChoresTab summary={summary} shape={shape} onRefresh={onRefresh} focusKid={focusKid} />;
   if (sections.length < 2) return body;
   // A short, wide window has width to spare and no height: the switch becomes a
   // column on the left, so Teams' starters and the lists keep the whole height.
