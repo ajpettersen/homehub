@@ -472,3 +472,41 @@ export function signInAlertKey(householdId: number, provider: ThermostatProvider
 export function cachedThermostatEntries(householdId: number): ThermostatEntry[] {
   return entriesOf(householdId, [cache.get(keyOf("ecobee", householdId)), cache.get(keyOf("honeywell", householdId))]);
 }
+
+/** What the wall screen may change on one thermostat: HomeHub's limits narrowed by the device's, in its unit. */
+export interface ThermostatControl {
+  heat: [number, number] | null;
+  cool: [number, number] | null;
+  gap: number;
+  step: number;
+  /** A hold is on (not following the schedule), so "Back to schedule" makes sense. */
+  held: boolean;
+}
+
+/**
+ * The cached thermostats that could be changed right now, by key, without
+ * ever calling a provider (the same rule as the app's canChange: online, in
+ * heat/cool/auto, a fresh reading, and ecobee allowed to write). Stale
+ * readings have no target, so they never get controls. For the wall screen,
+ * which still sends every change through changeThermostat.
+ */
+export function cachedThermostatControls(householdId: number): Map<string, ThermostatControl> {
+  const controls = new Map<string, ThermostatControl>();
+  for (const provider of ["ecobee", "honeywell"] as const) {
+    const entry = cache.get(keyOf(provider, householdId));
+    if (!entry || entry.status.problem !== null) continue;
+    for (const device of entry.devices) {
+      if (!device.target || !providerAllowsChanges(householdId, device)) continue;
+      const limits = deviceLimits(device);
+      if (!limits || (!limits.heat && !limits.cool)) continue;
+      controls.set(thermostatKey(householdId, device.target), {
+        heat: limits.heat,
+        cool: limits.cool,
+        gap: limits.gap,
+        step: limits.step,
+        held: device.reading.hold !== null && device.reading.hold !== "schedule",
+      });
+    }
+  }
+  return controls;
+}

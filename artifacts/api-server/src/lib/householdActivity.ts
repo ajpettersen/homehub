@@ -36,6 +36,8 @@ export const ACTIVITY_KINDS = [
   "request.grocery", "request.reward",
   "camera.viewed",
   "thermostat.low", "thermostat.high", "thermostat.offline", "thermostat.ok",
+  // A setpoint changed at the wall screen with the exit PIN (routes/kioskThermostatChange.ts).
+  "thermostat.changed",
   // The wall tablet's battery heat (lib/tabletHeatStore.ts).
   "tablet.hot", "tablet.ok",
   // Written only by lib/connectionHealth.ts: one row per break, deleted on reconnect.
@@ -52,7 +54,7 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   // Who looked at a camera, and when, is for parents.
   "camera.viewed",
   // Whether a house is cold, hot or not reporting can say it's empty.
-  "thermostat.low", "thermostat.high", "thermostat.offline", "thermostat.ok",
+  "thermostat.low", "thermostat.high", "thermostat.offline", "thermostat.ok", "thermostat.changed",
   // Like the thermostats: parents' to look after.
   "tablet.hot", "tablet.ok",
   // Which services the house uses and that one is down: parents' business.
@@ -84,6 +86,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "thermostat.high": "/settings?section=thermostats",
   "thermostat.offline": "/settings?section=thermostats",
   "thermostat.ok": "/settings?section=thermostats",
+  "thermostat.changed": "/",
   "tablet.hot": "/",
   "tablet.ok": "/",
   // The real row links to that connection's Settings card (lib/connectionHealth.ts).
@@ -255,6 +258,9 @@ export function activityText(item: {
     case "thermostat.offline": return item.detail === "sign-in"
       ? `can't reach ${item.target ?? "the thermostats"}: reconnect in Settings → Connections → Thermostats`
       : `${item.target ?? "a thermostat"} hasn't reported for hours`;
+    case "thermostat.changed": return item.detail === "schedule"
+      ? `put ${item.target ?? "a thermostat"} back on its schedule`
+      : `changed ${item.target ?? "a thermostat"} to ${item.detail ?? "a new temperature"}`;
     case "thermostat.ok": return `${item.target ?? "a thermostat"} is back to normal${item.detail ? ` (${item.detail})` : ""}`;
     // The actor is "Wall tablet"; detail is the battery's temperature ("115°F").
     case "tablet.hot": return `is running hot${item.detail ? ` (battery ${item.detail})` : ""}: check the airflow behind the frame`;
