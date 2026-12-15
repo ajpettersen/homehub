@@ -2371,9 +2371,10 @@ export default function Kiosk() {
   const isNight = isNightClockHour(now) && !morningShowing;
   // A reminder or timer wakes the screen up, even at night.
   // So does talking to it: the clock never takes over mid-sentence.
+  // A camera view (opened by voice or the Cameras tile) keeps it away too, so the video isn't dimmed.
   // During the picture frame's scheduled hours the frame replaces the night clock.
   const frameHours = !!frameUsable && frameScheduledNow(frameUsable.schedule, now);
-  if (isNight && !frameHours && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle" && !cooking) {
+  if (isNight && !frameHours && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle" && !cooking && !kioskCameraOpen()) {
     return <NightClock now={now} onWake={() => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); }} />;
   }
 
