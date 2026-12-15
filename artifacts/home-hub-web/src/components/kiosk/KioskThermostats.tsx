@@ -216,7 +216,9 @@ export function thermostatGrid(list: KioskThermostat[], box: { width: number; he
   };
   const start = landscape && count > 1 ? Math.min(2, most) : 1;
   if (box.width === 0) return { columns: start, rows: Math.ceil(count / start), layout: "tall" };
-  for (const layout of ["tall", "row", "compact"] as const) {
+  // On a landscape screen up to three sit in one row (a lone third under two looks unfinished on a wide screen).
+  if (landscape && count > 1 && count <= 3 && fits("tall", count)) return { columns: count, rows: 1, layout: "tall" };
+  for (const layout of ["tall", "row", "line", "compact"] as const) {
     for (let columns = layout === "tall" ? start : 1; columns <= most; columns++) {
       if (fits(layout, columns)) return { columns, rows: Math.ceil(count / columns), layout };
     }
@@ -241,6 +243,15 @@ export function KioskThermostatsView({ data, onBack, glass = "bg-white/60 backdr
   const anyControl = list.some(t => t.control && t.key);
   // A lone panel on a wide screen stays a sensible width, centred, not a wide strip.
   const lone = list.length === 1 && layout === "tall" && box.width > 640;
+  const columnWidth = lone ? Math.min(box.width, 576) : (box.width - GAP * (columns - 1)) / columns;
+  // Rows never stretch far past what they hold: a tall panel about as tall as it is wide, the one-line ones half again their height.
+  const neededHeight = Math.max(...list.map(t => panelMinHeight(t, layout)));
+  const rowCap = box.width === 0 ? "1fr"
+    : `${Math.round(layout === "tall" ? Math.max(columnWidth * 1.05, neededHeight) : neededHeight * 1.5)}px`;
+  // One panel left over on the last row (three in two columns) sits centred under the others, a column wide.
+  const orphan: React.CSSProperties | null = columns > 1 && list.length % columns === 1
+    ? { gridColumn: "1 / -1", justifySelf: "center", width: `calc((100% - ${GAP * (columns - 1)}px) / ${columns})` }
+    : null;
   return (
     <div className="flex h-full min-h-0 w-full flex-col gap-3" data-testid="kiosk-thermostats">
       <div className="flex shrink-0 items-center gap-3">
@@ -267,18 +278,21 @@ export function KioskThermostatsView({ data, onBack, glass = "bg-white/60 backdr
           style={{
             gap: GAP,
             gridTemplateColumns: lone ? "minmax(0, 36rem)" : `repeat(${columns}, minmax(0, 1fr))`,
-            // Panels never stretch into a wall of empty dark: at most a little taller than they need.
-            gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+            // Panels never stretch into a wall of empty dark: a tall panel at most about as tall as it is wide
+            // (a wide monitor), the rows centred with the photo around them.
+            gridTemplateRows: `repeat(${rows}, minmax(0, ${rowCap}))`,
+            alignContent: "center",
           }}
         >
           {list.map((t, index) => (
-            <ThermostatPanel key={t.key ?? `${t.place}-${t.name}-${index}`} t={t} layout={layout} />
+            <ThermostatPanel key={t.key ?? `${t.place}-${t.name}-${index}`} t={t} layout={layout}
+              place={orphan && index === list.length - 1 ? orphan : undefined} />
           ))}
         </div>
       )}
       {list.length > 0 && (
         <p className={`shrink-0 truncate ${KIOSK_TEXT.meta} ${ON_PHOTO} text-white/90`}>
-          {anyControl ? "Changes need the parent PIN and last until the next schedule." : "Change the temperature in the HomeHub app."}
+          {anyControl && layout !== "compact" ? "Changes need the parent PIN and last until the next schedule." : "Change the temperature in the HomeHub app."}
         </p>
       )}
     </div>

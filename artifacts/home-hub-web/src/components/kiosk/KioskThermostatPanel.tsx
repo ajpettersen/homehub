@@ -16,10 +16,18 @@ import {
 } from "./kioskThermostatControl";
 import { ThermostatPinSheet, type ThermostatAsk } from "./KioskThermostatPin";
 
-export type PanelLayout = "tall" | "row" | "compact";
+/**
+ * tall: the temperature centred above its controls. row: temperature left, controls stacked right.
+ * line: one line, controls side by side (a short, wide window). compact: one line, no controls.
+ */
+export type PanelLayout = "tall" | "row" | "line" | "compact";
 
 /** The dark display, the same in light and dark (a thermostat's screen is dark), a touch deeper at night. */
-export const THERMOSTAT_PANEL = "rounded-[1.75rem] bg-neutral-900/90 text-white shadow-[0_10px_36px_-14px_rgb(0_0_0/0.6)] ring-1 ring-white/10 backdrop-blur-xl dark:bg-black/70";
+export const THERMOSTAT_PANEL = "rounded-[1.75rem] bg-neutral-900/90 text-white shadow-[0_10px_36px_-14px_rgb(0_0_0/0.6)] backdrop-blur-xl dark:bg-black/70";
+/** The panel's edge: a faint line, or a red one on an alert (one or the other: with both, the faint colour won and the alert ring was invisible). */
+export function panelRing(alert: boolean): string {
+  return alert ? "ring-4 ring-red-500/80" : "ring-1 ring-white/10";
+}
 const HEAT_TEXT = "text-orange-300";
 const COOL_TEXT = "text-sky-300";
 const QUIET = "text-white/65";
@@ -34,6 +42,12 @@ const STEP_ROW = 56;
 const ACTION_ROW = 52;
 const SECTION_GAP = 8;
 const TEMP_MIN = { tall: 76, row: 56, compact: 40 };
+// The line layout's pieces, side by side: the reading, each − / + (fixed, so the label never jumps), the action.
+const LINE_HEIGHT = 72;
+const LINE_READING = 300;
+const LINE_STEPPER = 256;
+const LINE_ACTION = 232;
+const LINE_GAP = 32;
 
 function controlKinds(t: KioskThermostat): SetpointKind[] {
   if (!t.control || !t.key || !t.online) return [];
@@ -44,13 +58,20 @@ function controlKinds(t: KioskThermostat): SetpointKind[] {
 export function panelMinHeight(t: KioskThermostat, layout: PanelLayout): number {
   const kinds = controlKinds(t);
   if (layout === "compact") return 64;
-  if (layout === "row") return kinds.length ? 24 + kinds.length * STEP_ROW + ACTION_ROW : 104;
+  if (layout === "line") return LINE_HEIGHT;
+  // Each − / + row and the action row are 8 px apart (Controls' gap), so the gap counts once per − / +.
+  if (layout === "row") return kinds.length ? 24 + kinds.length * STEP_ROW + ACTION_ROW - SECTION_GAP : 104;
   const controls = kinds.length ? kinds.length * STEP_ROW + ACTION_ROW + SECTION_GAP * kinds.length : LINE;
   return PAD * 2 + LINE + TEMP_MIN.tall + LINE + controls + SECTION_GAP * 3;
 }
 
 export function panelMinWidth(t: KioskThermostat, layout: PanelLayout): number {
   if (layout === "compact") return 280;
+  if (layout === "line") {
+    const kinds = controlKinds(t).length;
+    // Padding and gaps, the reading, then the − / + and the action (or, with no controls, the setpoints in words).
+    return 80 + LINE_READING + (kinds ? kinds * (LINE_STEPPER + LINE_GAP) + LINE_ACTION : 240);
+  }
   if (layout === "row") return controlKinds(t).length ? 560 : 340;
   return 300;
 }
@@ -126,7 +147,7 @@ function Stepper({ t, kind, pending, onStep }: { t: KioskThermostat; kind: Setpo
 type Note = { tone: "ok" | "problem"; text: string } | null;
 
 /** The − / + rows and the one action under them: Set / Cancel, Back to schedule, or a short note. */
-function Controls({ t, kinds }: { t: KioskThermostat; kinds: SetpointKind[] }) {
+function Controls({ t, kinds, across = false }: { t: KioskThermostat; kinds: SetpointKind[]; across?: boolean }) {
   const [pending, setPending] = useState<PendingTarget | null>(null);
   const [ask, setAsk] = useState<ThermostatAsk | null>(null);
   const [note, setNote] = useState<Note>(null);
@@ -156,14 +177,20 @@ function Controls({ t, kinds }: { t: KioskThermostat; kinds: SetpointKind[] }) {
   const host = ask ? (anchor.current?.closest("[data-kiosk-root]") ?? document.body) : null;
   const pill = "flex items-center justify-center gap-2 rounded-full px-5 text-base font-semibold";
   return (
-    <div ref={anchor} className="flex min-w-0 flex-col" style={{ gap: SECTION_GAP }}>
-      {kinds.map(kind => <Stepper key={kind} t={t} kind={kind} pending={pending} onStep={step} />)}
-      <div className="flex min-w-0 items-center justify-center gap-2" style={{ height: ACTION_ROW - SECTION_GAP }}>
+    <div ref={anchor} className={`flex min-w-0 ${across ? "flex-row items-center" : "flex-col"}`} style={{ gap: across ? LINE_GAP : SECTION_GAP }}>
+      {kinds.map(kind => (
+        <div key={kind} className={across ? "shrink-0" : "min-w-0"} style={across ? { width: LINE_STEPPER } : undefined}>
+          <Stepper t={t} kind={kind} pending={pending} onStep={step} />
+        </div>
+      ))}
+      <div className={`flex min-w-0 items-center gap-2 ${across ? "shrink-0 justify-end" : "justify-center"}`}
+        style={across ? { width: LINE_ACTION, height: KIOSK_TAP } : { height: ACTION_ROW - SECTION_GAP }}>
         {change ? (
           <>
             <button type="button" onClick={() => setAsk({ key: t.key!, where, kind: change.kind, value: change.value, unit: t.unit, both: kinds.length > 1 })}
               className={`${pill} min-w-0 flex-1 bg-white text-neutral-900 active:bg-white/80`} style={{ height: KIOSK_TAP }}>
-              <span className="truncate">Set {kinds.length > 1 ? `${change.kind} to ` : ""}{kioskDegrees(change.value, t.unit)}</span>
+              {/* "Set 75°": the − / + being changed is the bold one, and the PIN pad names it ("Set Upstairs cooling to 75°"). */}
+              <span className="truncate">Set {kioskDegrees(change.value, t.unit)}</span>
             </button>
             <button type="button" onClick={() => setPending(null)} className={`${pill} shrink-0 bg-white/12 text-white active:bg-white/25`} style={{ height: KIOSK_TAP }}>
               Cancel
@@ -183,7 +210,8 @@ function Controls({ t, kinds }: { t: KioskThermostat; kinds: SetpointKind[] }) {
           ask={ask}
           onClose={() => setAsk(null)}
           onDone={text => { setAsk(null); setPending(null); setNote({ tone: "ok", text }); }}
-          onProblem={text => { setAsk(null); setNote({ tone: "problem", text }); }}
+          // The target goes too: otherwise "Set 70°" stays in the action row and hides why it didn't work.
+          onProblem={text => { setAsk(null); setPending(null); setNote({ tone: "problem", text }); }}
         />,
         host,
       )}
@@ -191,18 +219,19 @@ function Controls({ t, kinds }: { t: KioskThermostat; kinds: SetpointKind[] }) {
   );
 }
 
-export function ThermostatPanel({ t, layout }: { t: KioskThermostat; layout: PanelLayout }) {
+/** `place`: where the grid puts it (a lone last panel is centred under the others). */
+export function ThermostatPanel({ t, layout, place }: { t: KioskThermostat; layout: PanelLayout; place?: React.CSSProperties }) {
   const alert = t.alert !== null;
   const kinds = layout === "compact" ? [] : controlKinds(t);
   const temp = t.online ? kioskDegrees(t.temperature, t.unit) : "–";
   const where = t.name === t.place || !t.name ? t.place : `${t.place} · ${t.name}`;
   const tempTone = alert ? "text-red-400" : "text-white";
-  const shell = `${THERMOSTAT_PANEL} flex min-h-0 min-w-0 overflow-hidden ${alert ? "ring-4 ring-red-500/80" : ""}`;
+  const shell = `${THERMOSTAT_PANEL} ${panelRing(alert)} flex min-h-0 min-w-0 overflow-hidden`;
   const label = `${where}, ${temp}${t.online ? `, ${modeWord(t.mode)}${runningWord(t.running) ? `, ${runningWord(t.running)}` : ""}` : ", not reporting"}`;
 
   if (layout === "compact") {
     return (
-      <div className={`${shell} items-center gap-3 px-4`} aria-label={label} data-testid="kiosk-thermostat">
+      <div className={`${shell} items-center gap-3 px-4`} style={place} aria-label={label} data-testid="kiosk-thermostat">
         <span className={`w-[2.4em] shrink-0 text-center text-4xl font-extralight leading-none tabular-nums ${tempTone}`}>{temp}</span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-lg">{where}</span>
@@ -213,10 +242,28 @@ export function ThermostatPanel({ t, layout }: { t: KioskThermostat; layout: Pan
     );
   }
 
+  if (layout === "line") {
+    return (
+      <div className={`${shell} items-center gap-5 px-5`} style={place} aria-label={label} data-testid="kiosk-thermostat">
+        <span className={`w-[2.4em] shrink-0 text-center text-4xl font-extralight leading-none tabular-nums ${tempTone}`}>{temp}</span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-2 text-lg">
+            {alert && <AlertTriangle className="h-5 w-5 shrink-0 text-red-400" aria-hidden />}
+            <span className="truncate">{where}</span>
+          </span>
+          <span className="flex min-w-0 items-center gap-3"><StatusLine t={t} className="text-sm" /><Humidity value={t.humidity} /></span>
+        </span>
+        {kinds.length > 0
+          ? <div className="shrink-0"><Controls t={t} kinds={kinds} across /></div>
+          : <div className="flex max-w-[50%] shrink-0 justify-end"><SetpointText t={t} /></div>}
+      </div>
+    );
+  }
+
   if (layout === "row") {
     return (
-      <div className={`${shell} items-center gap-5 px-5 py-3`} aria-label={label} data-testid="kiosk-thermostat">
-        <span className={`w-[2.3em] shrink-0 text-center font-extralight leading-none tabular-nums ${tempTone}`} style={{ fontSize: "clamp(2.75rem, 6vh, 4rem)" }}>{temp}</span>
+      <div className={`${shell} items-center gap-4 px-5 py-3`} style={place} aria-label={label} data-testid="kiosk-thermostat">
+        <span className={`min-w-[1.9em] shrink-0 text-center font-extralight leading-none tabular-nums ${tempTone}`} style={{ fontSize: "clamp(2.75rem, 6vh, 4rem)" }}>{temp}</span>
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex min-w-0 items-center gap-2 text-lg">
             {alert && <AlertTriangle className="h-5 w-5 shrink-0 text-red-400" aria-hidden />}
@@ -225,21 +272,21 @@ export function ThermostatPanel({ t, layout }: { t: KioskThermostat; layout: Pan
           <StatusLine t={t} />
           <span className="flex min-w-0 items-center gap-3">{kinds.length === 0 && <SetpointText t={t} />}<Humidity value={t.humidity} /></span>
         </span>
-        {kinds.length > 0 && <div className="w-[15rem] shrink-0"><Controls t={t} kinds={kinds} /></div>}
+        {kinds.length > 0 && <div className="w-[14rem] shrink-0"><Controls t={t} kinds={kinds} /></div>}
       </div>
     );
   }
 
   // Tall: the temperature centred and as big as the panel allows.
   return (
-    <div className={`${shell} flex-col`} style={{ padding: PAD, gap: SECTION_GAP }} aria-label={label} data-testid="kiosk-thermostat">
+    <div className={`${shell} flex-col`} style={{ ...place, padding: PAD, gap: SECTION_GAP }} aria-label={label} data-testid="kiosk-thermostat">
       <div className="flex min-w-0 shrink-0 items-center gap-2" style={{ height: LINE }}>
         {alert && <AlertTriangle className="h-5 w-5 shrink-0 text-red-400" aria-hidden />}
         <span className="min-w-0 flex-1 truncate text-lg text-white/85">{where}</span>
         <Humidity value={t.humidity} />
       </div>
       <div className="flex min-h-0 flex-1 items-center justify-center" style={{ minHeight: TEMP_MIN.tall, containerType: "size" }}>
-        <span className={`font-extralight leading-none tabular-nums tracking-tight ${tempTone}`} style={{ fontSize: "min(92cqh, 34cqw, 8.5rem)" }}>{temp}</span>
+        <span className={`font-extralight leading-none tabular-nums tracking-tight ${tempTone}`} style={{ fontSize: "min(92cqh, 34cqw, 11rem)" }}>{temp}</span>
       </div>
       <div className="flex min-w-0 shrink-0 items-center justify-center" style={{ height: LINE }}><StatusLine t={t} /></div>
       {kinds.length > 0
