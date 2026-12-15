@@ -60,7 +60,7 @@ function Switch({ on, label, disabled, onToggle, testId }: { on: boolean; label:
       data-testid={testId}
       disabled={disabled}
       onClick={onToggle}
-      className={`relative mt-0.5 inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${on ? "bg-primary" : "bg-muted-foreground/30"}`}
+      className={`relative mt-0.5 inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors after:absolute after:-inset-y-2 after:inset-x-0 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50 ${on ? "bg-primary" : "bg-muted-foreground/30"}`}
     >
       <span className={`inline-block h-5 w-5 rounded-full bg-background shadow transition-transform ${on ? "translate-x-6" : "translate-x-1"}`} />
     </button>
@@ -139,13 +139,13 @@ export function ParentAlertsSetting() {
           <div className="mt-3 flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
             <label className="flex items-center gap-2">
               From
-              <select value={draft.quietStart} disabled={locked} data-testid="select-quiet-start" onChange={event => save({ quietStart: event.target.value })} className="min-h-10 rounded-lg border border-border bg-background px-2 text-sm font-bold">
+              <select value={draft.quietStart} disabled={locked} data-testid="select-quiet-start" onChange={event => save({ quietStart: event.target.value })} className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50">
                 {startOptions.map(value => <option key={value} value={value}>{timeLabel(value)}</option>)}
               </select>
             </label>
             <label className="flex items-center gap-2">
               to
-              <select value={draft.quietEnd} disabled={locked} data-testid="select-quiet-end" onChange={event => save({ quietEnd: event.target.value })} className="min-h-10 rounded-lg border border-border bg-background px-2 text-sm font-bold">
+              <select value={draft.quietEnd} disabled={locked} data-testid="select-quiet-end" onChange={event => save({ quietEnd: event.target.value })} className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50">
                 {endOptions.map(value => <option key={value} value={value}>{timeLabel(value)}</option>)}
               </select>
             </label>
