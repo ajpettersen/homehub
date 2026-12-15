@@ -54,6 +54,8 @@ import { forgetScreenCompletion, rememberScreenCompletion, screenCompletionFor, 
 import { SCREEN_REQUEST_LIMITS, SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 import { reminderIsOn } from "../lib/reminders";
 import { departureTimeWithSchool, followsSchool, screenCountdowns } from "../lib/departures";
+import { loadAnniversary } from "../lib/anniversary";
+import { upcomingOccasions } from "../lib/occasions";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn } from "../lib/schoolCalendar";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
@@ -268,6 +270,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // Chores' and rewards' pictures (lib/kidPictures.ts): a parent's pick, else guessed from the title.
     const pictures = loadPictureChoices(db, scope.householdId)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load chore pictures"); return new Map(); });
+    // The couple's anniversary (migration 0122), for `occasions`; a problem here never takes the screen down.
+    const anniversary = loadAnniversary(scope.householdId)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the anniversary"); return null; });
     await reopened;
     const [members, chores, maintenance, meals, calendar, weather, photo, reminders] = await Promise.all([
       db.select({
@@ -276,6 +281,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         color: familyMembersTable.color,
         initials: familyMembersTable.avatarInitials,
         role: familyMembersTable.role,
+        // Only for `occasions` below, never sent as is.
+        birthDate: familyMembersTable.birthDate,
       }).from(familyMembersTable).where(eq(familyMembersTable.householdId, scope.householdId)).orderBy(...KIDS_BY_AGE),
       noProperties ? [] : db.select({
         id: choresTable.id,
@@ -470,6 +477,13 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         });
         return time ? [{ id: String(row.id), name: row.name, time, windowMinutes: row.windowMinutes, announce: row.announce, people }] : [];
       }).sort((a, b) => a.time.localeCompare(b.time)),
+      // Birthdays, the anniversary and holidays in the next 3 days (lib/occasions.ts):
+      // first names and the occasion only; an age only on a kid's own birthday.
+      occasions: await anniversary.then(found => upcomingOccasions({
+        today,
+        members: members.map(member => ({ id: member.id, name: member.name, role: member.role, birthDate: member.birthDate ?? null })),
+        anniversary: found ? { date: found.date, partnerNames: found.partners.map(partner => partner.name) } : null,
+      })).catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't work out occasions"); return []; }),
       // Nearest first, hidden once past: a parent's countdowns and marked calendar events.
       countdowns: screenCountdowns([
         ...countdownRows.map(row => ({ id: `countdown:${row.id}`, name: row.name, date: row.onDate, emoji: row.emoji, source: "countdown" as const })),

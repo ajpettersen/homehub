@@ -123,6 +123,8 @@ const SENSITIVE = /auth|admin|invite|join|password|credential|session|pin|pair|t
 const OWNER = "allowed: owner gave Harper owner access 2026-12-15";
 const ALLOWED_SENSITIVE: Record<string, string> = {
   "GET /me": "who the key is (read only)",
+  "GET /household/anniversary": "owner: Harper has owner access",
+  "PUT /household/anniversary": "owner: Harper has owner access",
   "GET /family-members": "member ids for workouts (read only)",
   "GET /household/members/duplicates": "read only",
   "GET /household/members/merge-preview": "read only; merging itself is denied",
@@ -210,6 +212,11 @@ assert.ok(sensitiveSeen > 100, `only ${sensitiveSeen} sensitive routes`);
 assert.ok(openedSeen > 60, `only ${openedSeen} routes opened for the owner's access`);
 if (process.env.AGENT_AUTH_LIST === "1") {
   for (const name of Object.keys(classified).sort()) console.log(`${classified[name] === "denied" ? "DENIED " : "allowed"}  ${name}  (${classified[name]})`);
+}
+// Allowed on the owner's word even where the pattern above doesn't flag them.
+for (const name of ["GET /household/anniversary", "PUT /household/anniversary"]) {
+  assert.ok(routes.has(name), `${name} not found`);
+  assert.ok(ALLOWED_SENSITIVE[name] && !denied(name.split(" ")[0], name.split(" ")[1]), `${name} should be open to the key`);
 }
 // Every wall-screen route is refused, by name, and so is every sign-in route.
 for (const name of routes) {
