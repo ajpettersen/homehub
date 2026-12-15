@@ -139,11 +139,13 @@ assert.equal(kioskTonightView({ shownMode: "on", shownUntil: null }, parseTonigh
     { id: 12, name: "AJ Pettersen", phone: "952 555 0199" },
     { id: 13, name: "Grandma Jo", phone: "952-555-0102" },
     { id: 14, name: "Nobody", phone: "no number" },
+    { id: 15, name: "Emily Larson", phone: "952-555-0103" },
   ];
   assert.deepEqual(matchParentPhones(parents, people), [
     { personId: 12, name: "AJ Pettersen", phone: "952 555 0199" },
     { personId: 10, name: "Emily Pettersen", phone: "952-555-0101" },
   ], "full name first, then first name; never a non-parent or a number that doesn't dial");
+  assert.deepEqual(matchParentPhones([{ id: 2, name: "Emily Pettersen" }], [{ id: 15, name: "Emily Larson", phone: "952-555-0103" }]), [], "a relative with a parent's first name and another surname isn't a parent");
   const on: BabysitterInfo = { ...EMPTY_BABYSITTER_INFO, shownMode: "on", shownUntil: null, contacts: [{ personId: 10, label: "Mom" }, { personId: 13, label: "Grandma" }] };
   const view = kioskBabysitterView(on, [people[0], people[3]], Date.now(), matchParentPhones(parents, people));
   assert.deepEqual(view.contacts.map(contact => [contact.kind, contact.name]), [

@@ -17,12 +17,12 @@ assert.equal(allowed.at, new Date(now - 30_000).toISOString());
 assert.match(allowed.id, /^[A-Za-z0-9_-]{16}$/);
 assert.ok(!JSON.stringify(allowed).includes("111") && !JSON.stringify(allowed).includes(deviceKey("111")), "no Ring id or watch key");
 
-const notAllowed = doorbellForScreen([ringAt("333", 10_000)], [front], now)!;
-assert.deepEqual({ cameraKey: notAllowed.cameraKey, name: notAllowed.name }, { cameraKey: null, name: null }, "a doorbell not on the wall screen: no key, no name");
-assert.ok(!JSON.stringify(notAllowed).includes("Ring's own name"));
+// A doorbell not allowed on the wall screen (the cabin's) never pops up, even when it rang last.
+assert.equal(doorbellForScreen([ringAt("333", 10_000)], [front], now), null, "a doorbell not on the wall screen: nothing at all");
+assert.equal(doorbellForScreen([ringAt("111", 60_000), ringAt("333", 10_000)], [front], now)!.cameraKey, "frontKey123", "the allowed one, not a newer other one");
 
 // A camera (not a doorbell) with the same id never matches; old rings are gone; newest wins.
-assert.equal(doorbellForScreen([ringAt("111", 10_000)], [{ ...front, kind: "camera" }], now)!.cameraKey, null);
+assert.equal(doorbellForScreen([ringAt("111", 10_000)], [{ ...front, kind: "camera" }], now), null);
 assert.equal(doorbellForScreen([ringAt("111", DOORBELL_POPUP_MS + 1)], [front], now), null);
 assert.equal(doorbellForScreen([ringAt("111", 90_000), ringAt("222", 5_000)], [front, side], now)!.cameraKey, "sideKey4567");
 // Same ring, same id (so it chimes once); another ring, another id.

@@ -31,17 +31,22 @@ export interface KioskDoorbell {
 
 interface WallCamera { key: string; name: string; spokenName: string | null; kind: string; ringDeviceId: string }
 
-/** The newest ring from the last DOORBELL_POPUP_MS, as the wall screen may see it, or null. Pure. */
+/**
+ * The newest ring from the last DOORBELL_POPUP_MS at a doorbell a parent allowed on the wall screen, or null.
+ * A doorbell that isn't allowed never pops up at all (the cabin's, say: the kitchen shouldn't learn someone is
+ * there). Pure.
+ */
 export function doorbellForScreen(rings: Ring[], wallCameras: WallCamera[], now = Date.now()): KioskDoorbell | null {
+  const allowed = new Map(wallCameras.filter(found => found.kind === "doorbell").map(found => [deviceKey(found.ringDeviceId), found]));
   const latest = rings
-    .filter(ring => ring.at <= now + 60_000 && now - ring.at <= DOORBELL_POPUP_MS)
+    .filter(ring => ring.at <= now + 60_000 && now - ring.at <= DOORBELL_POPUP_MS && allowed.has(ring.deviceKey))
     .sort((a, b) => b.at - a.at)[0];
   if (!latest) return null;
-  const camera = wallCameras.find(found => found.kind === "doorbell" && deviceKey(found.ringDeviceId) === latest.deviceKey);
+  const camera = allowed.get(latest.deviceKey)!;
   return {
     id: createHash("sha256").update(`${latest.deviceKey}:${latest.at}`).digest("base64url").slice(0, 16),
     at: new Date(latest.at).toISOString(),
-    cameraKey: camera ? camera.key : null,
-    name: camera ? cameraLabel(camera) : null,
+    cameraKey: camera.key,
+    name: cameraLabel(camera),
   };
 }

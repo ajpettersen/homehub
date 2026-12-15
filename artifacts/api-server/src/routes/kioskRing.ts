@@ -92,9 +92,9 @@ router.get("/kiosk/ring/doorbell", requireKioskPairing, async (req, res) => {
   try {
     res.json({ doorbell: doorbellForScreen(rings, await wallScreenCameras(scope.householdId)) });
   } catch (err) {
-    // The table couldn't be read: still say someone rang, without opening anything.
+    // The table couldn't be read: no pop-up (only allowed doorbells may show one).
     req.log.warn({ reason: reason(err) }, "Couldn't check the doorbell for the wall screen");
-    res.json({ doorbell: doorbellForScreen(rings, []) });
+    res.json({ doorbell: null });
   }
 });
 

@@ -197,6 +197,15 @@ const firstWord = (name: string) => name.trim().split(/\s+/)[0]?.toLowerCase() ?
  * parents (never kids, grandparents typed as People, or anyone else), one
  * entry per parent, and only entries with a number that dials.
  */
+function surname(name: string): string | null {
+  const words = name.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return words.length > 1 ? words[words.length - 1] : null;
+}
+function surnamesAgree(a: string, b: string): boolean {
+  const left = surname(a); const right = surname(b);
+  return !left || !right || left === right;
+}
+
 export function matchParentPhones(
   parents: Array<{ id: number; name: string }>,
   familyPeople: Array<{ id: number; name: string; phone: string | null }>,
@@ -208,7 +217,9 @@ export function matchParentPhones(
     const first = firstWord(parent.name);
     if (!first) continue;
     const person = familyPeople.find(found => !used.has(found.id) && telNumber(found.phone) && found.name.trim().toLowerCase() === full)
-      ?? familyPeople.find(found => !used.has(found.id) && telNumber(found.phone) && firstWord(found.name) === first);
+      // First name only when the surnames don't disagree ("Emily" or "Emily Pettersen" for "Emily Pettersen", never
+      // a grandmother "Emily Larson"), so a relative isn't labelled "Parent".
+      ?? familyPeople.find(found => !used.has(found.id) && telNumber(found.phone) && firstWord(found.name) === first && surnamesAgree(parent.name, found.name));
     if (!person) continue;
     used.add(person.id);
     out.push({ personId: person.id, name: person.name.trim(), phone: person.phone!.trim() });
