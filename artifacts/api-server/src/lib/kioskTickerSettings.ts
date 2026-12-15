@@ -2,6 +2,7 @@ import { db, kioskTickerSettingsTable } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 
 import { isMissingTable, sqlState } from "./dbErrors";
+import { FIXED_VERSE_HOURS } from "./wallScreenFixed";
 import { TICKER_DEFAULTS, VERSE_DEFAULT_HOURS, parseTickerSettings, type TickerSettings } from "./kioskTicker";
 
 /** Saving needs a migration that hasn't been applied; the message is its number ("0110", "0119"). */
@@ -33,8 +34,10 @@ export async function getTickerSettings(householdId: number): Promise<{ settings
     if (!isMissingTable(err)) console.error("Failed to read wall screen ticker settings", sqlState(err) ?? (err as Error)?.name);
     return [null, null] as const;
   });
-  if (!row) return { settings: { ...TICKER_DEFAULTS } };
-  return { settings: parseTickerSettings({ ...row, verseHours }) ?? { ...TICKER_DEFAULTS } };
+  // The verse's hours are fixed since the 2026-12-15 Settings clean-up; the stored ones are ignored.
+  void verseHours;
+  if (!row) return { settings: { ...TICKER_DEFAULTS, verseHours: FIXED_VERSE_HOURS } };
+  return { settings: { ...(parseTickerSettings({ ...row, verseHours: null }) ?? TICKER_DEFAULTS), verseHours: FIXED_VERSE_HOURS } };
 }
 
 /** Saves all of it, or nothing. Before 0119 everything but the verse's hours saves; hours other than 3 need it. */

@@ -250,8 +250,16 @@ function AccountCard({ account, onChanged }: { account: EspnAccountStatus; onCha
   );
 }
 
-/** "Find my leagues": what the account is in this season, added with one tap. */
-function FindLeagues({ onAdded, onSuggest }: { onAdded: () => Promise<void>; onSuggest: (suggestion: TeamSuggestion) => void }) {
+/**
+ * "Find my leagues": what the account is in this season, added with one tap. A league
+ * that's already here still offers any of the account's teams in it that nobody has yet,
+ * so a second kid's team can be given out from here too.
+ */
+function FindLeagues({ followed, onAdded, onSuggest }: {
+  followed: FantasyLeague[];
+  onAdded: () => Promise<void>;
+  onSuggest: (suggestion: TeamSuggestion) => void;
+}) {
   const [found, setFound] = useState<FoundLeague[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -275,16 +283,23 @@ function FindLeagues({ onAdded, onSuggest }: { onAdded: () => Promise<void>; onS
     }
   };
 
+  const rowKey = (league: FoundLeague) => `${league.sport}:${league.leagueId}:${league.season}:${league.teamId ?? ""}`;
+  // What's followed and picked now (Settings' own list), not what it was when ESPN was asked.
+  const followedLeague = (league: FoundLeague) =>
+    followed.find(item => item.sport === league.sport && item.leagueId === league.leagueId);
+  const isPicked = (league: FoundLeague) =>
+    league.teamId !== null && !!followedLeague(league)?.picks.some(pick => pick.teamId === league.teamId);
+
+  /** Follows the league (or finds it, if it's already here) and asks whose team the account's team is. */
   const add = async (league: FoundLeague) => {
-    const key = `${league.sport}:${league.leagueId}`;
-    setBusy(key);
+    setBusy(rowKey(league));
     setError(null);
-    const result = await send("/api/fantasy/leagues", "POST", { sport: league.sport, leagueId: league.leagueId }).catch(() => null);
+    const result = await send("/api/fantasy/leagues", "POST", { sport: league.sport, leagueId: league.leagueId, teamId: league.teamId }).catch(() => null);
     setBusy(null);
     if (!result?.ok) { setError(errorText(result?.body ?? null, "Couldn't add that league.")); return; }
-    setFound(current => current?.map(item => (item === league ? { ...item, added: true } : item)) ?? null);
+    setFound(current => current?.map(item => (item.sport === league.sport && item.leagueId === league.leagueId ? { ...item, added: true } : item)) ?? null);
     const id = Number(result.body?.id);
-    if (Number.isInteger(id) && league.teamId !== null) onSuggest({ leagueRowId: id, teamId: league.teamId, alreadyAdded: false });
+    if (Number.isInteger(id) && league.teamId !== null) onSuggest({ leagueRowId: id, teamId: league.teamId, alreadyAdded: result.body?.alreadyAdded === true });
     await onAdded();
   };
 
@@ -296,23 +311,32 @@ function FindLeagues({ onAdded, onSuggest }: { onAdded: () => Promise<void>; onS
       {found && found.length === 0 && <p className="text-sm text-muted-foreground">ESPN didn't list any leagues for this season. You can paste a league's link below.</p>}
       {found && found.length > 0 && (
         <ul className="divide-y divide-border rounded-xl border border-border">
-          {found.map(league => (
-            <li key={`${league.sport}:${league.leagueId}:${league.season}`} className="flex items-center gap-3 px-3 py-2">
+          {found.map(league => {
+            const added = !!followedLeague(league);
+            return (
+            <li key={rowKey(league)} className="flex items-center gap-3 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold">{league.leagueName || `League ${league.leagueId}`}</p>
                 <p className="truncate text-xs text-muted-foreground">
                   ESPN {league.sportName} · {league.season}{league.teamName ? ` · ${league.teamName}` : ""}
                 </p>
               </div>
-              {league.added ? <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Added</span>
-                : !league.supported ? <span className="text-xs text-muted-foreground">Not on the wall screen yet</span>
-                  : (
-                    <Button type="button" size="sm" onClick={() => void add(league)} disabled={busy !== null}>
-                      {busy === `${league.sport}:${league.leagueId}` ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />} Add
-                    </Button>
-                  )}
+              {added && (isPicked(league) || league.teamId === null)
+                ? <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">Added</span>
+                : added ? (
+                  <Button type="button" size="sm" variant="outline" onClick={() => void add(league)} disabled={busy !== null}>
+                    {busy === rowKey(league) ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Whose team?
+                  </Button>
+                )
+                  : !league.supported ? <span className="text-xs text-muted-foreground">Not on the wall screen yet</span>
+                    : (
+                      <Button type="button" size="sm" onClick={() => void add(league)} disabled={busy !== null}>
+                        {busy === rowKey(league) ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />} Add
+                      </Button>
+                    )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
@@ -528,7 +552,7 @@ export function WallScreenFantasySection() {
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
 
       {data && <AccountCard account={data.account} onChanged={load} />}
-      {data && accountUsable && <FindLeagues onAdded={load} onSuggest={setSuggestion} />}
+      {data && accountUsable && <FindLeagues followed={data.leagues} onAdded={load} onSuggest={setSuggestion} />}
 
       {data?.leagues.map(league => (
         <LeagueCard

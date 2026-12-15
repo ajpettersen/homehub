@@ -1,9 +1,7 @@
 import { Link, useLocation, useSearch } from "wouter";
-import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, Music, MoreHorizontal, Sparkles, X, Contact, type LucideIcon } from "lucide-react";
+import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, MoreHorizontal, Sparkles, X, Contact, type LucideIcon } from "lucide-react";
 import { openWallScreen } from "@/lib/wallScreen";
-import { MusicPlayer } from "@/components/music/MusicPlayer";
 import { AssistantDock } from "@/components/assistant/AssistantDock";
-import { MusicProvider } from "@/components/music/MusicContext";
 import { useActiveMember } from "@/context/ActiveMemberContext";
 import { useHomeHubSignOut } from "@/hooks/useHomeHubSignOut";
 import {
@@ -26,7 +24,7 @@ interface NavItem {
   /** Shown when the household has any of these tabs turned on (empty: always). */
   tabs: HomeHubWebTab[];
   /** Extra condition: family accounts only, or linked adults only. */
-  needs?: "family" | "music" | "workouts";
+  needs?: "family" | "workouts";
   href: string;
   label: string;
   icon: LucideIcon;
@@ -44,8 +42,8 @@ const KIDS: NavItem = { tabs: ["chores"], href: "/kids", label: "Kids", icon: Sm
 const MEALS: NavItem = { tabs: ["meals"], href: "/meals", label: "Kitchen", icon: UtensilsCrossed, isActive: path => path === "/meals" };
 // The HomeHub Assistant: its own tab on phones; on a computer, the button in the corner of every page (AssistantDock).
 const ASK: NavItem = { tabs: [], href: "/assistant", label: "Ask", icon: Sparkles, isActive: path => path === "/assistant" };
-const MUSIC: NavItem = { tabs: [], needs: "music", href: "/music", label: "Music", icon: Music, isActive: path => path === "/music" };
-const SHARED = [HOME, CALENDAR, KIDS, MEALS, MUSIC];
+// No Music tab: music is played at the wall screen (owner, 2026-12-15); Settings → Music connects it.
+const SHARED = [HOME, CALENDAR, KIDS, MEALS];
 
 // Then what only the app has. Settings last.
 const TODOS: NavItem = { tabs: ["tasks"], href: "/tasks?view=todos", label: "Tasks", icon: CheckSquare, isActive: (path, view) => path === "/tasks" && view !== "maintenance" };
@@ -87,7 +85,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { data: familyMembers } = useGetFamilyMembers({ query: { queryKey: getGetFamilyMembersQueryKey() } });
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
-  const [musicBarShown, setMusicBarShown] = useState(false);
   const [wallScreen, setWallScreen] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const [moreOpen, setMoreOpen] = useState(false);
   const wideScreen = useWideScreen();
@@ -96,7 +93,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { problems: connectionProblems, loaded: connectionsLoaded } = useConnectionHealth();
   const problemCount = connectionProblems.length;
   const isFamily = me?.role === "family";
-  const musicEnabled = isFamily && !!me?.linkedFamilyMemberId;
   // Workouts shows only once this person has one (or while it's unknown).
   const hasOwnWorkouts = useHasOwnWorkouts(isFamily);
   const workoutsShown = isFamily && hasOwnWorkouts !== false;
@@ -118,7 +114,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const visibleTabs = me?.visibleTabs ? new Set<HomeHubWebTab>(me.visibleTabs) : null;
   const isVisible = (item: NavItem) => {
     if (item.needs === "family" && !isFamily) return false;
-    if (item.needs === "music" && !musicEnabled) return false;
     if (item.needs === "workouts" && !workoutsShown && !item.isActive(location, view)) return false;
     return item.tabs.length === 0 || !visibleTabs || item.tabs.some(tab => visibleTabs.has(tab));
   };
@@ -157,7 +152,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <MusicProvider enabled={musicEnabled} canManageSpotify={!!me?.isAdmin}>
     <div
       className={`theme-wash h-[100dvh] min-h-0 flex flex-col md:flex-row bg-background overflow-hidden ${preferences.appearance.density === "compact" ? "density-compact" : ""} ${pageBackground.id === "theme" ? "" : "app-plain"} ${pageBackground.hex ? "app-solid" : ""}`}
       style={pageBackground.hex ? { "--app-background": hslTriple(pageBackground.hex) } as React.CSSProperties : undefined}
@@ -288,8 +282,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Page content, with the assistant's corner button over its bottom right: inside this
-            box, so it sits above the music bar and never covers it. */}
+        {/* Page content, with the assistant's corner button over its bottom right. */}
         <div className="relative flex min-h-0 flex-1 flex-col">
         {/* The Assistant page fills this area exactly (its conversation scrolls, not the page), so it's a column. */}
         <div className={`flex-1 min-h-0 overflow-y-auto p-4 ${fillPage ? "flex flex-col" : ""} ${settingsColumns ? "lg:flex lg:flex-col" : ""} ${preferences.appearance.density === "compact" ? "md:p-5" : "md:p-8"}`}>
@@ -309,7 +302,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             {children}
           </div>
           <div
-            className={`${musicBarShown ? "h-[calc(10.5rem+env(safe-area-inset-bottom))]" : "h-[calc(6.5rem+env(safe-area-inset-bottom))]"} shrink-0 md:hidden`}
+            className="h-[calc(6.5rem+env(safe-area-inset-bottom))] shrink-0 md:hidden"
             aria-hidden="true"
           />
           {/* Room under the page for the assistant's button, so it never hides the last row or button. */}
@@ -318,14 +311,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {wideScreen && <AssistantDock hidden={fillPage} />}
         </div>
 
-        {/* Spotify for parents: a now-playing bar under the page (above the tab bar on phones).
-            Mounted once here, outside the page, so music keeps going between pages. */}
-        {musicEnabled && (
-          <MusicPlayer
-            compact={preferences.appearance.density === "compact"}
-            onVisibleChange={setMusicBarShown}
-          />
-        )}
       </main>
 
       {/* ── Phone: More sheet ── */}
@@ -413,6 +398,5 @@ export function Shell({ children }: { children: React.ReactNode }) {
         )}
       </nav>
     </div>
-    </MusicProvider>
   );
 }

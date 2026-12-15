@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { Link } from "wouter";
+import { settingsLink } from "@/lib/settingsLinks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlarmClock, AlertTriangle, Loader2, Moon } from "lucide-react";
+import { AlarmClock, AlertTriangle, ChevronRight, Loader2, Moon } from "lucide-react";
 import { connectionsChanged } from "@/lib/connectionHealth";
 
 interface HatchAlarm { id: string; kind: "wake" | "bedtime"; name: string; enabled: boolean; wakeTime: string | null; days: string }
@@ -63,6 +65,9 @@ function formatWakeTime(time: string | null): string {
   const hour = Number(match[1]);
   return `${hour % 12 || 12}:${match[2]} ${hour < 12 ? "AM" : "PM"}`;
 }
+
+/** Where Hatch is connected and signed in to again: Settings → Home & devices → Hatch. */
+const HATCH_SETTINGS = settingsLink("connections", "hatch");
 
 async function fetchAlarms(): Promise<HatchAlarmsResponse> {
   const response = await fetch("/api/hatch/alarms", { credentials: "include" });
@@ -200,15 +205,14 @@ export function KidsAlarms() {
 
   if (!data.configured) {
     return (
-      <div className="rounded-3xl border-2 border-dashed border-border bg-card px-6 py-12">
-        <div className="mb-6 text-center">
-          <AlarmClock className="mx-auto mb-3 h-10 w-10 text-muted-foreground/40" />
-          <h3 className="font-serif text-2xl font-bold">Connect Hatch</h3>
-        </div>
+      <div className="flex items-center gap-3 rounded-2xl border border-dashed border-border bg-card px-4 py-3">
+        <AlarmClock className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
         {data.canManage ? (
-          <ConnectForm intro="Sign in to Hatch to see your kids' wake-up alarms here." submitLabel="Connect Hatch" />
+          <Link href={HATCH_SETTINGS} className="flex min-h-11 flex-1 items-center gap-1 text-sm font-semibold text-primary hover:underline">
+            Connect Hatch in Settings to see the kids' wake-up alarms <ChevronRight className="h-4 w-4" aria-hidden />
+          </Link>
         ) : (
-          <p className="mx-auto max-w-md text-center text-muted-foreground">Ask a parent to connect Hatch, and the kids' wake-up alarms will show up here.</p>
+          <p className="flex-1 text-sm text-muted-foreground">Ask a parent to connect Hatch, and the kids' wake-up alarms will show up here.</p>
         )}
       </div>
     );
@@ -218,11 +222,11 @@ export function KidsAlarms() {
     // Ask for the password again only when Hatch actually refused it (or an older server didn't say).
     const askToSignIn = data.problem === "sign_in" || data.problem == null;
     const message =
-      data.problem === "sign_in" ? "Hatch didn't accept the saved email and password. Sign in again below."
+      data.problem === "sign_in" ? "Hatch didn't accept the saved email and password."
       : data.problem === "read" ? "Signed in to Hatch, but HomeHub couldn't read your lights. Try again in a few minutes."
       : data.problem === "busy" ? "Hatch asked HomeHub to slow down. Try again in a few minutes."
       : data.problem === "unreachable" ? "HomeHub couldn't reach Hatch just now. Try again in a few minutes."
-      : "HomeHub couldn't reach Hatch just now. If you changed your Hatch password, sign in again below.";
+      : "HomeHub couldn't reach Hatch just now. If you changed your Hatch password, sign in again in Settings.";
     return (
       <div className="space-y-4">
         <div className="flex items-center gap-3 rounded-3xl border-2 border-destructive/20 bg-destructive/5 p-4">
@@ -231,9 +235,9 @@ export function KidsAlarms() {
           <button onClick={() => void refetch()} disabled={isFetching} className="min-h-11 rounded-lg border border-destructive/30 px-3 text-xs font-bold hover:bg-destructive/10 disabled:opacity-50">Retry</button>
         </div>
         {askToSignIn && data.canManage && data.source === "app" && (
-          <div className="rounded-3xl border-2 border-border bg-card px-6 py-8">
-            <ConnectForm intro="Sign in to Hatch again." submitLabel="Sign in again" />
-          </div>
+          <Link href={HATCH_SETTINGS} className="inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-sm font-semibold text-primary hover:underline">
+            Sign in to Hatch again in Settings <ChevronRight className="h-4 w-4" aria-hidden />
+          </Link>
         )}
       </div>
     );
@@ -273,7 +277,49 @@ export function KidsAlarms() {
           </section>
         ))}
       </div>
-      {data.canManage && data.source === "app" && data.connectedAs && <ConnectionFooter email={data.connectedAs} />}
+    </div>
+  );
+}
+
+/**
+ * Settings → Home & devices → Hatch: connecting, signing in again and disconnecting live here
+ * only. Kids → Alarms shows the lights and links here when there's nothing to show.
+ */
+export function HatchConnectionSettings() {
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["hatch-alarms"],
+    queryFn: fetchAlarms,
+    staleTime: 60_000,
+    retry: false,
+  });
+  if (isLoading) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Checking Hatch…</p>;
+  if (isError || !data) {
+    return (
+      <p className="text-sm text-destructive">
+        Couldn't check Hatch. <button type="button" onClick={() => void refetch()} className="min-h-11 font-bold underline">Try again</button>
+      </p>
+    );
+  }
+  if (!data.canManage) return <p className="text-sm text-muted-foreground">A household admin connects Hatch.</p>;
+  const lights = data.devices.length;
+  const alarmsLink = <Link href="/kids?view=alarms" className="font-semibold text-primary hover:underline">Kids → Alarms</Link>;
+  if (!data.configured) {
+    return <ConnectForm intro="Sign in with the Hatch app's email and password to see the kids' wake-up alarms in Kids → Alarms." submitLabel="Connect Hatch" />;
+  }
+  if (data.source === "env") {
+    return <p className="text-sm text-muted-foreground">Hatch is set up on the server. Its alarms are in {alarmsLink}.</p>;
+  }
+  const refused = data.unavailable && (data.problem === "sign_in" || data.problem == null);
+  return (
+    <div className="space-y-4">
+      {refused ? (
+        <ConnectForm intro="Hatch didn't accept the saved email and password. Sign in again." submitLabel="Sign in again" />
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {data.unavailable ? "Connected, but HomeHub couldn't read the lights just now." : `Connected: ${lights} light${lights === 1 ? "" : "s"}.`} Their alarms are in {alarmsLink}.
+        </p>
+      )}
+      {data.connectedAs && <ConnectionFooter email={data.connectedAs} />}
     </div>
   );
 }

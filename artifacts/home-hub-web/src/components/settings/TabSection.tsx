@@ -1,17 +1,16 @@
 import { useEffect } from "react";
 import { SectionPageContext } from "@/components/settings/SettingsShared";
-import { SETTINGS_SECTIONS, livesOnTab } from "@/components/settings/settingsRegistry";
+import { TAB_SECTIONS } from "@/components/settings/tabSections";
 import { useSettingsContext } from "@/components/settings/useSettingsContext";
 
 /**
- * A setup section that lives on a tab rather than in Settings (the household's things live on
- * the tabs: People, Kids, Maintenance, Kitchen, Calendar). It's the same entry as in
- * settingsRegistry.tsx, so search and old Settings links land here, at `#<id>`.
+ * One of the household's things drawn on its tab (People, Kids, Maintenance, Kitchen, Calendar):
+ * an entry in tabSections.tsx. Old Settings links land here, at `#<id>`.
  */
 export function TabSection({ id }: { id: string }) {
   const ctx = useSettingsContext();
-  const section = SETTINGS_SECTIONS.find(entry => entry.id === id);
-  const shown = !!section?.render && !!ctx.me && (!section.show || section.show(ctx)) && livesOnTab(section, ctx);
+  const section = TAB_SECTIONS.find(entry => entry.id === id);
+  const shown = !!section && !!ctx.me && (!section.show || section.show(ctx));
 
   // Arriving from Settings or search (…#<id>): bring it into view and light it up. What's above it
   // on the page loads its own data and changes height, so keep it in view for a couple of seconds
@@ -40,7 +39,7 @@ export function TabSection({ id }: { id: string }) {
   if (!shown) return null;
   return (
     <div id={id} className="scroll-mt-4">
-      <SectionPageContext.Provider value={true}>{section!.render!(ctx)}</SectionPageContext.Provider>
+      <SectionPageContext.Provider value={true}>{section!.render(ctx)}</SectionPageContext.Provider>
     </div>
   );
 }

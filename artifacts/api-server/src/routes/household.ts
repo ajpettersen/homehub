@@ -11,7 +11,7 @@ import {
 } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
-import { getAllowExplicit, saveAllowExplicit } from "../lib/kioskMusicSettings";
+import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { DefaultPlaceNeedsMigration, cleanPlaceName, getDefaultPlace, saveDefaultPlace } from "../lib/voiceDefaultPlace";
 import { forgetPlaylistList, getMusicState } from "../lib/kioskMusic";
 import {
@@ -25,9 +25,8 @@ import { SpotifyError, problemMessage, spotifyConfig, spotifySession } from "../
 import { sonosConfig } from "../lib/sonosClient";
 import { spotifyTokenStore } from "../lib/spotifyConnection";
 import { sonosTokenStore } from "../lib/sonosConnection";
-import { EXPLICIT_LIMITS, forgetSearchCache } from "../lib/musicSearch";
 import { clearNotes, deleteNote, listNotes, notesEnabled, notesNeedMigration, setNotesEnabled } from "../lib/kioskNotes";
-import { GuestArrivalsNeedMigration, VoiceSettingsNeedMigration, WebLookupsNeedMigration, getVoiceSettings, saveVoiceGeneralQuestions, saveVoiceGuestArrivals, saveVoiceSpeechVoice, saveVoiceWebLookups } from "../lib/kioskVoiceSettings";
+import { VoiceSettingsNeedMigration, getVoiceSettings, saveVoiceSpeechVoice } from "../lib/kioskVoiceSettings";
 import { SAMPLE_LINE, SPEECH_VOICES, isSpeechVoice } from "../lib/voiceSpeech";
 import { SPEECH_SAMPLE_LIMITS } from "../lib/voiceLimits";
 import { sendSpeech, speakLine } from "./kioskSpeech";
@@ -36,12 +35,8 @@ import { normalizeClock, normalizeWakeName, WAKE_SENSITIVITY_EAGER, wakeKeywordL
 import { exitPinProblem, getExitPinHash, saveExitPin } from "../lib/kioskExitPin";
 import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
-import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
-import { WeatherEffectsNeedMigration, getWeatherEffectsEnabled, saveWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
-import { NightDimNeedsMigration, getNightDim, parseNightDim, saveNightDim } from "../lib/kioskNightDim";
 import { SchoolMorningNeedsMigration, getSchoolMorningSettings, parseSchoolMorningSettings, saveSchoolMorningSettings } from "../lib/schoolMorningSettings";
-import { COLORING_DAILY_MAX, ColoringNeedsMigration, getColoringSettings, parseColoringSettings, saveColoringSettings } from "../lib/coloringPages";
-import { TimerAlarmNeedsMigration, getTimerAlarmSettings, parseTimerAlarmSettings, saveTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
+import { ColoringNeedsMigration, getColoringSettings, saveColoringEnabled } from "../lib/coloringPages";
 import { FRAME_IDLE_CHOICES, FrameNeedsMigration, getFramePhoto, getFrameSettings, parseIdleMinutes, parseSchedule, removeFramePhoto, saveFramePhoto, saveFrameTiming } from "../lib/kioskFrameSettings";
 import { stripPhotoMetadata } from "../lib/photoMetadata";
 import { CALENDAR_KINDS, SORT_KEY_PATTERN, calendarKind, type CalendarKind } from "../lib/calendarSorting";
@@ -388,38 +383,6 @@ router.delete("/household/kiosk-exit-pin", async (req, res) => {
   }
 });
 
-/** GET /api/household/kiosk-music — whether music may include explicit songs (wall screen, desktop player, voice). */
-router.get("/household/kiosk-music", async (req, res) => {
-  try {
-    const scope = requireWallScreenAdmin(res);
-    if (!scope) return;
-    res.json({ allowExplicit: await getAllowExplicit(scope.householdId), explicitLimits: EXPLICIT_LIMITS });
-  } catch (err) {
-    req.log.error({ err }, "Failed to load music settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** PUT /api/household/kiosk-music {allowExplicit} — admin only. Off (kid-safe) by default. */
-router.put("/household/kiosk-music", async (req, res) => {
-  try {
-    const scope = requireWallScreenAdmin(res);
-    if (!scope) return;
-    const allowExplicit = req.body?.allowExplicit;
-    if (typeof allowExplicit !== "boolean") {
-      res.status(400).json({ error: "Send { allowExplicit: true or false }." });
-      return;
-    }
-    await saveAllowExplicit(scope.householdId, allowExplicit);
-    // Searches remembered with the old setting shouldn't be shown again.
-    forgetSearchCache(scope.householdId);
-    res.json({ allowExplicit, explicitLimits: EXPLICIT_LIMITS });
-  } catch (err) {
-    req.log.error({ err }, "Failed to save music settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
 /**
  * GET /api/household/playlist-tags — the household's Spotify playlists, the
  * family, and whose each playlist is (admin only). Tags stay in HomeHub.
@@ -748,42 +711,25 @@ router.get("/household/kiosk-voice", async (req, res) => {
   }
 });
 
-/** PUT /api/household/kiosk-voice {generalQuestions?, webLookups?, guestArrivals?, speechVoice?, defaultPlace?} — the wall screen's voice choices (admin only). */
+/** PUT /api/household/kiosk-voice {speechVoice?, defaultPlace?} — the wall screen's voice choices (admin only). General questions, online lookups and guest arrivals are always on (lib/wallScreenFixed.ts). */
 router.put("/household/kiosk-voice", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
     if (!scope) return;
-    const generalQuestions = req.body?.generalQuestions;
     const speechVoice = req.body?.speechVoice;
-    const hasGeneral = generalQuestions !== undefined;
-    const webLookups = req.body?.webLookups;
-    const hasWeb = webLookups !== undefined;
-    const guestArrivals = req.body?.guestArrivals;
-    const hasGuests = guestArrivals !== undefined;
     const hasVoice = speechVoice !== undefined;
     const hasPlace = req.body?.defaultPlace !== undefined;
     const defaultPlace = hasPlace ? cleanPlaceName(req.body.defaultPlace) : null;
-    if ((!hasGeneral && !hasWeb && !hasGuests && !hasVoice && !hasPlace) || (hasGeneral && typeof generalQuestions !== "boolean") || (hasWeb && typeof webLookups !== "boolean") || (hasGuests && typeof guestArrivals !== "boolean") || (hasVoice && !isSpeechVoice(speechVoice)) || defaultPlace === undefined) {
-      res.status(400).json({ error: "Send { generalQuestions: true or false }, { webLookups: true or false }, { guestArrivals: true or false }, { speechVoice: one of the listed voices } and/or { defaultPlace: a room name or null }." });
+    if ((!hasVoice && !hasPlace) || (hasVoice && !isSpeechVoice(speechVoice)) || defaultPlace === undefined) {
+      res.status(400).json({ error: "Send { speechVoice: one of the listed voices } and/or { defaultPlace: a room name or null }." });
       return;
     }
-    if (hasGeneral) await saveVoiceGeneralQuestions(scope.householdId, generalQuestions);
-    if (hasWeb) await saveVoiceWebLookups(scope.householdId, webLookups);
-    if (hasGuests) await saveVoiceGuestArrivals(scope.householdId, guestArrivals);
     if (hasVoice) await saveVoiceSpeechVoice(scope.householdId, speechVoice);
     if (hasPlace) await saveDefaultPlace(scope.householdId, defaultPlace);
     res.json({ ...(await getVoiceSettings(scope.householdId)), voices: SPEECH_VOICES, defaultPlace: await getDefaultPlace(scope.householdId) });
   } catch (err) {
     if (err instanceof DefaultPlaceNeedsMigration) {
       res.status(503).json({ error: "A default room needs a database update (migration 0062) first." });
-      return;
-    }
-    if (err instanceof GuestArrivalsNeedMigration) {
-      res.status(503).json({ error: "This switch needs a database update (migration 0117) first." });
-      return;
-    }
-    if (err instanceof WebLookupsNeedMigration) {
-      res.status(503).json({ error: "Looking things up online needs a database update (migration 0100) first." });
       return;
     }
     if (err instanceof VoiceSettingsNeedMigration) {
@@ -1450,86 +1396,6 @@ router.put("/household/theme", async (req, res) => {
   }
 });
 
-/** GET /api/household/kiosk-display — when the wall screen is light or dark. */
-router.get("/household/kiosk-display", async (req, res) => {
-  try {
-    const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family") {
-      res.status(403).json({ error: "Family access required" });
-      return;
-    }
-    res.json({ ...(await getDisplaySettings(scope.householdId)), customDefaults: CUSTOM_DEFAULTS });
-  } catch (err) {
-    req.log.error({ err }, "Failed to load wall screen display settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** PUT /api/household/kiosk-display {themeMode, darkFrom, darkUntil} — admin only. */
-router.put("/household/kiosk-display", async (req, res) => {
-  try {
-    const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family" || !scope.isAdmin) {
-      res.status(403).json({ error: "Household administrator access required" });
-      return;
-    }
-    const settings = parseDisplaySettings(req.body);
-    if (!settings) {
-      res.status(400).json({ error: "Pick Automatic, Always light, Always dark, or two different times." });
-      return;
-    }
-    await saveDisplaySettings(scope.householdId, settings);
-    res.json({ ok: true, ...settings });
-  } catch (err) {
-    if (err instanceof DisplaySettingsNeedMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0067)." });
-      return;
-    }
-    req.log.error({ err }, "Failed to save wall screen display settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** GET /api/household/kiosk-timer-alarm — how the wall screen's timer-done alarm sounds. Admin only, like the other wall screen settings. */
-router.get("/household/kiosk-timer-alarm", async (req, res) => {
-  try {
-    const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family" || !scope.isAdmin) {
-      res.status(403).json({ error: "Household administrator access required" });
-      return;
-    }
-    res.json(await getTimerAlarmSettings(scope.householdId));
-  } catch (err) {
-    req.log.error({ err }, "Failed to load wall screen timer alarm settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** PUT /api/household/kiosk-timer-alarm {sound, volume, ringSeconds, sayDone} — admin only. */
-router.put("/household/kiosk-timer-alarm", async (req, res) => {
-  try {
-    const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family" || !scope.isAdmin) {
-      res.status(403).json({ error: "Household administrator access required" });
-      return;
-    }
-    const settings = parseTimerAlarmSettings(req.body);
-    if (!settings) {
-      res.status(400).json({ error: "Pick a sound, a volume and how long it rings." });
-      return;
-    }
-    await saveTimerAlarmSettings(scope.householdId, settings);
-    res.json({ ok: true, ...settings });
-  } catch (err) {
-    if (err instanceof TimerAlarmNeedsMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0101)." });
-      return;
-    }
-    req.log.error({ err }, "Failed to save wall screen timer alarm settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
 /** GET /api/household/kiosk-coloring — whether the wall screen makes coloring pages, and how many a day. Admin only. */
 router.get("/household/kiosk-coloring", async (req, res) => {
   try {
@@ -1545,7 +1411,7 @@ router.get("/household/kiosk-coloring", async (req, res) => {
   }
 });
 
-/** PUT /api/household/kiosk-coloring {enabled, dailyLimit} — admin only. */
+/** PUT /api/household/kiosk-coloring {enabled} — admin only. Pages a day is fixed (lib/wallScreenFixed.ts). */
 router.put("/household/kiosk-coloring", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
@@ -1553,13 +1419,13 @@ router.put("/household/kiosk-coloring", async (req, res) => {
       res.status(403).json({ error: "Household administrator access required" });
       return;
     }
-    const settings = parseColoringSettings(req.body);
-    if (!settings) {
-      res.status(400).json({ error: `Pick on or off and a daily limit from 1 to ${COLORING_DAILY_MAX}.` });
+    const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
+    if (typeof enabled !== "boolean") {
+      res.status(400).json({ error: "Pick on or off." });
       return;
     }
-    await saveColoringSettings(scope.householdId, settings);
-    res.json({ ok: true, ...settings });
+    await saveColoringEnabled(scope.householdId, enabled);
+    res.json({ ok: true, ...(await getColoringSettings(scope.householdId)) });
   } catch (err) {
     if (err instanceof ColoringNeedsMigration) {
       res.status(503).json({ error: "This needs a database update before it can be saved (migration 0104)." });
@@ -1606,86 +1472,6 @@ router.put("/household/kiosk-school-morning", async (req, res) => {
       return;
     }
     req.log.error({ err }, "Failed to save school morning settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** GET /api/household/kiosk-weather-effects — whether snow and rain fall behind the wall screen's Home. Admin only. */
-router.get("/household/kiosk-weather-effects", async (req, res) => {
-  try {
-    const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family" || !scope.isAdmin) {
-      res.status(403).json({ error: "Household administrator access required" });
-      return;
-    }
-    res.json({ enabled: await getWeatherEffectsEnabled(scope.householdId) });
-  } catch (err) {
-    req.log.error({ err }, "Failed to load weather effect settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** PUT /api/household/kiosk-weather-effects {enabled} — admin only. */
-router.put("/household/kiosk-weather-effects", async (req, res) => {
-  try {
-    const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family" || !scope.isAdmin) {
-      res.status(403).json({ error: "Household administrator access required" });
-      return;
-    }
-    const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
-    if (typeof enabled !== "boolean") {
-      res.status(400).json({ error: "Pick on or off." });
-      return;
-    }
-    await saveWeatherEffectsEnabled(scope.householdId, enabled);
-    res.json({ ok: true, enabled });
-  } catch (err) {
-    if (err instanceof WeatherEffectsNeedMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0111)." });
-      return;
-    }
-    req.log.error({ err }, "Failed to save weather effect settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** GET /api/household/kiosk-night-dim — whether the wall tablet dims at night, and how far. Admin only. */
-router.get("/household/kiosk-night-dim", async (req, res) => {
-  try {
-    const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family" || !scope.isAdmin) {
-      res.status(403).json({ error: "Household administrator access required" });
-      return;
-    }
-    res.json(await getNightDim(scope.householdId));
-  } catch (err) {
-    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to load night dim settings");
-    res.status(500).json({ error: "Internal server error" });
-  }
-});
-
-/** PUT /api/household/kiosk-night-dim {enabled, level} — admin only. */
-router.put("/household/kiosk-night-dim", async (req, res) => {
-  try {
-    const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family" || !scope.isAdmin) {
-      res.status(403).json({ error: "Household administrator access required" });
-      return;
-    }
-    const settings = parseNightDim(req.body);
-    if (!settings) {
-      res.status(400).json({ error: "Pick on or off and a brightness from 1 to 30%." });
-      return;
-    }
-    await saveNightDim(scope.householdId, settings);
-    res.json({ ok: true, ...settings });
-  } catch (err) {
-    if (err instanceof NightDimNeedsMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0120)." });
-      return;
-    }
-    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to save night dim settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });

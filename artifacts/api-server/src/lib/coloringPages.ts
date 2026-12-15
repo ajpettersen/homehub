@@ -22,6 +22,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { and, desc, eq, gt, lt, notInArray, sql } from "drizzle-orm";
+import { FIXED_COLORING_PER_DAY } from "./wallScreenFixed";
 import { db, kioskColoringPagesTable, kioskColoringSettingsTable, kioskColoringUsageTable } from "@workspace/db";
 import { cleanScreenText } from "./kidScreenRequests";
 import { SlidingWindowLimiter, takeVoiceSlot, voiceSlotFree, type LimitRule } from "./voiceLimits";
@@ -147,11 +148,13 @@ export async function getColoringSettings(householdId: number): Promise<Coloring
       if (!isMissingTable(err)) console.error("Failed to read wall screen coloring settings", sqlState(err) ?? (err as Error)?.name);
       return null;
     });
-  return parseColoringSettings(row) ?? { ...COLORING_DEFAULTS };
+  // Pages a day is fixed since the 2026-12-15 Settings clean-up; only the on/off is read.
+  return { enabled: row?.enabled === true, dailyLimit: FIXED_COLORING_PER_DAY };
 }
 
-export async function saveColoringSettings(householdId: number, settings: ColoringSettings): Promise<void> {
-  const values = { ...settings, updatedAt: new Date() };
+/** Turns coloring pages on or off (pages a day is fixed; the column is written with that value). */
+export async function saveColoringEnabled(householdId: number, enabled: boolean): Promise<void> {
+  const values = { enabled, dailyLimit: FIXED_COLORING_PER_DAY, updatedAt: new Date() };
   await db.insert(kioskColoringSettingsTable)
     .values({ householdId, ...values })
     .onConflictDoUpdate({ target: kioskColoringSettingsTable.householdId, set: values })

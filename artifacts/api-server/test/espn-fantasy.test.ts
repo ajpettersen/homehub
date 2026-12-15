@@ -36,6 +36,9 @@ assert.ok("error" in parseLeagueLink("https://evil.example/football/league?leagu
 assert.ok("error" in parseLeagueLink("https://espn.com.evil.example/football/league?leagueId=1"), "suffix tricks don't pass");
 assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/football/league"), "a league id is required");
 assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/football/league?leagueId=1%2F..%2F2"), "ids are digits only");
+assert.deepEqual(parseLeagueLink("https://www.espn.com/fantasy/baseball/team?leagueId=77&teamId=5"),
+  { sport: "flb", leagueId: "77", season: null, teamId: 5 }, "espn.com/fantasy/<sport>/ links work too");
+assert.ok("error" in parseLeagueLink("https://www.espn.com/fantasy/hockey/league?leagueId=1"));
 assert.deepEqual(parseLeagueLink("https://fantasy.espn.com/baseball/league?leagueId=77&seasonId=2026"),
   { sport: "flb", leagueId: "77", season: 2026, teamId: null });
 assert.ok("error" in parseLeagueLink("https://fantasy.espn.com/hockey/league?leagueId=1"));
@@ -253,8 +256,8 @@ try {
   // Finding the account's leagues through ESPN's fan profile.
   const found = await findAccountLeagues(FAKE_LOGIN, { env, now: clock });
   assert.deepEqual(found.map(league => [league.sport, league.leagueId, league.season, league.teamId]), [
-    ["fba", "444444", 2027, 4], ["flb", "888888", 2026, 2], ["ffl", "111111", 2026, 1], ["ffl", "222222", 2026, 9],
-  ], "this season only, every sport, newest first");
+    ["fba", "444444", 2027, 4], ["flb", "888888", 2026, 2], ["ffl", "111111", 2026, 1], ["ffl", "111111", 2026, 4], ["ffl", "222222", 2026, 9],
+  ], "this season only, every sport, newest first, and every team the account has (two in 111111)");
   assert.equal(found.find(league => league.leagueId === "222222")!.leagueName, "Secret Squirrel League");
   const fanRequest = fake.requests.filter((r: { path: string }) => r.path.startsWith("/apis/v2/fans/")).at(-1);
   assert.equal(fanRequest.headers.cookie, `espn_s2=${FAKE_LOGIN.espnS2}; SWID=${FAKE_LOGIN.swid}`);
@@ -338,6 +341,13 @@ try {
 
 // The fan profile: unknown shapes give nothing, never a throw.
 assert.deepEqual(parseFanLeagues(null), []);
+// Each team the account has is its own row, so two kids' teams in one league can both be given out;
+// the same team listed twice is still one row, and a team id that can't be one is dropped.
+{
+  const pref = (entryId: unknown, teamName: string) => ({ metaData: { entry: { gameId: 1, abbrev: "FFL", seasonId: 2026, entryId, entryMetadata: { teamName }, groups: [{ groupId: 5150, groupName: "Family League" }] } } });
+  const rows = parseFanLeagues({ preferences: [pref(3, "Holden's"), pref(7, "Brody's"), pref(3, "Holden's"), pref(5000, "Odd")] });
+  assert.deepEqual(rows.map(row => [row.leagueId, row.teamId, row.teamName]), [["5150", 3, "Holden's"], ["5150", 7, "Brody's"], ["5150", null, "Odd"]]);
+}
 assert.deepEqual(parseFanLeagues({ preferences: [{ metaData: { entry: { gameId: 1, seasonId: 2026, groups: [{ groupId: "1/../2" }] } } }] }), []);
 assert.equal(espnFanBase({ NODE_ENV: "production", ESPN_FANTASY_API_URL: "http://127.0.0.1:1" }), "https://fan.api.espn.com");
 

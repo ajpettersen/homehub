@@ -17,7 +17,7 @@ import { useGetInventory } from "@/hooks/useKitchenInventory";
 import { InventorySection } from "@/components/meals/InventorySection";
 import { usePreferences } from "@/context/PreferencesContext";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLocation, useSearch } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { BookOpen, Camera, ChevronLeft, ChevronRight, History, Loader2, ShoppingCart, Sparkles, Trash2 } from "lucide-react";
 import { addWeeks, format, addDays } from "date-fns";
 import { PlanWeekDialog } from "@/components/meals/PlanWeekDialog";
@@ -489,8 +489,12 @@ function Meals() {
             meals={(meals ?? []).map(m => ({ dayName: DAYS[apiDayToIndex(m.dayOfWeek)] ?? "Day", mealType: m.mealType, meal: m.meal }))}
             recipes={(recipes ?? []).filter(recipe => recipe.ingredients.length > 0).map(recipe => ({ name: recipe.name, ingredients: recipe.ingredients }))}
           />
-          {/* Your stores and their aisle order (moved here from Settings, which keeps a link). */}
+          {/* Your stores and their aisle order: they live here, not in Settings. */}
           <div className="mt-10"><TabSection id="stores" /></div>
+          <Link href="/kitchen-setup" data-testid="link-kitchen-setup"
+            className="mt-3 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-primary hover:underline">
+            <Sparkles className="h-4 w-4" aria-hidden /> Meal &amp; shopping setup: what you buy where, and how you plan
+          </Link>
         </div>
       )}
 

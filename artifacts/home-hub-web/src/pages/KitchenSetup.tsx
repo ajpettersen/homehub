@@ -14,10 +14,9 @@ import {
 import {
   ItemsStep, KidsStep, OrderStep, PersonalStep, PlanStep, RecipesStep, ReviewStep, StoresStep,
 } from "@/components/kitchen-setup/SetupSteps";
-import { settingsLink } from "@/lib/settingsLinks";
 
 /**
- * Meal & shopping setup (`/kitchen-setup`; Settings → Kitchen, or the card
+ * Meal & shopping setup (`/kitchen-setup`; Kitchen → Shopping, or the card
  * each parent gets). The household parts (stores, aisle order, what's bought
  * where, how the family plans, the kids' tastes, favourite recipes) are done
  * once by whoever gets there first; every adult then adds their own part. If
@@ -119,7 +118,7 @@ export default function KitchenSetup() {
       <Message
         icon={<PartyPopper className="h-7 w-7" />}
         title="All set"
-        body="Your list now sorts by store and aisle, and new items go to the store you usually buy them at. Change any of this in Settings → Kitchen."
+        body="Your list now sorts by store and aisle, and new items go to the store you usually buy them at. Change any of this under Kitchen → Shopping."
         action={<Link href="/meals" className="inline-flex min-h-12 items-center justify-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Go to Kitchen</Link>}
       />
     );
@@ -133,7 +132,7 @@ export default function KitchenSetup() {
         <p className="text-sm font-bold text-muted-foreground" aria-live="polite">
           {index + 1} of {questionCount}
         </p>
-        <button type="button" onClick={() => navigate(settingsLink("kitchen"))} className="min-h-11 rounded-xl px-3 text-sm font-semibold text-muted-foreground hover:bg-muted">
+        <button type="button" onClick={() => navigate("/meals?view=shopping")} className="min-h-11 rounded-xl px-3 text-sm font-semibold text-muted-foreground hover:bg-muted">
           Finish later
         </button>
       </div>

@@ -262,6 +262,9 @@ router.get("/fantasy/account/leagues", async (req, res) => {
           sportName: SPORT_NAMES[league.sport],
           supported: SUPPORTED_SPORTS.includes(league.sport),
           added: stored.some(row => row.sport === league.sport && row.leagueId === league.leagueId),
+          // Whether this team is already someone's: a followed league can still have the account's other teams to give out.
+          picked: league.teamId !== null && stored.some(row => row.sport === league.sport && row.leagueId === league.leagueId
+            && row.picks.some(pick => pick.teamId === league.teamId)),
         })),
       });
     } catch (err) {
@@ -321,7 +324,10 @@ router.get("/fantasy/leagues", async (req, res) => {
   }
 });
 
-/** POST /api/fantasy/leagues {link} or {sport, leagueId} — follow a league. ESPN must answer for it first. */
+/**
+ * POST /api/fantasy/leagues {link} or {sport, leagueId, teamId?} — follow a league. ESPN must answer for it first.
+ * A team (in the link, or `teamId` from "Find my leagues") comes back as `suggestedTeamId`, so Settings asks whose it is.
+ */
 router.post("/fantasy/leagues", async (req, res) => {
   try {
     const scope = requireWallScreenAdmin(res);
@@ -346,13 +352,22 @@ router.post("/fantasy/leagues", async (req, res) => {
       }
       sport = rawSport;
       leagueId = rawId;
+      const rawTeam = req.body?.teamId;
+      if (rawTeam !== undefined && rawTeam !== null) {
+        const teamId = Number(rawTeam);
+        if (!Number.isInteger(teamId) || teamId < 1 || teamId > 999) {
+          res.status(400).json({ error: "Send { link } or { sport, leagueId }." });
+          return;
+        }
+        suggestedTeamId = teamId;
+      }
     }
     if (!SUPPORTED_SPORTS.includes(sport)) {
       res.status(422).json({ error: `Football and baseball leagues work on the wall screen so far, and that's a ${SPORT_NAMES[sport]} league.` });
       return;
     }
-    // A league that's already here: a link to another of its teams (a second kid in the same
-    // league) isn't an error. Settings asks whose team it is and keeps everyone else's.
+    // A league that's already here: another of its teams (a second kid in the same league, by
+    // link or from "Find my leagues") isn't an error. Settings asks whose team it is and keeps everyone else's.
     const followed = (await listLeagues(scope.householdId)).find(league => league.sport === sport && league.leagueId === leagueId);
     if (followed) {
       if (suggestedTeamId !== null) {
