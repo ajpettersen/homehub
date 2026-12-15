@@ -120,21 +120,21 @@ adding a one-off reminder for today or any of the next six days
 ("Friday at 3", "next Tuesday"; at most 10 new a day; the same days a kid's
 "My reminder" offers, `REMINDER_DAYS_AHEAD` in `lib/voiceCommands.ts`),
 and "Give stars" on the Kids tab (`components/kiosk/GiveStars.tsx`,
-`lib/kioskStars.ts`): a parent types the exit PIN and gives a kid 1–20 points
-with an optional preset reason (no free text). The PIN goes with every give
+`lib/kioskStars.ts`): a parent types the exit PIN and gives one or more kids
+(`memberIds`, up to 8, all or nothing) 1–20 stars each with an optional preset
+reason (no free text). The PIN goes with every give
 and is checked in that request, sharing Exit's misses and lock; nothing
-reusable is handed out. Give only, at most 50 a day per household, recorded
+reusable is handed out. Give only, at most 50 a day per household (stars ×
+kids), recorded
 as a "wall-screen" adjustment a parent can take back once in the app.
 Reading this week's recipes for guided cooking is showing, not changing:
 `GET /api/kiosk/meals/:id/recipe` (`lib/kioskRecipes.ts`) returns only the
 meal's ingredients and steps (never notes or the source link), and the
 cooking view's timer buttons start the screen's own local timers. Settings,
 including the wall screen's background photo (Settings → Wall Screen, stored in
-`kiosk_photos`), belong in the signed-in app. Light and dark follow Settings →
-Wall screen → Light & dark (`kiosk_display_settings`, migration 0067,
-`lib/kioskDisplaySettings.ts`, `lib/kioskTheme.ts` on the screen): automatic
-(sunset to sunrise, the default and the behaviour before 0067 is applied),
-always light, always dark, or custom times. Backgrounds are CSS presets
+`kiosk_photos`), belong in the signed-in app. Light and dark is fixed to
+automatic, dark from sunset to sunrise (`FIXED_DISPLAY`, see "Fixed wall-screen
+settings" under Settings page; `lib/kioskTheme.ts` on the screen). Backgrounds are CSS presets
 (`lib/kioskBackgrounds.ts`, the same names on both sides) including
 seasonal ones; "seasonal" lets the screen pick winter, spring, summer, fall
 or holidays from its own date. With no photo or preset chosen, the background
@@ -142,13 +142,26 @@ is the household theme's own gradient ("theme"), and the cards are tinted
 from it. The screen is full-bleed: a small "Kiosk mode" label
 (`components/kiosk/KioskModeBar.tsx`) fades in for a few seconds after a tap
 and lets taps through. Exit is holding the clock for about a second
-(`HoldToExit` in `Kiosk.tsx`), with the same PIN and signed-in rules as
+(`components/kiosk/KioskHoldToExit.tsx`), with the same PIN and signed-in rules as
 before. Wall-screen sizes and weights are shared in
 `components/kiosk/kioskSizes.ts`; use them rather than picking new ones. When the
 installed app doesn't open full screen (installed before the manifest said
 `display: fullscreen`; reinstalling fixes it), `useKioskFullscreen` asks for
 full screen on the first tap, and again after the screen was left; never on
-a browser signed in to the app. Railway env vars:
+a browser signed in to the app. `pages/Kiosk.tsx` is only the shell (pairing,
+summary polling, tabs, boundaries); each tab and Home's parts live in
+`components/kiosk/` (`KioskHomeTab.tsx`, `KioskHomeHeader.tsx`,
+`KioskHomeToday.tsx`, `KioskHomeTileRow.tsx`, `kioskHomeFit.ts`,
+`KioskChoresTab.tsx`, `KioskKidsTab.tsx`, `KioskMealsTab.tsx`), with shared
+pieces in `kioskLayout.tsx` (`Card`, `GLASS`, `FitList`, `PagedList`,
+`useScreenShape`, `Avatar`) and the summary's type in `kioskTypes.ts`.
+**New version pickup** (`lib/webBuildId.ts`, `lib/kioskVersionReload.ts`): the
+summary's `buildId` is a hash of the built `index.html` (production only;
+`HOMEHUB_FAKE_BUILD_ID` outside it), and the screen reloads when it changes,
+only when idle (no ringing timer, Talk, camera, PIN pad, cooking or pop-up,
+2 minutes untouched), at most once per 10 minutes. Taps are swallowed for
+0.7 s after pairing, so the pairing tap can't land on Home
+(`test:kiosk-ghost-tap`). Railway env vars:
 
 - `KIOSK_PAIRING_KEY` (required, 16+ characters) — until it is set, nothing is
   shown to anyone. Pair a screen by typing it once, or by opening
@@ -189,8 +202,8 @@ a browser signed in to the app. Railway env vars:
   was a `useEffect` below the Music tab's "still loading" return: hooks must
   stay above every early return. `test:kiosk-hooks` (web) checks the wall
   screen's files for that shape, since the repo has no ESLint.
-- **Dim at night** (Settings → Wall screen → Dim at night,
-  `kiosk_night_dim_settings`, migration 0120, `lib/kioskNightDim.ts`;
+- **Dim at night** (fixed on at 8% since 2026-12-15, `FIXED_NIGHT_DIM`;
+  `lib/kioskNightDim.ts`;
   `lib/kioskNight.ts` and `lib/wallAppNight.ts` on the web; `NightDim.java`
   in the wall app, 11 and later): while the night clock is up, the page tells
   the app `night:on:N` over its private channel (else `night:off:N`; N 0 =
@@ -200,14 +213,14 @@ a browser signed in to the app. Railway env vars:
   brightens it. If the page is quiet for 3 minutes, the app dims by the clock
   (10 pm–6 am, the last level). The night clock's hours are `NIGHT_CLOCK` in
   `lib/kioskFrame.ts` (the app's fallback copy is `NightDim.isNight`; change
-  both together). On by default at 8%. Tests: `test:kiosk-night`,
+  both together). Tests: `test:kiosk-night`,
   `test:kiosk-night-dim`, `NightDimTest`.
 - **Exit PIN** (Settings → Wall screen → Exit PIN, `kiosk_exit_pins`,
   migration 0049, `lib/kioskExitPin.ts`): with one set, holding the wall screen's clock
   asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
   minutes, counted before the check so parallel tries can't race it, plus a
   rate limit) before going to `/`. A parent also types it to give stars at the
-  screen (see above), so it gates up to 50 points a day; leaving still needs
+  screen (see above), so it gates up to 50 stars a day; leaving still needs
   the app's own sign-in. Without one, holding the clock exits only on browsers
   signed in to HomeHub.
 - `KIOSK_HOUSEHOLD_ID` (optional) — only needed if there is more than one household.
@@ -227,7 +240,10 @@ a browser signed in to the app. Railway env vars:
   back to 14 ahead), one colour per calendar by name, all-day and multi-day
   events as bars. Right after a deploy calendars are still downloading
   (`calendar.pending`, 17 s for the household's two); the screen says
-  "Loading calendar…" and re-checks every 10 s until they're in.
+  "Loading calendar…" and re-checks every 10 s until they're in. With no
+  calendar connected it lists today's reminders and leaving times by time in
+  fixed 64 px rows (`CalendarEmpty`; from what's still to come, ending
+  "+N earlier · M more later"), with one line about connecting a calendar.
 - **Family events only** (Settings → Calendar & weather, `lib/calendarSorting.ts`,
   `lib/calendarSortingService.ts`, migration 0053): each calendar is labelled
   Family, Work or Mixed (stored in the encrypted calendars JSON as `kind`;
@@ -260,24 +276,74 @@ a browser signed in to the app. Railway env vars:
   calendar's colour kept). Home gives today's family things its limited rows
   first; work fills in only if there's room, otherwise "+N work".
 - **Home is a calm glance that fills the screen** (`HomeTab` in
-  `pages/Kiosk.tsx`; PRs #150 and #152, 2026-12-13). Landscape:
-  - left: clock, date and weather (`HomeHero`, sized in container units so
-    spare height grows the clock), the nearest countdown as one line under
-    it (`countdownLine`), at most two small pills (bus, routine, thermostat),
-    then the **Today** card: dinner as one line and today's chores with Done,
-    kids taking turns oldest first, "+N more" opening Kids;
+  `components/kiosk/KioskHomeTab.tsx`; AJ, 2026-12-15). Landscape:
+  - top: a full-width bar (`KioskHomeHeader.tsx`, sized in container units):
+    "Good afternoon, Pettersen family" (`familyName` in the summary from
+    `lib/familyGreeting.ts`: the household name's surname or the parents'
+    shared last name; sent to the unsigned-in screen, the owner's call), the
+    clock, the date and nearest countdown, the weather now and the day's
+    parts. In portrait the date goes under the clock, and the forecast card
+    comes back only when rain, snow or a big swing is coming;
+  - left: up to `HOME_PILLS_MAX` small pills (thermostat, bus, leaving,
+    routine: "Morning · Holden & Daphne" names who's still going), then the
+    **Today** card: dinner as one line, then fixed rows: chores with Done
+    (kids taking turns oldest first); before the bus, each kid's morning
+    routine and "Chores after the bus · N waiting"; with nothing to do, one
+    calm line. "+N more" opens Kids → Chores and rings the first kid left
+    off for 4 s;
   - right: the **School today** card on school mornings (below), then
     **Coming up** (today, then tomorrow) with as many fixed rows as fit
-    (`HOME_COMING_UP_MAX` is Infinity) down to the column's bottom; a reminder
-    that's due shows only in its banner, never also as a row;
-  - bottom: tiles sharing one row evenly; a lone tile sits under whichever
-    column has room. Music only while something is playing; the thermostat;
-    no grocery tile (grocery asks live in Kids). The message board's Notes
-    tile was removed 2026-12-15 (its backend and Settings stay);
-    `homeTileItems` keeps a `staticTile` slot for a future still, no-tap tile.
-  The forecast card shows only when rain, snow or a big swing is coming.
-  An empty day stretches Today across the width. Other tabs keep the slim
-  `TopBar`. Nothing time-bound gets a permanent line any more: see pop-ups.
+    (`HOME_COMING_UP_MAX` is Infinity); a reminder that's due shows only in
+    its banner, never also as a row;
+  - **Today and Coming up are always the same height**, ending on one line
+    above the tile row; an empty day keeps both columns;
+  - bottom: tiles sharing one row evenly; a lone tile is centred under both
+    columns. Music only while something is playing; the thermostat; the
+    **Notes** tile (message board, back since #237); no grocery tile (grocery
+    asks live in Kids); and the **time-aware tile** (`lib/kioskTimeTile.ts`,
+    `KioskTimeTile.tsx`, still, no tap): Today (school or not, high/low,
+    first event) from 6:00 until the School morning window, the School
+    morning tile during it, Tonight (dinner, evening events) after the bus
+    (from noon without a school morning), Tomorrow 3–10 PM (school and bus
+    time from `summary.tomorrow`, first event, high/low, garbage night from
+    the ticker's pickup settings), nothing at night; `summary.occasions` is
+    its last line. The row drops to its compact height before Today loses
+    its second chore, and only disappears when even that won't fit.
+  Other tabs keep the slim `TopBar`. Nothing time-bound gets a permanent
+  line any more: see pop-ups.
+- **Star values** (`components/kiosk/StarBadge.tsx`): every chore row shows a
+  fixed-width "★ 10" before Done, and each routine its worth once in its
+  header (nothing for 0). Titles truncate; the badge never wraps. Use it for
+  anything new that earns stars. Paid chores get no "$" (the screen's chore
+  data doesn't say a chore is paid).
+- **Stars, not points.** Everything a person reads or hears says "stars"
+  (app, wall screen, Homie); code, routes and tables still say points. Voice
+  understands both words (`parsePoints`).
+- **Celebrations** (`lib/kioskCelebrate.ts`, `KioskStarBurst.tsx`,
+  `KioskReadyCelebration.tsx`): stars fly to the kid's stars chip from a
+  Done, a finished routine or Give stars, and the first time on a school
+  morning every morning routine is done, "Everyone's ready!" (confetti, the
+  kids' pictures, a fanfare; once a day, never 10 PM–6 AM, a tap closes it).
+  Transforms and opacity only, no taps taken, calmer with reduced motion or
+  a warm tablet. Both wait behind anything marked `data-kiosk-overlay` (a
+  ringing timer, the PIN pad, a camera, the bus takeover): mark any new
+  full-screen overlay the same way. Test: `test:kiosk-celebrate`.
+- **Homie cheers** (`lib/kioskCheers.ts`, `components/kiosk/useKioskCheers.ts`,
+  server `lib/voiceCheers.ts`): one fixed line when a chore or routine is
+  done at the screen ("Nice job, Holden! Ten stars."). Batched, at most one
+  a minute and 30 a day, never over speech, Talk or a timer, never in quiet
+  hours, only when sound works. `/voice/speak` skips moderation only for
+  `isCheerLine` shapes with the household's children's first names (cached
+  30 s). Keep the web and server word lists equal (`test:voice-cheers`,
+  `test:kiosk-cheers`).
+- **Photo backgrounds** use lighter glass (`PHOTO_GLASS` in
+  `lib/kioskGlass.ts`); `test:themes` proves foreground, muted and primary
+  text at 4.5:1 on it. Don't put destructive-red text on photo cards.
+- **Kids → Routines opens the current routine** (`KioskRoutines.tsx`): the
+  unfinished one already started (else the first unfinished) sits across the
+  top with every step as a picture tile to tick (a second tap unticks), only
+  when a card row still fits below; the others stay as cards, compact when
+  that gains a row.
 - **Pop-ups** (`lib/kioskPopups.ts`, `components/kiosk/KioskPopups.tsx`):
   a thermostat alert, a routine starting, leaving for an event and rain
   coming each appear once at the top, chime once (never 10 pm–6 am), can be
@@ -288,6 +354,15 @@ a browser signed in to the app. Railway env vars:
   comes back pops up again. The bus/leave countdown is still the full-screen
   `DepartureTakeover`. The old "now" strip (`lib/kioskHomeNow.ts`) shows
   nothing now (`HOME_NOW_SOURCES` is empty).
+  **Someone at the door** (`GET /api/kiosk/ring/doorbell`,
+  `lib/kioskDoorbell.ts`, `useKioskDoorbell`, asked every 20 s): it reads the
+  parents' doorbell watch memory (`peekRecentRings` in
+  `lib/parentAlertsRing.ts`), never Ring, so it works only while a parent
+  has doorbell pushes on. Only a doorbell allowed on the wall screen pops up
+  (the cabin's never do, and a failed camera read shows nothing): the newest
+  ring of the last 2 minutes as an opaque id, the camera key and spoken
+  name, never a history. A tap opens that doorbell's live view through the
+  usual view route. Test: `test:kiosk-doorbell`.
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
   migration 0065): a second AI pass (same model, batches of 40 from one
   calendar, 12 calls a day per household, 100 server-wide) reads the title,
@@ -335,11 +410,12 @@ a browser signed in to the app. Railway env vars:
   older) — used only until a parent sets calendars or a place in Settings.
 - **What to wear and the radar** (`lib/weatherWear.ts`, `lib/kioskRadar.ts`,
   `components/kiosk/KioskRadar.tsx`). "What to wear" is **not shown on the
-  wall screen** (removed 2026-12-15 from Home and the morning screen); `wear`
-  stays in the summary for Homie's spoken answer. The summary's weather carries `wear`
-  (one line for the kids' hours, 7 am–4 pm, the forecast place's clock; from
-  4 pm it's tomorrow's) and `radar` (rain or snow likely within 3 hours, wet
-  now, or a thunderstorm within 6). Both are fixed rules with thresholds in
+  wall screen** and isn't in the summary (removed 2026-12-15); Homie works it
+  out from the forecast (`wearReply`, and `whatToWear` in the AI's household
+  data): one line for the kids' hours, 7 am–4 pm, the forecast place's clock;
+  from 4 pm it's tomorrow's. The summary's weather carries `radar` (rain or
+  snow likely within 3 hours, wet now, or a thunderstorm within 6). Both are
+  fixed rules with thresholds in
   `test:weather-wear`, never AI, and "what should I wear" by voice says the
   same line (topic `wear`, never sent to the AI). The radar is RainViewer's
   free tier (personal use; since 2026: past two hours only, no forecast, zoom
@@ -359,7 +435,7 @@ a browser signed in to the app. Railway env vars:
   today's lunch once per menu (a menu labelled with several kids, like
   "Holden/Brody/Daphne", once; a menu named for one kid on that kid's row),
   and each kid's recess weather ("Recess 11:30 · 30°, feels like 24°"). Recess times are per kid, up to two each
-  (Settings → Calendar & weather, `kiosk_school_settings.kid_recesses`,
+  (Settings → Calendar & weather → School, `kiosk_school_settings.kid_recesses`,
   migration 0099, `PUT /api/household/kiosk-school/kid-recesses`); a kid
   with none uses the household's older single recess time. Outside the
   window lunch is off Home (the Meals tab and voice still have it).
@@ -387,8 +463,8 @@ a browser signed in to the app. Railway env vars:
   to 3, smaller type, then fewer rows), all columns wearing the smallest
   type any needed. "…" is the last resort.
 - **Chores wait for the bus** (`choresWaitUntil`): on a school day Home's
-  Today card shows "After the bus" until the last morning departure; the
-  routine is the morning's list.
+  Today card shows each kid's morning routine and "Chores after the bus · N
+  waiting" until the last morning departure.
 - **School days** are decided in one place, `isSchoolDay`
   (`components/kiosk/KioskLunch.tsx`): a weekday, no all-day "no school" or
   break event on the family calendar, the school calendar's dates (below),
@@ -402,10 +478,15 @@ a browser signed in to the app. Railway env vars:
   a no-school day comes back with no items. Only `entree` items count as
   main dishes, so a **breakfast** link reads as "no lunches": adding a
   non-lunch menu says it's the breakfast menu and offers that school's lunch
-  link. On Home, lunch is on the School today card only.
-  The Meals tab shows a "School lunch" line above the week on school days
-  (`components/kiosk/KioskMealsLunch.tsx`): today's until 1 PM, then
-  tomorrow's. Talk answers "what's for lunch at school" for free
+  link. Breakfast links can be added next to lunch (at most 3 of each, same
+  fetch rules); without one, each lunch link's school breakfast menu is
+  tried (`breakfastMenusToRead`). On Home, lunch is on the School today card
+  only. The summary's `school.menuWeek` (Monday to Friday, food names only)
+  feeds the **Meals tab** (`lib/kioskMealsWeek.ts`, `KioskMealsTab.tsx`): a
+  day shows only the meals it has, planned ones first and on school days
+  (`isSchoolDay`) the school breakfast and lunch where nothing is planned
+  (dinner is planned only); an empty day or week is one calm line, past days
+  are dimmed. The old lunch strip above the week is gone. Talk answers "what's for lunch at school" for free
   (`lib/voiceSchoolLunch.ts`, topic `school_lunch`, before "hot" means
   weather) and the voice AI sees each menu's main dishes. Tests read a stored
   copy of a real week (`test/fixtures/nutrislice-*.json`), never Nutrislice.
@@ -426,13 +507,11 @@ Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
   `lib/kioskAudio.ts` beeps loudly every 1.4 s over a full-screen "Timer
   done" overlay on whatever tab is open, until someone taps Stop or 5
   minutes pass.
-- That alarm's sound, volume, length and the "is done" line are a household
-  setting: Settings → Wall screen → Timer alarm (admins,
-  `/api/household/kiosk-timer-alarm`, `kiosk_timer_alarms`, migration 0101,
-  `lib/kioskTimerAlarm.ts` on both sides). The screen gets it read-only in
-  `/api/kiosk/summary` as `timerAlarm`. Sounds are a fixed list synthesized
-  in `kioskAudio.ts` (no uploads or URLs); 5 minutes and "loud" stay the
-  ceiling. The defaults are the old alarm, also before the migration.
+- That alarm's sound, volume, length and the "is done" line are fixed since
+  2026-12-15 to what production had chosen: bells, loud, 30 seconds, says
+  "is done" (`FIXED_TIMER_ALARM`; `lib/kioskTimerAlarm.ts` on both sides).
+  The screen gets it in `/api/kiosk/summary` as `timerAlarm`. Sounds are a
+  fixed list synthesized in `kioskAudio.ts` (no uploads or URLs).
 - Browsers keep sound off until the page is tapped once. Fully Kiosk
   Browser's autoplay setting avoids that; otherwise the screen shows "Sound is
   off" until someone taps it.
@@ -446,7 +525,11 @@ strangers in.
 Kids at the wall screen (Chores tab → "My reminder" / "Grocery ask",
 `components/kiosk/KidRequests.tsx`, `lib/kidScreenRequests.ts`, migration
 0064): a kid picks their name and types or says a few words (the mic uses the
-same `/api/kiosk/voice/transcribe` and limits as Talk).
+same `/api/kiosk/voice/transcribe` and limits as Talk), or taps a picture
+preset (`REMINDER_PRESETS` in `KidRequests.tsx`: library book, gym shoes,
+water bottle, show and tell, homework, practice), which fills in the words
+and a time (one already past today moves to tomorrow). Presets go through
+the same route and checks.
 
 - The server checks the name is a child of the household and that the text is
   plain words (`cleanScreenText`: up to 60 characters, no links, markup or
@@ -455,8 +538,8 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
 - **Reminders** (`POST /api/kiosk/kid-reminders`) are one-off, for that kid
   (`kiosk_reminders.source = 'screen'`), on today or any of the next six days
   (`day` is 0–6, the same limit as voice; "today"/"tomorrow" still accepted), and share voice's 10-a-day allowance
-  and the 100-reminder cap. Parents see who added each one in Settings → Wall
-  Screen Reminders and remove them there.
+  and the 100-reminder cap. Parents see who added each one in Calendar →
+  Reminders and remove them there.
 - **Grocery requests** (`POST /api/kiosk/grocery-requests`, `grocery_requests`)
   never touch a list from the screen. At most 15 a day and 30 waiting per
   household. A parent adds or declines each one in Kitchen above the shopping
@@ -498,8 +581,9 @@ they print it on the home printer (`lib/coloringPages.ts`,
 0104). In the Kids tab, not Home, to keep the screen uncluttered.
 
 - **Off by default.** Settings → Wall screen → Coloring pages
-  (`kiosk_coloring_settings`, admins): on/off and pages a day (1–30, default
-  10). Until 0104 is applied it reads as off and saving answers 503.
+  (`kiosk_coloring_settings`, admins): on/off only; pages a day is fixed at
+  10 (`FIXED_COLORING_PER_DAY`). Until 0104 is applied it reads as off and
+  saving answers 503.
 - `POST /api/kiosk/coloring {subject}`: plain words (`cleanScreenText`, 60),
   OpenAI moderation (fails closed), then `gpt-image-1-mini`, 1024×1536,
   medium quality (about $0.015 a page), one call, never retried, 60 s
@@ -555,9 +639,8 @@ year and nothing is fetched. `buildTicker` (`lib/kioskTickerFeed.ts`)
 returns that line plus `verseHours`, or nothing when Settings → Wall
 screen → Verse of the day is off. It shows **from the end of the night
 clock** (`NIGHT_CLOCK.endHour` in `lib/kioskFrame.ts`, 6 AM, the same
-constant `NightClock` uses) for "Show for N hours" (1–12, default 3;
-`kiosk_ticker_settings.verse_hours`, migration 0119, null = 3, read with
-plain SQL so saves work before 0119), every day alike (`verseShowing` in
+constant `NightClock` uses) for 3 hours (`FIXED_VERSE_HOURS`; the ticker
+PUT forces `verse_hours` to 3; only on/off is a setting), every day alike (`verseShowing` in
 `components/kiosk/schoolMorningView.ts`), on Home and on the School morning
 view. A line that fits stands still; only a longer one crawls
 (`KioskTicker`, `lib/kioskTickerCrawl.ts`, 40 px/s, 30 in dark; a tap opens
@@ -565,10 +648,10 @@ the detail card). It renders nothing when the weather alert banner (same
 place, wins) passes `hidden`. Migration 0110 `kiosk_ticker_settings`.
 `test:kiosk-ticker` checks the list (no repeat in 366 days, whole sentences,
 paired quotes, no headings, ≤ 200 characters with the reference and "(BSB)",
-no "Yahweh"/"Yah"). The older sources (`kioskTicker.ts` helpers,
-`kioskTickerFun.ts`) are unused now and can be removed; their stored
-settings (kinds, garbage night) are kept but no longer shown. Never log a
-line.
+no "Yahweh"/"Yah"). The older line sources were removed (2026-12-15);
+`lib/kioskTicker.ts` keeps the settings, the line shape and text cleaning.
+Their stored settings (kinds, garbage night) are kept; garbage night still
+feeds Home's Tomorrow tile. Never log a line.
 
 - **Sports news** (School morning view header, `GET /api/kiosk/sports-news`,
   `lib/kioskSportsNews.ts`, `components/kiosk/KioskSportsNews.tsx`): ESPN's
@@ -577,11 +660,10 @@ line.
   server-fetched; 403/429/HTML/redirect backs off (1 min doubling to an
   hour); never work around a block. Cached 20 minutes for every household, a
   word list then moderation per headline (fails closed), ESPN+ skipped.
-  Shown **only once every morning routine is done** (a reward;
-  `allMorningRoutinesDone`), gated only by the Sports switch (`kinds.sports`),
-  not the verse's on/off. It **pops up** once a morning at that moment, when
-  there are headlines (remembered per day in localStorage), never over a
-  ringing timer, the PIN pad or a camera; the button stays for reopening.
+  ESPN calls go through `lib/espnSiteApi.ts` (shared backoff; each team's
+  next game only says which leagues are in season). A button in the header
+  the whole time (owner, 2026-12-15: no longer a reward, no pop-up), gated
+  only by the Sports switch (`kinds.sports`), not the verse's on/off.
   Teams stay in that Settings section (default: the Minnesota teams).
   `TICKER_ESPN_URL` points at a fake outside production. Never log a
   headline.
@@ -835,12 +917,11 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
     minutes" (`music.sleep`, kept in the screen's localStorage like timers).
     Moods ("something for a party") still go to the AI, which picks a
     household playlist or searches.
-- General questions can be switched off in Settings → Voice
-  (`kiosk_voice_settings`, migration 0048; until it's applied the default,
-  on, is used).
+- General questions are always on (`FIXED_VOICE`, since 2026-12-15; the
+  `kiosk_voice_settings` columns stay, unread). Settings → Voice keeps the
+  wake name, sensitivity, Homie's voice and the default place.
 - **Online lookups, answer-only** (`lib/voiceWebLookup.ts`, PRs #149 and
-  #153; switch "Let Homie look things up online", `kiosk_voice_settings.web_lookups`,
-  migration 0100, on by default, works only while general questions are on).
+  #153; always on since 2026-12-15, `FIXED_VOICE`).
   The voice model gets a `look_up_online` tool that takes only a question;
   the search is a **separate** OpenAI call whose only tool is the built-in
   `web_search` (`search_context_size: "low"`), so nothing on a web page can
@@ -873,12 +954,9 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   door/alarm codes, adults' own to-dos and workouts, cameras or Ring,
   accounts, logins, emails, money or Settings (tested). Anyone in the kitchen
   can ask when rental guests arrive, which tells them when the cabin is
-  empty. That's a switch: Settings → Voice → "Homie can say when cabin guests
-  arrive" (`kiosk_voice_settings.guest_arrivals`, migration 0117, on by
-  default; AJ, 2026-12-15). Off, guest questions get "I can't share that
-  here." (`isGuestArrivalQuestion`, fresh turns only) and the `cabin_stays`
-  read returns no dates (`voiceMayShareStays`, which fails closed). No new
-  action tools.
+  empty: AJ's choice, and since 2026-12-15 always on (the switch and
+  `isGuestArrivalQuestion` are gone; the stays read sends only the property
+  name, dates and whether the cleaning is done). No new action tools.
 - **"Didn't catch that"** is one short line ("Sorry, I didn't catch that.",
   `NOT_UNDERSTOOD_REPLY`), with one example only when it sounded like a
   question (`notUnderstoodReply`; the family's survey, 2026-12-15). Don't grow
@@ -1193,7 +1271,7 @@ migration 0103 `kiosk_tablet_battery`). Nothing new shows on the wall screen.
   household, answers only `{warnF, clearBelowF}`, and logs nothing about the
   reading. Only the latest reading and the alert's state are stored.
 - **The rule.** Raised once readings stay at or above the warning (default
-  113 °F, Settings → Wall screen → Tablet heat, 104–122) for 2 minutes;
+  113 °F, fixed since 2026-12-15, `FIXED_TABLET_WARN_F`) for 2 minutes;
   cleared once they stay below warning − 2 °F for 2 minutes (so one forged or
   glitchy report can't clear a real one). Within 30 minutes of a clear it
   needs 1 °F more; at most 6 raises a day. Activity `tablet.hot` / `tablet.ok`
@@ -1252,14 +1330,39 @@ screen) or `workout` (a tablet in the gym). Things to know:
 The wall screen's summary no longer carries alarms (it never showed them;
 removed in PR #150). Homie can read them through `household_info`.
 
-Read-only so far. Hatch has no public API; `lib/hatchClient.ts` is a port of the
+Hatch has no public API; `lib/hatchClient.ts` is a port of the
 community library `dahlb/hatch_rest_api` (check it first if Hatch changes
-something). A parent signs in on the Kids → Alarms tab; the login is stored in
+something). A parent signs in only in Settings → Home & devices → Hatch;
+Kids → Alarms shows a one-line "Connect Hatch in Settings" link (also for
+"sign in again") and lists every light once connected. The login is stored in
 `hatch_connections` with the password encrypted (AES-256-GCM, key derived from
 `SESSION_SECRET` in `lib/hatchCrypto.ts`; rotating that secret just means
 reconnecting). `HATCH_EMAIL` / `HATCH_PASSWORD` env vars still work as a
 fallback. Things that cost time to learn:
 
+- **Whose light, and changing alarms** (migration 0127 `hatch_light_owners`,
+  `lib/hatchLightOwners.ts`, `PUT /api/hatch/lights/:deviceId/owner`,
+  `PATCH /api/hatch/lights/:deviceId/alarms/:alarmId`,
+  `lib/hatchEditLimits.ts`). A light's id is an HMAC of its MAC
+  (`hatchDeviceKey`, SESSION_SECRET); never store or send the MAC (the old
+  id was base64 of it). A parent picks whose light it is; the card then
+  shows that person, and the School morning start counts a child's light,
+  never a parent's (`isKidsLight` in `schoolMorningRules.ts`), falling back
+  to the name rule for lights with no owner. Before 0127 owners read as
+  empty and saving one answers 503; the merge's `REFS` moves them.
+  Only parents (linked parent record) change alarms; never `/api/kiosk`,
+  voice or AI (Harper's key acts as the owner). Only `restoreIot`/`V4`/`V5`
+  alarms can be changed (on/off, time, days) with the library's
+  `routine/v2/editMultiple` plus a `v2/dataVersion` confirm; the original
+  Restore needs MQTT and Rest routines have no documented write, so they
+  stay read-only ("Use the Hatch app"). Each change re-reads first and is
+  refused as "changed meanwhile" (409) if it differs from what the page
+  showed, sends one write per field with no retries, one change at a time
+  per login, 20 writes a household and 100 server-wide per 10 minutes,
+  clears the alarm cache, re-reads to confirm, and records an adults-only
+  `alarm.changed` Activity item. The writes were unverified on real
+  devices when added; `test/fake-hatch.mjs` (port 5077,
+  `FAKE_HATCH_MODE=refuse|down|ignore`) is a fake that applies them.
 - Hatch reports failures inside the JSON (`status` not `"success"`, and
   `errorCode: "1001"` = expired session), not just with HTTP codes. At sign-in
   any rejection means "wrong email or password"; a 429 or 5xx never does.
@@ -1283,7 +1386,7 @@ fallback. Things that cost time to learn:
   more than once (one per sound), so bedtimes are de-duplicated.
 - The device list only returns the products you ask for. Ask for what the
   account owns (`member.products`) as well as the built-in list, or a model
-  this code doesn't know by name silently disappears. Use `productDevice.marketingName` for display.
+  this code doesn't know by name silently disappears.
 - Sign-in is cached six hours, alarms five minutes, and a failed sign-in backs
   off fifteen minutes, so a wrong stored password can't loop against Hatch.
   A failed read (signed in, but the device list or member record failed) backs
@@ -1326,8 +1429,11 @@ sees a token. Things to know:
   testing and are ignored in production. Test: `test:spotify-client`.
 - Pairing cookies are per host, not per port: two local HomeHub servers on
   `127.0.0.1` with different `KIOSK_PAIRING_KEY`s un-pair each other's screens.
-- **"Play on this computer"** (the app's music bar, `components/music/`,
-  `routes/spotifyPlayer.ts`) uses Spotify's Web Playback SDK, which needs a
+- **"This computer"** (the wall screen opened on a signed-in computer,
+  `components/music/useWebPlayback.ts`, `routes/spotifyPlayer.ts`; the
+  signed-in app's Music page, music bar and its "Play on this computer" were
+  removed 2026-12-15, and `/music` redirects to Settings → Music) uses
+  Spotify's Web Playback SDK, which needs a
   real access token in the browser. `POST /api/spotify/player/token` gives one
   (about an hour) to approved adults linked to a parent record only, rate
   limited, `no-store`. Whoever holds it can call Spotify's Web API directly
@@ -1338,14 +1444,14 @@ sees a token. Things to know:
   script (`sdk.scdn.co`) loads only when someone presses play. Test:
   `test:spotify-player`.
 - **Search** (`lib/musicSearch.ts`): the wall screen (`/api/kiosk/music/search`),
-  the app's music bar (`/api/spotify/player/search`) and voice can find and
+  the signed-in player route (`/api/spotify/player/search`) and voice can find and
   play any song, artist, album or playlist (`play-item` command). It needs no
   extra scopes. Searches are limited to 30 a minute per household and
   remembered for two minutes. Spotify's 2026 API caps search at 10 per type,
   dropped artists' top tracks, and shows songs only for the account's own
   playlists; the code is shaped around that.
-- **Explicit music is off by default** (Settings → Music, `kiosk_music_settings`,
-  migration 0050; until it's applied it stays off). Off means explicit songs
+- **Explicit music is always off** (`FIXED_ALLOW_EXPLICIT` since
+  2026-12-15; `kiosk_music_settings` stays, unread). Off means explicit songs
   are left out of search, and albums, artists and playlists start as a list of
   their non-explicit songs, read fresh from Spotify at play time (the screen's
   word is never trusted). Other people's playlists can't be checked, so they
@@ -1419,6 +1525,12 @@ which team is whose (`espn_accounts`, `espn_fantasy_leagues`,
 `espn_fantasy_teams`, migration 0052). The Teams tab appears only once a team
 is picked, and Talk answers "how's Liam's team doing?". Things to know:
 
+- **Several kids in one league.** "Find my leagues" lists each team (not each
+  league once) with a "Whose team?" button, and adding a league that's
+  already added answers `{alreadyAdded, suggestedTeamId}` rather than an
+  error. `/fantasy/<sport>/…` links parse too. A private league the one ESPN
+  login isn't in can't be added: a second login is the owner's decision and
+  a security review.
 - **One ESPN account per household.** The kids' leagues are private and all
   their teams sit under one ESPN account, so HomeHub stores that account's
   `espn_s2` and `SWID` cookies and uses them for every league.
@@ -1580,8 +1692,8 @@ Things to know:
   and are ignored in production: `node artifacts/api-server/test/fake-sonos.mjs`
   serves one on port 5071 (connecting "signs in" at once). Tests:
   `test:sonos-client`, `test:voice-sonos`.
-- **One play path** (`lib/playInRooms.ts` `playIn`) for the Music tab,
-  the signed-in app's Music page and voice, so they behave the same. The
+- **One play path** (`lib/playInRooms.ts` `playIn`) for the Music tab
+  and voice, so they behave the same. The
   play's checks (limit, explicit) run alongside Sonos's groups and Spotify's
   device list; nothing regroups unless they pass, and rooms already grouped
   exactly aren't regrouped. Keep new room plays on it rather than calling
@@ -1686,8 +1798,10 @@ Things to know:
 - **A room Spotify can't reach**: Settings → Music → Sonos speakers checks by
   itself (`SonosSpotifyCheck`, from `/api/sonos/check`'s `diagnosis`): HomeHub's
   Spotify account, each room as Ready / Plays through X / Not set up, the
-  likely cause in one sentence and the one-time steps (`sonosFixSteps`). The
-  wall screen never says "can't reach": it shows a calm amber line, "Play on…"
+  likely cause in one sentence and the one-time steps (`sonosFixSteps`), as a
+  calm "Setup tip" (rooms not set up get a muted circle, not amber) whose
+  Hide sticks per person (suggestion dismissal id `sonos-spotify-tip`,
+  `TIP_IDS`). The wall screen never says "can't reach": it shows a calm amber line, "Play on…"
   buttons for places that work (it never plays somewhere else by itself, so
   no noise in an empty room) and "Fix Sport Court" (`KioskSonosFix`, words
   only). The raw `/api/sonos/check` JSON is still there for tracing.
@@ -2046,7 +2160,41 @@ screen summary's `occasions` (`lib/occasions.ts`, test `test:occasions`) lists
 birthdays, the anniversary and built-in holidays in the next 3 days. It
 carries first names and the occasion only: never a year or an adult's age,
 and never which anniversary; an age only on a kid's own birthday ("Daphne
-turns 6 tomorrow!"). AJ approved a Home tile for it (queued).
+turns 6 tomorrow!"). It shows as the last line of Home's time-aware tile.
+
+**Photo avatars** (People → Your family; owner's ask 2026-12-15;
+`components/people/FamilyPhotoDialog.tsx`, `lib/faceDetect.ts`,
+`lib/avatarCrop.ts`, `lib/avatarImages.ts`; server `lib/memberAvatars.ts`,
+`routes/memberAvatars.ts`, `routes/kioskAvatars.ts`; migration 0124
+`member_avatars`). A parent makes everyone's photo from one family photo
+("Use a family photo"), or one person's ("Change photo": the avatar itself
+is the button).
+
+- **Detection only, in the browser.** MediaPipe Tasks Vision (Apache-2.0)
+  with the BlazeFace full-range model (`src/assets/face-detect/`, see its
+  NOTICE), loaded only by that dialog (about 4 MB gzipped); group photos are
+  read whole plus in overlapping tiles. Never send the photo anywhere, never
+  add recognition or matching people, and no AI or moderation call.
+- **Only square crops are uploaded:** 256 px WebP or JPEG, re-encoded in the
+  browser, checked on the server before decoding (square, 64–512 px,
+  ≤ 200 KB, no animated WebP), metadata stripped; the route has its own
+  300 KB body limit in `app.ts`. 60 changes an hour per household. Parents
+  only (`requireApprovedLinkedAdult`) write; family accounts read; cleaners
+  get 403. The Harper key acts as the owner. Never log image bytes.
+- Photos live only in the database (the repo is public), served `private`,
+  cached a year when `?v=<updated ms>` matches, with `nosniff` and a
+  `default-src 'none'` CSP. Before 0124 the list is empty and saving
+  answers 503. The merge's `REFS` moves them.
+- **One component everywhere:** `PersonAvatar` (the photo in a ring of the
+  person's colour, else the letter); on the wall screen `KioskAvatar` keeps
+  the household-unique letters as the fallback. Use it for any new person
+  chip (calendar dots stay dots). Where only a name is known,
+  `AvatarNamesContext` maps names to ids (`pages/Kiosk.tsx` fills it from
+  the summary; a name two people share maps to no one).
+- The wall screen reads `GET /api/kiosk/avatars*` (home role only);
+  `KioskEntry` sets `AvatarSourceContext` to `kiosk`, or `none` for the gym
+  screen. Tests: `test:member-avatars`, `test:member-avatars-routes`
+  (api-server), `test:avatar-crop` (web).
 
 Babysitter info (People → Babysitter info, `components/people/BabysitterInfo.tsx`,
 `routes/babysitter.ts`, `lib/babysitterInfo.ts`, table `babysitter_info`):
@@ -2055,16 +2203,40 @@ pick People entries to list with a label, plus 911 and Poison Control. Only
 an approved adult linked to a family record edits it or switches it. The
 wall screen's Sitter tab (`components/kiosk/KioskBabysitter.tsx`,
 `GET /api/kiosk/babysitter`) exists only while it's switched on (off, on
-until 8 AM, or on until turned off; also in Settings → Wall screen →
-Babysitter tab). The kiosk answer is empty when off, and when on carries
-only the sections and name + label + phone of picked people from the
-household's own properties: never addresses, emails or notes. Keep it that
-way; nothing under `/api/kiosk` edits it. Test: `test:babysitter-info`
+until 8 AM, or "on until I turn it off", which still ends at 10 PM
+household time, `nextSitterClear`; switched from People → Babysitter info
+or Home's "Sitter's here"). The kiosk answer is empty when off, and when on
+carries only the sections, the parents' own numbers from People → Your
+family (name and phone; a first name alone matches only when surnames don't
+disagree, `matchParentPhones`), and name + label + phone of picked people
+from the household's own properties: never addresses, emails or notes. Keep
+it that way; nothing under `/api/kiosk` edits it. Test: `test:babysitter-info`
 (api-server), `test:contact-import` (web).
 
-## Chore points and rewards (Kids → Points)
+**Sitter mode check-in** (AJ, 2026-12-15; `lib/babysitterTonight.ts`,
+`components/people/SitterCheckIn.tsx`, `babysitter_tonight`, migration
+0125). Turning sitter mode on first asks what's different tonight: bedtime
+per kid (oldest first, a time or "Flexible"), screen time (chips from
+`SCREEN_CHOICES` plus text), snacks & dinner, where we'll be, home by,
+anything else. All optional, 300 characters a field; "Skip" turns it on
+with none; it opens with last time's values. `PUT /api/babysitter/tonight`
+(parents and Harper's key; fields left out keep their value; `shown` turns
+sitter mode on in the same call, otherwise it must already be on, else
+409). The Sitter tab shows them as a fixed-height "Tonight" card above the
+phone numbers ("Tap to read all" opens the rest), only while on. **Tonight's
+notes are wiped** when sitter mode is turned off, turned on afresh, or read
+after its "until" passed (the kiosk's own poll does that read; the wipe
+re-checks sitter mode in the same statement so it can't race a save). The
+last values stay in `defaults` only to prefill the next pop-up and never
+reach `/api/kiosk`. "Where we'll be" and "home by" tell anyone at the wall
+screen the parents are out: AJ asked for that. Never log the text. Before
+0125, sitter mode turns on without asking.
 
-Kids earn points for chores and spend them on rewards parents set up
+## Chore stars and rewards (Kids → Stars)
+
+People see **stars** everywhere since 2026-12-15 (app, wall screen, Homie);
+the code, routes, tables and the tab's id still say points, so "points"
+below is the code's word. Kids earn points for chores and spend them on rewards parents set up
 (`lib/chorePoints.ts`, `routes/points.ts`, `components/kids/KidsPoints.tsx`,
 `components/kiosk/KioskPoints.tsx`; tables `point_transactions`, `rewards`,
 `reward_requests`, migration 0058). Points are not money, and a paid chore
@@ -2100,13 +2272,17 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   adjusts or spends points, and voice only reads them ("how many points does
   Emma have"; "I" means every kid, since the screen can't tell who's talking).
 - **Points into the wallet** (migration 0064). A parent can give points a
-  dollar value (`household_point_settings.cents_per_point`, Kids → Points →
-  "Points to allowance"). Then "To wallet" on a kid moves points: one `wallet`
+  dollar value (`household_point_settings.cents_per_point`, Kids → Stars →
+  "Stars to allowance"). Then "To wallet" on a kid moves points: one `wallet`
   row in `point_transactions` (negative) linked one-to-one to a `points` credit
   in `wallet_transactions`. It runs with the kid's row locked and never moves
   points held by waiting reward requests. Money stays a record only: nothing
   pays anyone. There's no undo; a parent fixes a mistake with Adjust on both
   sides.
+- On the wall screen the points line shows each kid's goal as that reward's
+  picture and a bar, green once it's reached, and rewards are picture tiles
+  (big picture, name, cost in stars, Ask or "N to go"), so a kid who can't
+  read can pick one (`KioskPoints.tsx`).
 - Test: `test:chore-points` runs the ledger against Postgres in a throwaway
   schema inside a rolled-back transaction (needs the dev `DATABASE_URL`).
   `test:kids-batch` covers the wallet move and grocery requests the same way.
@@ -2125,6 +2301,14 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   screen shows Undo for 10 s. Test: `test:kiosk-chore-undo`.
 - The wall screen's Chores tab is one column per kid, oldest first, each with
   its own pager (`kidChoreColumns.ts`).
+- **Start dates** (`chores.start_date`, migration 0126): a chore isn't
+  anyone's job before it. Only a parent sets it ("Starts", optional; the app
+  shows "Coming up · Starts Fri" with nothing to tick). The screen, voice,
+  Home's count and up-for-grabs leave it out until that day (`choreStartedBy`
+  in `lib/kioskChores.ts`), and `completeChoreTx` refuses it early using the
+  caller's day (`?timezone=`; an invalid zone is 400). A repeating chore's
+  first due date becomes its start date. **Every chore read selects
+  `start_date`, so 0126 must be applied before deploying.**
 
 - **Which chores the wall screen shows** is one rule, `choreOnScreenBy` in
   `lib/kioskChores.ts`, used by the summary and by voice: not done, and either
@@ -2393,7 +2577,7 @@ account linked to a parent record.
   for months. Showing it is what counts, so "Not now" and closing the app are
   the same; "Never ask again" stops it at once on every device. Existing
   accounts are asked too (no row = never asked). The rule is `shouldPrompt`;
-  `test:kitchen-setup` covers it. Always reachable from Settings → Kitchen.
+  `test:kitchen-setup` covers it. Always reachable from Kitchen → Shopping (a link under Grocery stores).
 - Answers reach the assistant and the meal planner through
   `mealProfileContext` (appended to the family's memories in `routes/ai.ts`).
   Kids' tastes live in the household's answers, not `ai_memories`: a memory
@@ -2575,8 +2759,8 @@ needs a parent:
 - Top to bottom (owner, 2026-12-15, "stripped out"): a one-line greeting;
   quick actions as quiet pills (`components/home/HomeQuickActions.tsx`: add to
   the grocery list, add a to-do, new list, and the sitter switch, which says
-  "Sitter's here · Turn off" while on, `HomeSitterSwitch.tsx`, the same
-  `PUT /api/babysitter/shown`; no banner); **For you**
+  "Sitter's here · Turn off" while on, `HomeSitterSwitch.tsx`; turning it on
+  opens the sitter check-in first; no banner); **For you**
   (`components/home/HomeForYou.tsx`): Needs a look (overdue maintenance, then
   `needsAction` activity), New (unread activity) and Not set up yet
   (Settings' suggestions through the shared `useSetupSuggestions`, so hiding
@@ -2593,7 +2777,8 @@ needs a parent:
   (`NAMED_HOME_ROWS`, today `maintenance-overdue`); add a new named row there.
   Needs a look items never get a "done": they leave once dealt with.
 - **Start here** (`/start`, `pages/StartHere.tsx`): home, kids' birthdays,
-  calendars, wall screen; no server routes of its own; Settings → Advanced.
+  calendars, wall screen; no server routes of its own; Settings → Advanced →
+  Setup.
 - The app's Calendar has a month view (`?view=month`,
   `/api/app/calendar?range=months`): a separate cache entry (`url#months`) and
   no AI sorting or people calls; never let it feed the wall screen's cache.
@@ -2603,10 +2788,17 @@ needs a parent:
 - No summary tiles, "On the Menu" or "Tasks & Maintenance" any more.
   Overdue maintenance is one row under Activity's "Needs a look"
   (`needsLook` on `HomeActivity`), from the dashboard's own count.
-- The sidebar and phone tab bar have one **Kids** entry (chores, points,
-  wallet, alarms at `/kids`); `/chores` redirects there with its query.
-  **Teams** is gone from the app's nav (the fantasy teams are a wall-screen
-  thing); `/teams` redirects to Settings → Kids → Fantasy teams.
+- The sidebar and phone tab bar have one **Kids** entry (chores, stars,
+  wallet, alarms at `/kids`); `/chores` and `/tasks?view=chores` redirect
+  there. **Teams** and **Music** are gone from the app's nav: `/teams`
+  redirects to Settings → Kids → Fantasy teams, `/music` to Settings → Music.
+- **Each signed-in page is its own chunk** (`SignedInApp.tsx`,
+  `lib/lazyPage.ts`): a small spinner shows in the page area while one
+  loads (Shell and nav stay put), the rest are fetched when the browser is
+  idle after the first page draws, and an already-loaded page draws at once
+  (`preloadablePage`), so switching tabs doesn't flash. A failed chunk
+  reloads once, then shows the "didn't finish loading" screen; a failed
+  idle prefetch never reloads.
 
 ## Connections health ("sign in again")
 
@@ -2664,14 +2856,13 @@ name only, never what they typed. Log kinds and counts only.
   queued (no new Ring calls; tap opens the doorbell's live view only if it's
   allowed on the wall screen).
 
-## Tasks: projects, to-dos, maintenance, kids' chores (`/tasks`)
+## Tasks: projects, to-dos, maintenance (`/tasks`)
 
-One page, three tabs (`pages/Tasks.tsx`, `?view=todos|maintenance|chores`),
-each shown only when its `visibleTabs` entry is on (`tasks`, `properties`,
-`chores`). Kids' chores is the Chores screen embedded (`ChoresView
-isEmbedded` in `pages/Chores.tsx`); points, wallet and alarms stay on the
-Kids page. The sidebar label stays "Tasks". Nothing here is on the wall
-screen.
+One page, two tabs (`pages/Tasks.tsx`, `?view=todos|maintenance`), each
+shown only when its `visibleTabs` entry is on (`tasks`, `properties`). Kids'
+chores live only on the Kids tab since 2026-12-15 (`/tasks?view=chores`
+redirects to `/kids`). The sidebar label stays "Tasks". Nothing here is on
+the wall screen.
 
 - **House projects** (`lib/houseProjects.ts`, `components/tasks/Projects.tsx`,
   migration 0102): every household gets one ready-made "House projects"
@@ -2711,25 +2902,43 @@ Drawn entirely from `components/settings/settingsRegistry.tsx`: add a
 section as one entry there, never in `pages/Settings.tsx`.
 
 - **Groups**: Family & people, Kids, Wall screen (with small headings: Start
-  here, What it shows, How it looks, The tablet; a section's `subgroup`),
-  Voice, Calendars & weather, Music, Kitchen, Home & devices (id still
-  `connections`), You & this device (id `account`), Advanced. Never rename a
+  here, What it shows, How it looks; a section's `subgroup`), Voice,
+  Calendars & weather (its School section holds the school calendar, recess
+  times and the lunch and breakfast menus), Music, Home & devices (id still
+  `connections`), You & this device (id `account`), Advanced (its Setup
+  section holds Start here and the starter lists). Never rename a
   group or section id; moving a section to another group is safe, since
   `/settings/<old group>#<id>` is sent on to the new one. Titles in sentence
   case, descriptions one plain line.
-- **Settings is setup and connections only** (owner, 2026-12-14): accounts
+- **Settings is setup and connections only** (owner, 2026-12-15): accounts
   and roles, wall screen and voice, connected services, notifications and
-  look. The household's things live on the tabs: family members and colours
-  (People → Your family), kids' routines (Kids → Routines), homes (bottom of
-  Tasks → Maintenance), grocery stores (bottom of Kitchen → Shopping), and
-  reminders, leaving times and countdowns (Calendar). Such a section keeps
-  its registry entry with `home: { tab, href: "…#<id>" }` and is drawn on
-  the tab with `<TabSection id>`; Settings shows "Manage this in <tab> →",
-  and search, suggestions and old `/settings…` links go to the tab. If the
-  person can't see that tab (`home.show`), it stays in Settings. Rows whose
-  home is a tab's own button (quick setups, points & rewards, People) are
-  `searchOnly`. `test:settings-links` checks every `home` has a
-  `TabSection` and the reverse.
+  look. Nothing in Settings only jumps to a tab, and each thing lives in one
+  place. The household's things (family members, colours and people; kids'
+  routines and chore & reward pictures; stars & rewards; reminders, leaving
+  times and countdowns; grocery stores and meal & shopping setup; homes;
+  the quick setups; the babysitter switch) live on their tabs, drawn with
+  `<TabSection id>` from `components/settings/tabSections.tsx`
+  (`TAB_SECTIONS`); Settings neither lists nor searches them. Old
+  `/settings…#id` and `?section=id` links redirect there (`tabHomeFor`, plus
+  `MOVED` for retired ids). `test:settings-links` fails if the registry
+  links out again. Signing in to a service (Hatch, Ring, ecobee, Honeywell,
+  SimpliSafe, ESPN, Spotify, Sonos) is only in Settings; its tab shows a
+  one-line "Connect … in Settings" link.
+- **Fixed wall-screen settings** (owner, 2026-12-15;
+  `api-server/src/lib/wallScreenFixed.ts`): light & dark automatic, snow and
+  rain on, dim at night 8%, tablet heat 113°F, timer alarm bells/loud/30 s
+  (production's stored choice), verse 3 hours, coloring 10 a day, explicit
+  off, and voice general questions, online lookups and guest arrivals on.
+  Their tables and columns stay but are no longer read, and their routes are
+  gone (`/api/household/kiosk-music`, `kiosk-display`, `kiosk-timer-alarm`,
+  `kiosk-weather-effects`, `kiosk-night-dim`, PUT `/api/tablet-heat`) or
+  narrowed (kiosk-voice PUT takes only `speechVoice` and `defaultPlace`,
+  kiosk-coloring only `{enabled}`). Don't bring a switch back without the
+  owner's say-so.
+- **Scrolling** (#223): from 1024 px (`settingsColumns` in `Shell.tsx`) the
+  group menu and the sections each scroll on their own inside a
+  full-height layout; under 1024 px the page scrolls as one. (A sticky menu
+  inside the page scroller left its last rows below the fold.)
 - The sidebar's **Kitchen** tab (meals, cookbook, shopping list, pantry;
   `pages/Kitchen.tsx`) was "Meals" until 2026-12-14. Its address stays
   `/meals` and its tab key `meals`; Homie and the wall screen still say
@@ -2888,6 +3097,10 @@ maintenance and to-dos with the same access as his own sign-in (`lib/agentAuth.t
 
 ## Known trade-offs, not yet resolved
 
-- The frontend ships as a single ~1MB JS bundle (no code-splitting) and
-  `Kitchen.tsx` is 2,500+ lines. Nothing urgent, but worth splitting if it
-  becomes a real pain point. (`Settings.tsx` was split: see "Settings page" above.)
+- The wall screen, sign-in pages and signed-in app are separate chunks, and
+  each signed-in page is its own (see "Home and the sidebar"), but
+  `settingsRegistry.tsx` still imports every Settings section eagerly, so any
+  page with a `TabSection` (Kitchen, Kids, People, Tasks, Calendar) downloads
+  all of them (~480 kB). `Kitchen.tsx` is 2,500+ lines. Nothing urgent, but
+  worth splitting if it becomes a real pain point. (`Settings.tsx` and
+  `pages/Kiosk.tsx` were split.)
