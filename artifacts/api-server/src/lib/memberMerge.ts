@@ -93,6 +93,9 @@ const REFS: Ref[] = [
   // A workout reminder setting moves with the person; if the kept copy has its own, the old copy's is dropped.
   { key: "workoutReminder", label: "Workout reminder", table: "workout_reminder_settings", column: "member_id", sameAs: "household_id", scope: true },
   // Phone alert switches move with the person the same way (migration 0121).
+  // The couple's anniversary names both parents; a merged copy just moves to the kept one.
+  { key: "anniversaryA", label: "Anniversary", table: "household_anniversaries", column: "partner_a_id", scope: true },
+  { key: "anniversaryB", label: "Anniversary", table: "household_anniversaries", column: "partner_b_id", scope: true },
   { key: "parentAlerts", label: "Phone alert settings", table: "parent_alert_settings", column: "member_id", sameAs: "household_id", scope: true },
 ];
 const KNOWN = new Set(REFS.map(ref => `${ref.table}.${ref.column}`));

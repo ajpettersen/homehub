@@ -83,3 +83,4 @@ export * from "./maintenanceSupplies";
 export * from "./kioskWeatherEffects";
 export * from "./workoutHealth";
 export * from "./kidPictures";
+export * from "./householdAnniversaries";
