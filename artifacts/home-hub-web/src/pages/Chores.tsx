@@ -415,6 +415,9 @@ function ChoreForm({
   const [newItem, setNewItem] = useState("");
   const [formError, setFormError] = useState("");
   const titleRef = useRef<HTMLInputElement>(null);
+  // Homes can finish loading after the form opens: fall back to the first one.
+  const chosenPropertyId = propertyId || properties[0]?.id || "";
+  const noHome = properties.length === 0;
   const isPaid = Number(rewardAmount) > 0;
   const everyKid = assigneeId === EVERY_KID;
   const upForGrabs = assigneeId === UP_FOR_GRABS;
@@ -435,7 +438,11 @@ function ChoreForm({
   const handle = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
-    if (!title.trim() || !propertyId) return;
+    if (!title.trim()) return;
+    if (!chosenPropertyId) {
+      setFormError("Add your home first: chores belong to a home.");
+      return;
+    }
 
     let rewardCents = 0;
     if (rewardAmount) {
@@ -455,7 +462,7 @@ function ChoreForm({
 
     onSubmit({
       title: title.trim(),
-      propertyId,
+      propertyId: chosenPropertyId,
       frequency,
       ...(upForGrabs
         ? { upForGrabs: true, grabLimit }
@@ -554,12 +561,21 @@ function ChoreForm({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            {/* Property */}
-            <div>
-              <label htmlFor="chore-property" className={fieldLabel}>Property</label>
-              <select id="chore-property" value={propertyId} onChange={e => setPropertyId(e.target.value)} className={fieldInput} required>
-                {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
+            {/* Property (across both columns while it's the one-line "add your home" note) */}
+            <div className={noHome ? "sm:col-span-2" : undefined}>
+              <label htmlFor={noHome ? undefined : "chore-property"} className={fieldLabel}>Property</label>
+              {noHome ? (
+                <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 rounded-xl border-2 border-dashed border-border pl-3 pr-1 text-sm">
+                  <p className="font-medium text-muted-foreground">No home added yet.</p>
+                  <Link href="/tasks?view=maintenance#properties" className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 font-semibold text-primary hover:underline">
+                    Add your home <ArrowRight className="h-4 w-4" aria-hidden />
+                  </Link>
+                </div>
+              ) : (
+                <select id="chore-property" value={chosenPropertyId} onChange={e => setPropertyId(e.target.value)} className={fieldInput} required>
+                  {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              )}
             </div>
 
             {/* Assignee */}

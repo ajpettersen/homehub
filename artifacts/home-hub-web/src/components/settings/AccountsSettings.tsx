@@ -444,7 +444,7 @@ export function LinkYourselfNotice({ what }: { what: string }) {
     <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
       <p className="font-bold">Link your account to add {what}</p>
       <p className="mt-1 text-xs">
-        Your account isn't linked to a parent in Family members yet. Add yourself here, or pick an existing parent in{" "}
+        First add yourself as a parent. Then you can add the kids and pets, and invite the other parent. Already listed? Pick yourself in{" "}
         <Link href={settingsLink("family", "accounts")} className="font-bold underline">Sign-in &amp; access</Link>.
       </p>
       <AddAsNewParent clerkId={me.clerkId} isSelf compact />
