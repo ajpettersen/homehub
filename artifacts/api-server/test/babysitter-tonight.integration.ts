@@ -11,7 +11,7 @@ import { eq, inArray } from "drizzle-orm";
 import { db } from "@workspace/db";
 import { babysitterInfoTable, babysitterTonightTable, familyMembersTable, householdsTable } from "@workspace/db/schema";
 import babysitterRouter from "../src/routes/babysitter";
-import { loadKioskSitterTab } from "../src/lib/babysitterTonight";
+import { loadKioskSitterTab, loadTonight } from "../src/lib/babysitterTonight";
 import type { PropertyAuthorizationScope } from "../src/lib/propertyAuthorization";
 
 const suffix = crypto.randomUUID().slice(0, 8);
@@ -131,6 +131,13 @@ try {
     assert.equal(expired.body.shownNow, false);
     assert.equal(expired.body.tonight, null);
     assert.equal(expired.body.tonightDefaults.food, "Tacos", "the last values stay as defaults");
+    // The expiry wipe judged on a stale read never clears notes saved since sitter mode came back on.
+    await db.update(babysitterTonightTable).set({ tonight: { food: "Fresh" } }).where(eq(babysitterTonightTable.householdId, home.id));
+    await db.update(babysitterInfoTable).set({ shownMode: "on", shownUntil: null }).where(eq(babysitterInfoTable.householdId, home.id));
+    await loadTonight(home.id, { shownMode: "until", shownUntil: new Date(Date.now() - 60_000) });
+    const [raced] = await db.select().from(babysitterTonightTable).where(eq(babysitterTonightTable.householdId, home.id));
+    assert.deepEqual(raced.tonight, { food: "Fresh" }, "the stale wipe left the new notes alone");
+    await db.update(babysitterInfoTable).set({ shownMode: "until", shownUntil: new Date(Date.now() - 60_000) }).where(eq(babysitterInfoTable.householdId, home.id));
     // Old notes don't come back when it's turned on afresh, even if a read never wiped them.
     await db.update(babysitterTonightTable).set({ tonight: { food: "Stale" } }).where(eq(babysitterTonightTable.householdId, home.id));
     assert.equal((await call("parent", "PUT", "/babysitter/shown", { mode: "on" })).body.tonight, null);

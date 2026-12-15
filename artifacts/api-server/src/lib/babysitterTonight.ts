@@ -1,5 +1,5 @@
-import { babysitterTonightTable, db, familyMembersTable } from "@workspace/db";
-import { and, eq, isNotNull } from "drizzle-orm";
+import { babysitterInfoTable, babysitterTonightTable, db, familyMembersTable } from "@workspace/db";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { KIDS_BY_AGE } from "./chorePoints";
 import {
   BabysitterInputError, isMissingTable, isShown, loadBabysitterInfo, loadKioskBabysitter,
@@ -190,7 +190,9 @@ export async function loadTonight(householdId: number, info: Pick<BabysitterInfo
     const [row] = await db.select().from(babysitterTonightTable).where(eq(babysitterTonightTable.householdId, householdId)).limit(1);
     const defaults = storedTonight(row?.defaults);
     if (row?.tonight != null && !isShown(info, now)) {
-      await clearTonight(householdId);
+      // Only if it's still off in the database: a parent may have saved new
+      // notes and turned it on since `info` was read.
+      await clearTonight(householdId, { onlyIfOff: true });
       return { ready: true, tonight: null, defaults };
     }
     return { ready: true, tonight: storedTonight(row?.tonight), defaults };
@@ -201,10 +203,14 @@ export async function loadTonight(householdId: number, info: Pick<BabysitterInfo
 }
 
 /** Wipe tonight's notes (the defaults stay). Quietly nothing before migration 0125. */
-export async function clearTonight(householdId: number): Promise<void> {
+export async function clearTonight(householdId: number, options: { onlyIfOff?: boolean } = {}): Promise<void> {
+  // The expiry wipe re-checks sitter mode in the same statement, so it never
+  // races a parent's "Save & turn on".
+  const stillOff = sql`NOT EXISTS (SELECT 1 FROM ${babysitterInfoTable} WHERE ${babysitterInfoTable.householdId} = ${householdId}
+    AND (${babysitterInfoTable.shownMode} = 'on' OR (${babysitterInfoTable.shownMode} = 'until' AND ${babysitterInfoTable.shownUntil} > now())))`;
   try {
     await db.update(babysitterTonightTable).set({ tonight: null, updatedAt: new Date() })
-      .where(and(eq(babysitterTonightTable.householdId, householdId), isNotNull(babysitterTonightTable.tonight)));
+      .where(and(eq(babysitterTonightTable.householdId, householdId), isNotNull(babysitterTonightTable.tonight), options.onlyIfOff ? stillOff : undefined));
   } catch (err) {
     if (!isMissingTable(err)) throw err;
   }
