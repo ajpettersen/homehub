@@ -49,7 +49,7 @@ export function ExitPinPad({ onClose, compact = false }: { onClose: () => void; 
   const keyHeight = compact ? "h-14" : "h-16";
   const key = `flex ${keyHeight} items-center justify-center rounded-3xl bg-muted/70 text-3xl font-medium tabular-nums active:bg-muted`;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-md" role="dialog" aria-modal="true" aria-label="Enter the exit PIN">
+    <div data-kiosk-overlay className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-md" role="dialog" aria-modal="true" aria-label="Enter the exit PIN">
       <div className={`rounded-[2rem] ${compact ? "flex items-center gap-6 p-5" : "w-[24rem] p-6"} ${GLASS} bg-white/90 dark:bg-neutral-900/85`}>
         <div className={compact ? "flex w-56 flex-col" : ""}>
           <div className="mb-4 flex items-center justify-between">

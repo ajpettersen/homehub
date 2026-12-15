@@ -29,7 +29,7 @@ import { withRecentlyDone } from "@/components/kiosk/kidChoreColumns";
 import { CalendarTab } from "@/components/kiosk/KioskCalendar";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 import { SchoolMorningView } from "@/components/kiosk/KioskSchoolMorningView";
-import { inMorningWindow, schoolMorningShowing, schoolMorningWindow, verseHours, verseShowing } from "@/components/kiosk/schoolMorningView";
+import { allMorningRoutinesDone, inMorningWindow, morningKids, schoolMorningShowing, schoolMorningWindow, verseHours, verseShowing } from "@/components/kiosk/schoolMorningView";
 import { KioskPopups } from "@/components/kiosk/KioskPopups";
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
 import { leavePopups, rainPopups, routinePopups, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
@@ -43,6 +43,11 @@ import type { KidsSection } from "@/components/kiosk/KioskKids";
 import { DotLabels, dotLabels } from "@/components/kiosk/personDots";
 import { AvatarNamesContext, idsByName } from "@/lib/memberAvatars";
 import { useKioskRoutines } from "@/components/kiosk/KioskRoutines";
+import { KioskStarBurst } from "@/components/kiosk/KioskStarBurst";
+import { ReadyCelebration } from "@/components/kiosk/KioskReadyCelebration";
+import { celebrateStars, noteTap } from "@/lib/kioskCelebrate";
+import { cheer } from "@/lib/kioskCheers";
+import { useKioskCheers } from "@/components/kiosk/useKioskCheers";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { isSchoolDay } from "@/components/kiosk/KioskLunch";
 import type { KioskChore, KioskSummary, Tab } from "@/components/kiosk/kioskTypes";
@@ -275,6 +280,14 @@ export default function Kiosk() {
   const [morningAwayOn, setMorningAwayOn] = useState<string | null>(() => readMorningDay(MORNING_AWAY_KEY));
   const morningOn = inMorningWindow(morningWindow, now);
   const morningShowing = schoolMorningShowing(morningWindow, now, morningDay, morningAwayOn);
+  // "Everyone's ready!": the kids with a morning routine, with their ids for photos.
+  const readyKids = useMemo(() => {
+    const kids = readySummary?.kids ?? [];
+    return morningKids(kids, routines.routines).filter(column => column.routine).map(column => {
+      const kid = kids.find(item => item.name === column.name);
+      return { id: kid?.id ?? null, name: column.name, color: column.color, initials: kid?.initials ?? null };
+    });
+  }, [readySummary, routines.routines]);
   const leaveMorning = () => { setMorningAwayOn(morningDay); writeMorningDay(MORNING_AWAY_KEY, morningDay); };
   const openMorning = () => { setMorningAwayOn(null); writeMorningDay(MORNING_AWAY_KEY, null); setTab("home"); };
   // When the window opens the screen goes to Home (where the view is), once a day: tapping away isn't undone.
@@ -412,11 +425,14 @@ export default function Kiosk() {
     const index = state.kind === "ready" ? Math.max(0, state.summary.chores.findIndex(item => item.id === chore.id)) : 0;
     try {
       const response = await fetch(`/api/kiosk/chores/${encodeURIComponent(chore.id)}/complete?timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`, { method: "POST" });
-      const body = await response.json().catch(() => null) as { error?: string; undoMs?: number } | null;
+      const body = await response.json().catch(() => null) as { error?: string; undoMs?: number; pointsEarned?: number } | null;
       if (!response.ok) {
         await load();
         return body?.error ?? "Couldn't save that. Try again.";
       }
+      // Stars earned now (a paid chore's come with a parent's approval): they fly from the Done button.
+      if ((body?.pointsEarned ?? 0) > 0) celebrateStars({ kidName: chore.assigneeName, stars: body!.pointsEarned! });
+      cheer({ name: chore.assigneeName, stars: body?.pointsEarned ?? 0 });
       // A plain chore: Undo for a few seconds (a paid one waits for a parent, so the server says 0).
       if ((body?.undoMs ?? 0) > 0) {
         const until = Date.now() + Math.min(UNDO_SHOW_MS, body!.undoMs! - 3_000);
@@ -547,6 +563,8 @@ export default function Kiosk() {
     setTab("home");
     setKidsSection("chores");
   }, [frameAsleep]);
+  // Homie's cheers for a chore checked off or a routine finished here (lib/kioskCheers.ts).
+  useKioskCheers(state.kind === "ready", state.kind === "ready" ? state.summary.today : "", voice.phase.kind !== "idle");
 
   if (state.kind === "loading") return <BrandedSplash wall label="Getting the house ready…" />;
   if (state.kind === "needsPairing") return <PairingScreen initialMessage={state.message} onPaired={() => void load()} linkKey={linkKey} />;
@@ -601,7 +619,7 @@ export default function Kiosk() {
     <DotLabels.Provider value={dotPeople}>
     <ChoreActionsContext.Provider value={choreActions}>
     <ExitContext.Provider value={onExit}>
-    <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} style={backdropIsPhoto(summary) ? photoGlassVars() as React.CSSProperties : undefined} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
+    <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} style={backdropIsPhoto(summary) ? photoGlassVars() as React.CSSProperties : undefined} onPointerDown={event => { touch(); noteTap({ x: event.clientX, y: event.clientY }); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
       {/* Snow or rain falling behind Home's cards while it's snowing or raining now (Settings → Wall screen → Snow and rain). */}
       {tab === "home" && !morningShowing && <WeatherEffect code={summary.weather?.code} enabled={summary.weatherEffects !== false} dark={isDark} />}
@@ -710,6 +728,9 @@ export default function Kiosk() {
       {/* Timers are started by voice (or a cooking step); when one runs out it takes over whatever tab is showing. */}
       {/* The bus countdown (z-[45]) sits under a ringing timer and the PIN pad (z-50) and the camera view. */}
       <DepartureTakeover departures={summary.departures ?? []} today={summary.today} now={now} compact={shape.compact} covered={tab === "home" && morningShowing} />
+      {/* Stars flying to a kid's chip, and "Everyone's ready!" once a school morning (lib/kioskCelebrate.ts). Both wait behind the overlays below. */}
+      <KioskStarBurst />
+      <ReadyCelebration schoolMorning={morningOn} allDone={allMorningRoutinesDone(routines.routines)} today={summary.today} kids={readyKids} />
       <TimerAlarm timers={timers} onRemove={removeTimer} onSnooze={adjustTimer} compact={shape.compact} alarm={timerAlarm} />
       {pinPadOpen && <ExitPinPad compact={shape.compact} onClose={closePinPad} />}
       <VoiceSheet compact={shape.compact} phase={voice.phase} onStop={voice.stop} onClose={voice.close} onRetry={() => void voice.listen()} />

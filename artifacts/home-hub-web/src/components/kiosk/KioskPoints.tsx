@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { starsChipName } from "@/lib/kioskCelebrate";
 import { KioskAvatar } from "./KioskAvatar";
 import { GiveStarsButton } from "./GiveStars";
 import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
@@ -143,6 +144,7 @@ export function PointsBar({ points, onOpen, give }: { points: KioskPoints; onOpe
       <div ref={rowRef} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 overflow-hidden" style={{ height: POINTS_BAR_HEIGHT }}>
         {points.kids.map(kid => (
           <button key={kid.memberId} type="button" onClick={() => onOpen(kid.memberId)}
+            data-kid-stars={kid.memberId} data-kid-stars-name={starsChipName(kid.name)}
             className="flex shrink-0 items-center gap-1.5 rounded-full text-lg font-semibold tabular-nums active:bg-muted/60" style={{ height: POINTS_BAR_HEIGHT }}
             aria-label={`${kid.name}: ${pts(kid.balance)}${kid.goal ? `, saving for ${kid.goal.title}: ${Math.min(kid.available, kid.goal.cost)} of ${kid.goal.cost}` : ""}`}>
             <KidDot kid={kid} size="h-9 w-9 text-sm" />

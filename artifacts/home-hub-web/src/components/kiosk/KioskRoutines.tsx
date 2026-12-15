@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { celebrateStars } from "@/lib/kioskCelebrate";
+import { cheer } from "@/lib/kioskCheers";
 import { createPortal } from "react-dom";
 import { Check, ChevronLeft, ChevronRight, Flame, PartyPopper, Undo2, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
@@ -61,7 +63,10 @@ export function useKioskRoutines(enabled: boolean): KioskRoutines {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [enabled, timeZone, nonce]);
 
+  const latest = useRef(routines);
+  latest.current = routines;
   const mark = useCallback(async (routineId: string, stepId: string, done: boolean) => {
+    const kidName = latest.current.find(routine => routine.id === routineId)?.kidName ?? null;
     // Shown at once; the server's answer (or the next poll) settles it.
     setRoutines(list => list.map(routine => routine.id !== routineId ? routine : {
       ...routine, steps: routine.steps.map(step => step.id === stepId ? { ...step, done } : step),
@@ -75,7 +80,13 @@ export function useKioskRoutines(enabled: boolean): KioskRoutines {
       const body = await response.json().catch(() => null) as { justFinished?: boolean; pointsEarned?: number } | null;
       reload();
       if (!response.ok) return null;
-      return { justFinished: body?.justFinished === true, pointsEarned: Number(body?.pointsEarned ?? 0) };
+      const result = { justFinished: body?.justFinished === true, pointsEarned: Number(body?.pointsEarned ?? 0) };
+      // Finished here (the routine view, the School morning view): stars fly from the last tap to the kid's chip.
+      if (result.justFinished) {
+        celebrateStars({ kidName, stars: result.pointsEarned });
+        cheer({ name: kidName, stars: result.pointsEarned });
+      }
+      return result;
     } catch {
       reload();
       return null;
@@ -286,7 +297,7 @@ export function RoutineSteps({ routine, mark, compact, onClose }: {
   const iconSize = compact ? "h-28 w-28" : "h-44 w-44";
 
   return createPortal(
-    <div className="fixed inset-0 z-[60] flex flex-col overflow-hidden bg-background/95 p-5 text-foreground backdrop-blur-xl" role="dialog" aria-modal="true" aria-label={`${routine.kidName}'s ${routine.name}`}>
+    <div data-kiosk-routine-view className="fixed inset-0 z-[60] flex flex-col overflow-hidden bg-background/95 p-5 text-foreground backdrop-blur-xl" role="dialog" aria-modal="true" aria-label={`${routine.kidName}'s ${routine.name}`}>
       <div className="flex shrink-0 items-center gap-3">
         <KidDot name={routine.kidName} color={routine.kidColor} size={48} />
         <div className="min-w-0 flex-1">

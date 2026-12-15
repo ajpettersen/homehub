@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { celebrateStars } from "@/lib/kioskCelebrate";
 import { createPortal } from "react-dom";
 import { Check, Delete, Loader2, Lock, Minus, Plus, Star, X } from "lucide-react";
 import { KioskAvatar } from "./KioskAvatar";
@@ -72,7 +73,7 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
 
   const title = step.kind === "nopin" ? "Give stars" : step.kind === "pin" ? "Parent PIN" : step.kind === "give" ? "Give stars" : "Stars given";
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-md" onClick={onClose} onPointerDown={poke}>
+    <div data-kiosk-overlay className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-md" onClick={onClose} onPointerDown={poke}>
       <div role="dialog" aria-modal="true" aria-label={title} onClick={event => event.stopPropagation()}
         className={`flex max-h-full flex-col rounded-[2rem] bg-card shadow-2xl ${compact ? "p-5" : "p-7"} ${step.kind === "give" ? "w-full max-w-4xl" : ""}`}>
         <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-2" : "mb-4"}`}>
@@ -95,7 +96,11 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
         {step.kind === "give" && (
           <GiveStep kids={kids} pin={step.pin} compact={compact} picks={picks} setPicks={setPicks}
             onWrongPin={message => setStep({ kind: "pin", message })}
-            onGiven={(kid, n) => { setStep({ kind: "done", pin: step.pin, kid, stars: n }); onGiven(); }} />
+            onGiven={(kid, n) => {
+              setStep({ kind: "done", pin: step.pin, kid, stars: n }); onGiven();
+              // Waits until this sheet closes (it marks itself as an overlay), then flies to the kid's chip.
+              celebrateStars({ kidId: kid.memberId, stars: n, from: { x: window.innerWidth / 2, y: window.innerHeight / 2 } });
+            }} />
         )}
         {step.kind === "done" && (
           <div className="flex w-[30rem] max-w-full flex-col items-center gap-4 text-center">
