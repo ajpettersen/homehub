@@ -239,7 +239,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
   }, [newestUnread]);
 
   const historyLink = (
-    <Link href="/activity" className="inline-flex min-h-10 shrink-0 items-center gap-0.5 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
+    <Link href="/activity" className="inline-flex min-h-11 shrink-0 sm:min-h-10 items-center gap-0.5 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
       All activity <ChevronRight className="h-4 w-4" aria-hidden />
     </Link>
   );
@@ -279,7 +279,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
             type="button"
             onClick={() => markAllRead.mutate()}
             disabled={markAllRead.isPending}
-            className="inline-flex min-h-10 items-center rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground disabled:opacity-50"
+            className="inline-flex min-h-11 items-center rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground disabled:opacity-50 sm:min-h-10"
           >
             Mark all read
           </button>
@@ -403,13 +403,15 @@ function Row({ href, lead, meta, hint, cta, action, onSwipe, children }: {
       {lead}
       <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">
         {children}
+        {/* On phones the time follows the words, so they get the row's width. */}
+        {meta && <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground sm:hidden" aria-hidden><span className="px-1">·</span>{timeAgo(meta)}</span>}
         {hint && <span className="block text-[13px] leading-snug text-muted-foreground">{hint}</span>}
       </p>
       {meta && (
-        <time dateTime={meta} title={new Date(meta).toLocaleString()} className="shrink-0 text-xs tabular-nums text-muted-foreground">{timeAgo(meta)}</time>
+        <time dateTime={meta} title={new Date(meta).toLocaleString()} className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:block">{timeAgo(meta)}</time>
       )}
-      {cta && <span className="shrink-0 rounded-full border border-primary/30 px-2.5 py-1 text-xs font-semibold text-primary">{cta}</span>}
-      {href && !cta && <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground/70" aria-hidden />}
+      {cta && <span className="hidden shrink-0 rounded-full border border-primary/30 px-2.5 py-1 text-xs font-semibold text-primary sm:inline">{cta}</span>}
+      {href && <ChevronRight className={`h-4 w-4 shrink-0 text-muted-foreground/70 ${cta ? "sm:hidden" : ""}`} aria-hidden />}
     </div>
   );
   return (
@@ -432,8 +434,9 @@ function Row({ href, lead, meta, hint, cta, action, onSwipe, children }: {
           {body}
         </Link>
       ) : <div className="min-w-0 flex-1">{body}</div>}
-      {/* Kept in line when a row has no button (before its migration). */}
-      {action ?? <span className="w-2 shrink-0" aria-hidden />}
+      {/* One width from sm up, so times, arrows and buttons line up across the groups
+          ("Not today" is wider than a round button); kept even with no button (before its migration). */}
+      <div className="flex min-w-2 shrink-0 items-center justify-center pr-1.5 sm:w-24">{action}</div>
     </li>
   );
 }
@@ -445,7 +448,7 @@ function RowButton({ label, title, onClick, children }: { label: string; title: 
       onClick={onClick}
       aria-label={label}
       title={title}
-      className="group mr-1.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      className="group flex h-11 w-11 shrink-0 sm:h-10 sm:w-10 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
     >
       {children}
     </button>
@@ -459,7 +462,7 @@ function NotTodayButton({ label, onClick }: { label: string; onClick: () => void
       onClick={onClick}
       aria-label={`Hide for today: ${label}`}
       title="Hide until tomorrow"
-      className="mr-1.5 min-h-10 shrink-0 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      className="min-h-11 shrink-0 whitespace-nowrap rounded-full px-2.5 sm:min-h-10 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
     >
       Not today
     </button>
@@ -501,7 +504,7 @@ function MoreButton({ open, onClick, label }: { open: boolean; onClick: () => vo
       type="button"
       onClick={onClick}
       aria-expanded={open}
-      className="flex min-h-10 w-full items-center justify-center border-t border-border/70 text-sm font-medium text-primary hover:bg-primary/5"
+      className="flex min-h-11 w-full items-center justify-center border-t sm:min-h-10 border-border/70 text-sm font-medium text-primary hover:bg-primary/5"
     >
       {label}
     </button>
@@ -512,7 +515,7 @@ function LoadError({ onRetry }: { onRetry: () => void }) {
   return (
     <p className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card py-1 pl-4 pr-2 text-sm text-muted-foreground" role="alert">
       Couldn’t load what’s new.
-      <button type="button" onClick={onRetry} className="min-h-10 rounded-lg px-2 font-semibold text-foreground hover:bg-muted">Try again</button>
+      <button type="button" onClick={onRetry} className="min-h-11 rounded-lg sm:min-h-10 px-2 font-semibold text-foreground hover:bg-muted">Try again</button>
     </p>
   );
 }
@@ -531,7 +534,7 @@ function UndoLine({ undo, onUndo }: { undo: { crossed: Crossed[]; failed?: strin
     <p className="flex min-h-11 items-center justify-between gap-3 border-t border-border bg-muted/60 px-4 text-sm text-foreground" role="status">
       {undo.failed ?? undoText(undo.crossed)}
       {!undo.failed && (
-        <button type="button" onClick={() => onUndo(undo.crossed)} className="min-h-10 rounded-lg px-2 font-semibold text-primary hover:bg-primary/10">
+        <button type="button" onClick={() => onUndo(undo.crossed)} className="min-h-11 rounded-lg sm:min-h-10 px-2 font-semibold text-primary hover:bg-primary/10">
           Undo
         </button>
       )}
