@@ -20,7 +20,8 @@ import { isMissingTable, nullIfMissingTable, sqlState } from "./dbErrors";
 import { db, ecobeeConnectionsTable, honeywellConnectionsTable, thermostatAlertsTable, thermostatSettingsTable } from "@workspace/db";
 import { recordActivity, type ActivityKind } from "./householdActivity";
 import { connectionProblems, featureNeedsParent, syncConnectionActivity } from "./connectionHealth";
-import { cachedThermostatEntries, refreshThermostatEntries, signInAlertKey, type ThermostatEntry } from "./thermostats";
+import { cachedThermostatControls, cachedThermostatEntries, refreshThermostatEntries, signInAlertKey, type ThermostatControl, type ThermostatEntry } from "./thermostats";
+import { getExitPinHash } from "./kioskExitPin";
 import { honeywellTokenStore } from "./honeywellConnection";
 import { ecobeeTokenStore } from "./ecobeeConnection";
 
@@ -333,6 +334,23 @@ export interface KioskThermostat {
   main: boolean;
   alert: AlertKind | null;
   asOf: string | null;
+  /**
+   * Only on the wall screen's own answer (`withControls`), only while an exit
+   * PIN is set, and only for a thermostat HomeHub could change right now: the
+   * opaque key (an HMAC, never a device id) and the range the − / + buttons
+   * may go to. Every change still needs the PIN, checked by the server.
+   */
+  key?: string;
+  control?: KioskThermostatControl;
+}
+
+/** heat / cool are null when the mode doesn't use them (heat only in heat or auto, cool only in cool or auto). */
+export interface KioskThermostatControl {
+  heat: [number, number] | null;
+  cool: [number, number] | null;
+  gap: number;
+  step: number;
+  held: boolean;
 }
 
 export interface KioskAlert { name: string; place: string; kind: AlertKind; temperature: number | null; unit: "F" | "C" }
@@ -344,16 +362,22 @@ const ALERT_ORDER: AlertKind[] = ["low", "high", "offline"];
  * Every thermostat, from the cache only (never a provider call), shaped for
  * the paired wall screen: no keys, ids, tokens or limits. Home first.
  */
-export async function kioskThermostats(householdId: number): Promise<{ thermostats: KioskThermostat[]; alerts: KioskAlert[]; needsParent: boolean }> {
+export async function kioskThermostats(
+  householdId: number,
+  options: { withControls?: boolean } = {},
+): Promise<{ thermostats: KioskThermostat[]; alerts: KioskAlert[]; needsParent: boolean }> {
   const entries = cachedThermostatEntries(householdId);
-  const [settings, active, needsParent] = await Promise.all([
+  const [settings, active, needsParent, pinSet] = await Promise.all([
     entries.length > 0 ? loadThermostatSettings(householdId) : Promise.resolve(new Map<string, AlertSettings>()),
     activeThermostatAlerts(householdId),
     // A yes/no only: "Thermostats need a parent…", never which service (lib/connectionHealth.ts).
     featureNeedsParent(householdId, "thermostats").catch(() => false),
+    // The − / + controls show only while an exit PIN is set (every change needs it).
+    options.withControls && entries.length > 0 ? getExitPinHash(householdId).then(hash => hash !== null) : Promise.resolve(false),
   ]);
+  const controls = pinSet ? cachedThermostatControls(householdId) : undefined;
   // Only what's still happening by the cached reading (see stillHappening).
-  return { ...shapeKioskThermostats(entries, settings, active.filter(alert => stillHappening(alert, entries, settings))), needsParent };
+  return { ...shapeKioskThermostats(entries, settings, active.filter(alert => stillHappening(alert, entries, settings)), controls), needsParent };
 }
 
 /** Text that renders in a fixed-height row: one line, at most this long. */
@@ -375,11 +399,21 @@ export function alertView(row: { name: string; place: string; kind: AlertKind; t
   };
 }
 
+function wallControl(entry: ThermostatEntry, control: ThermostatControl | undefined): { key?: string; control?: KioskThermostatControl } {
+  if (!control || entry.stale) return {};
+  const { mode } = entry.reading;
+  const heat = mode === "heat" || mode === "auto" ? control.heat : null;
+  const cool = mode === "cool" || mode === "auto" ? control.cool : null;
+  if (!heat && !cool) return {};
+  return { key: entry.key, control: { heat, cool, gap: control.gap, step: control.step, held: control.held } };
+}
+
 /** The wall screen's answer from cached entries, settings and active alerts. Pure, for tests. */
 export function shapeKioskThermostats(
   allEntries: ThermostatEntry[],
   settings: Map<string, AlertSettings>,
   active: { thermostatKey: string; kind: AlertKind; name: string; place: string; temperatureF: number | null; limitF: number | null; startedAt: Date }[],
+  controls?: Map<string, ThermostatControl>,
 ): { thermostats: KioskThermostat[]; alerts: KioskAlert[] } {
   const entries = allEntries.slice(0, KIOSK_MAX);
   const picked = entries.findIndex(entry => settings.get(entry.key)?.showOnWall);
@@ -412,6 +446,7 @@ export function shapeKioskThermostats(
       main: index === main,
       alert,
       asOf: entry.readAt,
+      ...wallControl(entry, controls?.get(entry.key)),
     };
   });
   return { thermostats, alerts };

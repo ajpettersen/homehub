@@ -3,7 +3,20 @@
 // heat setpoint below 50°F risks frozen pipes. Mode is never changed (so
 // nobody can turn the heat off from HomeHub), only setpoints within these.
 
+import { SlidingWindowLimiter, type LimitRule } from "./voiceLimits";
+
 export type Unit = "F" | "C";
+
+// Changes are limited per household and across the server, so a stuck page,
+// a stolen session or the wall screen can't hammer the thermostat or the
+// provider. The signed-in app (routes/honeywell.ts) and the wall screen
+// (lib/kioskThermostatChange.ts) share these same counters; take a slot with
+// takeVoiceSlot.
+export const CHANGE_WINDOW_MS = 10 * 60_000;
+export const THERMOSTAT_CHANGE_LIMITS: LimitRule[] = [
+  { limiter: new SlidingWindowLimiter(20, CHANGE_WINDOW_MS), perHousehold: true },
+  { limiter: new SlidingWindowLimiter(200, CHANGE_WINDOW_MS), perHousehold: false },
+];
 
 /** HomeHub's own bounds. The device's range narrows them further. */
 export const HOUSE_LIMITS: Record<Unit, { heat: [number, number]; cool: [number, number]; gap: number; step: number }> = {

@@ -167,13 +167,53 @@
       const names = ["Front door", "Sport Court", "Driveway", "Cabin dock"];
       return fakeJson({ cameras: names.slice(0, window.__kioskFakeCameras).map((name, i) => ({ key: `cam${i}`, name })) });
     }
+    // Thermostats (Home's tile and the view). With an exit PIN set the server adds a key and a − / + range to the
+    // ones that can change; window.__kioskFakeThermoControls = false drops them (no PIN). Changing works in this tab:
+    // PIN 1234 is right, 9999 answers "locked", 5555 makes the thermostat refuse. __kioskFakeThermoAuto = true puts
+    // Upstairs in auto (two setpoints).
+    if (fakeMode !== "empty" && path === "/api/kiosk/thermostats/change" && init?.method === "POST") {
+      const body = JSON.parse(init.body);
+      const state = window.__fakeThermo || {};
+      const json = (status, payload) => new Response(JSON.stringify(payload), { status, headers: { "Content-Type": "application/json" } });
+      await new Promise(resolve => setTimeout(resolve, 600));
+      if (body.pin === "9999") return json(429, { problem: "locked", error: "Too many wrong PINs. Try again in 15 minutes." });
+      if (body.pin !== "1234" && body.pin !== "5555") return json(401, { problem: "pin", error: "That PIN isn't right." });
+      if (body.pin === "5555") return json(422, { problem: "refused", error: "The thermostat didn't accept that change." });
+      const entry = state[body.key];
+      if (!entry) return json(404, { problem: "not_found", error: "That thermostat isn't available right now. Try again in a minute." });
+      if (body.resume) { entry.heatSetpoint = entry.scheduleHeat; entry.coolSetpoint = entry.scheduleCool; entry.held = false; }
+      else { if (typeof body.heat === "number") entry.heatSetpoint = body.heat; if (typeof body.cool === "number") entry.coolSetpoint = body.cool; entry.held = true; }
+      return json(200, { ok: true, heat: body.heat ?? null, cool: body.cool ?? null, resume: !!body.resume });
+    }
     if (fakeMode !== "empty" && path === "/api/kiosk/thermostats") {
       const cold = window.__kioskFakeCold;
       const at = new Date().toISOString();
-      const t = (name, place, temperature, heatSetpoint, running, main, alert = null) => ({ name, place, temperature, unit: "F", mode: "heat", heatSetpoint, coolSetpoint: null, running, humidity: 38, online: true, main, alert, asOf: at });
-      const cabin = cold ? t("Living room", "Cabin", 48, 55, "heating", false, "low") : t("Living room", "Cabin", 55, 55, "idle", false);
+      const long = fakeMode === "long";
+      const auto = window.__kioskFakeThermoAuto === true;
+      if (!window.__fakeThermo) {
+        window.__fakeThermo = {
+          k_home_main_floor_00001: { heatSetpoint: 68, coolSetpoint: 76, scheduleHeat: 68, scheduleCool: 76, held: false },
+          k_home_upstairs_000002: { heatSetpoint: 66, coolSetpoint: 74, scheduleHeat: 66, scheduleCool: 74, held: true },
+          k_cabin_living_room_03: { heatSetpoint: 55, coolSetpoint: 80, scheduleHeat: 55, scheduleCool: 80, held: false },
+        };
+      }
+      const controls = window.__kioskFakeThermoControls !== false;
+      const t = (key, name, place, temperature, running, main, alert = null, mode = "heat", humidity = 38) => {
+        const state = window.__fakeThermo[key];
+        return {
+          name, place, temperature, unit: "F", mode, heatSetpoint: state.heatSetpoint, coolSetpoint: mode === "heat" ? null : state.coolSetpoint,
+          running, humidity, online: true, main, alert, asOf: at,
+          ...(controls ? { key, control: { heat: mode === "cool" ? null : [50, 79], cool: mode === "heat" ? null : [65, 88], gap: 5, step: 1, held: state.held } } : {}),
+        };
+      };
+      const cabin = cold ? t("k_cabin_living_room_03", long ? "Living room by the big lake window" : "Living room", long ? "The family cabin up north" : "Cabin", 48, "heating", false, "low", "heat", 31)
+        : t("k_cabin_living_room_03", long ? "Living room by the big lake window" : "Living room", long ? "The family cabin up north" : "Cabin", 55, "idle", false, null, "heat", 31);
       return fakeJson({
-        thermostats: [t("Main floor", "Home", 69, 68, "heating", true), t("Upstairs", "Home", 67, 66, "idle", false), cabin],
+        thermostats: [
+          t("k_home_main_floor_00001", "Main floor", "Home", 69, "heating", true, null, "heat", 41),
+          t("k_home_upstairs_000002", "Upstairs", "Home", 67, auto ? "cooling" : "idle", false, null, auto ? "auto" : "heat", 44),
+          cabin,
+        ],
         alerts: cold ? [{ name: "Living room", place: "Cabin", kind: "low", temperature: 48, unit: "F" }] : [],
         needsParent: window.__kioskFakeSignIn === true,
       });
@@ -338,6 +378,8 @@
     // window.__kioskFakeBackground: "theme" (no photo) or "photo".
     const bgFake = window.__kioskFakeBackground;
     if (bgFake) { s.background = bgFake; if (bgFake === "theme") s.photoVersion = null; }
+    // window.__kioskFakeTheme: "light" or "dark" (the screen's Light & dark setting), for checking both.
+    if (window.__kioskFakeTheme) s.display = { ...(s.display || {}), themeMode: window.__kioskFakeTheme };
     if (mode === "typical") {
       // A few events today and tomorrow (family ones), five chores, the two nearest countdowns.
       const keep = new Set([day(0), day(1)]);
