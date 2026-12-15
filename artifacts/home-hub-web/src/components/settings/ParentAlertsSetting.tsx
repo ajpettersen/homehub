@@ -151,10 +151,16 @@ export function ParentAlertsSetting() {
             </label>
           </div>
         )}
-        {draft.quietHours && <p className="mt-2 text-xs text-muted-foreground">{zoneLabel(zone)}</p>}
+        {draft.quietHours && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            {draft.timezone === null && draft.householdTimezone === "UTC"
+              ? "On UTC until you change anything here; then on this phone's time zone."
+              : zoneLabel(zone)}
+          </p>
+        )}
       </div>
       {!draft.available && <p className="text-xs text-muted-foreground">These switches turn on after the next server update. Until then you get the defaults.</p>}
-      <p className="text-xs text-muted-foreground">Just for you, and only on phones and computers where notifications are on (This phone, below).</p>
+      <p className="text-xs text-muted-foreground">Just for you, and only on phones and computers where notifications are on (turn them on under This phone, at the end of this section).</p>
       {error && <p className="text-xs font-medium text-destructive" role="alert">{error}</p>}
     </div>
   );
