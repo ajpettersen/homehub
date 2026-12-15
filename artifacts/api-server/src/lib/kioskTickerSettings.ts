@@ -4,13 +4,13 @@ import { eq, sql } from "drizzle-orm";
 import { isMissingTable, sqlState } from "./dbErrors";
 import { TICKER_DEFAULTS, VERSE_DEFAULT_HOURS, parseTickerSettings, type TickerSettings } from "./kioskTicker";
 
-/** Saving needs a migration that hasn't been applied; the message is its number ("0110", "0118"). */
+/** Saving needs a migration that hasn't been applied; the message is its number ("0110", "0119"). */
 export class TickerNeedsMigration extends Error {}
 
-/** Postgres's "no such column": migration 0118 (verse_hours) hasn't been applied. */
+/** Postgres's "no such column": migration 0119 (verse_hours) hasn't been applied. */
 const isMissingColumn = (err: unknown) => sqlState(err) === "42703";
 
-/** The verse's stored hours (null: none picked, or before 0118). Plain SQL: the column isn't in the Drizzle table. */
+/** The verse's stored hours (null: none picked, or before 0119). Plain SQL: the column isn't in the Drizzle table. */
 async function readVerseHours(householdId: number): Promise<number | null> {
   try {
     const result = await db.execute(sql`SELECT verse_hours FROM kiosk_ticker_settings WHERE household_id = ${householdId}`);
@@ -36,7 +36,7 @@ export async function getTickerSettings(householdId: number): Promise<{ settings
   return { settings: parseTickerSettings({ ...row, verseHours }) ?? { ...TICKER_DEFAULTS }, firstSnowOn: row.firstSnowOn ?? null };
 }
 
-/** Saves all of it, or nothing. Before 0118 everything but the verse's hours saves; hours other than 3 need it. */
+/** Saves all of it, or nothing. Before 0119 everything but the verse's hours saves; hours other than 3 need it. */
 export async function saveTickerSettings(householdId: number, settings: TickerSettings): Promise<void> {
   const { verseHours, ...rest } = settings;
   const values = { ...rest, updatedAt: new Date() };
@@ -45,7 +45,7 @@ export async function saveTickerSettings(householdId: number, settings: TickerSe
       .values({ householdId, ...values })
       .onConflictDoUpdate({ target: kioskTickerSettingsTable.householdId, set: values });
     if (verseHours === VERSE_DEFAULT_HOURS) {
-      // The default needs no column: before 0118 there's nothing to write, after it the stored value is reset.
+      // The default needs no column: before 0119 there's nothing to write, after it the stored value is reset.
       await tx.execute(sql`SAVEPOINT verse_hours`);
       try {
         await tx.execute(sql`UPDATE kiosk_ticker_settings SET verse_hours = NULL WHERE household_id = ${householdId}`);
@@ -58,7 +58,7 @@ export async function saveTickerSettings(householdId: number, settings: TickerSe
     }
   }).catch(err => {
     if (isMissingTable(err)) throw new TickerNeedsMigration("0110");
-    if (isMissingColumn(err)) throw new TickerNeedsMigration("0118");
+    if (isMissingColumn(err)) throw new TickerNeedsMigration("0119");
     throw err;
   });
 }

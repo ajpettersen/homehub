@@ -43,7 +43,7 @@ const at = (date: string, hour: number): LocalNow => ({ date, hour, weekday: new
   assert.deepEqual(parseTickerSettings({ enabled: true })?.teams, DEFAULT_TEAMS);
   assert.deepEqual(parseTickerSettings({ enabled: true, teams: [] })?.teams, []);
   assert.deepEqual(parseTickerSettings({ ...TICKER_DEFAULTS }), TICKER_DEFAULTS);
-  // The verse's hours after the night clock: 1–12, default 3 (missing or null, as before migration 0118).
+  // The verse's hours after the night clock: 1–12, default 3 (missing or null, as before migration 0119).
   assert.equal(TICKER_DEFAULTS.verseHours, 3);
   assert.equal(parseTickerSettings({ enabled: true })?.verseHours, 3);
   assert.equal(parseTickerSettings({ enabled: true, verseHours: null })?.verseHours, 3);

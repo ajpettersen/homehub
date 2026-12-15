@@ -114,7 +114,7 @@ export interface TickerSettings {
   verseHours: number;
 }
 
-/** The verse's hours when nobody picked (and before migration 0118). */
+/** The verse's hours when nobody picked (and before migration 0119). */
 export const VERSE_DEFAULT_HOURS = 3;
 
 export function allKindsOn(): Record<TickerKind, boolean> {
