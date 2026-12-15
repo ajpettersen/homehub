@@ -81,10 +81,10 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3">
           {familyMembers?.map(member =>
             canManageMembers && editingMemberId === member.id ? (
-              <div key={member.id} className="sm:col-span-2 md:col-span-3">
+              <div key={member.id} className="col-span-full">
                 <MemberForm
                   initial={{ name: member.name, role: member.role as Role, color: member.color, photoUrl: member.photoUrl ?? "", birthDate: member.birthDate ?? "" }}
                   lockAdultRole={member.role === "parent" && member.hasLinkedAccount}
