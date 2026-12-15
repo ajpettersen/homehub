@@ -30,6 +30,7 @@
     "test:rental-cleaners": "node ./test/run-test.mjs rental-cleaners.integration.ts",
     "test:anniversary": "node ./test/run-test.mjs anniversary.integration.ts",
     "test:occasions": "node ./test/run-test.mjs occasions.test.ts",
+    "test:family-greeting": "node ./test/run-test.mjs family-greeting.test.ts",
     "test:agent-auth": "node ./test/run-test.mjs agent-auth.test.ts",
     "test:agent-api": "node ./test/run-test.mjs agent-api.integration.ts",
     "test:store-management": "node ./test/run-test.mjs store-management.test.ts",

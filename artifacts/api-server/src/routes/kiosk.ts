@@ -1,3 +1,4 @@
+import { familyGreetingName } from "../lib/familyGreeting";
 import { failingCalendarCount } from "../lib/connectionHealth";
 import { WALL_SCREEN, recordActivity } from "../lib/householdActivity";
 import { giveStars } from "../lib/kioskStars";
@@ -372,6 +373,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .catch(() => new Set<string>());
     res.json({
       householdName: scope.householdName,
+      // The surname for Home's greeting ("Good morning, Pettersen family"): from the household's name, else the
+      // parents' shared last name, else null. Never a first name (lib/familyGreeting.ts).
+      familyName: familyGreetingName(scope.householdName, members.filter(member => member.role === "parent").map(member => member.name)),
       // The household's kids, oldest first: chores are grouped in this order,
       // and kids pick their name from it to add a reminder or grocery request.
       kids: members.filter(member => member.role === "child").map(member => ({
