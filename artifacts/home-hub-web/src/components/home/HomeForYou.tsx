@@ -271,7 +271,10 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
       <div className="flex items-center gap-1">
         <h2 id="home-for-you-heading" className="flex items-center gap-2 text-lg font-semibold text-foreground">
           For you
-          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-primary" aria-label={`${total} items`}>{total}</span>
+          {/* Only what needs a look or is new: setup suggestions aren't news. */}
+          {notifications.length > 0 && (
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-primary" aria-label={`${notifications.length} to look at`}>{notifications.length}</span>
+          )}
         </h2>
         <span className="flex-1" />
         {unread > 1 && (
