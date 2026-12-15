@@ -155,31 +155,33 @@ export function WallScreenTickerSection() {
         on Home and the School morning screen, and steps aside while a weather alert is up.
       </p>
 
-      <label className="flex items-center gap-3 text-sm font-semibold">
-        <input type="checkbox" className="h-5 w-5 accent-primary" checked={settings.enabled} disabled={busy}
-          onChange={event => void save({ ...settings, enabled: event.target.checked })} />
-        Show the verse of the day
-      </label>
+      <div className="space-y-3">
+        <label className="flex items-center gap-3 text-sm font-semibold">
+          <input type="checkbox" className="h-5 w-5 accent-primary" checked={settings.enabled} disabled={busy}
+            onChange={event => void save({ ...settings, enabled: event.target.checked })} />
+          Show the verse of the day
+        </label>
 
-      {settings.enabled && (
-        <div className="space-y-1">
-          <label className="flex flex-wrap items-center gap-3 text-sm font-semibold">
-            Show for
-            <select aria-label="Hours the verse shows" className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm" value={settings.verseHours} disabled={busy}
-              onChange={event => void save({ ...settings, verseHours: Number(event.target.value) })}>
-              {VERSE_HOUR_CHOICES.map(hours => <option key={hours} value={hours}>{hours} {hours === 1 ? "hour" : "hours"}</option>)}
-            </select>
-          </label>
-          <p className="text-xs text-muted-foreground">
-            From {formatHour(NIGHT_CLOCK.endHour)} until {formatHour(NIGHT_CLOCK.endHour + settings.verseHours)}.
-          </p>
-        </div>
-      )}
+        {settings.enabled && (
+          <div className="space-y-1 pl-8">
+            <label className="flex flex-wrap items-center gap-3 text-sm font-semibold">
+              Show for
+              <select aria-label="Hours the verse shows" className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm" value={settings.verseHours} disabled={busy}
+                onChange={event => void save({ ...settings, verseHours: Number(event.target.value) })}>
+                {VERSE_HOUR_CHOICES.map(hours => <option key={hours} value={hours}>{hours} {hours === 1 ? "hour" : "hours"}</option>)}
+              </select>
+            </label>
+            <p className="text-xs text-muted-foreground">
+              From {formatHour(NIGHT_CLOCK.endHour)} until {formatHour(NIGHT_CLOCK.endHour + settings.verseHours)}.
+            </p>
+          </div>
+        )}
 
-      <p className="text-xs text-muted-foreground">
-        The Holy Bible, Berean Standard Bible, BSB is produced in cooperation with Bible Hub, Discovery Bible, unfoldingWord, Bible Aquifer,
-        OpenBible.com, and the Berean Bible Translation Committee. This text of God's Word has been dedicated to the public domain.
-      </p>
+        <p className="text-xs text-muted-foreground">
+          The Holy Bible, Berean Standard Bible, BSB is produced in cooperation with Bible Hub, Discovery Bible, unfoldingWord, Bible Aquifer,
+          OpenBible.com, and the Berean Bible Translation Committee. This text of God's Word has been dedicated to the public domain.
+        </p>
+      </div>
 
       <div className="space-y-2">
         <label className="flex items-center gap-3 text-sm font-semibold">
