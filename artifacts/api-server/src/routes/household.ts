@@ -1682,7 +1682,7 @@ router.put("/household/kiosk-night-dim", async (req, res) => {
     res.json({ ok: true, ...settings });
   } catch (err) {
     if (err instanceof NightDimNeedsMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0118)." });
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0120)." });
       return;
     }
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to save night dim settings");

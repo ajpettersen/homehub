@@ -7,7 +7,7 @@ export { NIGHT_DIM_CHOICES, NIGHT_DIM_DEFAULTS, NIGHT_DIM_MAX, NIGHT_DIM_MIN, pa
 
 /**
  * Dimming the wall tablet at night (Settings → Wall screen → Dim at night,
- * migration 0118). The screen gets it read-only in /api/kiosk/summary as
+ * migration 0120). The screen gets it read-only in /api/kiosk/summary as
  * `nightDim`; the wall screen app (11 and later) does the dimming.
  */
 
@@ -19,7 +19,7 @@ export async function getNightDim(householdId: number): Promise<NightDimSettings
     .where(eq(kioskNightDimSettingsTable.householdId, householdId))
     .then(rows => rows[0] ?? null)
     .catch(err => {
-      // Before migration 0118: the defaults.
+      // Before migration 0120: the defaults.
       if (!isMissingTable(err)) console.error("Failed to read night dim settings", sqlState(err) ?? (err as Error)?.name);
       return null;
     });
@@ -32,7 +32,7 @@ export async function saveNightDim(householdId: number, settings: NightDimSettin
     .values({ householdId, ...values })
     .onConflictDoUpdate({ target: kioskNightDimSettingsTable.householdId, set: values })
     .catch(err => {
-      if (isMissingTable(err)) throw new NightDimNeedsMigration("Migration 0118 hasn't been applied");
+      if (isMissingTable(err)) throw new NightDimNeedsMigration("Migration 0120 hasn't been applied");
       throw err;
     });
 }
