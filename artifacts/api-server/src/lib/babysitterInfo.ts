@@ -85,10 +85,42 @@ export function parseContacts(value: unknown): BabysitterContactPick[] {
   return result;
 }
 
-/** "Show on the wall screen": off, on, or on until a time (soon, in the future). */
-export function parseShown(body: { mode?: unknown; until?: unknown }, now = Date.now()): { shownMode: ShownMode; shownUntil: Date | null } {
+/** "On" (no end picked) ends at this hour, household time (AJ, 2026-12-15). */
+export const SITTER_CLEARS_AT_HOUR = 22;
+
+function localParts(at: number, timeZone: string): { y: number; m: number; d: number; h: number; min: number; s: number } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(at));
+  const get = (type: string) => Number(parts.find(part => part.type === type)?.value);
+  return { y: get("year"), m: get("month"), d: get("day"), h: get("hour"), min: get("minute"), s: get("second") };
+}
+
+/** The household's next 10 PM after `now` (today's, or tomorrow's once it's past). */
+export function nextSitterClear(now: number, timeZone: string): Date {
+  let zone = timeZone;
+  try { new Intl.DateTimeFormat("en-US", { timeZone: zone }); } catch { zone = "UTC"; }
+  const local = localParts(now, zone);
+  const day = new Date(Date.UTC(local.y, local.m - 1, local.d + (local.h >= SITTER_CLEARS_AT_HOUR ? 1 : 0), SITTER_CLEARS_AT_HOUR));
+  // Wall-clock 22:00 on that day, turned into an instant: correct the guess by the zone's offset (twice, for DST edges).
+  let guess = day.getTime();
+  for (let i = 0; i < 2; i += 1) {
+    const seen = localParts(guess, zone);
+    const seenUtc = Date.UTC(seen.y, seen.m - 1, seen.d, seen.h, seen.min, seen.s);
+    guess += day.getTime() - seenUtc;
+  }
+  return new Date(guess);
+}
+
+/**
+ * "Show on the wall screen": off, on, or on until a time (soon, in the future).
+ * "On" without an end lasts until the household's next 10 PM, when sitter
+ * mode and tonight's notes clear by themselves (stored as mode "on" with that
+ * time; an older "on" row with no time stays on until turned off).
+ */
+export function parseShown(body: { mode?: unknown; until?: unknown }, now = Date.now(), timeZone = "UTC"): { shownMode: ShownMode; shownUntil: Date | null } {
   if (body.mode === "off") return { shownMode: "off", shownUntil: null };
-  if (body.mode === "on") return { shownMode: "on", shownUntil: null };
+  if (body.mode === "on") return { shownMode: "on", shownUntil: nextSitterClear(now, timeZone) };
   if (body.mode === "until") {
     const until = typeof body.until === "string" ? new Date(body.until) : null;
     if (!until || Number.isNaN(until.getTime())) throw new BabysitterInputError("Pick when it should turn off.");
@@ -100,7 +132,7 @@ export function parseShown(body: { mode?: unknown; until?: unknown }, now = Date
 }
 
 export function isShown(info: Pick<BabysitterInfo, "shownMode" | "shownUntil">, now = Date.now()): boolean {
-  if (info.shownMode === "on") return true;
+  if (info.shownMode === "on") return !info.shownUntil || info.shownUntil.getTime() > now;
   return info.shownMode === "until" && !!info.shownUntil && info.shownUntil.getTime() > now;
 }
 
@@ -183,7 +215,8 @@ export function kioskBabysitterView(
   const titles = new Map<string, string>(BABYSITTER_SECTIONS.map(section => [section.key, section.title]));
   return {
     on: true,
-    until: info.shownMode === "until" && info.shownUntil ? info.shownUntil.toISOString() : null,
+    // "until" mode's time, or 10 PM for plain "on" (older "on" rows have none).
+    until: info.shownUntil ? info.shownUntil.toISOString() : null,
     sections: info.sections.map(section => ({ key: section.key, title: titles.get(section.key) ?? section.key, text: section.text })),
     contacts,
   };
