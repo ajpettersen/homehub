@@ -47,10 +47,12 @@ export function SitterStatus({ sitter }: { sitter: ReturnType<typeof useSitterSw
   if (sitter.error) return <p className="rounded-xl bg-destructive/10 px-4 py-2 text-sm font-medium text-destructive" role="alert">{sitter.error}</p>;
   if (!sitter.status) return null;
   return (
-    <p className="flex min-h-10 flex-wrap items-center gap-x-2 rounded-xl bg-primary/10 px-4 py-2 text-sm text-foreground" role="status" data-testid="sitter-status">
-      <Baby className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-      <span className="min-w-0">{sitter.status}.</span>
-      <button type="button" onClick={() => void sitter.toggle()} disabled={sitter.busy} className="font-semibold text-primary hover:underline disabled:opacity-60">Turn off</button>
+    <p className="flex min-h-10 items-start gap-2 rounded-xl bg-primary/10 px-4 py-2 text-sm leading-5 text-foreground" role="status" data-testid="sitter-status">
+      <Baby className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+      <span className="min-w-0">
+        {sitter.status}.{" "}
+        <button type="button" onClick={() => void sitter.toggle()} disabled={sitter.busy} className="whitespace-nowrap font-semibold text-primary hover:underline disabled:opacity-60">Turn off</button>
+      </span>
     </p>
   );
 }
