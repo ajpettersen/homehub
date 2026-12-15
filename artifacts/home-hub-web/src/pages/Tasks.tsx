@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Bone, CardBones, PageSkeleton } from "@/components/brand/PageSkeleton";
-import { useLocation, useSearch } from "wouter";
+import { Redirect, useLocation, useSearch } from "wouter";
 import { 
   useGetTodoLists, getGetTodoListsQueryKey, 
   useGetTodoItems, getGetTodoItemsQueryKey, 
@@ -16,40 +16,43 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogClose } from "@/components/ui/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckSquare, Plus, Check, Trash2, ArrowUp, CalendarClock, X, Wrench, ListChecks, ListTree } from "lucide-react";
+import { CheckSquare, Plus, Check, Trash2, ArrowUp, CalendarClock, X, Wrench, ListTree } from "lucide-react";
 import { usePreferences } from "@/context/PreferencesContext";
 import { formatDateOnly, getLocalDateOnly } from "@/lib/dateOnly";
 import Maintenance from "./Maintenance";
 import { TabSection } from "@/components/settings/TabSection";
-import { ChoresView } from "./Chores";
 import { HouseProjectsCard, ProjectDialog, StepProgress } from "@/components/tasks/Projects";
 import { MAX_BULK_TODO_ITEMS, parseBulkTodos } from "@/lib/todoBulkParse";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 
-type TasksTab = "todos" | "maintenance" | "chores";
+type TasksTab = "todos" | "maintenance";
 const TASKS_TABS: Array<{ id: TasksTab; label: string; shortLabel: string; Icon: typeof CheckSquare; blurb: string }> = [
   { id: "todos", label: "Projects & to-dos", shortLabel: "To-dos", Icon: CheckSquare, blurb: "House projects, to-dos and lists." },
   { id: "maintenance", label: "Maintenance", shortLabel: "Maintenance", Icon: Wrench, blurb: "Recurring upkeep for each of your properties." },
-  { id: "chores", label: "Kids’ chores", shortLabel: "Chores", Icon: ListChecks, blurb: "The kids’ chores, by kid." },
 ];
 
+/** The kids' chores moved to the Kids tab only (2026-12-15): /tasks?view=chores goes there. */
 export default function Tasks() {
+  const view = new URLSearchParams(useSearch()).get("view");
+  if (view === "chores") return <Redirect to="/kids" replace />;
+  return <TasksPage />;
+}
+
+function TasksPage() {
   const queryClient = useQueryClient();
   const { preferences } = usePreferences();
   const [, setLocation] = useLocation();
   const searchString = useSearch();
   const searchParams = new URLSearchParams(searchString);
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
-  // All household work in one place: projects and to-dos, the houses' upkeep,
-  // and the kids' chores (the Kids page keeps points, wallet and alarms).
+  // Projects and to-dos, and the houses' upkeep. The kids' chores live only on the Kids tab.
   const shown: Record<TasksTab, boolean> = {
     todos: !me?.visibleTabs || me.visibleTabs.includes("tasks"),
     maintenance: !me?.visibleTabs || me.visibleTabs.includes("properties"),
-    chores: !me?.visibleTabs || me.visibleTabs.includes("chores"),
   };
   const visibleTabs = TASKS_TABS.filter(tab => shown[tab.id]);
   const view = searchParams.get("view");
-  const requestedTab: TasksTab = view === "maintenance" || view === "chores" ? view : "todos";
+  const requestedTab: TasksTab = view === "maintenance" ? view : "todos";
   const activeTab: TasksTab = shown[requestedTab] ? requestedTab : (visibleTabs[0]?.id ?? "todos");
 
   const handleTabChange = (tab: TasksTab) => {
@@ -99,7 +102,7 @@ export default function Tasks() {
 
       {/* Tab switcher */}
       {visibleTabs.length > 1 && (
-        <div role="tablist" aria-label="Tasks sections" className={`grid gap-1 rounded-2xl bg-muted/60 p-1 sm:inline-grid ${visibleTabs.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+        <div role="tablist" aria-label="Tasks sections" className={`grid gap-1 rounded-2xl bg-muted/60 p-1 sm:inline-grid grid-cols-2`}>
           {visibleTabs.map(({ id, label, shortLabel, Icon }) => (
             <button
               key={id}
@@ -123,12 +126,8 @@ export default function Tasks() {
       {activeTab === "maintenance" ? (
         <div className="animate-in fade-in duration-300">
           <Maintenance isEmbedded />
-          {/* Adding, renaming and removing homes (moved here from Settings, which keeps a link). */}
+          {/* Adding, renaming and removing homes: they live here, not in Settings. */}
           <div className="mt-10"><TabSection id="properties" /></div>
-        </div>
-      ) : activeTab === "chores" ? (
-        <div className="animate-in fade-in duration-300">
-          <ChoresView isEmbedded />
         </div>
       ) : (
         <div className="animate-in fade-in duration-300">

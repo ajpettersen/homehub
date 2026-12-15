@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Loader2, Play, Square } from "lucide-react";
-import { Switch } from "@/components/ui/switch";
 import { WallScreenWakeSection } from "./WallScreenWakeSection";
 import { WallScreenTeachVoiceSection } from "./WallScreenTeachVoiceSection";
 import { WallScreenDefaultPlace } from "./WallScreenDefaultPlace";
 
-type VoiceSettings = { generalQuestions: boolean; webLookups?: boolean; guestArrivals?: boolean; speechVoice: string; voices: string[] };
+type VoiceSettings = { speechVoice: string; voices: string[] };
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
@@ -23,13 +22,9 @@ const VOICE_NOTES: Record<string, string> = {
   verse: "Lively",
 };
 
-/** Settings → Voice (Wall screen group): the screen's speaking voice, and whether Talk answers general questions with AI. */
+/** Settings → Voice: the wake name, the screen's speaking voice, and where music plays by voice. What Talk answers is fixed. */
 export function WallScreenVoiceSection() {
   const [wakeSaves, setWakeSaves] = useState(0);
-  const [generalQuestions, setGeneralQuestions] = useState<boolean | null>(null);
-  const [webLookups, setWebLookups] = useState<boolean>(true);
-  const [guestArrivals, setGuestArrivals] = useState<boolean>(true);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [voices, setVoices] = useState<string[]>([]);
   const [speechVoice, setSpeechVoice] = useState<string | null>(null);
@@ -62,9 +57,6 @@ export function WallScreenVoiceSection() {
         if (!response.ok) throw new Error();
         const body = await response.json() as VoiceSettings;
         if (cancelled) return;
-        setGeneralQuestions(body.generalQuestions);
-        setWebLookups(body.webLookups !== false);
-        setGuestArrivals(body.guestArrivals !== false);
         setVoices(Array.isArray(body.voices) ? body.voices : []);
         setSpeechVoice(body.speechVoice ?? null);
         savedVoice.current = body.speechVoice ?? null;
@@ -74,30 +66,6 @@ export function WallScreenVoiceSection() {
     })();
     return () => { cancelled = true; };
   }, []);
-
-  const change = async (field: "generalQuestions" | "webLookups" | "guestArrivals", value: boolean) => {
-    const set = field === "generalQuestions" ? setGeneralQuestions : field === "webLookups" ? setWebLookups : setGuestArrivals;
-    const before = field === "generalQuestions" ? generalQuestions : field === "webLookups" ? webLookups : guestArrivals;
-    set(value);
-    setBusy(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/household/kiosk-voice", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [field]: value }),
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null) as { error?: string } | null;
-        throw new Error(response.status === 503 && body?.error ? body.error : "");
-      }
-    } catch (err) {
-      if (before !== null) set(before);
-      setError((err as Error).message || "Couldn't save that. Please try again.");
-    } finally {
-      setBusy(false);
-    }
-  };
 
   // The last choice wins: quick arrow presses each save, and an older save
   // finishing late never undoes a newer one.
@@ -260,58 +228,11 @@ export function WallScreenVoiceSection() {
         points and routines. It never sees babysitter info, codes, anyone's own to-dos or workouts, cameras, accounts or money.
         It can only do those same wall screen actions. What people say is only remembered for two minutes, for follow-up questions.
       </p>
-      {generalQuestions === null && !error
-        ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
-        : generalQuestions !== null && (
-          <label className="flex items-start gap-4 rounded-xl border border-border p-4">
-            <span className="flex-1 space-y-1">
-              <span className="block text-sm font-semibold">Answer general questions</span>
-              <span className="block text-xs text-muted-foreground">
-                Short, kid-friendly answers to things like "how do you spell necessary" or "how many ounces in a cup". Anything unsuitable is politely refused.
-              </span>
-            </span>
-            <Switch
-              checked={generalQuestions}
-              disabled={busy}
-              aria-label="Answer general questions"
-              onCheckedChange={value => void change("generalQuestions", value)}
-            />
-          </label>
-        )}
-      {generalQuestions !== null && (
-        <label className="flex items-start gap-4 rounded-xl border border-border p-4">
-          <span className="flex-1 space-y-1">
-            <span className="block text-sm font-semibold">Let Homie look things up online</span>
-            <span className="block text-xs text-muted-foreground">
-              {generalQuestions
-                ? "For questions that need today's facts, like store hours, scores or how long to boil eggs. It only answers: nothing from the web can start a timer, play music or change anything. Short, kid-friendly answers; family names are never searched."
-                : "Needs \"Answer general questions\" on."}
-            </span>
-          </span>
-          <Switch
-            checked={webLookups && generalQuestions}
-            disabled={busy || !generalQuestions}
-            aria-label="Let Homie look things up online"
-            onCheckedChange={value => void change("webLookups", value)}
-          />
-        </label>
-      )}
-      {generalQuestions !== null && (
-        <label className="flex items-start gap-4 rounded-xl border border-border p-4">
-          <span className="flex-1 space-y-1">
-            <span className="block text-sm font-semibold">Homie can say when cabin guests arrive</span>
-            <span className="block text-xs text-muted-foreground">
-              Anyone in the kitchen can ask when rental guests arrive or leave, which also tells them when the cabin is empty. Off: Homie says "I can't share that here."
-            </span>
-          </span>
-          <Switch
-            checked={guestArrivals}
-            disabled={busy}
-            aria-label="Homie can say when cabin guests arrive"
-            onCheckedChange={value => void change("guestArrivals", value)}
-          />
-        </label>
-      )}
+      <p className="text-sm text-muted-foreground">
+        It also answers general questions ("how do you spell necessary") and looks up today's facts online, like store hours or scores,
+        with short, kid-friendly answers; nothing from the web can start a timer, play music or change anything. It can say when cabin
+        guests arrive.
+      </p>
       {error && <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>}
       </section>
 

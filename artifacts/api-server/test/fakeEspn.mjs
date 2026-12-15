@@ -252,6 +252,8 @@ export function startFakeEspn(options = {}) {
         preferences: [
           entry(1, 2026, 222222, "Secret Squirrel League", 9, "Hail Mary Hens"),
           entry(1, 2026, 111111, "Pettersen Family League", 1, "Liam's Lightning"),
+          // The same account holds a second team in that league (a co-managed kid's team).
+          { ...entry(1, 2026, 111111, "Pettersen Family League", 4, "Emma's End Zone"), id: "pref-111111-2026-b" },
           entry(1, 2025, 333333, "Last Year's League", 2, "Old Team"),
           entry(3, 2027, 444444, "Hoops League", 4, "Dunkers", "FBA"),
           entry(2, 2026, 888888, "Pettersen Baseball League", 2, "Dingers", "FLB"),

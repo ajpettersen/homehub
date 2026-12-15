@@ -5,7 +5,7 @@
  * GET answers which suggestion ids apply to this person (yes/no facts only,
  * admin-only ones only for admins) and which they have hidden. Hiding is per
  * person: POST …/dismiss with one id from the fixed list, DELETE …/dismissed
- * brings them all back. Before migration 0107 nothing can be hidden on the
+ * brings them all back. Setup tips (`TIP_IDS`, never suggested) hide the same way. Before migration 0107 nothing can be hidden on the
  * server (`canDismiss: false`, writes answer 503).
  */
 import { Router } from "express";
@@ -13,7 +13,7 @@ import { db, settingsSuggestionDismissalsTable } from "@workspace/db";
 import { and, eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { isMissingTable } from "../lib/dbErrors";
-import { isSuggestionId, loadHouseholdSetupFacts, suggestionsFor } from "../lib/settingsSuggestions";
+import { isHideableId, loadHouseholdSetupFacts, suggestionsFor } from "../lib/settingsSuggestions";
 
 const router = Router();
 
@@ -41,7 +41,7 @@ router.get("/settings/suggestions", async (req, res) => {
     ]);
     res.json({
       notSetUp: suggestionsFor(scope, facts),
-      dismissed: (dismissedRows ?? []).map(row => row.suggestion).filter(isSuggestionId),
+      dismissed: (dismissedRows ?? []).map(row => row.suggestion).filter(isHideableId),
       canDismiss: dismissedRows !== null,
     });
   } catch (err) {
@@ -55,7 +55,7 @@ router.post("/settings/suggestions/dismiss", async (req, res) => {
     const scope = getApprovedHouseholdScope(res);
     if (scope.role !== "family") { res.status(403).json({ error: "Family account required" }); return; }
     const id = (req.body as { id?: unknown } | undefined)?.id;
-    if (!isSuggestionId(id)) { res.status(400).json({ error: "Unknown suggestion" }); return; }
+    if (!isHideableId(id)) { res.status(400).json({ error: "Unknown suggestion" }); return; }
     await db.insert(settingsSuggestionDismissalsTable)
       .values({ householdId: scope.householdId, clerkId: scope.clerkId, suggestion: id })
       .onConflictDoNothing();

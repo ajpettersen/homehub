@@ -20,7 +20,7 @@ const sections = registry.split(/\n  \{ id: "/).slice(1).filter(chunk => /^[a-z-
     items,
   };
 });
-assert.ok(sections.length >= 40, "sections read");
+assert.ok(sections.length >= 25, "sections read");
 assert.ok(sections.some(s => s.items.length > 0), "items read");
 const search = query => searchSettingsIndex(query, sections, id => groups[id] ?? "");
 const top = query => { const [first] = search(query); return first && (first.item ? `${first.section.id}/${first.item.label}` : first.section.id); };
@@ -29,19 +29,24 @@ const finds = (query, id) => search(query).some(match => match.section.id === id
 // The owner's examples, and a few more people will type.
 assert.equal(top("PIN"), "exit-pin");
 assert.equal(top("pin"), "exit-pin");
-assert.ok(!finds("pin", "kitchen-setup"), "\"pin\" doesn't match \"shopping\"");
+assert.ok(!finds("pin", "playlists"), "\"pin\" doesn't match \"shopping\" or other words that merely contain it");
 assert.equal(top("Spotify"), "spotify");
-assert.ok(finds("school", "school-calendar") && finds("school", "lunch") && finds("school", "departures"));
-assert.ok(finds("alarm", "timer-alarm") && finds("alarm", "hatch"));
-assert.equal(top("battery"), "tablet-heat");
-assert.equal(top("bus"), "departures");
+assert.ok(finds("school", "school") && finds("school", "school-morning"));
+assert.ok(search("lunch").some(m => m.section.id === "school" && m.item?.label === "School lunch"));
+assert.ok(search("recess").some(m => m.section.id === "school"));
+assert.ok(finds("alarm", "hatch"));
+// Settings search covers only what's in Settings: things that live on a tab (the bus, routines,
+// family colours, stores) and settings that became fixed (timer alarm, tablet heat, explicit songs) aren't found.
+for (const gone of ["departures", "reminders", "routines", "family-colors", "stores", "properties", "timer-alarm", "tablet-heat", "music-search", "display", "babysitter"]) {
+  assert.ok(!sections.some(s => s.id === gone), `${gone} isn't in Settings`);
+}
+assert.equal(search("explicit").length, 0);
 assert.equal(top("wake name"), "voice/Wake name");
-assert.equal(top("explicit"), "music-search");
-assert.equal(top("look things up"), "voice/Let Homie look things up online");
-assert.ok(finds("colour", "family-colors") && finds("color", "family-colors"), "both spellings");
+assert.equal(top("sonos relay"), "sonos/Sonos relay");
+assert.ok(finds("colour", "appearance") && finds("color", "appearance"), "both spellings");
 assert.ok(finds("airbnb", "rental-calendars"));
 assert.ok(finds("forgot password", "accounts"));
-assert.ok(search("timer sound").some(m => m.item?.label === "Timer sound"));
+assert.ok(finds("hatch", "hatch") && finds("start here", "setup"));
 assert.equal(search("   ").length, 0);
 assert.equal(search("zzzz qqq").length, 0);
 // A setting needs one of the typed words in its own words: "voice" lands in Voice, and lists

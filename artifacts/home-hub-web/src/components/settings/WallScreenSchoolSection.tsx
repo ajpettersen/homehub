@@ -134,7 +134,7 @@ export function WallScreenSchoolSection({ part }: { part: "recess" | "lunch" }) 
           their lunch, like &ldquo;Brody · Recess 11:30 · 34°, feels like 28°&rdquo;. Kids with no time get no line. It needs a weather place above.
         </p>
         {kidRows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Add kids in Family &amp; accounts first.</p>
+          <p className="text-sm text-muted-foreground">Add kids in People → Your family first.</p>
         ) : (
           <form className="space-y-2" onSubmit={event => { event.preventDefault(); void saveRecesses(); }}>
             {kidRows.map(kid => (
