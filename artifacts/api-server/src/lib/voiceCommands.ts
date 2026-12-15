@@ -86,7 +86,29 @@ export interface VoiceContext {
 }
 
 export const NOT_ALLOWED_REPLY = "Sorry, I can't do that from the wall screen. You can do it in the HomeHub app.";
-export const NOT_UNDERSTOOD_REPLY = "Sorry, I didn't catch that. You can ask me to set a timer, play music, add a reminder, check off a chore, or tell you about today.";
+// Short on purpose (the family's survey, 2026-12-15: "fussier than Alexa"). One example at most,
+// and only when what was heard sounded like a question (notUnderstoodReply).
+export const NOT_UNDERSTOOD_REPLY = "Sorry, I didn't catch that.";
+export const NOT_UNDERSTOOD_QUESTION_REPLY = "Sorry, I didn't catch that. Try asking like \"what's for dinner?\"";
+
+/** The "didn't get that" line for what was heard: the short one, or with one example for a question. */
+export function notUnderstoodReply(said: string): string {
+  const text = normalizeTranscript(said);
+  const question = /\?\s*$/.test(said.trim()) || /^(what|what's|whats|when|where|who|who's|whos|why|how|how's|hows|is|are|do|does|did|can|could|will|would|should|which)\b/.test(text);
+  return question ? NOT_UNDERSTOOD_QUESTION_REPLY : NOT_UNDERSTOOD_REPLY;
+}
+
+// Rental guests' dates (Settings → Voice → "Homie can say when cabin guests arrive"; AJ, 2026-12-15).
+export const GUESTS_OFF_REPLY = "I can't share that here.";
+// Never a bare "check in"/"check out" (a TV ad, "check in on the sport court").
+const GUEST_WORDS = /\b(guests?|renters?|airbnb|vrbo|the rental|rental guests)\b/;
+const CABIN_OCCUPIED = /\bcabin\b.*\b(anyone|anybody|someone|somebody|empty|staying|booked|rented|occupied|free)\b|\b(anyone|anybody|someone|somebody|who's|whos|who is) (at|in|staying at) the cabin\b/;
+
+/** True for questions about rental guests at the cabin: when they arrive or leave, whether it's empty. */
+export function isGuestArrivalQuestion(text: string): boolean {
+  if (/\b(remind|timer|play|music|song|guest room|guest bedroom)\b/.test(text)) return false;
+  return GUEST_WORDS.test(text) || CABIN_OCCUPIED.test(text);
+}
 export const ONE_AT_A_TIME_REPLY = "One thing at a time, please. Ask me again with just one request.";
 export const MUSIC_ACCOUNT_REPLY = "From the wall screen I can only play and control music. Saving songs or changing playlists happens in Spotify.";
 

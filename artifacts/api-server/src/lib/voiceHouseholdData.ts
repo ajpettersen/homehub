@@ -17,6 +17,7 @@ import {
 } from "@workspace/db";
 import { and, asc, eq, gte, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { KioskScope } from "./kioskAccess";
+import { STAYS_OFF_NOTE, voiceMayShareStays } from "./kioskVoiceSettings";
 import { addMaintenanceDays } from "./maintenanceDates";
 import { screenBoard } from "./kioskNotes";
 import { kioskPoints } from "./chorePoints";
@@ -196,7 +197,8 @@ export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopi
     case "maintenance": return maintenance(scope, today);
     case "cookbook": return cookbook(scope);
     case "recipe": return recipe(scope, today, name);
-    case "cabin_stays": return cabinStays(scope, today);
+    // Rental guests' dates only while a parent allows it (Settings → Voice; on unless turned off).
+    case "cabin_stays": return (await voiceMayShareStays(scope.householdId)) ? cabinStays(scope, today) : STAYS_OFF_NOTE;
     case "notes": return formatNotes(await screenBoard(scope.householdId));
     case "hatch_alarms": return hatchAlarms(scope);
     case "points": {
