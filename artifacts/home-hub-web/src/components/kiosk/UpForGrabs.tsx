@@ -3,8 +3,7 @@ import { Check, ChevronLeft, ChevronRight, Hand, Loader2, Star, X } from "lucide
 import { KidPicture } from "./KidPicture";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import type { KioskKid } from "./KidRequests";
-import { personStyle } from "@/lib/personColors";
-import { useDotLabel } from "./personDots";
+import { KioskAvatar } from "./KioskAvatar";
 
 // "Up for grabs": bonus chores a parent posted in the app. A kid taps one and
 // picks their name, and the server gives them their own copy, due today, to
@@ -45,13 +44,8 @@ type Step =
   | { kind: "done"; posting: KioskPosting; kid: KioskKid };
 
 function KidDot({ kid }: { kid: KioskKid }) {
-  // Letters that tell kids apart (personDots.ts), readable on any colour (personStyle).
-  const label = useDotLabel(kid.name, kid.initials);
-  return (
-    <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full text-xl font-semibold" style={personStyle(kid.color)} aria-hidden="true">
-      {label}
-    </span>
-  );
+  // Their photo, else letters that tell kids apart (KioskAvatar.tsx).
+  return <KioskAvatar memberId={kid.id} name={kid.name} initials={kid.initials} color={kid.color} className="h-16 w-16 text-xl font-semibold" />;
 }
 
 function Worth({ posting }: { posting: KioskPosting }) {

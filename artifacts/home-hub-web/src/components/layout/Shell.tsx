@@ -1,5 +1,4 @@
 import { Link, useLocation, useSearch } from "wouter";
-import { personStyle } from "@/lib/personColors";
 import { Home, CheckSquare, Settings, UtensilsCrossed, ChevronDown, Dumbbell, ArrowLeft, LogOut, Smile, Wrench, Monitor, Loader2, CalendarDays, Music, MoreHorizontal, Sparkles, X, Contact, type LucideIcon } from "lucide-react";
 import { openWallScreen } from "@/lib/wallScreen";
 import { MusicPlayer } from "@/components/music/MusicPlayer";
@@ -21,6 +20,7 @@ import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 import { appBackgroundById } from "@/lib/appBackgrounds";
 import { hslTriple } from "@/lib/themes";
 import { useHasOwnWorkouts } from "@/lib/workoutStatus";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 interface NavItem {
   /** Shown when the household has any of these tabs turned on (empty: always). */
@@ -238,12 +238,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             >
               {activeMember ? (
                 <>
-                  <div
-                    className="w-5 h-5 rounded-full flex items-center justify-center font-bold text-xs shrink-0"
-                    style={personStyle(activeMember.color)}
-                  >
-                    {activeMember.name.charAt(0)}
-                  </div>
+                  <PersonAvatar memberId={activeMember.id} name={activeMember.name} color={activeMember.color} label={activeMember.name.charAt(0)} className="w-5 h-5 font-bold text-xs shrink-0" decorative />
                   <span>{activeMember.name}</span>
                 </>
               ) : (
@@ -266,12 +261,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                           : "hover:bg-muted/50"
                       }`}
                     >
-                      <div
-                        className="w-7 h-7 rounded-full flex items-center justify-center font-bold text-xs shrink-0"
-                        style={personStyle(member.color)}
-                      >
-                        {member.name.charAt(0)}
-                      </div>
+                      <PersonAvatar memberId={member.id} name={member.name} color={member.color} label={member.name.charAt(0)} className="w-7 h-7 font-bold text-xs shrink-0" decorative />
                       <span className="font-medium text-sm">{member.name}</span>
                       {activeMember?.id === member.id && (
                         <div className="w-2 h-2 rounded-full bg-green-500 ml-auto" />

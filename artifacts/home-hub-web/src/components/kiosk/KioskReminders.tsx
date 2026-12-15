@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { BellRing, Check, Loader2 } from "lucide-react";
 import { announce } from "@/lib/kioskAudio";
 import { personColor, personStyle } from "@/lib/personColors";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 export interface KioskReminder {
   id: string;
@@ -125,13 +126,23 @@ function ReminderCard({ reminder, onDone, compact = false, slim = false }: {
       className={`col-span-full flex items-center gap-5 rounded-[1.75rem] border-2 bg-card shadow-xl ${slim ? "px-5 py-3" : "p-5"} shadow-black/10 ring-1 ring-transparent dark:ring-white/20 motion-safe:animate-in motion-safe:slide-in-from-top-4`}
       style={{ borderColor: personColor(color) }}
     >
-      <span
-        className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-semibold ring-2 ring-white/0 dark:ring-white/40 motion-safe:animate-pulse"
-        style={personStyle(color)}
-        aria-hidden
-      >
-        {reminder.personInitials ?? <BellRing className="h-7 w-7" />}
-      </span>
+      {reminder.personName ? (
+        <PersonAvatar
+          name={reminder.personName}
+          color={color}
+          label={reminder.personInitials ?? reminder.personName.charAt(0).toUpperCase()}
+          className="h-14 w-14 shrink-0 text-xl font-semibold ring-2 ring-white/0 dark:ring-white/40 motion-safe:animate-pulse"
+          decorative
+        />
+      ) : (
+        <span
+          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-semibold ring-2 ring-white/0 dark:ring-white/40 motion-safe:animate-pulse"
+          style={personStyle(color)}
+          aria-hidden
+        >
+          {reminder.personInitials ?? <BellRing className="h-7 w-7" />}
+        </span>
+      )}
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold uppercase tracking-[0.12em] text-muted-foreground">
           {reminderTimeLabel(reminder.time)}{reminder.personName ? ` · ${reminder.personName}` : ""}

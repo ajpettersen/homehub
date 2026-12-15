@@ -2,12 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Check, ChevronRight, CircleCheck, X } from "lucide-react";
-import { personStyle } from "@/lib/personColors";
 import {
   ACTIVITY_QUERY_KEY, SEEN_AFTER_MS, loadActivity, markItem, markReadUpTo, timeAgo,
   type ActivityFeed, type ActivityItem, type NeedsLookRow,
 } from "@/components/activity/HomeActivity";
 import { useSetupSuggestions } from "@/components/settings/SettingsSuggestions";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 /**
  * Home's one "For you" list (owner, 2026-12-15: "notifications and also things I
@@ -482,13 +482,7 @@ function IconLead({ quiet = false, children }: { quiet?: boolean; children: Reac
 
 function Avatar({ item }: { item: ActivityItem }) {
   return (
-    <span
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold shadow-[0_0_0_1px_rgba(0,0,0,0.15)]"
-      style={personStyle(item.actorColor)}
-      aria-hidden
-    >
-      {item.actorName.trim().charAt(0).toUpperCase() || "?"}
-    </span>
+    <PersonAvatar name={item.actorName} color={item.actorColor} className="h-8 w-8 shrink-0 text-sm font-bold shadow-[0_0_0_1px_rgba(0,0,0,0.15)]" decorative />
   );
 }
 

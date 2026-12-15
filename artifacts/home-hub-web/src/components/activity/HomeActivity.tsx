@@ -2,7 +2,7 @@ import { useRef } from "react";
 import { Link } from "wouter";
 import { formatDistanceToNowStrict } from "date-fns";
 import { Check, ChevronRight, type LucideIcon } from "lucide-react";
-import { personStyle } from "@/lib/personColors";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 /**
  * Activity (GET /api/activity, routes/activity.ts): the data Home's "For you"
@@ -93,13 +93,7 @@ export function ActivityRow({ item, onDone, keepSpace = false }: { item: Activit
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const body = (
     <div className={`flex min-h-14 items-center gap-3 py-2.5 pl-4 ${onDone ? "pr-2" : "pr-4"}`}>
-      <span
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold shadow-[0_0_0_1px_rgba(0,0,0,0.15)]"
-        style={personStyle(item.actorColor)}
-        aria-hidden
-      >
-        {item.actorName.trim().charAt(0).toUpperCase() || "?"}
-      </span>
+      <PersonAvatar name={item.actorName} color={item.actorColor} className="h-8 w-8 shrink-0 text-sm font-bold shadow-[0_0_0_1px_rgba(0,0,0,0.15)]" decorative />
       <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">
         <span className="font-bold">{item.mine ? "You" : item.actorName}</span>{" "}
         <span className="break-words">{item.text}</span>

@@ -1,7 +1,6 @@
 import { WeatherEffect } from "@/components/kiosk/KioskWeatherEffect";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { noteScreenTab } from "@/lib/kioskMic";
-import { personStyle } from "@/lib/personColors";
 import {
   Backpack, CalendarClock, CalendarDays, Check, Users,
   Baby, BellRing, ChefHat, ChevronLeft, ChevronRight, Delete, X, Home, ListChecks, Loader2, Moon, Music, PartyPopper, ShoppingCart, Smile, Undo2, UtensilsCrossed, Volume2, Wrench, WifiOff,
@@ -63,7 +62,9 @@ import { nightDimFrom } from "@/lib/kioskNight";
 import { setWallNightClock, setWallNightSetting } from "@/lib/wallAppNight";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
 import { ColoringSection } from "@/components/kiosk/KioskColoring";
-import { DotLabels, dotLabels, useDotLabel } from "@/components/kiosk/personDots";
+import { DotLabels, dotLabels } from "@/components/kiosk/personDots";
+import { KioskAvatar } from "@/components/kiosk/KioskAvatar";
+import { AvatarNamesContext, idsByName } from "@/lib/memberAvatars";
 import type { KioskNotesBoard } from "@/components/kiosk/KioskNotes";
 import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
 import { WeatherAlertBanner, WEATHER_ALERT_HEIGHT } from "@/components/kiosk/KioskWeatherAlert";
@@ -514,12 +515,12 @@ function DoneButton({ chore, tile = false }: { chore: KioskChore; tile?: boolean
   );
 }
 
-/** A person's dot: their letters (distinct across the household, components/kiosk/personDots.ts), or for no one in particular, "Anyone". */
+/** A person's dot: their photo, else their letters (distinct across the household, components/kiosk/personDots.ts), or for no one in particular, "Anyone". */
 function Avatar({ name, initials, color, size = "h-10 w-10 text-sm" }: { name: string | null; initials: string | null; color: string | null; size?: string }) {
-  const label = useDotLabel(name ?? "", initials);
+  if (name) return <KioskAvatar name={name} initials={initials} color={color} className={`shrink-0 font-semibold ${size}`} decorative={false} />;
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size} ${name ? "" : "bg-muted text-muted-foreground"}`} style={name ? personStyle(color) : undefined} aria-label={name ?? "Anyone"}>
-      {name ? label : <Users className="h-[55%] w-[55%]" aria-hidden="true" />}
+    <span className={`flex shrink-0 items-center justify-center rounded-full bg-muted font-semibold text-muted-foreground ${size}`} aria-label="Anyone">
+      <Users className="h-[55%] w-[55%]" aria-hidden="true" />
     </span>
   );
 }
@@ -2564,7 +2565,15 @@ export default function Kiosk() {
     ...(summary.points?.kids ?? []),
     ...summary.chores.flatMap(chore => (chore.assigneeName ? [{ name: chore.assigneeName, initials: chore.assigneeInitials }] : [])),
   ]);
+  // Who has a photo is known by member id; chores and reminders name people, so map names to ids.
+  const avatarNames = idsByName([
+    ...(summary.notes?.people ?? []),
+    ...(summary.kids ?? []),
+    ...(summary.points?.kids ?? []).map(kid => ({ id: kid.memberId, name: kid.name })),
+    ...summary.calendar.events.flatMap(event => event.people ?? []).filter(person => person.id !== "0"),
+  ]);
   return (
+    <AvatarNamesContext.Provider value={avatarNames}>
     <DotLabels.Provider value={dotPeople}>
     <ChoreActionsContext.Provider value={choreActions}>
     <ExitContext.Provider value={onExit}>
@@ -2685,5 +2694,6 @@ export default function Kiosk() {
     </ExitContext.Provider>
     </ChoreActionsContext.Provider>
     </DotLabels.Provider>
+    </AvatarNamesContext.Provider>
   );
 }

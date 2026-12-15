@@ -33,6 +33,7 @@ import {
   SuppliesSection, SupplyDoneDialog, SupplySuggestionPrompt, TaskSupplyControls, supplyNotice,
 } from "@/components/maintenance/MaintenanceSupplies";
 import { SupplyApiError, suppliesApi, useMaintenanceSupplies, type SupplyUpdate } from "@/lib/maintenanceSupplies";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 // ── category config ────────────────────────────────────────────────────────────
 
@@ -122,13 +123,8 @@ function TaskCard({
 
         <div className="flex items-center gap-2 shrink-0">
           {task.assigneeName && (
-            <span
-              title={`Assigned to ${task.assigneeName}`}
-              className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shadow-sm"
-              style={personStyle(task.assigneeColor)}
-              data-testid={`avatar-assignee-${task.id}`}
-            >
-              {task.assigneeName.charAt(0).toUpperCase()}
+            <span data-testid={`avatar-assignee-${task.id}`} className="inline-flex shrink-0">
+              <PersonAvatar name={task.assigneeName} color={task.assigneeColor} title={`Assigned to ${task.assigneeName}`} className="w-7 h-7 text-[11px] font-bold shadow-sm" decorative />
             </span>
           )}
           <button
