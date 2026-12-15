@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Flame, Repeat2, Trophy } from "lucide-react";
@@ -39,7 +39,7 @@ function Stat({ label, value, hint, testId }: { label: string; value: string | n
   return (
     <div className="min-w-0 rounded-2xl border border-border bg-card p-3 sm:p-4" data-testid={testId}>
       <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="mt-1 font-serif text-3xl font-bold leading-none text-foreground">{value}</p>
+      <p className="mt-1 break-words font-serif text-2xl font-bold leading-tight text-foreground sm:text-3xl sm:leading-none">{value}</p>
       {hint && <p className="mt-1.5 truncate text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
@@ -51,7 +51,7 @@ function TrendChart({ trend, weekStart }: { trend: TrendWeek[]; weekStart: strin
   const max = Math.max(4, ...trend.map(week => week.done));
   const shown = hover === null ? null : trend[hover];
   return (
-    <figure className="rounded-2xl border border-border bg-card p-4" data-testid="health-trend">
+    <figure className="flex flex-col rounded-2xl border border-border bg-card p-4" data-testid="health-trend">
       <figcaption className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-sm font-bold text-foreground">Workouts done each week</span>
         <span className="text-xs text-muted-foreground" aria-live="polite">
@@ -60,7 +60,7 @@ function TrendChart({ trend, weekStart }: { trend: TrendWeek[]; weekStart: strin
             : "Last 12 weeks"}
         </span>
       </figcaption>
-      <div className="relative mt-4 h-36">
+      <div className="relative mt-4 h-36 lg:h-auto lg:min-h-36 lg:flex-1">
         {(max % 2 === 0 ? [0, max / 2, max] : [0, max]).map(tick => (
           <div key={tick} className="absolute inset-x-0 border-t border-border/60" style={{ bottom: `${(tick / max) * 100}%` }} aria-hidden="true">
             <span className="absolute -top-2 right-full mr-1 hidden text-[10px] tabular-nums text-muted-foreground sm:block">{tick}</span>
@@ -86,12 +86,19 @@ function TrendChart({ trend, weekStart }: { trend: TrendWeek[]; weekStart: strin
           })}
         </div>
       </div>
-      <div className="mt-1.5 flex gap-[2px] text-[10px] tabular-nums text-muted-foreground" aria-hidden="true">
-        {trend.map((week, index) => (
-          <span key={week.weekStart} className="min-w-0 flex-1 text-center">
-            {index % 3 === 2 || index === trend.length - 1 ? (week.weekStart === weekStart ? "This wk" : format(new Date(`${week.weekStart}T12:00:00`), "MMM d")) : ""}
-          </span>
-        ))}
+      <div className="mt-1.5 flex h-4 gap-[2px] text-[10px] tabular-nums text-muted-foreground" aria-hidden="true">
+        {trend.map((week, index) => {
+          const last = index === trend.length - 1;
+          return (
+            <span key={week.weekStart} className="relative min-w-0 flex-1">
+              {(index % 3 === 2 || last) && (
+                <span className={`absolute top-0 whitespace-nowrap ${last ? "right-0" : "left-1/2 -translate-x-1/2"}`}>
+                  {week.weekStart === weekStart ? "This wk" : format(new Date(`${week.weekStart}T12:00:00`), "MMM d")}
+                </span>
+              )}
+            </span>
+          );
+        })}
       </div>
       <table className="sr-only">
         <caption>Workouts done each week, last 12 weeks</caption>
@@ -151,7 +158,7 @@ export function WorkoutHealth() {
               aria-checked={range === value}
               data-testid={`health-range-${value}`}
               onClick={() => setRange(value)}
-              className={`min-h-9 rounded-lg px-3 text-sm font-bold transition-colors ${range === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+              className={`min-h-11 rounded-lg px-3 sm:min-h-9 text-sm font-bold transition-colors ${range === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
             >
               {value === "week" ? "This week" : "This month"}
             </button>
@@ -166,7 +173,7 @@ export function WorkoutHealth() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3 md:grid-cols-2 lg:grid-cols-4">
             <Stat testId="health-done" label="Done" value={period.done} hint={period.together ? `${period.together} together` : planned ? `of ${planned} planned so far` : undefined} />
             <Stat testId="health-skipped" label="Skipped" value={period.skipped} hint={period.missed ? `${period.missed} not marked` : undefined} />
             <Stat testId="health-moved" label="Moved" value={period.moved} hint={period.toDo ? `${period.toDo} still to do` : undefined} />
@@ -194,9 +201,14 @@ export function WorkoutHealth() {
                       <li key={row.type} className="flex items-baseline justify-between gap-3 py-2 text-sm">
                         <span className="font-bold">{TYPE_LABEL[row.type]}</span>
                         <span className="text-right text-muted-foreground tabular-nums">
-                          {row.sessions} {row.sessions === 1 ? "workout" : "workouts"} · {minutesLabel(row.minutes)}
-                          {row.sets > 0 && ` · ${row.sets} sets`}
-                          {row.volumeLbs > 0 && ` · ${row.volumeLbs.toLocaleString()} lb lifted`}
+                          {[
+                            `${row.sessions} ${row.sessions === 1 ? "workout" : "workouts"}`,
+                            minutesLabel(row.minutes),
+                            row.sets > 0 ? `${row.sets} ${row.sets === 1 ? "set" : "sets"}` : null,
+                            row.volumeLbs > 0 ? `${row.volumeLbs.toLocaleString()} lb lifted` : null,
+                          ].filter(Boolean).map((part, index) => (
+                            <Fragment key={index}>{index > 0 && " · "}<span className="whitespace-nowrap">{part}</span></Fragment>
+                          ))}
                         </span>
                       </li>
                     ))}

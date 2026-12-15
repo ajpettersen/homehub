@@ -51,7 +51,7 @@ export function PushDayPicker({
               aria-checked={active}
               data-testid={`push-day-${date}`}
               onClick={() => setPicked(date)}
-              className={`min-h-10 rounded-full border px-3 text-sm font-bold transition-colors ${
+              className={`min-h-11 rounded-full border px-3 text-sm sm:min-h-10 font-bold transition-colors ${
                 active ? "border-transparent bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted"
               }`}
             >

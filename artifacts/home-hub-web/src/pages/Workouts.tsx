@@ -219,7 +219,7 @@ export default function Workouts() {
               onClick={() => setActiveTab(tab.id)}
               role="tab"
               aria-selected={active}
-              className={`flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold leading-tight transition-all sm:shrink-0 sm:gap-2 sm:text-sm ${
+              className={`flex min-w-0 flex-col items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 py-2 text-xs font-bold leading-tight transition-all sm:shrink-0 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm ${
                 active 
                   ? "bg-primary text-primary-foreground shadow-sm" 
                   : "bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted"

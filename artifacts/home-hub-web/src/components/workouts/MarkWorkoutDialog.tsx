@@ -76,7 +76,7 @@ export function MarkWorkoutDialog({ workoutId, onClose }: { workoutId: string; o
 
   return (
     <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/40 p-3 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:items-center sm:pb-3" role="dialog" aria-modal="true" aria-labelledby="mark-workout-title" onClick={onClose}>
-      <section className="w-full max-w-md rounded-3xl bg-background p-5 shadow-2xl" onClick={event => event.stopPropagation()} data-testid="mark-workout-dialog">
+      <section className="max-h-[calc(100dvh-7.5rem-env(safe-area-inset-bottom))] w-full max-w-md overflow-y-auto rounded-3xl border border-border bg-background p-5 shadow-2xl sm:max-h-[calc(100dvh-1.5rem)]" onClick={event => event.stopPropagation()} data-testid="mark-workout-dialog">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-[.13em] text-primary">Mark your workout</p>
