@@ -3,7 +3,7 @@
 // and is checked there, sharing Exit's and Give stars' misses and lock. It's
 // never kept after the sheet closes, and nothing reusable comes back.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Delete, Loader2, Lock, X } from "lucide-react";
 import { kioskDegrees, reloadKioskThermostats } from "./KioskThermostats";
 import type { SetpointKind } from "./kioskThermostatControl";
@@ -33,11 +33,15 @@ export function ThermostatPinSheet({ ask, onClose, onDone, onProblem }: {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
+  // The latest onClose, so a parent re-render (the clock, a summary refresh)
+  // doesn't restart the idle timer: only a key press or an answer does.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (busy) return;
-    const timer = window.setTimeout(onClose, IDLE_MS);
+    const timer = window.setTimeout(() => closeRef.current(), IDLE_MS);
     return () => window.clearTimeout(timer);
-  }, [pin, busy, onClose]);
+  }, [pin, busy, message]);
 
   const submit = async () => {
     if (pin.length < 4 || busy) return;
@@ -53,7 +57,7 @@ export function ThermostatPinSheet({ ask, onClose, onDone, onProblem }: {
       const answer = await response.json().catch(() => null) as { error?: string; problem?: string } | null;
       if (response.ok) {
         reloadKioskThermostats();
-        onDone(ask.resume ? `${ask.where} is back on its schedule.` : `${ask.where} set to ${kioskDegrees(ask.value, ask.unit)} until the next schedule.`);
+        onDone(ask.resume ? `${ask.where} is back on its schedule.` : `${ask.where}${ask.both ? (ask.kind === "heat" ? " heating" : " cooling") : ""} set to ${kioskDegrees(ask.value, ask.unit)} until the next schedule.`);
         return;
       }
       // A wrong PIN (or too many) stays here; anything else is the thermostat's answer, shown on its panel.
