@@ -41,8 +41,9 @@
 // (window.__kioskFakeOccasion = "today" | "tomorrow" (default) | "off"), the Notes board (window.__kioskFakeNotes = "off"
 // switches it off, "empty" has no notes), and school.menuWeek (a shared lunch menu and a breakfast menu, Monday to
 // Friday). window.__kioskFakeMeals = "few" plans only four dinners (so school breakfast and lunch fill in).
-// window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen) or "other" (a doorbell not
-// allowed: no name, no tap) answers /api/kiosk/ring/doorbell with a ring just now.
+// window.__kioskFakeDoorbell = "allowed" (the front doorbell, allowed on the wall screen: a ring just now) or "other"
+// (a doorbell not allowed: the server sends nothing) answers /api/kiosk/ring/doorbell.
+// window.__kioskFakeCalendar = "none": no calendar connected (the Calendar tab lists today's reminders and leaving).
 // Reload the page to go back to real data.
 (() => {
   // Weather alerts as the server sends them (api-server lib/weatherAlerts.ts), or null.
@@ -180,8 +181,9 @@
     const response = await real(input, init);
     if (path === "/api/kiosk/ring/doorbell" && window.__kioskFakeDoorbell) {
       if (!window.__fakeDoorbellAt) window.__fakeDoorbellAt = new Date().toISOString();
-      const allowed = window.__kioskFakeDoorbell === "allowed";
-      return fakeJson({ doorbell: { id: `fake-${window.__fakeDoorbellAt}`, at: window.__fakeDoorbellAt, cameraKey: allowed ? "fake-front" : null, name: allowed ? "Front Door" : null } });
+      // Only a doorbell allowed on the wall screen pops up; the server sends nothing for any other.
+      if (window.__kioskFakeDoorbell !== "allowed") return fakeJson({ doorbell: null });
+      return fakeJson({ doorbell: { id: `fake-${window.__fakeDoorbellAt}`, at: window.__fakeDoorbellAt, cameraKey: "fake-front", name: "Front Door" } });
     }
     if (!url.includes("/api/kiosk/summary") || !response.ok) return response;
     const s = await response.json();
@@ -378,6 +380,7 @@
       calendar: mode === "partial"
         ? { configured: true, events: events.filter(e => e.calendar === "AJ"), failedCalendars: [], pending: ["Emily"] }
         : { configured: true, events, failedCalendars: [], pending: [] }, ...(window.__fakeExtra || {}) };
+    if (window.__kioskFakeCalendar === "none") merged.calendar = { configured: false, events: [], failedCalendars: [] };
     return new Response(JSON.stringify(merged), { status: 200, headers: { "Content-Type": "application/json" } });
   };
   document.dispatchEvent(new Event("visibilitychange"));

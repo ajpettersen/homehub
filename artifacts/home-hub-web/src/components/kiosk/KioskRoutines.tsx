@@ -187,7 +187,8 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
   const roomAll = size.height - (next ? NEXT_ROW + GAP : 0);
   // The routine going now that isn't finished is open across the top with every step as a picture to tap
   // (family survey, 2026-12-15: collapsed cards hid the steps). Only when a card row still fits below it.
-  const current = list.find(routine => !routine.finished) ?? null;
+  // A kid partway through is most likely the one at the screen, so a started routine comes before one not begun.
+  const current = list.find(routine => !routine.finished && doneCount(routine) > 0) ?? list.find(routine => !routine.finished) ?? null;
   const expanded = current && roomAll >= expandedHeight + (list.length > 1 ? GAP + cardHeight : 0) ? current : null;
   const rest = expanded ? list.filter(routine => routine !== expanded) : list;
   const space = roomAll - (expanded ? expandedHeight + GAP : 0);
@@ -282,7 +283,7 @@ function ExpandedRoutine({ routine, mark, glass, compact, height, onOpen }: {
                 aria-label={`${step.text}${step.done ? ", done" : ""}`}
                 className={`relative flex w-full flex-col items-center justify-center gap-1 rounded-2xl border-2 px-1 active:scale-95 ${step.done ? "border-emerald-500/60 bg-emerald-500/10" : "border-border/70 bg-background/50"}`}>
                 <Icon className={`${compact ? "h-9 w-9" : "h-11 w-11"} ${step.done ? "text-emerald-600 dark:text-emerald-400" : "text-primary"}`} aria-hidden="true" />
-                <span className={`w-full truncate text-center text-base leading-tight ${step.done ? "text-muted-foreground line-through" : ""}`}>{step.text}</span>
+                <span className={`line-clamp-2 w-full break-words text-center text-base leading-tight ${step.done ? "text-muted-foreground line-through" : ""}`}>{step.text}</span>
                 {step.done && <span className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white"><Check className="h-4 w-4" aria-hidden="true" /></span>}
               </button>
             </li>
