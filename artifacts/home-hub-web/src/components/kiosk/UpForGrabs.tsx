@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Hand, Loader2, Star, X } from "lucide-react";
+import { StarBadge } from "./StarBadge";
 import { KidPicture } from "./KidPicture";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import type { KioskKid } from "./KidRequests";
@@ -52,7 +53,7 @@ function Worth({ posting }: { posting: KioskPosting }) {
   if (posting.points <= 0 && !posting.paid) return null;
   return (
     <span className="flex shrink-0 items-center gap-1 text-lg font-semibold tabular-nums text-amber-700 dark:text-amber-300">
-      {posting.points > 0 && <><Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />{posting.points}</>}
+      <StarBadge stars={posting.points} />
       {posting.paid && <span className="ml-1 text-base">💵</span>}
     </span>
   );

@@ -11,6 +11,7 @@ import { choreColumns, columnGrid, columnPage } from "@/components/kiosk/kidChor
 import type { KioskChore, KioskSummary } from "./kioskTypes";
 import { GLASS, Card, Empty, type ScreenShape, Avatar, useSize } from "./kioskLayout";
 import { ChoreActionsContext, DoneButton } from "./KioskChoreRow";
+import { StarBadge } from "./StarBadge";
 
 export function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape: ScreenShape; onRefresh: () => void }) {
   // false = closed; otherwise which kid's stars were tapped (null = the Rewards button).
@@ -147,6 +148,7 @@ function ChoreTile({ chore, small, narrow }: { chore: KioskChore; small: boolean
           <p className={`truncate text-sm font-medium ${chore.awaitingApproval ? "text-amber-700 dark:text-amber-300" : "text-destructive"}`}>{chore.awaitingApproval ? "Check pending" : "Overdue"}</p>
         )}
       </div>
+      <StarBadge stars={chore.points} size={narrow || small ? "sm" : "md"} />
       <DoneButton chore={chore} tile={narrow ? "narrow" : true} />
     </div>
   );

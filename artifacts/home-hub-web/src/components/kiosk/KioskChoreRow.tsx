@@ -7,6 +7,7 @@ import { KIOSK_ROW, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { KidPicture } from "@/components/kiosk/KidPicture";
 import type { KioskChore } from "./kioskTypes";
 import { Avatar } from "./kioskLayout";
+import { StarBadge } from "./StarBadge";
 
 /**
  * Lets a chore row check itself off, and undo that for a few seconds
@@ -110,6 +111,7 @@ export function ChoreRow({ chore, showPerson = true }: { chore: KioskChore; show
       <span className={`min-w-0 flex-1 truncate ${KIOSK_TEXT.row} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</span>
       {chore.awaitingApproval && <span className="shrink-0 rounded-full bg-amber-100 px-3 py-1 text-sm font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">Check pending</span>}
       {chore.isOverdue && <span className="shrink-0 rounded-full bg-destructive/10 px-3 py-1 text-sm font-medium text-destructive">Overdue</span>}
+      <StarBadge stars={chore.points} />
       <DoneButton chore={chore} />
     </div>
   );
