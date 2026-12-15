@@ -587,7 +587,8 @@ Read-only on the wall screen: it gets them through `/api/kiosk/summary`.
 Tap-to-talk (`components/kiosk/KioskVoice.tsx`, `routes/kioskVoice.ts`,
 `lib/voiceCommands.ts`, `lib/voiceAudio.ts`, `lib/voiceLimits.ts`). The screen
 records at most 10 seconds after a tap, `/api/kiosk/voice/transcribe` turns it
-into text (OpenAI, paid per audio minute), the screen shows what it heard, and
+into text (OpenAI `gpt-transcribe`, $0.0045 per audio minute; the older
+`gpt-4o-mini-transcribe` shuts down 2027-02-26), the screen shows what it heard, and
 `/api/kiosk/voice/command` maps the text to one allowed action. Pattern
 matching goes first (free); only what it doesn't understand, or questions
 that need more than a fixed answer, go to `lib/voiceAi.ts`. Timers run on the

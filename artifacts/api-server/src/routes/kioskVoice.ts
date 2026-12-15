@@ -110,7 +110,13 @@ import { getTabletHeat } from "../lib/tabletHeatStore";
 const router = Router();
 
 const TRANSCRIBE_TIMEOUT_MS = 15_000;
-const TRANSCRIBE_MODEL = "gpt-4o-mini-transcribe";
+// gpt-4o-mini-transcribe shuts down 2027-02-26; gpt-transcribe is OpenAI's
+// replacement for finished clips ($0.0045 a minute against $0.003). Measured
+// 2026-12-14 on 12 short asks: median 600 ms (383–1,065), all 12 right, against
+// 578 ms (265–3,912) for the old model. Live transcription (gpt-live-transcribe
+// over Realtime, $0.017 a minute) was no faster from end of speech: median
+// 666 ms after commit, and 2 of 12 never finished.
+const TRANSCRIBE_MODEL = "gpt-transcribe";
 
 function limitReached(res: Response) {
   res.status(429).json({ error: "The wall screen is listening too often. Try again in a minute." });
