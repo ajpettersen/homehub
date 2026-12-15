@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Pencil, Trash2, X, Check, Image, ChevronDown } from "lucide-react";
+import { Pencil, Trash2, X, Check, Image, ChevronDown, Cake, Heart } from "lucide-react";
 import { useSubmitOnce } from "@/hooks/useSubmitOnce";
 import { ColorPicker, MANUAL_MEMBER_ROLES, MemberFormState, ROLES, Role } from "@/components/settings/SettingsShared";
 import { personStyle } from "@/lib/personColors";
@@ -117,11 +117,11 @@ export function MemberCard({ member, onEdit, onDelete, canManage, anniversary }:
           <h3 className="font-bold text-base leading-tight truncate">{member.name}</h3>
           <p className="text-xs text-muted-foreground capitalize mt-0.5">{member.role}</p>
           {monthDay(member.birthDate)
-            ? <p className="mt-0.5 text-xs text-foreground" data-testid="member-birthday">Birthday: {monthDay(member.birthDate)}</p>
-            : canManage && <p className="mt-0.5 text-xs text-muted-foreground">No birthday yet</p>}
-          {anniversary && <p className="mt-0.5 text-xs text-foreground" data-testid="member-anniversary">Anniversary: {anniversary}</p>}
+            ? <p className="mt-1 flex items-center gap-1.5 text-xs text-foreground" data-testid="member-birthday"><Cake className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" /><span className="min-w-0">Birthday: <span className="whitespace-nowrap">{monthDay(member.birthDate)}</span></span></p>
+            : canManage && <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"><Cake className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span className="min-w-0">No birthday yet</span></p>}
+          {anniversary && <p className="mt-0.5 flex items-center gap-1.5 text-xs text-foreground" data-testid="member-anniversary"><Heart className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" /><span className="min-w-0">Anniversary: <span className="whitespace-nowrap">{anniversary}</span></span></p>}
           {member.role === "parent" && (
-            <p className={`mt-1 text-xs font-semibold ${member.hasLinkedAccount ? "text-green-700" : "text-amber-700"}`}>
+            <p className={`mt-1 text-xs font-semibold ${member.hasLinkedAccount ? "text-green-700 dark:text-green-400" : "text-amber-700 dark:text-amber-400"}`}>
               {member.hasLinkedAccount ? "Account linked" : "Legacy adult · account not linked"}
             </p>
           )}

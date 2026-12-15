@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Heart, Loader2 } from "lucide-react";
+import { ChevronDown, Heart, Loader2 } from "lucide-react";
 import { defaultPartners, monthDay } from "@/lib/familyDates";
 
 // The couple's wedding anniversary (People → Your family): one per household,
@@ -65,48 +65,58 @@ export function AnniversaryEditor({ state, parents }: { state: ReturnType<typeof
   };
   const names = data.partners.map(partner => partner.name.split(" ")[0]).join(" and ");
 
+  const fieldLabel = "text-xs font-bold uppercase tracking-wider text-muted-foreground";
+  const fieldBox = "mt-1 block min-h-11 w-full rounded-xl border-2 border-border bg-background px-4 text-sm font-medium normal-case tracking-normal text-foreground focus:border-primary focus:outline-none";
+
   return (
-    <div className="mt-4 rounded-2xl border border-border bg-card p-4" data-testid="anniversary">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Heart className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-        <p className="min-w-0 flex-1 text-sm">
-          <span className="font-bold">Anniversary</span>
-          {label ? <span className="text-foreground">: {label}{names ? ` · ${names}` : ""}</span> : <span className="text-muted-foreground"> · not set</span>}
-        </p>
+    <div className="@container mt-4 rounded-2xl border border-card-border bg-card p-4 text-card-foreground shadow-sm" data-testid="anniversary">
+      <div className="flex items-center gap-3.5">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <Heart className="h-5 w-5" aria-hidden="true" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-base font-bold leading-tight">
+            Anniversary{label ? <span className="font-medium">: {label}</span> : null}
+          </p>
+          {(names || !label) && <p className="mt-0.5 truncate text-xs text-muted-foreground">{label ? names : "Not set yet"}</p>}
+        </div>
         {data.canEdit && !editing && (
-          <button type="button" onClick={() => setEditing(true)} className="min-h-10 rounded-xl px-3 text-sm font-bold text-primary hover:bg-primary/10">
+          <button type="button" onClick={() => setEditing(true)} className="min-h-11 shrink-0 rounded-xl px-3 text-sm font-bold text-primary hover:bg-primary/10">
             {label ? "Change" : "Add"}
           </button>
         )}
       </div>
       {editing && (
-        <form onSubmit={submit} className="mt-3 grid gap-2 sm:grid-cols-[11rem_1fr_1fr]">
-          <label className="text-xs font-bold text-muted-foreground">
+        <form onSubmit={submit} className="mt-4 grid gap-3 @lg:grid-cols-[11rem_1fr_1fr]">
+          <label className={fieldLabel}>
             Wedding date
             <input type="date" required value={date} max={new Date().toISOString().slice(0, 10)} onChange={event => setDate(event.target.value)}
-              className="mt-1 block min-h-11 w-full rounded-xl border-2 border-border bg-background px-3 text-sm font-medium text-foreground focus:border-primary focus:outline-none" />
+              className={fieldBox} />
           </label>
           {[0, 1].map(index => (
-            <label key={index} className="text-xs font-bold text-muted-foreground">
+            <label key={index} className={fieldLabel}>
               {index === 0 ? "Parent" : "And"}
-              <select value={pair[index]} onChange={event => setPair(current => index === 0 ? [event.target.value, current[1]] : [current[0], event.target.value])}
-                className="mt-1 block min-h-11 w-full rounded-xl border-2 border-border bg-background px-3 text-sm font-medium text-foreground focus:border-primary focus:outline-none">
-                {parents.map(parent => <option key={parent.id} value={String(parent.id)}>{parent.name}</option>)}
-              </select>
+              <span className="relative block">
+                <select value={pair[index]} onChange={event => setPair(current => index === 0 ? [event.target.value, current[1]] : [current[0], event.target.value])}
+                  className={`${fieldBox} appearance-none truncate pr-10`}>
+                  {parents.map(parent => <option key={parent.id} value={String(parent.id)}>{parent.name}</option>)}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-4 top-1/2 mt-0.5 h-4 w-4 -translate-y-1/2 text-muted-foreground opacity-70" aria-hidden="true" />
+              </span>
             </label>
           ))}
-          <p className="text-xs text-muted-foreground sm:col-span-3">Shows on both your profiles. The wall screen says when it's coming, never which year.</p>
-          <div className="flex flex-wrap gap-2 sm:col-span-3">
+          <p className="text-xs text-muted-foreground @lg:col-span-3">Shows on both your profiles. The wall screen says when it's coming, never which year.</p>
+          {pair[0] && pair[0] === pair[1] && <p className="text-xs font-medium text-destructive @lg:col-span-3">Pick two different people.</p>}
+          <div className="flex flex-wrap gap-2 @lg:col-span-3">
             <button type="submit" disabled={busy || !date || !pair[0] || !pair[1] || pair[0] === pair[1]}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground disabled:opacity-50">
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}Save
             </button>
-            <button type="button" disabled={busy} onClick={() => { setEditing(false); setError(""); }} className="min-h-11 rounded-xl border border-border px-4 text-sm font-bold hover:bg-muted">Cancel</button>
+            <button type="button" disabled={busy} onClick={() => { setEditing(false); setError(""); }} className="min-h-11 rounded-xl border-2 border-border px-5 text-sm font-bold text-foreground hover:bg-muted">Cancel</button>
             {data.date && (
               <button type="button" disabled={busy} onClick={() => void send({ date: null })} className="min-h-11 rounded-xl px-4 text-sm font-bold text-muted-foreground hover:bg-muted hover:text-foreground">Remove</button>
             )}
           </div>
-          {pair[0] && pair[0] === pair[1] && <p className="text-xs font-medium text-destructive sm:col-span-3">Pick two different people.</p>}
         </form>
       )}
       {error && <p className="mt-2 text-sm font-medium text-destructive" role="alert">{error}</p>}
