@@ -4,6 +4,8 @@ import { Pencil, Trash2, X, Check, Image, ChevronDown } from "lucide-react";
 import { useSubmitOnce } from "@/hooks/useSubmitOnce";
 import { ColorPicker, MANUAL_MEMBER_ROLES, MemberFormState, ROLES, Role } from "@/components/settings/SettingsShared";
 import { personStyle } from "@/lib/personColors";
+import { Link } from "wouter";
+import { settingsLink } from "@/lib/settingsLinks";
 
 // Settings → Family & people → family members: the add/edit form and a member card.
 
@@ -41,6 +43,13 @@ export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = 
           <ChevronDown className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground opacity-70" />
         </div>
         {lockAdultRole && <p className="mt-1.5 text-xs text-muted-foreground">This adult’s role is protected while their approved account is active.</p>}
+        {roleOptions === MANUAL_MEMBER_ROLES && (
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            Adding the other parent or another grown-up? Send them an{" "}
+            <Link href={settingsLink("family", "accounts")} className="font-bold text-primary underline">invite link</Link>{" "}
+            so they get their own sign-in.
+          </p>
+        )}
       </div>
       <div>
         <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Color</label>

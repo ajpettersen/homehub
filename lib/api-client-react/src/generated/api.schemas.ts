@@ -1450,6 +1450,8 @@ export interface GroceryRequest {
   memberId: string;
   memberName: string;
   text: string;
+  /** The item's grocery key (lowercase, plural folded); asks with the same key are the same item. */
+  itemKey: string;
   createdAt: string;
 }
 
@@ -1468,6 +1470,8 @@ export const GroceryRequestDecisionStatus = {
 export interface GroceryRequestDecision {
   id: string;
   status: GroceryRequestDecisionStatus;
+  /** How many other waiting asks for the same item were approved with this one. */
+  alsoApproved?: number;
 }
 
 export interface AdjustPointsInput {

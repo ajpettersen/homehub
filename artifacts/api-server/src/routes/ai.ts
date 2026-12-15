@@ -58,6 +58,7 @@ import { shortenRecipeSteps } from "../lib/recipeShortSteps";
 import { matchStoreByName } from "../lib/groceryItemKey";
 import { mealProfileContext } from "../lib/kitchenSetup";
 import { rememberStore, storeForNewItem } from "../lib/groceryStoreMemory";
+import { guessGroceryCategory } from "../lib/groceryCategoryGuess";
 import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 
 // ── Authorization helper ──────────────────────────────────────────────────────
@@ -79,7 +80,9 @@ async function requireAiScope(
   // getPropertyAuthorizationScope only returns approved (family/cleaner) profiles.
   const scope = await getPropertyAuthorizationScope(userId);
   if (!scope || scope.propertyIds.length === 0) {
-    res.status(403).json({ error: "No household property access" });
+    // `code` lets the app say what's missing instead of blaming the connection:
+    // an approved account whose household has no home yet, or no access at all.
+    res.status(403).json({ error: "No household property access", code: scope ? "no_home" : "no_access" });
     return null;
   }
   return scope;
@@ -2678,8 +2681,10 @@ async function executeAiAction(
 
     if (name === "add_grocery_item") {
       const itemName = cleanActionString(args.name, "name", 200);
-      const category = cleanActionString(args.category, "category", 30);
-      if (!(VALID_CATEGORIES as readonly string[]).includes(category)) throw new Error("Invalid grocery category");
+      const askedCategory = cleanActionString(args.category, "category", 30);
+      if (!(VALID_CATEGORIES as readonly string[]).includes(askedCategory)) throw new Error("Invalid grocery category");
+      // The model's "other" is a shrug: the built-in word list knows milk is dairy.
+      const category = askedCategory === "other" ? guessGroceryCategory(itemName) ?? "other" : askedCategory;
       const quantity = optionalActionString(args.quantity, 100);
       let list = resolveGroceryList(args, context);
       if (!list) {

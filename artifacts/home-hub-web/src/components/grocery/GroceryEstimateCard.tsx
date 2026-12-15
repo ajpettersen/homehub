@@ -59,13 +59,17 @@ export function GroceryEstimateCard({ listId, lines, signature, stores }: {
 
   const estimate = view.estimate;
   const stale = view.status === "stale";
+  // Nothing on the list could be priced: say so, never "About $0".
+  const nothingPriced = !!estimate && estimate.knownCount + estimate.guessedCount === 0;
 
   return (
     <section className="rounded-2xl border border-border/60 bg-card p-3.5" data-testid="grocery-estimate">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Estimated cost</p>
-          {estimate ? (
+          {nothingPriced ? (
+            <p className="mt-0.5 text-sm font-semibold text-foreground">Couldn&rsquo;t estimate this list yet</p>
+          ) : estimate ? (
             <p className="mt-0.5 text-xl font-bold text-foreground">{formatRange(estimate.lowCents, estimate.highCents)}</p>
           ) : (
             <p className="mt-0.5 text-sm font-medium text-muted-foreground">See roughly what this list will cost.</p>
@@ -84,7 +88,13 @@ export function GroceryEstimateCard({ listId, lines, signature, stores }: {
         )}
       </div>
 
-      {estimate && (
+      {nothingPriced && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          {stale ? "The list or your prices changed since then. " : ""}
+          None of these could be priced. Add a price or scan a receipt below and they&rsquo;ll count.
+        </p>
+      )}
+      {estimate && !nothingPriced && (
         <p className="mt-1 text-xs text-muted-foreground">
           {stale ? "The list or your prices changed since this estimate. " : ""}
           An estimate, not store prices: {estimate.knownCount} from your prices, {estimate.guessedCount} guessed
@@ -105,7 +115,7 @@ export function GroceryEstimateCard({ listId, lines, signature, stores }: {
 
       {open && (
         <div className="space-y-4 border-t border-border/60 pt-3">
-          {estimate && estimate.stores.length > 0 && (
+          {estimate && !nothingPriced && estimate.stores.length > 0 && (
             <ul className="space-y-1.5">
               {estimate.stores.map(store => (
                 <li key={store.storeId ?? "any"} className="flex items-baseline justify-between gap-3 text-sm">
@@ -117,7 +127,7 @@ export function GroceryEstimateCard({ listId, lines, signature, stores }: {
               ))}
             </ul>
           )}
-          {estimate && estimate.notIncluded.length > 0 && (
+          {estimate && !nothingPriced && estimate.notIncluded.length > 0 && (
             <p className="text-xs text-muted-foreground">
               Not included (no good guess): {estimate.notIncluded.join(", ")}. Add a price below to count {estimate.notIncluded.length === 1 ? "it" : "them"}.
             </p>
