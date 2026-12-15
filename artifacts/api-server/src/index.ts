@@ -6,6 +6,7 @@ import { startNotificationScheduler } from "./notifications";
 import { ensureWebPushSchema } from "./lib/webPush";
 import { startChatAttachmentFinalizer } from "./lib/chatAttachmentFinalizer";
 import { startThermostatAlertChecks } from "./lib/thermostatAlerts";
+import { startParentAlerts } from "./lib/parentAlerts";
 
 const rawPort = process.env["PORT"];
 
@@ -43,4 +44,6 @@ app.listen(port, async (err) => {
   startChatAttachmentFinalizer();
   // Reasons only (an error's name), never the error: it could carry provider or database text.
   startThermostatAlertChecks((what, name) => logger.warn({ reason: name ?? "unknown" }, what));
+  // Parents' phone alerts: kinds and counts only in the log, never what a push said.
+  startParentAlerts({ info: (data, message) => logger.info(data, message), warn: (data, message) => logger.warn(data, message) });
 });

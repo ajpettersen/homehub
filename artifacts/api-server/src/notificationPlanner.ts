@@ -22,7 +22,8 @@ export type DeliveryDescriptor = {
   householdId: number;
   recipient: string;
   channel: "expo" | "web";
-  kind: "chore" | "maintenance" | "todo" | "workout";
+  /** "parent.*": lib/parentAlerts.ts (connections, tablet heat, thermostats, doorbell, kids' asks). */
+  kind: "chore" | "maintenance" | "todo" | "workout" | `parent.${string}`;
   entityId: number;
   localDate: string;
 };
