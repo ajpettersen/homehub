@@ -258,7 +258,9 @@ a browser signed in to the app. Railway env vars:
     that's due shows only in its banner, never also as a row;
   - bottom: tiles sharing one row evenly; a lone tile sits under whichever
     column has room. Music only while something is playing; the thermostat;
-    no grocery tile (grocery asks live in Kids).
+    no grocery tile (grocery asks live in Kids). The message board's Notes
+    tile was removed 2026-12-15 (its backend and Settings stay);
+    `homeTileItems` keeps a `staticTile` slot for a future still, no-tap tile.
   The forecast card shows only when rain, snow or a big swing is coming.
   An empty day stretches Today across the width. Other tabs keep the slim
   `TopBar`. Nothing time-bound gets a permanent line any more: see pop-ups.
@@ -270,8 +272,8 @@ a browser signed in to the app. Railway env vars:
   its 5 minutes. What was shown is kept in localStorage until it has been
   gone 3 minutes, so a reload doesn't repeat it but an alert that clears and
   comes back pops up again. The bus/leave countdown is still the full-screen
-  `DepartureTakeover`. The old "now" strip (`lib/kioskHomeNow.ts`) keeps only
-  what to wear.
+  `DepartureTakeover`. The old "now" strip (`lib/kioskHomeNow.ts`) shows
+  nothing now (`HOME_NOW_SOURCES` is empty).
 - **Who each event is for** (`lib/calendarPeople.ts`, `lib/calendarPeopleService.ts`,
   migration 0065): a second AI pass (same model, batches of 40 from one
   calendar, 12 calls a day per household, 100 server-wide) reads the title,
@@ -311,7 +313,9 @@ a browser signed in to the app. Railway env vars:
 - `KIOSK_CALENDAR_ICS_URLS` / `KIOSK_LATITUDE` / `KIOSK_LONGITUDE` (optional,
   older) — used only until a parent sets calendars or a place in Settings.
 - **What to wear and the radar** (`lib/weatherWear.ts`, `lib/kioskRadar.ts`,
-  `components/kiosk/KioskRadar.tsx`). The summary's weather carries `wear`
+  `components/kiosk/KioskRadar.tsx`). "What to wear" is **not shown on the
+  wall screen** (removed 2026-12-15 from Home and the morning screen); `wear`
+  stays in the summary for Homie's spoken answer. The summary's weather carries `wear`
   (one line for the kids' hours, 7 am–4 pm, the forecast place's clock; from
   4 pm it's tomorrow's) and `radar` (rain or snow likely within 3 hours, wet
   now, or a thunderstorm within 6). Both are fixed rules with thresholds in
@@ -333,12 +337,37 @@ a browser signed in to the app. Railway env vars:
   household's morning one; no morning departure means no card). It shows
   today's lunch once per menu (a menu labelled with several kids, like
   "Holden/Brody/Daphne", once; a menu named for one kid on that kid's row),
-  each kid's recess weather ("Recess 11:30 · 30°, feels like 24°"), and what
-  to wear in its header. Recess times are per kid, up to two each
+  and each kid's recess weather ("Recess 11:30 · 30°, feels like 24°"). Recess times are per kid, up to two each
   (Settings → Calendar & weather, `kiosk_school_settings.kid_recesses`,
   migration 0099, `PUT /api/household/kiosk-school/kid-recesses`); a kid
   with none uses the household's older single recess time. Outside the
   window lunch is off Home (the Meals tab and voice still have it).
+- **School morning view** (`components/kiosk/KioskSchoolMorningView.tsx`,
+  `schoolMorningView.ts`, test `test/kiosk-school-morning-view.test.mjs`):
+  on school mornings it takes Home's place from the earlier of the kids'
+  first usable Hatch wake-up and Settings → Wall screen → School morning's
+  "Start N minutes before the bus" (15–180, counted from the first morning
+  departure; migration 0115 `start_lead_min`; null falls back to the older
+  `start_time`, else 60) until the **last morning departure leaves** (no
+  grace or 10:00 cap since 2026-12-15: the full-screen `DepartureTakeover`
+  already says "Now!", and a late kid's routine is still on Kids →
+  Routines). A split screen, one column per kid (`morningKids`: kids with a
+  morning routine or recess time, at most 4), under the countdown and the
+  weather now. Each column: the kid's morning routine steps (tick here;
+  "+N more" opens the steps), then that kid's reminders today (tap = the
+  existing reminder Done), late start / early release from the school
+  calendar, recess times with weather, breakfast and lunch (a menu named for
+  the kid, else a shared one). A column finishes on its own: "All done!"
+  once the routine and any reminder due before the bus are done, "On the
+  bus" once that kid's departure (`kidDeparture`) leaves. Tapping Home leaves
+  it; the School morning tile on Home brings it back.
+- **No cut-off text** there (owner, 2026-12-15): rows wrap to two lines; each
+  column measures itself and steps down (fewer steps behind "+N more" down
+  to 3, smaller type, then fewer rows), all columns wearing the smallest
+  type any needed. "…" is the last resort.
+- **Chores wait for the bus** (`choresWaitUntil`): on a school day Home's
+  Today card shows "After the bus" until the last morning departure; the
+  routine is the morning's list.
 - **School days** are decided in one place, `isSchoolDay`
   (`components/kiosk/KioskLunch.tsx`): a weekday, no all-day "no school" or
   break event on the family calendar, the school calendar's dates (below),
@@ -482,72 +511,49 @@ they print it on the home printer (`lib/coloringPages.ts`,
   browser, Print prints only the picture (a hidden frame). The tablet needs
   a Wi-Fi printer and Android's Default Print Service (Mopria) on.
 
-## News ticker (wall screen → Home)
+## Verse of the day (wall screen → the ticker strip)
 
-A one-line strip at the top of Home (first in the top band, above the "now"
-lines; 48 px, 44 compact, counted in `stripHeight` before Home draws). It crawls right to left as one
-looping line (owner's ask, 2026-12-14: "Can the ticker just be a scroll of all that news?"): one
-compositor transform (`lib/kioskTickerCrawl.ts`) at 40 px/s (30 in dark); a tap pauses it and opens a detail
-card; with reduced motion or a warm tablet it falls back to one line at a time, fading every 6 s. The crawl
-is the owner-approved exception to the wall screen's calm: nothing else moves or scrolls on its own. Tap for a detail
-card (`components/kiosk/KioskTicker.tsx`, `routes/kioskTicker.ts`,
-`lib/kioskTicker*.ts`, `lib/kioskTickerFeed.ts`, migration 0110 `kiosk_ticker_settings`). Approved by
-the owner (2026-12-14, "All of them"). Showing only. It renders nothing when
-there's nothing to say, or when the weather alert banner (same place, wins)
-passes `hidden` (then Home doesn't count its height). Settings → Wall screen → Ticker (admins): on/off, which
-kinds, teams, garbage night. Before 0110 it reads the defaults (on, Minnesota
-teams) and saving answers 503. Test: `test:kiosk-ticker`.
+The ticker strip at the top of Home carries one line: a Bible verse for the
+day (owner's ask, 2026-12-15; it replaced games, jokes, facts, countdowns and
+family news). `lib/kioskVerses.ts` is a built-in list of 414 short,
+kid-friendly verses **adapted from the public-domain World English Bible**,
+with "the LORD" for God's name (never "Yahweh"/"Yah"; PR #208), labelled by
+reference only ("Psalm 118:24"): changed text may not be called the World
+English Bible, so the screen never names it, and Settings says "adapted
+from". Never NIV/ESV or another copyrighted translation. The list is
+shuffled once; `lib/kioskVerse.ts` picks one by the household's local date
+(days since 1970 modulo the list), so no verse repeats within a year and
+nothing is fetched. `buildTicker` (`lib/kioskTickerFeed.ts`) returns just
+that line, or nothing when Settings → Wall screen → Verse of the day is off.
+It shows **mornings only** (`verseShowing` in
+`components/kiosk/schoolMorningView.ts`): from 4 AM until the last morning
+departure leaves, else until noon on a day with none; on Home and on the
+School morning view. A line that fits stands still; only a longer one crawls
+(`KioskTicker`, `lib/kioskTickerCrawl.ts`, 40 px/s, 30 in dark; a tap opens
+the detail card). It renders nothing when the weather alert banner (same
+place, wins) passes `hidden`. Migration 0110 `kiosk_ticker_settings`.
+`test:kiosk-ticker` checks the list (no repeat in 366 days, whole sentences,
+≤ 200 characters with the reference, no "Yahweh"/"Yah", never the
+translation's name on screen). The older sources (`kioskTicker.ts` helpers,
+`kioskTickerFun.ts`) are unused now and can be removed; their stored
+settings (kinds, garbage night) are kept but no longer shown. Never log a
+line.
 
-- The lines come in `GET /api/kiosk/summary` as `ticker: {items: [{id, kind,
-  icon, text, detail}]} | null` (no fetch of its own: Home paints once, in its
-  final layout; the summary waits 3 s for it, each source 2.5 s, and a slow
-  one is cached for the next summary): ready-made lines (200/240 characters, whole sentences or words, cleaned of markup and
-  links). At most one loop of: the household's games (at most 3, one line
-  each; before noon last night's finals, from noon today's games and finals,
-  a game on now always), one family thing (school news, garbage night, stars
-  just earned, or just added, most timely first), the nearest countdown, one
-  fact (odd days Wikipedia's on-this-day, else the hand-picked fact) and one
-  joke (`calmItems` in `lib/kioskTicker.ts`, owner's ask 2026-12-14: "slower
-  and has less stuff"). Sunset, first snow and the leaderboard no longer
-  show. Cached 30 s per household. Never log a line.
 - **Sports news** (School morning view header, `GET /api/kiosk/sports-news`,
   `lib/kioskSportsNews.ts`, `components/kiosk/KioskSportsNews.tsx`): ESPN's
   top five headlines (headline and description, words only) for up to three
-  of the ticker teams' leagues, in-season first. Same ESPN client and backoff
-  as the ticker, cached 20 minutes for every household, a word list then
-  moderation per headline (fails closed), ESPN+ skipped. Hidden when Sports
-  is off. Only on the morning screen (owner's ask 2026-12-14). Never log a
+  of the Settings teams' leagues, in-season first. ESPN's public site API,
+  server-fetched; 403/429/HTML/redirect backs off (1 min doubling to an
+  hour); never work around a block. Cached 20 minutes for every household, a
+  word list then moderation per headline (fails closed), ESPN+ skipped.
+  Shown **only once every morning routine is done** (a reward;
+  `allMorningRoutinesDone`), gated only by the Sports switch (`kinds.sports`),
+  not the verse's on/off. It **pops up** once a morning at that moment, when
+  there are headlines (remembered per day in localStorage), never over a
+  ringing timer, the PIN pad or a camera; the button stays for reopening.
+  Teams stay in that Settings section (default: the Minnesota teams).
+  `TICKER_ESPN_URL` points at a fake outside production. Never log a
   headline.
-- **Sports**: ESPN's public `site.api.espn.com/.../teams/<id>` (its
-  `nextEvent`: the live game, the next one or the last final), server-fetched,
-  cached per team for all households (1 min live, else 15). 403/429/HTML/
-  redirect backs every team off together (1 min doubling to an hour) and
-  shows no sports. Never work around a block. Teams are `{league, id}` from a
-  fixed league list; Settings lists a league's teams from ESPN. Default: the
-  Minnesota teams (not confirmed by the owner yet). `TICKER_ESPN_URL` points
-  at a fake outside production.
-- **School**: from the school calendars only (`loadSchoolCalendar`): late
-  start / early release / no school, today until 3 PM, tomorrow from noon, a
-  break said once. Researched 2026-12-14: Minnetonka's site (Finalsite) is
-  behind a Cloudflare challenge, the TV stations' closings lists are HTML
-  only, and there's no state feed, so same-day weather closings show only if
-  the district adds them to its calendar.
-- **Countdowns**: built-in holidays (30 days ahead), birthdays from
-  `family_members.birth_date`, parents and kids only (30), and `kiosk_countdowns` (120).
-- **Garbage night**: weekday plus none/weekly/every-other-week recycling
-  counted from a recycling day; from 3 PM the evening before.
-- **Stars**: positive chore/routine/adjustment points in the last 3 hours per
-  kid, plus a leaderboard of balances. **Just added**: how many unchecked grocery
-  items were added in the last 4 hours ("3 items added to the grocery list"):
-  a count only, never names (the owner's choice, 2026-12-14; the query reads
-  only times) and message-board notes (only when the
-  board is on).
-- **Fun**: a joke (setup; the punchline is the tap) and a fact from
-  hand-picked lists in `lib/kioskTickerFun.ts`, plus Wikipedia's on-this-day:
-  a broad word blocklist, then OpenAI moderation, failing closed; one fetch
-  a day for the server.
-- **Season**: sunset from the forecast; first snow of the season (forecast
-  snow today, first since 1 August, remembered in `first_snow_on`).
 
 ## Leaving & countdowns (wall screen → Home)
 
