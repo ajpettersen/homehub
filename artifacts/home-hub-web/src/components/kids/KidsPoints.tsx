@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { personStyle } from "@/lib/personColors";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetPoints, getGetPointsQueryKey,
@@ -22,6 +21,7 @@ import {
 } from "@workspace/api-client-react";
 import { AlertTriangle, Check, DollarSign, Gift, Minus, Pencil, Plus, Star, Trash2, Undo2, Wallet, X } from "lucide-react";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 // Kids → Points: each kid's balance and history, the rewards parents set up,
 // and requests kids made at the wall screen. Only parents change anything;
@@ -542,9 +542,7 @@ export function KidsPoints({ isParent, activeMemberId }: { isParent: boolean; ac
             <section key={kid.memberId} className="@container min-w-0 bg-card border-2 border-border p-4 lg:p-5 rounded-3xl shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0 flex-1 basis-36">
-                  <div className="w-12 h-12 shrink-0 rounded-full flex items-center justify-center font-bold text-lg shadow-sm" style={personStyle(kid.color)}>
-                    {kid.name.charAt(0)}
-                  </div>
+                  <PersonAvatar memberId={kid.memberId} name={kid.name} color={kid.color} label={kid.name.charAt(0)} className="w-12 h-12 shrink-0 font-bold text-lg shadow-sm" decorative />
                   <h3 className="font-bold text-foreground truncate">{isParent ? kid.name : "My Points"}</h3>
                 </div>
                 {isParent && (

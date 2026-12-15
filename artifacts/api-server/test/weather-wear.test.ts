@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { KioskWeather, KioskWeatherHour } from "../src/lib/kioskFeeds";
-import { clockWords, localNow, radarSuggested, wearAdvice, wearReply, withWearAndRadar } from "../src/lib/weatherWear";
+import { clockWords, localNow, radarSuggested, wearAdvice, wearReply, withRadar } from "../src/lib/weatherWear";
 import { parseVoiceCommand } from "../src/lib/voiceCommands";
 
 const TODAY = "2026-12-14";
@@ -86,11 +86,12 @@ const weather: KioskWeather = {
   utcOffsetSeconds: -6 * 3600,
 };
 const at = Date.parse(`${TODAY}T13:30:00Z`); // 7:30 am at -6
-const shaped = withWearAndRadar(weather, at);
-assert.deepEqual(shaped.wear, { line: "Winter coat, hat, gloves and boots — snow by 2 pm", day: "today" });
+const shaped = withRadar(weather, at);
+assert.deepEqual(wearAdvice(weather.hourly!, `${TODAY}T07:30`), { line: "Winter coat, hat, gloves and boots — snow by 2 pm", day: "today" });
+assert.ok(!("wear" in shaped), "the summary no longer carries what to wear");
 assert.equal(shaped.radar, false, "snow at 2 pm is more than 3 hours from 7:30");
-assert.equal(withWearAndRadar(weather, Date.parse(`${TODAY}T18:30:00Z`)).radar, true, "12:30: snow within the hour");
-assert.deepEqual(withWearAndRadar({ ...weather, utcOffsetSeconds: undefined }).wear, null, "an older cached forecast: nothing");
+assert.equal(withRadar(weather, Date.parse(`${TODAY}T18:30:00Z`)).radar, true, "12:30: snow within the hour");
+assert.equal(withRadar({ ...weather, utcOffsetSeconds: undefined }).radar, false, "an older cached forecast: nothing");
 
 // --- Voice ---
 assert.equal(wearReply(weather, undefined, at), "For today: winter coat, hat, gloves and boots. Expect snow by 2 pm.");

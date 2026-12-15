@@ -4,6 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Flame, PartyPopper, Undo2, X } from "
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { routineIcon } from "./routineIcons";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 // Kids' routines on the wall screen (set up in Settings → Kids' routines).
 // Kids → Routines shows one card per kid's routine that's open now (not
@@ -117,10 +118,9 @@ export function openRoutinesLeft(routines: KioskRoutine[], now: Date): number {
 }
 
 function KidDot({ name, color, size = 40 }: { name: string; color: string | null; size?: number }) {
+  // The kid's photo in their colour ring when a parent added one (found by name), else their letter.
   return (
-    <span className="flex shrink-0 items-center justify-center rounded-full font-semibold text-white" style={{ width: size, height: size, background: color ?? "#64748b", fontSize: size * 0.45 }} aria-hidden="true">
-      {name.charAt(0).toUpperCase()}
-    </span>
+    <PersonAvatar name={name} color={color ?? "#64748b"} label={name.charAt(0).toUpperCase()} className="shrink-0 font-semibold" style={{ width: size, height: size, fontSize: size * 0.45 }} decorative />
   );
 }
 

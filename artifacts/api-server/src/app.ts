@@ -66,9 +66,13 @@ app.use(cors({
 app.use("/api/kiosk/client-error", express.json({ limit: CLIENT_ERROR_BODY_LIMIT }));
 // The tablet's battery report is three numbers: 1 KB is plenty.
 app.use("/api/kiosk/tablet-battery", express.json({ limit: "1kb" }));
+// A member's photo is one 256 px crop (at most 200 KB, base64 in JSON), so it
+// never gets the 15 MB below (routes/memberAvatars.ts checks it again).
+const AVATAR_UPLOAD = /^\/api\/family-members\/[^/]+\/avatar\/?$/i;
+app.put(AVATAR_UPLOAD, express.json({ limit: "300kb" }));
 // Too big for that limit: a bare 413, matched the same way as the parser
 // (any case, trailing slash), so nothing reaches Express's default handler.
-app.use(["/api/kiosk/client-error", "/api/kiosk/tablet-battery"], (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+app.use(["/api/kiosk/client-error", "/api/kiosk/tablet-battery", AVATAR_UPLOAD], (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   if ((err as { type?: string } | null)?.type === "entity.too.large") {
     res.status(413).end();
     return;

@@ -23,7 +23,8 @@ import { screenBoard } from "./kioskNotes";
 import { kioskPoints } from "./chorePoints";
 import { kioskRoutines } from "./kidRoutines";
 import { loadHatchAccount } from "./hatchCredentials";
-import { getHatchSnapshot } from "./hatchClient";
+import { getHatchSnapshot, hatchFailuresOnly } from "./hatchClient";
+import { logger } from "./logger";
 import { houseProjectsForVoice } from "./houseProjects";
 import { getTabletHeat } from "./tabletHeatStore";
 import { formatTabletHeat } from "./tabletHeat";
@@ -178,7 +179,7 @@ async function cabinStays(scope: KioskScope, today: string) {
 async function hatchAlarms(scope: KioskScope) {
   const found = await loadHatchAccount(scope.householdId).catch(() => null);
   if (!found) return formatHatchAlarms(null);
-  const snapshot = await within(getHatchSnapshot(found.account), HATCH_WAIT_MS, null).catch(() => null);
+  const snapshot = await within(getHatchSnapshot(found.account, hatchFailuresOnly(logger)), HATCH_WAIT_MS, null).catch(() => null);
   if (!snapshot) return formatHatchAlarms("unavailable");
   return formatHatchAlarms(snapshot.devices.map(device => ({
     name: device.name,

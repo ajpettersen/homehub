@@ -4,7 +4,7 @@ import App from './App';
 
 import './index.css';
 import { applyTheme, cachedThemeId } from './lib/themes';
-import { reloadForNewBuild } from './lib/lazyPage';
+import { preloadingQuietly, reloadForNewBuild } from './lib/lazyPage';
 import { startWallAppBridge } from './lib/wallAppBridge';
 import { startWallAppCorner } from './lib/wallAppCorner';
 import { startWallAppNight } from './lib/wallAppNight';
@@ -32,7 +32,9 @@ if (startupUrl.searchParams.has(CACHE_BUSTER_PARAM)) {
 
 // A chunk's own imports failed to preload (an old tab after a deploy): reload
 // once instead of failing (lib/lazyPage.ts); a second failure shows a Reload button.
+// Not for the signed-in app's background prefetch of other pages (SignedInApp.tsx): that just tries again when opened.
 window.addEventListener("vite:preloadError", event => {
+  if (preloadingQuietly()) return;
   if (reloadForNewBuild()) event.preventDefault();
 });
 

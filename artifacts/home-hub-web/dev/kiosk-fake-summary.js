@@ -268,8 +268,6 @@
       isDay: h >= 7 && h < 17,
       snowDepthIn: 3,
     })));
-    // What to wear (the server's rules send it as weather.wear; the school morning card and the "now" strip show it).
-    weather.wear = { line: "Winter coat, hat and gloves — snow at recess", day: "today" };
     // window.__kioskFakeSky = "clear": a calm, dry day with little swing (Home folds the forecast away after recess).
     if (window.__kioskFakeSky === "clear") {
       for (const hour of weather.hourly) { hour.code = hour.isDay ? 1 : 0; hour.tempF = 30 + Math.round(Math.min(6, Math.abs(12 - Number(hour.time.slice(11, 13))) / 2)); hour.feelsLikeF = hour.tempF - 6; }

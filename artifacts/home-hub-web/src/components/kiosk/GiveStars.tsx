@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Delete, Loader2, Lock, Minus, Plus, Star, X } from "lucide-react";
-import { personStyle } from "@/lib/personColors";
-import { useDotLabel } from "./personDots";
+import { KioskAvatar } from "./KioskAvatar";
 import type { KioskPointsKid } from "./KioskPoints";
 
 // "Give stars": a parent gives a kid a few points at the wall screen, behind
@@ -167,11 +166,10 @@ function PinStep({ compact, message: initial, onUnlocked }: { compact: boolean; 
 }
 
 function KidChoice({ kid, picked, onPick }: { kid: KioskPointsKid; picked: boolean; onPick: () => void }) {
-  const label = useDotLabel(kid.name, kid.initials);
   return (
     <button type="button" onClick={onPick} aria-pressed={picked} aria-label={kid.name}
       className={`flex h-16 min-w-0 items-center gap-3 rounded-full border-2 px-2 pr-4 text-lg font-semibold ${picked ? "border-primary bg-primary/10" : "border-border bg-background active:bg-muted"}`}>
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-semibold" style={personStyle(kid.color)} aria-hidden="true">{label}</span>
+      <KioskAvatar memberId={kid.memberId} name={kid.name} initials={kid.initials} color={kid.color} className="h-11 w-11 text-sm font-semibold" />
       <span className="min-w-0 truncate">{kid.name}</span>
     </button>
   );

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Backpack, Bell, Bus, Check, ChevronRight, Clock, Coffee, House, PartyPopper, Sandwich, Sun } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
+import { PersonAvatar } from "@/components/PersonAvatar";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { SportsNewsButton } from "./KioskSportsNews";
 import { RoutineSteps, type KioskRoutine, type KioskRoutines } from "./KioskRoutines";
@@ -374,9 +375,7 @@ function KidColumn({ name, color, routine, info, state, sharedTier, onTier, room
   return (
     <section className={`flex max-h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[1.75rem] ${compact ? "px-4 py-2" : "px-5 py-3"} ${glass} ${gone ? "opacity-70" : ""}`} aria-label={`${name}'s morning`}>
       <div className="flex min-w-0 shrink-0 items-center gap-3" style={{ height: size.colHead }}>
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-base font-semibold" style={personStyle(color)} aria-hidden>
-          {name.charAt(0).toUpperCase()}
-        </span>
+        <PersonAvatar name={name} color={color} label={name.charAt(0).toUpperCase()} className="h-9 w-9 shrink-0 text-base font-semibold" decorative />
         <span className="min-w-0 flex-1">
           <span className={`block truncate font-semibold ${head}`}>{name}</span>
           {routine && (

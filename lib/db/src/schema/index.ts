@@ -86,3 +86,4 @@ export * from "./kioskNightDim";
 export * from "./workoutHealth";
 export * from "./kidPictures";
 export * from "./householdAnniversaries";
+export * from "./memberAvatars";

@@ -29,7 +29,7 @@ import {
 import { MaintenanceSuggestions } from "@/pages/Maintenance";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { CATEGORIES, NewPropertyFormState, PropertyFormState, TaskFormState, dateFromToday, defaultTaskForm, getCat } from "@/components/settings/SettingsShared";
-import { personStyle } from "@/lib/personColors";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 // Settings → Home → Properties: each home and its recurring maintenance.
 
@@ -323,13 +323,7 @@ export function PropertyTasksSection({ property, onGoToTasks }: { property: any;
             </div>
             <span className="text-sm font-medium flex-1 min-w-0 truncate">{task.title}</span>
             {task.assigneeName && (
-              <span
-                title={`Assigned to ${task.assigneeName}`}
-                className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0"
-                style={personStyle(task.assigneeColor)}
-              >
-                {task.assigneeName.charAt(0).toUpperCase()}
-              </span>
+              <PersonAvatar name={task.assigneeName} color={task.assigneeColor} title={`Assigned to ${task.assigneeName}`} className="w-5 h-5 text-[10px] font-bold shrink-0" decorative />
             )}
             <span className="text-xs text-muted-foreground shrink-0 flex items-center gap-1">
               {task.scheduleType === "one-time" ? (

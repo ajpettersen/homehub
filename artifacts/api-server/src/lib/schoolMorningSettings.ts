@@ -1,7 +1,8 @@
 import { db, kioskSchoolMorningSettingsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { isMissingTable, sqlState } from "./dbErrors";
-import { getHatchSnapshot } from "./hatchClient";
+import { getHatchSnapshot, hatchFailuresOnly } from "./hatchClient";
+import { logger } from "./logger";
 import { loadHatchAccount } from "./hatchCredentials";
 import { SCHOOL_MORNING_DEFAULTS, earliestKidWake, parseSchoolMorningSettings, type SchoolMorningSettings } from "./schoolMorningRules";
 
@@ -83,7 +84,7 @@ export async function hatchWakeToday(householdId: number, today: string): Promis
   if (failedAt !== undefined && Date.now() - failedAt < WAKE_FAILURE_HOLD_MS) return null;
   const found = await loadHatchAccount(householdId);
   if (!found) return null;
-  const loading = getHatchSnapshot(found.account, undefined, { freshMs: WAKE_FRESH_MS })
+  const loading = getHatchSnapshot(found.account, hatchFailuresOnly(logger), { freshMs: WAKE_FRESH_MS })
     .then(snapshot => {
       // Null: Hatch refused or couldn't be reached and nothing is cached. Hold off, as the login back-off does.
       if (snapshot) wakeFailures.delete(householdId); else wakeFailures.set(householdId, Date.now());

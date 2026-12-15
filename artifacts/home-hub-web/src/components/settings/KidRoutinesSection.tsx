@@ -3,8 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, Flame, ListOrdered, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { personStyle } from "@/lib/personColors";
 import { ROUTINE_ICON_KEYS, ROUTINE_ICON_SET, routineIcon } from "@/components/kiosk/routineIcons";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 // Settings → Kids' routines: morning, after school and bedtime routines per
 // kid, shown on the wall screen one step at a time while the window is open.
@@ -151,9 +151,7 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
             const kid = kidById.get(routine.memberId);
             return (
               <li key={routine.id} className="flex items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold" style={personStyle(kid?.color)}>
-                  {kid ? kid.name.charAt(0) : "?"}
-                </span>
+                <PersonAvatar memberId={kid?.id} name={kid?.name ?? "?"} color={kid?.color} label={kid ? kid.name.charAt(0) : "?"} lettersOnly={!kid} className="h-8 w-8 shrink-0 text-xs font-bold" decorative />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-semibold text-foreground">{routine.name}{kid ? ` · ${kid.name}` : ""}</p>
                   <p className="text-xs text-muted-foreground">

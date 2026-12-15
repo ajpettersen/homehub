@@ -36,7 +36,7 @@ import {
 import { TooManyScreens } from "../lib/kioskScreens";
 import { getKioskWeather } from "../lib/kioskFeeds";
 import { getWeatherAlerts } from "../lib/weatherAlerts";
-import { withWearAndRadar } from "../lib/weatherWear";
+import { withRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getSchoolSettings, getScreenBreakfasts, getScreenLunches, recessTimesFor } from "../lib/schoolLunch";
@@ -391,8 +391,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       today,
       weekStart,
       weekEnd,
-      // Plus what to wear (7 am–4 pm) and whether to offer the radar (lib/weatherWear.ts).
-      weather: weather ? withWearAndRadar(weather) : null,
+      // Plus whether to offer the radar (lib/weatherWear.ts). What to wear is Homie's only, not sent here.
+      weather: weather ? withRadar(weather) : null,
       // One-line news ticker on Home (components/kiosk/KioskTicker.tsx): ready-made short lines, or null.
       ticker: await ticker,
       // Active weather alerts, most serious first ("breaking news" on Home); null = none set up or couldn't read.

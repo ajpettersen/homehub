@@ -2,9 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { createPortal } from "react-dom";
 import { AlertCircle, BellPlus, Check, ChevronLeft, Ellipsis, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
-import { personStyle } from "@/lib/personColors";
 import { usePointsLineRoom } from "./KioskPoints";
-import { useDotLabel } from "./personDots";
+import { KioskAvatar } from "./KioskAvatar";
 
 // Things a kid adds at the wall screen: their own reminder for a day in the
 // coming week, and a grocery request a parent approves in the app before it joins
@@ -101,12 +100,7 @@ function FailedNote({ item, iconOnly }: { item: OutboxItem; iconOnly: boolean })
 
 function KidDot({ kid, size }: { kid: KioskKid; size: string }) {
   // Two letters when another kid shares the initial (personDots.ts); the text colour that reads on theirs.
-  const label = useDotLabel(kid.name, kid.initials);
-  return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size}`} style={personStyle(kid.color)} aria-hidden="true">
-      {label}
-    </span>
-  );
+  return <KioskAvatar memberId={kid.id} name={kid.name} initials={kid.initials} color={kid.color} className={`font-semibold ${size}`} />;
 }
 
 /**
