@@ -377,7 +377,7 @@ export function pickAsker<T extends { id: number; name: string }>(members: T[], 
 }
 
 export function groceryAskReply(item: string, name: string | null): string {
-  if (!name) return `Added ${item} to the grocery asks.`;
+  if (!name) return `Okay, I asked a parent to add ${item}.`;
   return `Okay, I asked a parent to add ${item} for ${name}.`;
 }
 

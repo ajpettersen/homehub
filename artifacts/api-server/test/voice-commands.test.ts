@@ -220,7 +220,7 @@ expectType("remove milk from the grocery list", "refused");
 expectType("we need milk", "not_understood");
 
 check("a grocery ask with no name is filed as from the wall screen", () => {
-  assert.equal(groceryAskReply("Milk", null), "Added Milk to the grocery asks.");
+  assert.equal(groceryAskReply("Milk", null), "Okay, I asked a parent to add Milk.");
   assert.equal(groceryAskReply("Takis", "Holden"), "Okay, I asked a parent to add Takis for Holden.");
 });
 

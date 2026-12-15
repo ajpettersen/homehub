@@ -30,7 +30,9 @@ for (const dir of ["routes", "lib"]) {
       for (const line of imports) {
         assert.ok(/^import \{ kioskThermostats \} from "\.\.?\/(lib\/)?thermostatAlerts";$/.test(line) || /from "\.\.?\/(lib\/)?voiceThermostats";$/.test(line) || /^import type /.test(line), `${dir}/${file}: ${line}`);
       }
-      assert.ok(!/\b(getThermostats|changeThermostat|cachedThermostatEntries|ecobee|honeywell|resideo)\b/i.test(text.replace(/\/\/.*$/gm, "")), `${dir}/${file} reads only the cached glance`);
+      const code = text.replace(/^\s*\/\/.*$/gm, "");
+      assert.ok(!/\b(getThermostats|changeThermostat|cachedThermostatEntries|refreshThermostatEntries|checkHousehold|runThermostatChecks|forgetThermostatCache|ecobee|honeywell|resideo)\b/i.test(code), `${dir}/${file} reads only the cached glance`);
+      assert.ok(!/import\([^)]*thermostat/i.test(code), `${dir}/${file}: no dynamic thermostat imports`);
       continue;
     }
     assert.ok(!/thermostat/i.test(text), `${dir}/${file} must not reach thermostats`);
