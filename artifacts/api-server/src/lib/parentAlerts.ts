@@ -56,7 +56,7 @@ import {
   type PlannedAlert,
 } from "./parentAlertRules";
 
-/** Missing table (42P01) or column (42703): migration 0117 hasn't been applied. */
+/** Missing table (42P01) or column (42703): migration 0121 hasn't been applied. */
 export function needsMigration(err: unknown): boolean {
   const code = (err as { code?: string; cause?: { code?: string } } | null)?.code
     ?? (err as { cause?: { code?: string } } | null)?.cause?.code;
@@ -153,7 +153,7 @@ async function parentDevices(now: Date): Promise<{ devices: ParentDevice[]; zone
   try {
     settings = await db.select().from(parentAlertSettingsTable).where(inArray(parentAlertSettingsTable.householdId, householdIds));
   } catch (err) {
-    // Before 0117: everyone on the defaults.
+    // Before 0121: everyone on the defaults.
     if (!needsMigration(err)) throw err;
   }
   const byMember = new Map(settings.map(row => [`${row.householdId}:${row.memberId}`, row]));

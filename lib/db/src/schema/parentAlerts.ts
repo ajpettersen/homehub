@@ -2,7 +2,7 @@ import { boolean, integer, pgTable, primaryKey, text, timestamp } from "drizzle-
 import { familyMembersTable } from "./familyMembers";
 import { householdsTable } from "./households";
 
-/** A parent's own phone alerts: a switch per kind and quiet hours (migration 0117). No row = defaults. */
+/** A parent's own phone alerts: a switch per kind and quiet hours (migration 0121). No row = defaults. */
 export const parentAlertSettingsTable = pgTable("parent_alert_settings", {
   householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
   memberId: integer("member_id").notNull().references(() => familyMembersTable.id, { onDelete: "cascade" }),

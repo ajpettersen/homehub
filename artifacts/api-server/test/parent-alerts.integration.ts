@@ -1,7 +1,7 @@
 // Parents' phone alerts against the dev database (lib/parentAlerts.ts): who
 // is a recipient (parents only), what each one is planned, and that nothing
 // is planned twice once sent. Nothing is pushed: the test plans, then records
-// deliveries itself. Needs migrations 0087, 0103 and 0117 and the dev
+// deliveries itself. Needs migrations 0087, 0103 and 0121 and the dev
 // DATABASE_URL; everything it makes is removed at the end.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
