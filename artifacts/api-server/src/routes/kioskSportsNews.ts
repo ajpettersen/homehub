@@ -7,8 +7,11 @@ import { followedGames } from "../lib/kioskTickerSports";
 
 // GET /api/kiosk/sports-news: the School morning screen's "Sports news" card
 // (lib/kioskSportsNews.ts). Read-only, the kitchen screen only, words only.
-// Follows Settings → Wall screen → Ticker: its teams pick the leagues, and
-// with the ticker or its Sports switched off there's no card. Never log a headline.
+// Settings → Wall screen → Ticker keeps its teams and its Sports news switch:
+// the teams pick the leagues, and with Sports news off there's no card. Since the
+// ticker became the verse of the day (2026-12-15) its own on/off no longer
+// touches this. The screen shows the button only once every morning routine is
+// done. Never log a headline.
 
 const router = Router();
 
@@ -16,7 +19,7 @@ router.get("/kiosk/sports-news", requireKioskPairing, async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
     const { settings } = await getTickerSettings(getKioskScope(res).householdId);
-    if (!settings.enabled || settings.kinds.sports === false) {
+    if (settings.kinds.sports === false) {
       res.json({ available: false, items: [] });
       return;
     }

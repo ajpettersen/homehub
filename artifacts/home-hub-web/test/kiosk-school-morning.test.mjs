@@ -13,7 +13,7 @@ const base = {
   schoolDay: true, today, now: at("08:00"), kids,
   kidRecesses: [{ name: "Holden", color: null, times: ["12:15"] }, { name: "Brody", color: null, times: ["11:30", "13:30"] }],
   lunches: [lunch("Holden/Brody/Daphne", ["Beef Sambusa", "Cheez Dippin' Bitez"])],
-  departures: [bus], hourly, wear: { line: "Winter coat, hat and gloves — 22° this morning", day: "today" },
+  departures: [bus], hourly,
 };
 
 // The window: an hour before the bus until it leaves.
@@ -46,7 +46,7 @@ assert.deepEqual(card.rows[0].entrees, ["Beef Sambusa", "Cheez Dippin' Bitez"]);
 assert.equal(card.rows[2].entrees, null, "a shared lunch isn't repeated on each row");
 assert.equal(recessText(card.rows[1].recess), "Recess 12:15 · 32°");
 assert.equal(recessText(card.rows[2].recess), "Recess 11:30 · 32° · 1:30 · 34°", "feels like only when it differs, and on the first recess");
-assert.equal(card.wear, "Winter coat, hat and gloves");
+assert.equal("wear" in card, false); // what to wear left the wall screen (2026-12-15)
 
 // Outside the window, on a non-school day, or with no departure: no card.
 assert.equal(schoolMorning({ ...base, now: at("07:30") }), null);

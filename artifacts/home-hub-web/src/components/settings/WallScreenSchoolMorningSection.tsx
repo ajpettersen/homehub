@@ -1,21 +1,31 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 
-interface SchoolMorningSettings { enabled: boolean; startTime: string | null }
+interface SchoolMorningSettings { enabled: boolean; startTime: string | null; startLeadMin: number | null }
 
 function settingsFrom(value: unknown): SchoolMorningSettings {
   const found = value as Partial<SchoolMorningSettings> | null;
   return {
     enabled: found?.enabled !== false,
     startTime: typeof found?.startTime === "string" ? found.startTime : null,
+    startLeadMin: typeof found?.startLeadMin === "number" ? found.startLeadMin : null,
   };
 }
+
+/** The choices: 15 minutes to 3 hours before the bus (the server takes any 5-minute step in that range). */
+const LEADS = [15, 30, 45, 60, 75, 90, 105, 120, 150, 180];
+const DEFAULT_LEAD = 60;
+const leadLabel = (minutes: number) => minutes < 60 ? `${minutes} minutes`
+  : minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? "" : "s"}` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+const clock = (time: string) => { const [hour, minute] = time.split(":").map(Number); return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`; };
 
 /**
  * Settings → Wall screen → School morning: on school days the wall screen
  * swaps Home for one School morning screen (routines, breakfast and lunch,
- * weather now and at recess, a countdown to the bus). Starts with the kids'
- * first Hatch wake-up, else the time set here, else an hour before the bus.
+ * weather now and at recess, a countdown to the bus). Starts a set number of
+ * minutes before the first morning departure (default 60; owner's ask,
+ * 2026-12-15), or at the kids' first Hatch wake-up if that's earlier. An older
+ * clock-time start (startTime) is kept, and used only until minutes are picked.
  * Each change saves straight away.
  */
 export function WallScreenSchoolMorningSection() {
@@ -72,9 +82,8 @@ export function WallScreenSchoolMorningSection() {
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
         On school days the wall screen swaps Home for one School morning screen: each kid's morning routine to tick off, breakfast
-        and lunch at school, the weather now and at recess, and a big countdown to the bus. It starts when the first kid's Hatch
-        wakes them, and goes back to Home 10 minutes after the bus (10:00 at the latest). Tapping Home leaves it for the day; a
-        School morning tile on Home brings it back.
+        and lunch at school, the weather now and at recess, and a big countdown to the bus. It goes back to Home when the last
+        morning bus leaves. Tapping Home leaves it for the day; a School morning tile on Home brings it back.
       </p>
 
       <label className="flex items-center gap-3 text-sm font-semibold">
@@ -84,21 +93,22 @@ export function WallScreenSchoolMorningSection() {
       </label>
 
       <div className="space-y-2">
-        <label htmlFor="school-morning-start" className="block text-sm font-bold">Start time without a Hatch wake-up</label>
-        <div className="flex flex-wrap items-center gap-3">
-          <input id="school-morning-start" type="time" className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm"
-            value={settings.startTime ?? ""} disabled={busy || !settings.enabled}
-            onChange={event => void save({ ...settings, startTime: event.target.value || null })} />
-          {settings.startTime && (
-            <button type="button" disabled={busy || !settings.enabled} onClick={() => void save({ ...settings, startTime: null })}
-              className="min-h-11 rounded-lg border border-border px-4 text-sm font-semibold text-muted-foreground hover:bg-muted disabled:opacity-70">
-              Clear
-            </button>
-          )}
+        <label htmlFor="school-morning-lead" className="block text-sm font-bold">Start before the bus</label>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          Start
+          <select id="school-morning-lead" className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm"
+            value={settings.startLeadMin ?? (settings.startTime ? "" : DEFAULT_LEAD)} disabled={busy || !settings.enabled}
+            onChange={event => { const minutes = Number(event.target.value); if (minutes) void save({ ...settings, startLeadMin: minutes }); }}>
+            {settings.startLeadMin === null && settings.startTime && <option value="">at {clock(settings.startTime)}</option>}
+            {[...new Set([...LEADS, ...(settings.startLeadMin ? [settings.startLeadMin] : [])])].sort((x, y) => x - y)
+              .map(minutes => <option key={minutes} value={minutes}>{leadLabel(minutes)}</option>)}
+          </select>
+          before the bus
         </div>
         <p className="text-xs text-muted-foreground">
-          Used when Hatch isn't connected or no Hatch Rest has a wake-up today. Empty: an hour before the first morning departure
-          (Leaving &amp; countdowns). Without a morning departure there's no School morning.
+          Counted from the first morning departure (Calendar → Leaving for school). If a kid's Hatch wake-up comes earlier, it starts
+          then. Without a morning departure there's no School morning.
+          {settings.startLeadMin === null && settings.startTime && ` For now it starts at ${clock(settings.startTime)}, the older setting, until you pick a number of minutes.`}
         </p>
       </div>
       {busy && <Loader2 className="h-4 w-4 animate-spin text-primary" />}

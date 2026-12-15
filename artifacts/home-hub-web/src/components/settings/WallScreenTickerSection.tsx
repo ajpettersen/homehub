@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
 
-// Settings → Wall screen → Ticker: the one-line strip that shows scores,
-// school news, countdowns, garbage night and the like, one line at a time.
-// Each change saves straight away. The server has the same lists
-// (lib/kioskTicker.ts on the api server).
+// Settings → Wall screen → Ticker. Since 2026-12-15 the ticker shows only the
+// Bible verse of the day, mornings only, so this is its on/off, plus the teams
+// and switch for the School morning screen's Sports news (which shows once
+// every morning routine is done). The older kinds and garbage night are still
+// stored, but nothing shows them. Each change saves straight away. The server
+// has the same lists (lib/kioskTicker.ts on the api server).
 
 interface Team { league: string; id: string; name: string }
 interface League { id: string; label: string }
@@ -16,24 +18,6 @@ interface TickerSettings {
   recycling: "none" | "weekly" | "biweekly";
   recyclingStart: string | null;
 }
-
-// The calm mix (2026-12-14): today's games, one countdown, one fact, one joke, and one family thing.
-const KINDS: Array<[string, string]> = [
-  ["sports", "Sports"],
-  ["countdowns", "Countdowns & birthdays"],
-  ["fun", "Fun fact"],
-  ["joke", "Joke of the day"],
-];
-
-/** Family things: at most one shows at a time, the most timely. */
-const FAMILY_KINDS: Array<[string, string]> = [
-  ["school", "School days off"],
-  ["trash", "Garbage night"],
-  ["stars", "Kids' stars"],
-  ["family", "Just added (groceries, notes)"],
-];
-
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 const MINNESOTA: Team[] = [
   { league: "nfl", id: "16", name: "Minnesota Vikings" },
@@ -145,8 +129,7 @@ export function WallScreenTickerSection() {
 
   const leagueLabel = (id: string) => leagues.find(entry => entry.id === id)?.label ?? id;
   const chip = (active: boolean) => `min-h-11 rounded-lg border px-3 text-sm font-semibold transition-colors disabled:opacity-70 ${active ? "border-primary/50 bg-primary/10 text-foreground" : "border-border bg-background text-muted-foreground hover:bg-muted"}`;
-  const sportsOn = settings.enabled && settings.kinds.sports !== false;
-  const trashOn = settings.enabled && settings.kinds.trash !== false;
+  const sportsOn = settings.kinds.sports !== false;
   const addTeam = () => {
     const picked = teams?.find(team => team.id === teamId);
     if (!picked || settings.teams.some(team => team.league === league && team.id === picked.id)) return;
@@ -155,47 +138,30 @@ export function WallScreenTickerSection() {
     setLeague("");
   };
 
-  const kindSwitch = (kind: string, label: string) => {
-    const on = settings.kinds[kind] !== false;
-    return (
-      <button key={kind} type="button" role="switch" aria-checked={on} disabled={busy}
-        onClick={() => void save({ ...settings, kinds: { ...settings.kinds, [kind]: !on } })} className={chip(on)}>
-        {label}
-      </button>
-    );
-  };
-
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
-        A slow one-line strip across the top of the wall screen's Home, with a few things at a time: today's games (last night's
-        scores in the morning), the next countdown, a fun fact, a joke and one family thing. Tap it there to read more. It hides
-        itself when there's nothing to say and while a weather alert is up.
+        One line across the top of the wall screen in the morning: a Bible verse for the day (World English Bible), a new
+        one each day. It shows on Home and the School morning screen until the bus leaves (noon with no bus that day), and
+        steps aside while a weather alert is up.
       </p>
 
       <label className="flex items-center gap-3 text-sm font-semibold">
         <input type="checkbox" className="h-5 w-5 accent-primary" checked={settings.enabled} disabled={busy}
           onChange={event => void save({ ...settings, enabled: event.target.checked })} />
-        Show the ticker on the wall screen
+        Show the verse of the day
       </label>
 
-      {settings.enabled && (
-        <div className="space-y-2">
-          <p className="text-sm font-bold">What it shows</p>
-          <div className="flex flex-wrap gap-2">
-            {KINDS.map(([kind, label]) => kindSwitch(kind, label))}
-          </div>
-          <p className="pt-1 text-sm font-bold">Family things <span className="font-normal text-muted-foreground">(one at a time)</span></p>
-          <div className="flex flex-wrap gap-2">
-            {FAMILY_KINDS.map(([kind, label]) => kindSwitch(kind, label))}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Countdowns include holidays, birthdays from Family, and the countdowns you add yourself. School days off come
-            from the school calendars in Calendar &amp; weather. Sports also gives the School morning screen its Sports
-            news button (ESPN's top headlines for your teams' leagues).
-          </p>
-        </div>
-      )}
+      <div className="space-y-2">
+        <label className="flex items-center gap-3 text-sm font-semibold">
+          <input type="checkbox" className="h-5 w-5 accent-primary" checked={sportsOn} disabled={busy}
+            onChange={event => void save({ ...settings, kinds: { ...settings.kinds, sports: event.target.checked } })} />
+          Sports news on the School morning screen
+        </label>
+        <p className="text-xs text-muted-foreground">
+          A button with ESPN's top five headlines for your teams' leagues. It appears once every kid's morning routine is done.
+        </p>
+      </div>
 
       {sportsOn && (
         <div className="space-y-2">
@@ -243,52 +209,7 @@ export function WallScreenTickerSection() {
               </button>
             </div>
           )}
-          <p className="text-xs text-muted-foreground">Up to 12. Start times for the coming week, live scores and finals, from ESPN.</p>
-        </div>
-      )}
-
-      {trashOn && (
-        <div className="space-y-2">
-          <p className="text-sm font-bold">Garbage night</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="text-sm">
-              <span className="sr-only">Pickup day</span>
-              <select className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm" disabled={busy}
-                value={settings.trashWeekday ?? ""}
-                onChange={event => {
-                  const day = event.target.value === "" ? null : Number(event.target.value);
-                  void save({ ...settings, trashWeekday: day, ...(day === null ? { recycling: "none", recyclingStart: null } : {}) });
-                }}>
-                <option value="">No pickup day set</option>
-                {DAYS.map((day, index) => <option key={day} value={index}>Pickup on {day}</option>)}
-              </select>
-            </label>
-            {settings.trashWeekday !== null && (
-              <label className="text-sm">
-                <span className="sr-only">Recycling</span>
-                <select className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm" disabled={busy}
-                  value={settings.recycling}
-                  onChange={event => {
-                    const recycling = event.target.value as TickerSettings["recycling"];
-                    if (recycling === "biweekly" && !settings.recyclingStart) { setSettings({ ...settings, recycling }); return; }
-                    void save({ ...settings, recycling, recyclingStart: recycling === "biweekly" ? settings.recyclingStart : null });
-                  }}>
-                  <option value="none">No recycling</option>
-                  <option value="weekly">Recycling every week</option>
-                  <option value="biweekly">Recycling every other week</option>
-                </select>
-              </label>
-            )}
-            {settings.trashWeekday !== null && settings.recycling === "biweekly" && (
-              <label className="flex items-center gap-2 text-sm">
-                A recycling day:
-                <input type="date" className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm" disabled={busy}
-                  value={settings.recyclingStart ?? ""}
-                  onChange={event => { if (event.target.value) void save({ ...settings, recyclingStart: event.target.value }); }} />
-              </label>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">Shows from 3 PM the evening before pickup.</p>
+          <p className="text-xs text-muted-foreground">Up to 12. Their leagues decide which headlines Sports news shows.</p>
         </div>
       )}
 

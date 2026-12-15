@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
-import { CloudRain, House, Shirt, X } from "lucide-react";
+import { CloudRain, House, X } from "lucide-react";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 
-// The wall screen's rain radar and "what to wear".
+// The wall screen's rain radar.
 //
-// The server decides both (api-server lib/weatherWear.ts): the weather in
-// /api/kiosk/summary carries `wear` (one plain line for 7 am–4 pm) and
-// `radar` (true when rain or snow is likely within a few hours, or a
-// thunderstorm is in the forecast). These pieces are for the weather card:
+// The server decides it (api-server lib/weatherWear.ts): the weather in
+// /api/kiosk/summary carries `radar` (true when rain or snow is likely within
+// a few hours, or a thunderstorm is in the forecast). It also carries `wear`,
+// which the wall screen no longer shows (2026-12-15; Homie still says it).
 //
-//   <KioskWearLine wear={weather.wear} />      one line, truncates, fixed height
 //   <KioskRadarButton show={weather.radar} />  nothing when radar is false
 //
 // The radar itself covers the whole screen from its own small React root on
@@ -19,27 +18,6 @@ import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 // map, both passed through HomeHub's server (/api/kiosk/radar): this page
 // never contacts either company, and never learns a latitude or longitude,
 // only a grid of squares and where home is on it. Read-only.
-
-export interface KioskWear { line: string; day: "today" | "tomorrow" }
-
-/** Fixed height, for Home's fixed rows. */
-export const KIOSK_WEAR_HEIGHT = 40;
-
-/**
- * "What to wear", one line. Nothing when the server had nothing to say.
- * On glass it's sky blue (like the recess advice); `onPhoto` drops the colour
- * so it takes the white text and shadow of ON_PHOTO, since dark blue straight
- * on the daytime photo is hard to read.
- */
-export function KioskWearLine({ wear, onPhoto = false, className = "" }: { wear: KioskWear | null | undefined; onPhoto?: boolean; className?: string }) {
-  if (!wear) return null;
-  return (
-    <p className={`flex min-w-0 shrink-0 items-center gap-2 ${KIOSK_TEXT.value} font-medium ${onPhoto ? "" : "text-sky-800 dark:text-sky-300"} ${className}`} style={{ height: KIOSK_WEAR_HEIGHT }} aria-label={`What to wear: ${wear.line}`}>
-      <Shirt className="h-6 w-6 shrink-0" aria-hidden />
-      <span className="min-w-0 truncate">{wear.line}</span>
-    </p>
-  );
-}
 
 /** The weather card's "Radar" button: only when the server says rain or storms are near. */
 export function KioskRadarButton({ show, className = "" }: { show: boolean | undefined; className?: string }) {

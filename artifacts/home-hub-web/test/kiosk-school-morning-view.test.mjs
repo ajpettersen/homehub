@@ -1,9 +1,11 @@
 // The School morning view's window (src/components/kiosk/schoolMorningView.ts):
-// from the kids' first Hatch wake-up (else the parent's time, else an hour
-// before the bus) until 10 minutes after the last morning departure, 10:00 at most.
+// from the earlier of the kids' first Hatch wake-up and the parent's time (else
+// an hour before the bus) until the last morning departure leaves (no grace since 2026-12-15).
+// Plus the per-kid columns, the verse's hours and chores waiting for the bus.
 import assert from "node:assert/strict";
 import {
-  inMorningWindow, morningCountdownText, morningRoutines, nextMorningDeparture, schoolMorningShowing, schoolMorningWindow,
+  allMorningRoutinesDone, choresWaitUntil, inMorningWindow, kidColumnState, kidDeparture, lastMorningDeparture, morningCountdownText,
+  morningKids, morningRoutines, nextMorningDeparture, routineDone, schoolDayLine, schoolMorningShowing, schoolMorningWindow, verseShowing,
 } from "../src/components/kiosk/schoolMorningView.ts";
 
 const at = (hhmm, s = 0) => { const d = new Date(2026, 11, 14); const [h, m] = hhmm.split(":").map(Number); d.setHours(h, m, s, 0); return d; };
@@ -13,12 +15,27 @@ const soccer = { id: "3", name: "Soccer", time: "16:30" };
 const config = (extra = {}) => ({ enabled: true, startTime: null, hatchWake: null, ...extra });
 const window = (extra, departures = [bus, soccer], schoolDay = true) => schoolMorningWindow({ config: config(extra), schoolDay, departures });
 
-// Hatch first.
+// The earlier of the Hatch wake-up and the parent's time (2026-12-15: a later Hatch used to win).
 let w = window({ hatchWake: "06:45", startTime: "06:30" });
+assert.equal(w.startedBy, "time");
+assert.equal(w.start, 6 * 60 + 30);
+w = window({ hatchWake: "07:05", startTime: "06:45" });
+assert.equal(w.start, 6 * 60 + 45); // production's 06:45 isn't pushed later by a 7:05 wake
+assert.equal(window({ hatchWake: "06:20", startTime: "06:45" }).startedBy, "hatch");
+assert.equal(window({ hatchWake: "06:45", startTime: "06:45" }).startedBy, "hatch"); // a tie
+w = window({ hatchWake: "06:45" });
 assert.equal(w.startedBy, "hatch");
 assert.equal(w.start, 6 * 60 + 45);
-assert.equal(w.end, 7 * 60 + 55 + 10);
+assert.equal(w.end, 7 * 60 + 55);
 assert.deepEqual(w.departures.map(d => d.id), ["1"]); // afternoon departures aren't the morning
+// Minutes before the first morning departure (0115) win over the older clock time; still the earlier of it and the Hatch.
+w = window({ startLeadMin: 90, startTime: "06:45" }); // bus 7:55
+assert.equal(w.startedBy, "lead");
+assert.equal(w.start, 6 * 60 + 25);
+assert.equal(window({ startLeadMin: 30, hatchWake: "07:00" }).startedBy, "hatch");
+assert.equal(window({ startLeadMin: 90, hatchWake: "07:00" }).start, 6 * 60 + 25);
+assert.equal(window({ startLeadMin: 60 }, [bus, carpool]).start, 6 * 60 + 55); // counted from the first departure
+assert.equal(window({ startLeadMin: null, startTime: "06:45" }).startedBy, "time");
 // No Hatch: the parent's time; neither: an hour before the bus.
 assert.equal(window({ startTime: "06:30" }).startedBy, "time");
 assert.equal(window({ startTime: "06:30" }).start, 6 * 60 + 30);
@@ -29,9 +46,9 @@ assert.equal(w.start, 6 * 60 + 55);
 assert.equal(window({ hatchWake: "08:30" }).startedBy, "bus");
 assert.equal(window({ hatchWake: "04:30", startTime: "06:00" }).startedBy, "time");
 assert.equal(window({ hatchWake: "04:55" }).startedBy, "hatch");
-// Ends after the last morning departure, never past 10:00.
-assert.equal(window({}, [bus, carpool]).end, 8 * 60 + 30);
-assert.equal(window({}, [{ id: "4", name: "Late", time: "09:55" }]).end, 10 * 60);
+// Ends when the last morning departure leaves, even a late-start one after 10:00.
+assert.equal(window({}, [bus, carpool]).end, 8 * 60 + 20);
+assert.equal(window({}, [{ id: "4", name: "Late", time: "10:25" }]).end, 10 * 60 + 25);
 // Off, not a school day, or no morning departure: no view.
 assert.equal(schoolMorningWindow({ config: config({ enabled: false }), schoolDay: true, departures: [bus] }), null);
 assert.equal(schoolMorningWindow({ config: null, schoolDay: true, departures: [bus] }), null);
@@ -43,8 +60,8 @@ assert.equal(window({}, []), null);
 w = window({ hatchWake: "06:45" }, [bus, carpool]);
 assert.equal(inMorningWindow(w, at("06:44", 59)), false);
 assert.equal(inMorningWindow(w, at("06:45")), true);
-assert.equal(inMorningWindow(w, at("08:29", 59)), true);
-assert.equal(inMorningWindow(w, at("08:30")), false);
+assert.equal(inMorningWindow(w, at("08:19", 59)), true);
+assert.equal(inMorningWindow(w, at("08:20")), false);
 assert.equal(inMorningWindow(null, at("07:00")), false);
 // Left with Home today: not again today; tomorrow is a new day.
 assert.equal(schoolMorningShowing(w, at("07:00"), "2026-12-14", null), true);
@@ -69,5 +86,60 @@ assert.equal(morningCountdownText(65 * 60_000), "1 h 05 min");
 
 // Morning routines: those that start before noon, earliest first.
 assert.deepEqual(morningRoutines([{ id: "b", startsAt: "19:00" }, { id: "m2", startsAt: "07:00" }, { id: "m1", startsAt: "06:30" }]).map(r => r.id), ["m1", "m2"]);
+
+// ── The verse of the day: 4:00 until the last morning departure, else noon ──
+assert.equal(lastMorningDeparture([bus, carpool, soccer]), "08:20");
+assert.equal(lastMorningDeparture([soccer]), null);
+assert.equal(verseShowing(at("03:59"), [bus]), false);
+assert.equal(verseShowing(at("04:00"), [bus]), true);
+assert.equal(verseShowing(at("07:54", 59), [bus]), true);
+assert.equal(verseShowing(at("07:55"), [bus]), false);
+assert.equal(verseShowing(at("08:10"), [bus, carpool]), true); // the second bus hasn't gone
+assert.equal(verseShowing(at("11:59"), [soccer]), true); // no morning departure: until noon
+assert.equal(verseShowing(at("12:00"), []), false);
+
+// ── Chores wait for the bus on a school day ──
+assert.equal(choresWaitUntil([bus, carpool], true, at("07:00")), "08:20");
+assert.equal(choresWaitUntil([bus, carpool], true, at("08:20")), null);
+assert.equal(choresWaitUntil([bus], false, at("07:00")), null); // not a school day
+assert.equal(choresWaitUntil([soccer], true, at("07:00")), null); // no morning departure
+
+// ── One column per kid ──
+const kids = [{ name: "Holden", color: "blue" }, { name: "Brody", color: "red" }, { name: "Daphne", color: "pink" }, { name: "Baby", color: null }];
+const routine = (kidName, steps, extra = {}) => ({ id: kidName, kidName, kidColor: null, startsAt: "06:45", finished: false, steps: steps.map((done, i) => ({ id: `${kidName}${i}`, done })), ...extra });
+const routines = [routine("Brody", [true, false]), routine("Holden", [true, true]), routine("Daphne", [false]), routine("Holden", [false], { id: "eve", startsAt: "19:00" })];
+// Household order; a kid with neither a morning routine nor recess (Baby) gets no column.
+assert.deepEqual(morningKids(kids, routines).map(column => column.name), ["Holden", "Brody", "Daphne"]);
+assert.equal(morningKids(kids, routines)[0].routine.startsAt, "06:45"); // the morning one, not the evening one
+// A recess time makes a school kid without a routine a column; no one qualifying shows every kid.
+assert.deepEqual(morningKids(kids, [], ["Daphne"]).map(column => column.name), ["Daphne"]);
+assert.deepEqual(morningKids(kids.slice(0, 2), []).map(column => column.name), ["Holden", "Brody"]);
+// A routine for a name not on the list still gets a column, after the kids.
+assert.deepEqual(morningKids(kids.slice(0, 1), [routine("Cousin", [false])]).map(column => column.name), ["Cousin"]);
+// Each kid's own departure, else the household's, else the earliest.
+const holdenBus = { id: "h", name: "Bus", time: "07:20", people: [{ name: "Holden" }] };
+const others = { id: "o", name: "Bus", time: "08:05", people: [] };
+assert.equal(kidDeparture("Holden", [others, holdenBus]).id, "h");
+assert.equal(kidDeparture("Brody", [others, holdenBus]).id, "o");
+assert.equal(kidDeparture("Brody", [holdenBus]).id, "h");
+assert.equal(kidDeparture("Brody", [soccer]), null);
+// A column finishes on its own: done when everything is, gone once their bus has left (whichever is first).
+assert.equal(routineDone(routine("x", [true, true])), true);
+assert.equal(routineDone(routine("x", [true, false])), false);
+assert.equal(routineDone(routine("x", [false], { finished: true })), true);
+assert.equal(kidColumnState({ departure: holdenBus, done: false, now: at("07:00") }), "going");
+assert.equal(kidColumnState({ departure: holdenBus, done: true, now: at("07:00") }), "done");
+assert.equal(kidColumnState({ departure: holdenBus, done: false, now: at("07:20") }), "gone");
+assert.equal(kidColumnState({ departure: null, done: false, now: at("09:00") }), "going");
+// Sports news waits for every morning routine (evening ones don't count; none at all: no reward to give).
+assert.equal(allMorningRoutinesDone(routines), false);
+assert.equal(allMorningRoutinesDone([routine("Holden", [true]), routine("Brody", [false], { finished: true }), routine("Eve", [false], { startsAt: "19:00" })]), true);
+assert.equal(allMorningRoutinesDone([]), false);
+// Late start or early release: one line for every column.
+assert.equal(schoolDayLine([{ date: "2026-12-14", kind: "late", time: "10:00", delayMinutes: null }], "2026-12-14"), "Late start: school at 10:00");
+assert.equal(schoolDayLine([{ date: "2026-12-14", kind: "late", time: null, delayMinutes: 120 }], "2026-12-14"), "Late start: 120 min later");
+assert.equal(schoolDayLine([{ date: "2026-12-14", kind: "early", time: "13:00", delayMinutes: null }], "2026-12-14"), "Early release at 1:00");
+assert.equal(schoolDayLine([{ date: "2026-12-14", kind: "off", time: null, delayMinutes: null }], "2026-12-14"), null);
+assert.equal(schoolDayLine(undefined, "2026-12-14"), null);
 
 console.log("kiosk school morning view tests passed");

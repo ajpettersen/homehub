@@ -9,22 +9,33 @@ export * from "./schoolMorningRules";
 
 /**
  * The wall screen's School morning view (Settings → Wall screen → School
- * morning, migration 0109). On school days it replaces Home from the kids'
- * first Hatch wake-up until the morning departure has gone; the screen works
+ * morning, migrations 0109 and 0115). On school days it replaces Home from
+ * the earlier of the kids' first Hatch wake-up and the parent's start (minutes
+ * before the bus, else the older clock time, else 60 minutes before) until the
+ * morning departure has gone; the screen works
  * out the window from its own clock (components/kiosk/schoolMorningView.ts).
- * The server only says whether it's on, the parent's fallback start time,
+ * The server only says whether it's on, the parent's start time,
  * and today's earliest kids' Hatch wake-up as "HH:MM".
  */
 
-export class SchoolMorningNeedsMigration extends Error {}
+export class SchoolMorningNeedsMigration extends Error {
+  constructor(readonly migration: "0109" | "0115") { super(`Migration ${migration} hasn't been applied`); }
+}
+
+/** The column isn't there yet (start_lead_min before migration 0115). */
+const isMissingColumn = (err: unknown) => sqlState(err) === "42703";
 
 export async function getSchoolMorningSettings(householdId: number): Promise<SchoolMorningSettings> {
-  const row = await db.select({ enabled: kioskSchoolMorningSettingsTable.enabled, startTime: kioskSchoolMorningSettingsTable.startTime })
-    .from(kioskSchoolMorningSettingsTable)
-    .where(eq(kioskSchoolMorningSettingsTable.householdId, householdId))
-    .then(rows => rows[0] ?? null)
+  const t = kioskSchoolMorningSettingsTable;
+  const read = (withLead: boolean) => db.select(withLead ? { enabled: t.enabled, startTime: t.startTime, startLeadMin: t.startLeadMin } : { enabled: t.enabled, startTime: t.startTime })
+    .from(t)
+    .where(eq(t.householdId, householdId))
+    .then(rows => rows[0] ?? null);
+  // Before migration 0115: the row without the minutes (it then starts at start_time, else 60 minutes before).
+  const row = await read(true)
+    .catch(err => isMissingColumn(err) ? read(false) : Promise.reject(err))
     .catch(err => {
-      // Before migration 0109: the defaults (on, no start time of its own).
+      // Before migration 0109: the defaults (on, an hour before the bus).
       if (!isMissingTable(err)) console.error("Failed to read school morning settings", sqlState(err) ?? (err as Error)?.name);
       return null;
     });
@@ -32,12 +43,24 @@ export async function getSchoolMorningSettings(householdId: number): Promise<Sch
 }
 
 export async function saveSchoolMorningSettings(householdId: number, settings: SchoolMorningSettings): Promise<void> {
-  const values = { ...settings, updatedAt: new Date() };
-  await db.insert(kioskSchoolMorningSettingsTable)
-    .values({ householdId, ...values })
-    .onConflictDoUpdate({ target: kioskSchoolMorningSettingsTable.householdId, set: values })
+  const write = (withLead: boolean) => {
+    const values = withLead ? { ...settings, updatedAt: new Date() }
+      : { enabled: settings.enabled, startTime: settings.startTime, updatedAt: new Date() };
+    return db.insert(kioskSchoolMorningSettingsTable)
+      .values({ householdId, ...values })
+      .onConflictDoUpdate({ target: kioskSchoolMorningSettingsTable.householdId, set: values });
+  };
+  await write(true)
     .catch(err => {
-      if (isMissingTable(err)) throw new SchoolMorningNeedsMigration("Migration 0109 hasn't been applied");
+      // Before 0115: everything but the minutes still saves; the minutes themselves need it.
+      if (isMissingColumn(err)) {
+        if (settings.startLeadMin !== null) throw new SchoolMorningNeedsMigration("0115");
+        return write(false);
+      }
+      throw err;
+    })
+    .catch(err => {
+      if (isMissingTable(err)) throw new SchoolMorningNeedsMigration("0109");
       throw err;
     });
 }

@@ -421,4 +421,39 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.ok(/word…$/.test(finished) && finished.length <= 200);
 }
 
+// ── The verse of the day (2026-12-15: the ticker's only line) ──────────────
+{
+  const { VERSES } = await import("../src/lib/kioskVerses");
+  const { verseIndex, verseOfTheDay } = await import("../src/lib/kioskVerse");
+  // Enough for a year without a repeat, and every one fits the strip whole with its reference.
+  assert.ok(VERSES.length >= 366);
+  assert.equal(new Set(VERSES.map(([reference]) => reference)).size, VERSES.length);
+  const seen = new Set<number>();
+  for (let day = 0; day < 366; day++) {
+    const date = new Date(Date.UTC(2026, 0, 1 + day)).toISOString().slice(0, 10);
+    seen.add(verseIndex(date));
+  }
+  assert.equal(seen.size, 366, "no verse twice in a year");
+  for (const [reference, text] of VERSES) {
+    assert.match(reference, /^[1-3]? ?[A-Z][a-z]+(?: [a-z]+ [A-Z][a-z]+)? \d+:\d+(?:-\d+)?$/, reference);
+    assert.ok(text.length >= 10 && text.length <= 170, reference);
+    assert.equal(cleanLine(text, 400), text, `${reference} is plain words`);
+    assert.equal((text.match(/"/g) ?? []).length % 2, 0, `${reference} has paired quotes`);
+    assert.ok(/^["']?[A-Z]/.test(text) && /[.!?]["']?$/.test(text), `${reference} is a whole sentence`);
+  }
+  // The same verse all day; the next day another.
+  const today = verseOfTheDay("2026-12-15");
+  assert.equal(today.id, "verse:2026-12-15");
+  assert.equal(today.kind, "verse");
+  assert.equal(today.icon, "verse");
+  assert.deepEqual(verseOfTheDay("2026-12-15"), today);
+  assert.notEqual(verseOfTheDay("2026-12-16").text, today.text);
+  const [reference, text] = VERSES[verseIndex("2026-12-15")];
+  assert.equal(today.text, `${text} — ${reference}`); // whole, never cut
+  assert.ok(today.text.length <= 200);
+  assert.equal(today.detail, `${reference}, World English Bible`);
+  // A bad date doesn't throw.
+  assert.equal(verseIndex("not a date"), 0);
+}
+
 console.log("kiosk ticker tests passed");
