@@ -10,9 +10,9 @@ import { onTabletWarmChange, tabletWarm } from "@/lib/tabletWarm";
 // ── The ticker: a news crawl across the top of Home ──
 //
 // Since 2026-12-15 it carries one line, the Bible verse of the day (api-server
-// lib/kioskVerse.ts), mornings only (`verseShowing` in schoolMorningView.ts:
-// until the last morning departure, else noon), on Home and on the School
-// morning view. A line that fits the strip stands still; only a longer one
+// lib/kioskVerse.ts), from the end of the night clock for the hours set in
+// Settings (`verseShowing` in schoolMorningView.ts, default 6 to 9 AM), on Home
+// and on the School morning view. A line that fits the strip stands still; only a longer one
 // crawls. What follows describes the crawl, which still handles any line.
 //
 // Lines come ready-made in GET /api/kiosk/summary's `ticker` (lib/kioskTicker.ts

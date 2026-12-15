@@ -43,6 +43,13 @@ const at = (date: string, hour: number): LocalNow => ({ date, hour, weekday: new
   assert.deepEqual(parseTickerSettings({ enabled: true })?.teams, DEFAULT_TEAMS);
   assert.deepEqual(parseTickerSettings({ enabled: true, teams: [] })?.teams, []);
   assert.deepEqual(parseTickerSettings({ ...TICKER_DEFAULTS }), TICKER_DEFAULTS);
+  // The verse's hours after the night clock: 1–12, default 3 (missing or null, as before migration 0118).
+  assert.equal(TICKER_DEFAULTS.verseHours, 3);
+  assert.equal(parseTickerSettings({ enabled: true })?.verseHours, 3);
+  assert.equal(parseTickerSettings({ enabled: true, verseHours: null })?.verseHours, 3);
+  assert.equal(parseTickerSettings({ enabled: true, verseHours: 1 })?.verseHours, 1);
+  assert.equal(parseTickerSettings({ enabled: true, verseHours: 12 })?.verseHours, 12);
+  for (const bad of [0, 13, 2.5, "4", -1]) assert.equal(parseTickerSettings({ enabled: true, verseHours: bad }), null, String(bad));
   // Refused: unknown league, odd ids, bad weekday, biweekly without a start, recycling without a day, bad date.
   assert.equal(parseTickerSettings({ enabled: true, teams: [{ league: "xfl", id: "1", name: "X" }] }), null);
   assert.equal(parseTickerSettings({ enabled: true, teams: [{ league: "nfl", id: "../x", name: "X" }] }), null);
@@ -438,15 +445,19 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
     assert.match(reference, /^[1-3]? ?[A-Z][a-z]+(?: [a-z]+ [A-Z][a-z]+)? \d+:\d+(?:-\d+)?$/, reference);
     assert.ok(text.length >= 10, reference);
     // The whole line, verse and reference, fits the ticker's 200 characters, so it's never cut off.
-    assert.ok(`${text} — ${reference}`.length <= 200, `${reference} fits one ticker line`);
+    assert.ok(`${text} — ${reference} (BSB)`.length <= 200, `${reference} fits one ticker line`);
     assert.equal(cleanLine(text, 400), text, `${reference} is plain words`);
-    assert.equal((text.match(/"/g) ?? []).length % 2, 0, `${reference} has paired quotes`);
-    assert.ok(/^["']?[A-Z]/.test(text) && /[.!?]["']?$/.test(text), `${reference} is a whole sentence`);
-    // The kids read "the LORD", never the WEB's "Yahweh" or "Yah" (owner, 2026-12-15).
+    assert.equal((text.match(/“/g) ?? []).length, (text.match(/”/g) ?? []).length, `${reference} has paired quotes`);
+    assert.ok((text.match(/‘/g) ?? []).length <= (text.match(/’/g) ?? []).length, `${reference} has paired single quotes`);
+    assert.ok(!/"/.test(text), `${reference} uses the BSB's own quotation marks`);
+    assert.ok(/^[“‘]?[A-Z]/.test(text) && /[.!?][”’]*$/.test(text), `${reference} is a whole sentence`);
+    // Verbatim BSB, never a Psalm heading ("A Psalm of David.") folded into verse 1.
+    assert.ok(!/^(A Psalm|A song|Of David|For the choirmaster)/i.test(text) && !/\bSelah\b/.test(text), `${reference} has no heading`);
+    // The kids read "the LORD" (the BSB's own wording), never "Yahweh" or "Yah" (owner, 2026-12-15).
     assert.ok(!/\bYah(weh)?\b/i.test(text), `${reference} says "the LORD", not Yahweh or Yah`);
-    assert.ok(!/the the LORD|\bA the LORD|\bthe LORD LORD/i.test(text), `${reference} reads cleanly`);
   }
   assert.ok(!VERSES.some(([, text]) => /Yah/.test(text)), "no verse names Yahweh or Yah");
+  assert.equal(new Set(VERSES.map(([, text]) => text)).size, VERSES.length, "no two references share the same words");
   // The same verse all day; the next day another.
   const today = verseOfTheDay("2026-12-15");
   assert.equal(today.id, "verse:2026-12-15");
@@ -455,11 +466,9 @@ assert.equal(nextBirthday("2016-12-01", "2026-12-14"), "2027-12-01");
   assert.deepEqual(verseOfTheDay("2026-12-15"), today);
   assert.notEqual(verseOfTheDay("2026-12-16").text, today.text);
   const [reference, text] = VERSES[verseIndex("2026-12-15")];
-  assert.equal(today.text, `${text} — ${reference}`); // whole, never cut
+  assert.equal(today.text, `${text} — ${reference} (BSB)`); // whole, never cut
   assert.ok(today.text.length <= 200);
-  // Changed text mustn't be called the World English Bible (the WEB's own notice): the reference only.
-  assert.equal(today.detail, reference);
-  assert.ok(!/World English|\bWEB\b/.test(`${today.text} ${today.detail}`));
+  assert.equal(today.detail, `${reference}, Berean Standard Bible`);
   // A bad date doesn't throw.
   assert.equal(verseIndex("not a date"), 0);
 }

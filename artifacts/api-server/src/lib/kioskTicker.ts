@@ -110,7 +110,12 @@ export interface TickerSettings {
   recycling: Recycling;
   /** A recycling pickup day (YYYY-MM-DD) to count every other week from. */
   recyclingStart: string | null;
+  /** How many hours the verse of the day shows, from the end of the wall screen's night clock (1–12). */
+  verseHours: number;
 }
+
+/** The verse's hours when nobody picked (and before migration 0118). */
+export const VERSE_DEFAULT_HOURS = 3;
 
 export function allKindsOn(): Record<TickerKind, boolean> {
   return Object.fromEntries(TICKER_KINDS.map(kind => [kind, true])) as Record<TickerKind, boolean>;
@@ -123,6 +128,7 @@ export const TICKER_DEFAULTS: TickerSettings = {
   trashWeekday: null,
   recycling: "none",
   recyclingStart: null,
+  verseHours: VERSE_DEFAULT_HOURS,
 };
 
 /** Plain words only: letters, digits, spaces and a little punctuation; nothing that could be markup or a link. */
@@ -223,6 +229,8 @@ export function parseTickerSettings(value: unknown): TickerSettings | null {
   if (recyclingStart !== null && !isDateOnly(recyclingStart)) return null;
   if (recycling !== "none" && trashWeekday === null) return null;
   if (recycling === "biweekly" && recyclingStart === null) return null;
+  const verseHours = body.verseHours ?? VERSE_DEFAULT_HOURS;
+  if (!(Number.isInteger(verseHours) && (verseHours as number) >= 1 && (verseHours as number) <= 12)) return null;
   return {
     enabled: body.enabled,
     kinds,
@@ -230,6 +238,7 @@ export function parseTickerSettings(value: unknown): TickerSettings | null {
     trashWeekday: trashWeekday as number | null,
     recycling,
     recyclingStart: recycling === "biweekly" ? recyclingStart as string : null,
+    verseHours: verseHours as number,
   };
 }
 

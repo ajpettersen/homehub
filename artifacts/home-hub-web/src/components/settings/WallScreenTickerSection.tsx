@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
+import { NIGHT_CLOCK } from "@/lib/kioskFrame";
 
 // Settings → Wall screen → Ticker. Since 2026-12-15 the ticker shows only the
-// Bible verse of the day, mornings only, so this is its on/off, plus the teams
+// Bible verse of the day (Berean Standard Bible), from the end of the night
+// clock for a set number of hours, so this is its on/off and hours, plus the teams
 // and switch for the School morning screen's Sports news (which shows once
 // every morning routine is done). The older kinds and garbage night are still
 // stored, but nothing shows them. Each change saves straight away. The server
@@ -17,7 +19,13 @@ interface TickerSettings {
   trashWeekday: number | null;
   recycling: "none" | "weekly" | "biweekly";
   recyclingStart: string | null;
+  /** Hours the verse shows after the night clock ends (1–12; 3 when the server doesn't say). */
+  verseHours: number;
 }
+
+const VERSE_HOUR_CHOICES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+/** The night clock's end (lib/kioskFrame.ts), for the words under the hours. */
+const formatHour = (hour: number) => `${hour % 12 === 0 ? 12 : hour % 12} ${hour < 12 || hour === 24 ? "AM" : "PM"}`;
 
 const MINNESOTA: Team[] = [
   { league: "nfl", id: "16", name: "Minnesota Vikings" },
@@ -40,6 +48,7 @@ function settingsFrom(value: unknown): TickerSettings | null {
     trashWeekday: typeof found.trashWeekday === "number" ? found.trashWeekday : null,
     recycling: found.recycling === "weekly" || found.recycling === "biweekly" ? found.recycling : "none",
     recyclingStart: typeof found.recyclingStart === "string" ? found.recyclingStart : null,
+    verseHours: typeof found.verseHours === "number" && Number.isInteger(found.verseHours) && found.verseHours >= 1 && found.verseHours <= 12 ? found.verseHours : 3,
   };
 }
 
@@ -141,9 +150,9 @@ export function WallScreenTickerSection() {
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
-        One line across the top of the wall screen in the morning: a Bible verse for the day (adapted from the public-domain
-        World English Bible, with "the LORD" for God's name), a new one each day. It shows on Home and the School morning screen until the bus leaves (noon with no bus that day), and
-        steps aside while a weather alert is up.
+        One line across the top of the wall screen in the morning: a Bible verse for the day from the Berean Standard Bible
+        (public domain), a new one each day. It starts when the night clock ends at {formatHour(NIGHT_CLOCK.endHour)}, every day,
+        on Home and the School morning screen, and steps aside while a weather alert is up.
       </p>
 
       <label className="flex items-center gap-3 text-sm font-semibold">
@@ -151,6 +160,26 @@ export function WallScreenTickerSection() {
           onChange={event => void save({ ...settings, enabled: event.target.checked })} />
         Show the verse of the day
       </label>
+
+      {settings.enabled && (
+        <div className="space-y-1">
+          <label className="flex flex-wrap items-center gap-3 text-sm font-semibold">
+            Show for
+            <select aria-label="Hours the verse shows" className="min-h-11 rounded-lg border border-border bg-background px-3 text-sm" value={settings.verseHours} disabled={busy}
+              onChange={event => void save({ ...settings, verseHours: Number(event.target.value) })}>
+              {VERSE_HOUR_CHOICES.map(hours => <option key={hours} value={hours}>{hours} {hours === 1 ? "hour" : "hours"}</option>)}
+            </select>
+          </label>
+          <p className="text-xs text-muted-foreground">
+            From {formatHour(NIGHT_CLOCK.endHour)} until {formatHour(NIGHT_CLOCK.endHour + settings.verseHours)}.
+          </p>
+        </div>
+      )}
+
+      <p className="text-xs text-muted-foreground">
+        The Holy Bible, Berean Standard Bible, BSB is produced in cooperation with Bible Hub, Discovery Bible, unfoldingWord, Bible Aquifer,
+        OpenBible.com, and the Berean Bible Translation Committee. This text of God's Word has been dedicated to the public domain.
+      </p>
 
       <div className="space-y-2">
         <label className="flex items-center gap-3 text-sm font-semibold">

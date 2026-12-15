@@ -1,6 +1,7 @@
 // The wall screen ticker's line for one household. Since 2026-12-15 it is only the Bible verse of the day
 // (lib/kioskVerse.ts, the owner's choice): no games, jokes, facts, countdowns or family lines, so nothing is
-// fetched and nothing waits. Settings → Wall screen → Ticker is its on/off (`enabled`). The old kinds, teams and
+// fetched and nothing waits. Settings → Wall screen → Verse of the day is its on/off (`enabled`) and how many
+// hours it shows after the night clock (`verseHours`; the screen decides the hours from its own clock). The old kinds, teams and
 // garbage-night settings are still stored; the teams and the Sports switch now only feed the morning screen's
 // Sports news (lib/kioskSportsNews.ts). Never log what's in a line.
 
@@ -10,6 +11,8 @@ import { verseForZone } from "./kioskVerse";
 
 export interface TickerAnswer {
   items: TickerItem[];
+  /** How many hours the screen shows the verse, from the end of its night clock (Settings, 1–12). */
+  verseHours: number;
   /** How soon the screen should ask again. */
   refreshSeconds: number;
 }
@@ -24,7 +27,9 @@ export async function buildTicker(scope: { householdId: number; propertyIds: num
   if (cached && nowMs - cached.at < CACHE_MS) return cached.answer;
 
   const { settings } = await getTickerSettings(scope.householdId);
-  const answer: TickerAnswer = settings.enabled ? { items: [verseForZone(timeZone, now)], refreshSeconds: 600 } : { items: [], refreshSeconds: 300 };
+  const answer: TickerAnswer = settings.enabled
+    ? { items: [verseForZone(timeZone, now)], verseHours: settings.verseHours, refreshSeconds: 600 }
+    : { items: [], verseHours: settings.verseHours, refreshSeconds: 300 };
   cache.set(key, { at: nowMs, answer });
   if (cache.size > 200) for (const [k, v] of cache) if (nowMs - v.at > CACHE_MS) cache.delete(k);
   return answer;
