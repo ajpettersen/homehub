@@ -199,7 +199,7 @@ function KidsStep({ kids, canAdd, colors, onAdded }: { kids: Array<{ id: string;
         </ul>
       )}
       {missingAge.length > 0 && (
-        <p className="text-sm text-muted-foreground">Add a birthday in <Link href={settingsLink("family", "family-members")} className="font-bold text-primary hover:underline">Your family</Link> for {missingAge.map(kid => kid.name).join(", ")}.</p>
+        <p className="text-sm text-muted-foreground">Add a birthday in <Link href={"/people?view=family#family-members"} className="font-bold text-primary hover:underline">Your family</Link> for {missingAge.map(kid => kid.name).join(", ")}.</p>
       )}
       {canAdd ? (
         <form onSubmit={submit} className="grid gap-2 sm:grid-cols-[1fr_11rem_auto]">

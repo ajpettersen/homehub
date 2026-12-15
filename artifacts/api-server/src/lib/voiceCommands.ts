@@ -98,17 +98,6 @@ export function notUnderstoodReply(said: string): string {
   return question ? NOT_UNDERSTOOD_QUESTION_REPLY : NOT_UNDERSTOOD_REPLY;
 }
 
-// Rental guests' dates (Settings → Voice → "Homie can say when cabin guests arrive"; AJ, 2026-12-15).
-export const GUESTS_OFF_REPLY = "I can't share that here.";
-// Never a bare "check in"/"check out" (a TV ad, "check in on the sport court").
-const GUEST_WORDS = /\b(guests?|renters?|airbnb|vrbo|the rental|rental guests)\b/;
-const CABIN_OCCUPIED = /\bcabin\b.*\b(anyone|anybody|someone|somebody|empty|staying|booked|rented|occupied|free)\b|\b(anyone|anybody|someone|somebody|who's|whos|who is) (at|in|staying at) the cabin\b/;
-
-/** True for questions about rental guests at the cabin: when they arrive or leave, whether it's empty. */
-export function isGuestArrivalQuestion(text: string): boolean {
-  if (/\b(remind|timer|play|music|song|guest room|guest bedroom)\b/.test(text)) return false;
-  return GUEST_WORDS.test(text) || CABIN_OCCUPIED.test(text);
-}
 export const ONE_AT_A_TIME_REPLY = "One thing at a time, please. Ask me again with just one request.";
 export const MUSIC_ACCOUNT_REPLY = "From the wall screen I can only play and control music. Saving songs or changing playlists happens in Spotify.";
 

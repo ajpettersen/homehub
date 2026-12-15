@@ -22,6 +22,19 @@ export function isSuggestionId(value: unknown): value is SuggestionId {
   return typeof value === "string" && (SUGGESTION_IDS as readonly string[]).includes(value);
 }
 
+/**
+ * Setup tips a person can hide the same way (stored with the suggestions'
+ * dismissals), but never suggested: Settings → Music's "Spotify doesn't see
+ * your Sonos speakers" advice.
+ */
+export const TIP_IDS = ["sonos-spotify-tip"] as const;
+export type TipId = typeof TIP_IDS[number];
+
+/** A suggestion or a tip: what POST /settings/suggestions/dismiss takes. */
+export function isHideableId(value: unknown): value is SuggestionId | TipId {
+  return isSuggestionId(value) || (typeof value === "string" && (TIP_IDS as readonly string[]).includes(value));
+}
+
 /** Set up or not, per check; null when it can't be told (a migration not applied yet), so it's never suggested. */
 export type HouseholdSetupFacts = { hasKids: boolean } & Record<Exclude<SuggestionId, "push">, boolean | null>;
 

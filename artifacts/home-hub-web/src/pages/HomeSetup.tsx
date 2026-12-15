@@ -15,7 +15,6 @@ import { AboutStep, CabinStep, HeatingStep, InsideStep, OutsideStep, SafetyStep,
 import { AgesStep, KidChoresStep, RewardsStep, RoutinesStep } from "@/components/home-setup/KidsSteps";
 import { ChoresReview, MaintenanceReview } from "@/components/home-setup/ReviewList";
 import { Chip, OneOf, Question, inputClass } from "@/components/home-setup/SetupControls";
-import { settingsLink } from "@/lib/settingsLinks";
 
 /**
  * Quick setup (`/home-setup?part=home|kids`): a few tap-to-choose questions
@@ -48,14 +47,14 @@ export default function HomeSetup() {
   if (part === "home") {
     if (!status.homes.length) {
       return <Message title="Add your home first" body="Quick setup asks about a home you've added. Add one, then come back."
-        action={<Link href={settingsLink("connections", "properties")} className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Add a home</Link>} />;
+        action={<Link href={"/tasks?view=maintenance#properties"} className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Add a home</Link>} />;
     }
     return <HomeFlow status={status} />;
   }
   if (part === "kids") {
     if (!status.kids.length) {
       return <Message title="Add your kids first" body="Chores are suggested for each kid by age. Add them to your family, then come back."
-        action={<Link href={settingsLink("family", "family-members")} className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Add your kids</Link>} />;
+        action={<Link href={"/people?view=family#family-members"} className="inline-flex min-h-12 items-center rounded-xl bg-primary px-6 text-sm font-bold text-primary-foreground">Add your kids</Link>} />;
     }
     return <KidsFlow status={status} />;
   }

@@ -90,7 +90,9 @@ export function parseLeagueLink(input: unknown): ParsedLeagueLink | { error: str
   if (!/^\d{1,12}$/.test(leagueId)) {
     return { error: "That link doesn't name a league. Open the league's page on ESPN (it has leagueId= in the address) and copy that." };
   }
-  const sportPath = url.pathname.split("/").filter(Boolean)[0]?.toLowerCase() ?? "";
+  // fantasy.espn.com/football/…, or www.espn.com/fantasy/football/… (some share links).
+  const parts = url.pathname.split("/").filter(Boolean).map(part => part.toLowerCase());
+  const sportPath = parts[0] === "fantasy" ? parts[1] ?? "" : parts[0] ?? "";
   const sport = SPORT_BY_PATH[sportPath] ?? null;
   if (!sport) {
     return { error: "That link isn't for a football, basketball or baseball league." };
@@ -818,9 +820,13 @@ export function parseFanLeagues(raw: unknown): AccountLeague[] {
       if (!/^\d{1,12}$/.test(leagueId)) continue;
       const teamName = cleanName(obj(entry.entryMetadata).teamName)
         || cleanName([entry.entryLocation, entry.entryNickname].filter(part => typeof part === "string").join(" "));
-      const key = `${sport}:${leagueId}:${season}`;
+      // One row per team, not per league: an account with two teams in one league
+      // (two kids, or a co-managed team) lists both, so each can be given to a kid.
+      const entryId = optNum(entry.entryId);
+      const teamId = entryId !== null && Number.isInteger(entryId) && entryId >= 1 && entryId <= 999 ? entryId : null;
+      const key = `${sport}:${leagueId}:${season}:${teamId ?? ""}`;
       if (!found.has(key)) {
-        found.set(key, { sport, leagueId, season, leagueName: cleanName(g.groupName, 50), teamId: optNum(entry.entryId), teamName });
+        found.set(key, { sport, leagueId, season, leagueName: cleanName(g.groupName, 50), teamId, teamName });
       }
     }
   }

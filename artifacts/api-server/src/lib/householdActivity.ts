@@ -84,8 +84,8 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "thermostat.high": "/settings?section=thermostats",
   "thermostat.offline": "/settings?section=thermostats",
   "thermostat.ok": "/settings?section=thermostats",
-  "tablet.hot": "/settings?section=tablet-heat",
-  "tablet.ok": "/settings?section=tablet-heat",
+  "tablet.hot": "/",
+  "tablet.ok": "/",
   // The real row links to that connection's Settings card (lib/connectionHealth.ts).
   "connection.broken": "/settings",
   "harper.workouts": "/workouts",

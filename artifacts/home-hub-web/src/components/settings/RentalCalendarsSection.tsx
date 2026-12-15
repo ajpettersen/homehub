@@ -40,7 +40,7 @@ export function RentalCalendarsSection() {
   if (error?.status === 403) return <p className="text-sm text-muted-foreground">Only a parent can connect rental calendars.</p>;
   if (error) return <p className="text-sm text-destructive" role="alert">{error.message} <button type="button" className="font-bold underline" onClick={() => void load()}>Try again</button></p>;
   if (!properties) return <div className="h-24 animate-pulse rounded-xl bg-muted/50" aria-hidden />;
-  if (properties.length === 0) return <p className="text-sm text-muted-foreground">Add your cabin under Account &amp; household → Properties first.</p>;
+  if (properties.length === 0) return <p className="text-sm text-muted-foreground">Add your cabin at the bottom of Tasks → Maintenance first.</p>;
 
   return (
     <div className="space-y-5">

@@ -18,7 +18,7 @@ import type { SettingsSection } from "@/components/settings/settingsRegistry";
 export interface Suggestion {
   /** Same ids as the server's SUGGESTION_IDS (api-server lib/settingsSuggestionRules.ts). */
   id: string;
-  /** The Settings section it opens. Shown only when that section is one this person sees. */
+  /** The Settings section it opens; Settings' own card shows only those this person sees there (Home shows the rest). */
   section: string;
   /** Where Home's "Set up" goes: the section's address (or the tab it lives on). */
   href: string;
@@ -34,8 +34,8 @@ export const SUGGESTIONS: Suggestion[] = [
   { id: "calendars", section: "calendars", href: settingsLink("calendar", "calendars"), title: "Add the family calendar", why: "The wall screen shows the week and what's coming up.", icon: CalendarDays },
   { id: "weather", section: "weather", href: settingsLink("calendar", "weather"), title: "Pick your town for the weather", why: "For the forecast and what the kids should wear.", icon: CloudSun },
   { id: "departures", section: "departures", href: "/calendar#departures", title: "Add the bus or school run", why: "A \"Bus in 12 min\" countdown on school mornings.", icon: Bus },
-  { id: "school-calendar", section: "school-calendar", href: settingsLink("calendar", "school-calendar"), title: "Add the school calendar", why: "No bus countdown on no-school days, and later on late starts.", icon: GraduationCap },
-  { id: "recess", section: "recess", href: settingsLink("calendar", "recess"), title: "Add recess times", why: "Shows how cold or wet recess will be on school mornings.", icon: Timer },
+  { id: "school-calendar", section: "school", href: settingsLink("calendar", "school"), find: "School calendar", title: "Add the school calendar", why: "No bus countdown on no-school days, and later on late starts.", icon: GraduationCap },
+  { id: "recess", section: "school", href: settingsLink("calendar", "school"), find: "Recess times", title: "Add recess times", why: "Shows how cold or wet recess will be on school mornings.", icon: Timer },
   { id: "spotify", section: "spotify", href: settingsLink("music", "spotify"), title: "Connect Spotify", why: "Play music on your speakers from the wall screen or by voice.", icon: Music },
   { id: "wake-name", section: "voice", href: settingsLink("voice", "voice"), find: "Wake name", title: "Turn on the wake name", why: "Say \"Hey Homie\" instead of tapping Talk.", icon: Mic },
   { id: "reminders", section: "reminders", href: "/calendar#reminders", title: "Add a wall screen reminder", why: "The screen says it out loud at the time you pick.", icon: BellRing },

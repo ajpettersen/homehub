@@ -14,7 +14,7 @@ import { getKioskFeedConfig } from "./kioskFeedSettings";
 import { getSchoolCalendarSettings } from "./schoolCalendars";
 import { getWakeSettings } from "./kioskWakeSettings";
 
-export { SUGGESTION_IDS, isSuggestionId, suggestionsFor, type HouseholdSetupFacts, type SuggestionId, type SuggestionViewer } from "./settingsSuggestionRules";
+export { SUGGESTION_IDS, TIP_IDS, isHideableId, isSuggestionId, suggestionsFor, type HouseholdSetupFacts, type SuggestionId, type SuggestionViewer } from "./settingsSuggestionRules";
 import type { HouseholdSetupFacts } from "./settingsSuggestionRules";
 
 async function exists(read: Promise<unknown[]>): Promise<boolean | null> {

@@ -3,6 +3,7 @@ import { Router } from "express";
 import { isTickerLeague, parseTickerSettings, TICKER_LEAGUES } from "../lib/kioskTicker";
 import { forgetTicker } from "../lib/kioskTickerFeed";
 import { TickerNeedsMigration, getTickerSettings, saveTickerSettings } from "../lib/kioskTickerSettings";
+import { FIXED_VERSE_HOURS } from "../lib/wallScreenFixed";
 import { leagueTeams } from "../lib/espnSiteApi";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 
@@ -37,7 +38,9 @@ tickerSettingsRouter.put("/household/kiosk-ticker", async (req, res) => {
   try {
     const scope = adminScope(res);
     if (!scope) return;
-    const settings = parseTickerSettings(req.body);
+    // The verse's hours are fixed (lib/wallScreenFixed.ts): whatever is sent, the fixed value is saved.
+    const parsed = parseTickerSettings({ ...(req.body && typeof req.body === "object" ? req.body : {}), verseHours: FIXED_VERSE_HOURS });
+    const settings = parsed && { ...parsed, verseHours: FIXED_VERSE_HOURS };
     if (!settings) {
       res.status(400).json({ error: "Something in that isn't one of the choices. Check the hours, garbage day and teams and try again." });
       return;

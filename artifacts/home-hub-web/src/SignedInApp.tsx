@@ -24,7 +24,6 @@ const Chores = preloadablePage(() => import('@/pages/Chores'));
 const Kitchen = preloadablePage(() => import('@/pages/Kitchen'));
 const CalendarPage = preloadablePage(() => import('@/pages/Calendar'));
 const AssistantPage = preloadablePage(() => import('@/pages/Assistant'));
-const MusicPage = preloadablePage(() => import('@/pages/Music'));
 const Tasks = preloadablePage(() => import('@/pages/Tasks'));
 const Workouts = preloadablePage(() => import('@/pages/Workouts'));
 const Settings = preloadablePage(() => import('@/pages/Settings'));
@@ -32,7 +31,7 @@ const People = preloadablePage(() => import('@/pages/People'));
 const KitchenSetup = preloadablePage(() => import('@/pages/KitchenSetup'));
 const HomeSetup = preloadablePage(() => import('@/pages/HomeSetup'));
 const StartHere = preloadablePage(() => import('@/pages/StartHere'));
-const PREFETCHED = [Dashboard, ActivityHistory, Chores, Kitchen, CalendarPage, AssistantPage, MusicPage, Tasks, Workouts, Settings, People, KitchenSetup, HomeSetup, StartHere];
+const PREFETCHED = [Dashboard, ActivityHistory, Chores, Kitchen, CalendarPage, AssistantPage, Tasks, Workouts, Settings, People, KitchenSetup, HomeSetup, StartHere];
 // Seen once per account, or by signed-out visitors: never prefetched.
 const Onboarding = lazyPage(() => import('@/pages/Onboarding'));
 const AccountSetup = lazyPage(() => import('@/pages/AccountSetup'));
@@ -50,7 +49,7 @@ function prefetchPages() {
   else window.setTimeout(run, 2_000);
 }
 
-/** In the page area while a page's code loads: the Shell (sidebar, tab bar, music) stays put. */
+/** In the page area while a page's code loads: the Shell (sidebar, tab bar) stays put. */
 function PageLoading() {
   useEffect(() => () => prefetchPages(), []);
   return (
@@ -63,7 +62,7 @@ function PageLoading() {
 
 /**
  * A page that couldn't load (its chunk failed even after lazyPage's one reload) or crashed: the message
- * goes in the page area, so the Shell and the music playing in it stay. Going to another address clears it
+ * goes in the page area, so the Shell stays. Going to another address clears it
  * (without remounting pages on every move, as a `key` would).
  */
 class PageErrorBoundary extends Component<{ children: ReactNode; location: string }, { failed: boolean; at: string | null }> {
@@ -109,7 +108,8 @@ function AppRoutes({ preview = false }: { preview?: boolean }) {
         <Route path="/meals" component={Kitchen} />
         <Route path="/calendar" component={CalendarPage} />
         <Route path="/assistant" component={AssistantPage} />
-        <Route path="/music" component={MusicPage} />
+        {/* No Music page: music plays at the wall screen; its connections are in Settings → Music. */}
+        <Route path="/music"><Redirect to="/settings/music" replace /></Route>
         <Route path="/teams"><Redirect to="/settings/kids#fantasy" replace /></Route>
         <Route path="/tasks" component={Tasks} />
         <Route path="/workouts" component={Workouts} />
@@ -258,7 +258,7 @@ function AuthenticatedApp() {
 
 /**
  * "/" and every other signed-in path render this same component, so moving
- * to or from Home keeps Shell (and the music player in it) mounted instead of
+ * to or from Home keeps Shell mounted instead of
  * swapping one route component for another. Signed-out visitors to "/" get
  * the landing page; anywhere else AuthenticatedApp sends them to sign in.
  */

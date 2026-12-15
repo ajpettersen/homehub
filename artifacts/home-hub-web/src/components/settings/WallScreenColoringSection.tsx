@@ -3,8 +3,6 @@ import { Loader2 } from "lucide-react";
 
 interface ColoringSettings { enabled: boolean; dailyLimit: number }
 
-const LIMITS = [3, 5, 10, 15, 20, 30];
-
 function settingsFrom(value: unknown): ColoringSettings {
   const found = value as Partial<ColoringSettings> | null;
   return {
@@ -16,7 +14,7 @@ function settingsFrom(value: unknown): ColoringSettings {
 /**
  * Settings → Wall screen → Coloring pages: whether kids can make AI coloring
  * pages at the wall screen (Kids → Coloring, or "Homie, make a coloring page
- * of …") and how many a day. Off until turned on here. Each change saves
+ * of …"). Off until turned on here; pages a day is fixed (10). Saves
  * straight away.
  */
 export function WallScreenColoringSection() {
@@ -48,7 +46,7 @@ export function WallScreenColoringSection() {
       const response = await fetch("/api/household/kiosk-coloring", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(next),
+        body: JSON.stringify({ enabled: next.enabled }),
       });
       const body = await response.json().catch(() => null) as (ColoringSettings & { error?: string }) | null;
       if (!response.ok || !body) throw new Error(body?.error ?? "Couldn't save that. Please try again.");
@@ -69,7 +67,6 @@ export function WallScreenColoringSection() {
       ? <p role="alert" className="text-sm font-semibold text-destructive">{message.text}</p>
       : <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>;
   }
-  const chip = (active: boolean) => `min-h-11 rounded-lg border px-4 text-sm font-semibold transition-colors disabled:opacity-70 ${active ? "border-primary/50 bg-primary/10 text-foreground" : "border-border bg-background text-muted-foreground hover:bg-muted"}`;
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
@@ -85,18 +82,9 @@ export function WallScreenColoringSection() {
         Let kids make coloring pages at the wall screen
       </label>
 
-      <div className="space-y-2">
-        <p className="text-sm font-bold">Pages a day</p>
-        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Coloring pages a day">
-          {LIMITS.map(limit => (
-            <button key={limit} type="button" role="radio" aria-checked={settings.dailyLimit === limit} disabled={busy}
-              onClick={() => void save({ ...settings, dailyLimit: limit })} className={chip(settings.dailyLimit === limit)}>
-              {limit}
-            </button>
-          ))}
-        </div>
-        <p className="text-xs text-muted-foreground">After that, the screen says "More tomorrow!". Pages stay a day for printing again, then they're deleted.</p>
-      </div>
+      <p className="text-xs text-muted-foreground">
+        Up to {settings.dailyLimit} pages a day; after that the screen says "More tomorrow!". Pages stay a day for printing again, then they're deleted.
+      </p>
 
       <p className="text-xs text-muted-foreground">
         Printing: the wall screen app sends the page to Android's printing. The tablet needs a printer on the same Wi-Fi and its

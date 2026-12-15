@@ -1,6 +1,7 @@
 // Settings → Fantasy teams, through the real routes, the database and a fake ESPN:
-// two leagues with one kid each, one league with two kids, and a second team
-// link from a league that's already followed.
+// two leagues with one kid each, one league with two kids, a second team
+// link from a league that's already followed, the account's second team in a
+// followed league from "Find my leagues", and one kid with football and baseball.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import type { AddressInfo } from "node:net";
@@ -46,9 +47,10 @@ const picksOf = (league: League | undefined) =>
 try {
   const [household] = await db.insert(householdsTable).values({ name: `Fantasy settings ${suffix}` }).returning();
   householdId = household.id;
-  const [dad, holden] = await db.insert(familyMembersTable).values([
+  const [dad, holden, brody] = await db.insert(familyMembersTable).values([
     { householdId, name: `Dad ${suffix}`, role: "parent", color: "#111111", avatarInitials: "DA" },
     { householdId, name: `Holden ${suffix}`, role: "child", color: "#222222", avatarInitials: "HO" },
+    { householdId, name: `Brody ${suffix}`, role: "child", color: "#333333", avatarInitials: "BR" },
   ]).returning();
 
   // 1. League A by a team link, Dad picked; then league B from the account's list, Holden picked.
@@ -96,6 +98,37 @@ try {
   assert.equal(one.status, 200);
   now = await leagues();
   assert.deepEqual(picksOf(now.find(league => league.id === leagueA)), [[dad.id, 3], [holden.id, 7]]);
+
+  // 5. "Find my leagues" lists each of the account's teams. In a league that's already here, a team
+  //    nobody has yet isn't "Added": asking for it answers with the league and team, so Settings asks whose it is.
+  type Found = { sport: string; leagueId: string; teamId: number | null; added: boolean; picked: boolean };
+  const refound = (await call("GET", "/fantasy/account/leagues")).body.leagues as Found[];
+  const inA = refound.filter(league => league.sport === "ffl" && league.leagueId === "111111");
+  assert.deepEqual(inA.map(league => [league.teamId, league.added, league.picked]), [[1, true, false], [4, true, false]]);
+  const second = await call("POST", "/fantasy/leagues", { sport: "ffl", leagueId: "111111", teamId: 4 });
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  assert.equal(second.body.id, leagueA);
+  assert.equal(second.body.alreadyAdded, true);
+  assert.equal(second.body.suggestedTeamId, 4);
+  assert.equal((await call("POST", "/fantasy/leagues", { sport: "ffl", leagueId: "111111", teamId: 0 })).status, 400);
+  assert.equal((await call("POST", "/fantasy/leagues", { sport: "ffl", leagueId: "111111", teamId: "4; drop" })).status, 400);
+  assert.equal((await call("PATCH", `/fantasy/leagues/${leagueA}/picks`, { familyMemberId: brody.id, teamId: 4 })).status, 200);
+  now = await leagues();
+  assert.deepEqual(picksOf(now.find(league => league.id === leagueA)), [[dad.id, 3], [holden.id, 7], [brody.id, 4]], "three people, one league");
+  const afterPick = (await call("GET", "/fantasy/account/leagues")).body.leagues as Found[];
+  assert.equal(afterPick.find(league => league.leagueId === "111111" && league.teamId === 4)?.picked, true);
+
+  // 6. The same kid with a baseball team too, from the account's list (baseball is in its off-season).
+  const baseball = (found.body.leagues as Array<{ sport: string; leagueId: string; supported: boolean; teamId: number | null }>)
+    .find(league => league.sport === "flb");
+  assert.ok(baseball?.supported, "the account's baseball league is listed");
+  const addC = await call("POST", "/fantasy/leagues", { sport: "flb", leagueId: baseball!.leagueId });
+  assert.equal(addC.status, 201, JSON.stringify(addC.body));
+  const one2 = await call("PATCH", `/fantasy/leagues/${addC.body.id}/picks`, { familyMemberId: holden.id, teamId: baseball!.teamId });
+  assert.equal(one2.status, 200, JSON.stringify(one2.body));
+  now = await leagues();
+  assert.equal(now.length, 3);
+  assert.deepEqual(picksOf(now.find(league => league.id === addC.body.id)), [[holden.id, baseball!.teamId]]);
   console.log("espn-fantasy settings integration passed");
 } finally {
   if (householdId !== null) {
