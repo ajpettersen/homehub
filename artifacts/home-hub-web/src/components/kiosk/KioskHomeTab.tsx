@@ -367,7 +367,8 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const splitWide = wide && width >= HOME_WIDE_SPLIT_MIN_WIDTH;
   const leftWidth = !wide ? width : splitWide ? (width - HOME_GAP) * 5 / 11 : (width - HOME_GAP) / 2;
   const tiles = showTiles && <HomeTileGrid items={portraitTiles} size="slim" cols={2} height={portraitTilesHeight} width={width} />;
-  const tileRow = showRow && !rowInColumn && <HomeTileGrid items={rowTiles} size="row" cols={rowTiles.length} height={rowTileHeight} width={width} />;
+  // A lone tile in one-column landscape (a quiet day) keeps one slot's width; the rest of the row is photo.
+  const tileRow = showRow && !rowInColumn && <HomeTileGrid items={rowTiles} size="row" cols={rowTiles.length === 1 ? rowSlots : rowTiles.length} height={rowTileHeight} width={width} />;
   // Remember what Home settled on, once its feeds have really answered (not while a slot is only kept).
   const tileKeys = tileItems.map(item => item.key).join(",");
   useEffect(() => {
@@ -397,7 +398,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
           </div>
         )}
         {!measured || thermostatsView ? null : (
-          <HomeHeader summary={summary} now={now} height={headerHeight} parts={parts} glass={GLASS} pills={pills} compact={compact} />
+          <HomeHeader summary={summary} now={now} height={headerHeight} parts={parts} glass={GLASS} pills={pills} compact={compact} stacked={!shape.wide} />
         )}
         {!measured || thermostatsView ? null : wide ? (
           <>
@@ -416,9 +417,9 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
           <>
             {timerGrid}
             {forecast}
-            {/* The cards sit at the bottom; the photo shows between them and the top bar. */}
+            {/* Portrait: the cards sit at the bottom, the photo between them and the top bar. Landscape (a quiet day): right under the bar, like the two columns. */}
             {(lunchCard || comingUpCard || todayCard || tiles) && (
-              <div className="mt-auto flex shrink-0 flex-col gap-3">
+              <div className={`${shape.wide ? "" : "mt-auto "}flex shrink-0 flex-col gap-3`}>
                 {lunchCard}
                 {comingUpCard}
                 {todayCard}

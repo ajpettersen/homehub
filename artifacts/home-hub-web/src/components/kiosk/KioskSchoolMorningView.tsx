@@ -274,8 +274,9 @@ function MorningCountdown({ morning, glass, compact, narrow, height }: { morning
         </p>
         <p className={`mt-1 flex min-w-0 items-center gap-2 truncate text-muted-foreground ${KIOSK_TEXT.meta}`}>
           {people.slice(0, 4).map(person => (
-            <span key={person.name} className="flex shrink-0 items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: personStyle(person.color).backgroundColor }} aria-hidden />{person.name}
+            // A narrow card shortens the names ("Maximilian-Al…") rather than cutting the last one off at the edge.
+            <span key={person.name} className="flex min-w-0 items-center gap-1.5">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: personStyle(person.color).backgroundColor }} aria-hidden /><span className="min-w-0 truncate">{person.name}</span>
             </span>
           ))}
           {later && <span className="min-w-0 truncate">{people.length ? "· " : ""}Then {later.name} {clockText(later.time)}</span>}

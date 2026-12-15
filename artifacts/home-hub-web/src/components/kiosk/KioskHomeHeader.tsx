@@ -17,7 +17,7 @@ function countdownWhen(daysLeft: number): string {
   return daysLeft <= 0 ? "today" : daysLeft === 1 ? "tomorrow" : `in ${daysLeft} days`;
 }
 
-export function HomeHeader({ summary, now, height, parts, glass, pills, compact }: {
+export function HomeHeader({ summary, now, height, parts, glass, pills, compact, stacked = false }: {
   summary: KioskSummary; now: Date;
   /** Its fixed height: Home works it out (kioskHomeFit.ts), and everything in here scales to it. */
   height: number;
@@ -28,6 +28,8 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact 
   pills?: React.ReactNode;
   /** A short window: one line of greeting, a smaller clock. */
   compact: boolean;
+  /** Portrait: the date and countdown go under the clock, so the weather now and the pills keep their room beside it. */
+  stacked?: boolean;
 }) {
   const { weather } = summary;
   const canExit = useContext(ExitContext) !== undefined;
@@ -36,23 +38,23 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact 
   const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   const greeting = homeGreeting(now.getHours(), summary.familyName);
   // The clock is the biggest thing on Home: most of the bar's height, capped by its width on a narrow screen.
-  const clock = compact ? "min(64cqh, 12cqw)" : "min(64cqh, 15cqw, 12rem)";
+  const clock = compact ? "min(64cqh, 12cqw)" : stacked ? "min(48cqh, 15cqw, 12rem)" : "min(64cqh, 15cqw, 12rem)";
   return (
     <section
-      className={`relative flex min-w-0 shrink-0 items-stretch overflow-hidden rounded-[1.75rem] ${compact ? "gap-4 px-4 py-2" : "gap-6 px-6 py-3"} ${glass}`}
+      className={`relative flex min-w-0 shrink-0 items-stretch overflow-hidden rounded-[1.75rem] ${compact ? "gap-4 px-4 py-2" : stacked ? "gap-4 px-5 py-3" : "gap-6 px-6 py-3"} ${glass}`}
       style={{ height, containerType: "size" }}
       aria-label="Greeting, clock and weather"
     >
       {/* The greeting over the clock; the date and countdown beside it. Holding the clock leaves the wall screen. */}
-      <div className="flex min-w-0 shrink-0 flex-col justify-center">
-        <p className="truncate font-medium leading-tight text-foreground" style={{ fontSize: compact ? "max(1.125rem, 15cqh)" : "max(1.25rem, min(13cqh, 2.25rem))" }} data-testid="kiosk-home-greeting">
+      <div className={`flex min-w-0 flex-col justify-center ${stacked ? "shrink" : "shrink-0"}`}>
+        <p className="truncate font-medium leading-tight text-foreground" style={{ fontSize: compact ? "max(1.125rem, 15cqh)" : stacked ? "max(1.25rem, min(11cqh, 1.625rem))" : "max(1.25rem, min(13cqh, 2.25rem))" }} data-testid="kiosk-home-greeting">
           {greeting}
         </p>
-        <HoldToExit className="flex min-w-0 items-end gap-[0.18em]">
+        <HoldToExit className={`flex min-w-0 gap-[0.18em] ${stacked ? "flex-col items-start" : "items-end"}`}>
           <p className="font-serif font-medium leading-[0.9] tracking-tight tabular-nums text-foreground" style={{ fontSize: clock }}>
             {time}<span className="ml-[0.1em] font-normal tracking-normal text-muted-foreground" style={{ fontSize: `calc(${clock} * 0.3)` }}>{meridiem}</span>
           </p>
-          <div className="mb-[0.35em] ml-[0.6em] flex min-w-0 flex-col" style={{ fontSize: `max(1.125rem, calc(${clock} * 0.17))` }}>
+          <div className={`flex min-w-0 max-w-full flex-col ${stacked ? "mt-[0.2em]" : "mb-[0.35em] ml-[0.6em]"}`} style={{ fontSize: `max(1.125rem, calc(${clock} * 0.17))` }}>
             <p className="truncate font-medium leading-tight text-foreground">{date}</p>
             {countdown && (
               // Gone when the bar is too short to spare the line.
@@ -82,7 +84,7 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact 
           {/* The rest of today, as many parts as the bar has width for: the ones that don't fit wrap onto a hidden line. */}
           <ul className="flex min-w-0 flex-1 flex-wrap justify-evenly overflow-hidden" style={{ height: "100%" }} aria-label="Today's forecast">
             {parts.map(part => (
-              <li key={part.key} className="flex h-full w-[8.5rem] flex-col items-center justify-center text-center">
+              <li key={part.key} className="flex h-full min-w-[8.5rem] max-w-[13rem] flex-col items-center justify-center px-1 text-center">
                 <p className="w-full truncate font-medium leading-tight text-muted-foreground" style={{ fontSize: "max(0.95rem, min(8cqh, 1.125rem))" }}>{part.label}</p>
                 <WeatherPicture code={part.code} isDay={part.isDay} className="my-[4cqh] h-[min(30cqh,3.5rem)] w-[min(30cqh,3.5rem)]" />
                 <p className="font-serif font-medium leading-none tabular-nums text-foreground" style={{ fontSize: "max(1.5rem, min(18cqh, 2.25rem))" }}>{part.tempF}°</p>
@@ -94,7 +96,7 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact 
       {!weather && <div className="min-w-0 flex-1" />}
 
       {/* The pills and the fading "Kiosk mode" label, in a column at the right end. */}
-      <div className="z-20 flex max-w-[16rem] shrink-0 flex-col items-end justify-center gap-2">
+      <div className={`z-20 flex shrink-0 flex-col items-end justify-center gap-2 ${stacked ? "max-w-[13rem]" : "max-w-[16rem]"}`}>
         {pills}
         <KioskModeBar exitHint={canExit} inHero="inline" />
       </div>
