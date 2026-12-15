@@ -79,7 +79,7 @@ export default function StartHere() {
         <p className="mt-1 text-sm font-medium text-muted-foreground">Four things that make HomeHub useful. Skip any of them; this page stays in Settings → Advanced.</p>
       </header>
 
-      <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Steps">
+      <ol className="grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="Steps">
         {START_STEPS.map((id, index) => {
           const info = STEP_INFO[id];
           const state = stepState(id, facts);
@@ -89,7 +89,7 @@ export default function StartHere() {
               <button type="button" onClick={() => go(id)} aria-current={active ? "step" : undefined}
                 className={`flex min-h-12 w-full min-w-0 items-center gap-2 rounded-xl border px-3 py-2 text-left text-sm font-bold transition-colors ${active ? "border-primary bg-primary/10 text-foreground" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}>
                 <StepMark state={state} number={index + 1} />
-                <span className="min-w-0 truncate">{info.title}</span>
+                <span className="min-w-0 leading-tight">{info.title}</span>
               </button>
             </li>
           );
@@ -107,11 +107,11 @@ export default function StartHere() {
           {step === "calendars" && <CalendarsStep count={facts.calendars} isAdmin={isAdmin} />}
           {step === "wall" && <WallStep count={facts.screens} isAdmin={isAdmin} />}
         </div>
-        <div className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
+        <div className="mt-6 flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-end">
           <button type="button" onClick={() => go(following)} className="min-h-11 rounded-xl px-4 text-sm font-bold text-muted-foreground hover:bg-muted hover:text-foreground" data-testid="button-start-skip">
             {following ? "Skip for now" : "Finish later"}
           </button>
-          <button type="button" onClick={() => go(following)} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-foreground px-5 text-sm font-bold text-background hover:bg-foreground/90" data-testid="button-start-next">
+          <button type="button" onClick={() => go(following)} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-foreground px-5 text-sm font-bold text-background hover:bg-foreground/90" data-testid="button-start-next">
             {following ? <>Next: {STEP_INFO[following].title}<ChevronRight className="h-4 w-4" /></> : "Done"}
           </button>
         </div>
@@ -207,8 +207,8 @@ function KidsStep({ kids, canAdd, colors, onAdded }: { kids: Array<{ id: string;
           <input id="start-kid-name" value={name} onChange={event => setName(event.target.value)} maxLength={60} placeholder="First name" className={input} />
           <label className="sr-only" htmlFor="start-kid-birthday">Birthday</label>
           <input id="start-kid-birthday" type="date" value={birthDate} max={today} onChange={event => setBirthDate(event.target.value)} className={input} aria-describedby="start-kid-birthday-hint" />
+          <p id="start-kid-birthday-hint" className="text-xs text-muted-foreground sm:order-last sm:col-span-3">Birthday is optional, but chores by age need it.</p>
           <button type="submit" disabled={create.isPending || !name.trim()} className={primary}>{create.isPending && <Loader2 className="h-4 w-4 animate-spin" />}Add kid</button>
-          <p id="start-kid-birthday-hint" className="text-xs text-muted-foreground sm:col-span-3">Birthday is optional, but chores by age need it.</p>
         </form>
       ) : <p className="text-sm text-muted-foreground">A parent adds the kids.</p>}
       {error && <p className="text-sm font-medium text-destructive" role="alert">{error}</p>}
