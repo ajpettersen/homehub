@@ -58,6 +58,7 @@ function choreNotStarted(chore: { startDate?: string | null }): boolean {
 /** "Starts Fri" within the week, else "Starts Jan 9". */
 function startsLabel(startDate: string): string {
   const days = differenceInCalendarDays(parseISO(startDate), new Date());
+  if (days === 1) return "Starts tomorrow";
   return `Starts ${formatDateOnly(startDate, days < 7 ? "EEE" : "MMM d")}`;
 }
 
@@ -153,7 +154,7 @@ function ChoreCard({
           )}
           {notStarted && !chore.upForGrabs && (
             // Not anyone's job yet: nothing to check off until it starts.
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 border-dashed border-muted-foreground/30 flex items-center justify-center text-muted-foreground" title="Coming up">
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 border-dashed border-muted-foreground/30 flex items-center justify-center text-muted-foreground" title="Coming up" role="img" aria-label="Coming up">
               <CalendarClock className="w-4 h-4" aria-hidden="true" />
             </div>
           )}
@@ -279,11 +280,11 @@ function ChoreCard({
                 aria-label={`${chore.points} stars. Change stars for ${chore.title}`}
                 title="Change stars"
               >
-                <Star className="w-3.5 h-3.5" /> {chore.points} ★
+                <Star className="w-3.5 h-3.5" aria-hidden="true" /> {chore.points}
               </button>
             ) : chore.points > 0 ? (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 text-xs font-bold shadow-sm">
-                <Star className="w-3.5 h-3.5" /> {chore.points} ★
+                <Star className="w-3.5 h-3.5" aria-hidden="true" /> {chore.points}<span className="sr-only"> stars</span>
               </span>
             ) : null}
             {hasReward && (

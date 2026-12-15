@@ -873,6 +873,10 @@ export async function completeChoreTx(
 
 router.post("/chores/:id/complete", async (req, res) => {
   try {
+    if (req.query.timezone !== undefined && !requestToday(req.query.timezone)) {
+      res.status(400).json({ error: "Invalid timezone" });
+      return;
+    }
     const choreToday = requestToday(req.query.timezone) ?? dateInMaintenanceTimeZone("UTC");
     const scope = getApprovedHouseholdScope(res);
     const id = Number(req.params.id);

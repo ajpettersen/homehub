@@ -375,7 +375,7 @@ function AddReward() {
       }}
     >
       <input aria-label="New reward name" required maxLength={60} value={title} onChange={e => setTitle(e.target.value)} className={`${inputClass} flex-1`} placeholder="e.g. 30 min screen time" />
-      <input aria-label="Cost in stars" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} placeholder="Points" />
+      <input aria-label="Cost in stars" type="number" min="1" max="100000" step="1" required value={cost} onChange={e => setCost(e.target.value)} className={`${inputClass} sm:w-28`} placeholder="Stars" />
       <button type="submit" disabled={create.isPending || !title.trim() || !cost} className={primaryButton}>
         <Plus className="w-4 h-4" /> Add
       </button>

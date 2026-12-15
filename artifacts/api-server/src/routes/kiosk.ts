@@ -528,8 +528,12 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
       res.status(404).json({ error: "That chore is already done or gone." });
       return;
     }
-    // The screen's own day, for a chore's start date (else the latest day anywhere).
-    const choreZone = resolveMaintenanceTimeZone(req.query.timezone);
+    // The screen's own day, for a chore's start date (none sent: the latest day anywhere; a bad one: refused).
+    const choreZone = req.query.timezone === undefined ? null : resolveMaintenanceTimeZone(req.query.timezone);
+    if (req.query.timezone !== undefined && !choreZone) {
+      res.status(400).json({ error: "Invalid timezone" });
+      return;
+    }
     const result = await markChoreComplete(id, scope, chore.assigneeName ?? "Wall screen", null, "assignee",
       choreZone ? dateInMaintenanceTimeZone(choreZone) : undefined);
     if (result.kind === "missing") {
