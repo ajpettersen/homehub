@@ -72,7 +72,7 @@ export function WallScreenScreensSection() {
           return (
             <li key={screen.id} className="rounded-2xl border border-border bg-card p-4 space-y-3" data-testid={`screen-${screen.id}`}>
               <div className="flex flex-wrap items-end gap-3">
-                <label className="min-w-0 flex-1 space-y-1">
+                <label className="min-w-40 flex-1 space-y-1">
                   <span className="block text-xs font-semibold text-muted-foreground">Name</span>
                   <input
                     value={draftName}
@@ -85,32 +85,34 @@ export function WallScreenScreensSection() {
                     className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm"
                   />
                 </label>
-                <div className="flex rounded-xl border border-border p-1" role="radiogroup" aria-label={`What ${label} shows`}>
-                  {([["home", "Home", Home], ["workout", "Workout", Dumbbell]] as const).map(([role, label, Icon]) => (
-                    <button
-                      key={role}
-                      type="button"
-                      role="radio"
-                      aria-checked={screen.role === role}
-                      disabled={busy}
-                      onClick={() => { if (screen.role !== role) void patch(screen, { role }, role === "workout" ? "Switched to Workout." : "Switched to Home."); }}
-                      className={`flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold ${screen.role === role ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
-                    >
-                      <Icon className="h-3.5 w-3.5" /> {label}
-                    </button>
-                  ))}
+                <div className="flex items-center gap-3">
+                  <div className="flex rounded-xl border border-border p-1" role="radiogroup" aria-label={`What ${label} shows`}>
+                    {([["home", "Home", Home], ["workout", "Workout", Dumbbell]] as const).map(([role, label, Icon]) => (
+                      <button
+                        key={role}
+                        type="button"
+                        role="radio"
+                        aria-checked={screen.role === role}
+                        disabled={busy}
+                        onClick={() => { if (screen.role !== role) void patch(screen, { role }, role === "workout" ? "Switched to Workout." : "Switched to Home."); }}
+                        className={`flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold ${screen.role === role ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                      >
+                        <Icon className="h-3.5 w-3.5" /> {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${label}`}
+                    disabled={busy}
+                    onClick={() => {
+                      if (window.confirm(`Remove ${label}? It will need pairing again.`)) void send(screen, { method: "DELETE" }, "Screen removed.");
+                    }}
+                    className="flex h-10 w-10 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted hover:text-destructive"
+                  >
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  aria-label={`Remove ${label}`}
-                  disabled={busy}
-                  onClick={() => {
-                    if (window.confirm(`Remove ${label}? It will need pairing again.`)) void send(screen, { method: "DELETE" }, "Screen removed.");
-                  }}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted hover:text-destructive"
-                >
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-                </button>
               </div>
               <p className="text-xs text-muted-foreground">{seenLabel(screen.lastSeenAt)} · paired {new Date(screen.createdAt).toLocaleDateString()}</p>
               {duplicates.has(screen.id) && (
