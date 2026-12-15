@@ -12,7 +12,7 @@ import { localNow, wearAdvice, wearReply } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getWeatherAlerts, weatherAlertsReply } from "../lib/weatherAlerts";
-import { getVoiceSettings } from "../lib/kioskVoiceSettings";
+import { getVoiceSettings, voiceMayShareStays } from "../lib/kioskVoiceSettings";
 import { getColoringSettings } from "../lib/coloringPages";
 import { holdLookup, takeLookup, type CommandBody } from "../lib/voiceLookupWait";
 import { LOOKUP_FILLER, cleanWebQuestion, runWebLookup, WEB_LOOKUP_TIMEOUT_MS, type WebLookupClient } from "../lib/voiceWebLookup";
@@ -1445,9 +1445,10 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     });
     // Rental guests' dates, when a parent switched them off for the screen: a fixed answer,
     // never the AI (which also gets "can't share" from its cabin_stays read).
-    if (isGuestArrivalQuestion(normalizeTranscript(plain))) {
-      const allowed = await getVoiceSettings(scope.householdId).then(settings => settings.guestArrivals).catch(() => false);
-      if (!allowed) matched = { type: "refused", reply: GUESTS_OFF_REPLY };
+    // Only on a fresh turn, and only over "didn't understand" or a read: never over a real
+    // command, and a follow-up (maybe the TV) stays quiet; its AI read is gated anyway.
+    if (!followUp && (matched.type === "not_understood" || matched.type === "read") && isGuestArrivalQuestion(normalizeTranscript(plain))) {
+      if (!(await voiceMayShareStays(scope.householdId))) matched = { type: "refused", reply: GUESTS_OFF_REPLY };
     }
     // The short "didn't catch that", with one example only for a question.
     if (matched.type === "not_understood" && matched.reply === NOT_UNDERSTOOD_REPLY) matched = { ...matched, reply: notUnderstoodReply(plain) };

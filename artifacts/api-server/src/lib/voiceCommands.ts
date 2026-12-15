@@ -100,7 +100,8 @@ export function notUnderstoodReply(said: string): string {
 
 // Rental guests' dates (Settings → Voice → "Homie can say when cabin guests arrive"; AJ, 2026-12-15).
 export const GUESTS_OFF_REPLY = "I can't share that here.";
-const GUEST_WORDS = /\b(guests?|renters?|airbnb|vrbo|the rental|rental guests|check ?in|checking in|check ?out|checking out)\b/;
+// Never a bare "check in"/"check out" (a TV ad, "check in on the sport court").
+const GUEST_WORDS = /\b(guests?|renters?|airbnb|vrbo|the rental|rental guests)\b/;
 const CABIN_OCCUPIED = /\bcabin\b.*\b(anyone|anybody|someone|somebody|empty|staying|booked|rented|occupied|free)\b|\b(anyone|anybody|someone|somebody|who's|whos|who is) (at|in|staying at) the cabin\b/;
 
 /** True for questions about rental guests at the cabin: when they arrive or leave, whether it's empty. */

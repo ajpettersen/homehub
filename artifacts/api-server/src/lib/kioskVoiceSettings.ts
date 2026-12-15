@@ -109,7 +109,18 @@ export async function saveVoiceGuestArrivals(householdId: number, guestArrivals:
 /** What the voice model reads for cabin_stays when a parent turned it off: no dates at all. */
 export const STAYS_OFF_NOTE = "Rental guests' dates are turned off for the wall screen. Say only: I can't share that here.";
 
-/** Whether voice may say when rental guests arrive (on unless a parent turned it off). */
+/**
+ * Whether voice may say when rental guests arrive: on unless a parent turned it
+ * off, and on before migration 0117 (or 0048). Any other failure to read it
+ * counts as off, so a database hiccup never shares dates a parent switched off.
+ */
 export async function voiceMayShareStays(householdId: number): Promise<boolean> {
-  return (await getVoiceSettings(householdId)).guestArrivals;
+  try {
+    const rows = await db.select({ on: kioskVoiceSettingsTable.guestArrivals }).from(kioskVoiceSettingsTable)
+      .where(eq(kioskVoiceSettingsTable.householdId, householdId));
+    return rows[0]?.on ?? true;
+  } catch (err) {
+    const code = errorCode(err) ?? (err as { cause?: { code?: string } })?.cause?.code;
+    return code === "42703" || code === "42P01";
+  }
 }
