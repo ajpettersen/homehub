@@ -12,7 +12,7 @@ import type { KioskSummary, Tab } from "./kioskTypes";
 import { GLASS, TONES } from "./kioskLayout";
 import { HOME_GAP } from "./kioskHomeFit";
 
-interface HomeTileItem { key: string; node: (size: TileSize, width: number) => React.ReactNode }
+export interface HomeTileItem { key: string; node: (size: TileSize, width: number) => React.ReactNode }
 
 /** Home's own feeds (music, thermostats): true until their first answer comes back. */
 export interface HomePending { music: boolean; thermostats: boolean; cameras: boolean }
@@ -27,11 +27,11 @@ export function morningTileLine(window: MorningWindow, now: Date): string {
 /**
  * Home's tiles (components/kiosk/KioskHomeTiles.tsx), only the ones that have
  * something to say: music while something is playing, the cameras, the main
- * floor's temperature. The message board's tile left Home on 2026-12-15 (its
- * slot is `staticTile`, kept for a still, no-tap tile the owner may want there). Dinner and chores are the Today
+ * floor's temperature, the time-aware tile and the message board's Notes
+ * (`staticTiles`). Dinner and chores are the Today
  * card; a grocery ask lives in Kids → Grocery.
  */
-export function homeTileItems({ compact, onOpen, music, readings, cameras, pending, remembered, onThermostats, staticTile = null, calendarNote, onSchoolMorning }: {
+export function homeTileItems({ compact, onOpen, music, readings, cameras, pending, remembered, onThermostats, staticTiles = [], calendarNote, onSchoolMorning }: {
   summary: KioskSummary; compact: boolean; onOpen: (tab: Tab) => void; music: QuickMusic; readings: KioskThermostatsData | null;
   /** The cameras a parent allowed for this screen (none: no tile). */
   cameras: RingViewCamera[];
@@ -41,10 +41,10 @@ export function homeTileItems({ compact, onOpen, music, readings, cameras, pendi
   remembered: ReadonlySet<string>;
   onThermostats: () => void;
   /**
-   * The slot where the message board's tile was (removed 2026-12-15): a still tile that needs no tap, sitting
-   * between music and the cameras. Null until one is chosen.
+   * Between music and the cameras: the time-aware tile (Today / Tonight / Tomorrow, still, no tap) and the
+   * message board's Notes tile (back 2026-12-15), in that order.
    */
-  staticTile?: HomeTileItem | null;
+  staticTiles?: Array<HomeTileItem | null>;
   /** Landscape with nothing coming up: "Coming up" as a tile, not a wide card holding one line. */
   calendarNote?: string;
   /** The School morning view was left with Home while its window lasts: a tile brings it back. */
@@ -91,7 +91,7 @@ export function homeTileItems({ compact, onOpen, music, readings, cameras, pendi
     ),
   } : null;
   // When room runs out the temperature goes first (a thermostat alert still pops up and leaves a pill).
-  return [schoolTile, calendar, musicTile, staticTile, camerasTile, temperatureTile].filter((item): item is HomeTileItem => !!item);
+  return [schoolTile, calendar, musicTile, ...staticTiles, camerasTile, temperatureTile].filter((item): item is HomeTileItem => !!item);
 }
 
 /** `cols` is the number of slots. Landscape's row passes the number of tiles, so they share it evenly with no hole. */

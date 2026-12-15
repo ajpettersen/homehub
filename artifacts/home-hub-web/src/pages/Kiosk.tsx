@@ -280,6 +280,12 @@ export default function Kiosk() {
   const [morningAwayOn, setMorningAwayOn] = useState<string | null>(() => readMorningDay(MORNING_AWAY_KEY));
   const morningOn = inMorningWindow(morningWindow, now);
   const morningShowing = schoolMorningShowing(morningWindow, now, morningDay, morningAwayOn);
+  // The same window as two times today, for Home's time tile (Today before it, Tonight after it).
+  const morningSpan = useMemo(() => {
+    if (!morningWindow || !morningDay) return null;
+    const at = (minutes: number) => { const date = new Date(`${morningDay}T00:00:00`); date.setMinutes(minutes); return date; };
+    return { start: at(morningWindow.start), end: at(morningWindow.end) };
+  }, [morningWindow, morningDay]);
   // "Everyone's ready!": the kids with a morning routine, with their ids for photos.
   const readyKids = useMemo(() => {
     const kids = readySummary?.kids ?? [];
@@ -660,7 +666,7 @@ export default function Kiosk() {
             verse={verseShowing(now, verseHours((summary as unknown as { ticker?: { verseHours?: unknown } | null }).ticker)) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : []}
             glass={GLASS} wide={shape.wide} compact={shape.compact} onHome={() => selectTab("home")} wrapClock={clock => <HoldToExit>{clock}</HoldToExit>} />
         )}
-        {tab === "home" && !morningShowing && <HomeTab schoolMorningTile={morningOn && morningWindow ? { open: openMorning, line: morningTileLine(morningWindow, now) } : null} summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
+        {tab === "home" && !morningShowing && <HomeTab morningSpan={morningSpan} schoolMorningTile={morningOn && morningWindow ? { open: openMorning, line: morningTileLine(morningWindow, now) } : null} summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
         {tab === "calendar" && <div className="flex h-full min-h-0 flex-col gap-3">
           <CountdownStrip countdowns={summary.countdowns ?? []} glass={GLASS} />
           <div className="min-h-0 flex-1"><CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} focusDay={calendarFocus} /></div>

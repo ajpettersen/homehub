@@ -15,7 +15,11 @@ export interface KioskSchool {
   lunches: KioskLunch[];
   /** Yesterday to two weeks ahead; absent when no school calendar is set up. Never shown, only decides school days. */
   days?: KioskSchoolDay[];
+  /** This week's school lunch and breakfast by day, Monday to Friday (the Meals tab; food names only). Missing from older servers. */
+  menuWeek?: KioskMenuWeek[];
 }
+/** One school menu's week: lunch entrees, or breakfast items. */
+export interface KioskMenuWeek { label: string; kind: "lunch" | "breakfast"; days: Array<{ date: string; items: string[] }> }
 
 /** Calendar events that mean "no school" (all-day ones only). */
 const NO_SCHOOL = /no school|school (is )?closed|\b(winter|spring|christmas|holiday|thanksgiving|fall|mid-?winter|summer) break\b|teacher (work|prep|in-?service)|staff development|non[- ]?school day|snow day|e-?learning day|distance learning day/i;
@@ -46,8 +50,15 @@ export function isSchoolDay(date: string, events: DayEvent[], school: KioskSchoo
   if (offToday) return false;
   const read = (school?.lunches ?? []).filter(lunch => lunch.status === "ok");
   if (read.length === 0) return true;
-  return read.some(lunch => {
-    const day = lunch.today?.date === date ? lunch.today : lunch.tomorrow?.date === date ? lunch.tomorrow : null;
-    return !!day && day.entrees.length > 0;
-  });
+  const known = read.some(lunch => lunch.today?.date === date || lunch.tomorrow?.date === date);
+  if (known) {
+    return read.some(lunch => {
+      const day = lunch.today?.date === date ? lunch.today : lunch.tomorrow?.date === date ? lunch.tomorrow : null;
+      return !!day && day.entrees.length > 0;
+    });
+  }
+  // Other days of the week: this week's lunch menus, when they cover the date.
+  const week = (school?.menuWeek ?? []).filter(menu => menu.kind === "lunch" && menu.days.some(day => day.date === date));
+  if (week.length > 0) return week.some(menu => menu.days.some(day => day.date === date && day.items.length > 0));
+  return true;
 }

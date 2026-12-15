@@ -32,7 +32,10 @@ import { CHORE_ROW } from "./KioskChoreRow";
 import { HOME_GAP, HOME_SHORT_BELOW, HOME_ROW, HOME_DAY_HEADING, HOME_CARD_CHROME, HOME_TILES, HEADER, HOME_WIDE_SPLIT_MIN_WIDTH, HOME_FIVE_TILES_MIN_WIDTH, HOME_COMING_UP_MAX, HOME_PILLS_MAX, TODAY_MIN_ROWS, todayCardHeight, type HomeRow, fitHomeRows } from "./kioskHomeFit";
 import { HomeHeader } from "./KioskHomeHeader";
 import { localClock, type TodayItem, TodayRow, HomeToday, choresLeftToday } from "./KioskHomeToday";
-import { type HomePending, homeTileItems, HomeTileGrid } from "./KioskHomeTileRow";
+import { type HomePending, type HomeTileItem, homeTileItems, HomeTileGrid } from "./KioskHomeTileRow";
+import { NotesSheet, NotesTile } from "@/components/kiosk/KioskNotes";
+import { TimeTileView, timeTileLines } from "@/components/kiosk/KioskTimeTile";
+import { timeTile } from "@/lib/kioskTimeTile";
 
 /**
  * What Home looked like last time: which tiles and whether the alert line
@@ -66,10 +69,12 @@ let homeSettledOnce = false;
 /** How long a remembered tile's slot waits for its feed's first answer. */
 export const HOME_FEEDS_WAIT_MS = 10_000;
 
-export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile }: {
+export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
   /** While the School morning window lasts (and the view was left): its tile, in place of the School today card. */
   schoolMorningTile?: { open: () => void; line: string } | null;
+  /** Today's School morning window (start and end), for the time tile; null on a day without one. */
+  morningSpan?: { start: Date; end: Date } | null;
   /** A tab or a Kids section ("kids/routines"), for the pills and the "now" strip's lines. */
   onOpenTarget: (target: string) => void;
   timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onOpenTimer: (id: string) => void; onRefresh: () => void;
@@ -90,7 +95,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const waitingChores = waitingForBus ? choresLeftToday(fullSummary.chores, fullSummary.today).length : 0;
   const [memory] = useState(readHomeLayout);
   const remembered = useMemo(() => new Set(memory.tiles), [memory]);
-  const [sheet, setSheet] = useState<"thermostats" | null>(null);
+  const [sheet, setSheet] = useState<"thermostats" | "notes" | null>(null);
   useEffect(() => {
     if (!thermostatsWanted) return;
     setSheet("thermostats");
@@ -232,9 +237,34 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
       ? Math.max(HEADER.min, Math.min(HEADER.max, Math.round(belowStrip * HEADER.share)))
       : Math.max(HEADER.min, Math.min(HEADER.portraitMax, Math.round(belowStrip * HEADER.portraitShare)));
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, belowStrip - headerHeight - HOME_GAP * 2 - comingUpMin), HOME_GAP);
+  // The time-aware tile: Today in the morning, Tonight after the bus, Tomorrow from 3 PM, nothing at night.
+  // During the School morning window it's the School morning tile instead (schoolMorningTile).
+  const todayDow = new Date(`${today}T12:00:00`).getDay();
+  const timeTileData = timeTile({
+    now, today, tomorrow,
+    isSchoolDay: date => isSchoolDay(date, summary.calendar.events, summary.school),
+    schoolDays: summary.school?.days,
+    morning: morningSpan,
+    weather: summary.weather,
+    events: summary.calendar.events,
+    dinner: summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner")?.meal ?? null,
+    tomorrowInfo: summary.tomorrow,
+    occasions: summary.occasions,
+    maxLines: timeTileLines("row", compact),
+  });
+  const timeTileItem: HomeTileItem | null = timeTileData && timeTileData.phase !== "school" ? {
+    key: "time",
+    node: size => <TimeTileView size={size} glass={GLASS} tone={TONES.primary} tile={timeTileData} compact={compact} />,
+  } : null;
+  // The family message board (Settings → Wall screen → Notes): the newest note, a tap opens the board.
+  const notesTileItem: HomeTileItem | null = summary.notes?.enabled ? {
+    key: "notes",
+    node: size => <NotesTile size={size} glass={GLASS} tone={TONES.amber} board={summary.notes!} now={now} onOpen={() => setSheet("notes")} compact={compact} />,
+  } : null;
   const tileItems = homeTileItems({
     summary, compact, onOpen, music, readings: thermostats, cameras, pending, remembered,
     onThermostats: () => setSheet("thermostats"),
+    staticTiles: [timeTileItem, notesTileItem],
     onSchoolMorning: schoolMorningTile,
   });
   // Landscape: the tiles that have something to say along the bottom, in four slots (five on a wide
@@ -365,6 +395,9 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     if (pending.music || pending.thermostats || pending.cameras || !answered) return;
     saveHomeLayout({ tiles: tileKeys.split(",").filter(Boolean), alert: false });
   }, [tileKeys, pending.music, pending.thermostats, pending.cameras, answered]);
+  const notesSheet = sheet === "notes" && summary.notes?.enabled ? (
+    <NotesSheet board={summary.notes} now={now} compact={compact} onClose={() => setSheet(null)} onPosted={onRefresh} />
+  ) : null;
   // Every thermostat, straight on the page in Home's own space (its cards are the glass), with Back.
   const thermostatsView = sheet === "thermostats" && measured && (
     <div className="shrink-0" style={{ height }}>
@@ -417,6 +450,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
           </>
         )}
       </div>
+      {notesSheet}
       {/* Until Home's first paint (it waits for the window to stop resizing), the start-up splash stays up
           over everything, so the screen goes straight from splash to the finished Home, never a blank page with a tab bar. */}
       {!settled && <div className="fixed inset-0 z-[60]"><BrandedSplash wall label="Getting the house ready…" /></div>}

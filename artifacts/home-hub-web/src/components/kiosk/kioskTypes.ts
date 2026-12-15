@@ -80,7 +80,15 @@ export interface KioskSummary {
   upForGrabs?: KioskPosting[];
   /** Kids' routines today, progress only (pop-ups and Home's pill; lib/kioskPopups.ts). */
   routines?: unknown[];
+  /** The web build this server serves (production only, else null): a new one makes the screen reload when idle (lib/kioskVersionReload.ts). */
+  buildId?: string | null;
+  /** Home's Tomorrow tile: tomorrow's first morning departure ("HH:MM") and garbage night. Missing from older servers. */
+  tomorrow?: { morningDeparture: string | null; pickup: "trash" | "trash_recycling" | null } | null;
+  /** Birthdays, the anniversary and holidays in the next 3 days: first names and the occasion only. */
+  occasions?: KioskOccasion[];
 }
+
+export interface KioskOccasion { id: string; kind: "birthday" | "anniversary" | "holiday"; text: string; daysAway: number; names: string[] }
 
 // Kids holds chores, the kids' fantasy teams and grocery asks, as sections (components/kiosk/KioskKids.tsx).
 export type Tab = "home" | "sitter" | "calendar" | "kids" | "meals" | "music";
