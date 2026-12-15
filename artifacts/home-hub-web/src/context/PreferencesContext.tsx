@@ -38,7 +38,7 @@ export const DEFAULT_PREFERENCES: HomeHubPreferences = {
     meals: { defaultView: "meals" },
     tasks: { layout: "columns" },
     workouts: { defaultScope: "everyone" },
-    properties: { defaultProperty: "cabin" },
+    properties: { defaultProperty: "house" },
     people: { layout: "cards" },
     settings: { startSection: "properties" },
   },
@@ -77,7 +77,11 @@ function parsePreferences(raw: string | null): HomeHubPreferences {
         tasks: DEFAULT_PREFERENCES.tabs.tasks,
         workouts: DEFAULT_PREFERENCES.tabs.workouts,
         properties: {
-          defaultProperty: typeof tabs.properties?.defaultProperty === "string"
+          // "cabin" was the built-in default until 2026-12-15 and was saved
+          // into every browser, so Maintenance opened on the cabin. A home
+          // picked in Settings is saved as its id, so a bare "cabin" means the
+          // old default: move it to the main house.
+          defaultProperty: typeof tabs.properties?.defaultProperty === "string" && tabs.properties.defaultProperty !== "cabin"
             ? tabs.properties.defaultProperty
             : DEFAULT_PREFERENCES.tabs.properties.defaultProperty,
         },
