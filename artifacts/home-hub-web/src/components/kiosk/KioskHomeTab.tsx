@@ -29,7 +29,7 @@ import { schoolMenusOn } from "@/components/kiosk/KioskMealsLunch";
 import type { KioskSummary, Tab } from "./kioskTypes";
 import { addDays, dayHeading, eventsOnDay, GLASS, TONES, type ScreenShape, useSize, DayHeading } from "./kioskLayout";
 import { CHORE_ROW } from "./KioskChoreRow";
-import { HOME_GAP, HOME_SHORT_BELOW, HOME_ROW, HOME_DAY_HEADING, HOME_CARD_CHROME, HOME_TILES, HEADER, HOME_WIDE_SPLIT_MIN_WIDTH, HOME_FIVE_TILES_MIN_WIDTH, HOME_COMING_UP_MAX, COMING_UP_ROOM, HOME_PILLS_MAX, TODAY_MIN_ROWS, todayCardHeight, type HomeRow, fitHomeRows } from "./kioskHomeFit";
+import { HOME_GAP, HOME_SHORT_BELOW, HOME_ROW, HOME_DAY_HEADING, HOME_CARD_CHROME, HOME_TILES, HEADER, HOME_WIDE_SPLIT_MIN_WIDTH, HOME_FIVE_TILES_MIN_WIDTH, HOME_COMING_UP_MAX, HOME_PILLS_MAX, TODAY_MIN_ROWS, todayCardHeight, type HomeRow, fitHomeRows } from "./kioskHomeFit";
 import { HomeHeader } from "./KioskHomeHeader";
 import { localClock, type TodayItem, TodayRow, HomeToday, choresLeftToday } from "./KioskHomeToday";
 import { type HomePending, homeTileItems, HomeTileGrid } from "./KioskHomeTileRow";
@@ -87,6 +87,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const choresWait = choresWaitUntil(fullSummary.departures ?? [], isSchoolDay(fullSummary.today, fullSummary.calendar.events, fullSummary.school), now);
   const waitingForBus = choresWait !== null;
   const summary = useMemo(() => ({ ...fullSummary, chores: waitingForBus ? [] : choresLeftToday(fullSummary.chores, fullSummary.today) }), [fullSummary, waitingForBus]);
+  const waitingChores = waitingForBus ? choresLeftToday(fullSummary.chores, fullSummary.today).length : 0;
   const [memory] = useState(readHomeLayout);
   const remembered = useMemo(() => new Set(memory.tiles), [memory]);
   const [sheet, setSheet] = useState<"thermostats" | null>(null);
@@ -195,8 +196,9 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     return () => window.clearTimeout(timer);
   }, [settled, width, height, ref]);
   const measured = height > 0 && settled;
-  // Nothing coming up: no point in a column for it, so the one-column layout.
-  const wide = shape.wide && rows.length > 0;
+  // Landscape is always two columns of equal height, even with nothing coming up (AJ, 2026-12-15: a lone
+  // "Coming up" tile under a full-width Today card looked lopsided); each then says so in one calm line.
+  const wide = shape.wide;
   const comingUpMin = chrome + (rows.length === 0 ? 52 : rowHeight);
 
   // The "now" strip comes first, above everything (empty since what to wear left the wall screen, 2026-12-15).
@@ -232,7 +234,6 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     summary, compact, onOpen, music, readings: thermostats, cameras, pending, remembered,
     onThermostats: () => setSheet("thermostats"),
     onSchoolMorning: schoolMorningTile,
-    calendarNote: shape.wide && rows.length === 0 ? (calendarLoading ? "Loading calendar…" : summary.calendar.configured ? "Nothing else today" : "No calendar yet (Settings)") : undefined,
   });
   // Landscape: the tiles that have something to say along the bottom, in four slots (five on a wide
   // screen); slots without a tile are photo.
@@ -244,15 +245,9 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const schoolNeeds = wide && morning ? lunchHeight + HOME_GAP + comingUpMin : 0;
   const rowCrowdsSchool = schoolNeeds > 0 && columnsWithoutRow >= schoolNeeds && columnsWithoutRow - rowTileHeight - HOME_GAP < schoolNeeds;
   const showRow = rowTiles.length > 0 && columnsWithoutRow >= rowTileHeight + HOME_GAP + Math.max(comingUpMin, todayFor(1)) && !rowCrowdsSchool;
-  // Landscape with just one tile: it sits under the Today card and "Coming up" runs down beside it, rather than
-  // a lone tile in a row with a hole beside it (or one stretched across the whole screen).
-  const rowInColumn = wide && showRow && rowTiles.length === 1;
-  // …in whichever column has more room to spare: under "Coming up" on a quiet calendar, under the chores on a busy one.
-  const comingUpNeeds = chrome + rows.reduce((sum, row) => sum + row.height, 0) + (morning ? lunchHeight + HOME_GAP : 0);
-  const choresNeed = todayCardHeight(compact, choreCount);
-  const contentHeight = columnsWithoutRow - (showRow && !rowInColumn ? rowTileHeight + HOME_GAP : 0);
-  const tileOnRight = rowInColumn && comingUpNeeds < choresNeed
-    && contentHeight - (morning ? lunchHeight + HOME_GAP : 0) - rowTileHeight - HOME_GAP >= comingUpMin;
+  // Landscape: the tiles always sit in the row under both columns, so the Today card and "Coming up" end on one
+  // line (AJ, 2026-12-15); a lone tile is centred there rather than under one column.
+  const contentHeight = columnsWithoutRow - (showRow ? rowTileHeight + HOME_GAP : 0);
   // Portrait: slim tiles two across, two rows (three on a tall screen), only the ones there are.
   const portraitRows = !shape.wide ? (compact ? 1 : contentHeight >= 1000 ? 3 : 2) : 0;
   const portraitTiles = !shape.wide ? tileItems.slice(0, portraitRows * 2) : [];
@@ -263,8 +258,6 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   let showLunch = false;
   let showToday = false;
   let todayHeight = 0;
-  /** Landscape, quiet calendar: "Coming up" ends at its last row, its column's cards at the bottom. */
-  let quiet = false;
   /** Whole extra chore rows for the Today card out of `space`, never more than there are chores; returns the height used. */
   const growToday = (space: number) => {
     if (!showToday) return 0;
@@ -279,21 +272,13 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     return rows.length === 0 ? { shown: [], hidden: 0, hiddenWork: 0, height: 52, firstHiddenDay: null } : fitHomeRows(rows, space - chrome, HOME_COMING_UP_MAX);
   };
   if (wide) {
-    // Two columns under the top bar, both starting on the same line: Today (dinner, chores) on the left; the
-    // School today card and what's coming up on the right. Each card ends at its last row; the rest is photo.
-    let left = contentHeight - (rowInColumn && !tileOnRight ? rowTileHeight + HOME_GAP : 0);
-    showToday = left >= todayFor(1);
-    if (showToday) {
-      todayHeight = todayFor(0);
-      left -= todayHeight;
-      left -= growToday(left);
-    }
+    // Two columns under the top bar, both starting on the same line and ending on one line above the tiles:
+    // Today (dinner, then as many chores as fit, or the morning routines before the bus) on the left; the School
+    // today card and what's coming up on the right.
+    showToday = contentHeight >= todayFor(1);
+    if (showToday) todayHeight = contentHeight;
     showLunch = !!morning && contentHeight >= lunchHeight + HOME_GAP + comingUpMin;
-    comingUp = fitComingUp(contentHeight - (showLunch ? lunchHeight + HOME_GAP : 0) - (tileOnRight ? rowTileHeight + HOME_GAP : 0));
-    // A quiet calendar (every row shown, a chore row or more to spare): "Coming up" ends at its last row, right
-    // under the top bar like the Today card, with photo below.
-    quiet = !!comingUp && rows.length > 0 && comingUp.hidden === 0 && comingUp.hiddenWork === 0
-      && contentHeight - (showLunch ? lunchHeight + HOME_GAP : 0) - (tileOnRight ? rowTileHeight + HOME_GAP : 0) - (chrome + comingUp.height + COMING_UP_ROOM) >= CHORE_ROW;
+    comingUp = fitComingUp(contentHeight - (showLunch ? lunchHeight + HOME_GAP : 0));
   } else if (!compact && rows.length > 0) {
     // Portrait: the top bar and (while it matters) the forecast at the top, the cards at the bottom, photo between.
     let left = contentHeight;
@@ -336,7 +321,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const comingUpCard = comingUp && (
     // Landscape: down to the bottom of its column, level with the Today card (a short card left a hole under it).
     // A quiet calendar: it ends at its last row, with a little room.
-    <section className={`flex flex-col rounded-[1.75rem] ${wide && !quiet ? "min-h-0 flex-1" : "shrink-0"} ${compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"} ${GLASS}`} style={wide && !quiet ? { minHeight: chrome + comingUp.height } : { height: chrome + comingUp.height + (quiet ? COMING_UP_ROOM : 0) }} aria-label="Coming up">
+    <section className={`flex flex-col rounded-[1.75rem] ${wide ? "min-h-0 flex-1" : "shrink-0"} ${compact ? "px-4 pb-2 pt-2" : "px-5 pb-3 pt-3"} ${GLASS}`} style={wide ? { minHeight: chrome + comingUp.height } : { height: chrome + comingUp.height }} aria-label="Coming up">
       <h2 className={`flex h-12 shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label} ${compact ? "" : "mb-0.5"}`}>
         <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.primary}`}><CalendarDays className="h-[1.1rem] w-[1.1rem]" /></span>
         <span className="flex-1 truncate">Coming up</span>
@@ -368,7 +353,10 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const leftWidth = !wide ? width : splitWide ? (width - HOME_GAP) * 5 / 11 : (width - HOME_GAP) / 2;
   const tiles = showTiles && <HomeTileGrid items={portraitTiles} size="slim" cols={2} height={portraitTilesHeight} width={width} />;
   // A lone tile in one-column landscape (a quiet day) keeps one slot's width; the rest of the row is photo.
-  const tileRow = showRow && !rowInColumn && <HomeTileGrid items={rowTiles} size="row" cols={rowTiles.length === 1 ? rowSlots : rowTiles.length} height={rowTileHeight} width={width} />;
+  // Two columns: a lone tile is centred under both, as wide as half the row.
+  const tileRow = showRow && (wide && rowTiles.length === 1
+    ? <div className="flex shrink-0 justify-center"><div style={{ width: (width - HOME_GAP) / 2 }}><HomeTileGrid items={rowTiles} size="row" cols={1} height={rowTileHeight} width={(width - HOME_GAP) / 2} /></div></div>
+    : <HomeTileGrid items={rowTiles} size="row" cols={rowTiles.length === 1 ? rowSlots : rowTiles.length} height={rowTileHeight} width={width} />);
   // Remember what Home settled on, once its feeds have really answered (not while a slot is only kept).
   const tileKeys = tileItems.map(item => item.key).join(",");
   useEffect(() => {
@@ -384,7 +372,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const forecast = showForecast && <TodayWeather parts={parts} glass={GLASS} height={forecastHeight} />;
   const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} menus={schoolMenusOn(summary.school, today)} />;
   // Across the whole width, like the tile row under it (in one-column landscape a half-width card left a hole beside it).
-  const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} choresAfter={choresWait} />;
+  const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} choresAfter={choresWait} waiting={waitingChores} />;
 
   return (
     <div className={`flex h-full flex-col ${compact ? "pt-0" : "pt-1"}`}>
@@ -404,11 +392,8 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
           <>
             {/* Both columns start on the same line, right under the top bar. */}
             <div className={`grid min-h-0 flex-1 gap-3 ${!comingUpCard ? "grid-cols-1" : splitWide ? "grid-cols-[minmax(0,5fr)_minmax(0,6fr)]" : "grid-cols-2"}`}>
-              <div className="flex min-h-0 min-w-0 flex-col gap-3">
-                {todayCard}
-                {rowInColumn && !tileOnRight && <HomeTileGrid items={rowTiles} size="row" cols={1} height={rowTileHeight} width={leftWidth} />}
-              </div>
-              {comingUpCard && <div className="flex min-h-0 min-w-0 flex-col gap-3">{lunchCard}{comingUpCard}{tileOnRight && <HomeTileGrid items={rowTiles} size="row" cols={1} height={rowTileHeight} width={width - leftWidth - HOME_GAP} />}</div>}
+              <div className="flex min-h-0 min-w-0 flex-col gap-3">{todayCard}</div>
+              {comingUpCard && <div className="flex min-h-0 min-w-0 flex-col gap-3">{lunchCard}{comingUpCard}</div>}
             </div>
             {tileRow}
             {timerGrid}

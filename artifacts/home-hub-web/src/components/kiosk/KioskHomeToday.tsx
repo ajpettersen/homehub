@@ -1,6 +1,6 @@
 // Home's Today card (dinner and today's chores) and the rows of Coming up.
 
-import { Check, BellRing, ChevronRight, ListChecks, UtensilsCrossed, Wrench } from "lucide-react";
+import { Check, BellRing, ChevronRight, ListChecks, Sunrise, UtensilsCrossed, Wrench } from "lucide-react";
 import { KIOSK_ROW, KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import { minutesSince, reminderTimeLabel, type KioskReminder } from "@/components/kiosk/KioskReminders";
 import { PeopleDots, WORK_TITLE, WorkMark, colorOf, isWorkEvent, type CalendarColor, type KioskEvent, eventWhen } from "@/components/kiosk/KioskCalendar";
@@ -8,6 +8,7 @@ import type { KioskChore, KioskMaintenance, KioskSummary, Tab } from "./kioskTyp
 import { shortDay, GLASS, TONES, Avatar, byKidOrder } from "./kioskLayout";
 import { CHORE_ROW, ChoreRow } from "./KioskChoreRow";
 import { TODAY_HEAD, todayCardHeight } from "./kioskHomeFit";
+import { morningRoutines } from "./schoolMorningView";
 
 /** "HH:MM" on the screen's clock, for putting events and reminders in one list. */
 export function localClock(iso: string): string {
@@ -62,15 +63,20 @@ export function TodayRow({ item, now, today, day = today, colors, compact = fals
   );
 }
 
+/** summary.routines: progress only (api-server routes/kiosk.ts). */
+interface RoutineSummary { kidName: string; kidColor?: string | null; startsAt: string; finished: boolean; done?: number; total?: number }
+
 /**
  * Today: tonight's dinner as one line, then today's chores with Done buttons
  * (kids check off from Home), oldest kid first. Whole rows only; whatever
  * doesn't fit is "+N more" in the chores title, which opens Kids.
  */
-export function HomeToday({ summary, compact, height, onOpen, choresAfter = null }: {
+export function HomeToday({ summary, compact, height, onOpen, choresAfter = null, waiting = 0 }: {
   summary: KioskSummary; compact: boolean; height: number; onOpen: (tab: Tab) => void;
   /** Before the bus on a school day ("HH:MM"): chores wait until it has left (the summary's chores are empty then). */
   choresAfter?: string | null;
+  /** Before the bus: how many of today's chores are waiting for it. */
+  waiting?: number;
 }) {
   const todayDow = new Date(`${summary.today}T12:00:00`).getDay();
   const dinner = summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner");
@@ -90,6 +96,18 @@ export function HomeToday({ summary, compact, height, onOpen, choresAfter = null
   const shown = chores.slice(0, fits);
   const hidden = chores.length - shown.length;
   const text = compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row;
+  // Before the bus: each kid's morning routine, oldest first.
+  const routineRows = choresAfter
+    ? morningRoutines(((summary as { routines?: unknown[] }).routines ?? []) as RoutineSummary[])
+      .map(routine => {
+        const kid = (summary.kids ?? []).find(entry => entry.name === routine.kidName);
+        return {
+          key: `${routine.kidName}:${routine.startsAt}`, name: routine.kidName, initials: kid?.initials ?? null, color: kid?.color ?? routine.kidColor ?? null,
+          steps: routine.total ?? 0, doneSteps: routine.done ?? 0, done: routine.finished || (!!routine.total && (routine.done ?? 0) >= routine.total),
+        };
+      })
+      .sort((a, b) => order(a.name, b.name))
+    : [];
   return (
     <section className={`flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[1.75rem] ${compact ? "px-4 py-2" : "px-5 py-3"} ${GLASS}`} style={{ height }} aria-label="Today">
       <button type="button" onClick={() => onOpen("meals")} className="flex w-full min-w-0 shrink-0 items-center gap-4 border-b border-border/60 text-left active:opacity-70" style={{ height: rowHeight }}>
@@ -97,24 +115,71 @@ export function HomeToday({ summary, compact, height, onOpen, choresAfter = null
         <span className={`w-[4.5rem] shrink-0 text-muted-foreground ${KIOSK_TEXT.meta}`}>Dinner</span>
         <span className={`min-w-0 flex-1 truncate ${text} ${dinner ? "" : "text-muted-foreground"}`}>{dinner ? dinner.meal : "Not planned yet"}</span>
       </button>
-      <h2 className={`flex shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label}`} style={{ height: TODAY_HEAD }}>
-        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.secondary}`}><ListChecks className="h-[1.1rem] w-[1.1rem]" /></span>
-        <span className="flex-1 truncate">Chores today</span>
-        {choresAfter ? (
-          <span className={`normal-case tracking-normal text-muted-foreground ${KIOSK_TEXT.meta}`}>After the bus</span>
-        ) : chores.length === 0 ? (
-          <span className={`normal-case tracking-normal text-foreground ${KIOSK_TEXT.meta}`}>All done 🎉</span>
-        ) : hidden > 0 ? (
-          <button type="button" onClick={() => onOpen("kids")} className={`-mr-2 flex h-11 shrink-0 items-center gap-1.5 rounded-2xl px-3 normal-case tracking-normal text-primary active:bg-primary/10 ${KIOSK_TEXT.button}`}>
-            +{hidden} more <ChevronRight className="h-5 w-5" />
-          </button>
-        ) : (
-          <span className={`normal-case tracking-normal tabular-nums ${KIOSK_TEXT.meta}`}>{chores.length} left</span>
-        )}
-      </h2>
-      <ul className="min-h-0">
-        {shown.map(chore => <li key={chore.id} style={{ height: CHORE_ROW }} className="flex items-center"><ChoreRow chore={chore} /></li>)}
-      </ul>
+      {choresAfter ? (
+        <>
+          {/* Before the bus the morning routine is the list: each kid's progress, chores after the bus. */}
+          <h2 className={`flex shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label}`} style={{ height: TODAY_HEAD }}>
+            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.secondary}`}><Sunrise className="h-[1.1rem] w-[1.1rem]" /></span>
+            <span className="flex-1 truncate">Morning routines</span>
+          </h2>
+          <ul className="min-h-0">
+            {routineRows.length > 0 && routineRows.length <= fits - 1 ? (routineRows.map(row => (
+              <li key={row.key} style={{ height: CHORE_ROW }} className="flex items-center">
+                <button type="button" onClick={() => onOpen("kids")} className="flex w-full min-w-0 items-center gap-4 text-left active:opacity-70">
+                  <Avatar name={row.name} initials={row.initials} color={row.color} />
+                  <span className={`min-w-0 flex-1 truncate ${text}`}>{row.name}</span>
+                  {row.done
+                    ? <span className={`flex shrink-0 items-center gap-1.5 text-emerald-700 dark:text-emerald-400 ${KIOSK_TEXT.meta}`}><Check className="h-5 w-5" /> Done</span>
+                    : <span className={`shrink-0 tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`}>{row.doneSteps} of {row.steps}</span>}
+                </button>
+              </li>
+            ))) : routineRows.length > 0 && fits > 1 ? (
+              // More kids than rows: side by side on one row.
+              <li style={{ height: CHORE_ROW }} className="flex items-center">
+                <button type="button" onClick={() => onOpen("kids")} className="flex w-full min-w-0 items-center gap-5 text-left active:opacity-70">
+                  {routineRows.slice(0, 4).map(row => (
+                    <span key={row.key} className="flex min-w-0 items-center gap-2">
+                      <Avatar name={row.name} initials={row.initials} color={row.color} size="h-9 w-9 text-sm" />
+                      {row.done
+                        ? <Check className="h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label={`${row.name} done`} />
+                        : <span className={`shrink-0 tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`} aria-label={`${row.name} ${row.doneSteps} of ${row.steps}`}>{row.doneSteps}/{row.steps}</span>}
+                    </span>
+                  ))}
+                </button>
+              </li>
+            ) : null}
+            {fits > 0 && (
+              <li style={{ height: CHORE_ROW }} className={`flex items-center gap-4 text-muted-foreground ${KIOSK_TEXT.meta}`}>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center"><ListChecks className="h-5 w-5" /></span>
+                <span className="min-w-0 flex-1 truncate">{waiting > 0 ? `Chores after the bus · ${waiting} waiting` : "No chores after the bus"}</span>
+              </li>
+            )}
+          </ul>
+        </>
+      ) : (
+        <>
+          <h2 className={`flex shrink-0 items-center gap-3 text-muted-foreground ${KIOSK_TEXT.label}`} style={{ height: TODAY_HEAD }}>
+            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${TONES.secondary}`}><ListChecks className="h-[1.1rem] w-[1.1rem]" /></span>
+            <span className="flex-1 truncate">Chores today</span>
+            {chores.length === 0 ? (
+              <span className={`normal-case tracking-normal text-foreground ${KIOSK_TEXT.meta}`}>All done 🎉</span>
+            ) : hidden > 0 ? (
+              <button type="button" onClick={() => onOpen("kids")} className={`-mr-2 flex h-11 shrink-0 items-center gap-1.5 rounded-2xl px-3 normal-case tracking-normal text-primary active:bg-primary/10 ${KIOSK_TEXT.button}`}>
+                +{hidden} more <ChevronRight className="h-5 w-5" />
+              </button>
+            ) : (
+              <span className={`normal-case tracking-normal tabular-nums ${KIOSK_TEXT.meta}`}>{chores.length} left</span>
+            )}
+          </h2>
+          <ul className="min-h-0">
+            {shown.map(chore => <li key={chore.id} style={{ height: CHORE_ROW }} className="flex items-center"><ChoreRow chore={chore} /></li>)}
+            {/* Nothing to do: one calm line, and the card keeps its height (level with "Coming up"). */}
+            {chores.length === 0 && fits > 0 && (
+              <li style={{ height: CHORE_ROW }} className={`flex items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing else to do today.</li>
+            )}
+          </ul>
+        </>
+      )}
     </section>
   );
 }
