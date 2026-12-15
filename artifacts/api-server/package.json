@@ -49,6 +49,7 @@
     "test:kiosk-display-settings": "node ./test/run-test.mjs kiosk-display-settings.test.ts",
     "test:kiosk-timer-alarm": "node ./test/run-test.mjs kiosk-timer-alarm.test.ts",
     "test:kiosk-ticker": "node ./test/run-test.mjs kiosk-ticker.test.ts",
+    "test:kiosk-night-dim": "node ./test/run-test.mjs kiosk-night-dim.test.ts",
     "test:tablet-heat": "node ./test/run-test.mjs tablet-heat.test.ts",
     "test:weather-alerts": "node ./test/run-test.mjs weather-alerts.test.ts",
     "test:coloring-pages": "node ./test/run-test.mjs coloring-pages.test.ts",

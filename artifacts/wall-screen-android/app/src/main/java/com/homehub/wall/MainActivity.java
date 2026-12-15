@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        night.level = getSharedPreferences(NIGHT_PREFS, MODE_PRIVATE).getInt(KEY_NIGHT_LEVEL, NightDim.DEFAULT_LEVEL);
         web = new WebView(this);
         // A shared wall tablet: Android shouldn't offer to save (or later fill in) a parent's HomeHub
         // password when they sign in once to pair the screen.
@@ -389,7 +390,7 @@ public class MainActivity extends Activity {
 
     /**
      * Top right, just left of the corner that's held to open the status screen (so that still works): a plain
-     * button, dark text on white with an amber edge so it reads on any background and at night's 12%, and a
+     * button, dark text on white with an amber edge so it reads on any background and at night's dimmest, and a
      * small white card under it. At most 340 dp wide, so it stays in the corner.
      */
     private android.widget.LinearLayout makeUpdateCorner() {
@@ -563,6 +564,8 @@ public class MainActivity extends Activity {
             if (warnF < BatteryHeat.MIN_WARN_F || warnF > BatteryHeat.MAX_WARN_F || warnF(this) == warnF) return;
             getSharedPreferences(HEAT_PREFS, MODE_PRIVATE).edit().putFloat(KEY_WARN_F, warnF).apply();
             onBattery(stickyBattery(this));
+        } else if (data.startsWith("night:")) {
+            onNightMessage(data);
         } else if (data.startsWith("corner:")) {
             // Where the Update corner can sit without covering anything tappable on the page right now.
             int[] spot = UpdateButton.cornerSpot(data);
@@ -598,7 +601,7 @@ public class MainActivity extends Activity {
 
     /**
      * A small banner along the top middle, clear of the status-screen corner. Dark text on amber, bold, so it
-     * still reads with the backlight at night's 12%. It takes no touches: taps under it reach the page.
+     * still reads with the backlight dimmed at night. It takes no touches: taps under it reach the page.
      */
     private android.widget.TextView makeHeatBanner() {
         float density = getResources().getDisplayMetrics().density;
@@ -680,26 +683,42 @@ public class MainActivity extends Activity {
     private float downY;
     private boolean cornerHeld;
     private boolean swallowing;
-    private long lastTouch;
 
-    /** The same hours as the page's night clock (Kiosk.tsx): 10 pm to 6 am. */
-    static boolean isNight(int hour) {
-        return hour >= 22 || hour < 6;
-    }
+    static final String NIGHT_PREFS = "night_dim";
+    private static final String KEY_NIGHT_LEVEL = "level";
 
-    private static final long NIGHT_PEEK_MS = 2 * 60_000;
-    private static final float NIGHT_BRIGHTNESS = 0.12f;
+    /** What the page last said about the night clock, and the last touch (NightDim). */
+    private final NightDim.State night = new NightDim.State();
 
-    /** At night the backlight goes down (not off) until someone touches the screen, for 2 minutes. */
+    /**
+     * The backlight goes down (never off) while the page shows its night clock, to the level set in Settings →
+     * Wall screen → Dim at night; by the clock if the page goes quiet. Rechecked every 30 s and on every page
+     * message and touch.
+     */
     private final Runnable nightTick = new Runnable() {
         @Override
         public void run() {
-            int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
-            boolean dim = isNight(hour) && System.currentTimeMillis() - lastTouch > NIGHT_PEEK_MS;
-            setBrightness(dim ? NIGHT_BRIGHTNESS : android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+            applyNight();
             handler.postDelayed(this, 30_000);
         }
     };
+
+    private void applyNight() {
+        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        int level = NightDim.level(night, System.currentTimeMillis(), hour);
+        setBrightness(level == NightDim.NONE ? android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : level / 100f);
+    }
+
+    /** A page message about the night clock ("night:on:N" / "night:off:N", checked by NightDim.parse). */
+    private void onNightMessage(String data) {
+        NightDim.Said said = NightDim.parse(data);
+        if (said == null) return;
+        if (night.heard(said, System.currentTimeMillis())) {
+            // Kept for when the page goes quiet (the clock fallback uses the household's level, or none).
+            getSharedPreferences(NIGHT_PREFS, MODE_PRIVATE).edit().putInt(KEY_NIGHT_LEVEL, said.level).apply();
+        }
+        applyNight();
+    }
 
     private void setBrightness(float value) {
         android.view.WindowManager.LayoutParams attributes = getWindow().getAttributes();
@@ -734,8 +753,9 @@ public class MainActivity extends Activity {
     public boolean dispatchTouchEvent(android.view.MotionEvent event) {
         switch (event.getActionMasked()) {
             case android.view.MotionEvent.ACTION_DOWN:
-                lastTouch = System.currentTimeMillis();
-                if (getWindow().getAttributes().screenBrightness == NIGHT_BRIGHTNESS) setBrightness(android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+                night.lastTouch = System.currentTimeMillis();
+                // Bright at once; the page's own wake follows.
+                if (getWindow().getAttributes().screenBrightness >= 0) setBrightness(android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
                 swallowing = false;
                 int width = getWindow().getDecorView().getWidth();
                 if (event.getX() > width - cornerPx && event.getY() < cornerPx) {

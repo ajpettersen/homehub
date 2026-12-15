@@ -81,8 +81,16 @@ volume panel); holding volume-down for 2 seconds still opens the status screen.
 - **The screen never stays off.** The wall screen keeps it on and shows over
   the lock screen. If it goes off anyway (a timeout while Android's own
   settings were open, a battery saver, the hidden power button), the app
-  turns it back on after 15 seconds. From 10 pm to 6 am the backlight dims
-  (it doesn't turn off) until someone touches the screen, for 2 minutes.
+  turns it back on after 15 seconds.
+- **Dim at night (app 11).** While the page shows its night clock, the app
+  turns the backlight down (never off) to the level set in Settings → Wall
+  screen → Dim at night (on by default, 8%). The page tells the app over its
+  private channel, `night:on:N` / `night:off:N` (N 0 = switched off), at once
+  on every change and every minute (`NightDim.java`, home-hub-web
+  `lib/wallAppNight.ts`). A touch brightens it at once; a timer, alarm,
+  reminder or Talk takes the night clock down, so the page says off. If the
+  page goes quiet for 3 minutes, the app goes by the clock instead: 10 pm to
+  6 am at the last level the page sent, 2 minutes bright after a touch.
 - **Battery heat.** The status screen shows the battery's temperature in °F,
   its charge and whether it's charging. If the battery reaches 113 °F (45 °C),
   a small amber banner appears at the top of the wall screen ("Tablet is
