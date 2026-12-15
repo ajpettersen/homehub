@@ -216,7 +216,11 @@ if (process.env.AGENT_AUTH_LIST === "1") {
   for (const name of Object.keys(classified).sort()) console.log(`${classified[name] === "denied" ? "DENIED " : "allowed"}  ${name}  (${classified[name]})`);
 }
 // Allowed on the owner's word even where the pattern above doesn't flag them.
-for (const name of ["GET /household/anniversary", "PUT /household/anniversary", "PUT /babysitter/tonight"]) {
+// Kids' Hatch lights (2026-12-15): whose light and changing alarms, as the owner can in Kids → Alarms.
+for (const name of ["PUT /hatch/lights/:deviceId/owner", "PATCH /hatch/lights/:deviceId/alarms/:alarmId"]) {
+  ALLOWED_SENSITIVE[name] = "owner: Harper has owner access (Kids → Alarms; parents only, never the wall screen or voice)";
+}
+for (const name of ["GET /household/anniversary", "PUT /household/anniversary", "PUT /babysitter/tonight", "PUT /hatch/lights/:deviceId/owner", "PATCH /hatch/lights/:deviceId/alarms/:alarmId"]) {
   assert.ok(routes.has(name), `${name} not found`);
   assert.ok(ALLOWED_SENSITIVE[name] && !denied(name.split(" ")[0], name.split(" ")[1]), `${name} should be open to the key`);
 }

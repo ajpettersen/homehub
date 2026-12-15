@@ -4,6 +4,7 @@ import { isMissingTable, sqlState } from "./dbErrors";
 import { getHatchSnapshot, hatchFailuresOnly } from "./hatchClient";
 import { logger } from "./logger";
 import { loadHatchAccount } from "./hatchCredentials";
+import { loadHatchLightOwners } from "./hatchLightOwners";
 import { SCHOOL_MORNING_DEFAULTS, earliestKidWake, parseSchoolMorningSettings, type SchoolMorningSettings } from "./schoolMorningRules";
 
 export * from "./schoolMorningRules";
@@ -94,5 +95,7 @@ export async function hatchWakeToday(householdId: number, today: string): Promis
   // Slow: answer without it; the read carries on and the next poll finds it in Hatch's cache.
   const snapshot = await Promise.race([loading, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), WAKE_WAIT_MS); timer.unref?.(); })]);
   clearTimeout(timer);
-  return earliestKidWake(snapshot, today);
+  // Whose light is whose, when a parent said (a kid's original Restore then counts; a parent's light never does).
+  const owners = snapshot ? await loadHatchLightOwners(householdId).catch(() => undefined) : undefined;
+  return earliestKidWake(snapshot, today, owners);
 }

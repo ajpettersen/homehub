@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { HATCH_EDIT_LIMITS, allowHatchEdit, resetHatchEditLimits } from "../src/lib/hatchEditLimits";
+import { HatchAlarmShapeError, HatchEditError, alarmDaysPayload, alarmEnabledPayload, alarmWakeTimePayload, editHatchAlarm, hatchDeviceKey, localNowIn } from "../src/lib/hatchClient";
 import { HatchAuthError, HatchRateError, IOT_PRODUCTS, hatchFailuresOnly, alarmSourceOf, restoreAlarmsAsRoutines, buildDevice, shapeOf, daysOfWeekLabel, forgetHatchAccount, getHatchSnapshot, hatchReadProblem, verifyHatchLogin, wakeTimeOf, type HatchAccount } from "../src/lib/hatchClient";
 
 // ── pure helpers ──────────────────────────────────────────────────────────────
@@ -595,6 +597,228 @@ assert.deepEqual(restoreAlarmsAsRoutines([{ id: 1, active: false }, { active: tr
   assert.equal(calls.slice(before).filter(c => c.path === "/service/app/routine/v2/fetch" || c.path.startsWith("/service/app/alarm/v1/fetch/")).length, 0, "and the extra reads don't repeat");
   emptyRestoresInList = false;
   memberProducts = ["riot", "restoreFuture"];
+}
+
+// ── changing alarms (Kids → Alarms), against a pretend Hatch ──────────────────
+// Payloads follow dahlb/hatch_rest_api's scheduled_routine.py and its tests.
+{
+  const H = "2026-05-08";
+  // The payload builders on their own (the library's own cases).
+  const base = { id: 1, name: "Wake", active: true, enabled: true, type: "alarm", displayOrder: 1 };
+  const sameDay = alarmWakeTimePayload({ ...base, startTime: `${H}T07:00:00`, endTime: `${H}T07:30:00`, daysOfWeek: 62 }, "08:15", 0);
+  assert.deepEqual(sameDay, { id: 1, name: "Wake", active: true, enabled: true, displayOrder: 1, startTime: `${H}T07:45:00`, endTime: `${H}T08:15:00` }, "a repeating alarm keeps its date and its 30-minute sunrise");
+  const nowLocal = Date.UTC(2026, 4, 8, 8, 0); // 8:00 on the device
+  const oneOff = alarmWakeTimePayload({ ...base, startTime: `${H}T07:00:00`, endTime: `${H}T07:30:00`, daysOfWeek: 0 }, "06:45", nowLocal);
+  assert.equal(oneOff.startTime, "2026-05-09T06:15:00", "a one-time alarm moves to the next 6:45");
+  assert.equal(oneOff.endTime, "2026-05-09T06:45:00");
+  const sunriseOnly = alarmWakeTimePayload({ ...base, startTime: `${H}T10:45:00`, endTime: null, daysOfWeek: 62, steps: [{ name: "Sunrise", color: { duration: 900 } }] }, "10:45", 0);
+  assert.equal(sunriseOnly.startTime, `${H}T10:30:00`, "with no end time, the sunrise's length comes from its steps");
+  assert.equal(sunriseOnly.endTime, null);
+  assert.equal(alarmWakeTimePayload({ ...base, startTime: "2026-01-07 06:15", endTime: "2026-01-07 06:45", daysOfWeek: 2 }, "07:00", 0).endTime, "2026-01-07 07:00", "kept in the original's own format");
+  assert.throws(() => alarmWakeTimePayload({ ...base, startTime: null, endTime: `${H}T07:30:00`, daysOfWeek: 2 }, "07:00", 0), HatchAlarmShapeError);
+  const enable = alarmEnabledPayload({ ...base, enabled: false, startTime: "2026-05-07T07:00:00", endTime: "2026-05-07T07:30:00", daysOfWeek: 0 }, true, nowLocal);
+  assert.deepEqual([enable.enabled, enable.startTime, enable.endTime], [true, "2026-05-09T07:00:00", "2026-05-09T07:30:00"], "switching a one-time alarm on moves it to its next time");
+  const disable = alarmEnabledPayload({ ...base, startTime: `${H}T07:00:00`, endTime: `${H}T07:30:00`, daysOfWeek: 62 }, false, nowLocal);
+  assert.deepEqual(Object.keys(disable).sort(), ["active", "displayOrder", "enabled", "endTime", "id", "name", "startTime"], "only the fields the library sends");
+  assert.equal(disable.enabled, false);
+  assert.deepEqual(alarmDaysPayload({ ...base, startTime: `${H}T07:00:00`, endTime: `${H}T07:30:00`, daysOfWeek: 62 }, 2 | 8).daysOfWeek, 10);
+  assert.throws(() => alarmDaysPayload(base, 0), HatchAlarmShapeError, "at least one day");
+  assert.throws(() => alarmDaysPayload(base, 128), HatchAlarmShapeError);
+  assert.ok(localNowIn("America/Chicago") !== null);
+  assert.equal(localNowIn("Not/AZone"), null);
+
+  // A pretend Hatch that holds alarms and applies edits.
+  type Alarm = Record<string, unknown>;
+  const store: Record<string, Alarm[]> = {
+    "AA:BB:CC:DD:EE:51": [
+      { id: 501, type: "alarm", name: "School", active: true, enabled: true, displayOrder: 1, startTime: `${H}T06:15:00`, endTime: `${H}T06:45:00`, daysOfWeek: 62, macAddress: "AA:BB:CC:DD:EE:51" },
+      { id: 502, type: "alarm", name: "Trip", active: true, enabled: false, displayOrder: 2, startTime: "2026-05-07T07:00:00", endTime: "2026-05-07T07:30:00", daysOfWeek: 0 },
+      { id: 503, type: "alarm", name: "Late", active: true, enabled: true, displayOrder: 3, startTime: `${H}T10:45:00`, endTime: null, daysOfWeek: 65, steps: [{ name: "Sunrise", color: { duration: 900 } }] },
+      { id: 504, type: "alarm", name: "Odd", active: true, enabled: true, displayOrder: 4, startTime: "07:00", endTime: null, daysOfWeek: 62 },
+    ],
+  };
+  let writeMode: "ok" | "refuse" | "down" | "slow-down" | "expired" | "odd" | "ignore" | "no-confirm" | "confirm-fails" = "ok";
+  const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
+  const reads: string[] = [];
+  const editFetch = (async (input: URL | string, init?: RequestInit) => {
+    const url = new URL(String(input));
+    assert.ok(url.origin === "https://data.hatchbaby.com", "only ever talks to Hatch's own API");
+    const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+    if (url.pathname === "/public/v1/login") return json({ status: "success", token: "edit-token" });
+    if ((init?.method ?? "GET") === "POST") {
+      writes.push({ path: url.pathname, body: body! });
+      if (url.pathname === "/service/app/routine/v2/editMultiple") {
+        if (writeMode === "refuse") return json({ status: "failure", errorCode: "3003", message: "Invalid routine for AA:BB:CC:DD:EE:51" });
+        if (writeMode === "down") return json({}, 503);
+        if (writeMode === "slow-down") return json({}, 429);
+        if (writeMode === "expired") return json({ status: "error", errorCode: "1001" });
+        if (writeMode === "odd") return json({ status: "success", payload: "saved" });
+        const mrd = (body!.mrds as Alarm[])[0];
+        assert.equal(body!.type, "alarm");
+        if (writeMode !== "ignore") {
+          const list = store["AA:BB:CC:DD:EE:51"];
+          const index = list.findIndex(alarm => alarm.id === mrd.id);
+          list[index] = { ...list[index], ...mrd };
+        }
+        return writeMode === "no-confirm"
+          ? json({ status: "success", payload: { item: [mrd] } })
+          : json({ status: "success", payload: { confirmDataVersion: true, dataVersion: "v-1", item: [mrd] } });
+      }
+      if (url.pathname === "/service/app/v2/dataVersion") {
+        if (writeMode === "confirm-fails") return json({}, 500);
+        return json({ status: "success", payload: store["AA:BB:CC:DD:EE:51"] });
+      }
+      return json({}, 404);
+    }
+    reads.push(url.pathname);
+    if (url.pathname === "/service/app/v2/member") return json({ status: "success", payload: { products: ["restoreV5", "riot", "restore"] } });
+    if (url.pathname === "/service/app/iotDevice/v2/fetch") {
+      return json({ status: "success", payload: [
+        { macAddress: "AA:BB:CC:DD:EE:51", name: "Holden's Restore", product: "restoreV5" },
+        { macAddress: "AA:BB:CC:DD:EE:52", name: "Brody's Rest", product: "riot" },
+        { macAddress: "AA:BB:CC:DD:EE:53", name: "My Restore", product: "restore" },
+      ].filter(device => url.searchParams.getAll("iotProducts").includes(device.product)) });
+    }
+    if (url.pathname === "/service/app/routine/v3/fetch") {
+      const mac = url.searchParams.get("macAddress") ?? "";
+      if (mac === "AA:BB:CC:DD:EE:52") return json({ status: "success", payload: [{ id: 21, type: "wake", name: "Green", enabled: true, startTime: "2026-01-07 06:45:00", endTime: null, daysOfWeek: 62 }] });
+      return json({ status: "success", payload: store[mac] ?? [] });
+    }
+    if (decodeURIComponent(url.pathname) === "/service/app/alarm/v1/fetch/AA:BB:CC:DD:EE:53") {
+      return json({ status: "success", payload: [{ id: 901, active: true, enabled: true, daysOfWeek: 62, time: "2026-01-05 06:20:00" }] });
+    }
+    return json({}, 404);
+  }) as typeof fetch;
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = editFetch;
+
+  const acct: HatchAccount = { key: "household:31", email: "edit@example.com", password: "edit-password" };
+  const snap = await getHatchSnapshot(acct);
+  assert.ok(snap);
+  const [restore3, rest, original] = snap.devices;
+  assert.equal(restore3.id, hatchDeviceKey("AA:BB:CC:DD:EE:51"), "the id is the light's HMAC key");
+  assert.ok(!JSON.stringify(snap).includes("AA:BB") && !JSON.stringify(snap).includes(Buffer.from("AA:BB:CC:DD:EE:51").toString("base64url")), "no MAC in anything a browser gets, not even encoded");
+  assert.deepEqual(restore3.alarms.map(alarm => [alarm.id, alarm.wakeTime, alarm.editable]), [["501", "06:45", true], ["502", "07:30", true], ["503", "11:00", true], ["504", null, false]],
+    "a Restore 3's alarms can be changed when their times are a shape the library covers; with no end time the wake-up is the end of the sunrise");
+  assert.deepEqual(rest.alarms.map(alarm => alarm.editable), [false], "a Rest's routines can't be changed (no documented write)");
+  assert.equal(original.product, "restore");
+  assert.deepEqual(original.alarms.map(alarm => [alarm.wakeTime, alarm.editable]), [["06:20", false]], "an original Restore with alarms is listed, read-only (its writes need a device sync over MQTT)");
+
+  const seen501 = { enabled: true, wakeTime: "06:45", daysMask: 62 };
+  const expectEdit = async (problem: string, run: () => Promise<unknown>, message: string) => {
+    await assert.rejects(run, (error: unknown) => error instanceof HatchEditError && error.problem === problem, message);
+  };
+
+  // A new time: one editMultiple with the library's fields, then the data-version confirm.
+  writes.length = 0;
+  const changed = await editHatchAlarm(acct, restore3.id, "501", seen501, { wakeTime: "06:30" }, null);
+  assert.equal(changed.alarm.wakeTime, "06:30");
+  assert.equal(changed.sent, 1);
+  assert.deepEqual(writes.map(w => w.path), ["/service/app/routine/v2/editMultiple", "/service/app/v2/dataVersion"]);
+  assert.deepEqual(writes[0].body, { mrds: [{ id: 501, name: "School", active: true, enabled: true, displayOrder: 1, startTime: `${H}T06:00:00`, endTime: `${H}T06:30:00` }], type: "alarm" });
+  assert.deepEqual(writes[1].body, { dataVersion: "v-1", macAddress: "AA:BB:CC:DD:EE:51", success: true, returnAllRoutines: true });
+  // The cached alarms were dropped: the next read asks Hatch.
+  reads.length = 0;
+  const fresh = await getHatchSnapshot(acct);
+  assert.ok(reads.includes("/service/app/iotDevice/v2/fetch"), "the cache is cleared after a change");
+  assert.equal(fresh?.devices[0].alarms[0].wakeTime, "06:30");
+
+  // Days and on/off together: two edits, days first, each with only its own fields.
+  writes.length = 0;
+  const both = await editHatchAlarm(acct, restore3.id, "501", { ...seen501, wakeTime: "06:30" }, { daysMask: 2 | 8, enabled: false }, null);
+  assert.equal(both.sent, 2);
+  const mrds = writes.filter(w => w.path.endsWith("editMultiple")).map(w => (w.body.mrds as Alarm[])[0]);
+  assert.equal(mrds[0].daysOfWeek, 10);
+  assert.equal(mrds[1].enabled, false);
+  assert.ok(!("daysOfWeek" in mrds[1]), "the on/off edit sends only what the library's does");
+  assert.deepEqual([both.alarm.enabled, both.alarm.daysMask], [false, 10]);
+
+  // Nothing sent: changed meanwhile, not changeable, a one-time alarm without a time zone, nothing to change.
+  writes.length = 0;
+  await expectEdit("changed", () => editHatchAlarm(acct, restore3.id, "501", seen501, { wakeTime: "07:00" }, null), "refused if it isn't what the page showed");
+  await expectEdit("changed", () => editHatchAlarm(acct, restore3.id, "999", seen501, { wakeTime: "07:00" }, null), "an alarm that's gone");
+  await expectEdit("not_editable", () => editHatchAlarm(acct, rest.id, "21", { enabled: true, wakeTime: "06:45", daysMask: 62 }, { enabled: false }, null), "a Rest");
+  await expectEdit("not_editable", () => editHatchAlarm(acct, original.id, "901", { enabled: true, wakeTime: "06:20", daysMask: 62 }, { enabled: false }, null), "an original Restore");
+  await expectEdit("not_editable", () => editHatchAlarm(acct, restore3.id, "504", { enabled: true, wakeTime: null, daysMask: 62 }, { enabled: false }, null), "an alarm in a shape the library doesn't cover");
+  await expectEdit("not_found", () => editHatchAlarm(acct, "x".repeat(22), "501", seen501, { enabled: false }, null), "an unknown light");
+  await expectEdit("needs_time_zone", () => editHatchAlarm(acct, restore3.id, "502", { enabled: false, wakeTime: "07:30", daysMask: 0 }, { enabled: true }, null), "a one-time alarm needs the household's clock");
+  assert.equal(writes.length, 0, "none of those sent anything to Hatch");
+  const same = await editHatchAlarm(acct, restore3.id, "501", { enabled: false, wakeTime: "06:30", daysMask: 10 }, { enabled: false }, null);
+  assert.equal(same.sent, 0, "asking for what it already is sends nothing");
+
+  // A one-time alarm switched on, on the household's clock: moved to its next time.
+  writes.length = 0;
+  const trip = await editHatchAlarm(acct, restore3.id, "502", { enabled: false, wakeTime: "07:30", daysMask: 0 }, { enabled: true }, nowLocal);
+  assert.equal(trip.alarm.enabled, true);
+  assert.deepEqual([(writes[0].body.mrds as Alarm[])[0].startTime, (writes[0].body.mrds as Alarm[])[0].endTime], ["2026-05-09T07:00:00", "2026-05-09T07:30:00"]);
+
+  // When Hatch says no, or doesn't answer: one try, never a second, and a clear problem.
+  const seenNow = { enabled: false, wakeTime: "06:30", daysMask: 10 };
+  const once = async (mode: typeof writeMode, problem: string, what: string) => {
+    writeMode = mode;
+    writes.length = 0;
+    await expectEdit(problem, () => editHatchAlarm(acct, restore3.id, "501", seenNow, { wakeTime: "06:00" }, null), what);
+    assert.equal(writes.filter(w => w.path.endsWith("editMultiple")).length, 1, `${what}: sent once, never retried`);
+    writeMode = "ok";
+  };
+  await once("refuse", "refused", "Hatch refusing the change");
+  await once("down", "no_answer", "Hatch failing mid-change (it may or may not have gone through)");
+  await once("slow-down", "busy", "Hatch asking us to slow down");
+  await once("expired", "expired", "an expired session isn't re-sent");
+  await once("odd", "odd_reply", "a reply HomeHub doesn't recognise");
+  await once("ignore", "odd_reply", "Hatch says yes but the alarm didn't change");
+  // The data-version confirm failing: like the library, the alarm is read again, and that decides.
+  writeMode = "confirm-fails";
+  writes.length = 0;
+  const confirmFailed = await editHatchAlarm(acct, restore3.id, "501", seenNow, { wakeTime: "06:00" }, null);
+  assert.equal(confirmFailed.alarm.wakeTime, "06:00", "the re-read shows it took");
+  assert.equal(writes.filter(w => w.path.endsWith("editMultiple")).length, 1);
+  writeMode = "ok";
+  // …and when the re-read doesn't show it, the parent is told to check rather than told it worked.
+  writeMode = "confirm-fails";
+  writes.length = 0;
+  await expectEdit("unconfirmed", () => editHatchAlarm(acct, restore3.id, "501", { enabled: false, wakeTime: "06:00", daysMask: 10 }, { wakeTime: "06:05", enabled: true }, null), "unconfirmed and not all of it there");
+  assert.equal(writes.filter(w => w.path.endsWith("editMultiple")).length, 1, "nothing after an unconfirmed edit is sent");
+  writeMode = "no-confirm";
+  writes.length = 0;
+  const noConfirm = await editHatchAlarm(acct, restore3.id, "501", { enabled: false, wakeTime: "06:05", daysMask: 10 }, { wakeTime: "06:15" }, null);
+  assert.equal(noConfirm.alarm.wakeTime, "06:15");
+  assert.deepEqual(writes.map(w => w.path), ["/service/app/routine/v2/editMultiple"], "no data-version call when Hatch doesn't ask for one");
+  writeMode = "ok";
+
+  // A refusal's log details carry codes only.
+  writeMode = "refuse";
+  const failure = await editHatchAlarm(acct, restore3.id, "501", { enabled: false, wakeTime: "06:15", daysMask: 10 }, { wakeTime: "06:00" }, null).catch(error => error as HatchEditError);
+  writeMode = "ok";
+  assert.ok(failure instanceof HatchEditError);
+  assert.deepEqual(failure.details, { errorClass: "HatchRejectedError", errorCode: "3003", httpStatus: 200, step: "routines", causeCode: null });
+  assert.ok(!JSON.stringify(failure.details).includes("AA:BB") && !failure.message.includes("AA:BB"), "never the MAC");
+
+  // One change at a time per login: a second one while the first is on its way sends nothing.
+  writes.length = 0;
+  const first = editHatchAlarm(acct, restore3.id, "501", { enabled: false, wakeTime: "06:15", daysMask: 10 }, { wakeTime: "06:20" }, null);
+  await expectEdit("in_progress", () => editHatchAlarm(acct, restore3.id, "501", { enabled: false, wakeTime: "06:15", daysMask: 10 }, { wakeTime: "06:25" }, null), "refused while another change is going");
+  assert.equal((await first).alarm.wakeTime, "06:20");
+  assert.equal(writes.filter(w => w.path.endsWith("editMultiple")).length, 1, "only the first change was sent");
+  const afterLock = await editHatchAlarm(acct, restore3.id, "501", { enabled: false, wakeTime: "06:20", daysMask: 10 }, { wakeTime: "06:15" }, null);
+  assert.equal(afterLock.alarm.wakeTime, "06:15", "the lock is let go afterwards");
+
+  // Rate limits: 20 a household and 100 server-wide per 10 minutes, counted before sending.
+  resetHatchEditLimits();
+  const t0 = Date.now();
+  for (let i = 0; i < HATCH_EDIT_LIMITS.household; i++) assert.equal(allowHatchEdit(1, t0).ok, true);
+  assert.deepEqual(allowHatchEdit(1, t0), { ok: false, reason: "household" });
+  assert.equal(allowHatchEdit(1, t0 + HATCH_EDIT_LIMITS.windowMs + 1).ok, true, "the window moves on");
+  resetHatchEditLimits();
+  for (let i = 0; i < 6; i++) assert.equal(allowHatchEdit(2, t0, 3).ok, true);
+  assert.deepEqual(allowHatchEdit(2, t0, 3), { ok: false, reason: "household" }, "each field changed counts as a write");
+  assert.equal(allowHatchEdit(2, t0, 2).ok, true, "up to exactly 20");
+  resetHatchEditLimits();
+  for (let h = 0; h < 5; h++) for (let i = 0; i < 20; i++) allowHatchEdit(100 + h, t0);
+  assert.deepEqual(allowHatchEdit(200, t0), { ok: false, reason: "server" });
+  resetHatchEditLimits();
+
+  globalThis.fetch = savedFetch;
 }
 
 console.log("hatch-client: all checks passed");
