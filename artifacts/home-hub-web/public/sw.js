@@ -52,6 +52,20 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// "Mark your workout" reminders carry Done / Skipped / Pushed buttons. Browsers
+// show at most Notification.maxActions of them (2 on Chrome, none on iPhone);
+// tapping the notification itself opens the page with all three.
+const WORKOUT_ACTIONS = [
+  { action: "done", title: "Done" },
+  { action: "skipped", title: "Skipped" },
+  { action: "pushed", title: "Tomorrow" },
+];
+
+function workoutIdFrom(value) {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 && id < 2147483648 ? id : null;
+}
+
 self.addEventListener("push", (event) => {
   let data = {};
   try {
@@ -59,22 +73,37 @@ self.addEventListener("push", (event) => {
   } catch {
     data = { body: event.data?.text() };
   }
+  const workoutId = data.kind === "workout" ? workoutIdFrom(data.workoutId) : null;
+  const maxActions = typeof Notification !== "undefined" && Notification.maxActions ? Notification.maxActions : 0;
   event.waitUntil(
     self.registration.showNotification(data.title || "HomeHub", {
       body: data.body || "You have a new household reminder.",
       icon: `${APP_ROOT}icons/app-icon-192.png`,
       badge: `${APP_ROOT}icons/app-icon-192.png`,
       tag: data.tag || "homehub-reminder",
-      data: { url: data.url || APP_ROOT },
+      data: { url: data.url || APP_ROOT, workoutId },
+      ...(workoutId && maxActions > 0 ? { actions: WORKOUT_ACTIONS.slice(0, maxActions) } : {}),
     }),
   );
 });
 
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close();
-  const targetUrl = getNotificationTargetUrl(event.notification.data?.url);
-  event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clients) => {
+/** Answers a workout reminder with the person's own sign-in. false if it didn't save. */
+async function answerWorkout(workoutId, answer) {
+  try {
+    const response = await fetch(new URL(`/api/workout-reminders/${workoutId}/answer`, self.location.origin).href, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answer }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+function openTarget(targetUrl) {
+  return self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (clients) => {
       const existing = clients.find((client) => client.url.startsWith(APP_ROOT_URL));
       if (existing) {
         try {
@@ -85,6 +114,19 @@ self.addEventListener("notificationclick", (event) => {
         }
       }
       return self.clients.openWindow(targetUrl);
-    }),
-  );
+    });
+}
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const targetUrl = getNotificationTargetUrl(event.notification.data?.url);
+  const workoutId = workoutIdFrom(event.notification.data?.workoutId);
+  const answer = WORKOUT_ACTIONS.some((item) => item.action === event.action) ? event.action : null;
+  if (workoutId && answer) {
+    // A button: answer without opening anything; if it didn't save (signed
+    // out, offline, already marked), open the page so it can be done there.
+    event.waitUntil(answerWorkout(workoutId, answer).then((ok) => (ok ? undefined : openTarget(targetUrl))));
+    return;
+  }
+  event.waitUntil(openTarget(targetUrl));
 });

@@ -373,6 +373,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     items: [
       { label: "Notifications on this phone", keywords: ["push", "alerts", "turn on"], find: "This phone" },
       { label: "Household reminder schedule", keywords: ["schedule", "times", "quiet"] },
+      { label: "Remind me to mark my workouts", keywords: ["workout", "exercise", "skipped", "pushed", "check off"], find: "Remind me to mark my workouts" },
     ],
     render: ctx => <NotificationsPanel canManageNotificationSchedule={ctx.canManageNotificationSchedule} /> },
 

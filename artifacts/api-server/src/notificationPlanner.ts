@@ -13,6 +13,7 @@ import {
   workoutPreferencesTable,
 } from "@workspace/db/schema";
 import { and, eq, inArray, isNotNull, isNull, lte, ne, or } from "drizzle-orm";
+import { dueWorkoutReminders } from "./lib/workoutReminders";
 
 const EVENING_CUTOFF = "21:00";
 
@@ -21,7 +22,7 @@ export type DeliveryDescriptor = {
   householdId: number;
   recipient: string;
   channel: "expo" | "web";
-  kind: "chore" | "maintenance" | "todo";
+  kind: "chore" | "maintenance" | "todo" | "workout";
   entityId: number;
   localDate: string;
 };
@@ -34,7 +35,15 @@ export type PlannedWebPush = {
   subscriptionId: number;
   endpoint: string;
   keys: { p256dh: string; auth: string };
-  payload: { title: string; body: string; url: string; tag: string };
+  payload: {
+    title: string;
+    body: string;
+    url: string;
+    tag: string;
+    /** Workout reminders only: the service worker shows Done / Skipped / Pushed. */
+    kind?: "workout";
+    workoutId?: number;
+  };
   delivery: DeliveryDescriptor;
 };
 
@@ -58,6 +67,7 @@ type Event = {
   body: string;
   url: string;
   targetMemberIds?: Set<number>;
+  workoutId?: number;
 };
 
 type LocalClock = { date: string; time: string };
@@ -291,6 +301,23 @@ async function buildPlans(
   if (recipients.length === 0) return [];
   const householdIds = [...new Set(recipients.map((recipient) => recipient.householdId))];
   const events = await loadEvents(now, householdIds);
+  // The "mark your workout" reminder is the web app's only (opt-in per adult,
+  // Settings → Notifications). The parked Expo app can't answer it.
+  if (channel === "web") {
+    for (const reminder of await dueWorkoutReminders(now, householdIds)) {
+      events.push({
+        householdId: reminder.householdId,
+        kind: "workout",
+        entityId: reminder.workoutId,
+        localDate: reminder.localDate,
+        title: reminder.title,
+        body: reminder.body,
+        url: `/workouts?view=plan&mark=${reminder.workoutId}`,
+        targetMemberIds: new Set([reminder.memberId]),
+        workoutId: reminder.workoutId,
+      });
+    }
+  }
   const plans: Array<PlannedExpoPush | PlannedWebPush> = [];
   for (const event of events) {
     const householdRecipients = recipients.filter(
@@ -338,6 +365,7 @@ async function buildPlans(
             body: event.body,
             url: event.url,
             tag: `${event.kind}-${event.entityId}-${event.localDate}`,
+            ...(event.workoutId ? { kind: "workout" as const, workoutId: event.workoutId } : {}),
           },
           delivery,
         });

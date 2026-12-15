@@ -2310,10 +2310,42 @@ The page opens on the week's plan (`components/workouts/WorkoutWeekGrid.tsx`):
 each workout shows whose it is by family colour, "Together" with both
 colours, and a circle to check it off (`/workout-sessions/:id/complete`) or
 uncheck it (`/reopen`, planned workouts only). The coach is a side panel,
-logged (completed) workouts have their own section. **There are no workout
-follow-ups**: no next-morning push, no Home or Workouts check-in (removed at
+logged (completed) workouts have their own section. The old automatic
+follow-ups (a next-morning push, Home and Workouts check-ins) stay removed at
 the family's request; the `workout_follow_up_time` column and
-`/workout-sessions/overdue` remain but nothing uses them). "Paste a plan"
+`/workout-sessions/overdue` remain but nothing uses them. In their place, AJ
+asked (2026-12-15) for one **opt-in** reminder, below.
+
+- **Health** (Workouts → Health, `components/workouts/WorkoutHealth.tsx`,
+  `GET /api/workout-health`, `lib/workoutReminders.ts`, math in
+  `lib/workoutHealthMath.ts`, test `test:workout-health`): this week and
+  month done / skipped / moved / not marked, minutes, type (strength, cardio,
+  mobility by exercises' muscle groups, else the title), sets and pounds
+  lifted, week streaks, planned-done-in-a-row and a 12-week chart. **Only the
+  signed-in parent's own workouts and Together ones they're in**, never
+  another adult's. HomeHub's own data only: a web app can't read Apple Health
+  or a watch.
+- **"Mark your workout" reminder** (Settings → Notifications → Your workouts,
+  or the Health tab; `workout_reminder_settings`, migration 0114): per adult,
+  **off until they turn it on**, with a time (05:00–22:59, Workouts'
+  timezone). A planned workout of theirs dated today and still open at that
+  time gets one web push per device per day (`dueWorkoutReminders`, through
+  `notificationPlanner.ts`; never to the parked Expo app, never after 23:30).
+  The push has Done / Skipped / Tomorrow buttons (the service worker shows
+  `Notification.maxActions` of them: two on Chrome, none on iPhone) that
+  call `POST /api/workout-reminders/:id/answer` with the person's own
+  cookie; a failed answer, or a tap on the notification, opens
+  `/workouts?mark=<id>` with all three and a day picker. Only an adult taking
+  part may answer; "Pushed" defaults to tomorrow, up to 14 days ahead.
+- **Moves are counted** in `workout_moves` (0114): the answer route and the
+  app's Reschedule (now the same day picker, not a typed date) add a row in a
+  savepoint, so before 0114 moving still works and Health shows 0 moved.
+  "Skipped" is the existing `skipped` status.
+- All of it is signed-in app only: nothing under `/api/kiosk`, no voice tool,
+  and the agent key is refused on `/workout-health`, `/workout-reminder` and
+  `/workout-reminders/*` (`AGENT_DENY_LIST`). Test: `test:workout-reminder`
+  (planner, dev database), the service worker's in
+  `test/sw-notification-navigation.test.mjs`. "Paste a plan"
 (`POST /api/ai/workout-import`, `WorkoutImportPanel.tsx`) turns text or a
 screenshot from anywhere (the owner's Grok chat) into the same editable plan
 the AI planner makes; nothing is saved until it's reviewed. "Copy for Grok"

@@ -11,19 +11,22 @@ import {
   getGetFamilyMembersQueryKey, getGetWorkoutPreferencesQueryKey, WorkoutPreferencesInput, DraftExercise,
   WorkoutDraft
 } from "@workspace/api-client-react";
-import { Plus, History, Calendar, Sparkles, BookOpen, WandSparkles, Check, ClipboardPaste } from "lucide-react";
+import { Plus, History, Calendar, Sparkles, BookOpen, WandSparkles, Check, ClipboardPaste, HeartPulse } from "lucide-react";
 import { WorkoutHistory } from "@/components/workouts/WorkoutHistory";
 import { WorkoutWeeklyPlan } from "@/components/workouts/WorkoutWeeklyPlan";
 import { WorkoutCoach } from "@/components/workouts/WorkoutCoach";
 import { ExerciseLibrary } from "@/components/workouts/ExerciseLibrary";
 import { CreateWorkoutModal } from "@/components/workouts/CreateWorkoutModal";
+import { WorkoutHealth } from "@/components/workouts/WorkoutHealth";
+import { MarkWorkoutDialog } from "@/components/workouts/MarkWorkoutDialog";
 
 // The week's plan is the page; the coach is a side panel you open when you
 // want it, and logged workouts have their own section.
 const WORKOUT_TABS = [
   { id: "plan", label: "This week", short: "This week", Icon: Calendar },
   { id: "history", label: "Logged workouts", short: "Logged", Icon: History },
-  { id: "library", label: "Exercise library", short: "Library", Icon: BookOpen }
+  { id: "library", label: "Exercise library", short: "Library", Icon: BookOpen },
+  { id: "health", label: "Health", short: "Health", Icon: HeartPulse }
 ] as const;
 
 type WorkoutTab = typeof WORKOUT_TABS[number]["id"];
@@ -54,6 +57,14 @@ export default function Workouts() {
   const searchParams = new URLSearchParams(searchString);
   const viewParam = searchParams.get("view");
   const [coachOpen, setCoachOpen] = useState(viewParam === "coach");
+  // ?mark=<id>: where the "Mark your workout" notification lands.
+  const markParam = searchParams.get("mark");
+  const markId = markParam && /^\d{1,10}$/.test(markParam) ? markParam : null;
+  const closeMark = React.useCallback(() => {
+    const next = new URLSearchParams(searchString);
+    next.delete("mark");
+    setLocation(`${location}?${next.toString()}`, { replace: true });
+  }, [searchString, location, setLocation]);
   const [importRequest, setImportRequest] = useState(0);
   useEffect(() => {
     if (!coachOpen) return;
@@ -171,7 +182,7 @@ export default function Workouts() {
         </div>
       )}
 
-      {parents.length > 0 && (
+      {parents.length > 0 && activeTab !== "health" && (
         <div className="flex max-w-full flex-wrap gap-2 pb-1" aria-label="Workout participants">
           {parents.map(parent => {
             const active = selectedIds.includes(parent.id);
@@ -199,7 +210,7 @@ export default function Workouts() {
         </div>
       )}
       {/* Tabs */}
-      <div className="grid w-full grid-cols-3 gap-2 border-b border-border pb-3 sm:flex" role="tablist" aria-label="Workout views">
+      <div className="grid w-full grid-cols-4 gap-2 border-b border-border pb-3 sm:flex" role="tablist" aria-label="Workout views">
         {WORKOUT_TABS.map(tab => {
           const active = activeTab === tab.id;
           return (
@@ -208,7 +219,7 @@ export default function Workouts() {
               onClick={() => setActiveTab(tab.id)}
               role="tab"
               aria-selected={active}
-              className={`flex min-w-0 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold leading-tight transition-all sm:shrink-0 sm:gap-2 sm:text-sm ${
+              className={`flex min-w-0 flex-col items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 py-2 text-xs font-bold leading-tight transition-all sm:shrink-0 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm ${
                 active 
                   ? "bg-primary text-primary-foreground shadow-sm" 
                   : "bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -253,6 +264,8 @@ export default function Workouts() {
           <WorkoutWeeklyPlan participantIds={selectedIds} parents={parents} importRequest={importRequest} onPlanSaved={() => undefined} onOpenCoach={() => setCoachOpen(true)} onLogWorkout={() => setShowCreateModal(true)} />
         )}
         
+        {activeTab === "health" && <WorkoutHealth />}
+
         {activeTab === "library" && (
           <ExerciseLibrary onUseExercise={exercise => { setPendingLibraryExercise(exercise); openLibraryInCoach(); }} onUseRoutine={routine => { setPendingLibraryRoutine(routine); openLibraryInCoach(); }} />
         )}
@@ -265,6 +278,8 @@ export default function Workouts() {
           </div>
         </div>
       )}
+
+      {markId && <MarkWorkoutDialog workoutId={markId} onClose={closeMark} />}
 
       {showCreateModal && (
         <CreateWorkoutModal

@@ -44,6 +44,8 @@ import {
   findByExternalId,
   setExternalId,
 } from "../lib/agentSync";
+import { recordWorkoutMove, workoutToday } from "../lib/workoutReminders";
+import { isWorkoutAnswer, pushedDate } from "../lib/workoutReminderRules";
 
 const router = Router();
 const muscleGroups = new Set<string>(MUSCLE_GROUPS);
@@ -661,12 +663,75 @@ router.post("/workout-sessions/:id/reschedule", async (req, res) => {
         workoutDate: scheduledDate, scheduledDate, scheduledTime: parsed.data.scheduledTime ?? null,
         scheduledTimezone: parsed.data.scheduledTimezone, followUpDismissedAt: null,
       }).where(eq(workoutsTable.id, workoutId)).returning();
+      // Workouts → Health counts moves (migration 0114).
+      await recordWorkoutMove(tx, { householdId: scope.householdId, workoutId, fromDate: existing.scheduledDate, toDate: scheduledDate });
       return row;
     });
     res.json(await formatWorkout(updated, true));
   } catch (err) {
     if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "An identical workout is already scheduled for these participants and date" });
     req.log.error({ err }, "Failed to reschedule workout session");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// The "mark your workout" answer: Done, Skipped or Pushed (to tomorrow, or a
+// day picked in the app). Used by the reminder's buttons (the service worker,
+// with the person's own sign-in cookie) and by the page it opens. Only an
+// adult taking part in the workout may answer, and only while it's planned.
+router.post("/workout-reminders/:id/answer", async (req, res) => {
+  const workoutId = id(req.params.id);
+  const answer = (req.body as { answer?: unknown } | null)?.answer;
+  if (!workoutId || !isWorkoutAnswer(answer)) return badRequest(res, "answer must be done, skipped or pushed");
+  const scope = requireApprovedLinkedAdult(res);
+  if (!scope) return;
+  try {
+    const existing = await authorizedWorkout(workoutId, scope.householdId);
+    const [taking] = existing ? await db.select({ memberId: workoutParticipantsTable.memberId })
+      .from(workoutParticipantsTable)
+      .where(and(eq(workoutParticipantsTable.workoutId, workoutId), eq(workoutParticipantsTable.memberId, scope.linkedFamilyMemberId!)))
+      .limit(1) : [];
+    if (!existing || !taking) { res.status(404).json({ error: "Workout not found" }); return; }
+    // Answering twice the same way (two devices, a double tap) is fine.
+    if ((answer === "done" && existing.sessionStatus === "completed") || (answer === "skipped" && existing.sessionStatus === "skipped")) {
+      res.json(await formatWorkout(existing, true));
+      return;
+    }
+    if (existing.sessionStatus !== "scheduled" || !existing.scheduledDate) {
+      res.status(409).json({ error: "This workout is already marked", sessionStatus: existing.sessionStatus });
+      return;
+    }
+    if (answer === "done" || answer === "skipped") {
+      const [updated] = await db.update(workoutsTable).set(answer === "done"
+        ? { sessionStatus: "completed", completedAt: new Date(), followUpDismissedAt: new Date() }
+        : { sessionStatus: "skipped", followUpDismissedAt: new Date() })
+        .where(and(eq(workoutsTable.id, workoutId), eq(workoutsTable.sessionStatus, "scheduled"))).returning();
+      if (!updated) { res.status(409).json({ error: "This workout is already marked" }); return; }
+      res.json(await formatWorkout(updated, true));
+      return;
+    }
+    const today = await workoutToday(scope.householdId);
+    const target = pushedDate(today, existing.scheduledDate, (req.body as { date?: unknown }).date);
+    if (!target) return badRequest(res, "Pick a day from today to two weeks ahead, other than the day it's on");
+    const updated = await db.transaction(async tx => {
+      const participants = await tx.select({ memberId: workoutParticipantsTable.memberId })
+        .from(workoutParticipantsTable).where(eq(workoutParticipantsTable.workoutId, workoutId)).for("update");
+      for (const date of [...new Set([existing.workoutDate, target])].sort()) {
+        await lockWorkoutDate(tx, scope.householdId, date);
+      }
+      await assertNoWorkoutDuplicate(tx, scope.householdId, target, existing.title,
+        participants.map(participant => participant.memberId), workoutId);
+      const [row] = await tx.update(workoutsTable).set({ workoutDate: target, scheduledDate: target, followUpDismissedAt: null })
+        .where(and(eq(workoutsTable.id, workoutId), eq(workoutsTable.sessionStatus, "scheduled"))).returning();
+      if (!row) throw new Error("NOT_SCHEDULED");
+      await recordWorkoutMove(tx, { householdId: scope.householdId, workoutId, fromDate: existing.scheduledDate, toDate: target });
+      return row;
+    });
+    res.json(await formatWorkout(updated, true));
+  } catch (err) {
+    if ((err as Error).message === "DUPLICATE") return res.status(409).json({ error: "The same workout is already planned on that day" });
+    if ((err as Error).message === "NOT_SCHEDULED") return res.status(409).json({ error: "This workout is already marked" });
+    req.log.error({ errName: (err as Error)?.name }, "Failed to answer a workout reminder");
     res.status(500).json({ error: "Internal server error" });
   }
 });

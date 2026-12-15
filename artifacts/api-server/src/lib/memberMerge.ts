@@ -90,6 +90,8 @@ const REFS: Ref[] = [
   // A taught voice moves with the person; if the kept copy has its own, the old copy's is dropped.
   { key: "wakeVoice", label: "Taught wall screen voice", table: "wake_voices", column: "family_member_id", sameAs: "household_id", scope: true },
   { key: "playlistTags", label: "Playlist tags", table: "spotify_playlist_tags", column: "family_member_id", sameAs: "playlist_id", scope: true },
+  // A workout reminder setting moves with the person; if the kept copy has its own, the old copy's is dropped.
+  { key: "workoutReminder", label: "Workout reminder", table: "workout_reminder_settings", column: "member_id", sameAs: "household_id", scope: true },
 ];
 const KNOWN = new Set(REFS.map(ref => `${ref.table}.${ref.column}`));
 
@@ -98,6 +100,13 @@ const ident = (name: string) => sql.raw(`"${name.replace(/"/g, "")}"`);
 async function count(tx: any, query: ReturnType<typeof sql>): Promise<number> {
   const result = await tx.execute(query);
   return Number((result.rows[0] as { n: unknown }).n ?? 0);
+}
+
+/** REFS whose table exists (a newer table may wait for its migration, e.g. 0114). */
+async function presentRefs(tx: any): Promise<Ref[]> {
+  const result = await tx.execute(sql`SELECT t AS "table" FROM unnest(${`{${[...new Set(REFS.map(ref => ref.table))].join(",")}}`}::text[]) AS t WHERE to_regclass(t) IS NOT NULL`);
+  const present = new Set((result.rows as Array<{ table: string }>).map(row => row.table));
+  return REFS.filter(ref => present.has(ref.table));
 }
 
 /** Every column that points at family_members.id, from Postgres's own list of foreign keys. */
@@ -168,7 +177,7 @@ async function plan(tx: any, householdId: number, keepId: number, dropId: number
   if (!members) return null;
   const { keep, drop } = members;
   const moves: MergeMove[] = [];
-  for (const ref of REFS) {
+  for (const ref of await presentRefs(tx)) {
     const n = await count(tx, sql`SELECT count(*) AS n FROM ${ident(ref.table)} WHERE ${ident(ref.column)} = ${dropId}`);
     if (n > 0) moves.push({ key: ref.key, label: ref.label, count: n });
   }
@@ -249,7 +258,7 @@ export async function mergeMembers(householdId: number, keepId: number, dropId: 
 
     // Lets the wallet trigger allow moving entries between these two only (migration 0072).
     await tx.execute(sql`SELECT set_config('homehub.member_merge', ${`${dropId}>${keepId}`}, true)`);
-    for (const ref of REFS) {
+    for (const ref of await presentRefs(tx)) {
       if (ref.sameAs) {
         // The kept member already has this one (same workout, rating, playlist): drop the old copy's.
         await tx.execute(sql`
