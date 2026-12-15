@@ -6,7 +6,7 @@
  */
 
 export interface AgentEndpoint {
-  method: "GET" | "POST" | "PUT" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   summary: string;
   query?: Record<string, string>;
@@ -235,6 +235,18 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
         { method: "GET", path: "/api/workout-health", summary: "The owner's own workout health: done, skipped and moved this week and month, minutes, streaks." },
         { method: "POST", path: "/api/ai/workout-week-plan", summary: "HomeHub's AI drafts a week of workouts (not saved; save it with /api/workout-week-plan/save). Counts against the key's AI budget." },
         { method: "GET", path: "/api/admin/users", summary: "The household's accounts, roles and who's linked to whom." },
+      ],
+    },
+    {
+      area: "Kids' Hatch lights (alarms)",
+      notes: [
+        "The same as Kids → Alarms in the app. Hatch has no public API: HomeHub changes only Restore (1st gen IoT), Restore 2 and Restore 3 alarms; every other light's alarms come back with editable: false. Ask before changing an alarm: it wakes someone up.",
+        "A change is refused with problem \"changed\" (409) unless `seen` still matches what Hatch holds; read the alarms again first. Problems \"no_answer\", \"odd_reply\" and \"unconfirmed\" mean it may or may not have gone through: read again, never just retry. Limited to 20 changes per household per 10 minutes.",
+      ],
+      endpoints: [
+        { method: "GET", path: "/api/hatch/alarms", summary: "Every Hatch light: id (opaque), name, product, owner (whose light, or null), alarms (id, kind wake|bedtime, enabled, wakeTime \"HH:MM\", daysMask: Sunday 1, Monday 2 … Saturday 64, editable). people lists who a light can belong to." },
+        { method: "PUT", path: "/api/hatch/lights/:deviceId/owner", summary: "Whose light it is: {memberId} (a person in the family) or {memberId: null}.", body: { memberId: 7 }, response: { ok: true } },
+        { method: "PATCH", path: "/api/hatch/lights/:deviceId/alarms/:alarmId", summary: "Turn an alarm on or off, or change its time or days. Send only what changes, with seen: what you last read.", body: { seen: { enabled: true, wakeTime: "06:45", daysMask: 62 }, wakeTime: "06:30", timezone: "America/Chicago" }, response: { ok: true, alarm: { id: "1", kind: "wake", name: "School", enabled: true, wakeTime: "06:30", days: "Weekdays", daysMask: 62, editable: true } } },
       ],
     },
   ],

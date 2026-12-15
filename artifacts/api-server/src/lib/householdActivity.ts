@@ -42,6 +42,8 @@ export const ACTIVITY_KINDS = [
   "connection.broken",
   // Changes the owner's assistant made with the API key (lib/agentActivity.ts).
   "harper.workouts", "harper.maintenance", "harper.todos", "harper.other",
+  // A parent changed a Hatch alarm in Kids → Alarms (routes/hatch.ts).
+  "alarm.changed",
 ] as const;
 export type ActivityKind = typeof ACTIVITY_KINDS[number];
 
@@ -59,6 +61,8 @@ const ADULTS_ONLY = new Set<ActivityKind>([
   "connection.broken",
   // Workouts are adults' own; anything else the key changed could be too.
   "harper.workouts", "harper.other",
+  // When the kids wake up and go to bed is for parents.
+  "alarm.changed",
 ]);
 
 /** Where a tap on the item goes in the app. */
@@ -92,6 +96,7 @@ export const ACTIVITY_LINKS: Record<ActivityKind, string> = {
   "harper.maintenance": "/tasks?view=maintenance",
   "harper.todos": "/tasks?view=todos",
   "harper.other": "/",
+  "alarm.changed": "/kids?view=alarms",
 };
 
 /** Repeats by the same person with the same key within this window become one item. */
@@ -266,6 +271,13 @@ export function activityText(item: {
     case "harper.maintenance": return harperText(n, "maintenance");
     case "harper.todos": return harperText(n, "to-dos");
     case "harper.other": return harperText(n, "HomeHub");
+    // target "Holden's wake-up" (or "wake-up on My Restore"), detail "to 6:45 AM" / "off" / "on" / "to Weekdays".
+    case "alarm.changed": {
+      const what = item.target ?? "an alarm";
+      if (n > 1) return `changed ${what} ${n} times`;
+      if (item.detail === "off" || item.detail === "on") return `turned ${what} ${item.detail}`;
+      return `changed ${what}${item.detail ? ` ${item.detail}` : ""}`;
+    }
     default: return "did something";
   }
 }

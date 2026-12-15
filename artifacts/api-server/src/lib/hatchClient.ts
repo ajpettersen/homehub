@@ -1,12 +1,14 @@
-// Read-only client for Hatch's unofficial cloud API, ported from the
-// maintained community library https://github.com/dahlb/hatch_rest_api
-// (see src/hatch_rest_api/hatch.py and scheduled_routine.py). Hatch has no
-// public API, so this can break without notice; every failure is contained so
-// it never takes the rest of HomeHub with it.
+// Client for Hatch's unofficial cloud API, ported from the maintained
+// community library https://github.com/dahlb/hatch_rest_api (see
+// src/hatch_rest_api/hatch.py and scheduled_routine.py). Hatch has no public
+// API, so this can break without notice; every failure is contained so it
+// never takes the rest of HomeHub with it. It reads every light's schedules,
+// and changes only what that library changes over HTTP: the "alarm" routines
+// of Restore (1st gen IoT), Restore 2 and Restore 3 (editHatchAlarm, below).
 //
 // The login comes from the household (entered in the app, see hatchCredentials.ts).
 
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 
 // HATCH_API_URL lets local tests point at a pretend Hatch server; it is ignored in production.
 const API_URL_OVERRIDE = process.env.NODE_ENV !== "production" && process.env.HATCH_API_URL ? process.env.HATCH_API_URL : null;
@@ -51,10 +53,12 @@ export interface HatchAlarm {
   days: string;
   /** Hatch's own day bits (Sunday = 1, Monday = 2 … Saturday = 64); 0 means once. */
   daysMask: number;
+  /** Whether HomeHub can turn it on or off and change its time and days (editHatchAlarm). */
+  editable: boolean;
 }
 
 export interface HatchDevice {
-  /** Opaque id for the browser; the device's MAC address stays on the server. */
+  /** Opaque id for the browser (hatchDeviceKey: an HMAC of the MAC address); the MAC stays on the server. */
   id: string;
   name: string;
   product: string;
@@ -183,8 +187,9 @@ export function restoreAlarmsAsRoutines(alarms: RawRestoreAlarm[]): RawAlarm[] {
 }
 
 interface RawAlarm {
-  id?: number | string; name?: string; type?: string; enabled?: boolean;
+  id?: number | string; name?: string; type?: string; enabled?: boolean; active?: boolean;
   startTime?: string | null; endTime?: string | null; daysOfWeek?: number | null; displayOrder?: number | null;
+  steps?: unknown;
 }
 
 interface AccountState {
@@ -199,6 +204,8 @@ interface AccountState {
   /** When the last refresh failed (0 once one works), and what kind of failure it was. */
   refreshFailedAt: number;
   refreshProblem: HatchReadProblem | null;
+  /** Each device id's MAC and product, from the last read: kept here, never sent to a browser. */
+  devices: Map<string, { mac: string; product: string }>;
 }
 
 const accounts = new Map<string, AccountState>();
@@ -211,7 +218,7 @@ function stateFor(account: HatchAccount): AccountState {
   let state = accounts.get(account.key);
   // New credentials for the same household: start clean rather than reuse the old session.
   if (!state || state.fingerprint !== fingerprint) {
-    state = { fingerprint, token: null, loginFailedAt: 0, authRejectedAt: 0, loginInFlight: null, snapshot: null, refreshInFlight: null, refreshFailedAt: 0, refreshProblem: null };
+    state = { fingerprint, token: null, loginFailedAt: 0, authRejectedAt: 0, loginInFlight: null, snapshot: null, refreshInFlight: null, refreshFailedAt: 0, refreshProblem: null, devices: new Map() };
     accounts.set(account.key, state);
   }
   return state;
@@ -396,22 +403,40 @@ export function shapeOf(value: unknown, depth = 0, key = ""): unknown {
 
 const WAKE_TYPES = new Set(["alarm", "wake"]);
 
+/**
+ * A light's opaque id: an HMAC (SESSION_SECRET) of its MAC address. The browser and
+ * hatch_light_owners (migration 0127) only ever see this, never the MAC.
+ */
+export function hatchDeviceKey(mac: string): string {
+  return createHmac("sha256", process.env.SESSION_SECRET || "homehub-hatch-dev").update(`hatch-device-v1:${mac}`).digest("base64url").slice(0, 22);
+}
+
+/** A wake-up as the page shows it. An "alarm" routine with no endTime wakes at the end of its sunrise. */
+function wakeAlarmOf(routine: RawAlarm, product: string): HatchAlarm {
+  const isAlarm = routine.type === "alarm";
+  const sunrise = isAlarm && routine.endTime == null ? sunriseSeconds(routine) : null;
+  const start = sunrise !== null ? parseLocalTime(routine.startTime) : null;
+  return {
+    id: String(routine.id),
+    kind: "wake",
+    name: routine.name?.trim() || "Alarm",
+    enabled: routine.enabled === true,
+    wakeTime: start && sunrise !== null ? hhmm(start.ms + sunrise * 1000) : wakeTimeOf(routine),
+    days: daysOfWeekLabel(routine.daysOfWeek),
+    daysMask: maskOf(routine.daysOfWeek),
+    editable: isAlarm && canEditAlarmsOf(product) && alarmEditProblem(routine) === null,
+  };
+}
+
 /** `routines` is everything Hatch holds for the device, or null if it couldn't be read. */
 export function buildDevice(raw: RawDevice, routines: RawAlarm[] | null): HatchDevice | null {
-  if (!raw.macAddress || !raw.product) return null;
+  if (typeof raw.macAddress !== "string" || !raw.macAddress || typeof raw.product !== "string" || !raw.product) return null;
+  const product = raw.product;
   const usable = (routines ?? []).filter(routine => routine.id !== undefined);
   const wake: HatchAlarm[] = usable
     .filter(routine => WAKE_TYPES.has(routine.type ?? ""))
     .sort((a, b) => (a.displayOrder ?? Infinity) - (b.displayOrder ?? Infinity))
-    .map(routine => ({
-      id: String(routine.id),
-      kind: "wake" as const,
-      name: routine.name?.trim() || "Alarm",
-      enabled: routine.enabled === true,
-      wakeTime: wakeTimeOf(routine),
-      days: daysOfWeekLabel(routine.daysOfWeek),
-      daysMask: maskOf(routine.daysOfWeek),
-    }));
+    .map(routine => wakeAlarmOf(routine, product));
   // Rest models list the same bedtime more than once (one per sound); show each time and days once.
   const seenBedtimes = new Set<string>();
   const bedtimes: HatchAlarm[] = usable
@@ -431,9 +456,11 @@ export function buildDevice(raw: RawDevice, routines: RawAlarm[] | null): HatchD
       wakeTime: wakeTimeOf(routine),
       days: daysOfWeekLabel(routine.daysOfWeek),
       daysMask: maskOf(routine.daysOfWeek),
+      // No documented way to change a Rest's routines (see editHatchAlarm).
+      editable: false,
     }));
   return {
-    id: Buffer.from(raw.macAddress).toString("base64url"),
+    id: hatchDeviceKey(raw.macAddress),
     name: raw.name?.trim() || "Hatch",
     product: raw.product,
     // Hatch's marketingName has been seen to disagree with the product code (an original Restore
@@ -625,7 +652,10 @@ async function fetchSnapshot(account: HatchAccount, state: AccountState, log?: H
     } catch {
       device = null; // an odd-shaped device is left out rather than emptying the list
     }
-    if (device) devices.push(device);
+    if (device) {
+      devices.push(device);
+      state.devices.set(device.id, { mac: raw.macAddress as string, product });
+    }
     const mac = typeof raw.macAddress === "string" ? raw.macAddress : "";
     if (log && product && mac && routines && device && !device.alarms.some(alarm => alarm.kind === "wake") && deviceNoticeDue(account.key, mac)) {
       // A Restore (any but the original, which has its own alarm API) with no wake-up: look once in
@@ -697,4 +727,367 @@ export async function getHatchSnapshot(account: HatchAccount | null, log?: Hatch
   } catch {
     return staleCopy();
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Changing an alarm (Kids → Alarms, parents only; routes/hatch.ts).
+//
+// Only what dahlb/hatch_rest_api itself changes over HTTP, exactly as it does
+// (scheduled_routine.py, hatch.py): an "alarm" routine of a Restore (1st gen
+// IoT, "restoreIot"), Restore 2 ("restoreV4") or Restore 3 ("restoreV5"),
+// through POST service/app/routine/v2/editMultiple {mrds: [one alarm], type:
+// "alarm"}, then POST service/app/v2/dataVersion when Hatch asks for it.
+// Everything else stays read-only:
+//  - the original Restore ("restore", alarm/v1): the library has the app
+//    sync the device's alarm ids over AWS IoT (MQTT) before saving, which
+//    HomeHub can't do; saving without it could leave the light out of step;
+//  - Rest models' wake and sleep routines: no write is documented anywhere.
+// Unverified against real lights (HomeHub was built against a fake Hatch).
+// Never retried: a write that may have reached Hatch is never sent twice.
+
+/** The products whose alarms HomeHub can change (SCHEDULED_ROUTINE_ALARM_PRODUCTS in the library). */
+const EDITABLE_ALARM_PRODUCTS = new Set(["restoreIot", "restoreV4", "restoreV5"]);
+export function canEditAlarmsOf(product: string): boolean {
+  return EDITABLE_ALARM_PRODUCTS.has(product);
+}
+
+/** A device-local "YYYY-MM-DD HH:MM[:SS]" or "…THH:MM[:SS]" time; ms is that wall-clock time read as UTC. */
+interface LocalTime { ms: number; sep: "T" | " "; seconds: boolean }
+const LOCAL_TIME = /^(\d{4})-(\d{2})-(\d{2})([T ])(\d{2}):(\d{2})(?::(\d{2}))?$/;
+
+function parseLocalTime(value: unknown): LocalTime | null {
+  if (typeof value !== "string") return null;
+  const m = LOCAL_TIME.exec(value);
+  if (!m) return null;
+  const [, y, mo, d, sep, h, mi, sec] = m;
+  const ms = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(sec ?? 0));
+  const back = new Date(ms);
+  if (back.getUTCDate() !== Number(d) || back.getUTCHours() !== Number(h)) return null; // "2026-02-31", "25:00"
+  return { ms, sep: sep as "T" | " ", seconds: sec !== undefined };
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+function hhmm(ms: number): string {
+  const date = new Date(ms);
+  return `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
+}
+
+/** As the library's _format_like_original: the original's separator and precision. */
+function formatLike(original: LocalTime, ms: number): string {
+  const date = new Date(ms);
+  const day = `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+  const time = `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}${original.seconds ? `:${pad(date.getUTCSeconds())}` : ""}`;
+  return `${day}${original.sep}${time}`;
+}
+
+/** The sunrise's length in seconds from the alarm's steps (the library's _alarm_sunrise_duration_seconds), or null. */
+function sunriseSeconds(alarm: { steps?: unknown }): number | null {
+  const steps = Array.isArray(alarm.steps) ? alarm.steps.filter((step): step is Record<string, unknown> => !!step && typeof step === "object") : [];
+  const duration = (step: Record<string, unknown>): number | null => {
+    if (step.enabled === false) return null;
+    const color = step.color as Record<string, unknown> | null | undefined;
+    if (!color || typeof color !== "object" || color.ignore === true) return null;
+    const value = color.duration;
+    return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
+  };
+  const sunrise = steps.find(step => String(step.name ?? "").toLowerCase() === "sunrise" && duration(step) !== null);
+  if (sunrise) return duration(sunrise);
+  const any = steps.find(step => duration(step) !== null);
+  return any ? duration(any) : null;
+}
+
+/**
+ * Why HomeHub won't change this alarm, or null if it can: it must have an id and
+ * times in a shape the library's arithmetic covers (a start, and an end or a sunrise
+ * length). Anything odder is left to the Hatch app rather than guessed at.
+ */
+function alarmEditProblem(alarm: RawAlarm): string | null {
+  if (alarm.id === undefined || alarm.id === null) return "no id";
+  if (!parseLocalTime(alarm.startTime)) return "start time";
+  if (alarm.endTime != null && !parseLocalTime(alarm.endTime)) return "end time";
+  if (alarm.endTime == null && sunriseSeconds(alarm) === null) return "sunrise";
+  return null;
+}
+
+/** The fields every edit sends back, as the library does (missing ones as null). */
+function baseOf(alarm: RawAlarm): Record<string, unknown> {
+  return {
+    id: alarm.id,
+    name: alarm.name ?? null,
+    active: alarm.active ?? null,
+    enabled: alarm.enabled ?? null,
+    displayOrder: alarm.displayOrder ?? null,
+    startTime: alarm.startTime ?? null,
+    endTime: alarm.endTime ?? null,
+  };
+}
+
+const isOneTime = (alarm: RawAlarm) => alarm.daysOfWeek === null || alarm.daysOfWeek === undefined || alarm.daysOfWeek === 0;
+
+/** The first time-of-day `minutes` strictly after `now` (both device-local, as UTC ms). */
+function nextAt(minutesOfDay: number, now: number): number {
+  const day = new Date(now);
+  const at = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()) + minutesOfDay * 60_000;
+  return at <= now ? at + 86_400_000 : at;
+}
+const minutesOf = (ms: number) => Math.floor((ms % 86_400_000) / 60_000);
+const secondsInDay = (ms: number) => Math.floor((ms % 86_400_000) / 1000);
+function nextAtSeconds(seconds: number, now: number): number {
+  const day = new Date(now);
+  const at = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()) + seconds * 1000;
+  return at <= now ? at + 86_400_000 : at;
+}
+
+/** Thrown when an edit can't be built from the alarm as Hatch holds it. */
+export class HatchAlarmShapeError extends Error { override name = "HatchAlarmShapeError"; }
+
+/** alarm_update_payload: on or off; a one-time alarm switched on moves to its next time. `now` is device-local. */
+export function alarmEnabledPayload(alarm: RawAlarm, enabled: boolean, now: number): Record<string, unknown> {
+  const payload = { ...baseOf(alarm), enabled };
+  if (!enabled || !isOneTime(alarm)) return payload;
+  const start = parseLocalTime(alarm.startTime);
+  const end = parseLocalTime(alarm.endTime);
+  if (end) {
+    const nextEnd = nextAtSeconds(secondsInDay(end.ms), now);
+    if (!start) return { ...payload, endTime: formatLike(end, nextEnd) };
+    return { ...payload, startTime: formatLike(start, nextEnd - (end.ms - start.ms)), endTime: formatLike(end, nextEnd) };
+  }
+  if (!start) return payload;
+  if (alarm.endTime == null) {
+    const sunrise = sunriseSeconds(alarm);
+    if (sunrise !== null) {
+      const nextEnd = nextAtSeconds(secondsInDay(start.ms + sunrise * 1000), now);
+      return { ...payload, startTime: formatLike(start, nextEnd - sunrise * 1000) };
+    }
+  }
+  return { ...payload, startTime: formatLike(start, nextAtSeconds(secondsInDay(start.ms), now)) };
+}
+
+/** alarm_wake_time_update_payload: a new wake time ("HH:MM"), keeping the sunrise's length. `now` is device-local. */
+export function alarmWakeTimePayload(alarm: RawAlarm, wakeTime: string, now: number): Record<string, unknown> {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(wakeTime);
+  if (!match) throw new HatchAlarmShapeError("wake time");
+  const wake = Number(match[1]) * 60 + Number(match[2]);
+  const start = parseLocalTime(alarm.startTime);
+  if (!start) throw new HatchAlarmShapeError("start time");
+  const end = parseLocalTime(alarm.endTime);
+  if (!end && alarm.endTime != null) throw new HatchAlarmShapeError("end time");
+  let lead: number;
+  if (end) lead = end.ms - start.ms;
+  else {
+    const sunrise = sunriseSeconds(alarm);
+    if (sunrise === null) throw new HatchAlarmShapeError("sunrise");
+    lead = sunrise * 1000;
+  }
+  const dayOf = (ms: number) => ms - (ms % 86_400_000);
+  const newEnd = isOneTime(alarm) ? nextAt(wake, now)
+    : end ? dayOf(end.ms) + wake * 60_000
+    : dayOf(start.ms + lead) + wake * 60_000;
+  return {
+    ...baseOf(alarm),
+    startTime: formatLike(start, newEnd - lead),
+    endTime: end ? formatLike(end, newEnd) : null,
+  };
+}
+
+/** alarm_weekdays_update_payload: new repeat days (Hatch's bits; at least one day). */
+export function alarmDaysPayload(alarm: RawAlarm, daysMask: number): Record<string, unknown> {
+  if (!Number.isInteger(daysMask) || daysMask < 1 || daysMask > ALL_DAYS_MASK) throw new HatchAlarmShapeError("days");
+  return { ...baseOf(alarm), daysOfWeek: daysMask };
+}
+
+/** What the page showed for the alarm; the edit is refused if Hatch now holds something else. */
+export interface HatchAlarmSeen { enabled: boolean; wakeTime: string | null; daysMask: number }
+/** What to change: only the fields given. */
+export interface HatchAlarmChange { enabled?: boolean; wakeTime?: string; daysMask?: number }
+
+export type HatchEditProblem =
+  /** No such light or alarm (any more). */
+  | "not_found"
+  /** HomeHub can't change this one (model or shape). */
+  | "not_editable"
+  /** It isn't what the page showed: someone changed it meanwhile. */
+  | "changed"
+  /** A one-time alarm needs the household's time zone. */
+  | "needs_time_zone"
+  /** Hatch said no to the change: nothing was changed. */
+  | "refused"
+  /** Hatch answered, but not in a shape HomeHub knows: it may or may not have changed. */
+  | "odd_reply"
+  /** The change was sent but HomeHub couldn't check it took. */
+  | "unconfirmed"
+  /** Hatch asked us to slow down. */
+  | "busy"
+  /** The saved Hatch login was refused, or a sign-in failed recently. */
+  | "sign_in"
+  /** Hatch's session ran out as the change was sent: it refused it, so nothing changed. */
+  | "expired"
+  /** Hatch couldn't be reached before anything was sent. */
+  | "unreachable"
+  /** Hatch didn't answer a change that was sent: it may or may not have changed. */
+  | "no_answer";
+
+export class HatchEditError extends Error {
+  override name = "HatchEditError";
+  constructor(readonly problem: HatchEditProblem, readonly applied: number = 0, readonly details: ReturnType<typeof hatchFailureDetails> | null = null) {
+    super(`Hatch alarm change: ${problem}`);
+  }
+}
+
+/** A device-local "now" (wall-clock as UTC ms) in a named time zone, or null for a zone we don't know. */
+export function localNowIn(timeZone: string, at = Date.now()): number | null {
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+      timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    }).formatToParts(new Date(at)).map(part => [part.type, part.value]));
+    return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second));
+  } catch {
+    return null;
+  }
+}
+
+function alarmView(routine: RawAlarm, product: string): HatchAlarm {
+  return wakeAlarmOf(routine, product);
+}
+
+function matches(alarm: HatchAlarm, seen: HatchAlarmSeen): boolean {
+  return alarm.enabled === seen.enabled && alarm.wakeTime === seen.wakeTime && alarm.daysMask === seen.daysMask;
+}
+
+function payloadOf(body: unknown): Record<string, unknown> | null {
+  const payload = (body as { payload?: unknown } | null)?.payload;
+  return payload && typeof payload === "object" && !Array.isArray(payload) ? payload as Record<string, unknown> : null;
+}
+
+/** A write's failure as an edit problem. Anything that may have reached Hatch says so. */
+function writeProblem(error: unknown): HatchEditProblem {
+  if (error instanceof HatchRateError) return "busy";
+  if (error instanceof HatchAuthError) return "expired";
+  if (error instanceof HatchRejectedError) return "refused";
+  return "no_answer";
+}
+
+/**
+ * Changes one alarm, as dahlb/hatch_rest_api does, after reading it again from Hatch:
+ * refused with "changed" unless it still is what the page showed. Each changed field
+ * is one editMultiple (days, then time, then on/off), each with only the fields the
+ * library sends. Never retried. Afterwards the alarm is read once more to check, and
+ * the cached alarms are dropped so every screen reads them fresh.
+ * `localNow`: the household's wall-clock time (localNowIn); needed for one-time alarms.
+ */
+export async function editHatchAlarm(
+  account: HatchAccount, deviceId: string, alarmId: string, seen: HatchAlarmSeen, change: HatchAlarmChange, localNow: number | null,
+): Promise<{ alarm: HatchAlarm; deviceName: string; sent: number }> {
+  const state = stateFor(account);
+  if (!state.devices.has(deviceId)) await getHatchSnapshot(account);
+  const device = state.devices.get(deviceId);
+  if (!device) throw new HatchEditError("not_found");
+  if (!canEditAlarmsOf(device.product)) throw new HatchEditError("not_editable");
+  const deviceName = state.snapshot?.value.devices.find(found => found.id === deviceId)?.name ?? "Hatch";
+
+  const readAlarm = async (): Promise<RawAlarm | null> => {
+    const body = await authorizedGet(account, state, "routines", "service/app/routine/v3/fetch", new URLSearchParams({ macAddress: device.mac, types: "alarm" }));
+    const list = (body as { payload?: unknown } | null)?.payload;
+    if (!Array.isArray(list)) throw noteFailure(new Error("Hatch's alarm list wasn't a list"), { step: "routines" });
+    const found = list.find((item): item is RawAlarm => !!item && typeof item === "object" && String((item as RawAlarm).id) === alarmId);
+    return found && found.type === "alarm" ? found : null;
+  };
+
+  let current: RawAlarm | null;
+  try {
+    current = await readAlarm();
+  } catch (error) {
+    if (error instanceof HatchRateError) throw new HatchEditError("busy", 0, hatchFailureDetails(error));
+    if (error instanceof HatchAuthError || state.authRejectedAt > 0) throw new HatchEditError("sign_in", 0, hatchFailureDetails(error));
+    throw new HatchEditError("unreachable", 0, hatchFailureDetails(error));
+  }
+  if (!current) throw new HatchEditError("changed");
+  if (!matches(alarmView(current, device.product), seen)) throw new HatchEditError("changed");
+  if (alarmEditProblem(current) !== null) throw new HatchEditError("not_editable");
+
+  const wanted = alarmView({
+    ...current,
+    ...(change.enabled !== undefined ? { enabled: change.enabled } : {}),
+    ...(change.daysMask !== undefined ? { daysOfWeek: change.daysMask } : {}),
+  }, device.product);
+  const target: HatchAlarmSeen = {
+    enabled: change.enabled ?? seen.enabled,
+    wakeTime: change.wakeTime ?? wanted.wakeTime,
+    daysMask: change.daysMask ?? seen.daysMask,
+  };
+
+  // Built one at a time from the alarm as it stands after the previous edit, like the library's _replace_alarms.
+  const edits: Array<(alarm: RawAlarm) => Record<string, unknown>> = [];
+  if (change.daysMask !== undefined && change.daysMask !== maskOf(current.daysOfWeek)) edits.push(alarm => alarmDaysPayload(alarm, change.daysMask!));
+  if (change.wakeTime !== undefined && change.wakeTime !== seen.wakeTime) edits.push(alarm => {
+    if (isOneTime(alarm) && localNow === null) throw new HatchEditError("needs_time_zone");
+    return alarmWakeTimePayload(alarm, change.wakeTime!, localNow ?? 0);
+  });
+  if (change.enabled !== undefined && change.enabled !== (current.enabled === true)) edits.push(alarm => {
+    if (change.enabled && isOneTime(alarm) && localNow === null) throw new HatchEditError("needs_time_zone");
+    return alarmEnabledPayload(alarm, change.enabled!, localNow ?? 0);
+  });
+  if (edits.length === 0) return { alarm: alarmView(current, device.product), deviceName, sent: 0 };
+
+  let sent = 0;
+  let confirmed = true;
+  try {
+    for (const build of edits) {
+      let mrd: Record<string, unknown>;
+      try {
+        mrd = build(current);
+      } catch (error) {
+        if (error instanceof HatchEditError) throw new HatchEditError(error.problem, sent);
+        throw new HatchEditError("not_editable", sent);
+      }
+      // Writes use the token as it is: an expired session fails this one change rather than re-sending it.
+      let token: string;
+      try {
+        token = await login(account, state);
+      } catch (error) {
+        throw new HatchEditError(error instanceof HatchRateError ? "busy" : state.authRejectedAt > 0 ? "sign_in" : "unreachable", sent, hatchFailureDetails(error));
+      }
+      let body: unknown;
+      try {
+        body = await hatchFetch("service/app/routine/v2/editMultiple", { method: "POST", token, body: { mrds: [mrd], type: "alarm" } });
+      } catch (error) {
+        if (error instanceof HatchAuthError) state.token = null;
+        throw new HatchEditError(writeProblem(error), sent, hatchFailureDetails(noteFailure(error as Error, { step: "routines" })));
+      }
+      sent += 1;
+      const payload = payloadOf(body);
+      if (!payload) throw new HatchEditError("odd_reply", sent);
+      const items = Array.isArray(payload.item) ? payload.item : [];
+      const item = items.find((entry): entry is RawAlarm => !!entry && typeof entry === "object" && String((entry as RawAlarm).id) === alarmId);
+      current = { ...current, ...mrd, ...(item ?? {}) } as RawAlarm;
+      if (payload.confirmDataVersion === true && typeof payload.dataVersion === "string" && payload.dataVersion) {
+        try {
+          await hatchFetch("service/app/v2/dataVersion", { method: "POST", token, body: { dataVersion: payload.dataVersion, macAddress: device.mac, success: true, returnAllRoutines: true } });
+        } catch {
+          // The library then reads the alarms again; so does the check below. Nothing more is sent.
+          confirmed = false;
+          break;
+        }
+      }
+    }
+  } finally {
+    // Whatever happened, every screen reads the alarms fresh next time.
+    if (sent > 0) state.snapshot = null;
+  }
+
+  let after: RawAlarm | null = null;
+  try {
+    after = await readAlarm();
+  } catch {
+    throw new HatchEditError("unconfirmed", sent);
+  }
+  const shown = after ? alarmView(after, device.product) : null;
+  if (!shown || !matches(shown, target)) throw new HatchEditError(confirmed ? "odd_reply" : "unconfirmed", sent);
+  return { alarm: shown, deviceName, sent };
+}
+
+/** Drops the cached alarms (after a change), so the next read asks Hatch. */
+export function forgetHatchAlarms(key: string): void {
+  const state = accounts.get(key);
+  if (state) state.snapshot = null;
 }

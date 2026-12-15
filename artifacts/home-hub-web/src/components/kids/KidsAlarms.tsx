@@ -2,11 +2,25 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { settingsLink } from "@/lib/settingsLinks";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlarmClock, AlertTriangle, ChevronRight, Loader2, Moon } from "lucide-react";
+import { AlarmClock, AlertTriangle, ChevronRight, Loader2, Moon, Pencil } from "lucide-react";
 import { connectionsChanged } from "@/lib/connectionHealth";
+import { PersonAvatar } from "@/components/PersonAvatar";
+import { getResolvedTimeZone } from "@/lib/dateOnly";
 
-interface HatchAlarm { id: string; kind: "wake" | "bedtime"; name: string; enabled: boolean; wakeTime: string | null; days: string }
-interface HatchDevice { id: string; name: string; product: string; modelName: string | null; alarmsSupported: boolean; alarms: HatchAlarm[] }
+interface HatchAlarm {
+  id: string; kind: "wake" | "bedtime"; name: string; enabled: boolean; wakeTime: string | null; days: string;
+  /** Hatch's day bits: Sunday 1, Monday 2 … Saturday 64. Missing from older servers. */
+  daysMask?: number;
+  /** Whether HomeHub can change it (Restore 1st gen IoT, 2 and 3 alarms only). Missing from older servers. */
+  editable?: boolean;
+}
+interface LightOwner { id: number; name: string; color: string }
+interface HatchDevice {
+  id: string; name: string; product: string; modelName: string | null; alarmsSupported: boolean; alarms: HatchAlarm[];
+  /** Whose light, when a parent said. Missing from older servers. */
+  owner?: LightOwner | null;
+}
+interface Person { id: number; name: string; color: string; role: string }
 interface HatchAlarmsResponse {
   configured: boolean;
   unavailable: boolean;
@@ -15,6 +29,10 @@ interface HatchAlarmsResponse {
   stale: boolean;
   devices: HatchDevice[];
   canManage: boolean;
+  /** A parent: may say whose a light is and change alarms. Missing from older servers. */
+  canEdit?: boolean;
+  /** Who a light can belong to (parents only). */
+  people?: Person[];
   connectedAs: string | null;
   /** "app" when a parent signed in here; "env" when it was set up on the server. */
   source: "app" | "env" | null;
@@ -32,29 +50,272 @@ const MODEL_NAMES: Record<string, string> = {
   restoreV5: "Hatch Restore 3",
 };
 
+/** Kids' lights first (in the family's order), then grown-ups', then lights nobody's been given. */
+function orderedDevices(devices: HatchDevice[], people: Person[]): HatchDevice[] {
+  const rank = new Map(people.map((person, index) => [person.id, index]));
+  const position = (device: HatchDevice) => (device.owner ? rank.get(device.owner.id) ?? people.length : people.length + 1);
+  return devices.map((device, index) => ({ device, index }))
+    .sort((a, b) => position(a.device) - position(b.device) || a.index - b.index)
+    .map(entry => entry.device);
+}
+
 function modelName(device: HatchDevice): string {
   return device.modelName ?? MODEL_NAMES[device.product] ?? "Hatch device";
 }
 
-function AlarmGroup({ title, alarms }: { title: string; alarms: HatchAlarm[] }) {
+const DAY_BITS: Array<{ bit: number; short: string; name: string }> = [
+  { bit: 2, short: "M", name: "Monday" }, { bit: 4, short: "T", name: "Tuesday" }, { bit: 8, short: "W", name: "Wednesday" },
+  { bit: 16, short: "T", name: "Thursday" }, { bit: 32, short: "F", name: "Friday" }, { bit: 64, short: "S", name: "Saturday" },
+  { bit: 1, short: "S", name: "Sunday" },
+];
+
+class AlarmChangeError extends Error {
+  constructor(message: string, readonly problem: string | null) { super(message); }
+}
+
+async function changeAlarm(deviceId: string, alarm: HatchAlarm, change: { enabled?: boolean; wakeTime?: string; daysMask?: number }): Promise<void> {
+  const response = await fetch(`/api/hatch/lights/${encodeURIComponent(deviceId)}/alarms/${encodeURIComponent(alarm.id)}`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      seen: { enabled: alarm.enabled, wakeTime: alarm.wakeTime, daysMask: alarm.daysMask ?? 0 },
+      ...change,
+      timezone: getResolvedTimeZone(),
+    }),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string; problem?: string } | null;
+    throw new AlarmChangeError(body?.error ?? "Couldn't change the alarm. Check it in the Hatch app.", body?.problem ?? null);
+  }
+}
+
+function AlarmSwitch({ on, label, disabled, onToggle }: { on: boolean; label: string; disabled: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onToggle}
+      className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors after:absolute after:-inset-2 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50 ${on ? "bg-primary" : "bg-muted-foreground/30"}`}
+    >
+      <span className={`inline-block h-5 w-5 rounded-full bg-background shadow transition-transform ${on ? "translate-x-6" : "translate-x-1"}`} />
+    </button>
+  );
+}
+
+function AlarmEditor({ alarm, saving, onSave, onCancel }: {
+  alarm: HatchAlarm; saving: boolean; onSave: (change: { wakeTime?: string; daysMask?: number }) => void; onCancel: () => void;
+}) {
+  const [time, setTime] = useState(alarm.wakeTime ?? "07:00");
+  const [mask, setMask] = useState(alarm.daysMask ?? 0);
+  const repeats = (alarm.daysMask ?? 0) !== 0;
+  const change: { wakeTime?: string; daysMask?: number } = {};
+  if (time && time !== alarm.wakeTime) change.wakeTime = time;
+  if (repeats && mask !== alarm.daysMask) change.daysMask = mask;
+  const nothing = Object.keys(change).length === 0;
+  return (
+    <form
+      className="mt-2 space-y-3 rounded-2xl border border-border bg-muted/40 p-3"
+      onSubmit={event => { event.preventDefault(); if (!saving && !nothing && (!repeats || mask !== 0)) onSave(change); }}
+    >
+      <label className="block text-sm font-bold">
+        Wake-up time
+        <input
+          type="time"
+          value={time}
+          onChange={event => setTime(event.target.value)}
+          required
+          className="mt-1 block w-40 rounded-xl border-2 border-border bg-background px-3 py-2 text-base font-normal tabular-nums focus:border-primary focus:outline-none"
+        />
+      </label>
+      {repeats ? (
+        <fieldset>
+          <legend className="text-sm font-bold">Days</legend>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {DAY_BITS.map(day => {
+              const on = (mask & day.bit) !== 0;
+              return (
+                <button
+                  key={day.bit}
+                  type="button"
+                  aria-pressed={on}
+                  aria-label={day.name}
+                  title={day.name}
+                  onClick={() => setMask(mask ^ day.bit)}
+                  className={`flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${on ? "bg-primary text-primary-foreground" : "border border-border bg-background text-muted-foreground hover:bg-muted"}`}
+                >
+                  {day.short}
+                </button>
+              );
+            })}
+          </div>
+          {mask === 0 && <p className="mt-1 text-xs font-semibold text-destructive">Pick at least one day.</p>}
+        </fieldset>
+      ) : (
+        <p className="text-xs text-muted-foreground">This one goes off once. Change its days in the Hatch app.</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="submit"
+          disabled={saving || nothing || (repeats && mask === 0)}
+          className="inline-flex min-h-11 items-center gap-2 rounded-full bg-primary px-5 text-sm font-bold text-primary-foreground disabled:opacity-50"
+        >
+          {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+          {saving ? "Saving…" : "Save"}
+        </button>
+        <button type="button" onClick={onCancel} disabled={saving} className="min-h-11 rounded-full border border-border px-4 text-sm font-bold hover:bg-muted disabled:opacity-50">Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+function AlarmRow({ deviceId, alarm, canEdit }: { deviceId: string; alarm: HatchAlarm; canEdit: boolean }) {
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const mutation = useMutation({
+    mutationFn: (change: { enabled?: boolean; wakeTime?: string; daysMask?: number }) => changeAlarm(deviceId, alarm, change),
+    onSuccess: async () => {
+      setEditing(false);
+      await queryClient.invalidateQueries({ queryKey: ["hatch-alarms"] });
+    },
+    // Whatever happened, show the alarm as Hatch holds it now.
+    onError: () => void queryClient.invalidateQueries({ queryKey: ["hatch-alarms"] }),
+  });
+  const editable = canEdit && alarm.editable === true;
+  const label = alarm.kind === "wake" ? "wake-up" : "bedtime";
+  return (
+    <li className="py-3">
+      <div className={`flex items-center justify-between gap-3 ${alarm.enabled ? "" : "[&_.alarm-text]:opacity-50"}`}>
+        <div className="alarm-text min-w-0">
+          <p className="font-serif text-3xl font-bold tabular-nums">{formatWakeTime(alarm.wakeTime)}</p>
+          <p className="truncate text-sm text-muted-foreground">{alarm.name} · {alarm.days}</p>
+        </div>
+        {editable ? (
+          <div className="flex shrink-0 items-center gap-2">
+            {!editing && (
+              <button
+                type="button"
+                onClick={() => { mutation.reset(); setEditing(true); }}
+                disabled={mutation.isPending}
+                aria-label={`Change the ${formatWakeTime(alarm.wakeTime)} ${label}`}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-bold hover:bg-muted disabled:opacity-50"
+              >
+                <Pencil className="h-3.5 w-3.5" aria-hidden /> Change
+              </button>
+            )}
+            {mutation.isPending && !editing ? <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-label="Saving" /> : null}
+            <AlarmSwitch
+              on={alarm.enabled}
+              label={`${alarm.enabled ? "Turn off" : "Turn on"} the ${formatWakeTime(alarm.wakeTime)} ${label}`}
+              disabled={mutation.isPending}
+              onToggle={() => mutation.mutate({ enabled: !alarm.enabled })}
+            />
+          </div>
+        ) : (
+          <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${alarm.enabled ? "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200" : "bg-muted text-muted-foreground"}`}>
+            {alarm.enabled ? "On" : "Off"}
+          </span>
+        )}
+      </div>
+      {editing && (
+        <AlarmEditor alarm={alarm} saving={mutation.isPending} onSave={change => mutation.mutate(change)} onCancel={() => { setEditing(false); mutation.reset(); }} />
+      )}
+      {mutation.isError && (
+        <p role="alert" className="mt-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive">{mutation.error.message}</p>
+      )}
+    </li>
+  );
+}
+
+function AlarmGroup({ title, alarms, deviceId, canEdit }: { title: string; alarms: HatchAlarm[]; deviceId: string; canEdit: boolean }) {
   if (alarms.length === 0) return null;
   return (
     <div>
       <p className="mb-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">{title}</p>
       <ul className="divide-y divide-border">
-        {alarms.map(alarm => (
-          <li key={alarm.id} className={`flex items-center justify-between gap-3 py-3 ${alarm.enabled ? "" : "opacity-50"}`}>
-            <div className="min-w-0">
-              <p className="font-serif text-3xl font-bold tabular-nums">{formatWakeTime(alarm.wakeTime)}</p>
-              <p className="truncate text-sm text-muted-foreground">{alarm.name} · {alarm.days}</p>
-            </div>
-            <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${alarm.enabled ? "bg-green-100 text-green-800" : "bg-muted text-muted-foreground"}`}>
-              {alarm.enabled ? "On" : "Off"}
-            </span>
-          </li>
-        ))}
+        {alarms.map(alarm => <AlarmRow key={alarm.id} deviceId={deviceId} alarm={alarm} canEdit={canEdit} />)}
       </ul>
     </div>
+  );
+}
+
+function firstName(name: string): string {
+  return name.trim().split(/\s+/)[0] || name;
+}
+
+function OwnerPicker({ device, people }: { device: HatchDevice; people: Person[] }) {
+  const queryClient = useQueryClient();
+  const save = useMutation({
+    mutationFn: async (memberId: number | null) => {
+      const response = await fetch(`/api/hatch/lights/${encodeURIComponent(device.id)}/owner`, {
+        method: "PUT",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ memberId }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Couldn't save that. Please try again."));
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["hatch-alarms"] }),
+  });
+  const id = `owner-${device.id}`;
+  const kids = people.filter(person => person.role === "child");
+  const grownUps = people.filter(person => person.role !== "child");
+  return (
+    <div className="mb-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={id} className="text-sm font-bold text-foreground">Whose light?</label>
+        <select
+          id={id}
+          value={device.owner ? String(device.owner.id) : ""}
+          disabled={save.isPending}
+          onChange={event => save.mutate(event.target.value ? Number(event.target.value) : null)}
+          className="min-h-11 min-w-0 max-w-full flex-1 rounded-xl border-2 border-border bg-background px-3 text-sm font-semibold focus:border-primary focus:outline-none disabled:opacity-50 sm:flex-none"
+        >
+          <option value="">Nobody picked</option>
+          {kids.length > 0 && <optgroup label="Kids">{kids.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</optgroup>}
+          {grownUps.length > 0 && <optgroup label="Grown-ups">{grownUps.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}</optgroup>}
+        </select>
+        {save.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Saving" />}
+      </div>
+      {save.isError && <p role="alert" className="mt-1 text-sm font-semibold text-destructive">{save.error.message}</p>}
+    </div>
+  );
+}
+
+function DeviceCard({ device, canEdit, people }: { device: HatchDevice; canEdit: boolean; people: Person[] }) {
+  const owner = device.owner ?? null;
+  const anyEditable = device.alarms.some(alarm => alarm.editable === true);
+  return (
+    <section className="rounded-3xl border-2 border-border bg-card p-5 shadow-sm">
+      <div className="mb-4 flex items-center gap-3">
+        {owner ? (
+          <PersonAvatar memberId={owner.id} name={owner.name} color={owner.color} className="h-10 w-10 text-sm font-bold" decorative />
+        ) : (
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><Moon className="h-5 w-5" aria-hidden /></div>
+        )}
+        <div className="min-w-0">
+          <h3 className="truncate font-bold text-foreground">{owner ? `${firstName(owner.name)}'s light` : device.name}</h3>
+          <p className="truncate text-xs font-semibold text-muted-foreground">{owner ? `${device.name} · ${modelName(device)}` : modelName(device)}</p>
+        </div>
+      </div>
+      {canEdit && people.length > 0 && <OwnerPicker device={device} people={people} />}
+      {!device.alarmsSupported ? (
+        <p className="text-sm text-muted-foreground">HomeHub couldn't read this device's schedules just now.</p>
+      ) : device.alarms.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No wake-up or bedtime schedule found. Some Hatch models only keep their schedules inside the device.</p>
+      ) : (
+        <div className="space-y-4">
+          <AlarmGroup title="Wake-up" alarms={device.alarms.filter(alarm => alarm.kind === "wake")} deviceId={device.id} canEdit={canEdit} />
+          <AlarmGroup title="Bedtime" alarms={device.alarms.filter(alarm => alarm.kind === "bedtime")} deviceId={device.id} canEdit={canEdit} />
+          {canEdit && !anyEditable && (
+            <p className="text-xs text-muted-foreground">Can't change this one from HomeHub yet. Use the Hatch app.</p>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -255,26 +516,8 @@ export function KidsAlarms() {
         </p>
       )}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {data.devices.map(device => (
-          <section key={device.id} className="rounded-3xl border-2 border-border bg-card p-5 shadow-sm">
-            <div className="mb-4 flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><Moon className="h-5 w-5" /></div>
-              <div className="min-w-0">
-                <h3 className="truncate font-bold text-foreground">{device.name}</h3>
-                <p className="text-xs font-semibold text-muted-foreground">{modelName(device)}</p>
-              </div>
-            </div>
-            {!device.alarmsSupported ? (
-              <p className="text-sm text-muted-foreground">HomeHub couldn't read this device's schedules just now.</p>
-            ) : device.alarms.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No wake-up or bedtime schedule found. Some Hatch models only keep their schedules inside the device.</p>
-            ) : (
-              <div className="space-y-4">
-                <AlarmGroup title="Wake-up" alarms={device.alarms.filter(alarm => alarm.kind === "wake")} />
-                <AlarmGroup title="Bedtime" alarms={device.alarms.filter(alarm => alarm.kind === "bedtime")} />
-              </div>
-            )}
-          </section>
+        {orderedDevices(data.devices, data.people ?? []).map(device => (
+          <DeviceCard key={device.id} device={device} canEdit={data.canEdit === true} people={data.people ?? []} />
         ))}
       </div>
     </div>
