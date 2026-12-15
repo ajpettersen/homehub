@@ -6,7 +6,8 @@ import { dayNumber, timeLabel, weekdayLong, weekdayShort, type CalendarEvent } f
 
 // Calendar → Month: a plain month grid. Each day shows a few one-line events
 // (a coloured dot, the time, the title) and "+N more"; tapping a day lists
-// it in full underneath. On phones the cells show only dots.
+// it in full underneath. Below laptop width (phones, tablets) the cells show
+// only dots: a time alone in a narrow cell overflowed into the next day.
 
 const SHOWN_PER_DAY = 3;
 
@@ -29,7 +30,7 @@ export function MonthGrid({ month, events, colors, now, today, selected, onSelec
       <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
         <div className="grid grid-cols-7 border-b border-border">
           {weeks[0].map(day => (
-            <div key={day} className="px-1 py-2 text-center text-xs font-medium uppercase tracking-wide text-muted-foreground sm:px-2 sm:text-left">
+            <div key={day} className="px-1 py-2 text-center text-xs font-medium uppercase tracking-wide text-muted-foreground lg:px-2 lg:text-left">
               {weekdayShort(day)}
             </div>
           ))}
@@ -50,21 +51,21 @@ export function MonthGrid({ month, events, colors, now, today, selected, onSelec
                   onClick={() => onSelect(day)}
                   aria-pressed={isPicked}
                   aria-label={`${weekdayLong(day)}: ${dayEvents.length === 0 ? "nothing planned" : `${dayEvents.length} ${dayEvents.length === 1 ? "event" : "events"}`}`}
-                  className={`flex min-h-16 min-w-0 flex-col items-stretch gap-1 border-r border-border p-1 text-left last:border-r-0 hover:bg-muted/50 sm:min-h-28 sm:p-1.5 ${
+                  className={`flex min-h-16 min-w-0 flex-col items-stretch gap-1 border-r border-border p-1 text-left last:border-r-0 hover:bg-muted/50 md:min-h-20 lg:min-h-28 lg:p-1.5 ${
                     isPicked ? "bg-primary/10" : isToday ? "bg-primary/[0.04]" : ""} ${inMonth ? "" : "bg-muted/30"}`}
                 >
-                  <span className={`flex h-6 w-6 items-center justify-center self-center rounded-full text-sm sm:self-start ${
+                  <span className={`flex h-6 w-6 items-center justify-center self-center rounded-full text-sm lg:self-start ${
                     isToday ? "bg-primary font-bold text-primary-foreground" : inMonth ? "text-foreground" : "text-muted-foreground/70"}`}>
                     {dayNumber(day)}
                   </span>
-                  {/* Phones: a dot per event (up to four). */}
+                  {/* Phones and tablets: a dot per event (up to four). */}
                   {dayEvents.length > 0 && (
-                    <span className="flex flex-wrap justify-center gap-0.5 sm:hidden" aria-hidden="true">
+                    <span className="flex flex-wrap justify-center gap-0.5 lg:hidden" aria-hidden="true">
                       {dayEvents.slice(0, 4).map(event => <span key={event.id} style={colorOf(colors, event).vars} className={`h-1.5 w-1.5 rounded-full ${colorOf(colors, event).dot}`} />)}
                     </span>
                   )}
-                  {/* Wider: one line per event. */}
-                  <span className={`hidden min-w-0 flex-col gap-0.5 sm:flex ${day < today ? "opacity-60" : ""}`}>
+                  {/* Laptop and wider: one line per event. */}
+                  <span className={`hidden min-w-0 flex-col gap-0.5 lg:flex ${day < today ? "opacity-60" : ""}`}>
                     {shown.map(event => {
                       const color = colorOf(colors, event);
                       return (
