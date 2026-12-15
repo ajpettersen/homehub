@@ -81,7 +81,8 @@ export function bearerToken(header: string | undefined): string | null | undefin
 // same way I do"), so this list keeps only what isn't using the app but would
 // let a leaked key take over or lock out the family: signing in or out,
 // sessions and passwords, and the wall screen's pairing and exit PIN (the key
-// is a person, not a screen). Checked before any route runs, on the path as
+// is a person, not a screen), plus changing a thermostat, which the owner
+// kept from Harper. Checked before any route runs, on the path as
 // Express would route it (any case, trailing slash, percent-encoding).
 // `test/agent-auth.test.ts` walks every route in src/routes and fails if a
 // route about sign-in or access isn't covered here or explicitly allowed.
@@ -104,6 +105,9 @@ export const AGENT_DENY_LIST: DenyRule[] = [
   { path: "/household/kiosk-pair", why: "pairing a wall screen" },
   { path: "/household/kiosk-screens", prefix: true, methods: WRITES, why: "changing or un-pairing a paired screen" },
   { path: "/household/kiosk-exit-pin", why: "the wall screen's exit PIN, which also gates giving stars there" },
+  // The owner's own exception to his access (2026-12-15). This is the only route
+  // that changes a thermostat (setpoints and "back to the schedule", resume: true).
+  { path: "/thermostats/change", why: "owner: Harper must not change thermostats (2026-12-15)" },
 ];
 
 /** True when this rule covers the (normalized) path and method. */

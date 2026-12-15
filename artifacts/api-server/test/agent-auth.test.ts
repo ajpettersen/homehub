@@ -89,6 +89,8 @@ for (const [method, url] of [
   ["GET", "/KIOSK/summary"], ["GET", "/kiosk/summary/"], ["GET", "//kiosk//summary"],
   ["GET", "/%6Biosk/summary"], ["POST", "/Auth/Change-Password/"], ["POST", "/auth/sign-out?x=1"],
   ["HEAD", "/auth/session"], ["GET", "/%E0%A4%A"], ["POST", "/Admin/Users/X/Password-Link"],
+  // Owner: Harper must not change thermostats (2026-12-15), setpoints or "back to the schedule".
+  ["POST", "/thermostats/change"], ["POST", "/Thermostats/Change/"], ["POST", "/thermostats/%63hange"], ["PUT", "/thermostats/change"],
 ]) {
   assert.ok(denied(method, url), `${method} ${url} should be refused`);
 }
@@ -100,7 +102,7 @@ for (const [method, url] of [
   ["GET", "/properties"], ["PUT", "/properties/2"], ["GET", "/thermostats"], ["GET", "/aisles"],
   // Opened 2026-12-15.
   ["POST", "/ring/view"], ["POST", "/ring/still"], ["PUT", "/ring/cameras/abc"], ["GET", "/ring/events"],
-  ["POST", "/ring/connection"], ["POST", "/thermostats/change"], ["POST", "/ai/chat"], ["GET", "/ai/memories"],
+  ["POST", "/ring/connection"], ["GET", "/thermostats"], ["POST", "/ai/chat"], ["GET", "/ai/memories"],
   ["POST", "/ai/workout-week-plan"], ["DELETE", "/properties/2"], ["GET", "/babysitter"], ["PUT", "/babysitter"],
   ["PUT", "/admin/users/user_1"], ["GET", "/admin/users"], ["PUT", "/admin/join-requests/4"],
   ["POST", "/admin/users/user_1/new-parent"], ["POST", "/admin/family-members/merge-adults"],
@@ -169,7 +171,7 @@ const OPENED = [
   /^\/admin\/(?!users\/[^/]+\/password-link$)/, /^\/me\//, /^\/onboarding$/, /^\/household\/wake-voices/,
   /^\/household\/members\/merge$/, /^\/family-members/, /^\/sonos-relay/, /^\/spotify\/player\/token$/,
   /^\/push-tokens/, /^\/web-push/, /\/connection(\/|$)/, /^\/fantasy\/account/, /^\/ring/,
-  /^\/thermostats\/change$/, /^\/ai(\/|$)/, /^\/properties\/:id$/, /^\/babysitter/, /^\/workout-health$/,
+  /^\/ai(\/|$)/, /^\/properties\/:id$/, /^\/babysitter/, /^\/workout-health$/,
   /^\/workout-reminders?(\/|$)/, /^\/parent-alerts$/,
 ];
 const routesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/routes");
@@ -215,6 +217,16 @@ for (const name of routes) {
   if (route.startsWith("/kiosk") || route.startsWith("/auth/")) assert.ok(denied(method, route), name);
   if (route.endsWith("/password-link")) assert.ok(denied(method, route.replace(/:[A-Za-z]+/g, "x")), name);
 }
+// Owner (2026-12-15): Harper must not change thermostats. Every route that can
+// (today only POST /thermostats/change; it also does "back to the schedule")
+// stays refused, and the rule can't be dropped from the list.
+assert.ok(routes.has("POST /thermostats/change"), "the thermostat change route moved: keep it refused for the key");
+for (const name of routes) {
+  const [method, route] = name.split(" ");
+  if (/^\/thermostats\/change/.test(route)) assert.ok(denied(method, route), `${name}: owner says Harper must not change thermostats`);
+}
+assert.ok(AGENT_DENY_LIST.some(rule => rule.path === "/thermostats/change" && !rule.methods), "the thermostat rule covers every method");
+assert.ok(!denied("GET", "/thermostats"), "reading thermostats stays open");
 // Each deny rule still matches at least one real route (none left stale).
 for (const rule of AGENT_DENY_LIST) {
   const hit = [...routes].some(name => {
@@ -335,6 +347,8 @@ result = await run(on, "GET", "/Kiosk/Summary/", `Bearer ${KEY}`);
 assert.equal(result.res.statusCode, 403);
 result = await run(on, "POST", "/admin/users/user_owner/password-link", `Bearer ${KEY}`);
 assert.equal(result.res.statusCode, 403, "no password link for anyone, the owner included");
+result = await run(on, "POST", "/thermostats/change", `Bearer ${KEY}`);
+assert.equal(result.res.statusCode, 403, "owner: Harper must not change thermostats");
 result = await run(on, "POST", "/ring/view", `Bearer ${KEY}`);
 assert.equal(result.passed, true, "cameras: opened 2026-12-15");
 // Paid AI calls stop at the key's own budget; reads under /ai don't count.

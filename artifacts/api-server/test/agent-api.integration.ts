@@ -140,6 +140,7 @@ try {
     ["POST", "/admin/users/user_owner/password-link"], ["POST", "/admin/users/user_emily/password-link"],
     ["GET", "/kiosk/summary"], ["GET", "/KIOSK/summary/"], ["POST", "/household/kiosk-pair"],
     ["PUT", "/household/kiosk-exit-pin"], ["GET", "/household/kiosk-exit-pin"], ["DELETE", "/household/kiosk-screens/abc"],
+    ["POST", "/thermostats/change"],
   ]) {
     const refused = ok(await call(method, url, method === "GET" ? undefined : {}), 403, `${method} ${url} with the key`);
     assert.equal(refused.error, KEY_REFUSAL);
@@ -149,7 +150,7 @@ try {
   for (const [method, url] of [
     ["GET", "/admin/users"], ["GET", "/admin/join-requests"], ["GET", "/me/household-invites"],
     ["DELETE", "/family-members/2"], ["GET", "/babysitter"], ["GET", "/ai/memories"], ["POST", "/ai/chat"],
-    ["POST", "/thermostats/change"], ["GET", "/workout-health"], ["GET", "/parent-alerts"], ["GET", "/ring/events"],
+    ["GET", "/thermostats"], ["GET", "/workout-health"], ["GET", "/parent-alerts"], ["GET", "/ring/events"],
     ["GET", "/household/wake-voices"], ["GET", "/household/kiosk-screens"],
   ]) {
     const body = method === "GET" || method === "DELETE" ? undefined : {};

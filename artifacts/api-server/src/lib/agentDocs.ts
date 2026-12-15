@@ -84,8 +84,8 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
     "Dates are YYYY-MM-DD. Times are ISO 8601 with a zone.",
     "Errors are { \"error\": \"...\" } with 400 (bad input), 401 (key missing or wrong, or the feature is off), 403 (not allowed with the key), 404, 409 (conflict, such as a duplicate or a taken externalId), 429 (too many requests; see Retry-After) or 503 (the server's database update isn't applied yet).",
     "Limits: 120 requests a minute and 5,000 a day. 20 wrong keys in 15 minutes stops all key requests for the rest of those 15 minutes. Paid AI calls (any POST under /api/ai) also have their own budget with the key: 6 a minute and 60 a day (429 past it), on top of the app's own caps (photo reads: 40 a day per household).",
-    "Since 2026-12-15 the key can use the app's API the way the owner can in the app: settings, accounts and approvals, family members, cameras, thermostats, the AI routes, babysitter info and the rest. Each route still checks what the owner's own account may do.",
-    "Not possible with the key: signing in or out, sessions, changing a password or making a password link (/api/auth/*, /api/admin/users/{id}/password-link), and the wall screen itself (/api/kiosk/*, pairing a screen, changing or removing a paired screen, the exit PIN). Use the app for those.",
+    "Since 2026-12-15 the key can use the app's API the way the owner can in the app: settings, accounts and approvals, family members, cameras, thermostat readings, the AI routes, babysitter info and the rest. Each route still checks what the owner's own account may do.",
+    "Not possible with the key: signing in or out, sessions, changing a password or making a password link (/api/auth/*, /api/admin/users/{id}/password-link), and the wall screen itself (/api/kiosk/*, pairing a screen, changing or removing a paired screen, the exit PIN). Changing a thermostat (POST /api/thermostats/change, setpoints or back to the schedule) is also refused: the owner's choice. Use the app for those.",
     "Every change made with the key shows in the app's Activity as the owner's, 'via Harper'.",
   ],
   areas: [
@@ -223,11 +223,10 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
       area: "More of the app (opened 2026-12-15)",
       notes: [
         "These are the app's own routes, as the owner uses them in the app; bodies and answers are the app's. Only a few are listed here: anything else the app does is there too, except what the basics say isn't.",
-        "Ask before anything you can't take back or that others will notice: changing a thermostat, looking at a camera (it shows in Activity), approving someone, changing someone's role, merging or deleting family members, deleting a home.",
+        "Ask before anything you can't take back or that others will notice: looking at a camera (it shows in Activity), approving someone, changing someone's role, merging or deleting family members, deleting a home.",
       ],
       endpoints: [
-        { method: "GET", path: "/api/thermostats", summary: "Every connected thermostat with temperature, setpoints, mode and a 'key' to name it by." },
-        { method: "POST", path: "/api/thermostats/change", summary: "Hold a new setpoint until the next scheduled period, or go back to the schedule. Never the mode. Limits: heat 50-80°F, cool 62-88°F; 20 changes per household per 10 minutes.", body: { key: "the thermostat's key from /api/thermostats", heat: 68, cool: null } },
+        { method: "GET", path: "/api/thermostats", summary: "Every connected thermostat with temperature, setpoints, mode and alerts. Read only with the key." },
         { method: "GET", path: "/api/security", summary: "The cabin's SimpliSafe status: armed or not, and sensors with something wrong. Read only (nothing in HomeHub arms or disarms)." },
         { method: "GET", path: "/api/ring/events", summary: "Recent doorbell rings and motion, plus cameras offline or low on battery." },
         { method: "GET", path: "/api/babysitter", summary: "The babysitter instructions and contacts." },
