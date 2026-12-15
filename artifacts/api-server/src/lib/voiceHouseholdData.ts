@@ -26,6 +26,8 @@ import { getHatchSnapshot } from "./hatchClient";
 import { houseProjectsForVoice } from "./houseProjects";
 import { getTabletHeat } from "./tabletHeatStore";
 import { formatTabletHeat } from "./tabletHeat";
+import { kioskThermostats } from "./thermostatAlerts";
+import { formatThermostats } from "./voiceThermostats";
 import {
   CABIN_DAYS_AHEAD,
   COOKBOOK_TITLES_MAX,
@@ -210,6 +212,8 @@ export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopi
       const heat = await getTabletHeat(scope.householdId);
       return formatTabletHeat(heat.reading, heat.warnF, Date.now(), heat.alert !== null);
     }
+    // The wall screen's own glance, from the cache: never a provider call, never a change.
+    case "thermostats": return formatThermostats(await kioskThermostats(scope.householdId));
     case "routines": {
       const routines = await kioskRoutines(db, scope.householdId, today);
       return formatRoutines(routines.map(routine => ({

@@ -170,7 +170,8 @@ export type GroceryRequestResult =
 /** A kid asks for something on the grocery list. Nothing joins a list until a parent approves it. */
 export async function requestGroceryItem(
   // anyMember: by voice a parent may ask too (typed asks stay kids only).
-  args: { householdId: number; memberId: number; text: unknown; anyMember?: boolean },
+  // memberId null: said at the wall screen without a name (voice only); filed as from "Wall screen".
+  args: { householdId: number; memberId: number | null; text: unknown; anyMember?: boolean },
   moderate: Moderator = moderateScreenText,
   ex: Executor = db,
   limits: LimitRule[] = SCREEN_REQUEST_LIMITS,
@@ -181,8 +182,12 @@ export async function requestGroceryItem(
     return { ok: false, status: 429, error: "Slow down a little and try again in a minute." };
   }
   // The kid lookup runs alongside moderation (the slow, paid call).
-  const [flagged, kid] = await Promise.all([moderated(moderate, [text]), findKid(ex, args.householdId, args.memberId, args.anyMember === true)]);
-  if (!kid) return { ok: false, status: 404, error: "Pick your name again." };
+  const asker = args.memberId;
+  const [flagged, kid] = await Promise.all([
+    moderated(moderate, [text]),
+    asker === null ? Promise.resolve(null) : findKid(ex, args.householdId, asker, args.anyMember === true),
+  ]);
+  if (asker !== null && !kid) return { ok: false, status: 404, error: "Pick your name again." };
   // Moderation couldn't answer: nothing saved, so the day's asks aren't used.
   if (flagged === null) return { ok: false, status: 503, error: CANT_CHECK };
   if (flagged) return { ok: false, status: 422, error: "That one can't go on the list. Try different words." };
@@ -203,7 +208,7 @@ export async function requestGroceryItem(
     if ((pending?.n ?? 0) >= GROCERY_PENDING_MAX) return "pending" as const;
     const [row] = await tx.insert(groceryRequestsTable).values({
       householdId: args.householdId,
-      memberId: kid.id,
+      memberId: kid?.id ?? null,
       text,
       status: "pending",
     }).returning({ id: groceryRequestsTable.id });

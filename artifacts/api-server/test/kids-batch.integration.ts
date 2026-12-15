@@ -56,10 +56,11 @@ assert.equal(cleanScreenText(42, 60), null);
 
 const schemaName = `kids_batch_test_${crypto.randomUUID().replaceAll("-", "")}`;
 const readMigration = (name: string) => readFile(path.resolve(process.cwd(), "../../lib/db/migrations", name), "utf8");
-const [points0058, kids0064, routines0093] = await Promise.all([
+const [points0058, kids0064, routines0093, wallAsks0116] = await Promise.all([
   readMigration("0058_chore_points.sql"),
   readMigration("0064_kids_requests_and_points_cash.sql"),
   readMigration("0093_kid_routines.sql"),
+  readMigration("0116_grocery_asks_from_wall_screen.sql"),
 ]);
 const pass = async () => false;
 const flagAll = async () => true;
@@ -184,6 +185,25 @@ try {
     assert.equal(!down.ok && down.status, 503);
     assert.match(!down.ok ? down.error : "", /try again/i);
     assert.equal((await tx.select().from(groceryRequestsTable)).length, requestsBefore);
+
+    // --- A voice ask with no name: "Wall screen" (migration 0116) -------------
+    {
+      // Before 0116 the row needs a member, so it fails (voice then asks "Who's asking?").
+      await tx.execute(sql.raw("SAVEPOINT before_0116"));
+      await assert.rejects(requestGroceryItem({ householdId: 1, memberId: null, text: "Milk", anyMember: true }, pass, tx, []));
+      await tx.execute(sql.raw("ROLLBACK TO SAVEPOINT before_0116"));
+      await tx.execute(sql.raw(wallAsks0116));
+      await tx.execute(sql.raw(wallAsks0116));
+      const wall = await requestGroceryItem({ householdId: 1, memberId: null, text: "Milk", anyMember: true }, pass, tx, []);
+      assert.equal(wall.ok, true);
+      const [row] = await tx.select().from(groceryRequestsTable).where(eq(groceryRequestsTable.id, wall.ok ? wall.id : 0));
+      assert.equal(row.memberId, null);
+      assert.equal(row.status, "pending", "still waits for a parent");
+      // Same moderation: flagged or moderation down saves nothing.
+      assert.equal((await requestGroceryItem({ householdId: 1, memberId: null, text: "Something rude", anyMember: true }, flagAll, tx, [])).ok, false);
+      assert.equal((await requestGroceryItem({ householdId: 1, memberId: null, text: "Pretzels", anyMember: true }, moderationDown, tx, [])).ok, false);
+      await tx.delete(groceryRequestsTable).where(eq(groceryRequestsTable.id, wall.ok ? wall.id : 0));
+    }
 
     // --- A kid's reminder when moderation is down ---------------------------
     {
