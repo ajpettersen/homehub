@@ -54,7 +54,7 @@ function whoFor(event: CalendarEvent): string {
   return event.people && event.people.length > 0 ? event.people.map(person => person.name).join(", ") : event.calendar;
 }
 
-function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "openStart" | "openEnd">; colors: Map<string, CalendarColor>; className?: string }) {
+export function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "openStart" | "openEnd">; colors: Map<string, CalendarColor>; className?: string }) {
   const color = colorOf(colors, bar.event);
   const rounding = `${bar.openStart ? "rounded-l-sm" : "rounded-l-lg"} ${bar.openEnd ? "rounded-r-sm" : "rounded-r-lg"}`;
   return (

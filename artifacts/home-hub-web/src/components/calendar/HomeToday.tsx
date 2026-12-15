@@ -5,8 +5,8 @@ import { CalendarDays, ChevronRight } from "lucide-react";
 import { calendarColors, type CalendarColor } from "@/components/kiosk/KioskCalendar";
 import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { todayLineParts, type TodayLineData } from "@/lib/todayLine";
-import { layoutWeek, mondayOf } from "./week";
-import { DayList, useAppCalendar, useNow } from "./AppWeek";
+import { barsOn, layoutWeek, mondayOf, weekdayLong } from "./week";
+import { BarPill, EventRow, useAppCalendar, useNow } from "./AppWeek";
 
 /**
  * Home's "Today": the family calendar's events for today only (owner,
@@ -22,18 +22,34 @@ export function HomeToday({ className = "" }: { className?: string }) {
   const week = useMemo(() => layoutWeek(calendar?.events ?? [], mondayOf(today)), [calendar, today]);
   if (!calendar) return null;
   if (!calendar.configured) return <TodayLine className={className} now={now} />;
+  const index = week.days.indexOf(today);
+  const bars = index < 0 ? [] : barsOn(week, index);
+  const events = index < 0 ? [] : week.timed[index];
   return (
-    <section className={`space-y-3 ${className}`} aria-labelledby="home-today-heading">
+    <section className={`space-y-2 ${className}`} aria-labelledby="home-today-heading">
       <div className="flex items-center gap-2">
-        <h2 id="home-today-heading" className="flex items-center gap-2">
-          <CalendarDays className="h-5 w-5 text-primary" />
-          <span className="font-serif text-2xl font-bold text-foreground">Today</span>
+        <h2 id="home-today-heading" className="flex items-baseline gap-2 text-lg font-semibold text-foreground">
+          Today <span className="text-sm font-normal text-muted-foreground">{weekdayLong(today)}</span>
         </h2>
-        <Link href="/calendar" className="ml-auto inline-flex min-h-10 items-center gap-1 rounded-xl px-2 text-sm font-semibold text-primary hover:bg-primary/10">
-          This week <ChevronRight className="h-4 w-4" />
+        <Link href="/calendar" className="ml-auto inline-flex min-h-11 items-center sm:min-h-10 gap-0.5 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
+          This week <ChevronRight className="h-4 w-4" aria-hidden />
         </Link>
       </div>
-      <DayList week={week} colors={colors} now={now} today={today} todayOnly />
+      <div className="rounded-2xl border border-border bg-card p-2">
+        {bars.length > 0 && (
+          <div className="mb-1 space-y-1 px-1 pt-1">
+            {bars.map(bar => (
+              <BarPill key={`${bar.event.id}:${bar.from}`} bar={{ event: bar.event, openStart: bar.from < index, openEnd: bar.to > index }} colors={colors} className="h-7" />
+            ))}
+          </div>
+        )}
+        {events.length > 0 && (
+          <ul className="space-y-0.5">
+            {events.map(event => <EventRow key={event.id} event={event} colors={colors} now={now} dayPast={false} />)}
+          </ul>
+        )}
+        {bars.length === 0 && events.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">Nothing on the calendar today.</p>}
+      </div>
     </section>
   );
 }

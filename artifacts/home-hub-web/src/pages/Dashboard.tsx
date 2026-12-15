@@ -1,4 +1,4 @@
-import { Bone, CardBones, HeadingBones, PageSkeleton, RowBones } from "@/components/brand/PageSkeleton";
+import { Bone, CardBones, PageSkeleton, RowBones } from "@/components/brand/PageSkeleton";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetDashboard,
@@ -6,10 +6,9 @@ import {
   useGetMe, getGetMeQueryKey, type HomeHubWebTab
 } from "@workspace/api-client-react";
 import { HomeThermostats } from "@/components/thermostats/Thermostats";
-import { ThermostatAlertBanner } from "@/components/thermostats/ThermostatAlerts";
-import { TabletHeatBanner } from "@/components/tablet/TabletHeat";
 import { HomeToday } from "@/components/calendar/HomeToday";
-import { HomeActivity, type NeedsLookRow } from "@/components/activity/HomeActivity";
+import { type NeedsLookRow } from "@/components/activity/HomeActivity";
+import { HomeForYou } from "@/components/home/HomeForYou";
 import { HomeQuickActions } from "@/components/home/HomeQuickActions";
 import { HomeCabinSecurity } from "@/components/security/CabinSecurity";
 import { HomeRing } from "@/components/ring/Ring";
@@ -20,7 +19,7 @@ import { getResolvedTimeZone } from "@/lib/dateOnly";
 function greeting(hour: number, name?: string | null): string {
   const part = hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening";
   const firstName = name?.trim().split(/\s+/)[0];
-  return firstName ? `Good ${part}, ${firstName}!` : `Good ${part}!`;
+  return firstName ? `Good ${part}, ${firstName}` : `Good ${part}`;
 }
 
 // ── Dashboard ─────────────────────────────────────────────────────────────────
@@ -42,16 +41,15 @@ export default function Dashboard() {
     refetch: retryDashboard,
   } = useGetDashboard(dashboardParams, { query: { queryKey: getGetDashboardQueryKey(dashboardParams), retry: false } });
   if (isLoading) {
-    // Home's own shape: the greeting, the quick actions, Activity, then today.
+    // Home's own shape: the greeting, the quick actions, For you, then today.
     return (
       <PageSkeleton label="Loading Home…">
-        <HeadingBones />
+        <Bone className="h-8 w-64" />
         <div className="flex flex-wrap gap-2">
-          {[0, 1, 2].map(index => <Bone key={index} className="h-11 w-40 rounded-xl" />)}
+          {[0, 1, 2].map(index => <Bone key={index} className="h-10 w-36 rounded-full" />)}
         </div>
-        {/* Activity (who did what lately) */}
-        <div className="space-y-3"><Bone className="h-6 w-28" /><RowBones rows={3} /></div>
-        <div className="space-y-3"><Bone className="h-6 w-24" /><CardBones lines={2} /></div>
+        <div className="space-y-2"><Bone className="h-6 w-24" /><RowBones rows={3} /></div>
+        <div className="space-y-2"><Bone className="h-6 w-24" /><CardBones lines={2} /></div>
       </PageSkeleton>
     );
   }
@@ -79,7 +77,7 @@ export default function Dashboard() {
     );
   }
 
-  // Overdue maintenance waits under Activity's "Needs a look" until it's done.
+  // Overdue maintenance waits in For you's "Needs a look" until it's done (its id is its "Not today" key).
   const overdue = showMaintenance ? dashboard.maintenanceOverdue : 0;
   const needsLook: NeedsLookRow[] = overdue > 0
     ? [{
@@ -91,34 +89,36 @@ export default function Dashboard() {
         icon: Wrench,
       }]
     : [];
+  const family = me?.role === "family";
+  const parent = family && (!!me?.isAdmin || !!me?.linkedFamilyMemberId);
 
+  // Calm and stripped down (owner, 2026-12-15): one line of greeting, quiet quick actions,
+  // one "For you" list (what needs a parent, what's new, what isn't set up yet), today's
+  // calendar, then the devices that are connected. Thermostat and tablet-heat alerts are
+  // rows in For you now, not banners; the thermostat tiles stay (AJ sets the heat there).
   return (
-    <div className="flex flex-col space-y-8">
-      <div>
-        <h1 className="text-4xl font-serif font-bold text-foreground mb-2">
-          {greeting(new Date().getHours(), me?.linkedFamilyMemberName)}
-        </h1>
-        <p className="text-muted-foreground text-lg">Here's what's happening around the house today.</p>
-      </div>
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+      <h1 className="font-serif text-2xl font-bold text-foreground sm:text-3xl">
+        {greeting(new Date().getHours(), me?.linkedFamilyMemberName)}
+      </h1>
 
-      {/* Quick actions: make lists without leaving Home (owner, 2026-12-14). */}
-      <HomeQuickActions grocery={showMeals} todos={showTodos} className="order-1" />
+      <HomeQuickActions grocery={showMeals} todos={showTodos} className="-mt-2" />
 
-      {/* The HomeHub Assistant isn't a card here any more: on a computer it's the button in the
+      {/* The HomeHub Assistant isn't a card here: on a computer it's the button in the
           bottom corner of every page (components/assistant/AssistantDock.tsx); on phones, the Ask tab. */}
 
-      {/* Who did what lately (chores, groceries, meals…); family accounts only. */}
-      {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <ThermostatAlertBanner className="order-first" />}
-      {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <TabletHeatBanner className="order-first" />}
-      {me?.role === "family" && <HomeRentalCleanings className="order-2" />}
-      {me?.role === "family" && <HomeActivity className="order-3" needsLook={needsLook} />}
+      {family && me && <HomeForYou clerkId={me.clerkId} needsLook={needsLook} hatchVisible={tabOn("chores")} />}
 
-      {me?.role === "family" && <HomeToday className="order-3" />}
+      {family && <HomeToday />}
 
-      {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <HomeCabinSecurity className="order-3" />}
-      {me?.role === "family" && (me.isAdmin || !!me.linkedFamilyMemberId) && <HomeRing className="order-3" />}
-      {me?.role === "family" && <HomeThermostats className="order-3" />}
-
+      {family && (
+        <div className="flex flex-col gap-6 empty:hidden">
+          <HomeRentalCleanings />
+          {parent && <HomeCabinSecurity />}
+          {parent && <HomeRing />}
+          <HomeThermostats />
+        </div>
+      )}
     </div>
   );
 }

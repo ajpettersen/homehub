@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { CheckSquare, ListPlus, ShoppingCart, X } from "lucide-react";
-import { SitterButton, SitterStatus, useSitterSwitch } from "@/components/home/HomeSitterSwitch";
+import { SitterButton, SitterError, useSitterSwitch } from "@/components/home/HomeSitterSwitch";
 import {
   getGetGroceryItemsQueryKey, getGetGroceryListsQueryKey, getGetTodoItemsQueryKey, getGetTodoListsQueryKey,
   useAddGroceryItem, useAddTodoItem, useCreateTodoList, useGetGroceryLists, useGetTodoLists,
@@ -39,8 +39,8 @@ export function HomeQuickActions({ grocery, todos, className = "" }: { grocery: 
             type="button"
             onClick={() => { setDone(null); setOpen(current => (current === id ? null : id)); }}
             aria-expanded={open === id}
-            className={`inline-flex min-h-11 flex-auto items-center justify-center gap-2 rounded-xl sm:flex-none border px-4 text-sm font-semibold transition-colors ${
-              open === id ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:border-primary/40 hover:bg-primary/5"
+            className={`inline-flex min-h-11 flex-auto items-center justify-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors sm:min-h-10 sm:flex-none ${
+              open === id ? "border-primary bg-primary text-primary-foreground" : "border-border/70 bg-card/70 text-muted-foreground hover:border-primary/40 hover:text-foreground"
             }`}
           >
             <Icon className="h-4 w-4" aria-hidden /> {label}
@@ -48,7 +48,7 @@ export function HomeQuickActions({ grocery, todos, className = "" }: { grocery: 
         ))}
         {sitter.available && <SitterButton sitter={sitter} />}
       </div>
-      {sitter.available && <SitterStatus sitter={sitter} />}
+      {sitter.available && <SitterError sitter={sitter} />}
       {open === "grocery" && <GroceryForm onClose={close} onDone={setDone} />}
       {open === "todo" && <TodoForm onClose={close} onDone={setDone} />}
       {open === "list" && <NewListForm onClose={close} onDone={result => { close(); setDone(result); }} />}
