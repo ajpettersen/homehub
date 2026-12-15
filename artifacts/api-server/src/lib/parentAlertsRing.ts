@@ -12,7 +12,7 @@
 // (2 minutes doubling to 15). Ring's ids stay here, in memory; what leaves is
 // the doorbell's name and the ring's time. Memory only: a restart starts over.
 
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { RingError, fetchRingCameraRefs, fetchRingDings, type RingCameraRef, type RingTokenStore } from "./ringClient";
 import { DOORBELL_MAX_AGE_MS } from "./parentAlertRules";
 
@@ -43,8 +43,10 @@ export function resetRingWatch(): void {
   readTimes = [];
 }
 
+/** Keyed, so the stored dedupe key can't be turned back into Ring's (short, numeric) id. */
 export function deviceKey(id: string): string {
-  return createHash("sha256").update(`homehub-doorbell:${id}`).digest("base64url").slice(0, 12);
+  const secret = process.env.SESSION_SECRET?.trim() || "homehub-doorbell-dev";
+  return createHmac("sha256", secret).update(`homehub-doorbell:${id}`).digest("base64url").slice(0, 12);
 }
 
 function takeRead(now: number): boolean {

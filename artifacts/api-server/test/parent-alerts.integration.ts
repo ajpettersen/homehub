@@ -14,7 +14,9 @@ import {
   kioskTabletBatteryTable,
   parentAlertSettingsTable,
   thermostatAlertsTable,
+  userCredentialsTable,
   userProfilesTable,
+  userSessionsTable,
   webPushSubscriptionsTable,
 } from "@workspace/db/schema";
 import { eq, inArray } from "drizzle-orm";
@@ -50,6 +52,10 @@ try {
     profile("unlinked", "family", null),
     profile("pending", "pending", uncle.id),
   ]);
+  // Every account signed in somewhere (Sara signs out everywhere below).
+  const signedIn = ["adam", "sara", "holden", "cleaner", "unlinked", "pending"];
+  await db.insert(userCredentialsTable).values(signedIn.map(name => ({ clerkId: `${name}_${suffix}`, email: `${name}_${suffix}@example.test` })));
+  await db.insert(userSessionsTable).values(signedIn.map(name => ({ tokenHash: `${name}_${suffix}`, clerkId: `${name}_${suffix}`, expiresAt: new Date(now.getTime() + 86_400_000) })));
   const subs = await db.insert(webPushSubscriptionsTable).values(
     ["adam", "sara", "holden", "cleaner", "unlinked", "pending"].map(name => ({
       householdId: household.id, clerkId: `${name}_${suffix}`, endpoint: `https://push.example/${suffix}/${name}`, keys: { p256dh: "x", auth: "y" },
@@ -97,6 +103,17 @@ try {
   plans = await plan();
   assert.deepEqual(plans.map(p => p.alert.deliveryKind), ["parent.tablet-ok", "parent.tablet-ok"]);
   assert.equal(plans[0].alert.body, "Its battery is back to 104°F.");
+
+  // Signed out everywhere: Sara's phone hears nothing more, even a new alert.
+  await db.delete(userSessionsTable).where(eq(userSessionsTable.clerkId, `sara_${suffix}`));
+  await db.insert(thermostatAlertsTable).values({ householdId: household.id, thermostatKey: `test3-${suffix}`, kind: "high", name: "Den", place: "Home", temperatureF: 90, limitF: 82, startedAt: now });
+  plans = await plan();
+  assert.ok(!plans.some(p => p.device.subscriptionId === sub("sara")), "a signed-out account gets nothing");
+  assert.ok(plans.some(p => p.device.subscriptionId === sub("adam")), "Adam still does");
+  for (const p of plans) {
+    const id = await claimDelivery({ dedupeKey: p.dedupeKey, householdId: household.id, recipient: `web:${p.device.subscriptionId}`, channel: "web", kind: p.alert.deliveryKind, entityId: p.alert.entityId, localDate: now.toISOString().slice(0, 10) });
+    await markSent(id!);
+  }
 
   // Quiet hours: Adam's window covers now. A thermostat alert still gets through; the rest waits.
   const hhmm = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString().slice(11, 16);

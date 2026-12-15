@@ -23,6 +23,7 @@ import {
   rewardRequestsTable,
   thermostatAlertsTable,
   userProfilesTable,
+  userSessionsTable,
   webPushSubscriptionsTable,
   workoutPreferencesTable,
 } from "@workspace/db";
@@ -141,7 +142,10 @@ async function parentDevices(now: Date): Promise<{ devices: ParentDevice[]; zone
       eq(familyMembersTable.id, userProfilesTable.linkedFamilyMemberId),
       eq(familyMembersTable.householdId, webPushSubscriptionsTable.householdId),
       eq(familyMembersTable.role, "parent"),
-    ));
+    ))
+    // Still signed in somewhere: signing out everywhere (or a password change)
+    // stops these too, so an old phone doesn't keep hearing about the house.
+    .where(sql`EXISTS (SELECT 1 FROM ${userSessionsTable} WHERE ${userSessionsTable.clerkId} = ${webPushSubscriptionsTable.clerkId} AND ${userSessionsTable.expiresAt} > ${now})`);
   if (rows.length === 0) return { devices: [], zones: new Map() };
   const householdIds = [...new Set(rows.map(row => row.householdId))];
   const zones = await householdZones(householdIds);
@@ -362,7 +366,8 @@ export async function send(plan: PlannedAlert & { device: ParentDevice }, now: D
     await webPush.sendNotification(
       { endpoint: plan.device.endpoint, keys: plan.device.keys },
       JSON.stringify(pushPayload(plan.alert)),
-      { TTL: plan.alert.ttlSeconds, urgency: plan.alert.urgent ? "high" : "normal" },
+      // A push service that never answers mustn't hold up every later run.
+      { TTL: plan.alert.ttlSeconds, urgency: plan.alert.urgent ? "high" : "normal", timeout: 10_000 },
     );
     await markSent(deliveryId);
     failingDevices.delete(plan.device.subscriptionId);
