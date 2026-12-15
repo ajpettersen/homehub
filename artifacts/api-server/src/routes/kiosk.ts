@@ -228,21 +228,21 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // so Home can size its top band before it draws. Never takes the screen down.
     const ticker = withinTime(buildTicker(scope, timeZone).then(answer => answer.items.length ? { items: answer.items } : null), SLOW_SOURCE_WAIT_MS, null)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the wall screen ticker"); return null; });
-    // The School morning view (lib/schoolMorningSettings.ts): whether it's on, the parent's fallback start
-    // time, today's earliest kids' Hatch wake-up ("HH:MM" only, never a device name) and the school
+    // The School morning view (lib/schoolMorningSettings.ts): whether it's on, the parent's start (minutes
+    // before the bus, or the older clock time), today's earliest kids' Hatch wake-up ("HH:MM" only, never a device name) and the school
     // breakfast. Hatch and breakfast are read only on weekdays while it's on. Never takes the screen down.
     const weekday = (() => { const day = new Date(`${today}T12:00:00Z`).getUTCDay(); return day >= 1 && day <= 5; })();
     // Falling snow and rain behind Home (Settings → Wall screen → Snow and rain): one switch, on by default.
     const weatherEffects = getWeatherEffectsEnabled(scope.householdId).catch(() => true);
     const schoolMorningInfo = getSchoolMorningSettings(scope.householdId)
       .then(async settings => {
-        if (!settings.enabled) return { enabled: false, startTime: settings.startTime, hatchWake: null, breakfasts: [] };
+        if (!settings.enabled) return { enabled: false, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake: null, breakfasts: [] };
         const lunchMenus = (await school)?.settings.lunchMenus ?? [];
         const [hatchWake, breakfasts] = await Promise.all([
           weekday ? hatchWakeToday(scope.householdId, today).catch(() => null) : null,
           weekday && lunchMenus.length ? getScreenBreakfasts(lunchMenus, today).catch(() => []) : [],
         ]);
-        return { enabled: true, startTime: settings.startTime, hatchWake, breakfasts };
+        return { enabled: true, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake, breakfasts };
       })
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the school morning"); return null; });
     // The family message board (lib/kioskNotes.ts). Like the photo, a problem here never takes the screen down.

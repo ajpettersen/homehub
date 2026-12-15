@@ -5,20 +5,28 @@ import type { HatchSnapshot } from "./hatchClient";
 
 export interface SchoolMorningSettings {
   enabled: boolean;
-  /** "HH:MM" used when there's no Hatch wake-up today; null: an hour before the morning departure. */
+  /** The older clock-time start, "HH:MM", used only while startLeadMin is null. Kept, never cleared. */
   startTime: string | null;
+  /**
+   * Minutes before the first morning departure (15–180, steps of 5; migration 0115). It starts then, or at
+   * the kids' Hatch wake-up if that's earlier. Null: startTime, else 60.
+   */
+  startLeadMin: number | null;
 }
 
-export const SCHOOL_MORNING_DEFAULTS: SchoolMorningSettings = { enabled: true, startTime: null };
+export const SCHOOL_MORNING_DEFAULTS: SchoolMorningSettings = { enabled: true, startTime: null, startLeadMin: null };
+export const SCHOOL_MORNING_LEAD = { min: 15, max: 180, step: 5, default: 60 } as const;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** A saved row or a request body as settings, or null if anything isn't allowed. */
 export function parseSchoolMorningSettings(value: unknown): SchoolMorningSettings | null {
   if (!value || typeof value !== "object") return null;
-  const { enabled, startTime } = value as { enabled?: unknown; startTime?: unknown };
+  const { enabled, startTime, startLeadMin } = value as { enabled?: unknown; startTime?: unknown; startLeadMin?: unknown };
   if (typeof enabled !== "boolean") return null;
   if (startTime !== null && startTime !== undefined && (typeof startTime !== "string" || !TIME.test(startTime))) return null;
-  return { enabled, startTime: typeof startTime === "string" ? startTime : null };
+  if (startLeadMin !== null && startLeadMin !== undefined && (typeof startLeadMin !== "number" || !Number.isInteger(startLeadMin)
+    || startLeadMin < SCHOOL_MORNING_LEAD.min || startLeadMin > SCHOOL_MORNING_LEAD.max || startLeadMin % SCHOOL_MORNING_LEAD.step !== 0)) return null;
+  return { enabled, startTime: typeof startTime === "string" ? startTime : null, startLeadMin: typeof startLeadMin === "number" ? startLeadMin : null };
 }
 
 /**

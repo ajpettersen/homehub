@@ -15,8 +15,11 @@ import type { SchoolDay } from "./schoolCalendar";
 
 export type { TickerTeam };
 
-/** Setting keys. "season" is kept so stored settings still read, but nothing shows it since the calmer ticker (2026-12-14). */
-export const TICKER_KINDS = ["sports", "school", "countdowns", "trash", "stars", "family", "fun", "joke", "season"] as const;
+/**
+ * Setting keys. Since 2026-12-15 the ticker shows only the verse of the day (lib/kioskVerse.ts); "sports" (and
+ * the teams) now only switch the morning screen's Sports news, and the rest are kept so stored settings still read.
+ */
+export const TICKER_KINDS = ["sports", "school", "countdowns", "trash", "stars", "family", "fun", "joke", "season", "verse"] as const;
 export type TickerKind = typeof TICKER_KINDS[number];
 
 export const TICKER_ICONS = [
@@ -24,7 +27,7 @@ export const TICKER_ICONS = [
   "school", "countdown", "birthday", "holiday",
   "trash", "recycle", "star", "trophy",
   "grocery", "note", "fact", "joke", "history",
-  "sunset", "snow",
+  "sunset", "snow", "verse",
 ] as const;
 export type TickerIcon = typeof TICKER_ICONS[number];
 

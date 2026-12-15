@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  Cake, Gift, GraduationCap, History, Hourglass, Laugh, Lightbulb, Recycle, ShoppingCart, Snowflake,
+  BookOpen, Cake, Gift, GraduationCap, History, Hourglass, Laugh, Lightbulb, Recycle, ShoppingCart, Snowflake,
   Star, StickyNote, Sunset, Trash2, Trophy, X, type LucideIcon,
 } from "lucide-react";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
@@ -8,6 +8,12 @@ import { CRAWL_NIGHT_PX_PER_S, CRAWL_PX_PER_S, crawlDurationMs, crawlRepeats, cr
 import { onTabletWarmChange, tabletWarm } from "@/lib/tabletWarm";
 
 // ── The ticker: a news crawl across the top of Home ──
+//
+// Since 2026-12-15 it carries one line, the Bible verse of the day (api-server
+// lib/kioskVerse.ts), mornings only (`verseShowing` in schoolMorningView.ts:
+// until the last morning departure, else noon), on Home and on the School
+// morning view. A line that fits the strip stands still; only a longer one
+// crawls. What follows describes the crawl, which still handles any line.
 //
 // Lines come ready-made in GET /api/kiosk/summary's `ticker` (lib/kioskTicker.ts
 // on the server), so Home knows before it draws whether the strip takes room
@@ -37,7 +43,7 @@ export type TickerIcon =
   | "school" | "countdown" | "birthday" | "holiday"
   | "trash" | "recycle" | "star" | "trophy"
   | "grocery" | "note" | "fact" | "joke" | "history"
-  | "sunset" | "snow";
+  | "sunset" | "snow" | "verse";
 
 export interface TickerItem {
   id: string;
@@ -52,14 +58,14 @@ const ICONS: Partial<Record<TickerIcon, LucideIcon>> = {
   school: GraduationCap, countdown: Hourglass, birthday: Cake, holiday: Gift,
   trash: Trash2, recycle: Recycle, star: Star, trophy: Trophy,
   grocery: ShoppingCart, note: StickyNote, fact: Lightbulb, joke: Laugh, history: History,
-  sunset: Sunset, snow: Snowflake,
+  sunset: Sunset, snow: Snowflake, verse: BookOpen,
 };
 const TONE: Partial<Record<TickerIcon, string>> = {
   star: "text-amber-600 dark:text-amber-400", trophy: "text-amber-600 dark:text-amber-400",
   birthday: "text-pink-600 dark:text-pink-400", holiday: "text-rose-600 dark:text-rose-400",
   recycle: "text-emerald-600 dark:text-emerald-400", trash: "text-emerald-700 dark:text-emerald-400",
   sunset: "text-orange-600 dark:text-orange-400", snow: "text-sky-600 dark:text-sky-400",
-  school: "text-sky-700 dark:text-sky-400",
+  school: "text-sky-700 dark:text-sky-400", verse: "text-violet-700 dark:text-violet-300",
 };
 
 /** The strip's height on Home (a tap target, so never under 44 px). Home adds HOME_GAP under it. */
@@ -149,6 +155,13 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
   const half = useRef<HTMLDivElement>(null);
   const animation = useRef<Animation | null>(null);
   const [repeats, setRepeats] = useState(1);
+  const repeatsNow = useRef(1);
+  repeatsNow.current = repeats;
+  // One line that fits the strip stands still (2026-12-15: the verse of the day); only a longer one crawls.
+  // In: the line with its dot fits. Out: the line without its dot no longer fits (so it can't flicker between them).
+  const [still, setStill] = useState(false);
+  const stillNow = useRef(false);
+  stillNow.current = still;
   const isOpen = useRef(false);
   isOpen.current = !!open;
   // What's in the strip, so the loop restarts only when the words (or the width) change.
@@ -162,6 +175,15 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
       const width = strip.current?.getBoundingClientRect().width ?? 0;
       const measured = half.current?.getBoundingClientRect().width ?? 0;
       if (!width || !measured) return;
+      const copy = measured / repeatsNow.current;
+      // In with room to spare (the dot's width); out only once it no longer fits at all.
+      if (items.length === 1 && copy <= width - (stillNow.current ? 0 : 16)) {
+        setStill(true);
+        setRepeats(1);
+        setHalfWidth(0);
+        return;
+      }
+      setStill(false);
       setHalfWidth(measured);
       // A half must cover the strip, or a short list leaves a gap before it comes round again.
       setRepeats(current => crawlRepeats(measured / current, width));
@@ -172,7 +194,7 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
     if (half.current) observer?.observe(half.current);
     void document.fonts?.ready.then(measure);
     return () => observer?.disconnect();
-  }, [key, repeats]);
+  }, [key, repeats, items.length]);
 
   // Slower while the wall screen is dark: follows the root's "dark" class as it changes at sunset.
   const [night, setNight] = useState(false);
@@ -188,7 +210,12 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
   // One transform animation over exactly one half: the compositor runs it, so nothing happens per frame here.
   useLayoutEffect(() => {
     const node = track.current;
-    if (!node || !halfWidth || typeof node.animate !== "function") return;
+    if (!node || !halfWidth || typeof node.animate !== "function") {
+      // Standing still: no loop.
+      animation.current?.cancel();
+      animation.current = null;
+      return;
+    }
     const duration = crawlDurationMs(halfWidth, night ? CRAWL_NIGHT_PX_PER_S : CRAWL_PX_PER_S);
     if (!duration) return;
     // Carry on from where the old loop was, in pixels.
@@ -230,7 +257,7 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
         <span className="flex h-7 w-7 shrink-0 items-center justify-center"><TickerGlyph icon={item.icon} /></span>
         <span className={`whitespace-nowrap ${KIOSK_TEXT.rowCompact}`}>{item.text}</span>
         {/* The dot is part of the line's button, so the whole strip is tappable. */}
-        <span aria-hidden className="ml-2.5 mr-4 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-40" />
+        {!still && <span aria-hidden className="ml-2.5 mr-4 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-40" />}
       </button>
     </span>
   ));
@@ -244,11 +271,11 @@ function CrawlTicker({ items, size, className }: { items: TickerItem[]; size: ke
         aria-label="News"
         className={`relative w-full min-w-0 shrink-0 overflow-hidden rounded-2xl ${GLASS} ${className}`}
         style={{ height: TICKER_HEIGHT[size] }}
-        data-kiosk-ticker="crawl"
+        data-kiosk-ticker={still ? "still" : "crawl"}
       >
         <div ref={track} className="flex h-full w-max items-center" style={{ willChange: "transform" }}>
-          <div ref={half} className="flex h-full shrink-0 items-center">{halfContent(false)}</div>
-          <div aria-hidden className="flex h-full shrink-0 items-center">{halfContent(true)}</div>
+          <div ref={half} className={`flex h-full shrink-0 items-center ${still ? "px-3" : ""}`}>{halfContent(false)}</div>
+          {!still && <div aria-hidden className="flex h-full shrink-0 items-center">{halfContent(true)}</div>}
         </div>
       </div>
       {open && <TickerDetail item={open} onClose={close} />}

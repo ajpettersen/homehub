@@ -1,12 +1,12 @@
 import { useState } from "react";
-import { Backpack, ChevronRight, Sandwich, Shirt } from "lucide-react";
+import { Backpack, ChevronRight, Sandwich } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
 import { KIOSK_TEXT } from "./kioskSizes";
 import { SchoolMenuSheet, type FullMenu } from "./KioskMenuSheet";
 import { recessText, type RecessWeather, type SchoolMorning } from "./schoolMorning";
 
 // Home's school morning card (schoolMorning.ts decides what's on it): lunch
-// and each kid's recess weather, plus what to wear, while the kids get dressed.
+// and each kid's recess weather, while the kids get dressed.
 // Fixed-height rows that truncate, so it never grows past its height.
 
 const CHROME = { normal: 24 + 40, compact: 16 + 40 };
@@ -41,14 +41,8 @@ export function SchoolMorningCard({ morning, glass, compact, height, menus = [] 
       <h2 className="flex h-10 shrink-0 items-center gap-3 text-muted-foreground">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-orange-500/15 text-orange-700 dark:text-orange-300"><Backpack className="h-[1.1rem] w-[1.1rem]" /></span>
         <span className={`shrink-0 ${KIOSK_TEXT.label}`}>School today</span>
-        {morning.wear && (
-          <span className="ml-auto flex min-w-0 items-center gap-2 text-base font-medium text-sky-700 dark:text-sky-300">
-            <Shirt className="h-4 w-4 shrink-0" aria-hidden />
-            <span className="min-w-0 truncate">{morning.wear}</span>
-          </span>
-        )}
         {hasMenu && (
-          <span className={`flex shrink-0 items-center gap-0.5 text-primary ${morning.wear ? "" : "ml-auto"} ${KIOSK_TEXT.button}`}>Menu <ChevronRight className="h-5 w-5" aria-hidden /></span>
+          <span className={`flex shrink-0 items-center gap-0.5 text-primary ml-auto ${KIOSK_TEXT.button}`}>Menu <ChevronRight className="h-5 w-5" aria-hidden /></span>
         )}
       </h2>
       <ul className="flex min-h-0 flex-1 flex-col justify-center">

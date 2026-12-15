@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { earliestKidWake, isKidsHatch, parseSchoolMorningSettings } from "../src/lib/schoolMorningRules";
 
 // ── settings ──────────────────────────────────────────────────────────────────
-assert.deepEqual(parseSchoolMorningSettings({ enabled: true, startTime: null }), { enabled: true, startTime: null });
-assert.deepEqual(parseSchoolMorningSettings({ enabled: false }), { enabled: false, startTime: null });
-assert.deepEqual(parseSchoolMorningSettings({ enabled: true, startTime: "06:30" }), { enabled: true, startTime: "06:30" });
+assert.deepEqual(parseSchoolMorningSettings({ enabled: true, startTime: null }), { enabled: true, startTime: null, startLeadMin: null });
+assert.deepEqual(parseSchoolMorningSettings({ enabled: false }), { enabled: false, startTime: null, startLeadMin: null });
+assert.deepEqual(parseSchoolMorningSettings({ enabled: true, startTime: "06:30" }), { enabled: true, startTime: "06:30", startLeadMin: null });
+// Minutes before the bus (0115): 15–180 in steps of 5; the older start time is kept alongside.
+assert.deepEqual(parseSchoolMorningSettings({ enabled: true, startTime: "06:45", startLeadMin: 90 }), { enabled: true, startTime: "06:45", startLeadMin: 90 });
+assert.equal(parseSchoolMorningSettings({ enabled: true, startLeadMin: 15 })?.startLeadMin, 15);
+assert.equal(parseSchoolMorningSettings({ enabled: true, startLeadMin: 180 })?.startLeadMin, 180);
+for (const lead of [10, 185, 92, 60.5, "60", -60]) assert.equal(parseSchoolMorningSettings({ enabled: true, startLeadMin: lead }), null, String(lead));
 for (const bad of [null, "x", {}, { enabled: "yes" }, { enabled: true, startTime: "6:30" }, { enabled: true, startTime: "24:00" }, { enabled: true, startTime: 630 }, { enabled: true, startTime: "06:30; drop" }]) {
   assert.equal(parseSchoolMorningSettings(bad), null, JSON.stringify(bad));
 }

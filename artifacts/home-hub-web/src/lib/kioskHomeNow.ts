@@ -1,10 +1,10 @@
 import type { LucideIcon } from "lucide-react";
-import { wearNowSource } from "./kioskNowWear.ts";
 
 // ── Home's "now" strip: time-bound lines at the top of wall-screen Home ─────
 //
-// For a line on Home while something matters this morning or evening
-// ("Coat and hat today"). Home is meant to stay calm: something that happens
+// For a line on Home while something matters this morning or evening. Empty
+// since 2026-12-15: "what to wear" was its only source, and the owner took it
+// off the wall screen (Homie still answers "what should I wear"). Home is meant to stay calm: something that happens
 // at a time (leaving, a routine starting, a thermostat alert, rain) is a
 // pop-up instead (lib/kioskPopups.ts, components/kiosk/KioskPopups.tsx), with
 // at most a small pill on Home's clock afterwards. To plug in:
@@ -51,9 +51,7 @@ export interface HomeNowContext {
 export type HomeNowSource = (context: HomeNowContext) => HomeNowItem[];
 
 /** Every source, in order. */
-export const HOME_NOW_SOURCES: HomeNowSource[] = [
-  wearNowSource, // What to wear, mornings and evenings (lib/kioskNowWear.ts)
-];
+export const HOME_NOW_SOURCES: HomeNowSource[] = [];
 
 /** Big enough to read from across the kitchen (the owner found 56 px too small, 2026-12-14). */
 export const HOME_NOW_ROW = 68;

@@ -90,9 +90,13 @@
         const now = new Date(); const at = now.getHours() * 60 + now.getMinutes();
         const open = [hhmm(Math.max(0, at - 60)), hhmm(Math.min(1439, at + 60))];
         const long = fakeMode === "long";
-        const morning = [["Get dressed", "shirt"], ["Eat breakfast", "breakfast"], [long ? "Brush your teeth for two whole minutes, top and bottom" : "Brush teeth", "toothbrush"], ["Brush hair", "hair"], ["Shoes on", "shoes"], ["Grab your backpack", "backpack"]];
+        const morning = long
+          ? [["Get dressed in today's clothes", "shirt"], ["Eat breakfast at the table", "breakfast"], ["Brush teeth and put retainer in", "toothbrush"], ["Brush hair and put it in a ponytail", "hair"], ["Shoes and winter coat on", "shoes"], ["Grab your backpack and lunch box", "backpack"]]
+          : [["Get dressed", "shirt"], ["Eat breakfast", "breakfast"], ["Brush teeth", "toothbrush"], ["Brush hair", "hair"], ["Shoes on", "shoes"], ["Grab your backpack", "backpack"]];
         const bedtime = [["Pajamas on", "moon"], ["Brush teeth", "toothbrush"], ["Read a book", "book"], ["Lights out", "bed"]];
-        const kids = [["Brody", "#2563eb"], [long ? "Maximiliana Alexandra" : "Ava", "#db2777"], ["Mia", "#16a34a"]];
+        // The household's own kids (summary.kids), so the School morning view gives each one a column.
+        // "long" renames Noah, as the summary does.
+        const kids = [[long ? "Maximilian-Alexander" : "Noah", "#BEF264"], ["Emma", "#C2185B"], ["Liam", "#1D4ED8"]];
         let id = 1;
         const make = (name, kid, window, steps, doneCount, streak, points) => ({
           id: String(id++), name, kidName: kid[0], kidColor: kid[1], startsAt: window[0], endsAt: window[1], points, streak,
@@ -111,6 +115,20 @@
         window.__fakeRoutines = list;
       }
     };
+    // Sports news (the School morning view's button and its once-a-morning pop-up): five made-up headlines;
+    // window.__kioskFakeSports = "off" answers as if Sports were switched off.
+    if (fakeMode && path === "/api/kiosk/sports-news") {
+      if (window.__kioskFakeSports === "off") return fakeJson({ available: false, items: [] });
+      const leagues = ["nfl", "nhl", "nba", "mlb", "nfl"];
+      return fakeJson({ available: true, items: ["Vikings rally late to win in overtime", "Wild extend point streak to nine games", "Timberwolves top the West after road win", "Twins add a starting pitcher before spring", "Playoff picture: what each team needs this week"]
+        .map((headline, i) => ({ id: `s${i}`, league: leagues[i], headline, description: "A made-up line for testing the wall screen." })) });
+    }
+    // Done on a reminder (Home's banner, the School morning columns): remembered until the page reloads.
+    const reminderDone = path.match(/^\/api\/kiosk\/reminders\/([^/]+)\/done$/);
+    if (fakeMode && reminderDone) {
+      (window.__fakeRemindersDone ??= new Set()).add(decodeURIComponent(reminderDone[1]));
+      return fakeJson({ ok: true });
+    }
     if (fakeMode !== "empty" && routinesMode !== "off" && path.startsWith("/api/kiosk/routines")) {
       ensureFakeRoutines();
       const match = path.match(/^\/api\/kiosk\/routines\/([^/]+)\/steps\/([^/]+)$/);
@@ -218,7 +236,9 @@
     const weather = { temperatureF: 34, feelsLikeF: 28, windMph: 9, humidityPct: 70, code: skyCode, isDay: true, highF: 38, lowF: 22, rainChancePct: 20, sunrise: null, sunset: null,
       forecast: [0,1,2,3,4].map(n => ({ date: day(n), highF: 38 - n, lowF: 22 + n, code: [3, 71, 0, 61, 2][n], rainChancePct: [20, 60, 0, 45, 10][n] })) };
     const reminders = [{ id: "r1", title: "Take vitamins", time: "07:30", personName: null, personColor: null, personInitials: null, doneToday: true, days: 127, onDate: null },
-                       { id: "r2", title: "Pack swim bag", time: "15:00", personName: "Emma", personColor: "#e11d48", personInitials: "E", doneToday: false, days: 127, onDate: null }];
+                       { id: "r2", title: "Pack swim bag", time: "15:00", personName: "Emma", personColor: "#e11d48", personInitials: "E", doneToday: false, days: 127, onDate: null },
+                       { id: "r3", title: "Library book in backpack", time: "07:05", personName: "Liam", personColor: "#1D4ED8", personInitials: "L", doneToday: false, days: 127, onDate: null }]
+      .map(reminder => window.__fakeRemindersDone?.has(reminder.id) ? { ...reminder, doneToday: true } : reminder);
     // Points: three kids, a dozen rewards (so the rewards sheet pages), one waiting.
     const rewardTitles = ["15 min screen time", "Pick the movie", "Stay up 15 min late", "Pick dinner", "Ice cream trip", "Skip a chore", "Friend sleepover", "New book", "Trip to the trampoline park", "$5 at the toy store", "Breakfast in bed", "Choose the weekend outing"];
     const points = { kids: people.map(([name, color, initials], i) => ({ memberId: `k${i}`, name, color, initials, balance: [240, 35, 1280][i], available: [190, 35, 1280][i], waiting: i === 0 })),
@@ -315,6 +335,7 @@
     }
     if (mode === "empty") return new Response(JSON.stringify({ ...s, weatherAlerts: fakeAlerts(), weather: null, school: null, meals: [], chores: [], reminders: [], maintenance: [], points: { kids: [], rewards: [] }, kids: [], groceryRequests: [], upForGrabs: [], calendar: { configured: true, events: [], failedCalendars: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (mode === "loading") return new Response(JSON.stringify({ ...s, calendar: { configured: true, events: [], failedCalendars: [], pending: ["AJ", "Emily"] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (mode === "long") for (const r of reminders) if (r.id === "r3") r.title = "Library book and the signed field trip form in your backpack";
     if (mode === "long") { for (const e of events) e.title += " at the community center across town, bring snacks"; for (const c of chores) c.title += " and put everything back where it belongs"; for (const r of points.rewards) r.title += " with a friend of your choice on a Saturday"; for (const k of points.kids) if (k.goal) k.goal.title += " with a friend of your choice on a Saturday"; for (const [i, l] of school.lunches.entries()) { l.today.entrees = ["Pizzaioli Beef Pepperoni Pizza with extra cheese", "Plant-Based Kickin' Nuggets with BBQ sauce", "Yogurt Parfait Bento Box"]; if (l.tomorrow) l.tomorrow.entrees = ["Homestyle Chicken Alfredo with Garlic Breadstick", "Southwest Black Bean Quinoa Bowl with Lime"]; } points.kids[2].name = "Maximilian-Alexander"; kids[0].name = "Maximilian-Alexander"; for (const r of school.kidRecesses) if (r.name === "Noah") r.name = kids[0].name; for (const l of school.lunches) l.label = l.label.replace("Noah", kids[0].name); for (const g of groceryRequests) g.text += " the big family-size box please"; for (const u of upForGrabs) u.title += " and sweep the driveway when you are done"; }
     // Routine progress for the routine pop-up and Home's pill (lib/kioskPopups.ts).
     ensureFakeRoutines();

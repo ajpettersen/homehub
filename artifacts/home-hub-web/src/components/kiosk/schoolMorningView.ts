@@ -1,24 +1,30 @@
 // ── The School morning view: when it's up ────────────────────────────────────
 //
 // On school days the wall screen swaps Home for one School morning screen
-// (KioskSchoolMorningView.tsx): each kid's morning routine, breakfast and
-// lunch, the weather now and at recess, and a big countdown to the bus.
+// (KioskSchoolMorningView.tsx): a big countdown to the bus, then one column per
+// kid (owner, 2026-12-15): their morning routine, today's reminders for them,
+// their recess weather, breakfast and lunch.
 //
-//   starts: the kids' first Hatch wake-up today (Rest night lights only, read
-//           from Hatch's schedule, never device state), else the parent's
-//           start time (Settings → Wall screen → School morning), else an
-//           hour before the first morning departure;
-//   ends:   10 minutes after the last morning departure, and 10:00 at the latest.
+//   starts: the earlier of the kids' first Hatch wake-up today (Rest night
+//           lights only, read from Hatch's schedule, never device state, and
+//           only within 3 hours before the bus) and the parent's start:
+//           Settings → Wall screen → School morning's "Start N minutes before
+//           the bus" (counted from the first morning departure), else the
+//           older clock-time setting, else 60 minutes before. (Until
+//           2026-12-15 a Hatch wake-up won even when it was later than the
+//           parent's time, so a late wake started the screen late.)
+//   ends:   when the last morning departure leaves (no grace since 2026-12-15:
+//           the bus's own full-screen countdown already covers "Now!", and a
+//           late kid's routine is still on Kids → Routines).
+//
+// Each kid's column finishes on its own (`kidColumnState`): when their bus
+// leaves, or when everything on it is done, whichever comes first.
 //
 // No morning departure means no view (there'd be nothing to count down to).
 // Tapping Home leaves it for the rest of the day; a School morning tile on
 // Home brings it back while the window lasts. Pure, for
 // test/kiosk-school-morning-view.test.mjs.
 
-/** Minutes after the last morning departure the view stays (kids running late, a second bus). */
-export const MORNING_END_GRACE_MIN = 10;
-/** It never runs past 10:00. */
-export const MORNING_LATEST_MIN = 10 * 60;
 /** With no Hatch wake-up and no start time, it starts this long before the first departure. */
 export const MORNING_FALLBACK_LEAD_MIN = 60;
 /** A wake-up earlier than this before the bus (a 4 am feed, a parent's alarm on a Rest) is ignored. */
@@ -28,8 +34,10 @@ const MORNING_UNTIL_MIN = 12 * 60;
 
 export interface SchoolMorningConfig {
   enabled: boolean;
-  /** The parent's fallback start, "HH:MM", or null. */
+  /** The older clock-time start, "HH:MM", or null: used only while startLeadMin is null. */
   startTime: string | null;
+  /** Start this many minutes before the first morning departure (15–180), or null. Missing from older servers. */
+  startLeadMin?: number | null;
   /** Today's earliest kids' Hatch wake-up, "HH:MM", or null. */
   hatchWake: string | null;
   /** Today's school breakfast per menu. */
@@ -42,8 +50,8 @@ export interface MorningWindow<D extends DepartureLike = DepartureLike> {
   /** Minutes since midnight on the screen's clock. */
   start: number;
   end: number;
-  /** What started it: the kids' Hatch, the parent's time, or the hour before the bus. */
-  startedBy: "hatch" | "time" | "bus";
+  /** What started it: the kids' Hatch or the parent's start (whichever is earlier): minutes before the bus, a clock time, or the default hour. */
+  startedBy: "hatch" | "lead" | "time" | "bus";
   /** Today's morning departures, earliest first. */
   departures: D[];
 }
@@ -67,13 +75,17 @@ export function schoolMorningWindow<D extends DepartureLike>(input: {
   if (!departures.length) return null;
   const first = minutesOf(departures[0].time)!;
   const last = minutesOf(departures[departures.length - 1].time)!;
-  const end = Math.min(last + MORNING_END_GRACE_MIN, MORNING_LATEST_MIN);
+  const end = last;
   const usable = (at: number | null): at is number => at !== null && at < first && at >= first - MORNING_MAX_LEAD_MIN;
   const hatch = minutesOf(config.hatchWake);
   const time = minutesOf(config.startTime);
-  const [start, startedBy] = usable(hatch) ? [hatch, "hatch" as const]
+  const lead = typeof config.startLeadMin === "number" && config.startLeadMin > 0 ? Math.min(config.startLeadMin, MORNING_MAX_LEAD_MIN) : null;
+  // The parent's start: minutes before the bus, else the older clock time, else the default hour.
+  const [parentStart, parentBy] = lead !== null ? [Math.max(0, first - lead), "lead" as const]
     : usable(time) ? [time, "time" as const]
     : [Math.max(0, first - MORNING_FALLBACK_LEAD_MIN), "bus" as const];
+  // The earlier of it and a usable Hatch wake-up (a tie counts as the Hatch's).
+  const [start, startedBy] = usable(hatch) && hatch <= parentStart ? [hatch, "hatch" as const] : [parentStart, parentBy];
   if (start >= end) return null;
   return { start, end, startedBy, departures };
 }
@@ -120,4 +132,106 @@ export function schoolMorningShowing(window: MorningWindow | null, now: Date, to
 export function morningRoutines<R extends { startsAt: string }>(routines: R[]): R[] {
   return routines.filter(routine => { const at = minutesOf(routine.startsAt); return at !== null && at < MORNING_UNTIL_MIN; })
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
+}
+
+const firstName = (name: string) => name.trim().split(/\s+/)[0].toLowerCase();
+const morningOnly = <D extends DepartureLike>(departures: D[]) => departures
+  .filter(departure => { const at = minutesOf(departure.time); return at !== null && at < MORNING_UNTIL_MIN; })
+  .sort((a, b) => minutesOf(a.time)! - minutesOf(b.time)!);
+
+/** Today's last morning departure ("HH:MM"), or null. */
+export function lastMorningDeparture(departures: DepartureLike[]): string | null {
+  const morning = morningOnly(departures);
+  return morning.length ? morning[morning.length - 1].time : null;
+}
+
+// ── The verse of the day: mornings only (owner, 2026-12-15) ──
+
+/** It shows from 4:00, before anyone's up. */
+export const VERSE_FROM_MIN = 4 * 60;
+/** With no morning departure today (a weekend, a day off), it stays until noon. */
+export const VERSE_NO_BUS_UNTIL_MIN = 12 * 60;
+
+/** Whether the ticker's verse shows now: from 4:00 until the last morning departure leaves, else until noon. */
+export function verseShowing(now: Date, departures: DepartureLike[]): boolean {
+  const minute = minuteOfDay(now);
+  const last = minutesOf(lastMorningDeparture(departures));
+  return minute >= VERSE_FROM_MIN && minute < (last ?? VERSE_NO_BUS_UNTIL_MIN);
+}
+
+// ── Chores wait for the bus: the routine is the morning's list (owner, 2026-12-15) ──
+
+/** On a school day before the last morning departure, the departure's "HH:MM" (Home holds today's chores until then); else null. */
+export function choresWaitUntil(departures: DepartureLike[], schoolDay: boolean, now: Date): string | null {
+  if (!schoolDay) return null;
+  const last = lastMorningDeparture(departures);
+  return last !== null && minuteOfDay(now) < minutesOf(last)! ? last : null;
+}
+
+// ── One column per kid ──
+
+interface PersonDeparture extends DepartureLike { people?: Array<{ name: string }> }
+interface RoutineLike { kidName: string; startsAt: string; finished: boolean; steps: Array<{ done: boolean }> }
+
+/** A kid's own morning departure (they're on it), else the household's (no one named), else the earliest. */
+export function kidDeparture<D extends PersonDeparture>(kidName: string, departures: D[]): D | null {
+  const morning = morningOnly(departures);
+  const kid = firstName(kidName);
+  return morning.find(departure => departure.people?.some(person => firstName(person.name) === kid))
+    ?? morning.find(departure => !departure.people?.length)
+    ?? morning[0]
+    ?? null;
+}
+
+/** A routine is done when it's marked finished or every step is ticked. */
+export function routineDone(routine: RoutineLike): boolean {
+  return routine.finished || (routine.steps.length > 0 && routine.steps.every(step => step.done));
+}
+
+/** Every morning routine done (there is at least one): Sports news shows then, as the reward. */
+export function allMorningRoutinesDone(routines: RoutineLike[]): boolean {
+  const morning = morningRoutines(routines);
+  return morning.length > 0 && morning.every(routineDone);
+}
+
+/** At most this many columns: three kids side by side is the design; a fourth still fits on a wide screen. */
+export const MAX_KID_COLUMNS = 4;
+
+/**
+ * The columns, in the household's order (oldest first): kids with a morning routine or a recess time (the school
+ * kids; a toddler gets no empty column), then a routine whose kid isn't on the list (a name typed differently).
+ * No kid qualifies: every kid. MAX_KID_COLUMNS at most.
+ */
+export function morningKids<K extends { name: string; color: string | null }, R extends RoutineLike & { kidColor?: string | null }>(
+  kids: K[], routines: R[], recessNames: string[] = [],
+): Array<{ name: string; color: string | null; routine: R | null }> {
+  const morning = morningRoutines(routines);
+  const routineOf = (name: string) => morning.find(routine => firstName(routine.kidName) === firstName(name)) ?? null;
+  const recess = new Set(recessNames.map(firstName));
+  const all = kids.map(kid => ({ name: kid.name, color: kid.color, routine: routineOf(kid.name) }));
+  const school = all.filter(column => column.routine || recess.has(firstName(column.name)));
+  const strays = morning.filter(routine => !kids.some(kid => firstName(kid.name) === firstName(routine.kidName)))
+    .map(routine => ({ name: routine.kidName, color: routine.kidColor ?? null, routine }));
+  const columns = [...school, ...strays];
+  return (columns.length ? columns : all).slice(0, MAX_KID_COLUMNS);
+}
+
+export type KidColumnState = "going" | "done" | "gone";
+
+/** "gone" once their departure has left, "done" once everything on the column is done, else "going". */
+export function kidColumnState(input: { departure: DepartureLike | null; done: boolean; now: Date }): KidColumnState {
+  const leaves = minutesOf(input.departure?.time);
+  if (leaves !== null && minuteOfDay(input.now) >= leaves) return "gone";
+  return input.done ? "done" : "going";
+}
+
+/** Late start or early release today, one line for every kid's column; null on an ordinary day (or a day off). */
+export function schoolDayLine(days: Array<{ date: string; kind: string; time: string | null; delayMinutes: number | null }> | undefined, today: string): string | null {
+  const day = days?.find(entry => entry.date === today && (entry.kind === "late" || entry.kind === "early"));
+  if (!day) return null;
+  const clock = (time: string) => { const [hour, minute] = time.split(":").map(Number); return `${hour % 12 || 12}:${String(minute).padStart(2, "0")}`; };
+  if (day.kind === "late") {
+    return day.time ? `Late start: school at ${clock(day.time)}` : day.delayMinutes ? `Late start: ${day.delayMinutes} min later` : "Late start today";
+  }
+  return day.time ? `Early release at ${clock(day.time)}` : "Early release today";
 }

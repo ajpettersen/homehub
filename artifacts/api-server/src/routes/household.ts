@@ -1577,7 +1577,7 @@ router.get("/household/kiosk-school-morning", async (req, res) => {
   }
 });
 
-/** PUT /api/household/kiosk-school-morning {enabled, startTime: "HH:MM" | null} — admin only. */
+/** PUT /api/household/kiosk-school-morning {enabled, startLeadMin: 15–180 | null, startTime: "HH:MM" | null (older)} — admin only. */
 router.put("/household/kiosk-school-morning", async (req, res) => {
   try {
     const scope = getApprovedHouseholdScope(res);
@@ -1587,14 +1587,14 @@ router.put("/household/kiosk-school-morning", async (req, res) => {
     }
     const settings = parseSchoolMorningSettings(req.body);
     if (!settings) {
-      res.status(400).json({ error: "Pick on or off, and a start time like 06:30 (or none)." });
+      res.status(400).json({ error: "Pick on or off, and a start of 15 to 180 minutes before the bus (or none)." });
       return;
     }
     await saveSchoolMorningSettings(scope.householdId, settings);
     res.json({ ok: true, ...settings });
   } catch (err) {
     if (err instanceof SchoolMorningNeedsMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0109)." });
+      res.status(503).json({ error: `This needs a database update before it can be saved (migration ${err.migration}).` });
       return;
     }
     req.log.error({ err }, "Failed to save school morning settings");

@@ -8,6 +8,8 @@ const line = (key, priority) => ({ key, priority, Icon, text: key });
 
 // With nothing in the summary, no source has a line: no lines, no height.
 for (const source of HOME_NOW_SOURCES) assert.ok(Array.isArray(source(context)), "every source returns a list");
+// What to wear was the only source; it left the wall screen (2026-12-15).
+assert.equal(HOME_NOW_SOURCES.length, 0);
 assert.deepEqual(homeNowItems(context, 2), []);
 assert.equal(homeNowHeight(0, 12), 0);
 assert.equal(homeNowHeight(2, 12), 2 * HOME_NOW_ROW + 8 + 12);

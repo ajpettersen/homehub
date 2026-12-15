@@ -3,7 +3,7 @@
 // On school days, from an hour before a kid's morning bus (or other departure,
 // Settings → Wall screen → Leaving & countdowns) until it leaves, Home shows
 // one card while the kids get dressed: today's lunch and each kid's recess
-// weather, plus what to wear.
+// weather. (What to wear left the wall screen on 2026-12-15.)
 //
 //   Lunch · Beef Sambusa or Cheez Dippin' Bitez        (one menu shared by the kids)
 //   Brody   Recess 11:30 · 34°, feels like 28°
@@ -38,7 +38,7 @@ export type SchoolMorningRow =
   /** A kid: their own lunch folded in (if the menu is only theirs) and their recess weather. */
   | { kind: "kid"; key: string; name: string; color: string | null; entrees: string[] | null; recess: RecessWeather[] };
 
-export interface SchoolMorning { rows: SchoolMorningRow[]; wear: string | null }
+export interface SchoolMorning { rows: SchoolMorningRow[] }
 
 function minutesOf(time: string): number {
   const [hour, minute] = time.split(":").map(Number);
@@ -83,7 +83,7 @@ export function schoolMorning(input: {
   schoolDay: boolean; today: string; now: Date;
   kids: KidLike[]; kidRecesses: KidRecessTimes[] | undefined;
   lunches: LunchLike[]; departures: DepartureLike[];
-  hourly: HourLike[] | undefined; wear: { line: string; day: string } | null | undefined;
+  hourly: HourLike[] | undefined;
   /** Every kid, whatever the time (the School morning view decides its own window). */
   always?: boolean;
 }): SchoolMorning | null {
@@ -130,8 +130,7 @@ export function schoolMorning(input: {
 
   const rows = [...lunchRows, ...kidRows].slice(0, SCHOOL_MORNING_MAX_ROWS);
   if (rows.length === 0) return null;
-  const wear = input.wear && input.wear.day === "today" && input.wear.line ? input.wear.line.split(" — ")[0] : null;
-  return { rows, wear };
+  return { rows };
 }
 
 /** "11:30", "12:15" (no AM/PM: recess is always daytime). */
