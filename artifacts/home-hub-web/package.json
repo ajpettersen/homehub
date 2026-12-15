@@ -46,7 +46,8 @@
     "test:screen-labels": "node ./test/screen-labels.test.mjs",
     "test:calendar-month": "node ./test/calendar-month.test.mjs",
     "test:start-here": "node ./test/start-here.test.mjs",
-    "test:today-line": "node ./test/today-line.test.mjs"
+    "test:today-line": "node ./test/today-line.test.mjs",
+    "test:family-dates": "node ./test/family-dates.test.mjs"
   },
   "devDependencies": {
     "@hookform/resolvers": "^3.10.0",

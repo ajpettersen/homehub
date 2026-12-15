@@ -143,7 +143,11 @@ const parentOrAdmin = (ctx: SettingsContext) => family(ctx) && (!!ctx.me?.isAdmi
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   // ── Family & people
   { id: "family-members", group: "family", title: "Family members", description: "Add, edit or remove people and pets",
-    keywords: ["kids", "children", "add person", "birthday", "pets", "remove", "age"], icon: Users, legacy: ["family"],
+    keywords: ["kids", "children", "add person", "birthday", "birthdays", "pets", "remove", "age", "anniversary", "wedding"], icon: Users, legacy: ["family"],
+    items: [
+      { label: "Birthdays", keywords: ["birthday", "age", "born"], find: "Birthday" },
+      { label: "Wedding anniversary", keywords: ["anniversary", "wedding", "married"], find: "Anniversary" },
+    ],
     home: { tab: "People", href: "/people?view=family#family-members", show: tabVisible("people") },
     render: ctx => <FamilyMembersPanel familyMembers={ctx.familyMembers} canManageMembers={ctx.canManage} /> },
   { id: "accounts", group: "family", title: "Sign-in & access", description: "Who can sign in, admins, and links for a forgotten password",
