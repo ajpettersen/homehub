@@ -39,7 +39,8 @@ import { getWeatherAlerts } from "../lib/weatherAlerts";
 import { withRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
-import { getSchoolSettings, getScreenBreakfasts, getScreenLunches, recessTimesFor } from "../lib/schoolLunch";
+import { webBuildId } from "../lib/webBuildId";
+import { getSchoolSettings, getScreenBreakfasts, getScreenLunches, getScreenMenuWeek, recessTimesFor } from "../lib/schoolLunch";
 import { getSchoolMorningSettings, hatchWakeToday } from "../lib/schoolMorningSettings";
 import { NIGHT_DIM_DEFAULTS, getNightDim } from "../lib/kioskNightDim";
 import { getWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
@@ -229,6 +230,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         // Each kid's recess times (the school morning card), filled in below once the family is loaded.
         settings,
         lunches: settings.lunchMenus.length ? await getScreenLunches(settings.lunchMenus, today, addMaintenanceDays(today, 1)) : [],
+        // This week's school lunch and breakfast by day (the Meals tab): food names only.
+        menuWeek: settings.lunchMenus.length || settings.breakfastMenus.length
+          ? await getScreenMenuWeek(settings.lunchMenus, settings.breakfastMenus, weekStart).catch(() => [])
+          : [],
         // Absent when no school calendar is set up (the screen keeps its old rules).
         ...((await schoolCalendar).days ? { days: (await schoolCalendar).days! } : {}),
       }))
@@ -249,9 +254,10 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .then(async settings => {
         if (!settings.enabled) return { enabled: false, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake: null, breakfasts: [] };
         const lunchMenus = (await school)?.settings.lunchMenus ?? [];
+        const breakfastMenus = (await school)?.settings.breakfastMenus ?? [];
         const [hatchWake, breakfasts] = await Promise.all([
           weekday ? hatchWakeToday(scope.householdId, today).catch(() => null) : null,
-          weekday && lunchMenus.length ? getScreenBreakfasts(lunchMenus, today).catch(() => []) : [],
+          weekday && (lunchMenus.length || breakfastMenus.length) ? getScreenBreakfasts(lunchMenus, today, undefined, breakfastMenus).catch(() => []) : [],
         ]);
         return { enabled: true, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake, breakfasts };
       })
@@ -372,6 +378,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .catch(() => new Set<string>());
     res.json({
       householdName: scope.householdName,
+      // Which web build this server hands out (lib/webBuildId.ts): when it changes, the screen reloads once idle.
+      buildId: webBuildId(),
       // The household's kids, oldest first: chores are grouped in this order,
       // and kids pick their name from it to add a reminder or grocery request.
       kids: members.filter(member => member.role === "child").map(member => ({

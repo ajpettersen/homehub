@@ -15,6 +15,8 @@ import { CalendarFetchError, fetchPublicText } from "./kioskFeeds";
  */
 
 export const MAX_LUNCH_MENUS = 3;
+/** Breakfast menus a parent can add next to the lunch ones (stored in the same list, told apart by the link). */
+export const MAX_BREAKFAST_MENUS = 3;
 const MAX_MENU_BYTES = 2 * 1024 * 1024;
 const MENU_TIMEOUT_MS = 10_000;
 const CACHE_MS = 6 * 60 * 60_000;
@@ -140,6 +142,11 @@ export function lunchWeekKind(days: LunchDay[]): "mains" | "no_mains" | "empty" 
   return "empty";
 }
 
+/** A Nutrislice breakfast menu ("breakfast", "breakfast-2", "grab-n-go-breakfast"…). */
+export function isBreakfastMenu(menu: NutrisliceMenu): boolean {
+  return menu.menuType.includes("breakfast");
+}
+
 /** The same school's lunch menu, for a link to another of its menus (breakfast). */
 export function lunchMenuOf(menu: NutrisliceMenu): NutrisliceMenu {
   return { ...menu, menuType: "lunch" };
@@ -228,28 +235,84 @@ export async function getScreenLunches(menus: KioskLunchMenu[], today: string, t
 export interface ScreenBreakfast { label: string; items: string[] }
 
 /**
- * Today's school breakfast for the School morning view: the same school's
- * Nutrislice "breakfast" menu, worked out from each lunch link (nothing more
- * for a parent to paste). Breakfast menus have few or no "entree" items, so
- * the first few foods count. A school with no breakfast menu just has none.
+ * The breakfast menus to read: each one a parent added, then the same school's
+ * Nutrislice "breakfast" menu worked out from each lunch link (nothing more for
+ * a parent to paste) for schools that have no breakfast link of their own.
  */
-export async function getScreenBreakfasts(menus: KioskLunchMenu[], today: string, waitMs = LUNCH_WAIT_MS): Promise<ScreenBreakfast[]> {
+export function breakfastMenusToRead(lunchMenus: KioskLunchMenu[], breakfastMenus: KioskLunchMenu[] = []): KioskLunchMenu[] {
   const seen = new Set<string>();
-  const breakfastMenus = menus.flatMap(entry => {
+  const schools = new Set<string>();
+  const out: KioskLunchMenu[] = [];
+  for (const entry of breakfastMenus) {
     const menu = parseNutrisliceUrl(entry.url);
-    if (!menu || menu.menuType !== "lunch") return [];
-    const url = nutrisliceWebUrl({ ...menu, menuType: "breakfast" });
-    if (seen.has(url)) return [];
+    if (!menu || !isBreakfastMenu(menu)) continue;
+    const url = nutrisliceWebUrl(menu);
+    if (seen.has(url)) continue;
     seen.add(url);
-    return [{ label: entry.label, url }];
-  });
-  if (!breakfastMenus.length) return [];
-  const read = await getScreenLunches(breakfastMenus, today, today, waitMs);
+    schools.add(`${menu.district}/${menu.school}`);
+    out.push({ label: entry.label, url });
+  }
+  for (const entry of lunchMenus) {
+    const menu = parseNutrisliceUrl(entry.url);
+    if (!menu || menu.menuType !== "lunch" || schools.has(`${menu.district}/${menu.school}`)) continue;
+    const url = nutrisliceWebUrl({ ...menu, menuType: "breakfast" });
+    if (seen.has(url)) continue;
+    seen.add(url);
+    out.push({ label: entry.label, url });
+  }
+  return out;
+}
+
+/** A breakfast day's foods: breakfast menus have few or no "entree" items, so the first few foods count. */
+function breakfastItems(day: LunchDay | null, max: number): string[] {
+  return day ? (day.entrees.length ? day.entrees : day.sides).slice(0, max) : [];
+}
+
+/** Today's school breakfast for the School morning view. A school with no breakfast menu just has none. */
+export async function getScreenBreakfasts(lunchMenus: KioskLunchMenu[], today: string, waitMs = LUNCH_WAIT_MS, breakfastMenus: KioskLunchMenu[] = []): Promise<ScreenBreakfast[]> {
+  const menus = breakfastMenusToRead(lunchMenus, breakfastMenus);
+  if (!menus.length) return [];
+  const read = await getScreenLunches(menus, today, today, waitMs);
   return read.flatMap(found => {
-    const day = found.today;
-    const items = day ? (day.entrees.length ? day.entrees : day.sides).slice(0, 4) : [];
+    const items = breakfastItems(found.today, 4);
     return items.length ? [{ label: found.label, items }] : [];
   });
+}
+
+/** One menu's school days this week, for the Meals tab: main dishes (lunch) or the first foods (breakfast). */
+export interface ScreenMenuWeek { label: string; kind: "lunch" | "breakfast"; days: Array<{ date: string; items: string[] }> }
+
+/**
+ * This week's school lunch and breakfast (Monday to Friday of `weekStart`'s
+ * week) for the wall screen's Meals tab. One Nutrislice week read per menu
+ * (cached like the rest); a menu that's slow or fails is just left out.
+ */
+export async function getScreenMenuWeek(lunchMenus: KioskLunchMenu[], breakfastMenus: KioskLunchMenu[], weekStart: string, waitMs = LUNCH_WAIT_MS): Promise<ScreenMenuWeek[]> {
+  const weekdays = [0, 1, 2, 3, 4].map(offset => {
+    const date = new Date(`${weekStart}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + offset);
+    return date.toISOString().slice(0, 10);
+  });
+  const wanted = [
+    ...lunchMenus.map(entry => ({ entry, kind: "lunch" as const })),
+    ...breakfastMenusToRead(lunchMenus, breakfastMenus).map(entry => ({ entry, kind: "breakfast" as const })),
+  ];
+  const results = await Promise.all(wanted.map(async ({ entry, kind }): Promise<ScreenMenuWeek | null> => {
+    const menu = parseNutrisliceUrl(entry.url);
+    if (!menu) return null;
+    const loading = fetchLunchWeek(menu, weekdays[0]).then(days => days, () => null);
+    let timer: NodeJS.Timeout | undefined;
+    const days = await Promise.race([loading, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), waitMs); timer.unref?.(); })]);
+    clearTimeout(timer);
+    if (!days) return null;
+    const found = weekdays.flatMap(date => {
+      const day = days.find(item => item.date === date) ?? null;
+      const items = kind === "lunch" ? (day?.entrees ?? []).slice(0, 3) : breakfastItems(day, 3);
+      return items.length ? [{ date, items }] : [];
+    });
+    return found.length ? { label: entry.label, kind, days: found } : null;
+  }));
+  return results.filter((found): found is ScreenMenuWeek => !!found);
 }
 
 // ---------------------------------------------------------------------------
@@ -262,7 +325,12 @@ export interface SchoolSettings {
   recess: Recess | null;
   /** Each kid's own recess times by family member id; a missing kid falls back to `recess`, [] means none. */
   kidRecesses: Record<string, string[]>;
+  /** Lunch menus only (what every lunch reader uses). */
   lunchMenus: KioskLunchMenu[];
+  /** Breakfast menus a parent added (Meals tab and the School morning view). */
+  breakfastMenus: KioskLunchMenu[];
+  /** Both, as stored: Settings removes a menu by its place in this list. */
+  storedMenus: KioskLunchMenu[];
 }
 
 export const RECESS_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -316,11 +384,14 @@ export async function getSchoolSettings(householdId: number): Promise<SchoolSett
       if (code !== "42P01") console.error("Failed to read wall screen school settings", code ?? (err as Error)?.name);
       return null;
     });
-  const lunchMenus = Array.isArray(row?.lunchMenus)
-    ? row!.lunchMenus.filter(menu => typeof menu?.label === "string" && typeof menu?.url === "string").slice(0, MAX_LUNCH_MENUS)
+  const storedMenus = Array.isArray(row?.lunchMenus)
+    ? row!.lunchMenus.filter(menu => typeof menu?.label === "string" && typeof menu?.url === "string").slice(0, MAX_LUNCH_MENUS + MAX_BREAKFAST_MENUS)
     : [];
+  const breakfast = (menu: KioskLunchMenu) => { const parsed = parseNutrisliceUrl(menu.url); return !!parsed && isBreakfastMenu(parsed); };
+  const lunchMenus = storedMenus.filter(menu => !breakfast(menu)).slice(0, MAX_LUNCH_MENUS);
+  const breakfastMenus = storedMenus.filter(breakfast).slice(0, MAX_BREAKFAST_MENUS);
   const recess = row?.recessTime && RECESS_TIME.test(row.recessTime) ? { label: row.recessLabel?.trim() || "Recess", time: row.recessTime } : null;
-  return { recess, kidRecesses: cleanKidRecesses(row?.kidRecesses), lunchMenus };
+  return { recess, kidRecesses: cleanKidRecesses(row?.kidRecesses), lunchMenus, breakfastMenus, storedMenus };
 }
 
 /** Each kid's recess times: their own, else the household's older single time, else none. */
