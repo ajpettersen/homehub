@@ -4,6 +4,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { db, familyMembersTable, groceryRequestsTable } from "@workspace/db";
 import { getApprovedHouseholdScope, requireApprovedLinkedAdult } from "../middlewares/requireApprovedHousehold";
 import { approveGroceryRequest, declineGroceryRequest } from "../lib/kidScreenRequests";
+import { groceryItemKey } from "../lib/groceryItemKey";
 
 // Grocery requests kids made at the wall screen. Anyone in the family can see
 // what's waiting; only a parent approves one onto a real list or declines it.
@@ -35,6 +36,8 @@ router.get("/grocery-requests", async (req, res) => {
       memberId: String(request.memberId),
       memberName: memberName ?? "",
       text: request.text,
+      // Asks with the same key are one item: the app shows them as one row.
+      itemKey: groceryItemKey(request.text),
       createdAt: request.createdAt.toISOString(),
     })));
   } catch (err) {
@@ -76,7 +79,7 @@ router.post("/grocery-requests/:id/approve", async (req, res) => {
       return;
     }
     await recordForAccount(scope, { kind: "grocery.added", target: result.request.text, groupKey: `list:${result.request.listId}` });
-    res.json({ id: String(result.request.id), status: result.request.status });
+    res.json({ id: String(result.request.id), status: result.request.status, alsoApproved: result.alsoApproved });
   } catch (err) {
     req.log.error({ err }, "Failed to approve grocery request");
     res.status(500).json({ error: "Internal server error" });

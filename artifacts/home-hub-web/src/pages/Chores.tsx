@@ -415,6 +415,9 @@ function ChoreForm({
   const [newItem, setNewItem] = useState("");
   const [formError, setFormError] = useState("");
   const titleRef = useRef<HTMLInputElement>(null);
+  // Homes can finish loading after the form opens: fall back to the first one.
+  const chosenPropertyId = propertyId || properties[0]?.id || "";
+  const noHome = properties.length === 0;
   const isPaid = Number(rewardAmount) > 0;
   const everyKid = assigneeId === EVERY_KID;
   const upForGrabs = assigneeId === UP_FOR_GRABS;
@@ -435,7 +438,11 @@ function ChoreForm({
   const handle = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
-    if (!title.trim() || !propertyId) return;
+    if (!title.trim()) return;
+    if (!chosenPropertyId) {
+      setFormError("Add your home first: chores belong to a home.");
+      return;
+    }
 
     let rewardCents = 0;
     if (rewardAmount) {
@@ -455,7 +462,7 @@ function ChoreForm({
 
     onSubmit({
       title: title.trim(),
-      propertyId,
+      propertyId: chosenPropertyId,
       frequency,
       ...(upForGrabs
         ? { upForGrabs: true, grabLimit }
@@ -557,9 +564,18 @@ function ChoreForm({
             {/* Property */}
             <div>
               <label htmlFor="chore-property" className={fieldLabel}>Property</label>
-              <select id="chore-property" value={propertyId} onChange={e => setPropertyId(e.target.value)} className={fieldInput} required>
-                {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
+              {noHome ? (
+                <div className="rounded-xl border-2 border-dashed border-border px-4 py-3 text-sm">
+                  <p className="font-medium">No home added yet.</p>
+                  <Link href="/tasks?view=maintenance#properties" className="mt-1 inline-flex min-h-11 items-center gap-1 font-semibold text-primary hover:underline">
+                    Add your home <ArrowRight className="h-4 w-4" aria-hidden />
+                  </Link>
+                </div>
+              ) : (
+                <select id="chore-property" value={chosenPropertyId} onChange={e => setPropertyId(e.target.value)} className={fieldInput} required>
+                  {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                </select>
+              )}
             </div>
 
             {/* Assignee */}

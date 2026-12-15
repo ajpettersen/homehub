@@ -10,4 +10,6 @@ import type { GroceryRequestDecisionStatus } from './groceryRequestDecisionStatu
 export interface GroceryRequestDecision {
   id: string;
   status: GroceryRequestDecisionStatus;
+  /** How many other waiting asks for the same item were approved with this one. */
+  alsoApproved?: number;
 }

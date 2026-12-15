@@ -8,6 +8,7 @@ import {
 } from "@workspace/db";
 import { and, eq, sql } from "drizzle-orm";
 import { groceryItemKey } from "./groceryItemKey";
+import { guessGroceryCategory } from "./groceryCategoryGuess";
 
 /**
  * Which store each grocery item usually comes from, per household
@@ -128,8 +129,9 @@ async function mainStoreId(householdId: number, ex: Executor): Promise<number | 
 /**
  * The store a new item goes under when nobody picked one: the remembered
  * store, else the list's own store, else the household's main store (what
- * the list has always shown such items under). Also the remembered section,
- * for items added without a category.
+ * the list has always shown such items under). Also the section for items
+ * added without a category: the remembered one, else the built-in guess
+ * (groceryCategoryGuess.ts), else null.
  */
 export async function storeForNewItem(
   householdId: number | null,
@@ -138,7 +140,7 @@ export async function storeForNewItem(
   ex: Executor = db,
 ): Promise<{ storeId: number | null; categoryKey: GroceryCategoryKey | null; remembered: boolean }> {
   const memory = householdId === null ? null : await rememberedStore(householdId, name, ex);
-  if (memory) return { storeId: memory.storeId, categoryKey: memory.categoryKey, remembered: true };
+  if (memory) return { storeId: memory.storeId, categoryKey: memory.categoryKey ?? guessGroceryCategory(name), remembered: true };
   const storeId = listStoreId ?? (householdId === null ? null : await mainStoreId(householdId, ex));
-  return { storeId, categoryKey: null, remembered: false };
+  return { storeId, categoryKey: guessGroceryCategory(name), remembered: false };
 }

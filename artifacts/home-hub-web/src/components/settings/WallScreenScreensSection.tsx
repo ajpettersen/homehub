@@ -2,19 +2,10 @@ import { useEffect, useState } from "react";
 import { Dumbbell, Home, Loader2, Trash2 } from "lucide-react";
 import { useGetFamilyMembers, getGetFamilyMembersQueryKey } from "@workspace/api-client-react";
 import { personStyle } from "@/lib/personColors";
+import { duplicateNameIds, screenLabel, seenLabel } from "@/lib/screenLabels";
 
 type Role = "home" | "workout";
 interface Screen { id: string; name: string; role: Role; memberIds: number[]; createdAt: string; lastSeenAt: string | null }
-
-function seenLabel(iso: string | null): string {
-  if (!iso) return "Not seen yet";
-  const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
-  if (minutes < 10) return "On now";
-  if (minutes < 60) return `Seen ${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `Seen ${hours} h ago`;
-  return `Seen ${new Date(iso).toLocaleDateString()}`;
-}
 
 /**
  * Settings → Wall screen → Screens. Every paired screen, its name and role:
@@ -28,6 +19,8 @@ export function WallScreenScreensSection() {
   const [names, setNames] = useState<Record<string, string>>({});
   const { data: members } = useGetFamilyMembers({ query: { queryKey: getGetFamilyMembersQueryKey() } });
   const parents = (members ?? []).filter(member => member.role === "parent");
+  // Older pairings could repeat a name ("Screen 9" twice): those say when each was last seen.
+  const duplicates = duplicateNameIds(screens ?? []);
 
   useEffect(() => {
     let cancelled = false;
@@ -74,6 +67,7 @@ export function WallScreenScreensSection() {
       <ul className="space-y-3">
         {screens?.map(screen => {
           const busy = busyId === screen.id;
+          const label = screenLabel(screen, duplicates);
           const draftName = names[screen.id] ?? screen.name;
           return (
             <li key={screen.id} className="rounded-2xl border border-border bg-card p-4 space-y-3" data-testid={`screen-${screen.id}`}>
@@ -91,7 +85,7 @@ export function WallScreenScreensSection() {
                     className="h-10 w-full rounded-xl border border-input bg-background px-3 text-sm"
                   />
                 </label>
-                <div className="flex rounded-xl border border-border p-1" role="radiogroup" aria-label={`What ${screen.name} shows`}>
+                <div className="flex rounded-xl border border-border p-1" role="radiogroup" aria-label={`What ${label} shows`}>
                   {([["home", "Home", Home], ["workout", "Workout", Dumbbell]] as const).map(([role, label, Icon]) => (
                     <button
                       key={role}
@@ -108,10 +102,10 @@ export function WallScreenScreensSection() {
                 </div>
                 <button
                   type="button"
-                  aria-label={`Remove ${screen.name}`}
+                  aria-label={`Remove ${label}`}
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm(`Remove ${screen.name}? It will need pairing again.`)) void send(screen, { method: "DELETE" }, "Screen removed.");
+                    if (window.confirm(`Remove ${label}? It will need pairing again.`)) void send(screen, { method: "DELETE" }, "Screen removed.");
                   }}
                   className="flex h-10 w-10 items-center justify-center rounded-xl border border-border text-muted-foreground hover:bg-muted hover:text-destructive"
                 >
@@ -119,6 +113,9 @@ export function WallScreenScreensSection() {
                 </button>
               </div>
               <p className="text-xs text-muted-foreground">{seenLabel(screen.lastSeenAt)} · paired {new Date(screen.createdAt).toLocaleDateString()}</p>
+              {duplicates.has(screen.id) && (
+                <p className="text-xs font-medium text-amber-800 dark:text-amber-300">Another screen has this name too. Rename one to tell them apart.</p>
+              )}
               {screen.role === "workout" && (
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-muted-foreground">Whose workouts it shows</p>

@@ -24,6 +24,7 @@ import { SCREEN_REQUEST_LIMITS, VOICE_REMINDER_LIMITS, takeVoiceSlot, voiceSlotF
 import { isFlagged, type VoiceAiClient } from "./voiceAi";
 import { REMINDER_DAYS_AHEAD } from "./voiceCommands";
 import { householdOfProperty, storeForNewItem } from "./groceryStoreMemory";
+import { groceryItemKey } from "./groceryItemKey";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -219,6 +220,9 @@ export async function approveGroceryRequest(args: {
   householdId: number; propertyIds: number[]; requestId: number; listId: number; decidedBy: string; addedBy: string;
 }, ex: Executor = db) {
   return ex.transaction(async tx => {
+    // One approval at a time per household: approving also takes the matching
+    // asks below, and two parents approving two of them at once mustn't deadlock.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${GROCERY_LOCK_KEY}, ${args.householdId})`);
     const [request] = await tx.select().from(groceryRequestsTable).where(and(
       eq(groceryRequestsTable.id, args.requestId),
       eq(groceryRequestsTable.householdId, args.householdId),
@@ -241,10 +245,27 @@ export async function approveGroceryRequest(args: {
       addedBy: args.addedBy,
       storeId: usual.storeId,
     });
+    const decidedAt = new Date();
     const [updated] = await tx.update(groceryRequestsTable).set({
-      status: "approved", listId: list.id, decidedAt: new Date(), decidedBy: args.decidedBy,
+      status: "approved", listId: list.id, decidedAt, decidedBy: args.decidedBy,
     }).where(eq(groceryRequestsTable.id, request.id)).returning();
-    return { kind: "ok", request: updated } as const;
+    // A brother's identical ask ("Takis", "takis!") is now on the list too: it's
+    // approved with this one, onto the same list, without a second line.
+    const key = groceryItemKey(request.text);
+    const waiting = await tx.select({ id: groceryRequestsTable.id, text: groceryRequestsTable.text })
+      .from(groceryRequestsTable)
+      .where(and(
+        eq(groceryRequestsTable.householdId, args.householdId),
+        eq(groceryRequestsTable.status, "pending"),
+      ))
+      .for("update");
+    const sameIds = waiting.filter(row => groceryItemKey(row.text) === key).map(row => row.id);
+    if (sameIds.length > 0) {
+      await tx.update(groceryRequestsTable).set({
+        status: "approved", listId: list.id, decidedAt, decidedBy: args.decidedBy,
+      }).where(inArray(groceryRequestsTable.id, sameIds));
+    }
+    return { kind: "ok", request: updated, alsoApproved: sameIds.length } as const;
   });
 }
 
