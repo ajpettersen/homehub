@@ -51,11 +51,12 @@ function TodayLine({ className, now }: { className: string; now: Date }) {
   const parts = todayLineParts(data, hhmm);
   if (parts.length === 0) return null;
   return (
-    <section className={`flex min-w-0 items-center gap-2 rounded-2xl border border-border bg-card px-4 py-3 ${className}`} aria-label="Today" data-testid="home-today-line">
+    <section className={`flex min-w-0 items-start gap-2 rounded-2xl border border-border bg-card px-4 py-3 ${className}`} aria-label="Today" data-testid="home-today-line">
       <CalendarDays className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
-      <p className="min-w-0 truncate text-sm text-foreground">
+      {/* Wraps rather than truncating (a long dinner hid the bus time on phones); a short part like "Bus at 7:42 AM" stays whole. */}
+      <p className="min-w-0 break-words text-sm leading-5 text-foreground">
         <span className="font-bold">Today</span>
-        {parts.map(part => <span key={part}><span className="px-1.5 text-muted-foreground" aria-hidden="true">·</span>{part}</span>)}
+        {parts.map(part => <span key={part} className={part.length <= 28 ? "whitespace-nowrap" : undefined}><span className="px-1.5 text-muted-foreground" aria-hidden="true">·</span>{part}</span>)}
       </p>
     </section>
   );
