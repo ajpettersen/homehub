@@ -40,7 +40,8 @@ export interface OpenThings {
   /** The wall tablet's heat alert, if it's still raised. */
   tabletAlertStartedAt: Date | null;
   /** Kids' asks still waiting for a parent. */
-  groceryAsks: { memberId: number; createdAt: Date }[];
+  /** memberId null: an ask said at the wall screen without a name. */
+  groceryAsks: { memberId: number | null; createdAt: Date }[];
   rewardAsks: { memberId: number; createdAt: Date }[];
 }
 

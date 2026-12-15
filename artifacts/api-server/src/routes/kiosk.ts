@@ -369,7 +369,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       groceryRequests: (await groceryRequests).map(request => ({
         id: String(request.id),
         text: request.text,
-        personName: memberById.get(request.memberId)?.name ?? null,
+        // No member: said at the wall screen without a name (migration 0116).
+        personName: request.memberId === null ? null : memberById.get(request.memberId)?.name ?? null,
       })),
       today,
       weekStart,

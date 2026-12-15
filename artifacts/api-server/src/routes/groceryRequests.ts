@@ -32,8 +32,9 @@ router.get("/grocery-requests", async (req, res) => {
       .limit(100);
     res.json(rows.map(({ request, memberName }) => ({
       id: String(request.id),
-      memberId: String(request.memberId),
-      memberName: memberName ?? "",
+      // No member: said at the wall screen without a name (migration 0116).
+      memberId: request.memberId === null ? "" : String(request.memberId),
+      memberName: request.memberId === null ? "Wall screen" : memberName ?? "",
       text: request.text,
       createdAt: request.createdAt.toISOString(),
     })));

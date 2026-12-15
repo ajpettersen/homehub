@@ -13,6 +13,7 @@ const {
 const { cachedThermostatEntries, signInAlertKey } = await import("../src/lib/thermostats");
 
 // ── the wall screen can only read, and only from the cache ────────────────────
+const VOICE_READS_THERMOSTATS = new Set(["lib/voiceThermostats.ts", "lib/voiceCommands.ts", "lib/voiceHouseholdData.ts", "lib/voiceHouseholdReads.ts", "lib/voiceAi.ts", "routes/kioskVoice.ts"]);
 const src = path.resolve("src");
 const kioskRoute = readFileSync(path.join(src, "routes/kioskThermostats.ts"), "utf8");
 assert.ok(/router\.get\("\/kiosk\/thermostats", requireKioskPairing/.test(kioskRoute), "behind the wall screen's pairing");
@@ -21,7 +22,18 @@ assert.deepEqual([...kioskRoute.matchAll(/import \{([^}]*)\} from "\.\.\/lib\/th
 for (const dir of ["routes", "lib"]) {
   for (const file of readdirSync(path.join(src, dir))) {
     if (!/^(kiosk|voice)/i.test(file) || file === "kioskThermostats.ts") continue;
-    assert.ok(!/thermostat/i.test(readFileSync(path.join(src, dir, file), "utf8")), `${dir}/${file} must not reach thermostats`);
+    const text = readFileSync(path.join(src, dir, file), "utf8");
+    // Voice may read the same cached glance the wall screen shows ("is the cabin cold?", AJ's yes
+    // 2026-12-15): only through kioskThermostats and lib/voiceThermostats.ts, never anything else.
+    if (VOICE_READS_THERMOSTATS.has(`${dir}/${file}`)) {
+      const imports = [...text.matchAll(/^import[^;]*from "([^"]+)";/gm)].map(match => match[0]).filter(line => /thermostat/i.test(line));
+      for (const line of imports) {
+        assert.ok(/^import \{ kioskThermostats \} from "\.\.?\/(lib\/)?thermostatAlerts";$/.test(line) || /from "\.\.?\/(lib\/)?voiceThermostats";$/.test(line) || /^import type /.test(line), `${dir}/${file}: ${line}`);
+      }
+      assert.ok(!/\b(getThermostats|changeThermostat|cachedThermostatEntries|ecobee|honeywell|resideo)\b/i.test(text.replace(/\/\/.*$/gm, "")), `${dir}/${file} reads only the cached glance`);
+      continue;
+    }
+    assert.ok(!/thermostat/i.test(text), `${dir}/${file} must not reach thermostats`);
   }
 }
 const shaper = readFileSync(path.join(src, "lib/thermostatAlerts.ts"), "utf8");

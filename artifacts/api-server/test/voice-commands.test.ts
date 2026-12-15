@@ -9,6 +9,7 @@ import {
   parseDuration,
   parseVoiceCommand,
   pickAsker,
+  groceryAskReply,
   planMusic,
   pointsReply,
   POINTS_CHANGE_REPLY,
@@ -217,6 +218,11 @@ expectType("add milk", "refused");
 expectType("add milk to the list", "refused");
 expectType("remove milk from the grocery list", "refused");
 expectType("we need milk", "not_understood");
+
+check("a grocery ask with no name is filed as from the wall screen", () => {
+  assert.equal(groceryAskReply("Milk", null), "Added Milk to the grocery asks.");
+  assert.equal(groceryAskReply("Takis", "Holden"), "Okay, I asked a parent to add Takis for Holden.");
+});
 
 check("a grocery ask is filed only under one of the household's own people", () => {
   const family = [{ id: 7, name: "AJ Pettersen" }, { id: 3, name: "AJ" }, { id: 4, name: "Holden" }, { id: 5, name: "Mary Jo" }];
