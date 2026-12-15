@@ -1,0 +1,83 @@
+// The shape of GET /api/kiosk/summary as the wall screen reads it, and the screen's tabs.
+// pages/Kiosk.tsx polls it; the tabs under components/kiosk/ draw it.
+
+import type { KioskBackground } from "@/lib/kioskBackgrounds";
+import type { KioskDisplay } from "@/lib/kioskTheme";
+import type { KioskTimerAlarm } from "@/lib/kioskTimerAlarm";
+import type { KioskReminder } from "@/components/kiosk/KioskReminders";
+import type { KioskCountdown, KioskDeparture } from "@/components/kiosk/KioskDepartures";
+import type { KioskPoints } from "@/components/kiosk/KioskPoints";
+import type { KioskGroceryRequest, KioskKid } from "@/components/kiosk/KidRequests";
+import type { KioskPosting } from "@/components/kiosk/UpForGrabs";
+import type { KioskCalendar } from "@/components/kiosk/KioskCalendar";
+import type { KioskWeather } from "@/components/kiosk/KioskWeather";
+import { schoolMorning } from "@/components/kiosk/schoolMorning";
+import type { SchoolMorningConfig } from "@/components/kiosk/schoolMorningView";
+import type { KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
+import type { KioskWeatherAlert } from "@/components/kiosk/weatherAlerts";
+import type { KioskSchool } from "@/components/kiosk/KioskLunch";
+
+export interface KioskChore {
+  /** `icon`: its picture (a routine icon key: a parent's pick, else guessed from the title); missing from older servers. */
+  id: string; title: string; icon?: string; assigneeName: string | null; assigneeColor: string | null;
+  assigneeInitials: string | null; dueDate: string | null; isOverdue: boolean; points: number; awaitingApproval: boolean;
+}
+export interface KioskMeal { id: string; dayOfWeek: number; mealType: string; meal: string; hasRecipe?: boolean }
+export interface KioskMaintenance { id: string; title: string; propertyName: string; nextDueDate: string; isOverdue: boolean }
+export interface KioskSummary {
+  householdName: string;
+  /** National Weather Service alerts, most serious first (null = none set up or couldn't read). */
+  weatherAlerts?: KioskWeatherAlert[] | null;
+  today: string;
+  weekStart: string;
+  weather: KioskWeather | null;
+  /** Tomorrow's meals by date (next week's plan on a Sunday). Missing from older servers. */
+  tomorrowMeals?: Array<{ mealType: string; meal: string }>;
+  /** Recess time and school lunch (Settings → Calendar & weather). Missing from older servers. */
+  school?: KioskSchool | null;
+  /** The School morning view: on/off, fallback start, today's kids' Hatch wake-up, breakfast. Missing from older servers. */
+  schoolMorning?: SchoolMorningConfig | null;
+  photoVersion: string | null;
+  /** Whether leaving asks for a PIN. Missing from servers older than the exit PIN. */
+  exitPinSet?: boolean;
+  /** Missing from servers older than the background presets. */
+  background?: KioskBackground;
+  /** When the screen is light or dark. Missing from servers older than migration 0067's setting. */
+  display?: KioskDisplay;
+  /** Falling snow and rain behind Home; missing (an older server) means on. */
+  weatherEffects?: boolean;
+  /** Settings → Wall screen → Dim at night: the wall app turns the backlight down while the night clock is up. */
+  nightDim?: { enabled: boolean; level: number };
+  /** How the timer-done alarm sounds; missing from an older server, so defaults then. */
+  timerAlarm?: Partial<KioskTimerAlarm> | null;
+  /** Kids → Coloring is on (Settings → Wall screen → Coloring pages). */
+  coloringPages?: boolean;
+  /** The picture frame (Settings → Wall screen → Picture frame): idle timing and/or schedule. Null when off; missing before migration 0095's server. */
+  frame?: KioskFrameSettings | null;
+  /** The household's colour theme id (lib/themes.ts); the screen wears it like the app. */
+  theme?: string;
+  meals: KioskMeal[];
+  chores: KioskChore[];
+  maintenance: KioskMaintenance[];
+  reminders: KioskReminder[];
+  /** Today's school-run departures and the nearest countdowns (Leaving & countdowns). Missing from older servers. */
+  departures?: KioskDeparture[];
+  countdowns?: KioskCountdown[];
+  /** `pending`: calendars still downloading after a server restart; the next refresh has them. */
+  calendar: KioskCalendar;
+  /** Kids' chore points and rewards. Null/missing before the points migration. */
+  points?: KioskPoints | null;
+  /** The household's kids, oldest first. Missing from older servers. */
+  kids?: KioskKid[];
+  /** Kids' grocery requests waiting for a parent. */
+  groceryRequests?: KioskGroceryRequest[];
+  /** The household's parents and kids, name and initials only, so dot letters stay distinct. Missing from older servers. */
+  people?: Array<{ name: string; initials: string | null }>;
+  /** Bonus chores a kid can take (migration 0077). */
+  upForGrabs?: KioskPosting[];
+  /** Kids' routines today, progress only (pop-ups and Home's pill; lib/kioskPopups.ts). */
+  routines?: unknown[];
+}
+
+// Kids holds chores, the kids' fantasy teams and grocery asks, as sections (components/kiosk/KioskKids.tsx).
+export type Tab = "home" | "sitter" | "calendar" | "kids" | "meals" | "music";

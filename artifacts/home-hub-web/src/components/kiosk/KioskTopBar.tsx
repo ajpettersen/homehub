@@ -1,0 +1,27 @@
+// The slim clock and date at the top of every tab but Home (Home draws its own, HomeHero).
+
+import { ON_PHOTO } from "./kioskLayout";
+import { HoldToExit } from "./KioskHoldToExit";
+
+/**
+ * Clock, date and weather straight on the photo. Big on Home, smaller
+ * elsewhere, and one slim line on a short window so it never crowds the content.
+ */
+export function TopBar({ now, size }: { now: Date; size: "big" | "normal" | "compact" }) {
+  const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
+  const big = size === "big";
+  const compact = size === "compact";
+  return (
+    <header className={`flex shrink-0 justify-between gap-4 px-7 ${compact ? "items-center pb-2 pt-1.5" : big ? "items-start pb-4 pt-4" : "items-start pb-3 pt-3"} ${ON_PHOTO}`}>
+      <HoldToExit className={compact ? "flex min-w-0 flex-wrap items-baseline gap-x-4" : ""}>
+        <p className={`font-serif font-medium leading-[0.9] tracking-tight tabular-nums ${big ? "text-[5rem]" : compact ? "text-4xl" : "text-5xl"}`}>
+          {time}<span className={`ml-2 font-normal tracking-normal text-white/80 ${big ? "text-3xl" : "text-xl"}`}>{meridiem}</span>
+        </p>
+        <p className={`truncate font-medium text-white/90 ${big ? "mt-2 text-xl" : compact ? "text-lg" : "mt-1 text-lg"}`}>
+          {now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+        </p>
+      </HoldToExit>
+      {/* Weather lives on Home only. */}
+    </header>
+  );
+}
