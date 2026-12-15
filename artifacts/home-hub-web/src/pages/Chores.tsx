@@ -1203,7 +1203,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
       {view === "points" && <KidsPoints isParent={isParent} activeMemberId={activeMember?.id ?? null} />}
 
       {/* Routines (moved here from Settings, which keeps a link) */}
-      {view === "routines" && <TabSection id="routines" />}
+      {view === "routines" && <><TabSection id="routines" /><TabSection id="kid-pictures" /></>}
 
       {/* Alarms */}
       {view === "alarms" && <KidsAlarms />}

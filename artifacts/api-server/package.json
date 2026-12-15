@@ -98,6 +98,8 @@
     "test:kid-routines": "node ./test/run-test.mjs kid-routines.integration.ts",
     "test:reward-goals": "node ./test/run-test.mjs reward-goals.integration.ts",
     "test:kiosk-chores": "node ./test/run-test.mjs kiosk-chores.integration.ts",
+    "test:kiosk-chore-undo": "node ./test/run-test.mjs kiosk-chore-undo.integration.ts",
+    "test:kid-pictures": "node ./test/run-test.mjs kid-pictures.test.ts",
     "test:kids-batch": "node ./test/run-test.mjs kids-batch.integration.ts",
     "test:kiosk-stars": "node ./test/run-test.mjs kiosk-stars.integration.ts",
     "test:activity-feed": "node ./test/run-test.mjs activity-feed.test.ts",

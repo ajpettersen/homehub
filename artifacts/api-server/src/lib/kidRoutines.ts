@@ -31,6 +31,8 @@ export const ROUTINE_ICONS = [
   "sun", "moon", "bed", "toothbrush", "shower", "bath", "shirt", "shoes", "hair",
   "breakfast", "snack", "dinner", "water", "medicine", "backpack", "homework", "book",
   "music", "practice", "tidy", "laundry", "dishes", "pet", "plant", "outside", "screen-off", "hug", "star",
+  // Added for chores and rewards (lib/kidPictures.ts); routines may use them too.
+  "trash", "movie", "game", "treat", "gift",
 ] as const;
 export type RoutineIcon = typeof ROUTINE_ICONS[number];
 

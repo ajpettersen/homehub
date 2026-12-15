@@ -39,6 +39,8 @@
     "test:kiosk-tab-reset": "node ./test/kiosk-tab-reset.test.mjs",
     "test:kiosk-music-now": "node ./test/kiosk-music-now.test.mjs",
     "test:kiosk-ticker-crawl": "node ./test/kiosk-ticker-crawl.test.mjs",
+    "test:kiosk-cooking-label": "node ./test/kiosk-cooking-label.test.mjs",
+    "test:kiosk-chore-columns": "node ./test/kiosk-chore-columns.test.mjs",
     "test:prompt-over-forms": "node ./test/prompt-over-forms.test.mjs",
     "test:screen-labels": "node ./test/screen-labels.test.mjs"
   },

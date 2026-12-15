@@ -228,7 +228,9 @@
     for (const e of events) if (e.title === "Family movie night") e.people = [family];
     events.sort((a, b) => a.start.localeCompare(b.start));
     const choreTitles = ["Feed the dog", "Empty dishwasher", "Make bed", "Take out recycling", "Practice reading 20 min", "Clean up toys"];
-    const chores = Array.from({ length: 13 }, (_, i) => { const p = people[i % 3]; return { id: `c${i}`, title: choreTitles[i % 6], assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: s.today, isOverdue: i === 2, points: 1, awaitingApproval: i === 4 }; });
+    // Pictures as the server would guess them (api-server lib/kidPictures.ts).
+    const choreIcons = ["pet", "dishes", "bed", "trash", "book", "tidy"];
+    const chores = Array.from({ length: 13 }, (_, i) => { const p = people[i % 3]; return { id: `c${i}`, title: choreTitles[i % 6], icon: choreIcons[i % 6], assigneeName: p[0], assigneeColor: p[1], assigneeInitials: p[2], dueDate: s.today, isOverdue: i === 2, points: 1, awaitingApproval: i === 4 }; });
     const meals = [];
     for (let dow = 0; dow < 7; dow++) for (const t of ["breakfast", "lunch", "dinner"]) if ((dow + t.length) % 4) meals.push({ id: `${dow}${t}`, dayOfWeek: dow, mealType: t, meal: t === "dinner" ? "Sheet-pan chicken fajitas with peppers" : t === "lunch" ? "Turkey wraps" : "Oatmeal & berries" });
     // window.__kioskFakeSky = "snow" (code 73) or "raining" (63) makes it snow or rain now (the falling snow and rain behind Home).
@@ -242,7 +244,7 @@
     // Points: three kids, a dozen rewards (so the rewards sheet pages), one waiting.
     const rewardTitles = ["15 min screen time", "Pick the movie", "Stay up 15 min late", "Pick dinner", "Ice cream trip", "Skip a chore", "Friend sleepover", "New book", "Trip to the trampoline park", "$5 at the toy store", "Breakfast in bed", "Choose the weekend outing"];
     const points = { kids: people.map(([name, color, initials], i) => ({ memberId: `k${i}`, name, color, initials, balance: [240, 35, 1280][i], available: [190, 35, 1280][i], waiting: i === 0 })),
-      rewards: rewardTitles.map((title, i) => ({ id: `w${i}`, title, cost: [25, 40, 50, 100, 120, 150, 300, 200, 500, 400, 75, 250][i] })).sort((a, b) => a.cost - b.cost) };
+      rewards: rewardTitles.map((title, i) => ({ id: `w${i}`, title, icon: ["game", "movie", "moon", "dinner", "treat", "star", "moon", "book", "outside", "gift", "dinner", "outside"][i], cost: [25, 40, 50, 100, 120, 150, 300, 200, 500, 400, 75, 250][i] })).sort((a, b) => a.cost - b.cost) };
     // Reward goals: the first kid is saving toward one (190 of 400), the third has enough for theirs; the second has none.
     // window.__kioskFakeGoals = "off" drops them.
     if (window.__kioskFakeGoals !== "off") {
@@ -253,9 +255,9 @@
     const kids = [people[2], people[0], people[1]].map(([name, color, initials], i) => ({ id: `k${[2, 0, 1][i]}`, name, color, initials }));
     const groceryRequests = [{ id: "g1", text: "Goldfish crackers", personName: "Emma" }, { id: "g2", text: "Strawberry yogurt tubes", personName: "Liam" }];
     const upForGrabs = [
-      { id: "u1", title: "Wash the car", points: 25, paid: false, spotsLeft: 2, takenBy: [] },
-      { id: "u2", title: "Rake the front yard", points: 40, paid: true, spotsLeft: 1, takenBy: [] },
-      { id: "u3", title: "Clean out the garage shelves", points: 30, paid: false, spotsLeft: 1, takenBy: [] },
+      { id: "u1", title: "Wash the car", icon: "outside", points: 25, paid: false, spotsLeft: 2, takenBy: [] },
+      { id: "u2", title: "Rake the front yard", icon: "outside", points: 40, paid: true, spotsLeft: 1, takenBy: [] },
+      { id: "u3", title: "Clean out the garage shelves", icon: "outside", points: 30, paid: false, spotsLeft: 1, takenBy: [] },
     ];
     // Hourly: cold, light snow around midday today, clear tomorrow.
     weather.hourly = [0, 1].flatMap(n => Array.from({ length: 24 }, (_, h) => ({

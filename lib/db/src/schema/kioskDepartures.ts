@@ -1,8 +1,11 @@
 import { boolean, date, index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp } from "drizzle-orm/pg-core";
 import { householdsTable } from "./households";
 
-/** A date with another departure time, or none ("time": null = no school). */
-export interface DepartureException { date: string; time: string | null }
+/**
+ * A date with another departure time, or none ("time": null = no school).
+ * `quick`: set by the app's one-tap "No school today" / "Late start" (api-server lib/departures.ts).
+ */
+export interface DepartureException { date: string; time: string | null; quick?: true }
 
 /**
  * School-run departures the wall screen counts down to ("Bus in 12 min").

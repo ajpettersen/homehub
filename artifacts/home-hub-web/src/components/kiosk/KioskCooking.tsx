@@ -4,6 +4,7 @@ import { ingredientView } from "@/lib/ingredients";
 import { speakOnDevice, stopSpeaking } from "@/lib/kioskAudio";
 import { useStoredSwitch } from "@/lib/stepSpeech";
 import { TimerStrip, type KioskTimer } from "./KioskTimers";
+import { cookingTimerLabel } from "./cookingTimerLabel";
 
 /**
  * Guided cooking on the wall screen: one step at a time in big type (the short,
@@ -267,7 +268,7 @@ export function KioskCooking({ mealId, mealName, timeZone, glass, timers, onStar
                           type="button"
                           aria-label={`Start ${length} timer`}
                           onClick={() => {
-                            onStartTimer(minutes, `${(recipe.meal || mealName).slice(0, 40)}: step ${step + 1}`);
+                            onStartTimer(minutes, cookingTimerLabel(recipe.meal || mealName, steps[step] ?? "", step + 1));
                             setStarted(`${minutes}-minute timer started`);
                           }}
                           className={`${control} bg-primary px-6 text-primary-foreground shadow-md shadow-primary/30`}

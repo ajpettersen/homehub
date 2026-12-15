@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, Hand, Loader2, Star, X } from "lucide-react";
+import { KidPicture } from "./KidPicture";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 import type { KioskKid } from "./KidRequests";
 import { personStyle } from "@/lib/personColors";
@@ -10,15 +11,16 @@ import { useDotLabel } from "./personDots";
 // check off like any chore (points as usual; paid ones wait for a parent).
 // The screen only takes a spot: it can't post, change or remove one.
 
-export interface KioskPosting { id: string; title: string; points: number; paid: boolean; spotsLeft: number; takenBy: string[] }
+/** `icon`: its picture (a routine icon key), missing from older servers. */
+export interface KioskPosting { id: string; title: string; points: number; paid: boolean; spotsLeft: number; takenBy: string[]; icon?: string }
 
 const PAGE = 6;
 /** A chore's row (h-20) plus the gap under it. */
 const ROW = 80 + 12;
 /** Everything around the rows: the sheet's padding, title row and Back/Next. */
 const CHROME = { compact: 40 + 68 + 72, normal: 56 + 76 + 72 };
-/** Two columns from Tailwind's `sm` width, as the grid below. */
-const TWO_COLUMNS = 640;
+/** Two columns only on a wide screen: beside its picture, a chore's name needs a column about 440 px wide (a portrait tablet has the height for one). */
+const TWO_COLUMNS = 1000;
 
 /** Chores per page: up to six, fewer when a short window can't fit three rows (nothing is cut off). */
 function usePageSize(compact: boolean): { perPage: number; cols: number } {
@@ -110,7 +112,7 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
         role="dialog"
         aria-label={title}
         onClick={event => event.stopPropagation()}
-        className={`flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-[2.25rem] bg-card shadow-2xl ${compact ? "p-5" : "p-7"}`}
+        className={`flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-[2.25rem] bg-card shadow-2xl ${compact ? "p-5" : "p-7"}`}
       >
         <div className={`flex shrink-0 items-center gap-3 ${compact ? "mb-3" : "mb-5"}`}>
           {step.kind === "who" && postings.length > 1 && (
@@ -132,7 +134,8 @@ export function UpForGrabsSheet({ postings, kids, compact, onClose, onDone }: {
             <div className="grid min-h-0 gap-3" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))` }}>
               {shown.map(posting => (
                 <button key={posting.id} type="button" onClick={() => { setError(null); setStep({ kind: "who", posting }); }}
-                  className="flex h-20 min-w-0 items-center gap-3 rounded-3xl border-2 border-border bg-background px-5 text-left active:border-primary active:bg-primary/10">
+                  className="flex h-20 min-w-0 items-center gap-3 rounded-3xl border-2 border-border bg-background px-4 text-left active:border-primary active:bg-primary/10">
+                  <KidPicture icon={posting.icon} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xl font-semibold">{posting.title}</span>
                     {posting.spotsLeft > 1 && <span className="block text-base text-muted-foreground">{posting.spotsLeft} spots left</span>}
