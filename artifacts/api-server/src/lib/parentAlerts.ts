@@ -340,9 +340,14 @@ function localDate(now: Date, zone: string): string {
   }
 }
 
-type Outcome = "sent" | "gone" | "failed" | "taken";
+type Outcome = "sent" | "gone" | "failed" | "taken" | "waiting";
+
+/** A device whose push service refused: left alone for a while rather than retried every minute. Memory only. */
+const failingDevices = new Map<number, number>();
+const FAILED_DEVICE_WAIT_MS = 15 * 60_000;
 
 export async function send(plan: PlannedAlert & { device: ParentDevice }, now: Date, zone: string): Promise<Outcome> {
+  if ((failingDevices.get(plan.device.subscriptionId) ?? 0) > now.getTime()) return "waiting";
   const deliveryId = await claimDelivery({
     dedupeKey: plan.dedupeKey,
     householdId: plan.device.householdId,
@@ -360,6 +365,7 @@ export async function send(plan: PlannedAlert & { device: ParentDevice }, now: D
       { TTL: plan.alert.ttlSeconds, urgency: plan.alert.urgent ? "high" : "normal" },
     );
     await markSent(deliveryId);
+    failingDevices.delete(plan.device.subscriptionId);
     return "sent";
   } catch (error) {
     const statusCode = typeof error === "object" && error !== null && "statusCode" in error ? Number(error.statusCode) : undefined;
@@ -369,6 +375,8 @@ export async function send(plan: PlannedAlert & { device: ParentDevice }, now: D
       return "gone";
     }
     await releaseClaim(deliveryId);
+    if (failingDevices.size > 1_000) failingDevices.clear();
+    failingDevices.set(plan.device.subscriptionId, now.getTime() + FAILED_DEVICE_WAIT_MS);
     return "failed";
   }
 }
@@ -435,8 +443,9 @@ export async function runParentAlerts(log: { info: (data: object, message: strin
         outcome: await send(plan, now, zones.get(plan.device.householdId) ?? "UTC").catch((): Outcome => "failed"),
       })));
       const counts: Record<string, number> = {};
-      for (const { kind, outcome } of outcomes) counts[`${kind}:${outcome}`] = (counts[`${kind}:${outcome}`] ?? 0) + 1;
-      log.info({ counts }, "Parent alerts");
+      // A device held back after a failure isn't news every minute.
+      for (const { kind, outcome } of outcomes) if (outcome !== "waiting") counts[`${kind}:${outcome}`] = (counts[`${kind}:${outcome}`] ?? 0) + 1;
+      if (Object.keys(counts).length > 0) log.info({ counts }, "Parent alerts");
     }
     // Doorbell and kids' pushes are only looked up for a day or two: keep a month.
     if (nowMs - lastPrune > 24 * 60 * 60_000) {
