@@ -63,14 +63,17 @@ function isBlank(form: FormState): boolean {
   return !tonight.bedtimes.length && !tonight.screenChoice && !tonight.screenNote && !tonight.food && !tonight.where && !tonight.homeAt && !tonight.notes;
 }
 
-const FIELD_BASE = "rounded-xl border border-border bg-background text-base text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30 sm:text-sm";
+const FIELD_BASE = "rounded-xl border border-border bg-background text-base text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30 sm:text-sm dark:[color-scheme:dark]";
 const FIELD = `w-full px-3 py-2.5 ${FIELD_BASE}`;
+// Textareas grow with what's typed (from their minimum to a cap, then scroll),
+// so a filled-in note from last time is never cut off mid-line.
+const TEXTAREA = `${FIELD} resize-none [field-sizing:content] max-h-48`;
 const LABEL = "mb-1.5 block text-xs font-bold uppercase tracking-wider text-muted-foreground";
 
 function Chip({ active, onClick, children, label }: { active: boolean; onClick: () => void; children: ReactNode; label?: string }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={active} aria-label={label}
-      className={`inline-flex min-h-10 items-center rounded-full border px-3.5 text-sm font-semibold transition-colors ${
+      className={`inline-flex min-h-11 items-center rounded-full sm:min-h-10 border px-3.5 text-sm font-semibold transition-colors ${
         active ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-foreground hover:bg-muted"
       }`}>
       {children}
@@ -107,7 +110,7 @@ export function SitterCheckInDialog({ data, purpose, open, busy, error, onSave, 
       <DialogContent
         data-testid="dialog-sitter-checkin"
         // Phones: a full-height sheet. Larger screens: a centred dialog.
-        className="flex flex-col gap-0 overflow-hidden p-0 max-sm:inset-0 max-sm:left-0 max-sm:top-0 max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:w-full max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 sm:max-h-[min(48rem,calc(100dvh-2rem))] sm:max-w-xl sm:p-0"
+        className="flex flex-col gap-0 overflow-hidden p-0 focus:outline-none max-sm:inset-0 max-sm:left-0 max-sm:top-0 max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:w-full max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-none max-sm:border-0 max-sm:[&>button:last-child]:top-[max(0.75rem,env(safe-area-inset-top))] sm:max-h-[min(48rem,calc(100dvh-2rem))] sm:max-w-xl sm:p-0"
         onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true }); }}
       >
         <header className="shrink-0 border-b border-border/70 px-4 pb-3 pt-[max(1rem,env(safe-area-inset-top))] pr-14 sm:px-6 sm:pt-5">
@@ -126,7 +129,7 @@ export function SitterCheckInDialog({ data, purpose, open, busy, error, onSave, 
           )}
         </header>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-6">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain scroll-py-4 px-4 py-4 sm:px-6">
           {data.kids.length > 0 && (
             <fieldset>
               <legend className={LABEL}>Bedtime tonight</legend>
@@ -173,7 +176,7 @@ export function SitterCheckInDialog({ data, purpose, open, busy, error, onSave, 
           <div>
             <label htmlFor="sitter-food" className={LABEL}>Snacks &amp; dinner</label>
             <textarea id="sitter-food" rows={2} value={form.food} maxLength={max} onChange={event => update({ food: event.target.value })}
-              placeholder="e.g. Pizza in the freezer, 425° for 15 min. Popcorn is fine." className={`${FIELD} resize-none`} />
+              placeholder="e.g. Pizza in the freezer, 425° for 15 min. Popcorn is fine." className={`${TEXTAREA} min-h-[4.75rem]`} />
           </div>
 
           <div className="grid gap-3 sm:grid-cols-[1fr_9.5rem]">
@@ -191,20 +194,20 @@ export function SitterCheckInDialog({ data, purpose, open, busy, error, onSave, 
           <div>
             <label htmlFor="sitter-notes" className={LABEL}>Anything else tonight</label>
             <textarea id="sitter-notes" rows={3} value={form.notes} maxLength={max} onChange={event => update({ notes: event.target.value })}
-              placeholder="e.g. Loose tooth, so gentle brushing. Dog goes out at 9." className={`${FIELD} resize-none`} />
+              placeholder="e.g. Loose tooth, so gentle brushing. Dog goes out at 9." className={`${TEXTAREA} min-h-[6.25rem]`} />
           </div>
         </div>
 
         <footer className="shrink-0 space-y-2 border-t border-border/70 bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pb-5">
           {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <div className="flex gap-2 sm:justify-end">
             <button type="button" disabled={busy} onClick={purpose === "turn-on" ? onSkip : onClose} data-testid="button-sitter-skip"
-              className="min-h-11 rounded-xl border border-border bg-background px-4 text-sm font-bold text-foreground hover:bg-muted disabled:opacity-60">
+              className="min-h-11 shrink-0 rounded-xl border border-border bg-background px-4 text-sm font-bold text-foreground hover:bg-muted disabled:opacity-60">
               {purpose === "turn-on" ? "Skip" : "Cancel"}
             </button>
             <button type="button" disabled={busy || (purpose === "edit" && isBlank(form) && !data.tonight)} onClick={() => onSave(formToTonight(form))}
               data-testid="button-sitter-save"
-              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground hover:opacity-90 disabled:opacity-60">
+              className="inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-center sm:flex-none text-sm font-bold text-primary-foreground hover:opacity-90 disabled:opacity-60">
               {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
               {purpose === "turn-on" ? "Save & turn on sitter mode" : "Save tonight’s notes"}
             </button>

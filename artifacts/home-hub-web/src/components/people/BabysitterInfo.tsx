@@ -189,13 +189,13 @@ export function BabysitterShowSwitch({ data, setShown, saveTonight }: {
         <p className="mt-3 text-sm text-muted-foreground">Only a parent can turn it on or off.</p>
       )}
       {data.canEdit && data.shownNow && data.tonightReady && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-muted/60 px-3 py-2.5 text-sm">
-          <Moon className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+        <div className="mt-3 flex items-start gap-x-3 rounded-xl bg-muted/60 px-3 py-2.5 text-sm">
+          <Moon className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
           <span className="min-w-0 flex-1 text-foreground">
             <span className="font-semibold">Tonight: </span>
             <span className="text-muted-foreground">{summary ?? "no notes for the sitter"}</span>
           </span>
-          <button type="button" onClick={checkIn.editTonight} data-testid="button-sitter-edit-tonight" className="min-h-9 font-bold text-primary hover:underline">
+          <button type="button" onClick={checkIn.editTonight} data-testid="button-sitter-edit-tonight" className="-my-3 min-h-11 shrink-0 px-1 font-bold text-primary hover:underline">
             {summary ? "Edit" : "Add notes"}
           </button>
         </div>
