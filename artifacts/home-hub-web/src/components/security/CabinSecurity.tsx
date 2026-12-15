@@ -151,12 +151,12 @@ export function HomeCabinSecurity({ className = "" }: { className?: string }) {
   if (!snapshot?.connected) return null;
   if (snapshot.systems.length === 0 && !snapshot.problemMessage) return null;
   return (
-    <section className={`space-y-3 ${className}`} aria-label="Security" data-testid="home-security">
+    <section className={`space-y-2 ${className}`} aria-label="Security" data-testid="home-security">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-2xl font-serif font-semibold">
-          <ShieldCheck className="h-5 w-5 text-primary" /> Security
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-foreground">
+          <ShieldCheck className="h-4 w-4 text-primary" /> Security
         </h2>
-        <Link href={settingsLink("connections", "security")} className="text-sm font-semibold text-muted-foreground hover:text-foreground">Settings</Link>
+        <Link href={settingsLink("connections", "security")} className="inline-flex min-h-10 items-center rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
       <SecurityList snapshot={snapshot} />
     </section>
