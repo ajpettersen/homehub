@@ -63,7 +63,7 @@ export function NotesTile({ size, glass, tone, board, now, onOpen, compact }: {
       size={size} glass={glass} tone={tone} icon={<StickyNote />} label={board.notes.length > 1 ? `Notes · ${board.notes.length}` : "Notes"} onClick={onOpen}
       ariaLabel={newest ? `Notes, ${board.notes.length}. Newest: ${newest.text}` : "Notes. Leave one for everyone"}
     >
-      <span className={`block truncate ${value} ${newest ? "" : "text-muted-foreground"}`}>{newest ? newest.text : "Leave a note"}</span>
+      <span className={`${size === "row" && !compact ? "line-clamp-2 break-words" : "block truncate"} ${value} ${newest ? "" : "text-muted-foreground"}`}>{newest ? newest.text : "Leave a note"}</span>
       {size === "row" && !compact && (newest
         ? <NoteByline name={newest.authorName} age={noteAge(newest.createdAt, now)} />
         : <span className="block truncate text-base text-muted-foreground">Everyone sees it here</span>)}
