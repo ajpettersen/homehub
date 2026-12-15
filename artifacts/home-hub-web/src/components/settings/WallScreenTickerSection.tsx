@@ -141,8 +141,8 @@ export function WallScreenTickerSection() {
   return (
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
-        One line across the top of the wall screen in the morning: a Bible verse for the day (World English Bible), a new
-        one each day. It shows on Home and the School morning screen until the bus leaves (noon with no bus that day), and
+        One line across the top of the wall screen in the morning: a Bible verse for the day (adapted from the public-domain
+        World English Bible, with "the LORD" for God's name), a new one each day. It shows on Home and the School morning screen until the bus leaves (noon with no bus that day), and
         steps aside while a weather alert is up.
       </p>
 
