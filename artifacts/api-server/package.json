@@ -25,6 +25,7 @@
     "test:house-projects": "node ./test/run-test.mjs house-projects.integration.ts",
     "test:maintenance-supplies": "node ./test/run-test.mjs maintenance-supplies.integration.ts",
     "test:todo-cleaners": "node ./test/run-test.mjs todo-cleaners.integration.ts",
+    "test:rental-cleaners": "node ./test/run-test.mjs rental-cleaners.integration.ts",
     "test:agent-auth": "node ./test/run-test.mjs agent-auth.test.ts",
     "test:agent-api": "node ./test/run-test.mjs agent-api.integration.ts",
     "test:store-management": "node ./test/run-test.mjs store-management.test.ts",

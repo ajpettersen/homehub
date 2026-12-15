@@ -38,6 +38,8 @@ export interface PropertyTurnovers {
   cleanings: RentalCleaning[];
   stays: Array<{ checkIn: string; checkOut: string; kind: "reserved" | "blocked" }>;
   canManage: boolean;
+  /** Mark cleanings done and tick the checklist: parents, and a cleaner for their own property. */
+  canClean?: boolean;
 }
 
 export interface UpcomingCleaning extends RentalCleaning {
