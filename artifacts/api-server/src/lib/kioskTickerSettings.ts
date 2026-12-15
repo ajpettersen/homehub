@@ -10,15 +10,16 @@ export class TickerNeedsMigration extends Error {}
 /** Postgres's "no such column": migration 0119 (verse_hours) hasn't been applied. */
 const isMissingColumn = (err: unknown) => sqlState(err) === "42703";
 
-/** The verse's stored hours (null: none picked, or before 0119). Plain SQL: the column isn't in the Drizzle table. */
+/** The verse's stored hours (null: none picked, before 0119, or unreadable). Plain SQL: the column isn't in the Drizzle table. */
 async function readVerseHours(householdId: number): Promise<number | null> {
   try {
     const result = await db.execute(sql`SELECT verse_hours FROM kiosk_ticker_settings WHERE household_id = ${householdId}`);
     const hours = (result.rows[0] as { verse_hours?: unknown } | undefined)?.verse_hours;
     return typeof hours === "number" ? hours : null;
   } catch (err) {
-    if (isMissingColumn(err) || isMissingTable(err)) return null;
-    throw err;
+    // Only the hours fall back to 3: a failed read here never turns a switched-off verse back on.
+    if (!isMissingColumn(err) && !isMissingTable(err)) console.error("Failed to read the verse's hours", sqlState(err) ?? (err as Error)?.name);
+    return null;
   }
 }
 
