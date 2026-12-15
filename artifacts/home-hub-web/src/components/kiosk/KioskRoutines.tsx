@@ -183,7 +183,6 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
   const cardHeight = compact ? CARD_HEIGHT.compact : CARD_HEIGHT.normal;
   const expandedHeight = compact ? EXPANDED_HEIGHT.compact : EXPANDED_HEIGHT.normal;
   const cols = size.width >= 1100 ? 3 : size.width >= 640 || wide ? 2 : 1;
-  const rowsFit = (height: number) => Math.max(1, Math.floor((height + GAP) / (cardHeight + GAP)));
   const roomAll = size.height - (next ? NEXT_ROW + GAP : 0);
   // The routine going now that isn't finished is open across the top with every step as a picture to tap
   // (family survey, 2026-12-15: collapsed cards hid the steps). Only when a card row still fits below it.
@@ -192,8 +191,19 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
   const expanded = current && roomAll >= expandedHeight + (list.length > 1 ? GAP + cardHeight : 0) ? current : null;
   const rest = expanded ? list.filter(routine => routine !== expanded) : list;
   const space = roomAll - (expanded ? expandedHeight + GAP : 0);
-  const allFit = rowsFit(space) * cols >= rest.length;
-  const perPage = allFit ? rest.length : rowsFit(space - PAGER - GAP) * cols;
+  const pageOf = (height: number) => {
+    const fit = (room: number) => Math.max(1, Math.floor((room + GAP) / (height + GAP)));
+    const all = fit(space) * cols >= rest.length;
+    return { all, perPage: all ? rest.length : fit(space - PAGER - GAP) * cols };
+  };
+  // Under the open routine the cards may not get a second row at full height (the landscape tablet
+  // with many routines open): the compact card then, rather than a band of empty photo above Back / Next.
+  const full = pageOf(cardHeight);
+  const tight = !compact && !full.all ? pageOf(CARD_HEIGHT.compact) : null;
+  const useTight = !!tight && (tight.all || tight.perPage > full.perPage);
+  const cardsCompact = compact || useTight;
+  const rowHeight = useTight ? CARD_HEIGHT.compact : cardHeight;
+  const { perPage } = useTight && tight ? tight : full;
   const pages = Math.max(1, Math.ceil(rest.length / Math.max(1, perPage)));
   const [page, setPage] = useState(0);
   const shownPage = Math.min(page, pages - 1);
@@ -216,8 +226,8 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
       ) : (
         <>
           {expanded && <ExpandedRoutine routine={expanded} mark={data.mark} glass={glass} compact={compact} height={expandedHeight} onOpen={() => setOpenId(expanded.id)} />}
-          <div className="grid min-h-0 content-start gap-3" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: cardHeight }}>
-            {shown.map(routine => <RoutineCard key={routine.id} routine={routine} now={now} glass={glass} compact={compact} onOpen={() => setOpenId(routine.id)} />)}
+          <div className="grid min-h-0 content-start gap-3" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: rowHeight }}>
+            {shown.map(routine => <RoutineCard key={routine.id} routine={routine} now={now} glass={glass} compact={cardsCompact} onOpen={() => setOpenId(routine.id)} />)}
           </div>
           {pages > 1 && (
             <div className="mt-auto flex shrink-0 items-center justify-between gap-3" style={{ height: PAGER }}>
@@ -255,6 +265,10 @@ function ExpandedRoutine({ routine, mark, glass, compact, height, onOpen }: {
   const fits = Math.max(1, Math.floor((width + STEP_GAP) / (tile + STEP_GAP)));
   const shown = routine.steps.length > fits ? routine.steps.slice(0, fits - 1) : routine.steps;
   const more = routine.steps.length - shown.length;
+  // A short routine's tiles widen (up to half again the full-size tile) so the row doesn't leave half the card
+  // empty, and their names get the room to finish in the lines they have.
+  const slots = shown.length + (more > 0 ? 1 : 0);
+  const tileWidth = more > 0 ? tile : Math.max(tile, Math.min(Math.round(STEP_TILE.normal * 1.5), Math.floor((width - STEP_GAP * (slots - 1)) / Math.max(1, slots))));
   return (
     <section className={`flex shrink-0 min-w-0 flex-col gap-2 overflow-hidden rounded-[1.75rem] px-5 py-3 ${glass}`} style={{ height }}
       aria-label={`${routine.kidName}, ${routine.name}: ${done} of ${routine.steps.length} done`}>
@@ -278,19 +292,19 @@ function ExpandedRoutine({ routine, mark, glass, compact, height, onOpen }: {
         {width > 0 && shown.map(step => {
           const Icon = routineIcon(step.icon);
           return (
-            <li key={step.id} className="flex shrink-0" style={{ width: tile }}>
+            <li key={step.id} className="flex shrink-0" style={{ width: tileWidth }}>
               <button type="button" onClick={() => void mark(routine.id, step.id, !step.done)} aria-pressed={step.done}
                 aria-label={`${step.text}${step.done ? ", done" : ""}`}
                 className={`relative flex w-full flex-col items-center justify-center gap-1 rounded-2xl border-2 px-1 active:scale-95 ${step.done ? "border-emerald-500/60 bg-emerald-500/10" : "border-border/70 bg-background/50"}`}>
                 <Icon className={`${compact ? "h-9 w-9" : "h-11 w-11"} ${step.done ? "text-emerald-600 dark:text-emerald-400" : "text-primary"}`} aria-hidden="true" />
-                <span className={`line-clamp-2 w-full break-words text-center text-base leading-tight ${step.done ? "text-muted-foreground line-through" : ""}`}>{step.text}</span>
+                <span className={`${compact ? "line-clamp-2" : "line-clamp-3"} w-full break-words text-center text-base leading-tight ${step.done ? "text-muted-foreground line-through" : ""}`}>{step.text}</span>
                 {step.done && <span className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white"><Check className="h-4 w-4" aria-hidden="true" /></span>}
               </button>
             </li>
           );
         })}
         {width > 0 && more > 0 && (
-          <li className="flex shrink-0" style={{ width: tile }}>
+          <li className="flex shrink-0" style={{ width: tileWidth }}>
             <button type="button" onClick={onOpen} aria-label={`${more} more steps`}
               className={`flex w-full items-center justify-center rounded-2xl bg-muted/70 text-primary active:bg-muted ${KIOSK_TEXT.button}`}>+{more}</button>
           </li>

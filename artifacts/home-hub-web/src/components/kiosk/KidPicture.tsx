@@ -9,7 +9,7 @@ const SIZES = {
   md: { box: "h-12 w-12 rounded-2xl", icon: "h-7 w-7" },
   lg: { box: "h-14 w-14 rounded-2xl", icon: "h-8 w-8" },
   /** The Rewards sheet's tiles: big enough to pick by picture alone. */
-  xl: { box: "h-20 w-20 rounded-3xl", icon: "h-12 w-12" },
+  xl: { box: "h-16 w-16 rounded-3xl", icon: "h-10 w-10" },
 } as const;
 
 export function KidPicture({ icon, size = "md", done = false, tone = "primary" }: {

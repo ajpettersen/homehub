@@ -832,21 +832,27 @@ function hhmmLabel(time: string): string {
  * leaving times by time, as many fixed rows as fit, and one quiet line about connecting a calendar.
  */
 function CalendarEmpty({ items, glass }: { items: CalendarTodayItems | null; glass: string }) {
+  // The card is as tall as its rows, so what fits is counted from the space around it (the tab's height less
+  // the card's own title, padding and footer), never from the list itself, which only grows to what it shows.
+  const [room, roomSize] = useSize<HTMLDivElement>();
+  const [card, cardSize] = useSize<HTMLElement>();
   const [ref, size] = useSize<HTMLUListElement>();
   const rows = [
     ...(items?.departures ?? []).map(departure => ({ key: `d:${departure.id}`, time: departure.time, title: departure.name, leave: true, who: null as string | null, color: null as string | null, done: false })),
     ...(items?.reminders ?? []).map(reminder => ({ key: `r:${reminder.id}`, time: reminder.time, title: reminder.title, leave: false, who: reminder.personName, color: reminder.personColor, done: reminder.doneToday })),
   ].sort((a, b) => a.time.localeCompare(b.time) || a.title.localeCompare(b.title));
-  const fits = size ? Math.max(1, Math.floor(size.height / TODAY_ROW)) : rows.length;
+  const fits = size && roomSize && cardSize ? Math.max(1, Math.floor((roomSize.height - (cardSize.height - size.height) - 2) / TODAY_ROW)) : rows.length;
   const shown = rows.length > fits ? rows.slice(0, fits - 1) : rows;
   const hidden = rows.length - shown.length;
   return (
-    <section className={`flex h-full min-h-0 flex-col rounded-[1.75rem] px-6 py-4 ${glass}`}>
-      <h2 className="flex shrink-0 items-center gap-3 text-xl font-semibold" style={{ height: 48 }}>
-        <CalendarDays className="h-6 w-6 shrink-0 text-primary" aria-hidden="true" /> Today
-      </h2>
-      {/* Always there, so its height is measured from the start (useSize measures once it's mounted). */}
-      <ul ref={ref} className="min-h-0 flex-1 overflow-hidden">
+    // As tall as its rows, up to the whole tab, so a short day leaves the photo showing instead of empty glass.
+    <div ref={room} className="flex h-full min-h-0 flex-col">
+      <section ref={card} className={`flex max-h-full min-h-0 flex-col rounded-[1.75rem] px-6 py-4 ${glass}`}>
+        <h2 className="flex shrink-0 items-center gap-3 text-xl font-semibold" style={{ height: 48 }}>
+          <CalendarDays className="h-6 w-6 shrink-0 text-primary" aria-hidden="true" /> Today
+        </h2>
+        {/* Always there, so its height is measured from the start (useSize measures once it's mounted). */}
+        <ul ref={ref} className="min-h-0 flex-1 overflow-hidden">
           {rows.length === 0 && <li className="py-2 text-xl text-muted-foreground">No reminders or leaving times today.</li>}
           {shown.map(row => (
             <li key={row.key} className={`flex items-center gap-4 border-b border-border/50 ${row.done ? "text-muted-foreground" : ""}`} style={{ height: TODAY_ROW }}>
@@ -854,7 +860,7 @@ function CalendarEmpty({ items, glass }: { items: CalendarTodayItems | null; gla
               <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${row.leave ? "bg-sky-500/15 text-sky-700 dark:text-sky-300" : "bg-primary/12 text-primary"}`} aria-hidden="true">
                 {row.leave ? <Bus className="h-5 w-5" /> : row.done ? <Check className="h-5 w-5" /> : <Bell className="h-5 w-5" />}
               </span>
-              <span className={`min-w-0 flex-1 truncate text-xl ${row.done ? "line-through" : ""}`}>{row.leave ? `Leave: ${row.title}` : row.title}</span>
+              <span className={`line-clamp-2 min-w-0 flex-1 break-words text-xl leading-7 ${row.done ? "line-through" : ""}`}>{row.leave ? `Leave: ${row.title}` : row.title}</span>
               {row.who && (
                 <span className="flex max-w-[30%] shrink-0 items-center gap-2 text-lg text-muted-foreground">
                   <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: row.color ?? "currentColor" }} aria-hidden="true" />
@@ -862,11 +868,12 @@ function CalendarEmpty({ items, glass }: { items: CalendarTodayItems | null; gla
                 </span>
               )}
             </li>
-          ))}
+            ))}
           {hidden > 0 && <li className="flex items-center text-lg text-muted-foreground" style={{ height: TODAY_ROW }}>+{hidden} more today</li>}
-      </ul>
-      <p className="mt-auto shrink-0 truncate pt-2 text-base text-muted-foreground">No calendar is connected yet. A parent can add one in the HomeHub app.</p>
-    </section>
+        </ul>
+        <p className="shrink-0 pt-2 text-base text-muted-foreground">No calendar is connected yet. A parent can add one in the HomeHub app.</p>
+      </section>
+    </div>
   );
 }
 

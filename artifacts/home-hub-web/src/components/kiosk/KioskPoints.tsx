@@ -394,7 +394,10 @@ function PickStep({ kid, rewards, onRows, onAsked }: {
             return (
               <li key={reward.id} className={`flex min-w-0 flex-col items-center gap-2 rounded-3xl border-2 px-3 py-3 ${canAsk ? "border-amber-400/60 bg-amber-50/70 dark:bg-amber-500/10" : "border-border/60 bg-background/50"}`}>
                 <KidPicture icon={reward.icon ?? "gift"} tone="amber" size="xl" />
-                <p className="w-full truncate text-center text-lg font-semibold leading-7">{reward.title}</p>
+                {/* Two lines kept for every title, so a long one wraps rather than ending in "…" and the tiles stay one height. */}
+                <div className="flex h-10 w-full shrink-0 items-center justify-center">
+                  <p className="line-clamp-2 break-words text-center text-base font-semibold leading-5">{reward.title}</p>
+                </div>
                 <div className="flex w-full min-w-0 items-center gap-2">
                   <span className="flex shrink-0 items-center gap-1 text-lg font-semibold tabular-nums" aria-label={pts(reward.cost)}>
                     <Star className="h-5 w-5 fill-amber-400 text-amber-500" aria-hidden="true" />{reward.cost.toLocaleString()}
