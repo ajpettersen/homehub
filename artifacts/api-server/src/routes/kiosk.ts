@@ -40,6 +40,8 @@ import { withRadar } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { webBuildId } from "../lib/webBuildId";
+import { getTickerSettings } from "../lib/kioskTickerSettings";
+import { pickupOn } from "../lib/kioskTomorrow";
 import { getSchoolSettings, getScreenBreakfasts, getScreenLunches, getScreenMenuWeek, recessTimesFor } from "../lib/schoolLunch";
 import { getSchoolMorningSettings, hatchWakeToday } from "../lib/schoolMorningSettings";
 import { NIGHT_DIM_DEFAULTS, getNightDim } from "../lib/kioskNightDim";
@@ -246,6 +248,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // before the bus, or the older clock time), today's earliest kids' Hatch wake-up ("HH:MM" only, never a device name) and the school
     // breakfast. Hatch and breakfast are read only on weekdays while it's on. Never takes the screen down.
     const weekday = (() => { const day = new Date(`${today}T12:00:00Z`).getUTCDay(); return day >= 1 && day <= 5; })();
+    // Garbage and recycling day (stored with the ticker's settings), for the Tomorrow tile's "garbage night".
+    const pickupSettings = getTickerSettings(scope.householdId).then(found => found.settings).catch(() => null);
     // Falling snow and rain behind Home (Settings → Wall screen → Snow and rain): one switch, on by default.
     const weatherEffects = getWeatherEffectsEnabled(scope.householdId).catch(() => true);
     // Dimming the tablet's screen under the night clock (Settings → Wall screen → Dim at night; app 11 and later).
@@ -489,6 +493,16 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         });
         return time ? [{ id: String(row.id), name: row.name, time, windowMinutes: row.windowMinutes, announce: row.announce, people }] : [];
       }).sort((a, b) => a.time.localeCompare(b.time)),
+      // Home's Tomorrow tile (3–10 PM): the first morning departure ("HH:MM", after the school calendar) and whether
+      // tomorrow is garbage day ("trash", "trash_recycling" or null). Nothing else about tomorrow is new here.
+      tomorrow: {
+        morningDeparture: departureRows.flatMap(row => {
+          const schoolTomorrow = schoolDays ? schoolDayOn(schoolDays, tomorrow).day : null;
+          const time = departureTimeWithSchool(row, tomorrow, schoolTomorrow, followsSchool(row, schoolRules));
+          return time && time < "12:00" ? [time] : [];
+        }).sort()[0] ?? null,
+        pickup: pickupOn(await pickupSettings, tomorrow),
+      },
       // Birthdays, the anniversary and holidays in the next 3 days (lib/occasions.ts):
       // first names and the occasion only; an age only on a kid's own birthday.
       occasions: await anniversary.then(found => upcomingOccasions({
