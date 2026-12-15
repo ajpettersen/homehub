@@ -223,6 +223,8 @@ export default function Kiosk() {
   // checking scores isn't sent back to Chores on every tab switch); going back
   // to Home after a while untouched resets it to Chores.
   const [kidsSection, setKidsSection] = useState<KidsSection>("chores");
+  /** Home's "+N more" opened Chores for this kid; their column is marked (KioskChoresTab.tsx). */
+  const [choreFocus, setChoreFocus] = useState<{ name: string | null; at: number } | null>(null);
   // A day Home's "+N more" asked Calendar to show (its page), or null for Calendar's own first page.
   const [calendarFocus, setCalendarFocus] = useState<string | null>(null);
   // Leaving Calendar forgets it: the tab bar opens Calendar on its usual page.
@@ -692,7 +694,7 @@ export default function Kiosk() {
             verse={verseShowing(now, verseHours((summary as unknown as { ticker?: { verseHours?: unknown } | null }).ticker)) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : []}
             glass={GLASS} wide={shape.wide} compact={shape.compact} onHome={() => selectTab("home")} wrapClock={clock => <HoldToExit>{clock}</HoldToExit>} />
         )}
-        {tab === "home" && !morningShowing && <HomeTab morningSpan={morningSpan} schoolMorningTile={morningOn && morningWindow ? { open: openMorning, line: morningTileLine(morningWindow, now) } : null} summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
+        {tab === "home" && !morningShowing && <HomeTab onOpenKid={name => { lastTouch.current = Date.now(); setChoreFocus({ name, at: Date.now() }); setKidsSection("chores"); setTab("kids"); }} morningSpan={morningSpan} schoolMorningTile={morningOn && morningWindow ? { open: openMorning, line: morningTileLine(morningWindow, now) } : null} summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}
         {tab === "calendar" && <div className="flex h-full min-h-0 flex-col gap-3">
           <CountdownStrip countdowns={summary.countdowns ?? []} glass={GLASS} />
           <div className="min-h-0 flex-1"><CalendarTab calendar={summary.calendar} today={summary.today} now={now} shape={shape} kit={{ GLASS, PagedList }} focusDay={calendarFocus} /></div>
@@ -708,6 +710,7 @@ export default function Kiosk() {
             fantasy={fantasy}
             routines={routines}
             now={now}
+            focusKid={choreFocus && Date.now() - choreFocus.at < 10_000 ? choreFocus.name : null}
           />
         )}
         {tab === "meals" && <MealsTab key={shape.wide ? "wide" : "tall"} summary={summary} wide={shape.wide} now={now} onCook={meal => setCooking({ id: meal.id, meal: meal.meal })} />}

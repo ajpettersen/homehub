@@ -71,8 +71,10 @@ interface RoutineSummary { kidName: string; kidColor?: string | null; startsAt: 
  * (kids check off from Home), oldest kid first. Whole rows only; whatever
  * doesn't fit is "+N more" in the chores title, which opens Kids.
  */
-export function HomeToday({ summary, compact, height, onOpen, choresAfter = null, waiting = 0 }: {
+export function HomeToday({ summary, compact, height, onOpen, onOpenKid, choresAfter = null, waiting = 0 }: {
   summary: KioskSummary; compact: boolean; height: number; onOpen: (tab: Tab) => void;
+  /** "+N more": Kids → Chores with the kid whose chore is first to be left off here (null: anyone's). */
+  onOpenKid?: (name: string | null) => void;
   /** Before the bus on a school day ("HH:MM"): chores wait until it has left (the summary's chores are empty then). */
   choresAfter?: string | null;
   /** Before the bus: how many of today's chores are waiting for it. */
@@ -166,7 +168,7 @@ export function HomeToday({ summary, compact, height, onOpen, choresAfter = null
             {chores.length === 0 ? (
               <span className={`normal-case tracking-normal text-foreground ${KIOSK_TEXT.meta}`}>All done 🎉</span>
             ) : hidden > 0 ? (
-              <button type="button" onClick={() => onOpen("kids")} className={`-mr-2 flex h-11 shrink-0 items-center gap-1.5 rounded-2xl px-3 normal-case tracking-normal text-primary active:bg-primary/10 ${KIOSK_TEXT.button}`}>
+              <button type="button" onClick={() => (onOpenKid ? onOpenKid(chores[shown.length]?.assigneeName ?? null) : onOpen("kids"))} className={`-mr-2 flex h-11 shrink-0 items-center gap-1.5 rounded-2xl px-3 normal-case tracking-normal text-primary active:bg-primary/10 ${KIOSK_TEXT.button}`}>
                 +{hidden} more <ChevronRight className="h-5 w-5" />
               </button>
             ) : (

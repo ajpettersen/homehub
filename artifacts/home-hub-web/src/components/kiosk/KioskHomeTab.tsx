@@ -69,12 +69,14 @@ let homeSettledOnce = false;
 /** How long a remembered tile's slot waits for its feed's first answer. */
 export const HOME_FEEDS_WAIT_MS = 10_000;
 
-export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null }: {
+export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timers, onRemoveTimer, onOpenTimer, onRefresh, music, thermostats, cameras, pending, answered, dueReminderIds, thermostatsWanted, onThermostatsShown, schoolMorningTile, morningSpan = null, onOpenKid }: {
   summary: KioskSummary; now: Date; onOpen: (tab: Tab) => void; shape: ScreenShape;
   /** While the School morning window lasts (and the view was left): its tile, in place of the School today card. */
   schoolMorningTile?: { open: () => void; line: string } | null;
   /** Today's School morning window (start and end), for the time tile; null on a day without one. */
   morningSpan?: { start: Date; end: Date } | null;
+  /** The Today card's "+N more": Kids → Chores, that kid's column marked. */
+  onOpenKid?: (name: string | null) => void;
   /** A tab or a Kids section ("kids/routines"), for the pills and the "now" strip's lines. */
   onOpenTarget: (target: string) => void;
   timers: KioskTimer[]; onRemoveTimer: (id: string) => void; onOpenTimer: (id: string) => void; onRefresh: () => void;
@@ -407,7 +409,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const forecast = showForecast && <TodayWeather parts={parts} glass={GLASS} height={forecastHeight} />;
   const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} menus={schoolMenusOn(summary.school, today)} />;
   // Across the whole width, like the tile row under it (in one-column landscape a half-width card left a hole beside it).
-  const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} choresAfter={choresWait} waiting={waitingChores} />;
+  const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} onOpenKid={onOpenKid} choresAfter={choresWait} waiting={waitingChores} />;
 
   return (
     <div className={`flex h-full flex-col ${compact ? "pt-0" : "pt-1"}`}>
