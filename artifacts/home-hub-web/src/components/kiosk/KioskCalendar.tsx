@@ -831,7 +831,7 @@ function hhmmLabel(time: string): string {
  * No calendar connected: instead of one big empty card (family survey, 2026-12-15), today's reminders and
  * leaving times by time, as many fixed rows as fit, and one quiet line about connecting a calendar.
  */
-function CalendarEmpty({ items, glass }: { items: CalendarTodayItems | null; glass: string }) {
+function CalendarEmpty({ items, glass, now }: { items: CalendarTodayItems | null; glass: string; now: Date }) {
   // The card is as tall as its rows, so what fits is counted from the space around it (the tab's height less
   // the card's own title, padding and footer), never from the list itself, which only grows to what it shows.
   const [room, roomSize] = useSize<HTMLDivElement>();
@@ -842,8 +842,16 @@ function CalendarEmpty({ items, glass }: { items: CalendarTodayItems | null; gla
     ...(items?.reminders ?? []).map(reminder => ({ key: `r:${reminder.id}`, time: reminder.time, title: reminder.title, leave: false, who: reminder.personName, color: reminder.personColor, done: reminder.doneToday })),
   ].sort((a, b) => a.time.localeCompare(b.time) || a.title.localeCompare(b.title));
   const fits = size && roomSize && cardSize ? Math.max(1, Math.floor((roomSize.height - (cardSize.height - size.height) - 2) / TODAY_ROW)) : rows.length;
-  const shown = rows.length > fits ? rows.slice(0, fits - 1) : rows;
-  const hidden = rows.length - shown.length;
+  // More than fits: start from what's still to come (the first not done at or after now), earlier ones first to go.
+  const nowTime = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const slots = Math.max(1, fits - 1);
+  const upcoming = rows.findIndex(row => row.time >= nowTime && !row.done);
+  const start = rows.length <= fits ? 0 : Math.max(0, Math.min(upcoming < 0 ? rows.length : upcoming, rows.length - slots));
+  const shown = rows.length <= fits ? rows : rows.slice(start, start + slots);
+  const earlier = rows.length <= fits ? 0 : start;
+  const later = rows.length - shown.length - earlier;
+  const hidden = earlier + later;
+  const moreLine = [earlier ? `${earlier} earlier` : "", later ? `${later} more later` : ""].filter(Boolean).join(" · ");
   return (
     // As tall as its rows, up to the whole tab, so a short day leaves the photo showing instead of empty glass.
     <div ref={room} className="flex h-full min-h-0 flex-col">
@@ -869,7 +877,7 @@ function CalendarEmpty({ items, glass }: { items: CalendarTodayItems | null; gla
               )}
             </li>
             ))}
-          {hidden > 0 && <li className="flex items-center text-lg text-muted-foreground" style={{ height: TODAY_ROW }}>+{hidden} more today</li>}
+          {hidden > 0 && <li className="flex items-center text-lg text-muted-foreground" style={{ height: TODAY_ROW }}>+{moreLine}</li>}
         </ul>
         <p className="shrink-0 pt-2 text-base text-muted-foreground">No calendar is connected yet. A parent can add one in the HomeHub app.</p>
       </section>
@@ -910,7 +918,7 @@ export function CalendarTab({ calendar, today, now, shape, kit, focusDay = null,
   const nothingYet = pending.length > 0 && calendar.events.length === 0;
 
   if (!calendar.configured) {
-    return <CalendarEmpty items={todayItems} glass={kit.GLASS} />;
+    return <CalendarEmpty items={todayItems} glass={kit.GLASS} now={now} />;
   }
 
   const go = (next: number) => { setOffset(next); setOpenDay(null); };

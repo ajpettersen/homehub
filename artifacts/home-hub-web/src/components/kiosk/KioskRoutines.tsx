@@ -229,8 +229,9 @@ export function RoutinesSection({ data, now, glass, compact, wide }: { data: Kio
           <div className="grid min-h-0 content-start gap-3" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: rowHeight }}>
             {shown.map(routine => <RoutineCard key={routine.id} routine={routine} now={now} glass={glass} compact={cardsCompact} onOpen={() => setOpenId(routine.id)} />)}
           </div>
+          {/* Under the open routine the pager follows the cards: a short page leaves photo below it, not empty glass above it. */}
           {pages > 1 && (
-            <div className="mt-auto flex shrink-0 items-center justify-between gap-3" style={{ height: PAGER }}>
+            <div className={`${expanded ? "" : "mt-auto "}flex shrink-0 items-center justify-between gap-3`} style={{ height: PAGER }}>
               <button type="button" disabled={shownPage === 0} onClick={() => setPage(shownPage - 1)} style={{ minHeight: KIOSK_TAP }}
                 className={`flex items-center gap-1 rounded-2xl px-4 ${glass} ${KIOSK_TEXT.button} disabled:opacity-40`}><ChevronLeft className="h-5 w-5" /> Back</button>
               {/* Straight on the photo: the wall screen's ON_PHOTO shadow keeps it readable on a bright picture. */}
