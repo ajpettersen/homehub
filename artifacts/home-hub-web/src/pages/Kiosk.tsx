@@ -48,7 +48,8 @@ import { isSchoolDay } from "@/components/kiosk/KioskLunch";
 import type { KioskChore, KioskSummary, Tab } from "@/components/kiosk/kioskTypes";
 import { useNow, GLASS, useScreenShape, PagedList } from "@/components/kiosk/kioskLayout";
 import { type ChoreActions, ChoreActionsContext, UNDO_SHOW_MS } from "@/components/kiosk/KioskChoreRow";
-import { Backdrop } from "@/components/kiosk/KioskBackdrop";
+import { Backdrop, backdropIsPhoto } from "@/components/kiosk/KioskBackdrop";
+import { photoGlassVars } from "@/lib/kioskGlass";
 import { TopBar } from "@/components/kiosk/KioskTopBar";
 import { ExitContext, HoldToExit } from "@/components/kiosk/KioskHoldToExit";
 import { NightClock } from "@/components/kiosk/KioskNightClock";
@@ -600,7 +601,7 @@ export default function Kiosk() {
     <DotLabels.Provider value={dotPeople}>
     <ChoreActionsContext.Provider value={choreActions}>
     <ExitContext.Provider value={onExit}>
-    <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
+    <div data-kiosk-root className={`relative isolate flex h-[100dvh] select-none flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-foreground ${isDark ? "dark" : ""}`} style={backdropIsPhoto(summary) ? photoGlassVars() as React.CSSProperties : undefined} onPointerDown={() => { touch(); unlockKioskAudio(); goFullscreen(); }} onKeyDown={touch}>
       <Backdrop summary={summary} isDay={!isDark} calm={tab !== "home"} now={now} />
       {/* Snow or rain falling behind Home's cards while it's snowing or raining now (Settings → Wall screen → Snow and rain). */}
       {tab === "home" && !morningShowing && <WeatherEffect code={summary.weather?.code} enabled={summary.weatherEffects !== false} dark={isDark} />}

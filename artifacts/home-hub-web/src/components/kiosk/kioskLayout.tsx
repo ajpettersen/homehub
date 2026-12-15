@@ -56,7 +56,10 @@ export function useNow(intervalMs: number): Date {
 /** Frosted glass over the full-screen background: white by day, dark at night. */
 // Tinted with the household theme's card and page colours.
 // Tinted with the household theme: its page colour (a pastel on the bright themes) and a border from its glow.
-export const GLASS = "border border-[hsl(var(--glow-a)/0.7)] bg-background/78 shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] backdrop-blur-2xl dark:border-white/10 dark:bg-background/60";
+// Over the household's photo the alpha and backdrop filter come from CSS variables set on the root
+// (lib/kioskGlass.ts: more see-through, with the photo squeezed into a range the text is proven to read on).
+// Without them it is the ordinary glass: 78% (60% dark) over a 40 px blur.
+export const GLASS = "border border-[hsl(var(--glow-a)/0.7)] bg-[hsl(var(--background)/var(--kiosk-glass,0.78))] shadow-[0_8px_32px_-12px_rgb(0_0_0/0.35)] [backdrop-filter:var(--kiosk-glass-filter,blur(40px))] dark:border-white/10 dark:bg-[hsl(var(--background)/var(--kiosk-glass-dark,0.6))] dark:[backdrop-filter:var(--kiosk-glass-filter-dark,blur(40px))]";
 export const ON_PHOTO = "text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.45)]";
 
 // Icon chips: the theme's own colours for the main ones, so the screen wears the theme.

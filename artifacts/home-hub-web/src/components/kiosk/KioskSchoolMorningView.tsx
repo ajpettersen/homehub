@@ -191,8 +191,8 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
           {now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "")}
         </span>,
       )}
-      {/* The reward for finishing: only once every morning routine is done. */}
-      {allDone && <SportsNewsButton glass={glass} label={wide ? "Sports news" : "News"} autoOpen={props.popupsBlocked ? null : today} />}
+      {/* Always there while Settings' Sports switch is on; opens on a tap (owner, 2026-12-15: no longer a reward, no pop-up). */}
+      <SportsNewsButton glass={glass} label={wide ? "Sports news" : "News"} />
       <button type="button" onClick={onHome} style={{ minHeight: KIOSK_TAP }} aria-label="Home: leave School morning for today"
         className={`flex shrink-0 items-center gap-2 rounded-2xl px-5 active:scale-[0.98] ${glass} ${KIOSK_TEXT.button}`}>
         <House className="h-5 w-5" /> Home

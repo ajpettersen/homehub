@@ -67,6 +67,25 @@ for (const option of APP_BACKGROUNDS.filter(option => option.hex)) {
     check(at("destructive as text"), t.destructive, option.hex);
   }
 }
+// Wall screen cards over the household's photo (src/lib/kioskGlass.ts): the photo, squeezed into a known range
+// by the backdrop filter, shows through the card. Text, muted text and primary must read on the darkest and
+// the lightest backdrop it can be.
+const { PHOTO_GLASS, backdropRange } = await import("../src/lib/kioskGlass.ts");
+const overGray = (hex, alpha, gray) => {
+  const n = parseInt(hex.slice(1), 16);
+  return `#${[(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => Math.round(v * alpha + gray * 255 * (1 - alpha)).toString(16).padStart(2, "0")).join("")}`;
+};
+for (const theme of THEMES) {
+  for (const mode of ["light", "dark"]) {
+    const t = theme[mode];
+    const glass = PHOTO_GLASS[mode];
+    for (const gray of backdropRange(glass)) {
+      const card = overGray(t.background, glass.alpha, gray);
+      for (const name of ["foreground", "mutedForeground", "primary"]) check(`${theme.name} ${mode} ${name} on a photo card (backdrop ${gray.toFixed(2)})`, t[name], card);
+    }
+  }
+}
+assert.ok(PHOTO_GLASS.light.blurPx < 40 && PHOTO_GLASS.dark.blurPx < 40 && PHOTO_GLASS.light.alpha <= 0.78, "over a photo the cards blur it far less than the ordinary glass (40 px), so the photo shows");
 assert.deepEqual(failures, [], `Too little contrast:\n${failures.join("\n")}`);
 
 assert.equal(hslTriple("#FF0000"), "0 100% 50%");
