@@ -113,7 +113,7 @@ export function SonosSpotifyCheck() {
               <Lightbulb className="h-4 w-4 shrink-0 text-muted-foreground" />
               Setup tip
             </p>
-            <Button type="button" variant="ghost" size="sm" className="-my-1 h-8" onClick={hideTip} data-testid="button-hide-sonos-tip">
+            <Button type="button" variant="ghost" size="sm" className="-my-2 h-11 sm:-my-1 sm:h-8" onClick={hideTip} data-testid="button-hide-sonos-tip">
               Hide
             </Button>
           </div>

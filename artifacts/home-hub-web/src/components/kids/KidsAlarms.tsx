@@ -103,10 +103,10 @@ function ConnectForm({ intro, submitLabel }: { intro: string; submitLabel: strin
 
   return (
     <form
-      className="mx-auto w-full max-w-md space-y-3 text-left"
+      className="w-full max-w-md space-y-3"
       onSubmit={event => { event.preventDefault(); if (!connect.isPending) connect.mutate(); }}
     >
-      <p className="text-center text-sm text-muted-foreground">{intro}</p>
+      <p className="text-sm text-muted-foreground">{intro}</p>
       <label className="block text-sm font-bold">
         Hatch email
         <input
@@ -135,12 +135,12 @@ function ConnectForm({ intro, submitLabel }: { intro: string; submitLabel: strin
       <button
         type="submit"
         disabled={connect.isPending || !email.trim() || !password}
-        className="flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 font-bold text-primary-foreground disabled:opacity-50"
+        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-primary px-5 text-sm font-bold text-primary-foreground disabled:opacity-50"
       >
         {connect.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
         {connect.isPending ? "Connecting…" : submitLabel}
       </button>
-      <p className="text-center text-xs text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         This is the same login you use in the Hatch app. HomeHub stores the password encrypted and only uses it to read your kids' alarms.
       </p>
     </form>
@@ -235,7 +235,7 @@ export function KidsAlarms() {
           <button onClick={() => void refetch()} disabled={isFetching} className="min-h-11 rounded-lg border border-destructive/30 px-3 text-xs font-bold hover:bg-destructive/10 disabled:opacity-50">Retry</button>
         </div>
         {askToSignIn && data.canManage && data.source === "app" && (
-          <Link href={HATCH_SETTINGS} className="inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-sm font-semibold text-primary hover:underline">
+          <Link href={HATCH_SETTINGS} className="inline-flex min-h-11 items-center gap-1 rounded-xl text-sm font-semibold text-primary hover:underline">
             Sign in to Hatch again in Settings <ChevronRight className="h-4 w-4" aria-hidden />
           </Link>
         )}

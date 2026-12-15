@@ -492,7 +492,7 @@ function Meals() {
           {/* Your stores and their aisle order: they live here, not in Settings. */}
           <div className="mt-10"><TabSection id="stores" /></div>
           <Link href="/kitchen-setup" data-testid="link-kitchen-setup"
-            className="mt-3 inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-primary hover:underline">
+            className="mt-3 inline-flex min-h-11 items-center gap-1.5 rounded-xl text-sm font-semibold text-primary hover:underline">
             <Sparkles className="h-4 w-4" aria-hidden /> Meal &amp; shopping setup: what you buy where, and how you plan
           </Link>
         </div>
