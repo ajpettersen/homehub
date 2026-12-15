@@ -12,7 +12,7 @@ import { localNow, wearAdvice, wearReply } from "../lib/weatherWear";
 import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getWeatherAlerts, weatherAlertsReply } from "../lib/weatherAlerts";
-import { getVoiceSettings } from "../lib/kioskVoiceSettings";
+import { getVoiceSettings, voiceMayShareStays } from "../lib/kioskVoiceSettings";
 import { getColoringSettings } from "../lib/coloringPages";
 import { holdLookup, takeLookup, type CommandBody } from "../lib/voiceLookupWait";
 import { LOOKUP_FILLER, cleanWebQuestion, runWebLookup, WEB_LOOKUP_TIMEOUT_MS, type WebLookupClient } from "../lib/voiceWebLookup";
@@ -47,6 +47,10 @@ import {
   describeDuration,
   dateReply,
   GROCERY_WHO_REPLY,
+  GUESTS_OFF_REPLY,
+  NOT_UNDERSTOOD_REPLY,
+  isGuestArrivalQuestion,
+  notUnderstoodReply,
   groceryAskReply,
   pickAsker,
   stripWakeName,
@@ -1435,10 +1439,19 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const cameras: VoiceCamera[] = await wallScreenCameras(scope.householdId).then(list => list.map(camera => ({
       key: camera.key, name: cameraLabel(camera), otherNames: camera.spokenName ? [camera.name] : [], kind: camera.kind,
     }))).catch(() => []);
-    const matched = parseVoiceCommand(plain, {
+    let matched = parseVoiceCommand(plain, {
       localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name),
       cameras, lastCameraKey: lastCameraShown(scope.householdId),
     });
+    // Rental guests' dates, when a parent switched them off for the screen: a fixed answer,
+    // never the AI (which also gets "can't share" from its cabin_stays read).
+    // Only on a fresh turn, and only over "didn't understand" or a read: never over a real
+    // command, and a follow-up (maybe the TV) stays quiet; its AI read is gated anyway.
+    if (!followUp && (matched.type === "not_understood" || matched.type === "read") && isGuestArrivalQuestion(normalizeTranscript(plain))) {
+      if (!(await voiceMayShareStays(scope.householdId))) matched = { type: "refused", reply: GUESTS_OFF_REPLY };
+    }
+    // The short "didn't catch that", with one example only for a question.
+    if (matched.type === "not_understood" && matched.reply === NOT_UNDERSTOOD_REPLY) matched = { ...matched, reply: notUnderstoodReply(plain) };
 
     const aiWanted = voiceNeedsAi(matched, plain);
     if (aiWanted && takeVoiceSlot(AI_LIMITS, scope.householdId)) {
