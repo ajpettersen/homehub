@@ -46,7 +46,8 @@ export function useKioskBabysitter(active: boolean): KioskBabysitter {
         if (response.ok) {
           const body = await response.json() as KioskBabysitter;
           if (!cancelled && typeof body.on === "boolean") { setData(body.on ? body : OFF); ok = true; }
-        } else if (response.status === 401 && !cancelled) {
+        } else if (response.status >= 400 && response.status < 500 && !cancelled) {
+          // Refused (un-paired, or no longer a home screen): show nothing. A 5xx or no network keeps what it had.
           setData(OFF);
         }
       } catch {
