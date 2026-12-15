@@ -10,15 +10,19 @@ import { fileURLToPath } from "node:url";
 import pino from "pino";
 import type { Request, Response } from "express";
 import {
+  AGENT_AI_LIMITS,
   AGENT_DENY_LIST,
   AGENT_KEY_MIN_LENGTH,
   AGENT_LIMITS,
+  agentAiAllowed,
   agentDenyRule,
   agentKeyLocked,
   agentKeyMatches,
   agentRequestAllowed,
   bearerToken,
   createAgentKeyAuth,
+  denyRuleMatches,
+  isPaidAiRequest,
   readAgentConfig,
   recordAgentKeyFailure,
   resetAgentLimits,
@@ -69,27 +73,22 @@ assert.equal(bearerToken("Bearer a b"), null);
 assert.equal(bearerToken(`Bearer ${"x".repeat(513)}`), null);
 
 // --- The deny list --------------------------------------------------------------
+// The owner gave the key his own access (2026-12-15). Kept: signing in or out,
+// sessions and passwords, and the wall screen's pairing, routes and exit PIN.
 const denied = (method: string, url: string) => agentDenyRule(method, url) !== null;
 for (const [method, url] of [
-  ["POST", "/auth/change-password"], ["POST", "/auth/sign-in"], ["GET", "/auth/session"],
-  ["POST", "/auth/password-setup/complete"],
-  ["PUT", "/admin/users/user_1"], ["POST", "/admin/users/user_1/password-link"], ["GET", "/admin/users"],
-  ["PUT", "/admin/join-requests/4"], ["POST", "/admin/family-members/merge-adults"],
-  ["POST", "/me/household-invites"], ["POST", "/me/join-request"], ["PATCH", "/me/family-profile"],
-  ["POST", "/onboarding"],
-  ["GET", "/kiosk/summary"], ["POST", "/kiosk/pair"], ["POST", "/kiosk/exit-pin"],
-  ["POST", "/household/kiosk-pair"], ["PUT", "/household/kiosk-exit-pin"], ["DELETE", "/household/kiosk-exit-pin"],
+  ["POST", "/auth/change-password"], ["POST", "/auth/sign-in"], ["POST", "/auth/sign-out"], ["POST", "/auth/sign-up"],
+  ["GET", "/auth/session"], ["POST", "/auth/password-setup/complete"], ["POST", "/auth/password-setup/validate"],
+  ["POST", "/admin/users/user_1/password-link"], ["POST", "/admin/users/hh_owner/password-link/"],
+  ["POST", "/admin/users/a%2Fb/password-link"],
+  ["GET", "/kiosk/summary"], ["POST", "/kiosk/pair"], ["POST", "/kiosk/exit-pin"], ["POST", "/kiosk/stars"],
+  ["POST", "/household/kiosk-pair"], ["GET", "/household/kiosk-exit-pin"], ["PUT", "/household/kiosk-exit-pin"],
+  ["DELETE", "/household/kiosk-exit-pin"],
   ["DELETE", "/household/kiosk-screens/abc"], ["PATCH", "/household/kiosk-screens/abc"],
-  ["POST", "/household/members/merge"], ["PUT", "/family-members/2"], ["DELETE", "/family-members/2"],
-  ["POST", "/spotify/player/token"], ["POST", "/sonos-relay"], ["POST", "/relay/pair"],
-  ["POST", "/ring/connection"], ["DELETE", "/spotify/connection"], ["POST", "/fantasy/account/sign-in"],
   // However it's spelled, it's the same route to Express.
   ["GET", "/KIOSK/summary"], ["GET", "/kiosk/summary/"], ["GET", "//kiosk//summary"],
-  ["GET", "/%6Biosk/summary"], ["POST", "/Auth/Change-Password/"], ["POST", "/spotify/player/token?x=1"],
-  ["HEAD", "/auth/session"], ["GET", "/%E0%A4%A"],
-  ["POST", "/ring/view"], ["POST", "/ring/still"], ["PUT", "/ring/cameras/abc"], ["PUT", "/ring/wall-settings"], ["GET", "/ring/events"],
-  ["POST", "/thermostats/change"], ["POST", "/ai/chat"], ["GET", "/ai/memories"], ["POST", "/ai/workout-week-plan"],
-  ["DELETE", "/properties/2"], ["GET", "/babysitter"], ["PUT", "/babysitter"],
+  ["GET", "/%6Biosk/summary"], ["POST", "/Auth/Change-Password/"], ["POST", "/auth/sign-out?x=1"],
+  ["HEAD", "/auth/session"], ["GET", "/%E0%A4%A"], ["POST", "/Admin/Users/X/Password-Link"],
 ]) {
   assert.ok(denied(method, url), `${method} ${url} should be refused`);
 }
@@ -99,13 +98,27 @@ for (const [method, url] of [
   ["DELETE", "/todo-items/9"], ["GET", "/agent/changes"], ["GET", "/spotify/player"],
   ["GET", "/household/members/merge-preview"], ["GET", "/kiosk-ish"], ["GET", "/authors"],
   ["GET", "/properties"], ["PUT", "/properties/2"], ["GET", "/thermostats"], ["GET", "/aisles"],
+  // Opened 2026-12-15.
+  ["POST", "/ring/view"], ["POST", "/ring/still"], ["PUT", "/ring/cameras/abc"], ["GET", "/ring/events"],
+  ["POST", "/ring/connection"], ["POST", "/thermostats/change"], ["POST", "/ai/chat"], ["GET", "/ai/memories"],
+  ["POST", "/ai/workout-week-plan"], ["DELETE", "/properties/2"], ["GET", "/babysitter"], ["PUT", "/babysitter"],
+  ["PUT", "/admin/users/user_1"], ["GET", "/admin/users"], ["PUT", "/admin/join-requests/4"],
+  ["POST", "/admin/users/user_1/new-parent"], ["POST", "/admin/family-members/merge-adults"],
+  ["POST", "/me/household-invites"], ["POST", "/me/join-request"], ["PATCH", "/me/family-profile"],
+  ["POST", "/onboarding"], ["POST", "/household/members/merge"], ["PUT", "/family-members/2"],
+  ["DELETE", "/family-members/2"], ["POST", "/spotify/player/token"], ["POST", "/sonos-relay"],
+  ["DELETE", "/spotify/connection"], ["POST", "/fantasy/account/sign-in"], ["PUT", "/household/wake-voices/2"],
+  ["GET", "/workout-health"], ["PUT", "/workout-reminder"], ["POST", "/workout-reminders/3/answer"],
+  ["PUT", "/parent-alerts"], ["POST", "/web-push/subscriptions"], ["POST", "/push-tokens"],
+  ["GET", "/household/kiosk-screens"], ["PUT", "/household/kiosk-voice"], ["GET", "/admin/users/x/password-links"],
 ]) {
   assert.ok(!denied(method, url), `${method} ${url} should be allowed`);
 }
 
 // Every route in src/routes that's about sign-in, access, the wall screen or
 // tokens must be refused, or be listed here on purpose with why it's fine.
-const SENSITIVE = /auth|admin|invite|join|password|credential|session|pin|pair|token|role|relay|merge|approv|onboard|account|sign|login|connection|^\/kiosk|kiosk-(pair|exit|screen)|member|setup|push|^\/me(\/|$)/i;
+const SENSITIVE = /auth|admin|invite|join|password|credential|session|pin|pair|token|role|relay|merge|approv|onboard|account|sign|login|connection|^\/kiosk|kiosk-(pair|exit|screen)|member|setup|push|^\/me(\/|$)|^\/ai(\/|$)|^\/ring|thermostats\/change|babysitter|wake-voices|workout-(health|reminder)|parent-alerts|^\/properties\/:id$/i;
+const OWNER = "allowed: owner gave Harper owner access 2026-12-15";
 const ALLOWED_SENSITIVE: Record<string, string> = {
   "GET /me": "who the key is (read only)",
   "GET /family-members": "member ids for workouts (read only)",
@@ -122,6 +135,11 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "GET /fantasy/account/leagues": "read only",
   "GET /sonos-relay": "read only list; pairing codes are only made by POST",
   "GET /web-push/public-key": "a public key",
+  "PUT /properties/:id": "editing a home, allowed since the key began (only DELETE was opened 2026-12-15)",
+  "GET /household/kiosk-screens": "read only list of paired screens; changing or removing one is denied",
+  "POST /relay/pair": "the Sonos relay device's own Bearer token: the key's middleware never handles /relay",
+  "POST /relay/poll": "the Sonos relay device's own Bearer token",
+  "POST /relay/state": "the Sonos relay device's own Bearer token",
   "GET /workout-sessions": "workouts", "GET /workout-sessions/overdue": "workouts",
   "POST /workout-sessions": "workouts", "POST /workout-sessions/:id/complete": "workouts",
   "POST /workout-sessions/:id/status": "workouts", "POST /workout-sessions/:id/reschedule": "workouts",
@@ -146,6 +164,14 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "PUT /household/kiosk-calendar-sorting/events/:key": "wall screen settings",
   "POST /maintenance-supplies/:id/shopping-list": "maintenance supplies",
 };
+// Opened 2026-12-15: everything that was on the deny list before and isn't kept.
+const OPENED = [
+  /^\/admin\/(?!users\/[^/]+\/password-link$)/, /^\/me\//, /^\/onboarding$/, /^\/household\/wake-voices/,
+  /^\/household\/members\/merge$/, /^\/family-members/, /^\/sonos-relay/, /^\/spotify\/player\/token$/,
+  /^\/push-tokens/, /^\/web-push/, /\/connection(\/|$)/, /^\/fantasy\/account/, /^\/ring/,
+  /^\/thermostats\/change$/, /^\/ai(\/|$)/, /^\/properties\/:id$/, /^\/babysitter/, /^\/workout-health$/,
+  /^\/workout-reminders?(\/|$)/, /^\/parent-alerts$/,
+];
 const routesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/routes");
 const routes = new Set<string>();
 for (const file of readdirSync(routesDir).filter(name => name.endsWith(".ts"))) {
@@ -158,32 +184,42 @@ for (const file of readdirSync(routesDir).filter(name => name.endsWith(".ts"))) 
   }
 }
 assert.ok(routes.size > 300, `found only ${routes.size} routes`);
+const classified: Record<string, string> = {};
 let sensitiveSeen = 0;
+let openedSeen = 0;
 for (const name of routes) {
   const [method, route] = name.split(" ");
   if (method === "ALL") assert.fail(`${name}: router.all isn't classified`);
   if (!SENSITIVE.test(route)) continue;
   sensitiveSeen += 1;
-  if (ALLOWED_SENSITIVE[name]) {
-    assert.ok(!denied(method, route.replace(/:[A-Za-z]+/g, "x")), `${name} is listed as allowed but the deny list refuses it`);
+  const probe = route.replace(/:[A-Za-z]+/g, "x");
+  const why = ALLOWED_SENSITIVE[name] ?? (OPENED.some(re => re.test(route)) ? OWNER : undefined);
+  if (why) {
+    if (why === OWNER) openedSeen += 1;
+    classified[name] = why;
+    assert.ok(!denied(method, probe), `${name} is listed as allowed but the deny list refuses it`);
     continue;
   }
-  assert.ok(denied(method, route.replace(/:[A-Za-z]+/g, "x")),
+  assert.ok(denied(method, probe),
     `${name} looks like sign-in, access, the wall screen or a token. Add it to AGENT_DENY_LIST in lib/agentAuth.ts, or to ALLOWED_SENSITIVE here with why the key may use it.`);
+  classified[name] = "denied";
 }
-assert.ok(sensitiveSeen > 60, `only ${sensitiveSeen} sensitive routes`);
-// Every wall-screen route is refused, by name.
+assert.ok(sensitiveSeen > 100, `only ${sensitiveSeen} sensitive routes`);
+assert.ok(openedSeen > 60, `only ${openedSeen} routes opened for the owner's access`);
+if (process.env.AGENT_AUTH_LIST === "1") {
+  for (const name of Object.keys(classified).sort()) console.log(`${classified[name] === "denied" ? "DENIED " : "allowed"}  ${name}  (${classified[name]})`);
+}
+// Every wall-screen route is refused, by name, and so is every sign-in route.
 for (const name of routes) {
   const [method, route] = name.split(" ");
-  if (route.startsWith("/kiosk")) assert.ok(denied(method, route), name);
+  if (route.startsWith("/kiosk") || route.startsWith("/auth/")) assert.ok(denied(method, route), name);
+  if (route.endsWith("/password-link")) assert.ok(denied(method, route.replace(/:[A-Za-z]+/g, "x")), name);
 }
 // Each deny rule still matches at least one real route (none left stale).
 for (const rule of AGENT_DENY_LIST) {
   const hit = [...routes].some(name => {
     const [method, route] = name.split(" ");
-    const clean = route.toLowerCase();
-    return (clean === rule.path || (rule.prefix === true && clean.startsWith(`${rule.path}/`)))
-      && (!rule.methods || rule.methods.includes(method));
+    return denyRuleMatches(rule, method, route.toLowerCase().replace(/:[a-z]+/g, "x"));
   });
   assert.ok(hit, `deny rule ${rule.path} matches no route`);
 }
@@ -193,6 +229,17 @@ for (const name of documentedRoutes()) {
   assert.ok(routes.has(name), `/api/agent/docs lists ${name}, which no router has`);
   const [method, route] = name.split(" ");
   assert.ok(!denied(method, route.replace(/:[A-Za-z]+/g, "x")), `/api/agent/docs lists ${name}, which the key can't use`);
+}
+
+// Paid AI calls: every POST under /ai, and only those.
+assert.equal(isPaidAiRequest("POST", "/ai/chat"), true);
+assert.equal(isPaidAiRequest("POST", "/ai/workout-week-plan"), true);
+assert.equal(isPaidAiRequest("GET", "/ai/chat/history"), false);
+assert.equal(isPaidAiRequest("DELETE", "/ai/memories/3"), false);
+assert.equal(isPaidAiRequest("POST", "/aisles"), false);
+for (const name of routes) {
+  const [method, route] = name.split(" ");
+  if (route.startsWith("/ai/") && method === "POST") assert.ok(isPaidAiRequest(method, route), name);
 }
 
 // --- Limits -----------------------------------------------------------------------
@@ -207,6 +254,16 @@ resetAgentLimits();
 for (let i = 0; i < AGENT_LIMITS.perMinute; i += 1) assert.equal(agentRequestAllowed(t0), true);
 assert.equal(agentRequestAllowed(t0), false, "120 a minute");
 assert.equal(agentRequestAllowed(t0 + 60_000), true, "the next minute");
+resetAgentLimits();
+for (let i = 0; i < AGENT_AI_LIMITS.perMinute; i += 1) assert.equal(agentAiAllowed(t0), true);
+assert.equal(agentAiAllowed(t0), false, "6 paid AI calls a minute");
+let at = t0;
+for (let used = AGENT_AI_LIMITS.perMinute; used < AGENT_AI_LIMITS.perDay; used += 1) {
+  if ((used % AGENT_AI_LIMITS.perMinute) === 0) at += 60_000;
+  assert.equal(agentAiAllowed(at), true);
+}
+assert.equal(agentAiAllowed(at + 60_000), false, "60 paid AI calls a day");
+assert.equal(agentAiAllowed(t0 + 24 * 60 * 60_000 + 1), true, "the next day");
 resetAgentLimits();
 
 // --- The middleware -------------------------------------------------------------
@@ -276,6 +333,19 @@ assert.equal(result.passed, false);
 assert.equal(result.res.statusCode, 403);
 result = await run(on, "GET", "/Kiosk/Summary/", `Bearer ${KEY}`);
 assert.equal(result.res.statusCode, 403);
+result = await run(on, "POST", "/admin/users/user_owner/password-link", `Bearer ${KEY}`);
+assert.equal(result.res.statusCode, 403, "no password link for anyone, the owner included");
+result = await run(on, "POST", "/ring/view", `Bearer ${KEY}`);
+assert.equal(result.passed, true, "cameras: opened 2026-12-15");
+// Paid AI calls stop at the key's own budget; reads under /ai don't count.
+resetAgentLimits();
+for (let i = 0; i < AGENT_AI_LIMITS.perMinute; i += 1) assert.equal((await run(on, "POST", "/ai/chat", `Bearer ${KEY}`)).passed, true);
+result = await run(on, "POST", "/ai/chat", `Bearer ${KEY}`);
+assert.equal(result.res.statusCode, 429);
+assert.equal(result.res.headers["Retry-After"], "60");
+assert.equal((await run(on, "GET", "/ai/chat/history", `Bearer ${KEY}`)).passed, true);
+assert.equal((await run(on, "POST", "/ai/chat")).passed, true, "the owner's own cookie isn't limited by the key's budget");
+resetAgentLimits();
 
 // One log line per key request: method, route pattern, status. Never the key.
 for (const entry of [result, await run(on, "GET", "/workouts", `Bearer ${KEY}`), await run(on, "GET", "/x", `Bearer ${KEY}nope`)]) {

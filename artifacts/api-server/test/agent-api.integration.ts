@@ -128,19 +128,37 @@ try {
   // --- Sign-in --------------------------------------------------------------------
   ok(await call("GET", "/workouts", undefined, "none"), 401, "no sign-in");
   ok(await call("GET", "/workouts", undefined, "Bearer not-the-key"), 401, "wrong key");
-  ok(await call("GET", "/workouts", undefined, `Bearer ${KEY.slice(0, -1)}0`), 401, "almost the key");
+  ok(await call("GET", "/workouts", undefined, `Bearer ${KEY.slice(0, -1)}${KEY.endsWith("0") ? "1" : "0"}`), 401, "almost the key");
   ok(await call("GET", "/workouts", undefined, "cookie"), 200, "cookie sign-in unchanged");
   ok(await call("GET", "/agent/docs", undefined, "cookie"), 401, "docs need the key, not a cookie");
   const docs = ok(await call("GET", "/agent/docs"), 200, "docs");
   assert.ok(docs.areas.length >= 6);
+  // Kept from the key (2026-12-15): sign-in, sessions, passwords, the wall screen.
+  const KEY_REFUSAL = "The API key can't do that. Use the HomeHub app.";
   for (const [method, url] of [
-    ["POST", "/auth/change-password"], ["GET", "/kiosk/summary"], ["POST", "/spotify/player/token"],
-    ["PUT", "/admin/users/user_emily"], ["POST", "/me/household-invites"], ["POST", "/household/kiosk-pair"],
-    ["PUT", "/household/kiosk-exit-pin"], ["DELETE", "/family-members/2"], ["GET", "/KIOSK/summary/"],
-    ["POST", "/ring/view"], ["POST", "/thermostats/change"], ["POST", "/ai/chat"], ["DELETE", "/properties/2"], ["GET", "/babysitter"],
+    ["POST", "/auth/change-password"], ["POST", "/auth/sign-out"], ["GET", "/auth/session"],
+    ["POST", "/admin/users/user_owner/password-link"], ["POST", "/admin/users/user_emily/password-link"],
+    ["GET", "/kiosk/summary"], ["GET", "/KIOSK/summary/"], ["POST", "/household/kiosk-pair"],
+    ["PUT", "/household/kiosk-exit-pin"], ["GET", "/household/kiosk-exit-pin"], ["DELETE", "/household/kiosk-screens/abc"],
   ]) {
-    ok(await call(method, url, method === "GET" ? undefined : {}), 403, `${method} ${url} with the key`);
+    const refused = ok(await call(method, url, method === "GET" ? undefined : {}), 403, `${method} ${url} with the key`);
+    assert.equal(refused.error, KEY_REFUSAL);
   }
+  // Opened: the key gets what the owner's own sign-in gets (bodies are empty, so
+  // nothing here changes anything or calls a paid service).
+  for (const [method, url] of [
+    ["GET", "/admin/users"], ["GET", "/admin/join-requests"], ["GET", "/me/household-invites"],
+    ["DELETE", "/family-members/2"], ["GET", "/babysitter"], ["GET", "/ai/memories"], ["POST", "/ai/chat"],
+    ["POST", "/thermostats/change"], ["GET", "/workout-health"], ["GET", "/parent-alerts"], ["GET", "/ring/events"],
+    ["GET", "/household/wake-voices"], ["GET", "/household/kiosk-screens"],
+  ]) {
+    const body = method === "GET" || method === "DELETE" ? undefined : {};
+    const asKey = await call(method, url, body);
+    const asOwner = await call(method, url, body, "cookie");
+    assert.notEqual(asKey.body?.error, KEY_REFUSAL, `${method} ${url} is open to the key`);
+    assert.equal(asKey.status, asOwner.status, `${method} ${url}: the key ${asKey.status}, the owner ${asOwner.status}`);
+  }
+  resetAgentLimits();
   // The key is ignored for nobody: a wrong key with a good cookie is still refused.
   const both = await fetch(`${base}/workouts`, { headers: { authorization: "Bearer wrong", cookie: `homehub_session=${cookieToken}` } });
   assert.equal(both.status, 401);
