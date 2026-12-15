@@ -35,6 +35,8 @@
     "test:kiosk-frame": "node ./test/kiosk-frame.test.mjs",
     "test:kiosk-departures": "node ./test/kiosk-departures.test.mjs",
     "test:kiosk-popups": "node ./test/kiosk-popups.test.mjs",
+    "test:kiosk-time-tile": "node ./test/kiosk-time-tile.test.mjs",
+    "test:kiosk-version-reload": "node ./test/kiosk-version-reload.test.mjs",
     "test:kiosk-forecast": "node ./test/kiosk-forecast.test.mjs",
     "test:kiosk-school-morning": "node ./test/kiosk-school-morning.test.mjs",
     "test:kiosk-school-morning-view": "node ./test/kiosk-school-morning-view.test.mjs",
