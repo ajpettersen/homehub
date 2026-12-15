@@ -236,7 +236,7 @@ export function FamilyPhotoDialog({ open, onOpenChange, members, forMember = nul
                         return (
                           <button key={member.id} type="button" role="radio" aria-checked={selected}
                             onClick={() => pick(index, selected ? null : member.id)}
-                            className={`inline-flex min-h-10 items-center gap-1.5 rounded-full border py-1 pl-1 pr-3 text-sm font-semibold transition-colors ${selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"}`}>
+                            className={`inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-full border py-1 pl-1 pr-3 text-left text-sm font-semibold transition-colors ${selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"}`}>
                             <PersonAvatar memberId={member.id} name={member.name} color={member.color} className="h-7 w-7 text-xs font-bold" decorative />
                             {forMember ? `This is ${member.name}` : member.name}
                           </button>
@@ -261,7 +261,9 @@ export function FamilyPhotoDialog({ open, onOpenChange, members, forMember = nul
             {error && <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">{error}</p>}
 
             {editing === null && (
-              <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:items-center">
+              // Sticks to the dialog's bottom edge while the face list scrolls, so Save is
+              // always in reach (five faces run well past a phone or a 720 px laptop).
+              <div className="sticky -bottom-4 z-10 -mx-4 flex flex-col-reverse gap-2 border-t border-border bg-background px-4 pb-4 pt-4 sm:-bottom-6 sm:-mx-6 sm:flex-row sm:items-center sm:px-6 sm:pb-6">
                 <div className="flex gap-2">
                   <button type="button" onClick={() => setAdding(value => !value)} disabled={step === "saving"} aria-pressed={adding}
                     className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-sm font-semibold sm:flex-none ${adding ? "border-primary bg-primary/10 text-primary" : "border-border hover:bg-muted"}`}>
@@ -325,14 +327,19 @@ function FaceMarks({ photo, faces, editing, adding, onPick }: {
     <div ref={ref} className={adding ? "pointer-events-none" : ""}>
       {frame && faces.map((face, index) => (
         <button key={index} type="button" onClick={() => onPick(index)} aria-label={`Adjust face ${index + 1}`}
-          className={`absolute rounded-full border-2 shadow-[0_0_0_1px_rgba(0,0,0,0.45)] transition-colors ${editing === index ? "border-primary bg-primary/10" : "border-white hover:bg-white/10"}`}
+          className={`absolute rounded-full transition-[border-color,opacity,box-shadow] ${
+            editing === index
+              // A thick primary ring with a white halo, so it reads on any photo in light or dark.
+              ? "z-10 border-[3px] border-primary shadow-[0_0_0_2px_#fff,0_0_0_3px_rgba(0,0,0,0.45)]"
+              : `border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.45)] hover:bg-white/10 ${editing !== null ? "opacity-60 hover:opacity-100" : ""}`
+          }`}
           style={{
             left: frame.left + (face.crop.x / photo.width) * frame.width,
             top: frame.top + (face.crop.y / photo.height) * frame.height,
             width: (face.crop.size / photo.width) * frame.width,
             height: (face.crop.size / photo.height) * frame.height,
           }}>
-          <span className="absolute -left-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-foreground text-[11px] font-bold text-background">{index + 1}</span>
+          <span className={`absolute -left-1 -top-1 flex items-center justify-center rounded-full font-bold ${editing === index ? "h-6 w-6 bg-primary text-xs text-primary-foreground ring-2 ring-white" : "h-5 w-5 bg-foreground text-[11px] text-background"}`}>{index + 1}</span>
         </button>
       ))}
     </div>
@@ -367,7 +374,7 @@ function CropEditor({ photo, face, onChange, onDone }: {
   return (
     <div className="flex flex-col items-center gap-4 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-center sm:justify-center sm:gap-8">
       <div
-        className="relative h-48 w-48 shrink-0 cursor-grab touch-none select-none overflow-hidden rounded-full ring-4 ring-primary/30 active:cursor-grabbing"
+        className="relative h-40 w-40 shrink-0 cursor-grab sm:h-48 sm:w-48 touch-none select-none overflow-hidden rounded-full ring-4 ring-primary/30 active:cursor-grabbing"
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={stop} onPointerCancel={stop}
         onWheel={event => zoom(event.deltaY > 0 ? 1.08 : 1 / 1.08)}
         role="img" aria-label="The round photo as it will look"
@@ -376,20 +383,22 @@ function CropEditor({ photo, face, onChange, onDone }: {
       </div>
       <div className="flex flex-col items-center gap-3">
         <p className="text-sm text-muted-foreground">Drag the photo, or use the buttons.</p>
-        <div className="grid grid-cols-3 gap-1.5">
-          <span />
-          <button type="button" className={iconButton} onClick={() => nudge(0, -0.06)} aria-label="Move up"><ArrowUp className="h-4 w-4" /></button>
-          <span />
-          <button type="button" className={iconButton} onClick={() => nudge(-0.06, 0)} aria-label="Move left"><ArrowLeft className="h-4 w-4" /></button>
-          <span />
-          <button type="button" className={iconButton} onClick={() => nudge(0.06, 0)} aria-label="Move right"><ArrowRight className="h-4 w-4" /></button>
-          <span />
-          <button type="button" className={iconButton} onClick={() => nudge(0, 0.06)} aria-label="Move down"><ArrowDown className="h-4 w-4" /></button>
-          <span />
-        </div>
-        <div className="flex gap-1.5">
-          <button type="button" className={iconButton} onClick={() => zoom(1 / 1.15)} aria-label="Zoom in"><ZoomIn className="h-4 w-4" /></button>
-          <button type="button" className={iconButton} onClick={() => zoom(1.15)} aria-label="Zoom out"><ZoomOut className="h-4 w-4" /></button>
+        <div className="flex items-center gap-4">
+          <div className="grid grid-cols-3 gap-1.5">
+            <span />
+            <button type="button" className={iconButton} onClick={() => nudge(0, -0.06)} aria-label="Move up"><ArrowUp className="h-4 w-4" /></button>
+            <span />
+            <button type="button" className={iconButton} onClick={() => nudge(-0.06, 0)} aria-label="Move left"><ArrowLeft className="h-4 w-4" /></button>
+            <span />
+            <button type="button" className={iconButton} onClick={() => nudge(0.06, 0)} aria-label="Move right"><ArrowRight className="h-4 w-4" /></button>
+            <span />
+            <button type="button" className={iconButton} onClick={() => nudge(0, 0.06)} aria-label="Move down"><ArrowDown className="h-4 w-4" /></button>
+            <span />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <button type="button" className={iconButton} onClick={() => zoom(1 / 1.15)} aria-label="Zoom in"><ZoomIn className="h-4 w-4" /></button>
+            <button type="button" className={iconButton} onClick={() => zoom(1.15)} aria-label="Zoom out"><ZoomOut className="h-4 w-4" /></button>
+          </div>
         </div>
         <button type="button" onClick={onDone}
           className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground hover:bg-primary/90">

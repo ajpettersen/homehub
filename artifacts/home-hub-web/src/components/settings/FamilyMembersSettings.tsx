@@ -88,7 +88,18 @@ export function MemberCard({ member, onEdit, onDelete, onPhoto, canManage, anniv
   return (
     <Card className="group relative overflow-hidden hover:shadow-md transition-shadow">
       <CardContent className="p-4 flex items-center gap-3.5">
-        <PersonAvatar memberId={member.id} name={member.name} color={member.color} className="w-11 h-11 font-bold text-lg shadow-inner" decorative />
+        {onPhoto ? (
+          // The photo itself is the "Change photo" button (a camera badge says so), so the
+          // card keeps room for its text on a phone instead of a third icon button.
+          <button type="button" onClick={onPhoto} className="relative shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-card" title="Change photo" aria-label={`Change ${member.name}'s photo`}>
+            <PersonAvatar memberId={member.id} name={member.name} color={member.color} className="w-11 h-11 font-bold text-lg shadow-inner" decorative />
+            <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-sm transition-colors group-hover:text-primary" aria-hidden="true">
+              <Camera className="h-3 w-3" />
+            </span>
+          </button>
+        ) : (
+          <PersonAvatar memberId={member.id} name={member.name} color={member.color} className="w-11 h-11 font-bold text-lg shadow-inner" decorative />
+        )}
         <div className="flex-1 min-w-0">
           <h3 className="font-bold text-base leading-tight truncate">{member.name}</h3>
           <p className="text-xs text-muted-foreground capitalize mt-0.5">{member.role}</p>
@@ -103,11 +114,6 @@ export function MemberCard({ member, onEdit, onDelete, onPhoto, canManage, anniv
           )}
         </div>
         {canManage && <div className="flex shrink-0 gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
-          {onPhoto && (
-            <button onClick={onPhoto} className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary sm:h-7 sm:w-7" title="Change photo" aria-label={`Change ${member.name}'s photo`}>
-              <Camera className="w-3.5 h-3.5" />
-            </button>
-          )}
           <button onClick={onEdit} className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary sm:h-7 sm:w-7" title="Edit" aria-label={`Edit ${member.name}`}>
             <Pencil className="w-3.5 h-3.5" />
           </button>

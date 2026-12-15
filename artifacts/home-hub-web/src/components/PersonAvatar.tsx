@@ -77,6 +77,8 @@ export function PersonAvatar({ memberId, name, color, label, className = "h-10 w
           className="absolute rounded-full bg-muted object-cover"
           style={{ top: RING, left: RING, width: `calc(100% - 2 * ${RING})`, height: `calc(100% - 2 * ${RING})` }}
         />
+        {/* A hairline at the outer edge, so a pastel ring (Honeydew, Butter…) still reads on a white card. */}
+        <span aria-hidden className="pointer-events-none absolute inset-0 rounded-full ring-1 ring-inset ring-black/10 dark:ring-white/15" />
       </span>
     );
   }
