@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus, Users } from "lucide-react";
+import { Plus, ScanFace, Users } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useCreateFamilyMember,
@@ -11,7 +11,8 @@ import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { MemberCard, MemberForm } from "@/components/settings/FamilyMembersSettings";
 import { LinkYourselfNotice } from "@/components/settings/AccountsSettings";
 import { AccordionSection, COLORS, Role } from "@/components/settings/SettingsShared";
-import { personStyle } from "@/lib/personColors";
+import { PersonAvatar } from "@/components/PersonAvatar";
+import { FamilyPhotoDialog, type PhotoMember } from "@/components/people/FamilyPhotoDialog";
 import { AnniversaryEditor, useAnniversary } from "@/components/settings/AnniversaryEditor";
 import { monthDay } from "@/lib/familyDates";
 
@@ -25,6 +26,9 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
   const [memberError, setMemberError] = useState<string | null>(null);
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [deletingMember, setDeletingMember] = useState<any>(null);
+  // People → Your family → photos: from one family photo (null), or one person's.
+  const [photoFor, setPhotoFor] = useState<PhotoMember | null | undefined>(undefined);
+  const photoMembers: PhotoMember[] = (familyMembers ?? []).map(member => ({ id: String(member.id), name: member.name, color: member.color, role: member.role }));
   const anniversary = useAnniversary();
   const anniversaryLabel = monthDay(anniversary.data?.date);
   const partnerIds = new Set((anniversary.data?.partners ?? []).map(partner => partner.id));
@@ -33,14 +37,7 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
   const memberSummary = familyMembers && familyMembers.length > 0 ? (
     <div className="flex items-center gap-1.5 mt-1">
       {familyMembers.slice(0, 6).map(m => (
-        m.photoUrl ? (
-          <img key={m.id} src={m.photoUrl} alt={m.name} className="w-6 h-6 rounded-full object-cover border border-border" />
-        ) : (
-          <div key={m.id} className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold border border-white/20 shrink-0"
-            style={personStyle(m.color)}>
-            {m.name.charAt(0)}
-          </div>
-        )
+        <PersonAvatar key={m.id} memberId={m.id} name={m.name} color={m.color} className="w-6 h-6 text-[10px] font-bold" decorative />
       ))}
       <span className="text-xs text-muted-foreground ml-1">{familyMembers.length} member{familyMembers.length !== 1 ? "s" : ""}</span>
     </div>
@@ -64,6 +61,21 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
         }
       >
         <LinkYourselfNotice what="family members" />
+        {canManageMembers && photoMembers.length > 0 && (
+          <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-border bg-muted/40 p-3.5 sm:flex-row sm:items-center">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <ScanFace className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden />
+              <div className="min-w-0">
+                <p className="text-sm font-bold">Photos instead of letters</p>
+                <p className="text-xs text-muted-foreground">Pick one family photo and tap who's who. Shows in the app and on the wall screen.</p>
+              </div>
+            </div>
+            <button type="button" onClick={() => setPhotoFor(null)} data-testid="button-family-photo"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90">
+              Use a family photo
+            </button>
+          </div>
+        )}
         {canManageMembers && addingMember && (
           <div className="mb-5">
             <MemberForm initial={{ name: "", role: "child", color: COLORS[0], photoUrl: "" }}
@@ -105,6 +117,7 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
                 canManage={canManageMembers}
                 anniversary={partnerIds.has(String(member.id)) ? anniversaryLabel : null}
                 onEdit={() => { setEditingMemberId(member.id); setAddingMember(false); }}
+                onPhoto={canManageMembers ? () => setPhotoFor({ id: String(member.id), name: member.name, color: member.color, role: member.role }) : undefined}
                 onDelete={() => {
                   deleteMember.reset();
                   setDeletingMember(member);
@@ -121,6 +134,9 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
             <Plus className="w-4 h-4 text-primary/60" /> Add family member
           </button>
         )}
+
+        <FamilyPhotoDialog open={photoFor !== undefined} onOpenChange={open => { if (!open) setPhotoFor(undefined); }}
+          members={photoMembers} forMember={photoFor ?? null} />
 
         <ConfirmActionDialog
           open={!!deletingMember}

@@ -98,6 +98,8 @@ const REFS: Ref[] = [
   { key: "anniversaryB", label: "Anniversary", table: "household_anniversaries", column: "partner_b_id", scope: true },
   // Phone alert switches move with the person the same way (migration 0121).
   { key: "parentAlerts", label: "Phone alert settings", table: "parent_alert_settings", column: "member_id", sameAs: "household_id", scope: true },
+  // A photo avatar moves with the person; if the kept copy has its own, the old copy's is dropped (migration 0124).
+  { key: "avatar", label: "Photo", table: "member_avatars", column: "family_member_id", sameAs: "household_id", scope: true },
 ];
 const KNOWN = new Set(REFS.map(ref => `${ref.table}.${ref.column}`));
 

@@ -130,6 +130,8 @@ const allowedTests = new Set([
     "occasions.test.ts",
     "agent-auth.test.ts",
     "agent-api.integration.ts",
+    "member-avatars.integration.ts",
+    "member-avatars.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

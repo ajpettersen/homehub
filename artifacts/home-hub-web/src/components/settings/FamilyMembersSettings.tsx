@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
-import { Pencil, Trash2, X, Check, Image, ChevronDown, Cake, Heart } from "lucide-react";
+import { Pencil, Trash2, X, Check, ChevronDown, Cake, Heart, Camera } from "lucide-react";
 import { useSubmitOnce } from "@/hooks/useSubmitOnce";
 import { ColorPicker, MANUAL_MEMBER_ROLES, MemberFormState, ROLES, Role } from "@/components/settings/SettingsShared";
-import { personStyle } from "@/lib/personColors";
+import { PersonAvatar } from "@/components/PersonAvatar";
 import { Link } from "wouter";
 import { settingsLink } from "@/lib/settingsLinks";
 import { monthDay } from "@/lib/familyDates";
@@ -69,21 +69,6 @@ export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = 
         <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Color</label>
         <ColorPicker value={form.color} onChange={c => set("color", c)} name={form.name || undefined} />
       </div>
-      <div>
-        <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block flex items-center gap-1.5">
-          <Image className="w-3.5 h-3.5" /> Photo URL <span className="font-normal normal-case text-muted-foreground">(optional)</span>
-        </label>
-        <input value={form.photoUrl} onChange={e => set("photoUrl", e.target.value)}
-          className="w-full bg-background border-2 border-border rounded-xl px-4 py-2.5 text-sm font-medium focus:outline-none focus:border-primary"
-          placeholder="https://…" />
-        {form.photoUrl && (
-          <div className="mt-2 flex items-center gap-3">
-            <img src={form.photoUrl} alt="Preview" onError={e => { (e.target as HTMLImageElement).style.display = "none"; }}
-              className="w-12 h-12 rounded-full object-cover border-2 border-border" />
-            <span className="text-xs text-muted-foreground">Preview</span>
-          </div>
-        )}
-      </div>
       <div className="flex gap-3 pt-1">
         <button type="button" onClick={onCancel}
           className="flex-1 py-2.5 font-bold rounded-xl border-2 border-border text-foreground hover:bg-muted transition-colors flex items-center justify-center gap-2">
@@ -99,19 +84,21 @@ export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = 
 }
 
 // ── MemberCard ────────────────────────────────────────────────────────────────
-export function MemberCard({ member, onEdit, onDelete, canManage, anniversary }: { member: any; onEdit: () => void; onDelete: () => void; canManage: boolean; anniversary?: string | null }) {
+export function MemberCard({ member, onEdit, onDelete, onPhoto, canManage, anniversary }: { member: any; onEdit: () => void; onDelete: () => void; onPhoto?: () => void; canManage: boolean; anniversary?: string | null }) {
   return (
     <Card className="group relative overflow-hidden hover:shadow-md transition-shadow">
       <CardContent className="p-4 flex items-center gap-3.5">
-        {member.photoUrl ? (
-          <img src={member.photoUrl} alt={member.name}
-            className="w-11 h-11 rounded-full object-cover shrink-0 border-2 border-border"
-            onError={e => { (e.target as HTMLImageElement).style.display = "none"; }} />
+        {onPhoto ? (
+          // The photo itself is the "Change photo" button (a camera badge says so), so the
+          // card keeps room for its text on a phone instead of a third icon button.
+          <button type="button" onClick={onPhoto} className="relative shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-card" title="Change photo" aria-label={`Change ${member.name}'s photo`}>
+            <PersonAvatar memberId={member.id} name={member.name} color={member.color} className="w-11 h-11 font-bold text-lg shadow-inner" decorative />
+            <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full border border-border bg-card text-muted-foreground shadow-sm transition-colors group-hover:text-primary" aria-hidden="true">
+              <Camera className="h-3 w-3" />
+            </span>
+          </button>
         ) : (
-          <div className="w-11 h-11 rounded-full flex items-center justify-center font-bold text-lg shadow-inner shrink-0"
-            style={personStyle(member.color)}>
-            {member.name.charAt(0)}
-          </div>
+          <PersonAvatar memberId={member.id} name={member.name} color={member.color} className="w-11 h-11 font-bold text-lg shadow-inner" decorative />
         )}
         <div className="flex-1 min-w-0">
           <h3 className="font-bold text-base leading-tight truncate">{member.name}</h3>

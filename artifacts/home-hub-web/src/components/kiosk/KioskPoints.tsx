@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { personStyle } from "@/lib/personColors";
-import { useDotLabel } from "./personDots";
+import { KioskAvatar } from "./KioskAvatar";
 import { GiveStarsButton } from "./GiveStars";
 import { Check, ChevronLeft, ChevronRight, Gift, Loader2, Star, X } from "lucide-react";
 import { KidPicture } from "./KidPicture";
@@ -42,12 +41,7 @@ function pts(n: number) {
 
 function KidDot({ kid, size = "h-10 w-10 text-sm" }: { kid: KioskPointsKid; size?: string }) {
   // Two letters when another kid shares the initial (components/kiosk/personDots.ts).
-  const label = useDotLabel(kid.name, kid.initials);
-  return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size}`} style={personStyle(kid.color)} aria-hidden="true">
-      {label}
-    </span>
-  );
+  return <KioskAvatar memberId={kid.memberId} name={kid.name} initials={kid.initials} color={kid.color} className={`font-semibold ${size}`} />;
 }
 
 // ── Room on the points line ────────────────────────────────────────────────

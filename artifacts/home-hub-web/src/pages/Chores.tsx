@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { Bone, CardBones, PageSkeleton, RowBones } from "@/components/brand/PageSkeleton";
-import { personStyle } from "@/lib/personColors";
 import {
   useGetChores, getGetChoresQueryKey,
   useCompleteChore,
@@ -30,6 +29,7 @@ import { KidsAlarms } from "@/components/kids/KidsAlarms";
 import { KidsPoints } from "@/components/kids/KidsPoints";
 import { addDays, isToday, parseISO } from "date-fns";
 import { formatDateOnly, getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 // ── types ─────────────────────────────────────────────────────────────────────
 
@@ -181,13 +181,7 @@ function ChoreCard({
             {/* Right side badges / Delete */}
             <div className="flex items-center shrink-0 -my-2.5 -mr-2 pointer-fine:my-0 pointer-fine:mr-0 pointer-fine:gap-2">
               {assignee && showAssignee && (
-                <div
-                  className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm shadow-sm"
-                  style={personStyle(assignee.color)}
-                  title={assignee.name}
-                >
-                  {assignee.name.charAt(0)}
-                </div>
+                <PersonAvatar memberId={assignee.id} name={assignee.name} color={assignee.color} label={assignee.name.charAt(0)} className="w-8 h-8 font-bold text-sm shadow-sm" title={assignee.name} />
               )}
               {chore.status === "open" && (
                 <button
@@ -1151,12 +1145,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
                 <section key={wallet.memberId} className="@container bg-card border-2 border-border p-3 lg:p-4 rounded-3xl shadow-sm min-w-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-1 items-center gap-2.5 min-w-0 @max-[11rem]:contents">
-                      <div
-                        className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center font-bold text-base shadow-sm"
-                        style={personStyle(member.color)}
-                      >
-                        {member.name.charAt(0)}
-                      </div>
+                      <PersonAvatar memberId={member.id} name={member.name} color={member.color} label={member.name.charAt(0)} className="w-10 h-10 shrink-0 font-bold text-base shadow-sm" decorative />
                       <h3 className="font-bold text-foreground truncate @max-[11rem]:order-last @max-[11rem]:basis-full" title={member.name}>{isParent ? member.name : "My Wallet"}</h3>
                     </div>
                     {isParent && (
@@ -1250,13 +1239,7 @@ export function ChoresView({ isEmbedded = false }: { isEmbedded?: boolean }) {
             <section key={column.key} aria-label={column.member ? `${column.member.name}'s chores` : column.key === "grabs" ? "Up for grabs" : "Chores for anyone"} className="min-w-0 space-y-3">
               <h2 className="flex items-center gap-3 px-1">
                 {column.member ? (
-                  <span
-                    className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-white font-bold text-sm shadow-sm"
-                    style={{ backgroundColor: column.member.color || "var(--color-primary)" }}
-                    aria-hidden="true"
-                  >
-                    {column.member.name.charAt(0)}
-                  </span>
+                  <PersonAvatar memberId={column.member.id} name={column.member.name} color={column.member.color} label={column.member.name.charAt(0)} className="w-9 h-9 shrink-0 font-bold text-sm shadow-sm" decorative />
                 ) : column.key === "grabs" ? (
                   <span className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300" aria-hidden="true">
                     <Gift className="w-4 h-4" />
