@@ -38,4 +38,10 @@ assert.equal(guessGroceryCategory("   "), null);
 // Same name, same answer.
 assert.equal(guessGroceryCategory("Takis"), guessGroceryCategory("TAKIS"));
 
+// A huge name is cheap (the security review found the phrase search was cubic in words).
+const started = Date.now();
+assert.equal(guessGroceryCategory("q ".repeat(200_000)), null);
+assert.equal(guessGroceryCategory(`milk ${"q ".repeat(200_000)}`), "dairy");
+assert.ok(Date.now() - started < 500, `took ${Date.now() - started} ms`);
+
 console.log("grocery-category-guess: ok");

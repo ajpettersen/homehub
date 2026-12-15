@@ -91,13 +91,17 @@ for (const [phrase, category] of Object.entries(EXTRA_PHRASES)) phrases.set(toke
 for (const [category, list] of Object.entries(EXTRA_WORDS) as [GroceryCategoryKey, string][]) {
   for (const word of list.split("|")) addWord(word, category);
 }
+// The longest known phrase, so the search below is linear in the name's length.
+const MAX_PHRASE_WORDS = Math.max(2, ...[...phrases.keys()].map(phrase => phrase.split(" ").length));
+// Grocery names are short; anything longer is looked at only this far.
+const MAX_WORDS = 30;
 
 export function guessGroceryCategory(name: string): GroceryCategoryKey | null {
-  const parts = tokens(name);
+  const parts = tokens(name.slice(0, 300)).slice(0, MAX_WORDS);
   if (parts.length === 0) return null;
 
   // Longest phrase first: "organic whole milk" → "whole milk"; "ice cream sandwiches" → "ice cream".
-  for (let size = parts.length; size >= 2; size--) {
+  for (let size = Math.min(parts.length, MAX_PHRASE_WORDS); size >= 2; size--) {
     for (let start = 0; start + size <= parts.length; start++) {
       const hit = phrases.get(parts.slice(start, start + size).join(" "));
       if (hit) return hit;

@@ -335,6 +335,11 @@ router.post("/grocery-lists/:id/items", async (req, res) => {
       return;
     }
     const trimmedName = name.trim();
+    // A grocery name is a few words; a huge one is a mistake (or an attempt to slow the server).
+    if (trimmedName.length > 500) {
+      res.status(400).json({ error: "That name is too long" });
+      return;
+    }
 
     const [list] = await db
       .select()
