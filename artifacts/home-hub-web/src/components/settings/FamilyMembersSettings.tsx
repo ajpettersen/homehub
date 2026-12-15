@@ -6,6 +6,7 @@ import { ColorPicker, MANUAL_MEMBER_ROLES, MemberFormState, ROLES, Role } from "
 import { personStyle } from "@/lib/personColors";
 import { Link } from "wouter";
 import { settingsLink } from "@/lib/settingsLinks";
+import { monthDay } from "@/lib/familyDates";
 
 // Settings → Family & people → family members: the add/edit form and a member card.
 
@@ -26,6 +27,19 @@ export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = 
         <input autoFocus required value={form.name} onChange={e => set("name", e.target.value)}
           className="w-full bg-background border-2 border-border rounded-xl px-4 py-2.5 font-medium focus:outline-none focus:border-primary"
           placeholder="e.g. Alex" />
+      </div>
+      <div>
+        <label htmlFor="member-birthday" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block">
+          Birthday <span className="font-normal normal-case text-muted-foreground">(optional)</span>
+        </label>
+        <input id="member-birthday" type="date" value={form.birthDate ?? ""} max={new Date().toISOString().slice(0, 10)}
+          onChange={e => set("birthDate", e.target.value)}
+          className="w-full sm:max-w-[14rem] bg-background border-2 border-border rounded-xl px-4 py-2.5 min-h-11 text-sm font-medium focus:outline-none focus:border-primary" />
+        <p className="mt-1.5 text-xs text-muted-foreground">
+          {form.role === "child"
+            ? "Puts kids oldest first, and the wall screen says when their birthday is coming."
+            : "The wall screen says when it's coming, without the year."}
+        </p>
       </div>
       <div>
         <label htmlFor="member-role" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block">Role</label>
@@ -55,17 +69,6 @@ export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = 
         <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-2 block">Color</label>
         <ColorPicker value={form.color} onChange={c => set("color", c)} name={form.name || undefined} />
       </div>
-      {form.role === "child" && (
-        <div>
-          <label htmlFor="member-birthday" className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block">
-            Birthday <span className="font-normal normal-case text-muted-foreground">(optional)</span>
-          </label>
-          <input id="member-birthday" type="date" value={form.birthDate ?? ""} max={new Date().toISOString().slice(0, 10)}
-            onChange={e => set("birthDate", e.target.value)}
-            className="w-full sm:max-w-[14rem] bg-background border-2 border-border rounded-xl px-4 py-2.5 min-h-11 text-sm font-medium focus:outline-none focus:border-primary" />
-          <p className="mt-1.5 text-xs text-muted-foreground">Puts kids oldest first on the wall screen and the Chores page.</p>
-        </div>
-      )}
       <div>
         <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1 block flex items-center gap-1.5">
           <Image className="w-3.5 h-3.5" /> Photo URL <span className="font-normal normal-case text-muted-foreground">(optional)</span>
@@ -96,7 +99,7 @@ export function MemberForm({ initial, onSave, onCancel, saving, lockAdultRole = 
 }
 
 // ── MemberCard ────────────────────────────────────────────────────────────────
-export function MemberCard({ member, onEdit, onDelete, canManage }: { member: any; onEdit: () => void; onDelete: () => void; canManage: boolean }) {
+export function MemberCard({ member, onEdit, onDelete, canManage, anniversary }: { member: any; onEdit: () => void; onDelete: () => void; canManage: boolean; anniversary?: string | null }) {
   return (
     <Card className="group relative overflow-hidden hover:shadow-md transition-shadow">
       <CardContent className="p-4 flex items-center gap-3.5">
@@ -113,6 +116,10 @@ export function MemberCard({ member, onEdit, onDelete, canManage }: { member: an
         <div className="flex-1 min-w-0">
           <h3 className="font-bold text-base leading-tight truncate">{member.name}</h3>
           <p className="text-xs text-muted-foreground capitalize mt-0.5">{member.role}</p>
+          {monthDay(member.birthDate)
+            ? <p className="mt-0.5 text-xs text-foreground" data-testid="member-birthday">Birthday: {monthDay(member.birthDate)}</p>
+            : canManage && <p className="mt-0.5 text-xs text-muted-foreground">No birthday yet</p>}
+          {anniversary && <p className="mt-0.5 text-xs text-foreground" data-testid="member-anniversary">Anniversary: {anniversary}</p>}
           {member.role === "parent" && (
             <p className={`mt-1 text-xs font-semibold ${member.hasLinkedAccount ? "text-green-700" : "text-amber-700"}`}>
               {member.hasLinkedAccount ? "Account linked" : "Legacy adult · account not linked"}

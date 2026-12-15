@@ -12,6 +12,8 @@ import { MemberCard, MemberForm } from "@/components/settings/FamilyMembersSetti
 import { LinkYourselfNotice } from "@/components/settings/AccountsSettings";
 import { AccordionSection, COLORS, Role } from "@/components/settings/SettingsShared";
 import { personStyle } from "@/lib/personColors";
+import { AnniversaryEditor, useAnniversary } from "@/components/settings/AnniversaryEditor";
+import { monthDay } from "@/lib/familyDates";
 
 /** Settings → Family & people → Family members (moved out of pages/Settings.tsx unchanged). */
 export function FamilyMembersPanel({ familyMembers, canManageMembers }: { familyMembers: any[] | undefined; canManageMembers: boolean }) {
@@ -23,6 +25,9 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
   const [memberError, setMemberError] = useState<string | null>(null);
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [deletingMember, setDeletingMember] = useState<any>(null);
+  const anniversary = useAnniversary();
+  const anniversaryLabel = monthDay(anniversary.data?.date);
+  const partnerIds = new Set((anniversary.data?.partners ?? []).map(partner => partner.id));
   const invalidateMembers = () => queryClient.invalidateQueries({ queryKey: getGetFamilyMembersQueryKey() });
 
   const memberSummary = familyMembers && familyMembers.length > 0 ? (
@@ -65,7 +70,7 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
               onSave={async data => {
                 setMemberError(null);
                 try {
-                  await createMember.mutateAsync({ data: { name: data.name, role: data.role as "child" | "pet", color: data.color, photoUrl: data.photoUrl || null, birthDate: data.role === "child" ? data.birthDate || null : null } });
+                  await createMember.mutateAsync({ data: { name: data.name, role: data.role as "child" | "pet", color: data.color, photoUrl: data.photoUrl || null, birthDate: data.birthDate || null } });
                   invalidateMembers();
                   setAddingMember(false);
                 } catch (err) {
@@ -86,7 +91,7 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
                   onSave={async data => {
                     setMemberError(null);
                     try {
-                      await updateMember.mutateAsync({ id: member.id, data: { name: data.name, role: data.role, color: data.color, photoUrl: data.photoUrl || null, ...(data.role === "child" ? { birthDate: data.birthDate || null } : {}) } });
+                      await updateMember.mutateAsync({ id: member.id, data: { name: data.name, role: data.role, color: data.color, photoUrl: data.photoUrl || null, birthDate: data.birthDate || null } });
                       invalidateMembers();
                       setEditingMemberId(null);
                     } catch (err) {
@@ -98,6 +103,7 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
             ) : (
               <MemberCard key={member.id} member={member}
                 canManage={canManageMembers}
+                anniversary={partnerIds.has(String(member.id)) ? anniversaryLabel : null}
                 onEdit={() => { setEditingMemberId(member.id); setAddingMember(false); }}
                 onDelete={() => {
                   deleteMember.reset();
@@ -106,6 +112,8 @@ export function FamilyMembersPanel({ familyMembers, canManageMembers }: { family
             )
           )}
         </div>
+
+        <AnniversaryEditor state={anniversary} parents={(familyMembers ?? []).filter(member => member.role === "parent")} />
 
         {canManageMembers && !addingMember && (
           <button onClick={() => { setAddingMember(true); setEditingMemberId(null); }}
