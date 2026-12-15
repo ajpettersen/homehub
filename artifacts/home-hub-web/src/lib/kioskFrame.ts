@@ -19,6 +19,8 @@ export interface KioskFrame {
  * The night clock's hours (`NightClock` in pages/Kiosk.tsx): from 10 PM until 6 AM the screen shows only a dim
  * clock. The one place these hours live: the verse of the day starts when the night clock ends
  * (components/kiosk/schoolMorningView.ts `verseShowing`), so moving the end, or making it a setting, moves the verse too.
+ * The wall app's backlight dimming follows the night clock itself (lib/wallAppNight.ts); its fallback when the page
+ * goes quiet has the same hours in NightDim.isNight (artifacts/wall-screen-android), which needs changing with these.
  */
 export const NIGHT_CLOCK = { startHour: 22, endHour: 6 } as const;
 

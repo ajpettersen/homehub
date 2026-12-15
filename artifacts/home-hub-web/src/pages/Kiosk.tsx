@@ -59,6 +59,8 @@ import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
 import { KioskTicker, TICKER_HEIGHT, tickerItems } from "@/components/kiosk/KioskTicker";
 import { KioskFrame, useFrameSleep } from "@/components/kiosk/KioskFrame";
 import { frameScheduledNow, inNightClockHours, type KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
+import { nightDimFrom } from "@/lib/kioskNight";
+import { setWallNightClock, setWallNightSetting } from "@/lib/wallAppNight";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
 import { ColoringSection } from "@/components/kiosk/KioskColoring";
 import { DotLabels, dotLabels, useDotLabel } from "@/components/kiosk/personDots";
@@ -101,6 +103,8 @@ interface KioskSummary {
   display?: KioskDisplay;
   /** Falling snow and rain behind Home; missing (an older server) means on. */
   weatherEffects?: boolean;
+  /** Settings → Wall screen → Dim at night: the wall app turns the backlight down while the night clock is up. */
+  nightDim?: { enabled: boolean; level: number };
   /** How the timer-done alarm sounds; missing from an older server, so defaults then. */
   timerAlarm?: Partial<KioskTimerAlarm> | null;
   /** Kids → Coloring is on (Settings → Wall screen → Coloring pages). */
@@ -1975,6 +1979,12 @@ function ExitPinPad({ onClose, compact = false }: { onClose: () => void; compact
 }
 
 function NightClock({ now, onWake }: { now: Date; onWake: () => void }) {
+  // While it's on screen the wall app dims the backlight (Settings → Wall screen → Dim at night). Anything that
+  // takes it down (a tap, a timer, an alarm, a reminder, Talk) unmounts it, and the screen is bright at once.
+  useEffect(() => {
+    setWallNightClock(true);
+    return () => setWallNightClock(false);
+  }, []);
   return (
     <button
       type="button"
@@ -2493,6 +2503,9 @@ export default function Kiosk() {
   // The household's colour theme (Settings → Look & feel), same as the app.
   const themeId = state.kind === "ready" ? state.summary.theme : undefined;
   useEffect(() => { applyTheme(themeId); }, [themeId]);
+  // Settings → Wall screen → Dim at night, handed to the wall app (lib/wallAppNight.ts); the night clock says when.
+  const nightDim = nightDimFrom(state.kind === "ready" ? state.summary.nightDim : undefined);
+  useEffect(() => { setWallNightSetting({ enabled: nightDim.enabled, level: nightDim.level }); }, [nightDim.enabled, nightDim.level]);
 
   // The picture frame: one photo in a mat, after a while untouched and/or on a schedule (lib/kioskFrame.ts).
   // Anything that has to stay on screen keeps it away and wakes it.
@@ -2522,14 +2535,14 @@ export default function Kiosk() {
   }
   if (state.kind === "error") return <Notice title="Can't reach HomeHub"><p>{state.message}. Trying again in a minute.</p></Notice>;
 
-  const hour = now.getHours();
   // The School morning view can start before 6 (an early Hatch wake): it wins over the night clock.
-  const isNight = inNightClockHours(hour) && !morningShowing;
+  const isNight = inNightClockHours(now.getHours()) && !morningShowing;
   // A reminder or timer wakes the screen up, even at night.
   // So does talking to it: the clock never takes over mid-sentence.
+  // A camera view (opened by voice or the Cameras tile) keeps it away too, so the video isn't dimmed.
   // During the picture frame's scheduled hours the frame replaces the night clock.
   const frameHours = !!frameUsable && frameScheduledNow(frameUsable.schedule, now);
-  if (isNight && !frameHours && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle" && !cooking) {
+  if (isNight && !frameHours && now.getTime() > peekUntil && dueReminders.length === 0 && timers.length === 0 && voice.phase.kind === "idle" && !cooking && !kioskCameraOpen()) {
     return <NightClock now={now} onWake={() => { unlockKioskAudio(); setPeekUntil(Date.now() + NIGHT_PEEK_MS); }} />;
   }
 

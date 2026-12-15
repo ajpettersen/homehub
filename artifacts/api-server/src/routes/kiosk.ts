@@ -41,6 +41,7 @@ import { getWallScreenCalendar } from "../lib/calendarSortingService";
 import { getKioskFeedConfig } from "../lib/kioskFeedSettings";
 import { getSchoolSettings, getScreenBreakfasts, getScreenLunches, recessTimesFor } from "../lib/schoolLunch";
 import { getSchoolMorningSettings, hatchWakeToday } from "../lib/schoolMorningSettings";
+import { NIGHT_DIM_DEFAULTS, getNightDim } from "../lib/kioskNightDim";
 import { getWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { markChoreComplete, reopenDueChoresIn } from "./chores";
@@ -236,6 +237,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const weekday = (() => { const day = new Date(`${today}T12:00:00Z`).getUTCDay(); return day >= 1 && day <= 5; })();
     // Falling snow and rain behind Home (Settings → Wall screen → Snow and rain): one switch, on by default.
     const weatherEffects = getWeatherEffectsEnabled(scope.householdId).catch(() => true);
+    // Dimming the tablet's screen under the night clock (Settings → Wall screen → Dim at night; app 11 and later).
+    const nightDim = getNightDim(scope.householdId).catch(() => ({ ...NIGHT_DIM_DEFAULTS }));
     const schoolMorningInfo = getSchoolMorningSettings(scope.householdId)
       .then(async settings => {
         if (!settings.enabled) return { enabled: false, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake: null, breakfasts: [] };
@@ -399,6 +402,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       }),
       schoolMorning: await schoolMorningInfo,
       weatherEffects: await weatherEffects,
+      nightDim: await nightDim,
       // Whether leaving the wall screen asks for a PIN (never the PIN itself).
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.

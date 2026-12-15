@@ -38,6 +38,7 @@ import { isKioskBackground, resolveKioskBackground } from "../lib/kioskBackgroun
 import { HouseholdThemeNeedsMigration, getHouseholdTheme, isThemeId, saveHouseholdTheme } from "../lib/householdThemeSettings";
 import { CUSTOM_DEFAULTS, DisplaySettingsNeedMigration, getDisplaySettings, parseDisplaySettings, saveDisplaySettings } from "../lib/kioskDisplaySettings";
 import { WeatherEffectsNeedMigration, getWeatherEffectsEnabled, saveWeatherEffectsEnabled } from "../lib/kioskWeatherEffects";
+import { NightDimNeedsMigration, getNightDim, parseNightDim, saveNightDim } from "../lib/kioskNightDim";
 import { SchoolMorningNeedsMigration, getSchoolMorningSettings, parseSchoolMorningSettings, saveSchoolMorningSettings } from "../lib/schoolMorningSettings";
 import { COLORING_DAILY_MAX, ColoringNeedsMigration, getColoringSettings, parseColoringSettings, saveColoringSettings } from "../lib/coloringPages";
 import { TimerAlarmNeedsMigration, getTimerAlarmSettings, parseTimerAlarmSettings, saveTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
@@ -1645,6 +1646,46 @@ router.put("/household/kiosk-weather-effects", async (req, res) => {
       return;
     }
     req.log.error({ err }, "Failed to save weather effect settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-night-dim — whether the wall tablet dims at night, and how far. Admin only. */
+router.get("/household/kiosk-night-dim", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    res.json(await getNightDim(scope.householdId));
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to load night dim settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-night-dim {enabled, level} — admin only. */
+router.put("/household/kiosk-night-dim", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const settings = parseNightDim(req.body);
+    if (!settings) {
+      res.status(400).json({ error: "Pick on or off and a brightness from 1 to 30%." });
+      return;
+    }
+    await saveNightDim(scope.householdId, settings);
+    res.json({ ok: true, ...settings });
+  } catch (err) {
+    if (err instanceof NightDimNeedsMigration) {
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0120)." });
+      return;
+    }
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to save night dim settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });

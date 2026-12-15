@@ -17,6 +17,7 @@
     "test:themes": "node ./test/themes.test.mjs",
     "test:tablet-battery": "node ./test/tablet-battery.test.mjs",
     "test:wall-corner-spot": "node ./test/wall-corner-spot.test.mjs",
+    "test:kiosk-night": "node ./test/kiosk-night.test.mjs",
     "test:kiosk-weather-effect": "node ./test/kiosk-weather-effect.test.mjs",
     "test:voice-turn": "node ./test/voice-turn.test.mjs",
     "test:kiosk-speech-memory": "node ./test/kiosk-speech-memory.test.mjs",
