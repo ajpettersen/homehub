@@ -4,6 +4,7 @@ import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { getVoiceSettings } from "../lib/kioskVoiceSettings";
 import { isFlagged } from "../lib/voiceAi";
 import { SPEECH_LIMITS, takeVoiceSlot } from "../lib/voiceLimits";
+import { isOwnLine } from "../lib/voiceOwnLines";
 import {
   SpeechError,
   cachedSpeech,
@@ -232,7 +233,8 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
     const cancel = new AbortController();
     res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
     const outcome = await speakLineShared(scope.householdId, text, speechVoice, {
-      checked: wasIssuedLine(scope.householdId, text),
+      // The server's own fixed wording ("Paused.") needs no moderation.
+      checked: wasIssuedLine(scope.householdId, text) || isOwnLine(text),
       limits: SPEECH_LIMITS,
       signal: cancel.signal,
     });
@@ -260,12 +262,18 @@ router.post("/kiosk/voice/speak", requireKioskPairing, async (req, res) => {
  */
 router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) => {
   const started = Date.now();
+  let voiceName: string | null = null;
+  // The whole line in one go (made and checked already): the screen may keep a copy.
+  let whole = false;
   let firstAudioMs: number | null = null;
   const begin = () => {
     if (res.headersSent) return;
     res.status(200);
     res.setHeader("Content-Type", "application/octet-stream");
     res.setHeader("X-Audio-Format", `pcm16le;rate=${SPEECH_SAMPLE_RATE};channels=1`);
+    // Which voice, so the screen's own copies of lines never play in an old one.
+    if (voiceName) res.setHeader("X-Speech-Voice", voiceName);
+    if (whole) res.setHeader("X-Speech-Whole", "1");
     res.setHeader("Cache-Control", "no-store");
     res.flushHeaders();
   };
@@ -283,10 +291,11 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
       return;
     }
     const { speechVoice } = await getVoiceSettings(scope.householdId);
+    voiceName = speechVoice;
     const cancel = new AbortController();
     res.on("close", () => { if (!res.writableEnded) cancel.abort(); });
     const outcome = await speakLineShared(scope.householdId, text, speechVoice, {
-      checked: wasIssuedLine(scope.householdId, text),
+      checked: wasIssuedLine(scope.householdId, text) || isOwnLine(text),
       limits: SPEECH_LIMITS,
       signal: cancel.signal,
       onAudio: send,
@@ -304,6 +313,7 @@ router.post("/kiosk/voice/speak-stream", requireKioskPairing, async (req, res) =
         res.status(outcome.status).json({ error: outcome.error });
         return;
       }
+      whole = true;
       send(wavToPcm(outcome.audio));
     }
     res.end();

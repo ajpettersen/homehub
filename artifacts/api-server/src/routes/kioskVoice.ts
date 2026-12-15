@@ -18,6 +18,7 @@ import { holdLookup, takeLookup, type CommandBody } from "../lib/voiceLookupWait
 import { LOOKUP_FILLER, cleanWebQuestion, runWebLookup, WEB_LOOKUP_TIMEOUT_MS, type WebLookupClient } from "../lib/voiceWebLookup";
 import { readHouseholdTopic } from "../lib/voiceHouseholdData";
 import { formatSchoolAhead } from "../lib/voiceHouseholdReads";
+import { isOwnLine } from "../lib/voiceOwnLines";
 import { noteIssuedLine } from "../lib/voiceSpeech";
 import { prepareSpeech, warmSpeechLinks } from "./kioskSpeech";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
@@ -1324,7 +1325,7 @@ router.post("/kiosk/voice/duck", requireKioskPairing, async (req, res) => {
 function screenTimings(value: unknown): Record<string, number> | undefined {
   if (!value || typeof value !== "object") return undefined;
   const out: Record<string, number> = {};
-  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "earlyEnd", "earlyTranscribe", "earlyDropped", "clipKb", "opus", "load", "viaWake", "wakeCount", "voiceWakeCount", "taughtVoices", "tapCount", "wakeLoad", "micRate", "micNs", "micAgc", "micEc", "maxChunkGapMs", "workerGapMs", "tab", "musicOn"] as const) {
+  for (const key of ["spotLagMs", "wakeToRecordMs", "speechEndMs", "uploadMs", "transcribeMs", "lastFirstAudioMs", "earlyEnd", "earlyTranscribe", "earlyDropped", "clipKb", "opus", "load", "viaWake", "wakeCount", "voiceWakeCount", "taughtVoices", "tapCount", "wakeLoad", "micRate", "micNs", "micAgc", "micEc", "maxChunkGapMs", "workerGapMs", "tab", "musicOn", "keptSpeech"] as const) {
     const number = (value as Record<string, unknown>)[key];
     if (typeof number === "number" && Number.isFinite(number) && number >= 0 && number <= 600_000) out[key] = Math.round(number * 100) / 100;
   }
@@ -1551,10 +1552,15 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     req.log.info({ ms: Date.now() - matchedStarted, screen, matched: matched.type, ok: outcome.ok, followUp }, "Wall screen voice command");
     // Read-outs repeat outside text (calendar titles); the model already gets those as data.
     remember(scope.householdId, { heard, reply: matched.type === "read" ? `(I read out ${matched.topic === "today" ? "today's summary" : `the ${matched.topic}`}.)` : outcome.reply });
-    // Not marked as checked: matched replies can repeat what was typed or
-    // outside text (calendar titles), so speaking them moderates them first.
-    // Timer replies are rewritten by the screen, which runs the timers.
-    if (speakAhead && !matched.type.startsWith("timer.")) void prepareSpeech(scope.householdId, outcome.reply, false);
+    // Matched replies can repeat what was typed or outside text (calendar
+    // titles), so speaking them moderates them first, unless the line is
+    // wholly the server's own fixed wording (isOwnLine: "Paused.", "Timer
+    // set for 10 minutes."), which needs no check and so plays sooner.
+    // Checks and cancels are reworded by the screen, which runs the timers;
+    // a timer start is said as written here.
+    const own = isOwnLine(outcome.reply);
+    if (own) noteIssuedLine(scope.householdId, outcome.reply);
+    if (speakAhead && matched.type !== "timer.check" && matched.type !== "timer.cancel") void prepareSpeech(scope.householdId, outcome.reply, own);
     // Not understood on a fresh turn: the reply asks them to try again, so listen for it.
     res.json({ heard, action: outcome.action, reply: outcome.reply, expectsReply: expectsReply(outcome.reply, heard) || matched.type === "not_understood" });
   } catch (err) {

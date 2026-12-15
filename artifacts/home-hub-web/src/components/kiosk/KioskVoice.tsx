@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-react";
-import { kioskAudioLocked, kioskMakingSound, playChime, speak, stopSpeaking } from "@/lib/kioskAudio";
+import { kioskAudioLocked, kioskKeptSpeechPlays, kioskMakingSound, playChime, playHeardCue, speak, stopSpeaking } from "@/lib/kioskAudio";
+import { isQuietHour } from "@/lib/kioskPopups";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
 import { earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
@@ -442,6 +443,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     // How big the clip was (Opus is about a tenth of WAV): a number only, for the /command log.
     timing.current.clipKb = Math.round(blob.size / 102.4) / 10;
     timing.current.opus = blob.type === "audio/ogg" ? 1 : 0;
+    // Lines said from the screen's own copy since the page loaded (lib/kioskSpeechMemory.ts).
+    timing.current.keptSpeech = kioskKeptSpeechPlays();
     let actions: VoiceAction[] = [];
     try {
       // An early transcription of this same clip (nothing was said after it) is used as is.
@@ -492,6 +495,12 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       }
       // Show what was heard before anything happens.
       setPhase({ kind: "thinking", heard: text, since: Date.now() });
+      // "Got it": a soft note now that the words are in and they're a request
+      // (turns that close quietly or say goodbye returned above). Not 10 pm–6 am.
+      // In a follow-up the server may still decide the words weren't for the
+      // screen (the TV, people talking), so there it waits for /command's answer.
+      const cueAllowed = !isQuietHour(new Date());
+      if (cueAllowed && !inFollowUp) playHeardCue();
       const commanded = await fetch("/api/kiosk/voice/command", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -517,6 +526,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
         closeRef.current();
         return;
       }
+      if (cueAllowed && inFollowUp) playHeardCue();
       // Nothing understood it: after a wake, most likely a false one. Anything else was a real request.
       wakeTurn(result.action.type === "not_understood" ? "false" : "real");
       // Looking something up online: say "Let me look that up" now, then wait
