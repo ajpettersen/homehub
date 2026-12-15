@@ -5,13 +5,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useActiveMember } from "@/context/ActiveMemberContext";
 import { usePreferences } from "@/context/PreferencesContext";
 import {
-  useGetWorkouts,
+  useGetWorkouts, useGetMe, getGetMeQueryKey,
   useGetFamilyMembers, useGetWorkoutPreferences, useUpdateWorkoutPreferences,
   getGetWorkoutsQueryKey,
   getGetFamilyMembersQueryKey, getGetWorkoutPreferencesQueryKey, WorkoutPreferencesInput, DraftExercise,
   WorkoutDraft
 } from "@workspace/api-client-react";
-import { Plus, History, Calendar, Sparkles, BookOpen, WandSparkles, Check, ClipboardPaste, HeartPulse } from "lucide-react";
+import { Plus, History, Calendar, Sparkles, BookOpen, WandSparkles, Check, ClipboardPaste, HeartPulse, Dumbbell } from "lucide-react";
 import { WorkoutHistory } from "@/components/workouts/WorkoutHistory";
 import { WorkoutWeeklyPlan } from "@/components/workouts/WorkoutWeeklyPlan";
 import { WorkoutCoach } from "@/components/workouts/WorkoutCoach";
@@ -19,6 +19,7 @@ import { ExerciseLibrary } from "@/components/workouts/ExerciseLibrary";
 import { CreateWorkoutModal } from "@/components/workouts/CreateWorkoutModal";
 import { WorkoutHealth } from "@/components/workouts/WorkoutHealth";
 import { MarkWorkoutDialog } from "@/components/workouts/MarkWorkoutDialog";
+import { WORKOUT_STATUS_KEY } from "@/lib/workoutStatus";
 
 // The week's plan is the page; the coach is a side panel you open when you
 // want it, and logged workouts have their own section.
@@ -140,6 +141,18 @@ export default function Workouts() {
     { query: { queryKey: getGetWorkoutsQueryKey() } }
   );
 
+  // Someone with no workouts of their own gets a start card, not a week of
+  // "Rest" (survey, 2026-12-15). The nav shows Workouts again once they have one.
+  const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
+  const myId = me?.linkedFamilyMemberId ?? null;
+  const hasMine = myId !== null && !!allWorkouts?.some(w => w.participantIds?.includes(myId));
+  const familyHasAny = (allWorkouts?.length ?? 0) > 0;
+  const [showAnyway, setShowAnyway] = useState(false);
+  const showStart = !!allWorkouts && myId !== null && !hasMine && !showAnyway && !markId;
+  useEffect(() => {
+    if (hasMine) queryClient.setQueryData(WORKOUT_STATUS_KEY, { mine: true });
+  }, [hasMine, queryClient]);
+
   // Filter workouts by participantIds containing AT LEAST one of our selectedIds
   const workouts = allWorkouts?.filter(w => w.participantIds?.some(id => selectedIds.includes(id))) ?? [];
   // Logged workouts are the ones that happened; planned ones live on the week.
@@ -168,7 +181,7 @@ export default function Workouts() {
 
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-end">
           <button type="button" data-testid="button-open-workout-coach" onClick={() => setCoachOpen(true)} aria-expanded={coachOpen} className="flex min-h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><Sparkles className="h-4 w-4 text-primary" />Coach</button>
-          <button type="button" data-testid="button-import-workout-plan" onClick={() => { setActiveTab("plan"); setImportRequest(count => count + 1); }} className="flex min-h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><ClipboardPaste className="h-4 w-4 text-primary" />Paste a plan</button>
+          <button type="button" data-testid="button-import-workout-plan" onClick={() => { setShowAnyway(true); setActiveTab("plan"); setImportRequest(count => count + 1); }} className="flex min-h-10 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><ClipboardPaste className="h-4 w-4 text-primary" />Paste a plan</button>
           <button type="button" data-testid="button-review-workout-preferences" onClick={() => { setSetupStep(1); setSetupOpen(true); }} className="flex min-h-10 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold text-primary transition-colors hover:bg-primary/10"><WandSparkles className="h-4 w-4" />Preferences</button>
           <button type="button" data-testid="button-log-workout" onClick={() => setShowCreateModal(true)} className="flex min-h-10 items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background shadow-sm transition-colors hover:bg-foreground/90"><Plus className="h-4 w-4" />Log workout</button>
         </div>
@@ -182,6 +195,18 @@ export default function Workouts() {
         </div>
       )}
 
+      {showStart ? (
+        <section className="rounded-3xl border border-border bg-card p-5 sm:p-6" aria-labelledby="workouts-start-heading" data-testid="workouts-start">
+          <Dumbbell className="h-6 w-6 text-primary" aria-hidden="true" />
+          <h2 id="workouts-start-heading" className="mt-3 font-serif text-2xl font-bold text-foreground">No workouts yet</h2>
+          <p className="mt-1 max-w-prose text-sm text-muted-foreground">Add one, or plan a week with the coach. Workouts appears in the menu once you have one.</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" data-testid="button-start-add-workout" onClick={() => setShowCreateModal(true)} className="flex min-h-10 items-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background shadow-sm transition-colors hover:bg-foreground/90"><Plus className="h-4 w-4" />Add a workout</button>
+            <button type="button" onClick={() => setCoachOpen(true)} className="flex min-h-10 items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><Sparkles className="h-4 w-4 text-primary" />Plan a week with the coach</button>
+            {familyHasAny && <button type="button" data-testid="button-start-show-family" onClick={() => setShowAnyway(true)} className="flex min-h-10 items-center rounded-xl px-3 py-2 text-sm font-bold text-primary transition-colors hover:bg-primary/10">See the family's workouts</button>}
+          </div>
+        </section>
+      ) : (<>
       {parents.length > 0 && activeTab !== "health" && (
         <div className="flex max-w-full flex-wrap gap-2 pb-1" aria-label="Workout participants">
           {parents.map(parent => {
@@ -270,6 +295,8 @@ export default function Workouts() {
           <ExerciseLibrary onUseExercise={exercise => { setPendingLibraryExercise(exercise); openLibraryInCoach(); }} onUseRoutine={routine => { setPendingLibraryRoutine(routine); openLibraryInCoach(); }} />
         )}
       </div>
+
+      </>)}
 
       {coachOpen && (
         <div className="fixed inset-0 z-[55] flex justify-end bg-black/30" role="dialog" aria-modal="true" aria-label="Workout coach" onClick={() => setCoachOpen(false)}>
