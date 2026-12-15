@@ -561,13 +561,13 @@ function ChoreForm({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            {/* Property */}
-            <div>
-              <label htmlFor="chore-property" className={fieldLabel}>Property</label>
+            {/* Property (across both columns while it's the one-line "add your home" note) */}
+            <div className={noHome ? "sm:col-span-2" : undefined}>
+              <label htmlFor={noHome ? undefined : "chore-property"} className={fieldLabel}>Property</label>
               {noHome ? (
-                <div className="rounded-xl border-2 border-dashed border-border px-4 py-3 text-sm">
-                  <p className="font-medium">No home added yet.</p>
-                  <Link href="/tasks?view=maintenance#properties" className="mt-1 inline-flex min-h-11 items-center gap-1 font-semibold text-primary hover:underline">
+                <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 rounded-xl border-2 border-dashed border-border pl-3 pr-1 text-sm">
+                  <p className="font-medium text-muted-foreground">No home added yet.</p>
+                  <Link href="/tasks?view=maintenance#properties" className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 font-semibold text-primary hover:underline">
                     Add your home <ArrowRight className="h-4 w-4" aria-hidden />
                   </Link>
                 </div>
