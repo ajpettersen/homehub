@@ -49,7 +49,7 @@ function ChatBubble({ msg }: { msg: Message }) {
           <Sparkles className="w-3.5 h-3.5 text-primary" />
         </div>
       )}
-      <div className={`max-w-[90%] sm:max-w-[80%] space-y-1.5 ${isUser ? "items-end" : "items-start"} flex flex-col`}>
+      <div className={`min-w-0 max-w-[90%] sm:max-w-[80%] space-y-1.5 ${isUser ? "items-end" : "items-start"} flex flex-col`}>
         {msg.images?.map((src, i) => (
           <img key={i} src={src} alt="attached" className="rounded-xl max-h-40 object-cover border border-border" />
         ))}
