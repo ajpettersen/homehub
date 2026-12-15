@@ -30,6 +30,12 @@ export function lazyPage<T extends ComponentType<any>>(load: () => Promise<{ def
   }));
 }
 
+let quietPreloads = 0;
+/** True while a background preload runs: a chunk failing then must not reload the page (main.tsx's vite:preloadError). */
+export function preloadingQuietly(): boolean {
+  return quietPreloads > 0;
+}
+
 /**
  * lazyPage plus `preload()`. A page whose code is already here (preloaded, or
  * shown before) draws at once instead of suspending for a moment, so opening
@@ -49,6 +55,11 @@ export function preloadablePage<T extends ComponentType<any>>(load: () => Promis
     const [Component] = useState<ComponentType<any>>(() => loaded ?? Lazy);
     return createElement(Component, props);
   }
-  Page.preload = () => { void loadOnce().catch(() => undefined); };
+  // A failed preload never reloads the page: the page itself, when opened, still loads through
+  // lazyPage, which reloads once if its chunk really is gone.
+  Page.preload = () => {
+    quietPreloads += 1;
+    void loadOnce().catch(() => undefined).finally(() => { quietPreloads -= 1; });
+  };
   return Page;
 }

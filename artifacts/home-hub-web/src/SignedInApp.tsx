@@ -1,4 +1,4 @@
-import { Suspense, useEffect } from 'react';
+import { Component, Suspense, useEffect, type ReactNode } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useGetMe, getGetMeQueryKey } from '@workspace/api-client-react';
 import { Shell } from '@/components/layout/Shell';
@@ -6,7 +6,7 @@ import { useHomeHubSignOut } from '@/hooks/useHomeHubSignOut';
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
 import NotFound from '@/pages/not-found';
 import { KitchenSetupPrompt } from '@/components/kitchen-setup/KitchenSetupPrompt';
-import { lazyPage, preloadablePage } from '@/lib/lazyPage';
+import { lazyPage, preloadablePage, reloadForNewBuild } from '@/lib/lazyPage';
 import { Redirect, Route, Switch, useLocation, useSearch } from 'wouter';
 
 // The signed-in app (and the signed-out landing page): its own chunk, loaded
@@ -61,9 +61,45 @@ function PageLoading() {
   );
 }
 
+/**
+ * A page that couldn't load (its chunk failed even after lazyPage's one reload) or crashed: the message
+ * goes in the page area, so the Shell and the music playing in it stay. Going to another address clears it
+ * (without remounting pages on every move, as a `key` would).
+ */
+class PageErrorBoundary extends Component<{ children: ReactNode; location: string }, { failed: boolean; at: string | null }> {
+  state = { failed: false, at: null as string | null };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    this.setState({ at: this.props.location });
+  }
+
+  componentDidUpdate() {
+    if (this.state.failed && this.state.at !== null && this.state.at !== this.props.location) this.setState({ failed: false, at: null });
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="flex min-h-[40vh] items-center justify-center px-6" role="alert">
+        <div className="max-w-sm text-center">
+          <p className="font-bold text-foreground">This page didn't finish loading.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Check the connection, then reload.</p>
+          <button type="button" onClick={() => { reloadForNewBuild(true); }} className="mt-4 rounded-lg bg-primary px-5 py-3 text-base font-bold text-primary-foreground">Reload</button>
+        </div>
+      </div>
+    );
+  }
+}
+
 /** The routes inside the Shell; `preview` is the dev preview's address for homes. */
 function AppRoutes({ preview = false }: { preview?: boolean }) {
+  const [location] = useLocation();
   return (
+    <PageErrorBoundary location={location}>
     <Suspense fallback={<PageLoading />}>
       <Switch>
         <Route path="/" component={Dashboard} />
@@ -90,6 +126,7 @@ function AppRoutes({ preview = false }: { preview?: boolean }) {
         <Route component={NotFound} />
       </Switch>
     </Suspense>
+    </PageErrorBoundary>
   );
 }
 
