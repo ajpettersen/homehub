@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   EMPTY_BABYSITTER_INFO, MAX_CONTACTS, SECTION_MAX_CHARS, SHOW_UNTIL_MAX_MS,
-  isShown, kioskBabysitterView, nextSitterClear, parseContacts, parseSections, parseShown, telNumber,
+  isShown, kioskBabysitterView, matchParentPhones, nextSitterClear, parseContacts, parseSections, parseShown, telNumber,
   type BabysitterInfo,
 } from "../src/lib/babysitterInfo";
 import {
@@ -127,5 +127,30 @@ assert.deepEqual(kioskTonightView({ shownMode: "until", shownUntil: tomorrow }, 
 // A kid no longer in the household drops off; nothing left means no card.
 assert.equal(kioskTonightView({ shownMode: "on", shownUntil: null }, parseTonight({ bedtimes: [{ memberId: 11, time: "20:00" }] }, kidIds), [], now), null);
 assert.equal(kioskTonightView({ shownMode: "on", shownUntil: null }, parseTonight({ screenChoice: "until_8", screenNote: "PBS only" }, kidIds), kids, now)?.screens, "Until 8 PM · PBS only");
+
+
+
+// Mom's and Dad's numbers: People → Family entries that match a parent's name.
+{
+  const parents = [{ id: 1, name: "AJ Pettersen" }, { id: 2, name: "Emily" }, { id: 3, name: "Nobody" }];
+  const people = [
+    { id: 10, name: "Emily Pettersen", phone: "952-555-0101" },
+    { id: 11, name: "AJ", phone: "952-555-0100" },
+    { id: 12, name: "AJ Pettersen", phone: "952 555 0199" },
+    { id: 13, name: "Grandma Jo", phone: "952-555-0102" },
+    { id: 14, name: "Nobody", phone: "no number" },
+  ];
+  assert.deepEqual(matchParentPhones(parents, people), [
+    { personId: 12, name: "AJ Pettersen", phone: "952 555 0199" },
+    { personId: 10, name: "Emily Pettersen", phone: "952-555-0101" },
+  ], "full name first, then first name; never a non-parent or a number that doesn't dial");
+  const on: BabysitterInfo = { ...EMPTY_BABYSITTER_INFO, shownMode: "on", shownUntil: null, contacts: [{ personId: 10, label: "Mom" }, { personId: 13, label: "Grandma" }] };
+  const view = kioskBabysitterView(on, [people[0], people[3]], Date.now(), matchParentPhones(parents, people));
+  assert.deepEqual(view.contacts.map(contact => [contact.kind, contact.name]), [
+    ["emergency", "911"], ["poison", "Poison Control"], ["parent", "AJ Pettersen"], ["parent", "Emily Pettersen"], ["person", "Grandma Jo"],
+  ], "parents after 911 and Poison Control, never twice");
+  const off = kioskBabysitterView({ ...on, shownMode: "off" }, people, Date.now(), matchParentPhones(parents, people));
+  assert.deepEqual(off.contacts, [], "nothing while sitter mode is off");
+}
 
 console.log("babysitter info tests passed");

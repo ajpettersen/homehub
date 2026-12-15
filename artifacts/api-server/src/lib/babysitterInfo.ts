@@ -1,5 +1,5 @@
-import { babysitterInfoTable, db, peopleTable } from "@workspace/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { babysitterInfoTable, db, familyMembersTable, peopleTable } from "@workspace/db";
+import { and, eq, inArray, isNotNull } from "drizzle-orm";
 
 // Babysitter info: instructions and phone numbers parents write in the app,
 // shown on the wall screen's Babysitter tab only while a parent has it on.
@@ -184,7 +184,37 @@ export async function saveBabysitterInfo(householdId: number, values: Partial<Om
   return rowToInfo(row);
 }
 
-export interface KioskBabysitterContact { key: string; name: string; label: string; phone: string; tel: string; kind: "emergency" | "poison" | "person" }
+export interface KioskBabysitterContact { key: string; name: string; label: string; phone: string; tel: string; kind: "emergency" | "poison" | "parent" | "person" }
+
+/** A parent's own number: a People → Family entry with a phone whose name matches a parent's (survey ask, 2026-12-15). */
+export interface ParentPhone { personId: number; name: string; phone: string }
+
+const firstWord = (name: string) => name.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+
+/**
+ * The parents' numbers for the Sitter tab: People entries in the Family group
+ * whose full name or first name is a parent's, oldest-first by parent. Only
+ * parents (never kids, grandparents typed as People, or anyone else), one
+ * entry per parent, and only entries with a number that dials.
+ */
+export function matchParentPhones(
+  parents: Array<{ id: number; name: string }>,
+  familyPeople: Array<{ id: number; name: string; phone: string | null }>,
+): ParentPhone[] {
+  const out: ParentPhone[] = [];
+  const used = new Set<number>();
+  for (const parent of parents) {
+    const full = parent.name.trim().toLowerCase();
+    const first = firstWord(parent.name);
+    if (!first) continue;
+    const person = familyPeople.find(found => !used.has(found.id) && telNumber(found.phone) && found.name.trim().toLowerCase() === full)
+      ?? familyPeople.find(found => !used.has(found.id) && telNumber(found.phone) && firstWord(found.name) === first);
+    if (!person) continue;
+    used.add(person.id);
+    out.push({ personId: person.id, name: person.name.trim(), phone: person.phone!.trim() });
+  }
+  return out;
+}
 export interface KioskBabysitterView {
   on: boolean;
   until: string | null;
@@ -197,6 +227,7 @@ export function kioskBabysitterView(
   info: BabysitterInfo,
   people: Array<{ id: number; name: string; phone: string | null }>,
   now = Date.now(),
+  parentPhones: ParentPhone[] = [],
 ): KioskBabysitterView {
   if (!isShown(info, now)) return { on: false, until: null, sections: [], contacts: [] };
   const byId = new Map(people.map(person => [person.id, person]));
@@ -206,7 +237,16 @@ export function kioskBabysitterView(
   if (info.showPoisonControl) {
     contacts.push({ key: "poison", name: "Poison Control", label: "Swallowed something?", phone: POISON_CONTROL_PHONE, tel: "18002221222", kind: "poison" });
   }
+  // Mom's and Dad's numbers next, whether or not a parent picked them.
+  const shownIds = new Set<number>();
+  for (const [index, parent] of parentPhones.entries()) {
+    const tel = telNumber(parent.phone);
+    if (!tel) continue;
+    shownIds.add(parent.personId);
+    contacts.push({ key: `p${index}`, name: parent.name, label: "Parent", phone: parent.phone, tel, kind: "parent" });
+  }
   for (const [index, pick] of info.contacts.entries()) {
+    if (shownIds.has(pick.personId)) continue;
     const person = byId.get(pick.personId);
     const tel = telNumber(person?.phone);
     if (!person || !tel) continue;
@@ -237,9 +277,27 @@ export async function loadKioskBabysitter(householdId: number, propertyIds: numb
   const info = loaded ?? await loadBabysitterInfo(householdId);
   if (!isShown(info, now)) return kioskBabysitterView(info, [], now);
   const ids = info.contacts.map(contact => contact.personId);
-  const people = ids.length === 0 || propertyIds.length === 0 ? [] : await db
-    .select({ id: peopleTable.id, name: peopleTable.name, phone: peopleTable.phone })
-    .from(peopleTable)
-    .where(and(inArray(peopleTable.id, ids), inArray(peopleTable.propertyId, propertyIds)));
-  return kioskBabysitterView(info, people, now);
+  const [people, parentPhones] = await Promise.all([
+    ids.length === 0 || propertyIds.length === 0 ? [] : db
+      .select({ id: peopleTable.id, name: peopleTable.name, phone: peopleTable.phone })
+      .from(peopleTable)
+      .where(and(inArray(peopleTable.id, ids), inArray(peopleTable.propertyId, propertyIds))),
+    loadParentPhones(householdId, propertyIds).catch(() => []),
+  ]);
+  return kioskBabysitterView(info, people, now, parentPhones);
+}
+
+/** The parents' own numbers from People → Family (only the household's own properties). Name and phone only. */
+export async function loadParentPhones(householdId: number, propertyIds: number[]): Promise<ParentPhone[]> {
+  if (propertyIds.length === 0) return [];
+  const [parents, familyPeople] = await Promise.all([
+    db.select({ id: familyMembersTable.id, name: familyMembersTable.name }).from(familyMembersTable)
+      .where(and(eq(familyMembersTable.householdId, householdId), eq(familyMembersTable.role, "parent")))
+      .orderBy(familyMembersTable.id),
+    db.select({ id: peopleTable.id, name: peopleTable.name, phone: peopleTable.phone }).from(peopleTable)
+      .where(and(inArray(peopleTable.propertyId, propertyIds), eq(peopleTable.category, "family"), isNotNull(peopleTable.phone)))
+      .orderBy(peopleTable.id)
+      .limit(50),
+  ]);
+  return matchParentPhones(parents, familyPeople);
 }
