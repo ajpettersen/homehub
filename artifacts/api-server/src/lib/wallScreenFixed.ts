@@ -17,8 +17,8 @@ export const FIXED_WEATHER_EFFECTS = true;
 export const FIXED_NIGHT_DIM: Readonly<NightDimSettings> = Object.freeze({ enabled: true, level: 8 });
 /** Tablet heat warning, °F. */
 export const FIXED_TABLET_WARN_F = 113;
-/** The timer alarm: the sound, volume, length and "is done" line it always had. */
-export const FIXED_TIMER_ALARM: Readonly<KioskTimerAlarmSettings> = Object.freeze({ sound: "beep", volume: "loud", ringSeconds: 300, sayDone: true });
+/** The timer alarm: what production had chosen (bells, loud, 30 seconds, says "is done"). */
+export const FIXED_TIMER_ALARM: Readonly<KioskTimerAlarmSettings> = Object.freeze({ sound: "bells", volume: "loud", ringSeconds: 30, sayDone: true });
 /** Verse of the day: shown for this many hours from the end of the night clock (6 to 9 AM). Its on/off stays a setting. */
 export const FIXED_VERSE_HOURS = 3;
 /** Coloring pages a day per household. Its on/off stays a setting. */
