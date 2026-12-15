@@ -1,0 +1,428 @@
+// Phone alerts for parents: the rules, with no database or network, so
+// test:parent-alerts can check them. lib/parentAlerts.ts loads what's
+// happening, asks these rules who gets what, and sends it through the
+// existing web push.
+//
+// - Who: phones and computers with push turned on whose account is an
+//   approved family account linked to a parent (the audience of Activity's
+//   adults-only items). Never cleaners, kids or unlinked accounts.
+// - What: a switch per kind per parent; defaults on for broken connections,
+//   tablet heat and thermostats, off for the doorbell and kids' asks.
+// - When: never during the parent's quiet hours (default 22:00–06:30 on the
+//   household's clock), except a thermostat alert being raised. Most alerts
+//   wait out quiet hours while they're still true; a doorbell ring doesn't.
+// - Once: each alert goes to each device once (notification_delivery's
+//   dedupe key). "Back to normal" goes only to devices that were told about
+//   the problem. Kids' asks are grouped: at most one push per kind per device
+//   every 30 minutes, covering what came in since the last one.
+// - Words: plain, no secrets, no third-party account names, no kid-typed text.
+
+export const PARENT_ALERT_KINDS = ["connections", "tabletHeat", "thermostats", "doorbell", "kidsAsks"] as const;
+export type ParentAlertKind = (typeof PARENT_ALERT_KINDS)[number];
+
+export interface ParentAlertPrefs {
+  connections: boolean;
+  tabletHeat: boolean;
+  thermostats: boolean;
+  doorbell: boolean;
+  kidsAsks: boolean;
+  quietHours: boolean;
+  /** "HH:MM", the parent's local clock. */
+  quietStart: string;
+  quietEnd: string;
+  /** The browser's zone when they last saved; null = the household's. */
+  timezone: string | null;
+}
+
+export const DEFAULT_PARENT_ALERT_PREFS: Readonly<ParentAlertPrefs> = Object.freeze({
+  connections: true,
+  tabletHeat: true,
+  thermostats: true,
+  doorbell: false,
+  kidsAsks: false,
+  quietHours: true,
+  quietStart: "22:00",
+  quietEnd: "06:30",
+  timezone: null,
+});
+
+export const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+export function prefsOrDefaults(row: Partial<ParentAlertPrefs> | null | undefined): ParentAlertPrefs {
+  const prefs = { ...DEFAULT_PARENT_ALERT_PREFS };
+  if (!row) return prefs;
+  for (const kind of PARENT_ALERT_KINDS) if (typeof row[kind] === "boolean") prefs[kind] = row[kind]!;
+  if (typeof row.quietHours === "boolean") prefs.quietHours = row.quietHours;
+  if (typeof row.quietStart === "string" && TIME_PATTERN.test(row.quietStart)) prefs.quietStart = row.quietStart;
+  if (typeof row.quietEnd === "string" && TIME_PATTERN.test(row.quietEnd)) prefs.quietEnd = row.quietEnd;
+  if (typeof row.timezone === "string" && validTimezone(row.timezone)) prefs.timezone = row.timezone;
+  return prefs;
+}
+
+export function validTimezone(value: string): boolean {
+  if (value.length < 1 || value.length > 100) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value }).format();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** "HH:MM" on a zone's wall clock; UTC when the zone is unusable. */
+export function localTime(now: Date, timezone: string): string {
+  const read = (zone: string) => {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+    const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(value => value.type === type)?.value ?? "00";
+    return `${part("hour")}:${part("minute")}`;
+  };
+  try {
+    return read(timezone);
+  } catch {
+    return read("UTC");
+  }
+}
+
+/** Whether "HH:MM" falls in [start, end), which may run past midnight. start = end means no quiet time. */
+export function inQuietWindow(time: string, start: string, end: string): boolean {
+  if (start === end) return false;
+  return start < end ? time >= start && time < end : time >= start || time < end;
+}
+
+export function isQuietNow(prefs: ParentAlertPrefs, now: Date, householdZone: string): boolean {
+  if (!prefs.quietHours) return false;
+  return inQuietWindow(localTime(now, prefs.timezone ?? householdZone), prefs.quietStart, prefs.quietEnd);
+}
+
+/** Who may get parent alerts: approved family accounts linked to a parent of the same household. */
+export function isParentAudience(account: { role: string | null; householdId: number | null; memberRole: string | null; memberHouseholdId: number | null }): boolean {
+  return account.role === "family"
+    && account.householdId !== null
+    && account.memberRole === "parent"
+    && account.memberHouseholdId === account.householdId;
+}
+
+// ── alerts ───────────────────────────────────────────────────────────────────
+
+/** Kept in notification_delivery.kind, so a kind's last push can be found. */
+export type DeliveryKind =
+  | "parent.connection"
+  | "parent.tablet-hot" | "parent.tablet-ok"
+  | "parent.thermostat" | "parent.thermostat-ok"
+  | "parent.doorbell"
+  | "parent.kids-grocery" | "parent.kids-reward";
+
+export interface ParentAlert {
+  kind: ParentAlertKind;
+  householdId: number;
+  deliveryKind: DeliveryKind;
+  /** Unique per event: with the device it's the dedupe key. */
+  key: string;
+  entityId: number;
+  title: string;
+  body: string;
+  /** A page in the signed-in app (public/sw.js only opens its own pages). */
+  url: string;
+  /** Same tag replaces the older notification on the phone ("back to normal" replaces the alert). */
+  tag: string;
+  /** Sent during quiet hours too (a thermostat alert being raised). */
+  ignoresQuiet?: boolean;
+  /** "Back to normal": only to devices that got this alert's key. */
+  follows?: string;
+  urgent?: boolean;
+  ttlSeconds: number;
+}
+
+/** One waiting kid's ask (grocery or reward). */
+export interface KidAsk { id: number; householdId: number; name: string | null; createdAt: number }
+
+export interface Device {
+  subscriptionId: number;
+  householdId: number;
+  memberId: number;
+  prefs: ParentAlertPrefs;
+  quiet: boolean;
+}
+
+export const KIDS_ASK_COOLDOWN_MS = 30 * 60_000;
+/** Asks older than this never start a push (no backlog of old asks the day it's turned on). */
+export const KIDS_ASK_MAX_AGE_MS = 12 * 60 * 60_000;
+/** "Back to normal" is still worth sending for this long (a cabin that warmed up overnight, told in the morning). */
+export const CLEAR_MAX_AGE_MS = 12 * 60 * 60_000;
+/** A ring older than this is not worth a push. */
+export const DOORBELL_MAX_AGE_MS = 3 * 60_000;
+/** At most this many pushes per device per run; the rest wait for the next minute. */
+export const MAX_PER_DEVICE_PER_RUN = 4;
+
+export function dedupeKey(alertKey: string, subscriptionId: number): string {
+  return `parent:${alertKey}:web:${subscriptionId}`;
+}
+
+export interface PlannedAlert {
+  device: Device;
+  alert: ParentAlert;
+  dedupeKey: string;
+}
+
+export interface PlanInput {
+  alerts: ParentAlert[];
+  /** Kids' asks still waiting, per kind. */
+  kidAsks: { grocery: KidAsk[]; reward: KidAsk[] };
+  devices: Device[];
+  /** Dedupe keys already sent (for "back to normal" and to skip repeats early). */
+  sent: ReadonlySet<string>;
+  /** Per device and kind: the last push of that kind (time and the newest ask id it covered). */
+  lastKidsPush: ReadonlyMap<string, { at: number; entityId: number }>;
+  now: number;
+}
+
+export function lastKidsPushKey(subscriptionId: number, kind: DeliveryKind): string {
+  return `${subscriptionId}|${kind}`;
+}
+
+function firstName(name: string | null): string | null {
+  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
+  return first ? first.slice(0, 30) : null;
+}
+
+/** The words for a grouped kids' push. Never what the kid typed or asked for. */
+export function kidsAskMessage(kind: "grocery" | "reward", asks: KidAsk[]): { title: string; body: string } {
+  const names = [...new Set(asks.map(ask => firstName(ask.name) ?? "The wall screen"))];
+  if (kind === "grocery") {
+    const title = asks.length === 1 ? "Grocery ask" : `${asks.length} grocery asks`;
+    const body = asks.length === 1
+      ? `${names[0]} asked for something on the grocery list. Add it or decline it in Kitchen.`
+      : `${listNames(names)} asked for things on the grocery list. Add or decline them in Kitchen.`;
+    return { title, body };
+  }
+  const title = asks.length === 1 ? "Reward ask" : `${asks.length} reward asks`;
+  const body = asks.length === 1
+    ? `${names[0]} asked for a reward with their points. Approve or decline it in Kids.`
+    : `${listNames(names)} asked for rewards with their points. Approve or decline them in Kids.`;
+  return { title, body };
+}
+
+function listNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "Someone";
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+const KIDS_KINDS = [
+  { ask: "grocery", deliveryKind: "parent.kids-grocery", url: "/meals?view=shopping", tag: "kids-grocery" },
+  { ask: "reward", deliveryKind: "parent.kids-reward", url: "/kids?view=points", tag: "kids-reward" },
+] as const;
+
+/**
+ * Who gets what this run. Pure: the caller loaded the devices (already only
+ * parents), their prefs, what's happening and what was sent.
+ */
+export function planParentAlerts(input: PlanInput): PlannedAlert[] {
+  const planned: PlannedAlert[] = [];
+  for (const device of input.devices) {
+    const mine: PlannedAlert[] = [];
+    for (const alert of input.alerts) {
+      if (alert.householdId !== device.householdId) continue;
+      if (!device.prefs[alert.kind]) continue;
+      if (device.quiet && !alert.ignoresQuiet) continue;
+      const key = dedupeKey(alert.key, device.subscriptionId);
+      if (input.sent.has(key)) continue;
+      if (alert.follows && !input.sent.has(dedupeKey(alert.follows, device.subscriptionId))) continue;
+      mine.push({ device, alert, dedupeKey: key });
+    }
+    if (device.prefs.kidsAsks && !device.quiet) {
+      for (const kind of KIDS_KINDS) {
+        const last = input.lastKidsPush.get(lastKidsPushKey(device.subscriptionId, kind.deliveryKind));
+        if (last && input.now - last.at < KIDS_ASK_COOLDOWN_MS) continue;
+        const asks = input.kidAsks[kind.ask].filter(ask =>
+          ask.householdId === device.householdId
+          && input.now - ask.createdAt <= KIDS_ASK_MAX_AGE_MS
+          && (!last || ask.id > last.entityId));
+        if (asks.length === 0) continue;
+        const newest = Math.max(...asks.map(ask => ask.id));
+        const alertKey = `${kind.tag}:${device.householdId}:${newest}`;
+        const key = dedupeKey(alertKey, device.subscriptionId);
+        if (input.sent.has(key)) continue;
+        const words = kidsAskMessage(kind.ask, asks);
+        mine.push({
+          device,
+          dedupeKey: key,
+          alert: {
+            kind: "kidsAsks",
+            householdId: device.householdId,
+            deliveryKind: kind.deliveryKind,
+            key: alertKey,
+            entityId: newest,
+            ...words,
+            url: kind.url,
+            tag: kind.tag,
+            ttlSeconds: 6 * 60 * 60,
+          },
+        });
+      }
+    }
+    // Most important first, then cap so a first run can't flood a phone.
+    mine.sort((a, b) => rank(a.alert) - rank(b.alert));
+    planned.push(...mine.slice(0, MAX_PER_DEVICE_PER_RUN));
+  }
+  return planned;
+}
+
+function rank(alert: ParentAlert): number {
+  if (alert.kind === "thermostats" && !alert.follows) return 0;
+  if (alert.kind === "doorbell") return 1;
+  if (alert.kind === "tabletHeat" && !alert.follows) return 2;
+  if (alert.kind === "connections") return 3;
+  return 4;
+}
+
+// ── the words for each alert ─────────────────────────────────────────────────
+
+const PROBLEM_WORDS: Record<string, (label: string) => string> = {
+  reconnect: label => `${label} needs you to sign in again.`,
+  offline: label => `${label} hasn't checked in for a while.`,
+  failing: label => `${label} keeps failing to load.`,
+};
+
+/** A broken connection, from its Home → Activity row (one per break). "update" isn't broken, so it's left out. */
+export function connectionAlert(row: { id: number; householdId: number; label: string; problem: string; link: string | null }): ParentAlert | null {
+  const words = PROBLEM_WORDS[row.problem];
+  if (!words) return null;
+  const label = row.label.replace(/\s+/g, " ").trim().slice(0, 40) || "A connection";
+  return {
+    kind: "connections",
+    householdId: row.householdId,
+    deliveryKind: "parent.connection",
+    key: `conn:${row.householdId}:${row.id}`,
+    entityId: row.id,
+    title: "HomeHub needs you",
+    body: `${words(label)} Tap to fix it in Settings.`,
+    url: safeLink(row.link) ?? "/settings",
+    tag: `conn-${row.id}`,
+    ttlSeconds: 12 * 60 * 60,
+  };
+}
+
+/** Only HomeHub's own pages, as stored by the server. */
+export function safeLink(link: string | null): string | null {
+  if (!link || !link.startsWith("/") || link.startsWith("//") || link.length > 200) return null;
+  return /^\/[A-Za-z0-9/_\-?=&%.]*$/.test(link) ? link : null;
+}
+
+const degrees = (value: number | null) => (value === null ? null : `${Math.round(value)}°F`);
+
+export function tabletHotAlert(householdId: number, startedAt: number, temperatureF: number | null): ParentAlert {
+  const reading = degrees(temperatureF);
+  return {
+    kind: "tabletHeat",
+    householdId,
+    deliveryKind: "parent.tablet-hot",
+    key: `tablet-hot:${householdId}:${startedAt}`,
+    entityId: householdId,
+    title: "Wall tablet is hot",
+    body: `${reading ? `Its battery is at ${reading}. ` : ""}Check it isn't overheating in its frame.`,
+    url: "/",
+    tag: "tablet-heat",
+    ttlSeconds: 6 * 60 * 60,
+  };
+}
+
+export function tabletOkAlert(householdId: number, startedAt: number, clearedAt: number, temperatureF: number | null): ParentAlert {
+  const reading = degrees(temperatureF);
+  return {
+    kind: "tabletHeat",
+    householdId,
+    deliveryKind: "parent.tablet-ok",
+    key: `tablet-ok:${householdId}:${clearedAt}`,
+    entityId: householdId,
+    title: "Wall tablet cooled down",
+    body: reading ? `Its battery is back to ${reading}.` : "Its battery is back to normal.",
+    url: "/",
+    tag: "tablet-heat",
+    follows: `tablet-hot:${householdId}:${startedAt}`,
+    ttlSeconds: 6 * 60 * 60,
+  };
+}
+
+export interface ThermostatAlertRow {
+  id: number;
+  householdId: number;
+  kind: "low" | "high" | "offline";
+  name: string;
+  place: string;
+  temperatureF: number | null;
+  limitF: number | null;
+}
+
+function thermostatLabel(row: Pick<ThermostatAlertRow, "name" | "place">): string {
+  const name = row.name.replace(/\s+/g, " ").trim().slice(0, 40);
+  const place = row.place.replace(/\s+/g, " ").trim().slice(0, 30);
+  return [place, name].filter(Boolean).join(" · ") || "A thermostat";
+}
+
+export function thermostatRaisedAlert(row: ThermostatAlertRow): ParentAlert {
+  const label = thermostatLabel(row);
+  const reading = degrees(row.temperatureF);
+  const limit = degrees(row.limitF);
+  const title = row.kind === "low" ? `${row.place || "Home"} is cold` : row.kind === "high" ? `${row.place || "Home"} is hot` : "Thermostat not reporting";
+  const body = row.kind === "offline"
+    ? `${label} hasn't reported for hours. The heat may be off, or it lost its connection.`
+    : `${label} is ${reading ?? "outside its limit"}${limit ? `, ${row.kind === "low" ? "below" : "above"} your ${limit} limit` : ""}.`;
+  return {
+    kind: "thermostats",
+    householdId: row.householdId,
+    deliveryKind: "parent.thermostat",
+    key: `thermo:${row.householdId}:${row.id}`,
+    entityId: row.id,
+    title: title.slice(0, 60),
+    body,
+    url: "/",
+    tag: `thermo-${row.id}`,
+    ignoresQuiet: true,
+    urgent: true,
+    ttlSeconds: 12 * 60 * 60,
+  };
+}
+
+export function thermostatClearedAlert(row: ThermostatAlertRow, nowTemperatureF: number | null): ParentAlert {
+  const label = thermostatLabel(row);
+  const reading = degrees(nowTemperatureF);
+  return {
+    kind: "thermostats",
+    householdId: row.householdId,
+    deliveryKind: "parent.thermostat-ok",
+    key: `thermo-ok:${row.householdId}:${row.id}`,
+    entityId: row.id,
+    title: "Thermostat back to normal",
+    body: row.kind === "offline"
+      ? `${label} is reporting again${reading ? ` (${reading})` : ""}.`
+      : `${label} is back inside your limits${reading ? ` (${reading})` : ""}.`,
+    url: "/",
+    tag: `thermo-${row.id}`,
+    follows: `thermo:${row.householdId}:${row.id}`,
+    ttlSeconds: 6 * 60 * 60,
+  };
+}
+
+/** A doorbell ring. `deviceKey` is a hash of Ring's id, never the id. */
+export function doorbellAlert(householdId: number, ring: { deviceKey: string; name: string; at: number }): ParentAlert {
+  const name = ring.name.replace(/\s+/g, " ").trim().slice(0, 40);
+  return {
+    kind: "doorbell",
+    householdId,
+    deliveryKind: "parent.doorbell",
+    key: `ding:${householdId}:${ring.deviceKey}:${ring.at}`,
+    entityId: householdId,
+    title: "Someone's at the door",
+    body: name ? `${name} rang.` : "The doorbell rang.",
+    url: "/",
+    tag: "doorbell",
+    urgent: true,
+    ttlSeconds: 120,
+  };
+}
+
+/** What a push carries: kept small (web push allows about 4 KB; these are well under 512 bytes). */
+export function pushPayload(alert: ParentAlert): { title: string; body: string; url: string; tag: string } {
+  return { title: alert.title.slice(0, 60), body: alert.body.slice(0, 180), url: alert.url, tag: alert.tag.slice(0, 40) };
+}

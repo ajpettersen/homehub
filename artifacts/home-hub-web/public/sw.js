@@ -7,7 +7,10 @@ const LEGACY_NOTIFICATION_ROUTES = new Map([
 const NOTIFICATION_ROUTES = new Set([
   "",
   "chores",
+  "kids",
+  "meals",
   "properties",
+  "settings",
   "tasks",
   "workouts",
 ]);
@@ -78,6 +81,9 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(data.title || "HomeHub", {
       body: data.body || "You have a new household reminder.",
+      // A newer push with the same tag (a thermostat back to normal) replaces
+      // the older one and makes a sound again, rather than updating silently.
+      renotify: Boolean(data.tag),
       icon: `${APP_ROOT}icons/app-icon-192.png`,
       badge: `${APP_ROOT}icons/app-icon-192.png`,
       tag: data.tag || "homehub-reminder",

@@ -12,7 +12,8 @@
 // show in the signed-in app (banner, Home → Activity for parents) and, as
 // temperature plus thermostat name only, on the wall screen.
 //
-// HomeHub sends no email or push, so nothing reaches a phone yet.
+// Parents who turned it on get a phone push when one is raised and when it
+// clears (lib/parentAlerts.ts, which reads these rows once a minute).
 
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { isMissingTable, nullIfMissingTable, sqlState } from "./dbErrors";

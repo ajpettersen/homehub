@@ -3,20 +3,30 @@ import { NotificationScheduleSection, WebNotificationsSection } from "@/componen
 import { AccordionSection } from "@/components/settings/SettingsShared";
 import { useQuery } from "@tanstack/react-query";
 import { WORKOUT_REMINDER_KEY, WorkoutReminderSetting, readWorkoutReminder } from "@/components/workouts/WorkoutReminderSetting";
+import { PARENT_ALERTS_KEY, ParentAlertsSetting, readParentAlerts } from "@/components/settings/ParentAlertsSetting";
 
 /** Settings → Account & household → Notifications (moved out of pages/Settings.tsx unchanged). */
 export function NotificationsPanel({ canManageNotificationSchedule }: { canManageNotificationSchedule: boolean }) {
   // Only parents have workouts; the section stays away for everyone else.
   const workoutReminder = useQuery({ queryKey: WORKOUT_REMINDER_KEY, queryFn: readWorkoutReminder, retry: false });
+  // Parents only, like the workouts.
+  const parentAlerts = useQuery({ queryKey: PARENT_ALERTS_KEY, queryFn: readParentAlerts, retry: false });
   return (
     <AccordionSection
       icon={<Bell className="w-4 h-4" />}
       title="Phone notifications"
-      summary={<span className="text-xs text-muted-foreground">Reminder times, your workout reminder and this phone’s alerts</span>}
+      summary={<span className="text-xs text-muted-foreground">What reaches your phone, quiet hours, reminder times and this phone’s alerts</span>}
       defaultOpen={false}
     >
       <div className="space-y-6">
-        <div>
+        {parentAlerts.isSuccess && <div data-testid="settings-parent-alerts">
+          <h2 className="text-sm font-bold text-foreground">What to tell me</h2>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Things that need a parent, sent once while they're true.</p>
+          <div className="mt-3">
+            <ParentAlertsSetting />
+          </div>
+        </div>}
+        <div className={parentAlerts.isSuccess ? "border-t border-border pt-5" : undefined}>
           <h2 className="text-sm font-bold text-foreground">Household reminder schedule</h2>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Set when household reminders are sent, then choose whether this individual phone receives them.</p>
           <div className="mt-3">

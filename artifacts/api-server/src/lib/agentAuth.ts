@@ -120,6 +120,7 @@ export const AGENT_DENY_LIST: DenyRule[] = [
   { path: "/workout-health", why: "a person's own workout health stays with their own sign-in" },
   { path: "/workout-reminder", why: "a person's own reminder: where and when their phone is notified" },
   { path: "/workout-reminders", prefix: true, why: "answering a person's own workout reminder" },
+  { path: "/parent-alerts", why: "a parent's own phone alerts: what reaches their phone and when" },
 ];
 
 /** Exceptions to a deny rule above (exact path and method). */
