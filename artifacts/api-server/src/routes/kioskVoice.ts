@@ -98,6 +98,8 @@ import type { PlaceRoom } from "../lib/musicPlaces";
 import { getSchoolSettings, getScreenLunches } from "../lib/schoolLunch";
 import { schoolLunchReply, schoolLunchVoiceLines } from "../lib/voiceSchoolLunch";
 import { tabletHeatReply } from "../lib/tabletHeat";
+import { kioskThermostats } from "../lib/thermostatAlerts";
+import { thermostatSpokenReply } from "../lib/voiceThermostats";
 import { getTabletHeat } from "../lib/tabletHeatStore";
 
 // Voice control for the wall screen. Like the rest of /api/kiosk/* this has no
@@ -447,6 +449,8 @@ async function readOut(action: Extract<VoiceAction, { type: "read" }>, scope: Ki
       return wearReply(await loadWeather(scope).catch(() => null), action.day);
     case "weather_alerts":
       return loadAlertsReply(scope, timeZone).catch(() => weatherAlertsReply(null, true));
+    case "thermostats":
+      return thermostatSpokenReply(await kioskThermostats(scope.householdId).catch(() => null), action.place ?? null);
     case "tablet_heat": {
       const heat = await getTabletHeat(scope.householdId).catch(() => null);
       return heat ? tabletHeatReply(heat.reading, heat.warnF, Date.now(), heat.alert !== null) : "Sorry, I couldn't check the tablet's temperature just now.";
@@ -509,19 +513,32 @@ async function addReminder(action: Extract<VoiceAction, { type: "reminder.add" }
  * moderation (failing closed) and the same caps, plus voice's own daily one.
  */
 async function askForGrocery(action: Extract<VoiceAction, { type: "grocery.ask" }>, scope: KioskScope) {
-  if (!action.person) return { ok: false as const, reply: GROCERY_WHO_REPLY };
-  const members = await db.select({ id: familyMembersTable.id, name: familyMembersTable.name })
-    .from(familyMembersTable).where(and(
-      eq(familyMembersTable.householdId, scope.householdId),
-      inArray(familyMembersTable.role, ["parent", "child"]),
-    )).limit(40);
-  const asker = pickAsker(members, action.person);
-  if (!asker) return { ok: false as const, reply: GROCERY_WHO_REPLY };
+  // No name said: filed as from "Wall screen" (AJ's ask, 2026-12-15), still an ask a
+  // parent approves, since the screen can't tell a parent's voice from a kid's.
+  // A name said must be a family member's, or it asks again.
+  let asker: { id: number; name: string } | null = null;
+  if (action.person) {
+    const members = await db.select({ id: familyMembersTable.id, name: familyMembersTable.name })
+      .from(familyMembersTable).where(and(
+        eq(familyMembersTable.householdId, scope.householdId),
+        inArray(familyMembersTable.role, ["parent", "child"]),
+      )).limit(40);
+    asker = pickAsker(members, action.person);
+    if (!asker) return { ok: false as const, reply: GROCERY_WHO_REPLY };
+  }
   if (!takeVoiceSlot(VOICE_GROCERY_LIMITS, scope.householdId)) {
     return { ok: false as const, reply: "That's enough grocery asks by voice for today. A parent can add things in the HomeHub app." };
   }
   const item = action.item.charAt(0).toUpperCase() + action.item.slice(1);
-  const result = await requestGroceryItem({ householdId: scope.householdId, memberId: asker.id, text: item, anyMember: true });
+  let result: Awaited<ReturnType<typeof requestGroceryItem>>;
+  try {
+    result = await requestGroceryItem({ householdId: scope.householdId, memberId: asker?.id ?? null, text: item, anyMember: true });
+  } catch (err) {
+    // Before migration 0116 an ask needs a family member: ask who, as before.
+    const e = err as { code?: string; cause?: { code?: string } } | null;
+    if (!asker && (e?.code ?? e?.cause?.code) === "23502") return { ok: false as const, reply: GROCERY_WHO_REPLY };
+    throw err;
+  }
   if (!result.ok) {
     const reply = result.status === 422 ? "That one can't go on the list. Try different words."
       : result.status === 429 || result.status === 409 || result.status === 503 ? result.error
@@ -529,7 +546,8 @@ async function askForGrocery(action: Extract<VoiceAction, { type: "grocery.ask" 
     return { ok: false as const, reply };
   }
   // Home → Activity, the same entry a typed ask makes.
-  await recordActivity({ householdId: scope.householdId, kind: "request.grocery", actor: { memberId: asker.id, label: null }, target: result.text, groupKey: "asks" });
+  await recordActivity({ householdId: scope.householdId, kind: "request.grocery", actor: asker ? { memberId: asker.id, label: null } : WALL_SCREEN, target: result.text, groupKey: "asks" });
+  if (!asker) return { ok: true as const, id: String(result.id), reply: groceryAskReply(result.text, null) };
   const firstName = asker.name.trim().split(/\s+/)[0] || asker.name;
   return { ok: true as const, id: String(result.id), reply: groceryAskReply(result.text, firstName) };
 }
