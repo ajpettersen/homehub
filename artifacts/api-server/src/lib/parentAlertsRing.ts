@@ -126,3 +126,15 @@ export class RingWatchError extends Error {
 export function forgetRingWatchExcept(householdIds: Set<number>): void {
   for (const id of watches.keys()) if (!householdIds.has(id)) watches.delete(id);
 }
+
+/**
+ * The rings the watch already noticed for a household, without reading Ring
+ * (the wall screen's doorbell pop-up, lib/kioskDoorbell.ts). Empty unless the
+ * watch is running for it: a parent has doorbell pushes on and isn't in quiet
+ * hours. A copy, so callers can't change the watch's memory.
+ */
+export function peekRecentRings(householdId: number, now = Date.now()): Ring[] {
+  const watch = watches.get(householdId);
+  if (!watch) return [];
+  return watch.recent.filter(ring => now - ring.at <= DOORBELL_MAX_AGE_MS && ring.at <= now + 60_000).map(ring => ({ ...ring }));
+}

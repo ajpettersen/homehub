@@ -7,6 +7,8 @@ import { ringTokenStore } from "../lib/ringConnection";
 import { RingViewError, checkViewOffer, ringViewProblemMessage, startRingView, stopRingView } from "../lib/ringLiveView";
 import { noteCameraShown } from "../lib/voiceCameraMemory";
 import { allowView, viewLimitMessage } from "../lib/ringViewLimits";
+import { doorbellForScreen } from "../lib/kioskDoorbell";
+import { peekRecentRings } from "../lib/parentAlertsRing";
 
 // The wall screen looking at a Ring camera. The screen has no sign-in and
 // kids use it, so this is as narrow as it can be:
@@ -70,6 +72,29 @@ router.get("/kiosk/ring/cameras", requireKioskPairing, async (req, res) => {
   } catch (err) {
     req.log.warn({ reason: reason(err) }, "Couldn't list the wall screen's cameras");
     res.set("Cache-Control", "no-store").json({ cameras: [] });
+  }
+});
+
+/**
+ * GET /api/kiosk/ring/doorbell — a doorbell ring from the last 2 minutes, for
+ * the "Someone's at the door" pop-up (lib/kioskDoorbell.ts), or null. Never
+ * calls Ring: it reads what the parents' doorbell watch already noticed. The
+ * camera key and name come only for a doorbell allowed on the wall screen.
+ */
+router.get("/kiosk/ring/doorbell", requireKioskPairing, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const scope = getKioskScope(res);
+  const rings = peekRecentRings(scope.householdId);
+  if (!rings.length) {
+    res.json({ doorbell: null });
+    return;
+  }
+  try {
+    res.json({ doorbell: doorbellForScreen(rings, await wallScreenCameras(scope.householdId)) });
+  } catch (err) {
+    // The table couldn't be read: still say someone rang, without opening anything.
+    req.log.warn({ reason: reason(err) }, "Couldn't check the doorbell for the wall screen");
+    res.json({ doorbell: doorbellForScreen(rings, []) });
   }
 });
 

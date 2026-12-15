@@ -18,10 +18,12 @@ const kiosk = read("routes/kioskRing.ts");
 const kioskRoutes = [...kiosk.matchAll(/^router\.(\w+)\("([^"]+)", (\w+)/gm)].map(match => `${match[1]} ${match[2]} ${match[3]}`);
 assert.deepEqual(kioskRoutes, [
   "get /kiosk/ring/cameras requireKioskPairing",
+  // The doorbell pop-up: reads the parents' watch memory only (test/kiosk-doorbell.test.ts).
+  "get /kiosk/ring/doorbell requireKioskPairing",
   "post /kiosk/ring/view requireKioskPairing",
   "delete /kiosk/ring/view/:id requireKioskPairing",
   "post /kiosk/ring/still requireKioskPairing",
-], "the wall screen can list the cameras it is allowed, open a view, close it, and get a still: nothing else");
+], "the wall screen can list the cameras it is allowed, hear of a doorbell ring, open a view, close it, and get a still: nothing else");
 // The list: allowed cameras only, a key and a name each, never Ring's id or anything about the others.
 assert.ok(/res\.json\(\{ cameras: kioskCameraList\(await wallScreenCameras\(getKioskScope\(res\)\.householdId\)\) \}\)/.test(kiosk), "the list is the allowed cameras of the screen's own household, from HomeHub's table");
 const listRoute = kiosk.slice(kiosk.indexOf('router.get("/kiosk/ring/cameras"'), kiosk.indexOf('router.post("/kiosk/ring/view"'));
