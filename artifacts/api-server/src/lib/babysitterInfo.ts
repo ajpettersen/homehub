@@ -200,8 +200,8 @@ export async function isBabysitterContact(householdId: number, personId: number)
 }
 
 /** The wall screen's view for one household: only the picked people, only from its own properties. */
-export async function loadKioskBabysitter(householdId: number, propertyIds: number[], now = Date.now()): Promise<KioskBabysitterView> {
-  const info = await loadBabysitterInfo(householdId);
+export async function loadKioskBabysitter(householdId: number, propertyIds: number[], now = Date.now(), loaded?: BabysitterInfo): Promise<KioskBabysitterView> {
+  const info = loaded ?? await loadBabysitterInfo(householdId);
   if (!isShown(info, now)) return kioskBabysitterView(info, [], now);
   const ids = info.contacts.map(contact => contact.personId);
   const people = ids.length === 0 || propertyIds.length === 0 ? [] : await db

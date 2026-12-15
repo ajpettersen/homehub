@@ -77,6 +77,7 @@ const allowedTests = new Set([
     "kiosk-exit-pin.test.ts",
     "kiosk-client-errors.test.ts",
     "babysitter-info.test.ts",
+    "babysitter-tonight.integration.ts",
     "spotify-client.test.ts",
     "spotify-player.test.ts",
     "espn-fantasy.test.ts",
