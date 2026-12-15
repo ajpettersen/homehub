@@ -162,12 +162,13 @@ a browser signed in to the app. Railway env vars:
   sets the same cookie (only for the household the screen shows). The key
   screen's button then signs that browser out of HomeHub, so the wall tablet
   never keeps a parent session.
-  The wall screen shows a "Back to HomeHub" button only when the browser is
-  also signed in to the app (`/api/auth/session`), so it appears on a parent's
-  computer and never on the paired tablet. The same check adds "Play on this computer"
-  to the Music tab (Web Playback SDK through the signed-in
-  `/api/spotify/player/*` routes, never `/api/kiosk`); its player lives in
-  `Kiosk` itself so switching tabs doesn't stop the music.
+  On a browser also signed in to the app (`/api/auth/session`), holding the
+  clock leaves the wall screen (the exit PIN first, if one is set), and the
+  Music tab offers "This computer" as a place (Web Playback SDK through the
+  signed-in `/api/spotify/player/*` routes, never `/api/kiosk`; its player
+  lives in `Kiosk` itself so switching tabs doesn't stop the music); neither
+  ever shows on the paired tablet. New screens get the lowest free name;
+  Settings marks duplicate names with their last-seen time.
 - **Nothing on the wall screen scrolls.** Every tab fits itself to the screen:
   `FitList` shows the rows that fit plus a "+N more" button, `PagedList`
   splits longer lists into pages with Back/Next. Rows have fixed heights for
@@ -188,6 +189,19 @@ a browser signed in to the app. Railway env vars:
   was a `useEffect` below the Music tab's "still loading" return: hooks must
   stay above every early return. `test:kiosk-hooks` (web) checks the wall
   screen's files for that shape, since the repo has no ESLint.
+- **Dim at night** (Settings → Wall screen → Dim at night,
+  `kiosk_night_dim_settings`, migration 0120, `lib/kioskNightDim.ts`;
+  `lib/kioskNight.ts` and `lib/wallAppNight.ts` on the web; `NightDim.java`
+  in the wall app, 11 and later): while the night clock is up, the page tells
+  the app `night:on:N` over its private channel (else `night:off:N`; N 0 =
+  switched off), at once and every minute, and the app turns the backlight
+  down to N percent (1–30, never off). Anything that takes the night clock
+  down (a tap, a timer or alarm, a reminder, Talk, cooking, a camera view)
+  brightens it. If the page is quiet for 3 minutes, the app dims by the clock
+  (10 pm–6 am, the last level). The night clock's hours are `NIGHT_CLOCK` in
+  `lib/kioskFrame.ts` (the app's fallback copy is `NightDim.isNight`; change
+  both together). On by default at 8%. Tests: `test:kiosk-night`,
+  `test:kiosk-night-dim`, `NightDimTest`.
 - **Exit PIN** (Settings → Wall screen → Exit PIN, `kiosk_exit_pins`,
   migration 0049, `lib/kioskExitPin.ts`): with one set, holding the wall screen's clock
   asks for it (`POST /api/kiosk/exit-pin`, 5 misses locks it 15
@@ -303,8 +317,15 @@ a browser signed in to the app. Railway env vars:
   are hidden; keep that list narrow (no "sprint", "kickoff", "team meeting":
   kids have those). A parent's "this is family" always wins.
 - **The wall-screen calendar at the weekend** shows only Saturday and Sunday
-  until 5 PM Sunday, then the coming week. Rows are one regular-weight title
-  line with no time (the day sheet has times); nothing in the calendar is bold.
+  until 5 PM Sunday, then the coming week. Each event shows its start time
+  ("6:30pm Hockey") and wraps to two lines (owner, 2026-12-15: complete text
+  and times matter more than large type). The whole week shares one type size
+  (`CALENDAR_TYPE` in `components/kiosk/kioskCalendarFit.ts`, 20px down to
+  15px, the weekend's two columns from 24px) and steps down evenly until
+  every day fits; each day checks itself with an invisible copy of its rows.
+  Only a day that still can't fit at 15px shows "+N more". The portrait list
+  and the day sheet give long titles a second line. "…" is the last resort,
+  and nothing in the calendar is bold. Test: `test:kiosk-calendar-fit`.
 - **Person colours** (`home-hub-web/src/lib/personColors.ts`): `color` is the
   background; `personStyle()` adds dark or white text, whichever reads better,
   and `test:person-colors` checks the 24-colour palette at 4.5:1. Use
@@ -439,7 +460,9 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
 - **Grocery requests** (`POST /api/kiosk/grocery-requests`, `grocery_requests`)
   never touch a list from the screen. At most 15 a day and 30 waiting per
   household. A parent adds or declines each one in Kitchen above the shopping
-  list (`/api/grocery-requests/*`, adults only).
+  list (`/api/grocery-requests/*`, adults only). Approving one ask approves
+  the household's other waiting asks for the same item (`groceryItemKey`)
+  onto the same list, with no second line; Kitchen shows them as one row.
 - **Grocery asks by voice** ("add Takis to the grocery list for Holden",
   "Holden wants Takis on the grocery list"; `parseGroceryAsk` in
   `lib/voiceCommands.ts`, `askForGrocery` in `routes/kioskVoice.ts`) file the
@@ -447,10 +470,13 @@ same `/api/kiosk/voice/transcribe` and limits as Talk).
   check, moderation (fails closed), 15-a-day and 30-waiting caps, plus voice's
   own 10 a day (`VOICE_GROCERY_LIMITS`). It never touches a list. The words
   "grocery list" or "shopping list" must be said (that's its cue), matched
-  by pattern only: there is no AI tool for it, so don't add one. A name is
-  required and must be one of the household's family members (exact first
-  name, `pickAsker`; never a pet); by voice that may be a parent (`anyMember`), since
-  adults talk to the screen too. With no name it asks "Who's asking?".
+  by pattern only: there is no AI tool for it, so don't add one. With no
+  name it's filed as from "Wall screen" (`member_id` null, migration 0116;
+  AJ's yes 2026-12-15): still an ask a parent approves, same checks and caps,
+  answered "Okay, I asked a parent to add X." A name said must be one of the
+  household's family members (exact first name, `pickAsker`; never a pet; by
+  voice that may be a parent, `anyMember`, since adults talk to the screen
+  too), else it asks "Who's asking?".
   Anything else about groceries is still refused.
 - **Sending doesn't wait.** Moderation is a call to OpenAI and takes a second
   or two, so the screen says "Sent!" at once and finishes the request in the
@@ -515,26 +541,31 @@ they print it on the home printer (`lib/coloringPages.ts`,
 
 The ticker strip at the top of Home carries one line: a Bible verse for the
 day (owner's ask, 2026-12-15; it replaced games, jokes, facts, countdowns and
-family news). `lib/kioskVerses.ts` is a built-in list of 414 short,
-kid-friendly verses **adapted from the public-domain World English Bible**,
-with "the LORD" for God's name (never "Yahweh"/"Yah"; PR #208), labelled by
-reference only ("Psalm 118:24"): changed text may not be called the World
-English Bible, so the screen never names it, and Settings says "adapted
-from". Never NIV/ESV or another copyrighted translation. The list is
-shuffled once; `lib/kioskVerse.ts` picks one by the household's local date
-(days since 1970 modulo the list), so no verse repeats within a year and
-nothing is fetched. `buildTicker` (`lib/kioskTickerFeed.ts`) returns just
-that line, or nothing when Settings → Wall screen → Verse of the day is off.
-It shows **mornings only** (`verseShowing` in
-`components/kiosk/schoolMorningView.ts`): from 4 AM until the last morning
-departure leaves, else until noon on a day with none; on Home and on the
-School morning view. A line that fits stands still; only a longer one crawls
+family news). `lib/kioskVerses.ts` is a built-in list of 404 short,
+kid-friendly verses from the **Berean Standard Bible**, word for word from
+the official `bsb.txt` (public domain since 2023-04-30; attribution
+appreciated, not required): never retyped from memory, reworded or trimmed.
+A verse that runs over or isn't whole sentences is swapped for another, not
+cut. "The LORD" is the BSB's own wording. The line ends "— Psalm 118:24
+(BSB)", the card says "Berean Standard Bible", and Settings shows the BSB's
+attribution notice. Never NIV/ESV or another copyrighted translation. The
+list is shuffled once; `lib/kioskVerse.ts` picks one by the household's
+local date (days since 1970 modulo the list), so no verse repeats within a
+year and nothing is fetched. `buildTicker` (`lib/kioskTickerFeed.ts`)
+returns that line plus `verseHours`, or nothing when Settings → Wall
+screen → Verse of the day is off. It shows **from the end of the night
+clock** (`NIGHT_CLOCK.endHour` in `lib/kioskFrame.ts`, 6 AM, the same
+constant `NightClock` uses) for "Show for N hours" (1–12, default 3;
+`kiosk_ticker_settings.verse_hours`, migration 0119, null = 3, read with
+plain SQL so saves work before 0119), every day alike (`verseShowing` in
+`components/kiosk/schoolMorningView.ts`), on Home and on the School morning
+view. A line that fits stands still; only a longer one crawls
 (`KioskTicker`, `lib/kioskTickerCrawl.ts`, 40 px/s, 30 in dark; a tap opens
 the detail card). It renders nothing when the weather alert banner (same
 place, wins) passes `hidden`. Migration 0110 `kiosk_ticker_settings`.
 `test:kiosk-ticker` checks the list (no repeat in 366 days, whole sentences,
-≤ 200 characters with the reference, no "Yahweh"/"Yah", never the
-translation's name on screen). The older sources (`kioskTicker.ts` helpers,
+paired quotes, no headings, ≤ 200 characters with the reference and "(BSB)",
+no "Yahweh"/"Yah"). The older sources (`kioskTicker.ts` helpers,
 `kioskTickerFun.ts`) are unused now and can be removed; their stored
 settings (kinds, garbage night) are kept but no longer shown. Never log a
 line.
@@ -575,6 +606,13 @@ Read-only on the wall screen: it gets them through `/api/kiosk/summary`.
   "School calendar"): none on a no-school day, shifted on a late start with
   a stated delay, skipped on a late start without one. A special date the
   parent typed always wins.
+- **One tap for today** (Calendar → Leaving, `POST /api/departures/school-today`,
+  parents): "No school today" or "Late start" (1 h, 1½ h, 2 h; morning
+  departures only) writes today's special date, marked `quick`, onto
+  departures that follow the school calendar. "Back to normal" removes only
+  quick dates. A typed date for today always wins. When the bus window opens
+  on another tab during the school morning view, the screen goes to Home
+  rather than the takeover.
 - **Leave by**: a parent's travel minutes per event series
   (`calendar_series_settings`, Settings → Calendar & weather list). Nothing
   is guessed: no travel time, no "Leave by". Events gain `travelMinutes`.
@@ -835,7 +873,16 @@ screen; music goes through `lib/kioskMusic.ts`. Things to know:
   door/alarm codes, adults' own to-dos and workouts, cameras or Ring,
   accounts, logins, emails, money or Settings (tested). Anyone in the kitchen
   can ask when rental guests arrive, which tells them when the cabin is
-  empty: the owner chose to keep that (2026-12-13). No new action tools.
+  empty. That's a switch: Settings → Voice → "Homie can say when cabin guests
+  arrive" (`kiosk_voice_settings.guest_arrivals`, migration 0117, on by
+  default; AJ, 2026-12-15). Off, guest questions get "I can't share that
+  here." (`isGuestArrivalQuestion`, fresh turns only) and the `cabin_stays`
+  read returns no dates (`voiceMayShareStays`, which fails closed). No new
+  action tools.
+- **"Didn't catch that"** is one short line ("Sorry, I didn't catch that.",
+  `NOT_UNDERSTOOD_REPLY`), with one example only when it sounded like a
+  question (`notUnderstoodReply`; the family's survey, 2026-12-15). Don't grow
+  it back into a list of abilities.
 - The screen speaks (replies, reminders, timers) in an OpenAI voice picked
   in Settings → Voice (`speech_voice`, migration 0054; `lib/voiceSpeech.ts`,
   `routes/kioskSpeech.ts`, `lib/kioskAudio.ts`). OpenAI's read-aloud models
@@ -1704,6 +1751,11 @@ know:
   humidity and alerts only: no keys, ids, tokens or limits, at most 8, and no
   write route. The "main" one (the Home tile) is picked in Settings →
   Thermostats (`thermostat_settings.show_on_wall`), else the first at Home.
+  Voice reads the same cached glance (`lib/voiceThermostats.ts`, AJ's yes
+  2026-12-15): "is the cabin cold?", "how warm is the house?" are a free
+  pattern (topic `thermostats`), and the AI has a `household_info` topic
+  `thermostats`. Asking to change one gets a fixed refusal.
+  `test:thermostat-alerts` allows only `kioskThermostats` in six voice files.
 - **Alerts** (`lib/thermostatAlerts.ts`, migration 0087: `thermostat_settings`,
   `thermostat_alerts`): per thermostat, below a low or above a high limit
   (defaults 55°F / 82°F, stored in °F) or not reporting for 4 hours. A timer
@@ -1719,8 +1771,9 @@ know:
   the 5-minute reading cache, not the 10-minute check. "Not reporting" is tracked in memory, so a restart restarts that
   4-hour clock. Alerts show as a banner on Home (`GET /api/thermostats/alerts`,
   parents only), in Home → Activity (`thermostat.*` kinds, adults only), and on the
-  wall screen as temperature plus thermostat name. HomeHub sends no email or
-  push, so nothing reaches a phone. A provider that stops accepting
+  wall screen as temperature plus thermostat name. Parents get a phone push
+  when one is raised (even in quiet hours) and when it clears (see Phone
+  alerts). A provider that stops accepting
   HomeHub's sign-in raises a "sign-in" offline alert at once and keeps its
   thermostats' alerts up until a parent reconnects, so watching the cabin
   never stops silently. Test: `test:thermostat-alerts`.
@@ -1906,7 +1959,8 @@ record) on every route; connecting and disconnecting need a household admin
 - Only names, kinds, battery, online and event time/kind leave the server:
   never Ring ids, MAC addresses, the street address, coordinates, the owner's
   name or email, or recording ids. Read at most every 2 minutes, and only
-  while a parent has Home or Settings open (no background polling).
+  while a parent has Home or Settings open, plus the doorbell watch for
+  parents' phone alerts (see Phone alerts; AJ's yes 2026-12-15).
 - Sign-in limits (in memory): 4 code requests and 8 code tries per household
   per 15 minutes, server-wide caps, and 8 wrong passwords or codes a day
   (a successful connect doesn't clear the day's count, on purpose).
@@ -1941,6 +1995,17 @@ existing `contractors` rows sit in a collapsed "Contractors from before"
 fold under Other, and "Move to Other" turns one into a person
 (`POST /api/contractors/:id/move-to-people`). The AI assistant still reads
 `contractors`.
+
+**Birthdays and the anniversary** (People → Your family). Everyone can have
+a birthday (`family_members.birth_date`). The couple's wedding anniversary is
+one row per household in `household_anniversaries` (migration 0122,
+`lib/anniversary.ts`, `routes/anniversary.ts`), linked to two parents; only a
+parent sets it (Harper's key may too). Merge duplicates moves it. The wall
+screen summary's `occasions` (`lib/occasions.ts`, test `test:occasions`) lists
+birthdays, the anniversary and built-in holidays in the next 3 days. It
+carries first names and the occasion only: never a year or an adult's age,
+and never which anniversary; an age only on a kid's own birthday ("Daphne
+turns 6 tomorrow!"). AJ approved a Home tile for it (queued).
 
 Babysitter info (People → Babysitter info, `components/people/BabysitterInfo.tsx`,
 `routes/babysitter.ts`, `lib/babysitterInfo.ts`, table `babysitter_info`):
@@ -2006,6 +2071,19 @@ earns both. The one bridge is below ("Points into the wallet"). Things to know:
   `test:kids-batch` covers the wallet move and grocery requests the same way.
 
 ## Chores (Kids → Chores)
+
+- **Pictures** (`lib/kidPictures.ts`, `kid_picture_choices`, migration 0118):
+  every chore, reward and up-for-grabs posting on the wall screen carries an
+  `icon` from the routine icon set: a parent's pick per title (Kids →
+  Routines → Chore & reward pictures, at most 500 per household), else a
+  fixed word-rule guess. Never AI. Test: `test:kid-pictures`.
+- **Undo at the wall screen** (`POST /api/kiosk/chores/:id/undo`,
+  `lib/kioskChoreUndo.ts`): only the completion this same screen made in the
+  last 15 s (server memory), only while it is the chore's latest, never paid,
+  once. Points go back through `chore_undo`; Activity says "undid". The
+  screen shows Undo for 10 s. Test: `test:kiosk-chore-undo`.
+- The wall screen's Chores tab is one column per kid, oldest first, each with
+  its own pager (`kidChoreColumns.ts`).
 
 - **Which chores the wall screen shows** is one rule, `choreOnScreenBy` in
   `lib/kioskChores.ts`, used by the summary and by voice: not done, and either
@@ -2125,6 +2203,9 @@ One shopping list covers every store: each item has a store
   for the list.
 - The estimate card under the list (`components/grocery/GroceryEstimateCard.tsx`)
   is where prices are typed; see "Grocery cost estimate".
+- Items added without a section get one from a fixed word list plus the
+  catalogue (`lib/groceryCategoryGuess.ts`, never AI); a remembered section
+  wins. Names over 500 characters are refused.
 - Items match on `groceryItemKey` (`lib/groceryItemKey.ts`): lowercase, no
   punctuation, plural folded. Exact only, on purpose: "chips" never becomes
   "Takis". Migration 0082 seeds the memory with the same steps in SQL, and
@@ -2215,7 +2296,12 @@ see Voice). Airbnb's host API is partner-only: never scrape it or sign in to it.
 - A moved reservation moves its cleaning; a cancelled one drops it unless
   it was already done. A failing read keeps the last good copy, shows why,
   and after 6 hours raises the usual "sign in again" banner.
-- Cleaner accounts get nothing yet (403). Test: `test:rental-calendar`.
+- Cleaner accounts see their assigned property's turnover cleanings (dates,
+  same-day, next arrival, checklist) and mark them done or tick the
+  checklist; never calendars, the stay list or settings (`cleaningScope` in
+  `routes/rentals.ts`, test `test:rental-cleaners`). The checklist is shown
+  to the cleaner: Settings says to keep codes out. Test:
+  `test:rental-calendar`.
 
 ## School calendar (Settings → Calendar & weather)
 
@@ -2311,6 +2397,10 @@ Adults only.
 - Test: `test:grocery-estimate` (sums, then Postgres with a made-up model).
 
 ## Workouts
+
+Workouts is out of the nav until the signed-in person takes part in one
+(`GET /api/workout-status`, `lib/workoutStatus.ts`); /workouts then shows a
+start card. Settings → Notifications links to it.
 
 The page opens on the week's plan (`components/workouts/WorkoutWeekGrid.tsx`):
 each workout shows whose it is by family colour, "Together" with both
@@ -2441,12 +2531,34 @@ Tidied at the owner's ask, 2026-12-14 (`pages/Dashboard.tsx`,
 `components/layout/Shell.tsx`). Home is for making lists and seeing what
 needs a parent:
 
-- Top to bottom: banners, the greeting, quick actions
-  (`components/home/HomeQuickActions.tsx`: add to the grocery list, add a
-  to-do, new to-do list, each a small form in place), rental cleanings,
-  Activity, **Today** (`components/calendar/HomeToday.tsx`: today's events
-  only; the week is on Calendar), cabin security, Ring and the thermostat
-  tiles (he changes the temperature from them; keep them on Home).
+- Top to bottom (owner, 2026-12-15, "stripped out"): a one-line greeting;
+  quick actions as quiet pills (`components/home/HomeQuickActions.tsx`: add to
+  the grocery list, add a to-do, new list, and the sitter switch, which says
+  "Sitter's here · Turn off" while on, `HomeSitterSwitch.tsx`, the same
+  `PUT /api/babysitter/shown`; no banner); **For you**
+  (`components/home/HomeForYou.tsx`): Needs a look (overdue maintenance, then
+  `needsAction` activity), New (unread activity) and Not set up yet
+  (Settings' suggestions through the shared `useSetupSuggestions`, so hiding
+  one hides it in both places), each row crossed off or ignored with one
+  sticky Undo line under the list; **Today** (compact; with no calendar, one
+  line from `GET /api/app/today-line`); then rental cleanings, cabin
+  security, Ring and the thermostat tiles (he changes the temperature from
+  them; keep them on Home). Thermostat and tablet-heat alerts are For you
+  rows, not banners. From 1024 px Home's column is left-aligned and stops
+  short of the Ask HomeHub button.
+- **Not today** (`routes/homeSnoozes.ts`, `lib/homeSnoozes.ts`, migration
+  0123 `home_item_snoozes`): hides a Needs a look item for one person until
+  their local midnight (≤ 36 h). Keys are `activity:<id>` or a named Home row
+  (`NAMED_HOME_ROWS`, today `maintenance-overdue`); add a new named row there.
+  Needs a look items never get a "done": they leave once dealt with.
+- **Start here** (`/start`, `pages/StartHere.tsx`): home, kids' birthdays,
+  calendars, wall screen; no server routes of its own; Settings → Advanced.
+- The app's Calendar has a month view (`?view=month`,
+  `/api/app/calendar?range=months`): a separate cache entry (`url#months`) and
+  no AI sorting or people calls; never let it feed the wall screen's cache.
+- Maintenance opens on the main house (`defaultProperty` "house"); a saved
+  bare "cabin" was the old built-in default and is read as "house". A home
+  picked in Settings is saved as its id and kept.
 - No summary tiles, "On the Menu" or "Tasks & Maintenance" any more.
   Overdue maintenance is one row under Activity's "Needs a look"
   (`needsLook` on `HomeActivity`), from the dashboard's own count.
@@ -2481,9 +2593,35 @@ never takes a temperature alert down. Things to know:
   and the kiosk summary carries at most a yes/no per feature it already
   shows (`calendar.needsParent`). Don't add a route under `/api/kiosk` that
   lists connections.
-- It doesn't send phone notifications yet. Web push exists (Settings →
-  Notifications, `notifications.ts` + `notificationPlanner.ts`), but nothing
-  plans a push for a broken connection. Test: `test:connection-health`.
+- A break is pushed to parents' phones once (see Phone alerts). Test:
+  `test:connection-health`.
+
+## Phone alerts for parents (Settings → Notifications → What to tell me)
+
+One server pass a minute (`lib/parentAlerts.ts`, rules
+`lib/parentAlertRules.ts`, test `test:parent-alerts`) pushes, through the
+existing web push, to parents' devices only (approved family accounts linked
+to a parent, still signed in somewhere): a broken connection, the wall tablet
+hot and cooled down, thermostat alerts and back to normal, doorbell rings,
+and kids' grocery/reward asks (grouped, one per kind per device per 30
+minutes). Per-parent switches and quiet hours (`parent_alert_settings`,
+migration 0121; no row = connections, tablet and thermostats on, doorbell and
+kids off, quiet 22:00–06:30). Thermostat alerts ignore quiet hours; everything
+else waits, except a ring, which is dropped after 3 minutes. It reads
+HomeHub's own tables at send time (no hooks where things happen) and dedupes
+in `notification_delivery` (`parent.*`); "back to normal" only goes to
+devices that got the alert. Words are plain: no account names, a kid's first
+name only, never what they typed. Log kinds and counts only.
+
+- **The doorbell watch** (`lib/parentAlertsRing.ts`) is the one background
+  Ring read (AJ's yes, 2026-12-15): only while a parent has doorbell pushes on
+  and isn't in quiet hours, each doorbell's history at most once a minute (2
+  doorbells), the device list every 15 minutes, 300 Ring reads an hour
+  server-wide, through ringClient's session and its two GETs. Ring has no
+  push for us, so a ring arrives up to about a minute late. A wall-screen
+  "someone's at the door" pop-up from the same detection is approved and
+  queued (no new Ring calls; tap opens the doorbell's live view only if it's
+  allowed on the wall screen).
 
 ## Tasks: projects, to-dos, maintenance, kids' chores (`/tasks`)
 
@@ -2575,7 +2713,7 @@ section as one entry there, never in `pages/Settings.tsx`.
 
 `Authorization: Bearer <key>` acts as the owner's account, so his assistant
 can read and change workouts, the weekly plan, the exercise library,
-maintenance and to-dos without the website (`lib/agentAuth.ts`, mounted on
+maintenance and to-dos with the same access as his own sign-in (`lib/agentAuth.ts`, mounted on
 `/api` in `app.ts` after the cookie sign-in; `routes/agent.ts`,
 `lib/agentSync.ts`, `lib/agentDocs.ts`, migration 0112).
 
@@ -2594,13 +2732,24 @@ maintenance and to-dos without the website (`lib/agentAuth.ts`, mounted on
 - **The key outlives the owner's password.** Changing his password or signing
   out everywhere doesn't stop it; changing or removing
   `HOMEHUB_AGENT_API_KEY` in Railway does.
-- **`AGENT_DENY_LIST`** refuses sign-in, accounts, roles, invites and
-  approvals, `/api/kiosk/*` and pairing, the exit PIN, family member changes,
-  third-party logins and `/spotify/player/token`, plus everything under
-  `/ring` (cameras), `/thermostats/change`, every paid `/ai` route, deleting a
-  home (`DELETE /properties`, which takes a cleaner's access), `/babysitter`
-  (door codes) and `/household/wake-voices` (kids' voice samples). Otherwise it is the owner's session; an allow-list was the
-  security review's suggestion, left to the owner.
+- **The key has the owner's own access** (his decision, 2026-12-15: "Harper
+  should have access to the backend of the app in the same way I do").
+  `AGENT_DENY_LIST` keeps only what would let a leaked key take over or lock
+  out the family: `/auth/*` (signing in or out, sessions, passwords),
+  password-setup links (`/admin/users/:id/password-link`), and the wall screen
+  itself (`/api/kiosk/*`, pairing, changing or removing a paired screen, the
+  exit PIN). The key also can't change who is an admin (`isAdmin` in
+  `PUT /admin/users/:id`; an admin can make password links), and redeeming an
+  invite never changes an existing account. He also kept
+  `POST /thermostats/change` from it (setpoints and back to the schedule:
+  "Harper must not change thermostats"), and `test:agent-auth` fails if that
+  route is opened. Everything else, including accounts and approvals, invites,
+  family members, the anniversary, Ring cameras, thermostat readings, `/ai`,
+  babysitter info and third-party logins, runs as his session and behind each
+  route's own checks. Paid AI calls with the key (any POST under `/ai`, plus
+  the workout coach) have their own budget, 6 a minute and 60 a day
+  (`AGENT_AI_LIMITS`), since most `/ai` routes have no daily cap. Keep that
+  budget if a new paid route is added outside `/ai`, or add the route to it.
 - Only a parent's sign-in or the key may set or clear an `externalId`. `test:agent-auth` walks every
   route in `src/routes` and fails when one that looks like sign-in, access,
   the wall screen or a token is neither denied nor listed as allowed with a
