@@ -1,0 +1,153 @@
+// The Kids tab's Chores section: one column per kid, chores as tiles with Done.
+
+import { useContext, useMemo, useState } from "react";
+import { Check, ChevronLeft, ChevronRight, ListChecks, PartyPopper } from "lucide-react";
+import { KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
+import { PointsBar, RewardsSheet } from "@/components/kiosk/KioskPoints";
+import { KidRequestSheet, KidRequestsBar, type KioskKid } from "@/components/kiosk/KidRequests";
+import { UpForGrabsSheet } from "@/components/kiosk/UpForGrabs";
+import { KidPicture } from "@/components/kiosk/KidPicture";
+import { choreColumns, columnGrid, columnPage } from "@/components/kiosk/kidChoreColumns";
+import type { KioskChore, KioskSummary } from "./kioskTypes";
+import { GLASS, Card, Empty, type ScreenShape, Avatar, useSize } from "./kioskLayout";
+import { ChoreActionsContext, DoneButton } from "./KioskChoreRow";
+
+export function ChoresTab({ summary, shape, onRefresh }: { summary: KioskSummary; shape: ScreenShape; onRefresh: () => void }) {
+  // false = closed; otherwise which kid's stars were tapped (null = the Rewards button).
+  const [rewardsOpen, setRewardsOpen] = useState<false | string | null>(false);
+  const [kidSheet, setKidSheet] = useState<"reminder" | "grocery" | "grab" | null>(null);
+  const postings = summary.upForGrabs ?? [];
+  const points = summary.points?.kids.length ? summary.points : null;
+  const kids = summary.kids ?? [];
+  const anyChores = summary.chores.length > 0;
+  const sheet = rewardsOpen !== false && points ? (
+    <RewardsSheet points={points} kidId={rewardsOpen} compact={shape.compact} onClose={() => setRewardsOpen(false)} onRequested={onRefresh} />
+  ) : kidSheet === "grab" && kids.length && postings.length ? (
+    <UpForGrabsSheet postings={postings} kids={kids} compact={shape.compact} onClose={() => setKidSheet(null)} onDone={onRefresh} />
+  ) : (kidSheet === "reminder" || kidSheet === "grocery") && kids.length ? (
+    <KidRequestSheet mode={kidSheet} kids={kids} waiting={summary.groceryRequests ?? []} compact={shape.compact} onClose={() => setKidSheet(null)} onDone={onRefresh} />
+  ) : null;
+  if (!anyChores && !points && !kids.length) return <Card title="Chores" Icon={ListChecks} tone="green"><Empty>Nothing due. Nice work, everyone. 🎉</Empty></Card>;
+  // The sheet sits outside the glass: its backdrop blur would otherwise hold a
+  // fixed overlay inside the card instead of over the whole screen.
+  return (
+    <>
+      {/* With nothing due, the card ends after its one line and the photo shows below. */}
+      <section className={`flex flex-col rounded-[1.75rem] px-6 pb-4 pt-2 ${anyChores ? "h-full" : ""} ${GLASS}`}>
+        {/* Wide screens have room across: points and the kids' buttons share one line, leaving the height to chores. */}
+        {points && kids.length > 0 && shape.wide ? (
+          <div className="flex shrink-0 items-center gap-4 border-b border-border/60">
+            <div className="min-w-0 flex-1 [&>div]:border-b-0"><PointsBar points={points} onOpen={kidId => setRewardsOpen(kidId ?? null)} give={{ pinSet: !!summary.exitPinSet, compact: shape.compact, onGiven: onRefresh }} /></div>
+            <KidRequestsBar inline more grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />
+          </div>
+        ) : (
+          <>
+            {points && <PointsBar points={points} onOpen={kidId => setRewardsOpen(kidId ?? null)} give={{ pinSet: !!summary.exitPinSet, compact: shape.compact, onGiven: onRefresh }} />}
+            {kids.length > 0 && <KidRequestsBar more grocery={false} waiting={summary.groceryRequests?.length ?? 0} onOpen={setKidSheet} grabs={postings.length} onGrab={() => setKidSheet("grab")} />}
+          </>
+        )}
+        {!anyChores
+          ? <div className={`flex h-20 shrink-0 items-center text-muted-foreground ${KIOSK_TEXT.body}`}>Nothing due. Nice work, everyone. 🎉</div>
+          : <KidChoreColumns chores={summary.chores} kids={kids} compact={shape.compact} />}
+      </section>
+      {sheet}
+    </>
+  );
+}
+
+/** A chore in a kid's column: its picture, its name (two lines at most) and Done. Fixed heights, so a column knows what fits. */
+const COLUMN_SIZES = {
+  normal: { minWidth: 220, gap: 12, head: 56, tile: 84, pad: 4 },
+  compact: { minWidth: 220, gap: 12, head: 48, tile: 72, pad: 4 },
+} as const;
+/** Columns narrower than this get the smaller picture and Done, leaving the chore's name room to read. */
+const COLUMN_NARROW = 280;
+
+/**
+ * Kids → Chores: one column per kid, oldest first (kidChoreColumns.ts), so
+ * every kid sees theirs on the first screen without paging (family survey,
+ * 2026-12-15). A kid with nothing left keeps their column ("All done!"). A
+ * column with more than fits pages itself with arrows in its heading, so
+ * every slot below holds a chore (a short laptop window may only fit one).
+ */
+function KidChoreColumns({ chores, kids, compact }: { chores: KioskChore[]; kids: KioskKid[]; compact: boolean }) {
+  const [ref, size] = useSize<HTMLDivElement>();
+  const columns = useMemo(() => choreColumns(chores, kids), [chores, kids]);
+  // The smaller sizes on a short screen, or when the usual ones would leave a kid one chore at a time.
+  const normal = columnGrid(columns.length, size.width, size.height, COLUMN_SIZES.normal);
+  const small = compact || normal.fits < 2;
+  const sizes = COLUMN_SIZES[small ? "compact" : "normal"];
+  const { cols, rows, fits } = small ? columnGrid(columns.length, size.width, size.height, sizes) : normal;
+  const cellHeight = rows > 0 ? Math.floor((size.height - (rows - 1) * sizes.gap) / rows) : 0;
+  const narrow = (size.width - (cols - 1) * sizes.gap) / cols < COLUMN_NARROW;
+  return (
+    // The gap above sits outside the measured box: clientHeight counts padding, so padding here cut the columns' bottoms off.
+    <div className="flex min-h-0 flex-1 flex-col pt-3">
+      <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
+        {size.width > 0 && (
+          <div className="grid h-full" style={{ gridTemplateColumns: `repeat(${cols},minmax(0,1fr))`, gridAutoRows: cellHeight, gap: sizes.gap }}>
+            {columns.map(column => (
+              <KidChoreColumn key={column.person ?? "anyone"} person={column.person} chores={column.chores} kid={kids.find(kid => kid.name === column.person) ?? null}
+                fits={fits} head={sizes.head} tile={sizes.tile} small={small} narrow={narrow} />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function KidChoreColumn({ person, chores, kid, fits, head, tile, small, narrow }: {
+  person: string | null; chores: KioskChore[]; kid: KioskKid | null; fits: number; head: number; tile: number; small: boolean; narrow: boolean;
+}) {
+  const [page, setPage] = useState(0);
+  const recent = useContext(ChoreActionsContext)?.recent;
+  const { shown, pages, page: current } = columnPage(chores, fits, page);
+  const first = chores[0];
+  const color = kid?.color ?? first?.assigneeColor ?? null;
+  const initials = kid?.initials ?? first?.assigneeInitials ?? null;
+  const left = chores.filter(chore => !recent?.has(chore.id)).length;
+  const name = person ?? "Anyone";
+  return (
+    <section className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-3xl border border-border/60 bg-background/45 px-3" aria-label={name}>
+      <h2 className="flex shrink-0 items-center gap-2 border-b border-border/60 text-lg font-semibold" style={{ height: head }}>
+        <Avatar name={person} initials={initials} color={color} size={small ? "h-9 w-9 text-sm" : "h-10 w-10 text-sm"} />
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        {pages > 1 ? (
+          <span className="flex shrink-0 items-center gap-1">
+            {/* Back only once there's somewhere to go back to: on the first page the kid's name gets that room. */}
+            {current > 0 && <button type="button" onClick={() => setPage(current - 1)} aria-label={`${name}: earlier chores`}
+              className="flex h-12 w-11 items-center justify-center rounded-2xl bg-muted/70 active:bg-muted"><ChevronLeft className="h-6 w-6" /></button>}
+            <button type="button" disabled={current >= pages - 1} onClick={() => setPage(current + 1)} aria-label={`${name}: more chores (page ${current + 1} of ${pages})`}
+              className="flex h-12 w-11 items-center justify-center rounded-2xl bg-primary text-primary-foreground active:bg-primary/90 disabled:opacity-35"><ChevronRight className="h-6 w-6" /></button>
+          </span>
+        ) : left > 0 && <span className="shrink-0 rounded-full bg-muted px-2.5 py-0.5 text-base font-medium tabular-nums">{left}</span>}
+      </h2>
+      {chores.length === 0 ? (
+        <p className={`flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-center text-emerald-700 dark:text-emerald-400 ${KIOSK_TEXT.body}`}>
+          <PartyPopper className="h-10 w-10" aria-hidden="true" /> All done!
+        </p>
+      ) : (
+        <ul className="min-h-0 pt-1">
+          {shown.map(chore => <li key={chore.id} style={{ height: tile }} className="flex items-center"><ChoreTile chore={chore} small={small} narrow={narrow} /></li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function ChoreTile({ chore, small, narrow }: { chore: KioskChore; small: boolean; narrow: boolean }) {
+  const justDone = !!useContext(ChoreActionsContext)?.recent.has(chore.id);
+  return (
+    <div className={`flex w-full min-w-0 items-center ${narrow ? "gap-2" : "gap-3"}`}>
+      <KidPicture icon={chore.icon} size={small || narrow ? "md" : "lg"} done={justDone} />
+      <div className="min-w-0 flex-1">
+        <p className={`line-clamp-2 break-words leading-snug ${small || narrow ? "text-base" : "text-lg"} ${justDone ? "text-muted-foreground line-through" : ""}`}>{chore.title}</p>
+        {(chore.isOverdue || chore.awaitingApproval) && (
+          <p className={`truncate text-sm font-medium ${chore.awaitingApproval ? "text-amber-700 dark:text-amber-300" : "text-destructive"}`}>{chore.awaitingApproval ? "Check pending" : "Overdue"}</p>
+        )}
+      </div>
+      <DoneButton chore={chore} tile={narrow ? "narrow" : true} />
+    </div>
+  );
+}

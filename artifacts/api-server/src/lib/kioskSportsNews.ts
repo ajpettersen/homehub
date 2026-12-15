@@ -12,7 +12,7 @@
 
 import { moderateScreenText, type Moderator } from "./kidScreenRequests";
 import { TICKER_LEAGUES, cleanLine, isTickerLeague, type TickerIcon, type TickerLeague, type TickerTeam } from "./kioskTicker";
-import { espnJsonOrNull } from "./kioskTickerSports";
+import { espnJsonOrNull } from "./espnSiteApi";
 
 export const NEWS_ITEMS = 5;
 export const NEWS_LEAGUES_MAX = 3;

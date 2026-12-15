@@ -3,7 +3,7 @@ import { Router } from "express";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { leaguesInSeason, sportsNews } from "../lib/kioskSportsNews";
 import { getTickerSettings } from "../lib/kioskTickerSettings";
-import { followedGames } from "../lib/kioskTickerSports";
+import { followedGames } from "../lib/espnSiteApi";
 
 // GET /api/kiosk/sports-news: the School morning screen's "Sports news" card
 // (lib/kioskSportsNews.ts). Read-only, the kitchen screen only, words only.

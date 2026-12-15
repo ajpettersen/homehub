@@ -7,8 +7,8 @@ import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 //
 // The server decides it (api-server lib/weatherWear.ts): the weather in
 // /api/kiosk/summary carries `radar` (true when rain or snow is likely within
-// a few hours, or a thunderstorm is in the forecast). It also carries `wear`,
-// which the wall screen no longer shows (2026-12-15; Homie still says it).
+// a few hours, or a thunderstorm is in the forecast). What to wear is Homie's
+// only (2026-12-15) and isn't sent to the screen.
 //
 //   <KioskRadarButton show={weather.radar} />  nothing when radar is false
 //

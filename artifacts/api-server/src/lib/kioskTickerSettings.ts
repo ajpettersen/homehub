@@ -23,8 +23,8 @@ async function readVerseHours(householdId: number): Promise<number | null> {
   }
 }
 
-/** A household's ticker settings, plus the season's first snow day the server stored. Defaults before migration 0110. */
-export async function getTickerSettings(householdId: number): Promise<{ settings: TickerSettings; firstSnowOn: string | null }> {
+/** A household's ticker settings. Defaults before migration 0110. (The stored first snow day is no longer used.) */
+export async function getTickerSettings(householdId: number): Promise<{ settings: TickerSettings }> {
   const read = Promise.all([
     db.select().from(kioskTickerSettingsTable).where(eq(kioskTickerSettingsTable.householdId, householdId)).then(rows => rows[0] ?? null),
     readVerseHours(householdId),
@@ -33,8 +33,8 @@ export async function getTickerSettings(householdId: number): Promise<{ settings
     if (!isMissingTable(err)) console.error("Failed to read wall screen ticker settings", sqlState(err) ?? (err as Error)?.name);
     return [null, null] as const;
   });
-  if (!row) return { settings: { ...TICKER_DEFAULTS }, firstSnowOn: null };
-  return { settings: parseTickerSettings({ ...row, verseHours }) ?? { ...TICKER_DEFAULTS }, firstSnowOn: row.firstSnowOn ?? null };
+  if (!row) return { settings: { ...TICKER_DEFAULTS } };
+  return { settings: parseTickerSettings({ ...row, verseHours }) ?? { ...TICKER_DEFAULTS } };
 }
 
 /** Saves all of it, or nothing. Before 0119 everything but the verse's hours saves; hours other than 3 need it. */
@@ -62,14 +62,4 @@ export async function saveTickerSettings(householdId: number, settings: TickerSe
     if (isMissingColumn(err)) throw new TickerNeedsMigration("0119");
     throw err;
   });
-}
-
-/** Remembers the season's first snow day. Best effort: before 0110, or on any error, it's just not remembered. */
-export async function saveFirstSnow(householdId: number, date: string): Promise<void> {
-  await db.insert(kioskTickerSettingsTable)
-    .values({ householdId, firstSnowOn: date })
-    .onConflictDoUpdate({ target: kioskTickerSettingsTable.householdId, set: { firstSnowOn: date } })
-    .catch(err => {
-      if (!isMissingTable(err)) console.error("Failed to save the first snow day", sqlState(err) ?? (err as Error)?.name);
-    });
 }
