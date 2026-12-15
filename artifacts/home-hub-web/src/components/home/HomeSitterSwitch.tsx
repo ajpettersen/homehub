@@ -7,7 +7,7 @@ import { formatUntil, nextMorning, useBabysitterInfo } from "@/components/people
  * the wall screen's Sitter tab on until 8 AM, "Sitter's gone" turns it off.
  * The same switch and route as People → Babysitter info (PUT
  * /api/babysitter/shown), so only an approved adult linked to a family record
- * sees it. While it's on, the state shows on Home.
+ * sees it. While it's on, its button says so ("Sitter's here · Turn off").
  */
 export function useSitterSwitch() {
   const { data, setShown } = useBabysitterInfo();
@@ -31,28 +31,27 @@ export function useSitterSwitch() {
   return { available: !!data?.canEdit, on, busy, error, status, toggle };
 }
 
+/**
+ * The switch is its own status: "Sitter's here" while it's off; while it's on,
+ * "Sitter's here · Turn off" (a tap turns it off), with until when in its
+ * title. No separate banner on Home.
+ */
 export function SitterButton({ sitter, className = "" }: { sitter: ReturnType<typeof useSitterSwitch>; className?: string }) {
   return (
     <button type="button" onClick={() => void sitter.toggle()} disabled={sitter.busy} aria-pressed={sitter.on} data-testid="button-sitter-switch"
-      className={`inline-flex min-h-11 flex-auto items-center justify-center gap-2 rounded-xl border px-4 text-sm font-semibold transition-colors disabled:opacity-60 sm:flex-none ${
-        sitter.on ? "border-primary bg-primary/10 text-foreground hover:bg-primary/15" : "border-border bg-card text-foreground hover:border-primary/40 hover:bg-primary/5"
+      title={sitter.status ? `${sitter.status}. Tap to turn it off.` : "Shows the Sitter tab on the wall screen until 8 AM"}
+      aria-label={sitter.on ? `${sitter.status ?? "Sitter tab is on"}. Turn off` : "Sitter's here: show the Sitter tab on the wall screen"}
+      className={`inline-flex min-h-11 flex-auto items-center justify-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors disabled:opacity-60 sm:min-h-10 sm:flex-none ${
+        sitter.on ? "border-primary/40 bg-primary/10 text-foreground hover:bg-primary/15" : "border-border/70 bg-card/70 text-muted-foreground hover:border-primary/40 hover:text-foreground"
       } ${className}`}>
-      {sitter.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Baby className="h-4 w-4" aria-hidden />}
-      {sitter.on ? "Sitter's gone" : "Sitter's here"}
+      {sitter.busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Baby className={`h-4 w-4 ${sitter.on ? "text-primary" : ""}`} aria-hidden />}
+      Sitter&rsquo;s here
+      {sitter.on && <><span className="text-muted-foreground" aria-hidden>·</span><span className="font-semibold text-primary">Turn off</span></>}
     </button>
   );
 }
 
-export function SitterStatus({ sitter }: { sitter: ReturnType<typeof useSitterSwitch> }) {
-  if (sitter.error) return <p className="rounded-xl bg-destructive/10 px-4 py-2 text-sm font-medium text-destructive" role="alert">{sitter.error}</p>;
-  if (!sitter.status) return null;
-  return (
-    <p className="flex min-h-10 items-start gap-2 rounded-xl bg-primary/10 px-4 py-2 text-sm leading-5 text-foreground" role="status" data-testid="sitter-status">
-      <Baby className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
-      <span className="min-w-0">
-        {sitter.status}.{" "}
-        <button type="button" onClick={() => void sitter.toggle()} disabled={sitter.busy} className="whitespace-nowrap font-semibold text-primary hover:underline disabled:opacity-60">Turn off</button>
-      </span>
-    </p>
-  );
+export function SitterError({ sitter }: { sitter: ReturnType<typeof useSitterSwitch> }) {
+  if (!sitter.error) return null;
+  return <p className="rounded-xl bg-destructive/10 px-4 py-2 text-sm font-medium text-destructive" role="alert">{sitter.error}</p>;
 }

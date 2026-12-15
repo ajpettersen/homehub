@@ -5,6 +5,7 @@ import { getGetFamilyMembersQueryKey, useUpdateFamilyMember } from "@workspace/a
 import { PersonColorPicker } from "@/components/PersonColorPicker";
 import { personStyle, sameColor } from "@/lib/personColors";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
+import { PersonAvatar } from "@/components/PersonAvatar";
 
 interface FamilyColor { color: string; themeColor: string; chosen: boolean }
 
@@ -150,9 +151,7 @@ export function FamilyColorsSection({ members, canEdit, canEditFamily = false }:
           return (
             <li key={id} className="px-4 py-3">
               <div className="flex items-center gap-3">
-                <span className="flex h-10 min-w-10 shrink-0 items-center justify-center rounded-full px-3 text-sm font-bold" style={personStyle(member.color)}>
-                  {member.name.charAt(0).toUpperCase()}
-                </span>
+                <PersonAvatar memberId={id} name={member.name} color={member.color} className="h-10 w-10 shrink-0 text-sm font-bold" decorative />
                 <span className="min-w-0 flex-1 truncate font-semibold">{member.name}</span>
                 {shared.has(id) && <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">Same as someone else</span>}
                 {canEdit && (

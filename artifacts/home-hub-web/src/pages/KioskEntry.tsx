@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { lazyPage } from "@/lib/lazyPage";
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
+import { AvatarSourceContext } from "@/lib/memberAvatars";
 
 // /kiosk opens the page for this screen's role (Settings → Wall screen →
 // Screens): the kitchen wall screen (Kiosk.tsx) or the gym's workout screen.
@@ -65,5 +66,8 @@ export default function KioskEntry() {
   }, []);
 
   if (role === null) return <BrandedSplash wall label="Getting the house ready…" />;
-  return role === "workout" ? <WorkoutScreen /> : <Kiosk />;
+  // Photos on the wall screen come from its own kiosk route; the gym screen shows none.
+  return role === "workout"
+    ? <AvatarSourceContext.Provider value="none"><WorkoutScreen /></AvatarSourceContext.Provider>
+    : <AvatarSourceContext.Provider value="kiosk"><Kiosk /></AvatarSourceContext.Provider>;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
-import { AlertTriangle, CalendarClock, Droplets, Loader2, Minus, Plus, Thermometer, WifiOff } from "lucide-react";
+import { AlertTriangle, CalendarClock, Droplets, Loader2, Minus, Plus, WifiOff } from "lucide-react";
 import { settingsLink } from "@/lib/settingsLinks";
 
 /** One thermostat as /api/thermostats returns it. */
@@ -220,7 +220,7 @@ function SetpointControls({ reading, onChanged }: { reading: ThermostatReading; 
 export function ThermostatTile({ reading, onChanged }: { reading: ThermostatReading; onChanged?: (reading: ThermostatReading) => void }) {
   const hold = holdLabel(reading.hold);
   return (
-    <div className="rounded-2xl border border-border bg-card p-4 shadow-sm" data-testid="thermostat-tile">
+    <div className="h-full rounded-2xl border border-border bg-card p-4 shadow-sm" data-testid="thermostat-tile">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="truncate text-[11px] font-bold uppercase tracking-[.13em] text-muted-foreground">{reading.place}</p>
@@ -257,24 +257,33 @@ function ProblemNote({ status }: { status: ThermostatProviderStatus }) {
   );
 }
 
-/** Every connected thermostat, with any problem above them. Used in Settings → Thermostats. */
-export function ThermostatList({ snapshot, onChanged }: { snapshot: ThermostatsSnapshot; onChanged?: (reading: ThermostatReading) => void }) {
+/**
+ * Every connected thermostat, with any problem above them. Used in Settings →
+ * Thermostats and on Home. Columns follow the list's own width (a tile needs
+ * about 14 rem for its − / + controls): two from 28 rem, three from 48 rem
+ * when `wide` (Home) and there are exactly three. Never a tile alone on its
+ * row: an odd last one takes the row's full width.
+ */
+export function ThermostatList({ snapshot, onChanged, wide = false }: { snapshot: ThermostatsSnapshot; onChanged?: (reading: ThermostatReading) => void; wide?: boolean }) {
+  const count = snapshot.thermostats.length;
+  const threeAcross = wide && count === 3;
   return (
-    <div className="space-y-3">
+    <div className="@container space-y-3">
       {snapshot.providers.map(status => <ProblemNote key={status.provider} status={status} />)}
-      {snapshot.thermostats.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {snapshot.thermostats.map((reading, index) => <ThermostatTile key={reading.key ?? `${reading.provider}-${index}`} reading={reading} onChanged={onChanged} />)}
+      {count > 0 && (
+        <div className={`grid grid-cols-1 gap-3 @md:grid-cols-2 ${threeAcross ? "@3xl:grid-cols-3" : ""}`}>
+          {snapshot.thermostats.map((reading, index) => (
+            <div key={reading.key ?? `${reading.provider}-${index}`}
+              className={`min-w-0 ${count % 2 === 1 && index === count - 1 ? `@md:col-span-2 ${threeAcross ? "@3xl:col-span-1" : ""}` : ""}`}>
+              <ThermostatTile reading={reading} onChanged={onChanged} />
+            </div>
+          ))}
         </div>
       )}
     </div>
   );
 }
 
-/**
- * The Home page's thermostat row. Shows nothing at all until a thermostat is
- * connected, so households without one never see it.
- */
 export function HomeThermostats({ className = "" }: { className?: string }) {
   const { snapshot, replaceReading } = useThermostats();
   if (!snapshot) return null;
@@ -283,14 +292,12 @@ export function HomeThermostats({ className = "" }: { className?: string }) {
   const problems = snapshot.providers.filter(status => status.problemMessage);
   if (snapshot.thermostats.length === 0 && problems.length === 0) return null;
   return (
-    <section className={`space-y-3 ${className}`} aria-label="Thermostats" data-testid="home-thermostats">
+    <section className={`space-y-2 ${className}`} aria-label="Thermostats" data-testid="home-thermostats">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-2xl font-serif font-semibold">
-          <Thermometer className="h-5 w-5 text-primary" /> Thermostats
-        </h2>
-        <Link href={settingsLink("connections", "thermostats")} className="text-sm font-semibold text-muted-foreground hover:text-foreground">Settings</Link>
+        <h2 className="text-lg font-semibold text-foreground">Thermostats</h2>
+        <Link href={settingsLink("connections", "thermostats")} className="inline-flex min-h-11 items-center sm:min-h-10 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
-      <ThermostatList snapshot={snapshot} onChanged={replaceReading} />
+      <ThermostatList snapshot={snapshot} onChanged={replaceReading} wide />
     </section>
   );
 }

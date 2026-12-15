@@ -21,6 +21,7 @@ const allowedTests = new Set([
   "weather-alerts.test.ts",
   "activity-feed.test.ts",
   "settings-suggestions.test.ts",
+  "home-snoozes.test.ts",
   "workout-health.test.ts",
   "workout-reminder.integration.ts",
   "parent-alerts.test.ts",
@@ -129,6 +130,8 @@ const allowedTests = new Set([
     "occasions.test.ts",
     "agent-auth.test.ts",
     "agent-api.integration.ts",
+    "member-avatars.integration.ts",
+    "member-avatars.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

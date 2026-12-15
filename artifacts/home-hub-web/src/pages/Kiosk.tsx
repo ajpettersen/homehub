@@ -41,6 +41,7 @@ import { nightDimFrom } from "@/lib/kioskNight";
 import { setWallNightSetting } from "@/lib/wallAppNight";
 import type { KidsSection } from "@/components/kiosk/KioskKids";
 import { DotLabels, dotLabels } from "@/components/kiosk/personDots";
+import { AvatarNamesContext, idsByName } from "@/lib/memberAvatars";
 import { useKioskRoutines } from "@/components/kiosk/KioskRoutines";
 import { listenForKioskErrors, setCrashReportTab } from "@/lib/kioskCrashReport";
 import { isSchoolDay } from "@/components/kiosk/KioskLunch";
@@ -587,7 +588,15 @@ export default function Kiosk() {
     ...(summary.points?.kids ?? []),
     ...summary.chores.flatMap(chore => (chore.assigneeName ? [{ name: chore.assigneeName, initials: chore.assigneeInitials }] : [])),
   ]);
+  // Who has a photo is known by member id; chores and reminders name people, so map names to ids.
+  const avatarNames = idsByName([
+    ...(summary.notes?.people ?? []),
+    ...(summary.kids ?? []),
+    ...(summary.points?.kids ?? []).map(kid => ({ id: kid.memberId, name: kid.name })),
+    ...summary.calendar.events.flatMap(event => event.people ?? []).filter(person => person.id !== "0"),
+  ]);
   return (
+    <AvatarNamesContext.Provider value={avatarNames}>
     <DotLabels.Provider value={dotPeople}>
     <ChoreActionsContext.Provider value={choreActions}>
     <ExitContext.Provider value={onExit}>
@@ -708,5 +717,6 @@ export default function Kiosk() {
     </ExitContext.Provider>
     </ChoreActionsContext.Provider>
     </DotLabels.Provider>
+    </AvatarNamesContext.Provider>
   );
 }

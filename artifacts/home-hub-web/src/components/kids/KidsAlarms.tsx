@@ -8,6 +8,8 @@ interface HatchDevice { id: string; name: string; product: string; modelName: st
 interface HatchAlarmsResponse {
   configured: boolean;
   unavailable: boolean;
+  /** Why `unavailable`: only "sign_in" means the saved Hatch login was refused. Missing on older servers. */
+  problem?: "sign_in" | "read" | "busy" | "unreachable" | null;
   stale: boolean;
   devices: HatchDevice[];
   canManage: boolean;
@@ -20,6 +22,7 @@ const MODEL_NAMES: Record<string, string> = {
   restMini: "Hatch Rest Mini",
   restPlus: "Hatch Rest+",
   restBaby: "Hatch Rest (original)",
+  restore: "Hatch Restore (original)",
   riot: "Hatch Rest (2nd gen)",
   riotPlus: "Hatch Rest+ (2nd gen)",
   restoreIot: "Hatch Restore",
@@ -212,14 +215,22 @@ export function KidsAlarms() {
   }
 
   if (data.unavailable) {
+    // Ask for the password again only when Hatch actually refused it (or an older server didn't say).
+    const askToSignIn = data.problem === "sign_in" || data.problem == null;
+    const message =
+      data.problem === "sign_in" ? "Hatch didn't accept the saved email and password. Sign in again below."
+      : data.problem === "read" ? "Signed in to Hatch, but HomeHub couldn't read your lights. Try again in a few minutes."
+      : data.problem === "busy" ? "Hatch asked HomeHub to slow down. Try again in a few minutes."
+      : data.problem === "unreachable" ? "HomeHub couldn't reach Hatch just now. Try again in a few minutes."
+      : "HomeHub couldn't reach Hatch just now. If you changed your Hatch password, sign in again below.";
     return (
       <div className="space-y-4">
         <div className="flex items-center gap-3 rounded-3xl border-2 border-destructive/20 bg-destructive/5 p-4">
           <AlertTriangle className="h-5 w-5 shrink-0 text-destructive" />
-          <p className="flex-1 text-sm font-medium text-destructive">HomeHub couldn't reach Hatch just now. If you changed your Hatch password, sign in again below.</p>
+          <p className="flex-1 text-sm font-medium text-destructive">{message}</p>
           <button onClick={() => void refetch()} disabled={isFetching} className="min-h-11 rounded-lg border border-destructive/30 px-3 text-xs font-bold hover:bg-destructive/10 disabled:opacity-50">Retry</button>
         </div>
-        {data.canManage && data.source === "app" && (
+        {askToSignIn && data.canManage && data.source === "app" && (
           <div className="rounded-3xl border-2 border-border bg-card px-6 py-8">
             <ConnectForm intro="Sign in to Hatch again." submitLabel="Sign in again" />
           </div>

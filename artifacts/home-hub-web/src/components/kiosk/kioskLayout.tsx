@@ -3,12 +3,11 @@
 // scrolls: see CLAUDE.md). Moved out of pages/Kiosk.tsx unchanged.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { personStyle } from "@/lib/personColors";
 import { Users, ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 import { KIOSK_TEXT } from "@/components/kiosk/kioskSizes";
 import type { KioskEvent } from "@/components/kiosk/KioskCalendar";
-import { useDotLabel } from "@/components/kiosk/personDots";
+import { KioskAvatar } from "@/components/kiosk/KioskAvatar";
 
 /** Open-Meteo gives sunrise/sunset as local wall-clock text like "2026-10-07T18:24". */
 function clockTime(localIso: string | null): string | null {
@@ -262,12 +261,12 @@ export function pagerFor(shape: ScreenShape): "below" | "compact" | "side" {
   return shape.compact ? "compact" : "below";
 }
 
-/** A person's dot: their letters (distinct across the household, components/kiosk/personDots.ts), or for no one in particular, "Anyone". */
+/** A person's dot: their photo, else their letters (distinct across the household, components/kiosk/personDots.ts), or for no one in particular, "Anyone". */
 export function Avatar({ name, initials, color, size = "h-10 w-10 text-sm" }: { name: string | null; initials: string | null; color: string | null; size?: string }) {
-  const label = useDotLabel(name ?? "", initials);
+  if (name) return <KioskAvatar name={name} initials={initials} color={color} className={`shrink-0 font-semibold ${size}`} decorative={false} />;
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-full font-semibold ${size} ${name ? "" : "bg-muted text-muted-foreground"}`} style={name ? personStyle(color) : undefined} aria-label={name ?? "Anyone"}>
-      {name ? label : <Users className="h-[55%] w-[55%]" aria-hidden="true" />}
+    <span className={`flex shrink-0 items-center justify-center rounded-full bg-muted font-semibold text-muted-foreground ${size}`} aria-label="Anyone">
+      <Users className="h-[55%] w-[55%]" aria-hidden="true" />
     </span>
   );
 }

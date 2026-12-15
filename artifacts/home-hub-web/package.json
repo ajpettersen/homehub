@@ -14,6 +14,7 @@
     "test:ingredients": "node ./test/ingredients.test.mjs",
     "test:due-day-label": "node ./test/due-day-label.test.mjs",
     "test:person-colors": "node ./test/person-colors.test.mjs",
+    "test:avatar-crop": "node ./test/avatar-crop.test.mjs",
     "test:themes": "node ./test/themes.test.mjs",
     "test:tablet-battery": "node ./test/tablet-battery.test.mjs",
     "test:wall-corner-spot": "node ./test/wall-corner-spot.test.mjs",
@@ -37,6 +38,7 @@
     "test:kiosk-forecast": "node ./test/kiosk-forecast.test.mjs",
     "test:kiosk-school-morning": "node ./test/kiosk-school-morning.test.mjs",
     "test:kiosk-school-morning-view": "node ./test/kiosk-school-morning-view.test.mjs",
+    "test:kiosk-calendar-fit": "node ./test/kiosk-calendar-fit.test.mjs",
     "test:kiosk-tab-reset": "node ./test/kiosk-tab-reset.test.mjs",
     "test:kiosk-music-now": "node ./test/kiosk-music-now.test.mjs",
     "test:kiosk-ticker-crawl": "node ./test/kiosk-ticker-crawl.test.mjs",
@@ -111,5 +113,7 @@
     "wouter": "^3.3.5",
     "zod": "catalog:"
   },
-  "dependencies": {}
+  "dependencies": {
+    "@mediapipe/tasks-vision": "1.2.3"
+  }
 }

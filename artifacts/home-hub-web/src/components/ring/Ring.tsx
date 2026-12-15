@@ -172,12 +172,10 @@ export function HomeRing({ className = "" }: { className?: string }) {
   if (!snapshot?.connected) return null;
   const trouble = snapshot.devices.filter(device => device.online === false || (device.battery !== null && device.battery <= LOW_BATTERY));
   return (
-    <section className={`space-y-3 ${className}`} aria-label="Ring" data-testid="home-ring">
+    <section className={`space-y-2 ${className}`} aria-label="Ring" data-testid="home-ring">
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-2xl font-serif font-semibold">
-          <BellRing className="h-5 w-5 text-primary" /> At the door
-        </h2>
-        <Link href={settingsLink("connections", "ring")} className="text-sm font-semibold text-muted-foreground hover:text-foreground">Settings</Link>
+        <h2 className="text-lg font-semibold text-foreground">At the door</h2>
+        <Link href={settingsLink("connections", "ring")} className="inline-flex min-h-11 items-center sm:min-h-10 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
       <RingProblem snapshot={snapshot} />
       <RingWatchButtons />
