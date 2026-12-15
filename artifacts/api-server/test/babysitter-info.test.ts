@@ -4,6 +4,9 @@ import {
   isShown, kioskBabysitterView, parseContacts, parseSections, parseShown, telNumber,
   type BabysitterInfo,
 } from "../src/lib/babysitterInfo";
+import {
+  EMPTY_TONIGHT, TONIGHT_TEXT_MAX, formatClock, isEmptyTonight, kioskTonightView, parseTonight, storedTonight,
+} from "../src/lib/babysitterTonight";
 
 // Sections: fixed order, unknown keys and blanks dropped, length capped.
 assert.deepEqual(
@@ -65,5 +68,54 @@ assert.equal(view.contacts[3].tel, "6125550102");
 assert.deepEqual(Object.keys(view.contacts[2]).sort(), ["key", "kind", "label", "name", "phone", "tel"]);
 const bare = kioskBabysitterView({ ...info, shownMode: "on", show911: false, showPoisonControl: false }, people, now);
 assert.deepEqual(bare.contacts.map(contact => contact.key), ["c0", "c1"]);
+
+// Tonight's check-in notes: plain text capped at 300, times as HH:MM, chips from a fixed list.
+const kidIds = new Set([11, 12]);
+const tonight = parseTonight({
+  bedtimes: [{ memberId: "11", time: "20:30" }, { memberId: 12, flexible: true }, { memberId: 99, time: "19:00" }, { memberId: 11, time: "" }],
+  screenChoice: "one_show", screenNote: "  then books\r\n ", food: "Pizza in the freezer", where: "Dinner downtown", homeAt: "23:00", notes: "",
+}, kidIds);
+assert.deepEqual(tonight.bedtimes, [{ memberId: 11, time: "20:30", flexible: false }, { memberId: 12, time: null, flexible: true }],
+  "a blank entry says nothing, and other households' kids are dropped");
+assert.equal(tonight.screenNote, "then books");
+assert.equal(tonight.homeAt, "23:00");
+assert.equal(parseTonight({ food: "x".repeat(TONIGHT_TEXT_MAX) }, kidIds).food.length, TONIGHT_TEXT_MAX);
+for (const field of ["screenNote", "food", "where", "notes"]) {
+  assert.throws(() => parseTonight({ [field]: "x".repeat(TONIGHT_TEXT_MAX + 1) }, kidIds), undefined, `${field} is capped`);
+  assert.throws(() => parseTonight({ [field]: 5 }, kidIds));
+}
+assert.throws(() => parseTonight({ screenChoice: "all_night" }, kidIds), undefined, "chips are a fixed list");
+assert.throws(() => parseTonight({ homeAt: "11pm" }, kidIds));
+assert.throws(() => parseTonight({ homeAt: "24:00" }, kidIds));
+assert.throws(() => parseTonight({ bedtimes: [{ memberId: 11, time: "8:30" }] }, kidIds));
+assert.throws(() => parseTonight({ bedtimes: "8pm" }, kidIds));
+assert.equal(parseTonight({ notes: "a\u0007b\n\n\n\nc" }, kidIds).notes, "a b\n\nc", "control characters and blank runs go");
+// Left-out fields keep their value; "" and null clear one.
+const merged = parseTonight({ food: "", homeAt: null, notes: "Dog out at 9" }, kidIds, tonight);
+assert.equal(merged.food, "");
+assert.equal(merged.homeAt, null);
+assert.equal(merged.where, "Dinner downtown");
+assert.equal(merged.screenChoice, "one_show");
+assert.equal(isEmptyTonight(EMPTY_TONIGHT), true);
+assert.equal(isEmptyTonight(merged), false);
+assert.equal(storedTonight({ ...EMPTY_TONIGHT }), null);
+assert.equal(storedTonight({ food: "x".repeat(TONIGHT_TEXT_MAX + 1) }), null, "a bad stored row reads as nothing");
+assert.equal(formatClock("20:30"), "8:30 PM");
+assert.equal(formatClock("00:05"), "12:05 AM");
+assert.equal(formatClock("12:00"), "12 PM");
+
+// The wall screen gets tonight only while sitter mode is on, kids by first name, oldest first.
+const kids = [{ id: 12, name: "Holden Pettersen" }, { id: 11, name: "Daphne" }];
+const full = parseTonight({ bedtimes: [{ memberId: 11, time: "20:00" }, { memberId: 12, flexible: true }], screenChoice: "none", screenNote: "", where: "The Larsons'", homeAt: "22:30" }, kidIds);
+assert.equal(kioskTonightView({ shownMode: "off", shownUntil: null }, full, kids, now), null);
+assert.equal(kioskTonightView({ shownMode: "until", shownUntil: tomorrow }, full, kids, tomorrow.getTime()), null, "nothing once until has passed");
+assert.equal(kioskTonightView({ shownMode: "on", shownUntil: null }, null, kids, now), null);
+assert.deepEqual(kioskTonightView({ shownMode: "until", shownUntil: tomorrow }, full, kids, now), {
+  bedtimes: [{ name: "Holden", time: "Flexible" }, { name: "Daphne", time: "8 PM" }],
+  screens: "No screens", food: null, where: "The Larsons'", homeAt: "10:30 PM", notes: null,
+});
+// A kid no longer in the household drops off; nothing left means no card.
+assert.equal(kioskTonightView({ shownMode: "on", shownUntil: null }, parseTonight({ bedtimes: [{ memberId: 11, time: "20:00" }] }, kidIds), [], now), null);
+assert.equal(kioskTonightView({ shownMode: "on", shownUntil: null }, parseTonight({ screenChoice: "until_8", screenNote: "PBS only" }, kidIds), kids, now)?.screens, "Until 8 PM · PBS only");
 
 console.log("babysitter info tests passed");
