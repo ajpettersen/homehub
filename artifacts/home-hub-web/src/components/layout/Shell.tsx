@@ -131,6 +131,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const moreActive = phoneMore.some(item => item.isActive(location, view));
   const compactNav = preferences.appearance.density === "compact";
   const fillPage = location === "/assistant";
+  // Settings at 1024 px and up fills this area too: its group menu and its sections each
+  // scroll on their own (pages/Settings.tsx). Narrower, it scrolls as one page like the rest.
+  const settingsColumns = location === "/settings" || location.startsWith("/settings/");
   // Settings → Look & feel → Background, this device only (lib/appBackgrounds.ts).
   const pageBackground = appBackgroundById(preferences.appearance.background);
   const navLink = (item: NavItem) => {
@@ -289,8 +292,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
             box, so it sits above the music bar and never covers it. */}
         <div className="relative flex min-h-0 flex-1 flex-col">
         {/* The Assistant page fills this area exactly (its conversation scrolls, not the page), so it's a column. */}
-        <div className={`flex-1 min-h-0 overflow-y-auto p-4 ${fillPage ? "flex flex-col" : ""} ${preferences.appearance.density === "compact" ? "md:p-5" : "md:p-8"}`}>
-          <div className={`max-w-6xl mx-auto ${fillPage ? "flex w-full min-h-0 flex-1 flex-col" : ""}`}>
+        <div className={`flex-1 min-h-0 overflow-y-auto p-4 ${fillPage ? "flex flex-col" : ""} ${settingsColumns ? "lg:flex lg:flex-col" : ""} ${preferences.appearance.density === "compact" ? "md:p-5" : "md:p-8"}`}>
+          <div className={`max-w-6xl mx-auto ${fillPage ? "flex w-full min-h-0 flex-1 flex-col" : ""} ${settingsColumns ? "lg:flex lg:w-full lg:min-h-0 lg:flex-1 lg:flex-col" : ""}`}>
             {/* A Settings group page has its own "← Settings". */}
             {location !== "/" && !fillPage && !location.startsWith("/settings/") && (
               <Link
@@ -310,7 +313,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             aria-hidden="true"
           />
           {/* Room under the page for the assistant's button, so it never hides the last row or button. */}
-          {wideScreen && !fillPage && <div className="hidden h-16 shrink-0 md:block" aria-hidden="true" />}
+          {wideScreen && !fillPage && <div className={`hidden h-16 shrink-0 md:block ${settingsColumns ? "lg:hidden" : ""}`} aria-hidden="true" />}
         </div>
         {wideScreen && <AssistantDock hidden={fillPage} />}
         </div>

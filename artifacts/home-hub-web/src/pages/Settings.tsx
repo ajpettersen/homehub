@@ -14,8 +14,11 @@ import type { SettingsMatch } from "@/lib/settingsSearch";
 // The Settings page draws itself from components/settings/settingsRegistry.tsx:
 // add a section there, not here.
 //
-// Wide screens (1024 px and up): a sticky menu of groups on the left (the open
-// group lists its sections), the group's sections on the right. Narrower: a
+// Wide screens (1024 px and up): a menu of groups on the left (the open group lists
+// its sections), the group's sections on the right. The page fills the Shell's page
+// area (see settingsColumns there) and each column scrolls on its own; a sticky menu
+// sized to the window got cut off under the music bar until the right side reached
+// its end. Narrower: a
 // list of groups, then one group's page with a back button. Addresses are
 // /settings/<group>#<section>; older /settings?section=<id> links still work, and so
 // does an address whose section has since moved to another group.
@@ -122,8 +125,8 @@ export default function Settings() {
 
   if (wide) {
     return (
-      <div className="mx-auto flex max-w-6xl items-start gap-6 animate-in fade-in duration-300 xl:gap-10">
-        <aside className="sticky top-0 flex max-h-[calc(100dvh-4rem)] w-56 shrink-0 flex-col gap-3 overflow-y-auto pb-4 [scrollbar-width:thin] xl:w-64">
+      <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 gap-6 animate-in fade-in duration-300 xl:gap-10">
+        <aside className="flex w-56 shrink-0 flex-col gap-3 overflow-y-auto overscroll-contain pb-4 [scrollbar-width:thin] xl:w-64">
           <h1 className="px-1 font-serif text-3xl font-bold tracking-tight text-foreground">Settings</h1>
           {searchBox}
           <nav aria-label="Settings groups">
@@ -167,7 +170,7 @@ export default function Settings() {
             </ul>
           </nav>
         </aside>
-        <div className="min-w-0 flex-1 pb-16">
+        <div className="-mx-2 min-w-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-16 [scrollbar-width:thin]">
           {resultsList ?? (
             <div className="space-y-6">
               {!pathGroup && suggestions}
