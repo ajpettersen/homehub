@@ -1263,7 +1263,14 @@ fallback. Things that cost time to learn:
 - Hatch reports failures inside the JSON (`status` not `"success"`, and
   `errorCode: "1001"` = expired session), not just with HTTP codes. At sign-in
   any rejection means "wrong email or password"; a 429 or 5xx never does.
-- Schedules come from `routine/v3/fetch` for every device: Restore models keep
+- **Where alarms come from depends on the product code** (`alarmSourceOf`, as
+  dahlb/hatch_rest_api): the original Restore (`restore`) only through its own
+  `alarm/v1/fetch/<mac>` (data.hatchbaby.com, else prod-sleep.hatchbaby.com;
+  `active: false` = deleted, spent one-offs skipped); `restoreIot`/`V4`/`V5`
+  also ask `routine/v3` with `types=alarm` when the untyped read has no alarm.
+  The model label comes from the product code; Hatch's `marketingName` only
+  for a code we don't know (it called an original Restore "Restore 3").
+- Schedules come from `routine/v3/fetch` for every other device: Restore models keep
   `alarm` routines; Rest models (e.g. 2nd gen, product `riot`) keep `wake` and
   `sleep` routines (times look like `"2026-01-07 06:45:00"`, days are the same
   bit mask) plus `flex` favourites, which are ignored. Rest lists a bedtime
