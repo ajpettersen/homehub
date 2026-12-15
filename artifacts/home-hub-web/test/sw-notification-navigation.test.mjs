@@ -89,6 +89,17 @@ assert.equal(
   "unknown notification routes should fall back to HomeHub",
 );
 
+// Parents' alerts (api-server lib/parentAlertRules.ts) open Home, Settings, Kitchen or Kids.
+for (const [url, expected] of [
+  ["/", "https://example.test/home-hub-web/"],
+  ["/settings?section=spotify", "https://example.test/home-hub-web/settings?section=spotify"],
+  ["/meals?view=shopping", "https://example.test/home-hub-web/meals?view=shopping"],
+  ["/kids?view=points", "https://example.test/home-hub-web/kids?view=points"],
+]) {
+  assert.equal(await clickNotification(url), expected, `parent alert opens ${url}`);
+}
+assert.equal(await clickNotification("/settings/../../evil"), "https://example.test/home-hub-web/", "only whole known routes");
+
 console.log("Service worker notification navigation test passed");
 // "Mark your workout" reminders: buttons answer in place; a failed answer
 // (signed out, already marked) opens the page instead.

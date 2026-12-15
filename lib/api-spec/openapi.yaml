@@ -4684,10 +4684,13 @@ components:
           type: string
         text:
           type: string
+        itemKey:
+          type: string
+          description: The item's grocery key (lowercase, plural folded); asks with the same key are the same item.
         createdAt:
           type: string
           format: date-time
-      required: [id, memberId, memberName, text, createdAt]
+      required: [id, memberId, memberName, text, itemKey, createdAt]
 
     ApproveGroceryRequestInput:
       type: object
@@ -4704,6 +4707,9 @@ components:
         status:
           type: string
           enum: [approved, declined]
+        alsoApproved:
+          type: integer
+          description: How many other waiting asks for the same item were approved with this one.
       required: [id, status]
 
     AdjustPointsInput:

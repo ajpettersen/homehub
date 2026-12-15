@@ -10,7 +10,17 @@ import {
   AlertTriangle, Sparkles, Send, Paperclip, X, Loader2, Brain, ChevronDown, ChevronUp, MessageSquare,
 } from "lucide-react";
 
+import { Link } from "wouter";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+
+/** Why the conversation couldn't load: the server's 403 says when it's setup, not the network. */
+type HistoryProblem = false | "network" | "no_home" | "no_access";
+
+async function historyProblemFrom(res: Response): Promise<HistoryProblem> {
+  if (res.status !== 403) return "network";
+  const body = await res.json().catch(() => null);
+  return body?.code === "no_home" ? "no_home" : "no_access";
+}
 
 // The HomeHub Assistant: a panel from the button in the corner of every page on a computer
 // (AssistantDock.tsx, mounted once in Shell so the conversation outlives closing it), and its own
@@ -39,11 +49,11 @@ function ChatBubble({ msg }: { msg: Message }) {
           <Sparkles className="w-3.5 h-3.5 text-primary" />
         </div>
       )}
-      <div className={`max-w-[90%] sm:max-w-[80%] space-y-1.5 ${isUser ? "items-end" : "items-start"} flex flex-col`}>
+      <div className={`min-w-0 max-w-[90%] sm:max-w-[80%] space-y-1.5 ${isUser ? "items-end" : "items-start"} flex flex-col`}>
         {msg.images?.map((src, i) => (
           <img key={i} src={src} alt="attached" className="rounded-xl max-h-40 object-cover border border-border" />
         ))}
-        <div className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap ${
+        <div className={`max-w-full px-4 py-2.5 rounded-2xl text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
           isUser
             ? "bg-primary text-primary-foreground rounded-tr-sm"
             : "bg-card border border-border text-foreground rounded-tl-sm shadow-sm"
@@ -101,7 +111,9 @@ export function HouseholdChat({ defaultExpanded, page = false, headerActions, fo
   const [chatError, setChatError] = useState(false);
   const [lastFailedMsg, setLastFailedMsg] = useState<Message | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
-  const [historyError, setHistoryError] = useState(false);
+  const [historyError, setHistoryError] = useState<HistoryProblem>(false);
+  // Setup problems (no home, account not approved) won't fix themselves with a retry.
+  const blocked = historyError === "no_home" || historyError === "no_access";
   const [clearingHistory, setClearingHistory] = useState(false);
   const [clearHistoryError, setClearHistoryError] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
@@ -142,7 +154,10 @@ export function HouseholdChat({ defaultExpanded, page = false, headerActions, fo
     setHistoryError(false);
     try {
       const res = await fetch("/api/ai/chat/history", { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to load chat history");
+      if (!res.ok) {
+        setHistoryError(await historyProblemFrom(res));
+        return;
+      }
       const data = await res.json();
       const restored: Message[] = Array.isArray(data.messages)
         ? data.messages
@@ -163,7 +178,7 @@ export function HouseholdChat({ defaultExpanded, page = false, headerActions, fo
         : [];
       setMessages(restored);
     } catch {
-      setHistoryError(true);
+      setHistoryError("network");
     } finally {
       setHistoryLoading(false);
     }
@@ -430,7 +445,25 @@ export function HouseholdChat({ defaultExpanded, page = false, headerActions, fo
       >
         <div className="space-y-4">
           {historyLoading && <p className="text-xs text-muted-foreground text-center py-2">Loading conversation…</p>}
-          {historyError && (
+          {historyError === "no_home" && (
+            <div className="flex flex-col items-center justify-center py-6 text-center">
+              <p className="text-sm font-semibold text-foreground">Add your home first</p>
+              <p className="text-xs text-muted-foreground mt-1 mb-3">The assistant works with your home's meals, chores and lists, so it needs a home to start.</p>
+              <Link
+                href="/tasks?view=maintenance#properties"
+                className="inline-flex items-center bg-primary text-primary-foreground px-4 py-2 min-h-[44px] rounded-xl font-bold text-xs hover:opacity-90 transition-colors"
+              >
+                Add your home
+              </Link>
+            </div>
+          )}
+          {historyError === "no_access" && (
+            <div className="flex flex-col items-center justify-center py-6 text-center">
+              <p className="text-sm font-semibold text-foreground">Your account isn't set up for the assistant yet</p>
+              <p className="text-xs text-muted-foreground mt-1">A household admin needs to approve your account first.</p>
+            </div>
+          )}
+          {historyError === "network" && (
             <div className="flex flex-col items-center justify-center py-6 text-center">
               <AlertTriangle className="w-8 h-8 text-muted-foreground mb-3" />
               <p className="text-sm font-semibold text-foreground">Couldn't load chat history</p>
@@ -519,7 +552,7 @@ export function HouseholdChat({ defaultExpanded, page = false, headerActions, fo
           value={input}
           onChange={e => { setInput(e.target.value); autoResize(); }}
           onKeyDown={handleKeyDown}
-          disabled={historyLoading || loading}
+          disabled={historyLoading || loading || blocked}
           placeholder={expanded ? "Ask anything… or attach a photo" : "Ask HomeHub anything…"}
           aria-label="Ask the HomeHub Assistant"
           rows={1}
@@ -529,7 +562,7 @@ export function HouseholdChat({ defaultExpanded, page = false, headerActions, fo
 
         <button
           onClick={() => send()}
-          disabled={historyLoading || loading || (!input.trim() && images.length === 0)}
+          disabled={historyLoading || loading || blocked || (!input.trim() && images.length === 0)}
           className="w-11 h-11 flex items-center justify-center rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-40 shrink-0"
         >
           {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}

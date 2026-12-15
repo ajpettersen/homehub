@@ -223,6 +223,9 @@ try {
       const full = await addKidReminder(reminder, pass, [], tx, daily);
       assert.equal(!full.ok && full.status, 429);
     }
+    // A sister asks for the same thing (another spelling of the same key).
+    const sameAsk = await requestGroceryItem({ householdId: 1, memberId: 1, text: "goldfish cracker" }, pass, tx, []);
+    assert.equal(sameAsk.ok, true);
     // Nothing joins a list until a parent approves.
     assert.equal((await tx.select().from(groceryItemsTable)).length, 0);
     const requestId = asked.ok ? asked.id : 0;
@@ -240,8 +243,15 @@ try {
       householdId: 1, propertyIds: [1], requestId, listId: 1, decidedBy: "parent", addedBy: "Mom",
     }, tx);
     assert.equal(approved.kind, "ok");
+    // The sister's identical ask is approved with it, onto the same list, with no second line.
+    assert.equal(approved.kind === "ok" && approved.alsoApproved, 1);
+    const [sister] = await tx.select().from(groceryRequestsTable).where(eq(groceryRequestsTable.id, sameAsk.ok ? sameAsk.id : 0));
+    assert.equal(sister.status, "approved");
+    assert.equal(sister.listId, 1);
     const items = await tx.select().from(groceryItemsTable);
     assert.deepEqual(items.map(item => [item.listId, item.name, item.addedBy]), [[1, "Goldfish crackers", "Mom"]]);
+    // Filed under its aisle, not Other, though nobody picked one.
+    assert.equal(items[0].category, "snacks");
     // Deciding twice does nothing more.
     assert.equal((await approveGroceryRequest({
       householdId: 1, propertyIds: [1], requestId, listId: 1, decidedBy: "parent", addedBy: "Mom",
@@ -264,7 +274,7 @@ try {
     assert.equal((await tx.select().from(groceryItemsTable)).length, 1);
 
     // Daily cap per household.
-    for (let i = 3; i < GROCERY_REQUESTS_PER_DAY; i += 1) {
+    for (let i = 4; i < GROCERY_REQUESTS_PER_DAY; i += 1) {
       assert.equal((await requestGroceryItem({ householdId: 1, memberId: 4, text: `Thing ${i}` }, pass, tx, [])).ok, true);
     }
     const capped = await requestGroceryItem({ householdId: 1, memberId: 4, text: "One more" }, pass, tx, []);

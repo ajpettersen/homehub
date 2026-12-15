@@ -66,7 +66,7 @@ export function WebNotificationsSection() {
           </p>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
             {standalone
-              ? "HomeHub can alert this phone about dated Tasks, chores, and recurring maintenance even when the app is closed."
+              ? "HomeHub can alert this phone about dated Tasks, chores, maintenance and things that need a parent, even when the app is closed."
               : "For the best phone experience—especially on iPhone—use Share → Add to Home Screen, open that HomeHub icon, then turn notifications on here."}
           </p>
         </div>

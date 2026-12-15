@@ -504,6 +504,18 @@ export async function fetchRing(householdId: number, store: RingTokenStore, now:
   };
 }
 
+/**
+ * One doorbell's latest rings (ISO times), for a parent's doorbell push
+ * (lib/parentAlertsRing.ts). The same history read as above, only fewer
+ * entries; `deviceId` comes from fetchRingCameraRefs and stays on the server.
+ */
+export async function fetchRingDings(householdId: number, store: RingTokenStore, deviceId: string, now: () => number = Date.now): Promise<string[]> {
+  if (!/^\d{1,20}$/.test(deviceId)) return [];
+  const events = parseRingHistory(await ringGet(householdId, store, `/clients_api/doorbots/${deviceId}/history?limit=${DINGS_PER_READ}`, now), { name: "", kind: "doorbell" });
+  return events.filter(event => event.kind === "ding").map(event => event.at);
+}
+const DINGS_PER_READ = 5;
+
 // ── cameras, for a live view ─────────────────────────────────────────────────
 
 export interface RingCameraRef { id: string; name: string; kind: "doorbell" | "camera" }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
-  dayBit, daysUntil, departureTimeOn, parseCountdownInput, parseDepartureInput, parseTravelMinutes, pruneExceptions, screenCountdowns,
+  dayBit, daysUntil, departureTimeOn, parseCountdownInput, parseDepartureInput, parseSchoolTodayChange, parseTravelMinutes, pruneExceptions,
+  schoolTodayExceptions, schoolTodayState, screenCountdowns,
 } from "../src/lib/departures";
 import { departuresReply, parseVoiceCommand, voiceNeedsAi } from "../src/lib/voiceCommands";
 
@@ -17,6 +18,54 @@ const WEEKDAYS = 2 | 4 | 8 | 16 | 32; // Monday to Friday
   assert.equal(departureTimeOn(bus, "2026-12-19"), "08:00", "a special Saturday runs");
   assert.equal(departureTimeOn({ ...bus, enabled: false }, "2026-12-14"), null, "switched off");
   assert.deepEqual(pruneExceptions(bus.exceptions, "2026-12-18").map(item => item.date), ["2026-12-18", "2026-12-19"], "gone dates dropped (a day's grace)");
+}
+
+// One tap for today: "No school today" / "Late start" / back to normal (Calendar → Leaving).
+{
+  const today = "2026-12-16"; // a Wednesday
+  const bus = { time: "07:10", days: WEEKDAYS, exceptions: [{ date: "2027-01-04", time: null }], enabled: true };
+  const pickup = { time: "15:20", days: WEEKDAYS, exceptions: [], enabled: true };
+  assert.deepEqual(parseSchoolTodayChange({ kind: "off" }), { kind: "off" });
+  assert.deepEqual(parseSchoolTodayChange({ kind: "late", delayMinutes: "120" }), { kind: "late", delayMinutes: 120 });
+  assert.equal(parseSchoolTodayChange({ kind: "late", delayMinutes: 45 }), null, "only the offered delays");
+  assert.equal(parseSchoolTodayChange({ kind: "late" }), null);
+  assert.equal(parseSchoolTodayChange({ kind: "holiday" }), null);
+  assert.equal(parseSchoolTodayChange(null), null);
+
+  const off = schoolTodayExceptions(bus, today, { kind: "off" })!;
+  assert.deepEqual(off, [{ date: today, time: null, quick: true }, { date: "2027-01-04", time: null }], "today off, other dates kept");
+  assert.equal(departureTimeOn({ ...bus, exceptions: off }, today), null, "no bus today");
+  assert.deepEqual(schoolTodayState([{ ...bus, exceptions: off }], today), { kind: "off" });
+  assert.deepEqual(schoolTodayExceptions(pickup, today, { kind: "off" }), [{ date: today, time: null, quick: true }], "no pick-up either");
+
+  const late = schoolTodayExceptions(bus, today, { kind: "late", delayMinutes: 120 })!;
+  assert.equal(departureTimeOn({ ...bus, exceptions: late }, today), "09:10", "two hours later");
+  assert.deepEqual(schoolTodayState([{ ...bus, exceptions: late }], today), { kind: "late", delayMinutes: 120 });
+  assert.equal(schoolTodayExceptions(pickup, today, { kind: "late", delayMinutes: 120 }), null, "an afternoon pick-up doesn't move");
+  // Changing its mind: off, then a late start, replaces today's one-tap date.
+  const changed = schoolTodayExceptions({ ...bus, exceptions: off }, today, { kind: "late", delayMinutes: 60 })!;
+  assert.deepEqual(changed.filter(item => item.date === today), [{ date: today, time: "08:10", quick: true }]);
+
+  // Undo the same day: only the one-tap date goes.
+  assert.deepEqual(schoolTodayExceptions({ ...bus, exceptions: late }, today, { kind: "normal" }), [{ date: "2027-01-04", time: null }]);
+  assert.equal(schoolTodayExceptions(bus, today, { kind: "normal" }), null, "nothing to undo");
+  assert.deepEqual(schoolTodayState([bus], today), { kind: "normal" });
+
+  // A date a parent typed wins: never overwritten, never removed.
+  const typed = { ...bus, exceptions: [{ date: today, time: "08:00" }] };
+  assert.equal(schoolTodayExceptions(typed, today, { kind: "off" }), null);
+  assert.equal(schoolTodayExceptions(typed, today, { kind: "normal" }), null);
+  assert.deepEqual(schoolTodayState([typed], today), { kind: "normal" }, "a typed date isn't the one tap");
+  // Not on a day it doesn't run, nor when it's off.
+  assert.equal(schoolTodayExceptions(bus, "2026-12-19", { kind: "off" }), null, "a Saturday");
+  assert.equal(schoolTodayExceptions({ ...bus, enabled: false }, today, { kind: "off" }), null);
+  // Past midnight never happens.
+  assert.equal(schoolTodayExceptions({ ...bus, time: "11:30" }, today, { kind: "late", delayMinutes: 120 })?.find(item => item.date === today)?.time, "13:30");
+  // Editing a departure in the app keeps the mark, so undo still finds it.
+  const kept = parseDepartureInput({ name: "Bus", time: "07:10", days: WEEKDAYS, exceptions: late }, null);
+  assert.ok(kept.ok && kept.value.exceptions.some(item => item.date === today && item.quick === true));
+  const forged = parseDepartureInput({ name: "Bus", time: "07:10", days: WEEKDAYS, exceptions: [{ date: today, time: null, quick: "yes" }] }, null);
+  assert.ok(forged.ok && forged.value.exceptions.every(item => !("quick" in item)), "only true marks it");
 }
 
 // Departure input checks.

@@ -104,15 +104,15 @@ try {
     const backfilled = await tx.execute(sql`SELECT name, store_id FROM grocery_items WHERE name IN ('Bananas', 'Ice') ORDER BY name`);
     assert.deepEqual(backfilled.rows, [{ name: "Bananas", store_id: 1 }, { name: "Ice", store_id: null }]);
 
-    // Nothing remembered: the list's store. Remembered: that store and its section.
-    assert.deepEqual(await storeForNewItem(1, "Bananas", 1, tx), { storeId: 1, categoryKey: null, remembered: false });
+    // Nothing remembered: the list's store and the built-in aisle guess. Remembered: that store and its section.
+    assert.deepEqual(await storeForNewItem(1, "Bananas", 1, tx), { storeId: 1, categoryKey: "produce", remembered: false });
     assert.deepEqual(await storeForNewItem(1, "TAKIS", 1, tx), { storeId: 2, categoryKey: "snacks", remembered: true });
-    assert.deepEqual(await storeForNewItem(null, "Takis", 1, tx), { storeId: 1, categoryKey: null, remembered: false });
+    assert.deepEqual(await storeForNewItem(null, "Takis", 1, tx), { storeId: 1, categoryKey: "snacks", remembered: false });
     // A list with no store of its own: the household's main store, once one is starred.
-    assert.deepEqual(await storeForNewItem(1, "Ice", null, tx), { storeId: null, categoryKey: null, remembered: false });
+    assert.deepEqual(await storeForNewItem(1, "Ice", null, tx), { storeId: null, categoryKey: "other", remembered: false });
     await tx.execute(sql`UPDATE household_stores SET is_default = true WHERE id IN (2, 3)`);
-    assert.deepEqual(await storeForNewItem(1, "Ice", null, tx), { storeId: 2, categoryKey: null, remembered: false });
-    assert.deepEqual(await storeForNewItem(1, "Ice", 1, tx), { storeId: 1, categoryKey: null, remembered: false });
+    assert.deepEqual(await storeForNewItem(1, "Ice", null, tx), { storeId: 2, categoryKey: "other", remembered: false });
+    assert.deepEqual(await storeForNewItem(1, "Ice", 1, tx), { storeId: 1, categoryKey: "other", remembered: false });
 
     // Moving an item teaches; a move without a section keeps the old one.
     await rememberStore(1, "Bananas", 2, "produce", tx);
@@ -141,7 +141,7 @@ try {
     assert.equal(await rememberedStore(1, "Takis", tx), null);
     await rememberStore(1, "Takis", 1, "snacks", tx);
     await forgetStore(1, "Takis", tx);
-    assert.deepEqual(await storeForNewItem(1, "Takis", 1, tx), { storeId: 1, categoryKey: null, remembered: false });
+    assert.deepEqual(await storeForNewItem(1, "Takis", 1, tx), { storeId: 1, categoryKey: "snacks", remembered: false });
     assert.equal((await tx.execute(sql`SELECT count(*)::int AS n FROM grocery_lists`)).rows[0]?.n, 3);
 
     throw new Rollback();

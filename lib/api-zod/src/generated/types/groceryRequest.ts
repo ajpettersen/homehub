@@ -11,5 +11,7 @@ export interface GroceryRequest {
   memberId: string;
   memberName: string;
   text: string;
+  /** The item's grocery key (lowercase, plural folded); asks with the same key are the same item. */
+  itemKey: string;
   createdAt: Date;
 }

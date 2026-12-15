@@ -49,6 +49,8 @@ import { SCREEN_CHORE_LIMIT, SCREEN_CHORE_ORDER, choreOnScreenBy } from "../lib/
 import { KIDS_BY_AGE, kioskPoints, requestReward } from "../lib/chorePoints";
 import { addKidReminder, requestGroceryItem } from "../lib/kidScreenRequests";
 import { grabChore, openPostings } from "../lib/choreGrabs";
+import { loadPictureChoices, pictureFor } from "../lib/kidPictures";
+import { forgetScreenCompletion, rememberScreenCompletion, screenCompletionFor, undoScreenChoreCompletion, UNDO_WINDOW_MS } from "../lib/kioskChoreUndo";
 import { SCREEN_REQUEST_LIMITS, SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "../lib/voiceLimits";
 import { reminderIsOn } from "../lib/reminders";
 import { departureTimeWithSchool, followsSchool, screenCountdowns } from "../lib/departures";
@@ -263,6 +265,9 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // Bonus chores a kid can take (lib/choreGrabs.ts).
     const upForGrabs = openPostings(scope.propertyIds)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load up-for-grabs chores"); return []; });
+    // Chores' and rewards' pictures (lib/kidPictures.ts): a parent's pick, else guessed from the title.
+    const pictures = loadPictureChoices(db, scope.householdId)
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load chore pictures"); return new Map(); });
     await reopened;
     const [members, chores, maintenance, meals, calendar, weather, photo, reminders] = await Promise.all([
       db.select({
@@ -339,6 +344,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         .catch(err => { req.log.warn({ code: (err as { code?: string })?.code ?? (err as { cause?: { code?: string } })?.cause?.code }, "Couldn't load countdowns"); return []; }),
     ]);
     const { days: schoolDays, departureRules: schoolRules } = await schoolCalendar;
+    const pictureChoices = await pictures;
     const schoolToday = schoolDays ? schoolDayOn(schoolDays, today).day : null;
     // Calendar events a parent marked "count down to this": the next one of each.
     const calendarCountdowns = (calendar?.events ?? []).filter(event => event.countDown).map(event => ({
@@ -360,7 +366,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       kids: members.filter(member => member.role === "child").map(member => ({
         id: String(member.id), name: member.name, color: member.color, initials: member.initials,
       })),
-      upForGrabs: await upForGrabs,
+      upForGrabs: (await upForGrabs).map(posting => ({ ...posting, icon: pictureFor(pictureChoices, "chore", posting.title) })),
       routines: await routines,
       // The message board, and who a note can be from (the household's people, oldest first; never pets).
       notes: {
@@ -417,13 +423,14 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
         .map(meal => ({ mealType: meal.mealType, meal: meal.meal })),
       points: await points.then(found => found && {
         kids: found.kids.map(kid => ({ ...kid, initials: memberById.get(Number(kid.memberId))?.initials ?? null })),
-        rewards: found.rewards,
+        rewards: found.rewards.map(reward => ({ ...reward, icon: pictureFor(pictureChoices, "reward", reward.title) })),
       }),
       chores: chores.map(chore => {
         const assignee = chore.assigneeId ? memberById.get(chore.assigneeId) : undefined;
         return {
           id: String(chore.id),
           title: chore.title,
+          icon: pictureFor(pictureChoices, "chore", chore.title),
           assigneeName: assignee?.name ?? null,
           assigneeColor: assignee?.color ?? null,
           assigneeInitials: assignee?.initials ?? null,
@@ -508,9 +515,52 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
       res.status(409).json({ error: result.error });
       return;
     }
-    res.json({ ok: true, status: result.status, pointsEarned: result.pointsEarned });
+    // A plain chore can be undone from this screen for a few seconds (lib/kioskChoreUndo.ts); a paid one waits for a parent.
+    const undoable = result.status === "approved" && result.chore.rewardCents === 0 && !!result.chore.completedAt;
+    if (undoable) rememberScreenCompletion(scope.householdId, scope.screen?.id ?? null, id, result.chore.completedAt!);
+    res.json({ ok: true, status: result.status, pointsEarned: result.pointsEarned, undoMs: undoable ? UNDO_WINDOW_MS : 0 });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to complete chore from the wall screen");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Undo for a chore this screen just checked off (lib/kioskChoreUndo.ts): only
+// its own completion from the last few seconds, only while that is still the
+// chore's latest, never a paid chore, and only once. The points go back
+// through the ledger's own reversal.
+router.post("/kiosk/chores/:id/undo", requireKioskPairing, async (req, res) => {
+  try {
+    const scope = getKioskScope(res);
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: "Invalid id" });
+      return;
+    }
+    const screenId = scope.screen?.id ?? null;
+    const completedAt = screenCompletionFor(scope.householdId, screenId, id);
+    if (!completedAt) {
+      res.status(409).json({ error: "Too late to undo. A parent can take it back in the app." });
+      return;
+    }
+    // Forgotten before the write, so two quick taps can't both get here.
+    forgetScreenCompletion(scope.householdId, screenId, id);
+    const result = await undoScreenChoreCompletion(db, { householdId: scope.householdId, propertyIds: scope.propertyIds, choreId: id, completedAt });
+    if (result.kind !== "ok") {
+      res.status(409).json({ error: "Too late to undo. A parent can take it back in the app." });
+      return;
+    }
+    // The "did … at the wall screen" item stays in Activity; say it was undone.
+    await recordActivity({
+      householdId: scope.householdId,
+      kind: "chore.undone",
+      actor: result.assigneeId ? { memberId: result.assigneeId, label: null } : WALL_SCREEN,
+      target: result.title,
+      detail: "at the wall screen",
+    });
+    res.json({ ok: true, pointsTakenBack: result.points });
+  } catch (err) {
+    req.log.error({ err: { name: (err as Error)?.name } }, "Failed to undo a chore from the wall screen");
     res.status(500).json({ error: "Internal server error" });
   }
 });
