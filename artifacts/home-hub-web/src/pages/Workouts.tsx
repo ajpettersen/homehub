@@ -200,10 +200,10 @@ export default function Workouts() {
           <Dumbbell className="h-6 w-6 text-primary" aria-hidden="true" />
           <h2 id="workouts-start-heading" className="mt-3 font-serif text-2xl font-bold text-foreground">No workouts yet</h2>
           <p className="mt-1 max-w-prose text-sm text-muted-foreground">Add one, or plan a week with the coach. Workouts appears in the menu once you have one.</p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" data-testid="button-start-add-workout" onClick={() => setShowCreateModal(true)} className="flex min-h-10 items-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background shadow-sm transition-colors hover:bg-foreground/90"><Plus className="h-4 w-4" />Add a workout</button>
-            <button type="button" onClick={() => setCoachOpen(true)} className="flex min-h-10 items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><Sparkles className="h-4 w-4 text-primary" />Plan a week with the coach</button>
-            {familyHasAny && <button type="button" data-testid="button-start-show-family" onClick={() => setShowAnyway(true)} className="flex min-h-10 items-center rounded-xl px-3 py-2 text-sm font-bold text-primary transition-colors hover:bg-primary/10">See the family's workouts</button>}
+          <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+            <button type="button" data-testid="button-start-add-workout" onClick={() => setShowCreateModal(true)} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-bold text-background shadow-sm transition-colors hover:bg-foreground/90"><Plus className="h-4 w-4" />Add a workout</button>
+            <button type="button" onClick={() => setCoachOpen(true)} className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm font-bold text-foreground transition-colors hover:bg-muted"><Sparkles className="h-4 w-4 text-primary" />Plan a week with the coach</button>
+            {familyHasAny && <button type="button" data-testid="button-start-show-family" onClick={() => setShowAnyway(true)} className="flex min-h-11 items-center justify-center rounded-xl px-3 py-2 text-sm font-bold text-primary transition-colors hover:bg-primary/10">See the family's workouts</button>}
           </div>
         </section>
       ) : (<>
