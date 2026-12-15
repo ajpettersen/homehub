@@ -82,7 +82,7 @@ function sendDecision(res: Response, result: DecideResult, memberName: string | 
     res.status(409).json({ error: `That request was already ${result.status}.` });
   } else if (result.kind === "notEnough") {
     res.status(409).json({
-      error: `Not enough points: ${result.available} available, ${result.cost} needed.`,
+      error: `Not enough stars: ${result.available} available, ${result.cost} needed.`,
     });
   } else {
     res.json(formatRequest(result.request, memberName));
@@ -188,7 +188,7 @@ router.post("/points/:memberId/adjust", async (req, res) => {
     return;
   }
   if (!Number.isInteger(points) || points === 0 || Math.abs(points) > ADJUSTMENT_MAX) {
-    res.status(400).json({ error: `Points must be a whole number, not 0, up to ${ADJUSTMENT_MAX} either way` });
+    res.status(400).json({ error: `Stars must be a whole number, not 0, up to ${ADJUSTMENT_MAX} either way` });
     return;
   }
   if (!note || note.length > NOTE_MAX) {
@@ -224,7 +224,7 @@ router.put("/points/value", async (req, res) => {
   const raw = req.body?.centsPerPoint;
   const cents = raw === null ? null : Number(raw);
   if (cents !== null && (!Number.isInteger(cents) || cents < 1 || cents > CENTS_PER_POINT_MAX)) {
-    res.status(400).json({ error: `A point can be worth 1 to ${CENTS_PER_POINT_MAX} cents, or nothing` });
+    res.status(400).json({ error: `A star can be worth 1 to ${CENTS_PER_POINT_MAX} cents, or nothing` });
     return;
   }
   try {
@@ -246,7 +246,7 @@ router.post("/points/:memberId/to-wallet", async (req, res) => {
     return;
   }
   if (!Number.isInteger(points) || points < 1 || points > WALLET_MOVE_MAX) {
-    res.status(400).json({ error: `Move 1 to ${WALLET_MOVE_MAX} points` });
+    res.status(400).json({ error: `Move 1 to ${WALLET_MOVE_MAX} stars` });
     return;
   }
   try {
@@ -258,10 +258,10 @@ router.post("/points/:memberId/to-wallet", async (req, res) => {
         res.status(404).json({ error: "Child not found" });
         return;
       case "noValue":
-        res.status(409).json({ error: "Give points a dollar value first" });
+        res.status(409).json({ error: "Give stars a dollar value first" });
         return;
       case "notEnough":
-        res.status(409).json({ error: `Only ${result.available} points can move right now` });
+        res.status(409).json({ error: `Only ${result.available} stars can move right now` });
         return;
       default:
         await recordForAccount(scope, { kind: "wallet.added", subjectMemberId: memberId, count: result.cents, target: `${result.points} points` });
@@ -290,7 +290,7 @@ router.post("/points/transactions/:id/take-back", async (req, res) => {
       return;
     }
     if (result.kind === "already") {
-      res.status(409).json({ error: "Those points were already taken back." });
+      res.status(409).json({ error: "Those stars were already taken back." });
       return;
     }
     res.json({ points: result.points, reopened: result.reopened });

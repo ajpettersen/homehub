@@ -131,6 +131,8 @@ const allowedTests = new Set([
     "rental-cleaners.integration.ts",
     "anniversary.integration.ts",
     "occasions.test.ts",
+    "family-greeting.test.ts",
+    "voice-cheers.test.ts",
     "agent-auth.test.ts",
     "agent-api.integration.ts",
     "member-avatars.integration.ts",

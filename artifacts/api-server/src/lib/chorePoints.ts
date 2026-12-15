@@ -64,7 +64,7 @@ export function parseChorePoints(value: unknown): { ok: true; value: number | un
   if (value === undefined) return { ok: true, value: undefined };
   const n = Number(value);
   if (value === null || value === "" || !Number.isInteger(n) || n < 0 || n > CHORE_POINTS_MAX) {
-    return { ok: false, error: `points must be a whole number from 0 to ${CHORE_POINTS_MAX}` };
+    return { ok: false, error: `Stars must be a whole number from 0 to ${CHORE_POINTS_MAX}` };
   }
   return { ok: true, value: n };
 }
@@ -77,7 +77,7 @@ export function parseRewardFields(title: unknown, cost: unknown):
   }
   const n = Number(cost);
   if (cost === null || cost === "" || !Number.isInteger(n) || n < 1 || n > REWARD_COST_MAX) {
-    return { ok: false, error: `Cost must be a whole number of points from 1 to ${REWARD_COST_MAX}` };
+    return { ok: false, error: `Cost must be a whole number of stars from 1 to ${REWARD_COST_MAX}` };
   }
   return { ok: true, title: cleanTitle, cost: n };
 }
@@ -578,7 +578,7 @@ export async function movePointsToWallet(
       memberId: child.id,
       amountCents,
       type: "points",
-      description: `${args.points} points moved to wallet`,
+      description: `${args.points} stars moved to wallet`,
       createdBy: args.createdBy,
     }).returning({ id: walletTransactionsTable.id });
     await tx.insert(pointTransactionsTable).values({

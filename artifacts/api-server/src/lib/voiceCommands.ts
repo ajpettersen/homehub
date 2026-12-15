@@ -771,13 +771,16 @@ function parseChoreComplete(text: string): VoiceAction | null {
 // and only a parent changes points, in the signed-in app.
 
 export const REWARD_BY_TAP_REPLY = "To ask for a reward, tap Rewards on the Kids tab. A parent says yes or no in the HomeHub app.";
-export const POINTS_CHANGE_REPLY = "Only a parent can change points, in the HomeHub app.";
+export const POINTS_CHANGE_REPLY = "Only a parent can change stars, in the HomeHub app.";
 /** Words that make "points" about the kids' fantasy teams, not chores. */
 const FANTASY_POINT_CUES = /\b(team|teams|matchup|fantasy|football|game|league|baseball|winning|losing|score|scored|scoring|playing|player|players|week)\b/;
+const STAR_NOT_POINTS = /\b(sky|space|night|galaxy|universe|shooting|wars|trek|movie|film|song|music|play|playing|dallas|north|hockey|nhl|twinkle|constellation|telescope|planet|sun|moon)\b/;
 const SELF_WORDS = new Set(["i", "me", "my", "mine", "we", "our", "us"]);
 
 function parsePoints(text: string): VoiceAction | null {
-  const mentionsPoints = /\bpoints?\b/.test(text);
+  // Chore points are "stars" to the family (2026-12-15); "points" still works. Stars in the sky, a movie or the
+  // Dallas Stars aren't a kid's stars.
+  const mentionsPoints = /\bpoints?\b/.test(text) || (/\bstars?\b/.test(text) && !STAR_NOT_POINTS.test(text));
   const mentionsReward = /\brewards?\b/.test(text);
   if (!mentionsPoints && !mentionsReward) return null;
   if (FANTASY_POINT_CUES.test(text)) return null;
@@ -792,8 +795,8 @@ function parsePoints(text: string): VoiceAction | null {
   const asks = /^(how|what|what's|whats|do|does|did|tell|check|show|is|are|who|who's|whos|count)\b/.test(text) || /\?$/.test(text);
   if (!asks) return null;
   const named = /\bdoes ([a-z]+) have\b/.exec(text)
-    ?? /\b([a-z]+)'s points\b/.exec(text)
-    ?? /\bpoints (?:does|has|for|of) ([a-z]+)\b/.exec(text)
+    ?? /\b([a-z]+)'s (?:points|stars)\b/.exec(text)
+    ?? /\b(?:points|stars) (?:does|has|for|of) ([a-z]+)\b/.exec(text)
     ?? /\b([a-z]+) has\b/.exec(text);
   const name = named?.[1] ?? null;
   const person = name && !SELF_WORDS.has(name) && !NOT_NAMES.has(name) && name !== "everyone" && name !== "each" ? name : null;
@@ -803,13 +806,13 @@ function parsePoints(text: string): VoiceAction | null {
 /** Points read out: one kid if named, otherwise every kid (a shared screen can't tell who "I" is). */
 export function pointsReply(kids: Array<{ name: string; balance: number }>, person: string | null): string {
   const say = (kid: { name: string; balance: number }) =>
-    `${kid.name.split(" ")[0]} has ${kid.balance.toLocaleString("en-US")} ${Math.abs(kid.balance) === 1 ? "point" : "points"}`;
-  if (!kids.length) return "No one has any points yet. Checking off chores earns them.";
+    `${kid.name.split(" ")[0]} has ${kid.balance.toLocaleString("en-US")} ${Math.abs(kid.balance) === 1 ? "star" : "stars"}`;
+  if (!kids.length) return "No one has any stars yet. Checking off chores earns them.";
   if (person) {
     const wanted = person.toLowerCase();
     const kid = kids.find(k => k.name.toLowerCase().split(" ")[0] === wanted)
       ?? kids.find(k => k.name.toLowerCase().startsWith(wanted));
-    return kid ? `${say(kid)}.` : `I don't know anyone called ${person} with points.`;
+    return kid ? `${say(kid)}.` : `I don't know anyone called ${person} with stars.`;
   }
   const shown = kids.slice(0, 6).map(say);
   return shown.length === 1 ? `${shown[0]}.` : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}.`;

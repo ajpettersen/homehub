@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { celebrateStars } from "@/lib/kioskCelebrate";
+import { cheer } from "@/lib/kioskCheers";
 import { createPortal } from "react-dom";
 import { Check, ChevronLeft, ChevronRight, Flame, PartyPopper, Undo2, X } from "lucide-react";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
+import { StarBadge } from "./StarBadge";
 import { KIOSK_TAP, KIOSK_TEXT } from "./kioskSizes";
 import { routineIcon } from "./routineIcons";
 import { PersonAvatar } from "@/components/PersonAvatar";
@@ -61,7 +64,10 @@ export function useKioskRoutines(enabled: boolean): KioskRoutines {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [enabled, timeZone, nonce]);
 
+  const latest = useRef(routines);
+  latest.current = routines;
   const mark = useCallback(async (routineId: string, stepId: string, done: boolean) => {
+    const kidName = latest.current.find(routine => routine.id === routineId)?.kidName ?? null;
     // Shown at once; the server's answer (or the next poll) settles it.
     setRoutines(list => list.map(routine => routine.id !== routineId ? routine : {
       ...routine, steps: routine.steps.map(step => step.id === stepId ? { ...step, done } : step),
@@ -75,7 +81,13 @@ export function useKioskRoutines(enabled: boolean): KioskRoutines {
       const body = await response.json().catch(() => null) as { justFinished?: boolean; pointsEarned?: number } | null;
       reload();
       if (!response.ok) return null;
-      return { justFinished: body?.justFinished === true, pointsEarned: Number(body?.pointsEarned ?? 0) };
+      const result = { justFinished: body?.justFinished === true, pointsEarned: Number(body?.pointsEarned ?? 0) };
+      // Finished here (the routine view, the School morning view): stars fly from the last tap to the kid's chip.
+      if (result.justFinished) {
+        celebrateStars({ kidName, stars: result.pointsEarned });
+        cheer({ name: kidName, stars: result.pointsEarned });
+      }
+      return result;
     } catch {
       reload();
       return null;
@@ -230,6 +242,7 @@ function RoutineCard({ routine, now, glass, compact, onOpen }: { routine: KioskR
             <span className="shrink-0">&nbsp;· {timeLabel(routine.startsAt)}–{timeLabel(routine.endsAt)}</span>
           </p>
         </div>
+        <StarBadge stars={routine.points} size={compact ? "sm" : "md"} />
         {routine.streak > 0 && (
           <span className={`flex shrink-0 items-center gap-1 rounded-full bg-orange-100 px-2.5 py-1 text-orange-700 dark:bg-orange-500/20 dark:text-orange-200 ${KIOSK_TEXT.meta}`} aria-label={`${routine.streak} days in a row`}>
             <Flame className="h-4 w-4" aria-hidden="true" /> {routine.streak}
@@ -286,13 +299,14 @@ export function RoutineSteps({ routine, mark, compact, onClose }: {
   const iconSize = compact ? "h-28 w-28" : "h-44 w-44";
 
   return createPortal(
-    <div className="fixed inset-0 z-[60] flex flex-col overflow-hidden bg-background/95 p-5 text-foreground backdrop-blur-xl" role="dialog" aria-modal="true" aria-label={`${routine.kidName}'s ${routine.name}`}>
+    <div data-kiosk-routine-view className="fixed inset-0 z-[60] flex flex-col overflow-hidden bg-background/95 p-5 text-foreground backdrop-blur-xl" role="dialog" aria-modal="true" aria-label={`${routine.kidName}'s ${routine.name}`}>
       <div className="flex shrink-0 items-center gap-3">
         <KidDot name={routine.kidName} color={routine.kidColor} size={48} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-2xl font-semibold">{routine.kidName} · {routine.name}</p>
           <p className={`${KIOSK_TEXT.meta} text-muted-foreground`}>{finishedView ? "All done" : `Step ${index + 1} of ${routine.steps.length}`}</p>
         </div>
+        <StarBadge stars={routine.points} />
         {routine.streak > 0 && (
           <span className="flex shrink-0 items-center gap-1 rounded-full bg-orange-100 px-3 py-1.5 text-lg font-semibold text-orange-700 dark:bg-orange-500/20 dark:text-orange-200">
             <Flame className="h-5 w-5" aria-hidden="true" /> {routine.streak} {routine.streak === 1 ? "day" : "days"}
@@ -309,7 +323,7 @@ export function RoutineSteps({ routine, mark, compact, onClose }: {
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 text-center">
           <PartyPopper className={`${iconSize} animate-bounce text-amber-500`} aria-hidden="true" />
           <p className="line-clamp-2 px-6 text-5xl font-bold leading-tight">{celebrate ? `You did it, ${routine.kidName}!` : "All done for today!"}</p>
-          {celebrate && celebrate.points > 0 && <p className="text-3xl font-semibold text-emerald-600 dark:text-emerald-400">+{celebrate.points} points</p>}
+          {celebrate && celebrate.points > 0 && <p className="text-3xl font-semibold text-emerald-600 dark:text-emerald-400">+{celebrate.points} ★</p>}
           {routine.streak > 1 && <p className="flex items-center gap-2 text-2xl text-muted-foreground"><Flame className="h-7 w-7 text-orange-500" aria-hidden="true" /> {routine.streak} days in a row</p>}
         </div>
       ) : (

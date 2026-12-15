@@ -10,8 +10,8 @@ import { followedGames } from "../lib/espnSiteApi";
 // Settings → Wall screen → Ticker keeps its teams and its Sports news switch:
 // the teams pick the leagues, and with Sports news off there's no card. Since the
 // ticker became the verse of the day (2026-12-15) its own on/off no longer
-// touches this. The screen shows the button only once every morning routine is
-// done. Never log a headline.
+// touches this. The screen shows the button whenever the switch is on (no longer
+// gated on finished routines, 2026-12-15). Never log a headline.
 
 const router = Router();
 

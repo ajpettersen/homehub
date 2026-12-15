@@ -56,15 +56,15 @@ export function RewardsStep({ answers, set }: { answers: KidsAnswers; set: (chan
     <div className="space-y-6">
       <Question label="What do chores earn?">
         <OneOf value={answers.reward} onChange={reward => set({ reward })} options={[
-          { value: "points", label: "Points" },
-          { value: "pointsAndPay", label: "Points, and money for bigger jobs" },
+          { value: "points", label: "Stars" },
+          { value: "pointsAndPay", label: "Stars, and money for bigger jobs" },
           { value: "none", label: "Nothing, they just do them" },
         ]} />
       </Question>
       <p className="-mt-3 text-xs text-muted-foreground">
-        {answers.reward === "points" && "Small jobs 5 points, bigger ones 10, the biggest 20. Kids spend them on rewards you set up."}
-        {answers.reward === "pointsAndPay" && "Points as usual, plus 50¢ or $1 for bigger weekly jobs. A paid chore waits for a parent's OK in the app before the money counts."}
-        {answers.reward === "none" && "No points or money. You can add them to any chore later."}
+        {answers.reward === "points" && "Small jobs 5 stars, bigger ones 10, the biggest 20. Kids spend them on rewards you set up."}
+        {answers.reward === "pointsAndPay" && "Stars as usual, plus 50¢ or $1 for bigger weekly jobs. A paid chore waits for a parent's OK in the app before the money counts."}
+        {answers.reward === "none" && "No stars or money. You can add them to any chore later."}
       </p>
       <Question label="Weekly chores are due on">
         {WEEKDAYS.map((day, index) => (

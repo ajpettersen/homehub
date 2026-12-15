@@ -32,22 +32,33 @@ export function parseSchoolMorningSettings(value: unknown): SchoolMorningSetting
 /**
  * Restore models are grown-ups' sunrise alarms; Rest models (Rest, Rest+,
  * Rest Mini, Rest 2nd gen "riot", Rest Baby) are the kids' night lights.
- * Hatch doesn't say whose a device is, so only Rest wake-ups count.
+ * Hatch doesn't say whose a device is, so without a parent's answer only Rest
+ * wake-ups count.
  */
 export function isKidsHatch(product: string): boolean {
   return !/^restore/i.test(product);
 }
 
+/**
+ * Whether a light's wake-ups count as a kid's. A parent's "Whose light?" answer
+ * (Kids → Alarms, migration 0127) wins: a kid's light counts whatever the model
+ * (an original Restore included), anyone else's never does. With no answer, the
+ * model decides (isKidsHatch).
+ */
+export function isKidsLight(device: { id: string; product: string }, owners?: ReadonlyMap<string, { role: string }>): boolean {
+  const owner = owners?.get(device.id);
+  return owner ? owner.role === "child" : isKidsHatch(device.product);
+}
+
 /** The earliest enabled kids' wake-up that repeats on `today` ("YYYY-MM-DD"), as "HH:MM", or null. */
-export function earliestKidWake(snapshot: Pick<HatchSnapshot, "devices"> | null, today: string): string | null {
+export function earliestKidWake(snapshot: Pick<HatchSnapshot, "devices"> | null, today: string, owners?: ReadonlyMap<string, { role: string }>): string | null {
   if (!snapshot) return null;
   const bit = 1 << new Date(`${today}T12:00:00Z`).getUTCDay(); // Sunday = 1, Monday = 2 … Saturday = 64, as Hatch counts
   const times = snapshot.devices
-    .filter(device => isKidsHatch(device.product))
+    .filter(device => isKidsLight(device, owners))
     .flatMap(device => device.alarms)
     .filter(alarm => alarm.kind === "wake" && alarm.enabled && alarm.wakeTime && (alarm.daysMask & bit))
     .map(alarm => alarm.wakeTime!)
     .sort();
   return times[0] ?? null;
 }
-
