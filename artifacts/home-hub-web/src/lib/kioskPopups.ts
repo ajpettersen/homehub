@@ -11,7 +11,7 @@ import { DEPARTURE_SOON_MIN, clockText, nextLeaveBy, type LeaveByEvent } from ".
 // Everything here is pure (a summary and the screen's clock in, lines out),
 // so test/kiosk-popups.test.mjs can check it.
 
-export type PopupKind = "thermostat" | "routine" | "leave" | "rain";
+export type PopupKind = "thermostat" | "routine" | "leave" | "rain" | "doorbell";
 export type PopupTone = "amber" | "red" | "sky" | "primary";
 
 export interface PopupItem {
@@ -23,6 +23,8 @@ export interface PopupItem {
   detail?: string;
   /** Said once after the chime; none means a chime only. */
   speak?: string;
+  /** A doorbell allowed on the wall screen: a tap opens its live view (and nothing else). */
+  cameraKey?: string;
 }
 
 export interface HomePill {
@@ -206,11 +208,15 @@ export function routinePopups(routines: unknown, now: Date, today: string): Popu
 export function routinePill(routines: unknown, now: Date, today: string): HomePill | null {
   const [group] = openRoutineGroups(routines, now);
   if (!group) return null;
-  const left = group.kids.filter(kid => !kid.finished).length;
+  const going = group.kids.filter(kid => !kid.finished);
+  const left = going.length;
+  // Who's still going, by first name (the survey: "2 left" didn't say who): "Holden", "Holden & Brody", "Holden +2".
+  const firsts = going.map(kid => kid.kidName.trim().split(/\s+/)[0]);
+  const who = firsts.length <= 1 ? firsts[0] ?? "" : firsts.length === 2 ? `${firsts[0]} & ${firsts[1]}` : `${firsts[0]} +${firsts.length - 1}`;
   return {
     key: "pill:routine", kind: "routine", tone: "primary",
-    text: `${group.name} · ${left} left`,
-    label: `${routineName(group.name)}: ${left} ${left === 1 ? "kid" : "kids"} still going`,
+    text: `${group.name} · ${who}`,
+    label: `${routineName(group.name)}: ${firsts.join(", ")} still going`,
     popupKey: `routine:${group.name}:${group.startsAt}:${today}`,
   };
 }
@@ -297,5 +303,33 @@ export function rainPopups(weather: WeatherLike | null | undefined, now: Date): 
     title: soon ? `${word} in about ${rounded} min` : `${word} around ${atText}`,
     detail: coming.kind === "storm" ? "Thunderstorms on the way" : `${word === "Snow" ? "Snow" : "Rain"} on the way`,
     speak: soon ? `Heads up: ${word.toLowerCase()} in about ${rounded} minutes.` : `Heads up: ${word.toLowerCase()} around ${atText}.`,
+  }];
+}
+
+// ── Someone at the door (GET /api/kiosk/ring/doorbell) ──────────────────────
+
+export interface DoorbellLike { id: string; at: string; cameraKey: string | null; name: string | null }
+
+/** "the front door" / "the door": the family's name for an allowed doorbell, else no name at all. */
+function doorPlace(name: string | null): string {
+  const clean = (name ?? "").trim().replace(/^the\s+/i, "").replace(/\s*\b(ring\s+)?(video\s+)?doorbell\b\s*/i, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  if (!clean) return "the door";
+  return /door|porch|gate|entry|step/.test(clean) ? `the ${clean}` : `the ${clean} door`;
+}
+
+/**
+ * A ring from the last couple of minutes (the server stops sending it after
+ * that, so the pop-up goes away by itself). A tap opens the live view only
+ * for a doorbell allowed on the wall screen (it has a camera key).
+ */
+export function doorbellPopups(doorbell: DoorbellLike | null | undefined): PopupItem[] {
+  if (!doorbell || typeof doorbell.id !== "string") return [];
+  const place = doorPlace(doorbell.name);
+  return [{
+    key: `doorbell:${doorbell.id}`, kind: "doorbell", tone: "amber",
+    title: `Someone's at ${place}`,
+    detail: doorbell.cameraKey ? "Tap to see who it is" : undefined,
+    speak: `Someone's at ${place}.`,
+    ...(doorbell.cameraKey ? { cameraKey: doorbell.cameraKey } : {}),
   }];
 }

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import {
   POPUP_FORGET_MS, POPUP_SHOW_MS, isQuietHour, leavePill, popupMemoryAfter, leavePopups, openRoutineGroups, rainArriving, rainPopups,
-  routinePill, routinePopups, thermostatPill, thermostatPopups,
+  doorbellPopups, routinePill, routinePopups, thermostatPill, thermostatPopups,
 } from "../src/lib/kioskPopups.ts";
 
 const today = "2026-12-14";
@@ -44,7 +44,9 @@ assert.equal(popup.title, "Time for the morning routine");
 assert.equal(popup.detail, "Ava · Ben · until 8:30");
 assert.equal(popup.key, "routine:Morning:07:30:2026-12-14");
 assert.deepEqual(routinePopups(routines, at("07:46"), today), [], "a screen opened mid-routine doesn't pop it up");
-assert.equal(routinePill(routines, at("08:10"), today).text, "Morning · 1 left");
+assert.equal(routinePill(routines, at("08:10"), today).text, "Morning · Ava", "names who's still going");
+assert.equal(routinePill([...routines, routine("Cal Smith", "Morning", "07:30", "08:30")], at("08:10"), today).text, "Morning · Ava & Cal");
+assert.equal(routinePill([...routines, routine("Cal", "Morning", "07:30", "08:30"), routine("Dee", "Morning", "07:30", "08:30")], at("08:10"), today).text, "Morning · Ava +2");
 assert.equal(routinePill(routines.map(r => ({ ...r, finished: true })), at("08:10"), today), null, "everyone finished: no pill");
 assert.equal(routinePill(routines, at("12:00"), today), null);
 
@@ -96,4 +98,18 @@ assert.equal(thermostatPill({ alerts: [] }), null, "alert cleared: no pill");
   assert.deepEqual(popupMemoryAfter(gap, [], later), {}, "forgotten");
   assert.deepEqual(popupMemoryAfter(gap, [item], later)[item.key], { seen: later, last: later, said: false, closed: false }, "raised again: pops up and chimes anew");
 }
+
+// Someone at the door: an allowed doorbell can be opened, any other just says someone's there.
+assert.deepEqual(doorbellPopups(null), []);
+const [door] = doorbellPopups({ id: "abc", at: "2026-12-14T18:00:00Z", cameraKey: "key12345", name: "Front Door" });
+assert.equal(door.title, "Someone's at the front door");
+assert.equal(door.cameraKey, "key12345");
+assert.equal(door.key, "doorbell:abc");
+assert.equal(door.detail, "Tap to see who it is");
+const [plain] = doorbellPopups({ id: "def", at: "2026-12-14T18:00:00Z", cameraKey: null, name: null });
+assert.equal(plain.title, "Someone's at the door");
+assert.equal(plain.cameraKey, undefined, "a doorbell not on the wall screen opens nothing");
+assert.equal(plain.detail, undefined);
+assert.equal(doorbellPopups({ id: "g", at: "", cameraKey: "k", name: "Ring Video Doorbell" })[0].title, "Someone's at the door");
+assert.equal(doorbellPopups({ id: "h", at: "", cameraKey: "k", name: "Lakeside" })[0].title, "Someone's at the lakeside door");
 console.log("kiosk popup tests passed");
