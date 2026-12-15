@@ -13,7 +13,8 @@ export const groceryRequestsTable = pgTable(
   {
     id: serial("id").primaryKey(),
     householdId: integer("household_id").notNull().references(() => householdsTable.id, { onDelete: "cascade" }),
-    memberId: integer("member_id").notNull(),
+    // Null: said at the wall screen without a name (migration 0116).
+    memberId: integer("member_id"),
     text: text("text").notNull(),
     status: text("status").notNull().default("pending"), // pending | approved | declined
     listId: integer("list_id").references(() => groceryListsTable.id, { onDelete: "set null" }),

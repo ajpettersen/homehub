@@ -6,6 +6,7 @@
 // handler: plain pattern matching, no AI, and never the signed-in assistant's
 // tools in routes/ai.ts. Anything it doesn't recognise is refused.
 
+import { THERMOSTAT_CHANGE_REPLY, parseThermostatPhrase, type ThermostatPlace } from "./voiceThermostats";
 import { REMINDER_TITLE_MAX } from "./reminders";
 import { parseRoomPhrase, type RoomVoiceAction } from "./voiceSonos";
 import { parseCameraPhrase, type CameraVoiceAction, type VoiceCamera } from "./voiceCameras";
@@ -17,7 +18,7 @@ import { SCHOOL_DAY_PHRASE, SCHOOL_DAY_WORDS } from "./schoolCalendar";
 export const VOICE_TEXT_MAX = 300;
 export const MAX_TIMER_SECONDS = 24 * 60 * 60;
 
-export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "school_lunch" | "school_day" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures" | "tablet_heat" | "weather_alerts";
+export type ReadTopic = "today" | "calendar" | "chores" | "meals" | "school_lunch" | "school_day" | "weather" | "wear" | "reminders" | "fantasy" | "points" | "time" | "date" | "departures" | "tablet_heat" | "weather_alerts" | "thermostats";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type MusicControl = "play" | "pause" | "next" | "previous";
 /** What kind of thing someone asked to hear, when they said ("the album…", "songs by…"). Same names as lib/musicSearch.ts. */
@@ -48,7 +49,7 @@ export type VoiceAction =
   | { type: "coloring.make"; subject: string }
   // person: whose fantasy team was asked about ("Liam" in "how's Liam's team doing"), for topic "fantasy",
   // or whose chore points ("how many points does Emma have"), for topic "points".
-  | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null; day?: "today" | "tomorrow" }
+  | { type: "read"; topic: ReadTopic; mealType: MealType | null; person?: string | null; day?: "today" | "tomorrow"; place?: ThermostatPlace }
   // Music: only playback on the household's Spotify speakers (lib/kioskMusic.ts).
   | { type: "music.control"; command: MusicControl; speaker: string | null }
   | { type: "music.volume"; change: "up" | "down" | "set"; percent: number | null; speaker: string | null }
@@ -349,7 +350,7 @@ function parseColoring(text: string): VoiceAction | null {
 // The words "grocery list" or "shopping list" have to be said.
 
 export const GROCERY_ASK_MAX = 60;
-export const GROCERY_HELP_REPLY = "I can't change the grocery list from here, but I can ask a parent. Say it like \"add milk to the grocery list for\" and your name.";
+export const GROCERY_HELP_REPLY = "I can't change the grocery list from here, but I can ask a parent. Say it like \"add milk to the grocery list\".";
 // Answered with just a name in the follow-up listen (answerToWhosAsking in lib/voiceConversation.ts).
 export const GROCERY_WHO_REPLY = "Who's asking? Just say your name.";
 
@@ -396,7 +397,8 @@ export function pickAsker<T extends { id: number; name: string }>(members: T[], 
   return matches.sort((a, b) => a.id - b.id)[0] ?? null;
 }
 
-export function groceryAskReply(item: string, name: string): string {
+export function groceryAskReply(item: string, name: string | null): string {
+  if (!name) return `Okay, I asked a parent to add ${item}.`;
   return `Okay, I asked a parent to add ${item} for ${name}.`;
 }
 
@@ -946,6 +948,13 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   const groceryAsk = parseGroceryAsk(text);
   if (groceryAsk) return groceryAsk;
 
+  // "Is the cabin cold?", "what's it at the cabin?": the thermostat tiles' cached
+  // reading (lib/voiceThermostats.ts), before weather takes "cold" or "cabin".
+  // Asking to change one is refused: nothing changes a thermostat from here.
+  const thermostat = parseThermostatPhrase(text);
+  if (thermostat?.kind === "change") return { type: "refused", reply: THERMOSTAT_CHANGE_REPLY };
+  if (thermostat) return { type: "read", topic: "thermostats", mealType: null, place: thermostat.place };
+
   // Before timers: "sleep timer for 30 minutes" turns the music off, it doesn't ring.
   const sleep = parseSleep(text);
   if (sleep) return sleep;
@@ -1025,6 +1034,8 @@ export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
   if (action.topic === "wear") return false;
   // The tablet's battery heat: a reading and a fixed rule (lib/tabletHeat.ts).
   if (action.topic === "tablet_heat") return false;
+  // Thermostats: the cached reading, said as it is (lib/voiceThermostats.ts).
+  if (action.topic === "thermostats") return false;
   // Weather alerts: read from the National Weather Service as they are.
   if (action.topic === "weather_alerts") return false;
   const words = normalizeTranscript(typeof raw === "string" ? raw : "").split(" ").filter(Boolean);

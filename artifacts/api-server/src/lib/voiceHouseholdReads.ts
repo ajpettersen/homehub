@@ -28,6 +28,8 @@ export const VOICE_READ_TOPICS = [
   "projects",
   // The wall tablet's own battery temperature (lib/tabletHeat.ts); the owner asked for it, 2026-12-13.
   "tablet_battery",
+  // The thermostat tiles' cached reading, read-only (lib/voiceThermostats.ts); AJ's yes, 2026-12-15.
+  "thermostats",
 ] as const;
 export type VoiceReadTopic = (typeof VOICE_READ_TOPICS)[number];
 
