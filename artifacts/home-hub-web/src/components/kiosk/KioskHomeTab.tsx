@@ -258,7 +258,8 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     dinner: summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner")?.meal ?? null,
     tomorrowInfo: summary.tomorrow,
     occasions: summary.occasions,
-    maxLines: timeTileLines("row", rowTight),
+    // Built for the size it's drawn at, so a slim portrait tile keeps the occasion rather than losing it to the cut.
+    maxLines: timeTileLines(shape.wide ? "row" : "slim", rowTight),
   });
   const timeTileItem: HomeTileItem | null = timeTileData && timeTileData.phase !== "school" ? {
     key: "time",
