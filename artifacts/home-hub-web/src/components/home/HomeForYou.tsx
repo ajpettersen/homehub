@@ -436,7 +436,7 @@ function Row({ href, lead, meta, hint, cta, action, onSwipe, children }: {
       ) : <div className="min-w-0 flex-1">{body}</div>}
       {/* One width from sm up, so times, arrows and buttons line up across the groups
           ("Not today" is wider than a round button); kept even with no button (before its migration). */}
-      <div className="flex min-w-2 shrink-0 items-center justify-center pr-1.5 sm:w-24">{action}</div>
+      <div className="flex min-w-2 shrink-0 items-center justify-center pr-1.5 sm:w-[5.25rem]">{action}</div>
     </li>
   );
 }
