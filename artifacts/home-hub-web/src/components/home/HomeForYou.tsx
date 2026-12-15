@@ -8,6 +8,7 @@ import {
   type ActivityFeed, type ActivityItem, type NeedsLookRow,
 } from "@/components/activity/HomeActivity";
 import { useSetupSuggestions } from "@/components/settings/SettingsSuggestions";
+import { useMusic } from "@/components/music/MusicContext";
 
 /**
  * Home's one "For you" list (owner, 2026-12-15: "notifications and also things I
@@ -261,7 +262,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
           </span>
           {historyLink}
         </div>
-        {undo && <div className="overflow-hidden rounded-2xl border border-border bg-card">{undoLine}</div>}
+        {undoLine}
       </section>
     );
   }
@@ -367,8 +368,8 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
           <MoreButton open={allSetup} onClick={() => setAllSetup(open => !open)}
             label={allSetup ? "Show fewer" : `Show all ${setup.shown.length}`} />
         )}
-        {undoLine}
       </div>
+      {undoLine}
     </section>
   );
 }
@@ -531,10 +532,24 @@ function undoText(crossed: Crossed[]): string {
   return "Marked read.";
 }
 
-/** "Marked read. Undo" under the list, so the rows above never move under a second tap. */
+/**
+ * "Marked read. Undo" under the list, so the rows above never move under a
+ * second tap. Sticky: with "Show more" open the list is taller than a phone,
+ * so it stays at the bottom of the screen while the list is in view, and
+ * settles under the list at its end. On phones it rests just above the tab
+ * bar, or above the music bar when that shows (both are fixed, so their
+ * heights are repeated here: Shell's tab bar and MusicPlayer's bar; the
+ * page's 1 rem padding adds to the offset). From 768 px it clears the
+ * assistant's "Ask HomeHub" button, which floats over the column's corner
+ * until Home's column steps aside for it at 1024 px.
+ */
 function UndoLine({ undo, onUndo }: { undo: { crossed: Crossed[]; failed?: string }; onUndo: (crossed: Crossed[]) => void }) {
+  const musicBar = !!useMusic()?.visible;
+  const phoneBottom = musicBar
+    ? "bottom-[calc(max(env(safe-area-inset-bottom),0.75rem)+8.25rem)]"
+    : "bottom-[calc(max(env(safe-area-inset-bottom),0.75rem)+3.75rem)]";
   return (
-    <p className="flex min-h-11 items-center justify-between gap-3 border-t border-border bg-muted/60 px-4 text-sm text-foreground" role="status">
+    <p className={`sticky ${phoneBottom} z-10 flex min-h-11 items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 text-sm text-foreground shadow-lg md:bottom-12 lg:bottom-4`} role="status">
       {undo.failed ?? undoText(undo.crossed)}
       {!undo.failed && (
         <button type="button" onClick={() => onUndo(undo.crossed)} className="min-h-11 rounded-lg sm:min-h-10 px-2 font-semibold text-primary hover:bg-primary/10">
