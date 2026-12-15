@@ -77,6 +77,11 @@ export interface HatchDiagnostics {
   info: (details: object, message: string) => void;
   /** Used for a failed refresh when given; otherwise that line goes to `info`. */
   warn?: (details: object, message: string) => void;
+  /**
+   * The hourly per-device line ("Hatch device with no wake-up schedule"), when given; otherwise
+   * `info`. Lets a caller that drops `info` (the wall screen, voice) still report it.
+   */
+  notice?: (details: object, message: string) => void;
 }
 
 /** Which request a failure came from, for the log. */
@@ -90,8 +95,39 @@ export type HatchReadProblem = "sign_in" | "read" | "busy" | "unreachable";
  * screen's school morning, voice): their failures reach the server log, without the
  * per-refresh diagnostic lines.
  */
-export function hatchFailuresOnly(sink: { warn: (details: object, message: string) => void }): HatchDiagnostics {
-  return { info: () => {}, warn: (details, message) => sink.warn(details, message) };
+export function hatchFailuresOnly(sink: { warn: (details: object, message: string) => void; info: (details: object, message: string) => void }): HatchDiagnostics {
+  return { info: () => {}, warn: (details, message) => sink.warn(details, message), notice: (details, message) => sink.info(details, message) };
+}
+
+// "Hatch device with no wake-up schedule" is noted at most once an hour per device (in memory),
+// on whichever path refreshes first, and the extra look-ups below only run when it's noted.
+const DEVICE_NOTICE_EVERY_MS = 60 * 60_000;
+const deviceNoticedAt = new Map<string, number>();
+
+function deviceNoticeDue(accountKey: string, mac: string, now = Date.now()): boolean {
+  const key = `${accountKey}:${createHash("sha256").update(mac).digest("hex").slice(0, 16)}`;
+  const last = deviceNoticedAt.get(key) ?? 0;
+  if (now - last < DEVICE_NOTICE_EVERY_MS) return false;
+  deviceNoticedAt.set(key, now);
+  if (deviceNoticedAt.size > 500) for (const [k, at] of deviceNoticedAt) if (now - at >= DEVICE_NOTICE_EVERY_MS) deviceNoticedAt.delete(k);
+  return true;
+}
+
+/** A reply's top-level field names, for diagnostics: names only, never values. */
+function topKeys(body: unknown): string[] {
+  return body && typeof body === "object" && !Array.isArray(body)
+    ? Object.keys(body).filter(key => /^[A-Za-z0-9_]{1,30}$/.test(key)).slice(0, 20)
+    : [];
+}
+
+/** How many of each routine `type` there are: type names and counts only. */
+function typeCounts(items: Array<{ type?: unknown }>): Record<string, number> {
+  const types: Record<string, number> = {};
+  for (const item of items) {
+    const type = typeof item.type === "string" && /^[A-Za-z0-9_-]{1,20}$/.test(item.type) ? item.type : "other";
+    types[type] = (types[type] ?? 0) + 1;
+  }
+  return types;
 }
 
 export interface HatchAccount {
@@ -425,6 +461,35 @@ async function restoreAlarms(account: HatchAccount, state: AccountState, mac: st
   throw lastError;
 }
 
+type LookResult = { ok: true; keys: string[]; payloadKeys: string[] | "array"; count: number; types?: Record<string, number>; active?: number; enabled?: number }
+  | ({ ok: false } & ReturnType<typeof hatchFailureDetails>);
+
+/**
+ * Diagnostics for a Restore with no schedule found: what routine/v3 types=alarm (unless already
+ * asked), routine/v2 types=routine and alarm/v1 return for it. Counts and field names only.
+ * Read-only, once an hour per device at most (deviceNoticeDue), and never fails the refresh.
+ */
+async function lookElsewhere(account: HatchAccount, state: AccountState, mac: string, askTyped: boolean): Promise<Record<string, LookResult>> {
+  const look = async (path: string, params: URLSearchParams, extra?: (items: Array<Record<string, unknown>>) => Partial<LookResult>): Promise<LookResult> => {
+    try {
+      const body = await authorizedGet(account, state, "routines", path, params);
+      const payload = (body as { payload?: unknown } | null)?.payload;
+      const items = Array.isArray(payload) ? payload.filter((item): item is Record<string, unknown> => !!item && typeof item === "object") : [];
+      return { ok: true, keys: topKeys(body), payloadKeys: Array.isArray(payload) ? "array" : topKeys(payload), count: items.length, ...(extra ? extra(items) : {}) } as LookResult;
+    } catch (error) {
+      return { ok: false, ...hatchFailureDetails(error) };
+    }
+  };
+  const results: Record<string, LookResult> = {};
+  if (askTyped) results.routineV3Alarm = await look("service/app/routine/v3/fetch", new URLSearchParams({ macAddress: mac, types: "alarm" }), items => ({ types: typeCounts(items) }));
+  results.routineV2Routine = await look("service/app/routine/v2/fetch", new URLSearchParams({ macAddress: mac, types: "routine" }), items => ({ types: typeCounts(items) }));
+  results.alarmV1 = await look(`service/app/alarm/v1/fetch/${encodeURIComponent(mac)}`, new URLSearchParams(), items => ({
+    active: items.filter(item => item.active !== false).length,
+    enabled: items.filter(item => item.active !== false && item.enabled === true).length,
+  }));
+  return results;
+}
+
 async function deviceList(account: HatchAccount, state: AccountState, products: string[]): Promise<RawDevice[]> {
   const params = new URLSearchParams();
   products.forEach(product => params.append("iotProducts", product));
@@ -510,11 +575,18 @@ async function fetchSnapshot(account: HatchAccount, state: AccountState, log?: H
     const payload = (body as { payload?: unknown } | null)?.payload;
     return Array.isArray(payload) ? payload.filter((item): item is T => !!item && typeof item === "object") : [];
   };
+  const payloadKeys = (body: unknown) => {
+    const payload = (body as { payload?: unknown } | null)?.payload;
+    return Array.isArray(payload) ? "array" : topKeys(payload);
+  };
   for (const raw of rawDevices) {
     let routines: RawAlarm[] | null = null;
     const product = typeof raw.product === "string" ? raw.product : "";
     const source = alarmSourceOf(product);
     let typedAlarmCount: number | null = null;
+    let typedTypes: Record<string, number> | null = null;
+    let replyKeys: string[] = [];
+    let replyPayload: unknown = null;
     if (typeof raw.macAddress === "string" && raw.macAddress) {
       const mac = raw.macAddress;
       try {
@@ -522,12 +594,16 @@ async function fetchSnapshot(account: HatchAccount, state: AccountState, log?: H
           routines = restoreAlarmsAsRoutines(await restoreAlarms(account, state, mac));
         } else {
           // Everything Hatch holds for the device; wake-ups and bedtimes are picked out by type.
-          routines = listOf<RawAlarm>(await authorizedGet(account, state, "routines", "service/app/routine/v3/fetch", new URLSearchParams({ macAddress: mac })));
+          const body = await authorizedGet(account, state, "routines", "service/app/routine/v3/fetch", new URLSearchParams({ macAddress: mac }));
+          replyKeys = topKeys(body);
+          replyPayload = payloadKeys(body);
+          routines = listOf<RawAlarm>(body);
           // Restores keep their alarms as "alarm" routines, which the untyped read may leave out.
           if (source === "typed-routines" && !routines.some(routine => WAKE_TYPES.has(routine.type ?? ""))) {
             try {
               const typed = listOf<RawAlarm>(await authorizedGet(account, state, "routines", "service/app/routine/v3/fetch", new URLSearchParams({ macAddress: mac, types: "alarm" })));
               typedAlarmCount = typed.length;
+              typedTypes = typeCounts(typed);
               const known = new Set(routines.map(routine => String(routine.id)));
               routines = [...routines, ...typed.filter(routine => !known.has(String(routine.id))).map(routine => ({ ...routine, type: routine.type ?? "alarm" }))];
             } catch (error) {
@@ -550,22 +626,28 @@ async function fetchSnapshot(account: HatchAccount, state: AccountState, log?: H
       device = null; // an odd-shaped device is left out rather than emptying the list
     }
     if (device) devices.push(device);
-    if (log && product && routines && device && !device.alarms.some(alarm => alarm.kind === "wake")) {
-      // Counts and codes only: never names, times, MAC addresses or ids.
-      const types: Record<string, number> = {};
-      for (const routine of routines) {
-        const type = typeof routine.type === "string" && /^[A-Za-z0-9_-]{1,20}$/.test(routine.type) ? routine.type : "other";
-        types[type] = (types[type] ?? 0) + 1;
-      }
+    const mac = typeof raw.macAddress === "string" ? raw.macAddress : "";
+    if (log && product && mac && routines && device && !device.alarms.some(alarm => alarm.kind === "wake") && deviceNoticeDue(account.key, mac)) {
+      // A Restore (any but the original, which has its own alarm API) with no wake-up: look once in
+      // the other places Hatch keeps schedules, so one deploy shows where this one's live. Counts only;
+      // what these find isn't shown yet.
+      const elsewhere = source !== "restore-alarms" && /^restore/i.test(product)
+        ? await lookElsewhere(account, state, mac, typedAlarmCount === null)
+        : null;
       const marketingName = raw.productDevice?.marketingName;
-      log.info({
+      // Counts, codes and field names only: never names, times, MAC addresses or ids.
+      (log.notice ?? log.info).call(log, {
         product: product.slice(0, 40),
         marketingName: typeof marketingName === "string" ? marketingName.slice(0, 40) : null,
         alarmSource: source,
+        replyKeys,
+        payloadKeys: replyPayload,
         routineCount: routines.length,
+        types: typeCounts(routines),
         typedAlarmCount,
+        typedTypes,
         alarmCount: device.alarms.length,
-        types,
+        ...(elsewhere ? { elsewhere } : {}),
       }, "Hatch device with no wake-up schedule");
     }
   }

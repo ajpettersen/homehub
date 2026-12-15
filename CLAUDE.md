@@ -1270,6 +1270,12 @@ fallback. Things that cost time to learn:
   also ask `routine/v3` with `types=alarm` when the untyped read has no alarm.
   The model label comes from the product code; Hatch's `marketingName` only
   for a code we don't know (it called an original Restore "Restore 3").
+- "Hatch device with no wake-up schedule" is noted at most once an hour per
+  device (in memory), on whichever refresh path comes first (the wall
+  screen's `hatchFailuresOnly` sink passes it through as `notice`): field
+  names, type counts and counts only. For a Restore other than the original
+  it also reads routine/v3 `types=alarm`, routine/v2 `types=routine` and
+  alarm/v1 once, as `elsewhere` counts; what they find isn't shown yet.
 - Schedules come from `routine/v3/fetch` for every other device: Restore models keep
   `alarm` routines; Rest models (e.g. 2nd gen, product `riot`) keep `wake` and
   `sleep` routines (times look like `"2026-01-07 06:45:00"`, days are the same

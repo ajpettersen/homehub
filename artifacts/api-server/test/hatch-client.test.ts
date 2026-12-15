@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { HatchAuthError, HatchRateError, IOT_PRODUCTS, alarmSourceOf, restoreAlarmsAsRoutines, buildDevice, shapeOf, daysOfWeekLabel, forgetHatchAccount, getHatchSnapshot, hatchReadProblem, verifyHatchLogin, wakeTimeOf, type HatchAccount } from "../src/lib/hatchClient";
+import { HatchAuthError, HatchRateError, IOT_PRODUCTS, hatchFailuresOnly, alarmSourceOf, restoreAlarmsAsRoutines, buildDevice, shapeOf, daysOfWeekLabel, forgetHatchAccount, getHatchSnapshot, hatchReadProblem, verifyHatchLogin, wakeTimeOf, type HatchAccount } from "../src/lib/hatchClient";
 
 // ── pure helpers ──────────────────────────────────────────────────────────────
 assert.equal(daysOfWeekLabel(127), "Every day");
@@ -63,6 +63,8 @@ let oddDeviceInList = false;
 let restoresInList = false;
 /** Where the original Restore's alarms are served: data.hatchbaby.com, or only prod-sleep (as Hatch's app). */
 let restoreAlarmHost: "data" | "prod-sleep" | "none" = "data";
+/** Adds a Restore 3 and an unknown Restore model with no schedule anywhere routine/v3 looks. */
+let emptyRestoresInList = false;
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -81,7 +83,15 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
   if (url.pathname.startsWith("/service/app/alarm/v1/fetch/")) {
     const servedHere = (restoreAlarmHost === "data" && url.origin === "https://data.hatchbaby.com") || (restoreAlarmHost === "prod-sleep" && url.origin === "https://prod-sleep.hatchbaby.com");
     if (!servedHere) return json({}, 404);
-    assert.equal(decodeURIComponent(url.pathname.split("/").pop() ?? ""), "AA:BB:CC:DD:EE:04");
+    const alarmMac = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+    if (alarmMac === "AA:BB:CC:DD:EE:06") {
+      return json({ status: "success", payload: [
+        { id: 61, active: true, enabled: true, daysOfWeek: 62, time: "2026-01-05 06:50:00" },
+        { id: 62, active: false, enabled: true, daysOfWeek: 62, time: "2026-01-05 06:40:00" },
+      ] });
+    }
+    if (alarmMac === "AA:BB:CC:DD:EE:07") return json({ status: "failure", errorCode: "404", message: "No alarms for AA:BB:CC:DD:EE:07" });
+    assert.equal(alarmMac, "AA:BB:CC:DD:EE:04");
     // Shaped like dahlb/hatch_rest_api's docs/restore.md: a deleted alarm, a spent one-off, a weekend alarm switched off.
     return json({ status: "success", payload: [
       { id: 1002, active: true, enabled: true, daysOfWeek: 62, time: "2026-01-05 07:00:00", absoluteTime: 1767614400000, macAddress: "AA:BB:CC:DD:EE:04", isExpiredOneOff: false },
@@ -124,14 +134,28 @@ globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
         { macAddress: "AA:BB:CC:DD:EE:05", name: "Mom's Restore", product: "restoreV5", productDevice: { marketingName: "Restore 3" } },
       );
     }
+    if (emptyRestoresInList) {
+      all.push(
+        { macAddress: "AA:BB:CC:DD:EE:06", name: "Daphne's Restore", product: "restoreV5", productDevice: { marketingName: "Restore 3" } },
+        { macAddress: "AA:BB:CC:DD:EE:07", name: "Newer Restore", product: "restoreV6", productDevice: { marketingName: "Restore 3" } },
+      );
+    }
     const listed = all.filter(device => requested.has(device.product as string));
     if (oddDeviceInList && requested.has("restoreV5")) listed.push({ macAddress: 42, product: { odd: true } }, { name: "No details" });
     return json({ status: "success", payload: oddDeviceInList ? [...listed, "not a device", null] : listed });
+  }
+  if (url.pathname === "/service/app/routine/v2/fetch") {
+    assert.equal(url.searchParams.get("types"), "routine");
+    if (url.searchParams.get("macAddress") === "AA:BB:CC:DD:EE:06") {
+      return json({ status: "success", payload: [{ id: 71, type: "routine", name: "Wind down" }, { id: 72, type: "routine", name: "Wake up Daphne" }] });
+    }
+    return json({ status: "success", payload: [] });
   }
   if (url.pathname === "/service/app/routine/v3/fetch") {
     const mac = url.searchParams.get("macAddress");
     if (mac && mac === failingRoutineMac) return json({}, 500);
     if (mac === "AA:BB:CC:DD:EE:04") return json({ status: "success", payload: [] }); // the original Restore keeps none here
+    if (mac === "AA:BB:CC:DD:EE:06" || mac === "AA:BB:CC:DD:EE:07") return json({ status: "success", payload: [], sync: null });
     if (mac === "AA:BB:CC:DD:EE:05") {
       return url.searchParams.get("types") === "alarm"
         ? json({ status: "success", payload: [{ id: 51, type: "alarm", name: "Work", enabled: true, startTime: "2026-05-08T06:00:00", endTime: "2026-05-08T06:30:00", daysOfWeek: 62 }] })
@@ -504,9 +528,73 @@ assert.deepEqual(restoreAlarmsAsRoutines([{ id: 1, active: false }, { active: tr
   const notes: Note[] = [];
   await getHatchSnapshot(acct, sink(notes));
   const note = notes.find(n => n.message === "Hatch device with no wake-up schedule");
-  assert.deepEqual(note?.details, { product: "restoreFuture", marketingName: "Restore Next", alarmSource: "routines", routineCount: 2, typedAlarmCount: null, alarmCount: 0, types: { flex: 2 } });
+  const { elsewhere: lookedElsewhere, ...counted } = note?.details ?? {};
+  assert.ok(lookedElsewhere, "an unknown Restore model with nothing found is looked up elsewhere too");
+  assert.deepEqual(counted, {
+    product: "restoreFuture", marketingName: "Restore Next", alarmSource: "routines",
+    replyKeys: ["status", "payload"], payloadKeys: "array",
+    routineCount: 2, types: { flex: 2 }, typedAlarmCount: null, typedTypes: null, alarmCount: 0,
+  }, "counts, codes and field names only");
   assert.ok(!JSON.stringify(notes).includes("Stars") && !JSON.stringify(notes).includes("Reading"), "routine names are never logged");
   restoresInList = false;
+}
+
+// ── the hourly "no wake-up schedule" note, on every refresh path ──────────────
+{
+  emptyRestoresInList = true;
+  memberProducts = ["riot", "restoreV6"];
+  const acct: HatchAccount = { key: "household:18", email: "daphne@example.com", password: "daphne-password" };
+  const infos: Note[] = [];
+  const warns: Note[] = [];
+  // The wall screen's and voice's sink: drops ordinary info lines, but still gets this note.
+  const wallSink = hatchFailuresOnly({
+    info: (details, message) => infos.push({ level: "info", details: details as Record<string, unknown>, message }),
+    warn: (details, message) => warns.push({ level: "warn", details: details as Record<string, unknown>, message }),
+  });
+  const from = calls.length;
+  const snap = await getHatchSnapshot(acct, wallSink);
+  assert.ok(snap);
+  assert.deepEqual(infos.map(n => n.message).filter(m => m !== "Hatch device with no wake-up schedule"), [], "other info lines stay off that path");
+  const notes = infos.filter(n => n.message === "Hatch device with no wake-up schedule");
+  assert.equal(notes.length, 2, "the two Restores with nothing found are noted through the failures-only sink");
+
+  const v5 = notes.find(n => n.details.product === "restoreV5")?.details;
+  assert.ok(v5);
+  assert.equal(v5.alarmSource, "typed-routines");
+  assert.equal(v5.typedAlarmCount, 0);
+  assert.deepEqual(v5.replyKeys, ["status", "payload", "sync"], "the reply's top-level field names");
+  assert.deepEqual(v5.elsewhere, {
+    routineV2Routine: { ok: true, keys: ["status", "payload"], payloadKeys: "array", count: 2, types: { routine: 2 } },
+    alarmV1: { ok: true, keys: ["status", "payload"], payloadKeys: "array", count: 2, active: 1, enabled: 1 },
+  }, "routine/v2 and alarm/v1 are each looked at once, counts only (routine/v3 types=alarm was already asked)");
+
+  const unknown = notes.find(n => n.details.product === "restoreV6")?.details;
+  assert.ok(unknown);
+  assert.equal(unknown.alarmSource, "routines");
+  const elsewhere = unknown.elsewhere as Record<string, Record<string, unknown>>;
+  assert.equal(elsewhere.routineV3Alarm.ok, true, "a Restore model this code doesn't know is asked for typed alarms too");
+  assert.equal(elsewhere.routineV3Alarm.count, 0);
+  assert.equal(elsewhere.alarmV1.ok, false);
+  assert.equal(elsewhere.alarmV1.errorCode, "404", "a refusal is reported by code");
+  assert.equal(elsewhere.alarmV1.errorClass, "HatchRejectedError");
+
+  const text = JSON.stringify(infos);
+  assert.ok(!text.includes("AA:BB") && !text.includes("Wind down") && !text.includes("Wake up Daphne") && !text.includes("Daphne's") && !text.includes("06:50"), "no MACs, names or times");
+  assert.ok(!text.includes(acct.email) && !text.includes(acct.password) && !text.includes("No alarms for"), "no credentials or reply messages");
+  assert.equal(snap.devices.find(d => d.name === "Daphne's Restore")?.alarms.length, 0, "what the look-ups find isn't shown yet");
+  assert.equal(warns.length, 0);
+  const looked = calls.slice(from).filter(c => c.path === "/service/app/routine/v2/fetch" || c.path.startsWith("/service/app/alarm/v1/fetch/"));
+  assert.equal(looked.length, 4, "two extra reads per Restore, once");
+
+  // Within the hour: a fresh refresh (any path) neither notes them again nor looks again.
+  forgetHatchAccount(acct.key);
+  const before = calls.length;
+  const again: Note[] = [];
+  await getHatchSnapshot(acct, sink(again));
+  assert.equal(again.filter(n => n.message === "Hatch device with no wake-up schedule").length, 0, "at most once an hour per device");
+  assert.equal(calls.slice(before).filter(c => c.path === "/service/app/routine/v2/fetch" || c.path.startsWith("/service/app/alarm/v1/fetch/")).length, 0, "and the extra reads don't repeat");
+  emptyRestoresInList = false;
+  memberProducts = ["riot", "restoreFuture"];
 }
 
 console.log("hatch-client: all checks passed");
