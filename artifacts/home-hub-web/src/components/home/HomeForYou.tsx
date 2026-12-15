@@ -261,7 +261,7 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
           </span>
           {historyLink}
         </div>
-        {undo && <div className="overflow-hidden rounded-2xl border border-border bg-card">{undoLine}</div>}
+        {undoLine}
       </section>
     );
   }
@@ -367,8 +367,8 @@ export function HomeForYou({ clerkId, needsLook = [], hatchVisible = true, class
           <MoreButton open={allSetup} onClick={() => setAllSetup(open => !open)}
             label={allSetup ? "Show fewer" : `Show all ${setup.shown.length}`} />
         )}
-        {undoLine}
       </div>
+      {undoLine}
     </section>
   );
 }
@@ -531,10 +531,15 @@ function undoText(crossed: Crossed[]): string {
   return "Marked read.";
 }
 
-/** "Marked read. Undo" under the list, so the rows above never move under a second tap. */
+/**
+ * "Marked read. Undo" under the list, so the rows above never move under a
+ * second tap. Sticky: with "Show more" open the list is taller than a phone,
+ * so it stays at the bottom of the screen (above the tab bar and the music
+ * bar) while the list is in view, and settles under the list at its end.
+ */
 function UndoLine({ undo, onUndo }: { undo: { crossed: Crossed[]; failed?: string }; onUndo: (crossed: Crossed[]) => void }) {
   return (
-    <p className="flex min-h-11 items-center justify-between gap-3 border-t border-border bg-muted/60 px-4 text-sm text-foreground" role="status">
+    <p className="sticky bottom-[calc(10.75rem+env(safe-area-inset-bottom))] z-10 flex min-h-11 items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 text-sm text-foreground shadow-lg md:bottom-4" role="status">
       {undo.failed ?? undoText(undo.crossed)}
       {!undo.failed && (
         <button type="button" onClick={() => onUndo(undo.crossed)} className="min-h-11 rounded-lg sm:min-h-10 px-2 font-semibold text-primary hover:bg-primary/10">

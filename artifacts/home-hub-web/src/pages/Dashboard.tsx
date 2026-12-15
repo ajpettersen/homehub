@@ -97,7 +97,10 @@ export default function Dashboard() {
   // calendar, then the devices that are connected. Thermostat and tablet-heat alerts are
   // rows in For you now, not banners; the thermostat tiles stay (AJ sets the heat there).
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+    // From laptop width the column sits left and stops short of the corner where the
+    // assistant's "Ask HomeHub" button floats (components/assistant/AssistantDock.tsx),
+    // so no row's right end is ever under it.
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 lg:mx-0 lg:max-w-[min(56rem,calc(100%-10.5rem))]">
       <h1 className="font-serif text-2xl font-bold text-foreground sm:text-3xl">
         {greeting(new Date().getHours(), me?.linkedFamilyMemberName)}
       </h1>

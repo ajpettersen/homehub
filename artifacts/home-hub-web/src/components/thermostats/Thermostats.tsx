@@ -257,14 +257,26 @@ function ProblemNote({ status }: { status: ThermostatProviderStatus }) {
   );
 }
 
-/** Every connected thermostat, with any problem above them. Used in Settings → Thermostats. */
-export function ThermostatList({ snapshot, onChanged }: { snapshot: ThermostatsSnapshot; onChanged?: (reading: ThermostatReading) => void }) {
+/**
+ * Every connected thermostat, with any problem above them. Used in Settings →
+ * Thermostats and on Home. Never a tile alone on its row: three go three
+ * across where there's room (`wide`, Home), and an odd last one otherwise
+ * takes its row's full width.
+ */
+export function ThermostatList({ snapshot, onChanged, wide = false }: { snapshot: ThermostatsSnapshot; onChanged?: (reading: ThermostatReading) => void; wide?: boolean }) {
+  const count = snapshot.thermostats.length;
+  const threeAcross = wide && count === 3;
   return (
     <div className="space-y-3">
       {snapshot.providers.map(status => <ProblemNote key={status.provider} status={status} />)}
-      {snapshot.thermostats.length > 0 && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {snapshot.thermostats.map((reading, index) => <ThermostatTile key={reading.key ?? `${reading.provider}-${index}`} reading={reading} onChanged={onChanged} />)}
+      {count > 0 && (
+        <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${threeAcross ? "lg:grid-cols-3" : ""}`}>
+          {snapshot.thermostats.map((reading, index) => (
+            <div key={reading.key ?? `${reading.provider}-${index}`}
+              className={`min-w-0 ${count % 2 === 1 && index === count - 1 ? `sm:col-span-2 ${threeAcross ? "lg:col-span-1" : ""}` : ""}`}>
+              <ThermostatTile reading={reading} onChanged={onChanged} />
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -288,7 +300,7 @@ export function HomeThermostats({ className = "" }: { className?: string }) {
         <h2 className="text-lg font-semibold text-foreground">Thermostats</h2>
         <Link href={settingsLink("connections", "thermostats")} className="inline-flex min-h-11 items-center sm:min-h-10 rounded-lg px-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">Settings</Link>
       </div>
-      <ThermostatList snapshot={snapshot} onChanged={replaceReading} />
+      <ThermostatList snapshot={snapshot} onChanged={replaceReading} wide />
     </section>
   );
 }
