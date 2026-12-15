@@ -38,10 +38,14 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 export const WALL_CHANGES_PER_DAY = 30;
 
-/** Every try, before the PIN is checked (a wrong PIN still locks after 5). */
+/**
+ * Every try, before the PIN is checked (a wrong PIN still locks after 5).
+ * Per household only: a server-wide cap here would let one screen use it up
+ * and block every other household's wall. The PIN lock and the shared
+ * 200-per-server change limit already bound the work.
+ */
 export const WALL_THERMOSTAT_REQUEST_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(8, MINUTE), perHousehold: true },
-  { limiter: new SlidingWindowLimiter(300, DAY), perHousehold: false },
 ];
 
 /** Changes that got past the PIN, per household in any 24 hours. */
