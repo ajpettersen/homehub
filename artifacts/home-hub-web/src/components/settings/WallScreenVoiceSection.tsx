@@ -5,7 +5,7 @@ import { WallScreenWakeSection } from "./WallScreenWakeSection";
 import { WallScreenTeachVoiceSection } from "./WallScreenTeachVoiceSection";
 import { WallScreenDefaultPlace } from "./WallScreenDefaultPlace";
 
-type VoiceSettings = { generalQuestions: boolean; webLookups?: boolean; speechVoice: string; voices: string[] };
+type VoiceSettings = { generalQuestions: boolean; webLookups?: boolean; guestArrivals?: boolean; speechVoice: string; voices: string[] };
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const withArticle = (name: string) => `${/^[aeiou]/i.test(name) ? "an" : "a"} ${name}`;
@@ -28,6 +28,7 @@ export function WallScreenVoiceSection() {
   const [wakeSaves, setWakeSaves] = useState(0);
   const [generalQuestions, setGeneralQuestions] = useState<boolean | null>(null);
   const [webLookups, setWebLookups] = useState<boolean>(true);
+  const [guestArrivals, setGuestArrivals] = useState<boolean>(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [voices, setVoices] = useState<string[]>([]);
@@ -63,6 +64,7 @@ export function WallScreenVoiceSection() {
         if (cancelled) return;
         setGeneralQuestions(body.generalQuestions);
         setWebLookups(body.webLookups !== false);
+        setGuestArrivals(body.guestArrivals !== false);
         setVoices(Array.isArray(body.voices) ? body.voices : []);
         setSpeechVoice(body.speechVoice ?? null);
         savedVoice.current = body.speechVoice ?? null;
@@ -73,9 +75,9 @@ export function WallScreenVoiceSection() {
     return () => { cancelled = true; };
   }, []);
 
-  const change = async (field: "generalQuestions" | "webLookups", value: boolean) => {
-    const set = field === "generalQuestions" ? setGeneralQuestions : setWebLookups;
-    const before = field === "generalQuestions" ? generalQuestions : webLookups;
+  const change = async (field: "generalQuestions" | "webLookups" | "guestArrivals", value: boolean) => {
+    const set = field === "generalQuestions" ? setGeneralQuestions : field === "webLookups" ? setWebLookups : setGuestArrivals;
+    const before = field === "generalQuestions" ? generalQuestions : field === "webLookups" ? webLookups : guestArrivals;
     set(value);
     setBusy(true);
     setError(null);
@@ -291,6 +293,22 @@ export function WallScreenVoiceSection() {
             disabled={busy || !generalQuestions}
             aria-label="Let Homie look things up online"
             onCheckedChange={value => void change("webLookups", value)}
+          />
+        </label>
+      )}
+      {generalQuestions !== null && (
+        <label className="flex items-start gap-4 rounded-xl border border-border p-4">
+          <span className="flex-1 space-y-1">
+            <span className="block text-sm font-semibold">Homie can say when cabin guests arrive</span>
+            <span className="block text-xs text-muted-foreground">
+              Anyone in the kitchen can ask when rental guests arrive or leave, which also tells them when the cabin is empty. Off: Homie says "I can't share that here."
+            </span>
+          </span>
+          <Switch
+            checked={guestArrivals}
+            disabled={busy}
+            aria-label="Homie can say when cabin guests arrive"
+            onCheckedChange={value => void change("guestArrivals", value)}
           />
         </label>
       )}

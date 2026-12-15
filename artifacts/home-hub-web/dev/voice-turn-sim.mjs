@@ -115,7 +115,10 @@ function simulate(pieces, voice, pauseS, level, maxTries) {
   // A try that wasn't kept is cancelled when the turn ends, but its upload may already hold the link.
   if (!kept && early) linkFreeAt = Math.min(linkFreeAt, endedAt);
   const wordsAt = kept ? Math.max(endedAt, early.readyAt) : Math.max(endedAt, linkFreeAt) + uploadMs(endedAt / 1000) + transcribeMs(endedAt / 1000);
-  const whole = !kept || early.text === pieces.join(" ");
+  // Cut short: the words used aren't everything that was asked (an early try's
+  // text, or a turn that ended in a mid-sentence pause before the rest was said).
+  const saidBy = ms => ends.filter(e => e.at * 1000 <= ms).map(e => e.words).join(" ");
+  const whole = kept ? early.text === pieces.join(" ") : saidBy(endedAt) === pieces.join(" ");
   return { wait: wordsAt - speechEnd, calls: tries + (kept ? 0 : 1), whole };
 }
 

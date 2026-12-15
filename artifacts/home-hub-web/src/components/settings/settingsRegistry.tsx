@@ -281,6 +281,7 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       { label: "Speaking voice", keywords: ["sound", "speech", "tts", "accent"] },
       { label: "Answer general questions", keywords: ["ai", "chatgpt", "questions", "trivia"] },
       { label: "Let Homie look things up online", keywords: ["web", "internet", "search", "google", "lookup"] },
+      { label: "Homie can say when cabin guests arrive", keywords: ["rental", "airbnb", "vrbo", "guests", "privacy", "cabin empty"] },
       { label: "Where music plays by voice", keywords: ["default room", "speaker", "play", "music"], find: "Music by voice" },
     ],
     render: () => <AccordionSection icon={<Mic className="w-4 h-4" />} title="Wake name, voice & Talk"><WallScreenVoiceSection /></AccordionSection> },

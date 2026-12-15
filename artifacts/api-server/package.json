@@ -43,6 +43,7 @@
     "test:voice-lookups": "node ./test/run-test.mjs voice-lookups.test.ts",
     "test:voice-speech": "node ./test/run-test.mjs voice-speech.test.ts",
     "test:voice-own-lines": "node ./test/run-test.mjs voice-own-lines.test.ts",
+    "test:voice-quiet-guests": "node ./test/run-test.mjs voice-quiet-guests.test.ts",
     "test:voice-thermostats": "node ./test/run-test.mjs voice-thermostats.test.ts",
     "test:voice-duck": "node ./test/run-test.mjs voice-duck.test.ts",
     "test:kiosk-background": "node ./test/run-test.mjs kiosk-background.test.ts",
