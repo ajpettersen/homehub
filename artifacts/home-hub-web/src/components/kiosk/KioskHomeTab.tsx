@@ -105,7 +105,9 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const chrome = HOME_CARD_CHROME[compact ? "compact" : "normal"];
   const tilesHeight = HOME_TILES[compact ? "compact" : "normal"];
   const rowTileHeight = HOME_ROW_TILE[compact ? "compact" : "normal"];
-  const choreCount = summary.chores.length;
+  // Before the bus the card lists the morning routines (side by side on one row) and "Chores after the bus":
+  // two rows, never just its title.
+  const choreCount = waitingForBus ? 2 : summary.chores.length;
   /** The Today card with this many chore rows (never more than there are chores). */
   const todayFor = (rowsWanted: number) => todayCardHeight(compact, Math.min(choreCount, rowsWanted));
   const todayMin = todayFor(TODAY_MIN_ROWS);

@@ -108,6 +108,8 @@ export function HomeToday({ summary, compact, height, onOpen, choresAfter = null
       })
       .sort((a, b) => order(a.name, b.name))
     : [];
+  // Rows the routines take: one each when they fit beside the "after the bus" line, else side by side on one.
+  const routineUsed = routineRows.length === 0 || fits === 0 ? 0 : routineRows.length <= fits - 1 ? routineRows.length : 1;
   return (
     <section className={`flex min-h-0 shrink-0 flex-col overflow-hidden rounded-[1.75rem] ${compact ? "px-4 py-2" : "px-5 py-3"} ${GLASS}`} style={{ height }} aria-label="Today">
       <button type="button" onClick={() => onOpen("meals")} className="flex w-full min-w-0 shrink-0 items-center gap-4 border-b border-border/60 text-left active:opacity-70" style={{ height: rowHeight }}>
@@ -125,7 +127,7 @@ export function HomeToday({ summary, compact, height, onOpen, choresAfter = null
           <ul className="min-h-0">
             {routineRows.length > 0 && routineRows.length <= fits - 1 ? (routineRows.map(row => (
               <li key={row.key} style={{ height: CHORE_ROW }} className="flex items-center">
-                <button type="button" onClick={() => onOpen("kids")} className="flex w-full min-w-0 items-center gap-4 text-left active:opacity-70">
+                <button type="button" onClick={() => onOpen("kids")} className="flex h-full w-full min-w-0 items-center gap-4 text-left active:opacity-70">
                   <Avatar name={row.name} initials={row.initials} color={row.color} />
                   <span className={`min-w-0 flex-1 truncate ${text}`}>{row.name}</span>
                   {row.done
@@ -133,10 +135,10 @@ export function HomeToday({ summary, compact, height, onOpen, choresAfter = null
                     : <span className={`shrink-0 tabular-nums text-muted-foreground ${KIOSK_TEXT.meta}`}>{row.doneSteps} of {row.steps}</span>}
                 </button>
               </li>
-            ))) : routineRows.length > 0 && fits > 1 ? (
+            ))) : routineUsed === 1 ? (
               // More kids than rows: side by side on one row.
               <li style={{ height: CHORE_ROW }} className="flex items-center">
-                <button type="button" onClick={() => onOpen("kids")} className="flex w-full min-w-0 items-center gap-5 text-left active:opacity-70">
+                <button type="button" onClick={() => onOpen("kids")} className="flex h-full w-full min-w-0 items-center gap-5 text-left active:opacity-70">
                   {routineRows.slice(0, 4).map(row => (
                     <span key={row.key} className="flex min-w-0 items-center gap-2">
                       <Avatar name={row.name} initials={row.initials} color={row.color} size="h-9 w-9 text-sm" />
@@ -148,7 +150,7 @@ export function HomeToday({ summary, compact, height, onOpen, choresAfter = null
                 </button>
               </li>
             ) : null}
-            {fits > 0 && (
+            {fits > routineUsed && (
               <li style={{ height: CHORE_ROW }} className={`flex items-center gap-4 text-muted-foreground ${KIOSK_TEXT.meta}`}>
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center"><ListChecks className="h-5 w-5" /></span>
                 <span className="min-w-0 flex-1 truncate">{waiting > 0 ? `Chores after the bus · ${waiting} waiting` : "No chores after the bus"}</span>
