@@ -220,7 +220,7 @@ function SetpointControls({ reading, onChanged }: { reading: ThermostatReading; 
 export function ThermostatTile({ reading, onChanged }: { reading: ThermostatReading; onChanged?: (reading: ThermostatReading) => void }) {
   const hold = holdLabel(reading.hold);
   return (
-    <div className="rounded-2xl border border-border bg-card p-4 shadow-sm" data-testid="thermostat-tile">
+    <div className="h-full rounded-2xl border border-border bg-card p-4 shadow-sm" data-testid="thermostat-tile">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="truncate text-[11px] font-bold uppercase tracking-[.13em] text-muted-foreground">{reading.place}</p>
@@ -259,21 +259,22 @@ function ProblemNote({ status }: { status: ThermostatProviderStatus }) {
 
 /**
  * Every connected thermostat, with any problem above them. Used in Settings →
- * Thermostats and on Home. Never a tile alone on its row: three go three
- * across where there's room (`wide`, Home), and an odd last one otherwise
- * takes its row's full width.
+ * Thermostats and on Home. Columns follow the list's own width (a tile needs
+ * about 14 rem for its − / + controls): two from 28 rem, three from 48 rem
+ * when `wide` (Home) and there are exactly three. Never a tile alone on its
+ * row: an odd last one takes the row's full width.
  */
 export function ThermostatList({ snapshot, onChanged, wide = false }: { snapshot: ThermostatsSnapshot; onChanged?: (reading: ThermostatReading) => void; wide?: boolean }) {
   const count = snapshot.thermostats.length;
   const threeAcross = wide && count === 3;
   return (
-    <div className="space-y-3">
+    <div className="@container space-y-3">
       {snapshot.providers.map(status => <ProblemNote key={status.provider} status={status} />)}
       {count > 0 && (
-        <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${threeAcross ? "lg:grid-cols-3" : ""}`}>
+        <div className={`grid grid-cols-1 gap-3 @md:grid-cols-2 ${threeAcross ? "@3xl:grid-cols-3" : ""}`}>
           {snapshot.thermostats.map((reading, index) => (
             <div key={reading.key ?? `${reading.provider}-${index}`}
-              className={`min-w-0 ${count % 2 === 1 && index === count - 1 ? `sm:col-span-2 ${threeAcross ? "lg:col-span-1" : ""}` : ""}`}>
+              className={`min-w-0 ${count % 2 === 1 && index === count - 1 ? `@md:col-span-2 ${threeAcross ? "@3xl:col-span-1" : ""}` : ""}`}>
               <ThermostatTile reading={reading} onChanged={onChanged} />
             </div>
           ))}
@@ -283,10 +284,6 @@ export function ThermostatList({ snapshot, onChanged, wide = false }: { snapshot
   );
 }
 
-/**
- * The Home page's thermostat row. Shows nothing at all until a thermostat is
- * connected, so households without one never see it.
- */
 export function HomeThermostats({ className = "" }: { className?: string }) {
   const { snapshot, replaceReading } = useThermostats();
   if (!snapshot) return null;
