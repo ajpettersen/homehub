@@ -390,6 +390,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
         <AiMemorySection />
       </AccordionSection>
     ) },
+  { id: "start-here", group: "advanced", title: "Start here", description: "Your home, the kids' ages, calendars and the wall screen, one step at a time",
+    keywords: ["setup", "set up", "getting started", "onboarding", "first steps", "kids", "ages", "birthday", "calendar", "pair", "tablet"], icon: Sparkle, show: family, href: "/start" },
   { id: "setup", group: "advanced", title: "Guided setup", description: "Add missing starter lists, chores and tasks",
     keywords: ["starter", "onboarding"], icon: Sparkle, show: familyAdmin, href: "/setup", legacy: ["setup"] },
 ];
