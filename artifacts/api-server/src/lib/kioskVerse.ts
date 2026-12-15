@@ -1,6 +1,7 @@
 // The wall screen ticker's only line since 2026-12-15 (the owner's choice, replacing games, jokes, facts,
-// countdowns and family lines): one Bible verse a day, World English Bible (public domain; NIV and ESV would
-// need permission), from the built-in list in lib/kioskVerses.ts. No fetch, no AI. Picked by the household's
+// countdowns and family lines): one Bible verse a day, adapted from the World English Bible (public domain; NIV
+// and ESV would need permission), from the built-in list in lib/kioskVerses.ts. Changed text mustn't carry the WEB's
+// name, so the line is labelled with the reference only. No fetch, no AI. Picked by the household's
 // local date, so every screen in the house shows the same verse all day. The screen decides when it shows
 // (mornings only, until the bus: components/kiosk/KioskTicker.tsx `verseShowing`).
 
@@ -16,13 +17,13 @@ export function verseIndex(date: string, count = VERSES.length): number {
   return ((days % count) + count) % count;
 }
 
-/** Today's verse as a ticker line: "This is the day that Yahweh has made… — Psalm 118:24". */
+/** Today's verse as a ticker line: "This is the day that the LORD has made… — Psalm 118:24". */
 export function verseOfTheDay(date: string): TickerItem {
   const [reference, text] = VERSES[verseIndex(date)];
   return finishItems([{
     id: `verse:${date}`, kind: "verse", icon: "verse",
     text: `${text} — ${reference}`,
-    detail: `${reference}, World English Bible`,
+    detail: reference,
     rank: 0, at: 0,
   }])[0];
 }
