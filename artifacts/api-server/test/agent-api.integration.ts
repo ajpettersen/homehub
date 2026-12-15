@@ -159,6 +159,16 @@ try {
     assert.notEqual(asKey.body?.error, KEY_REFUSAL, `${method} ${url} is open to the key`);
     assert.equal(asKey.status, asOwner.status, `${method} ${url}: the key ${asKey.status}, the owner ${asOwner.status}`);
   }
+  // Who is an admin stays out of the key's reach (an admin can make password links).
+  const promote = ok(await call("PUT", "/admin/users/user_emily", { isAdmin: true }), 403, "the key makes Emily an admin");
+  assert.match(promote.error, /administrator/);
+  ok(await call("PUT", "/admin/users/user_emily", { isAdmin: false }), 403, "the key clears an admin");
+  // Redeeming an invite to your own household never costs your admin.
+  const invite = ok(await call("POST", "/me/household-invites", {}), 201, "the key makes an invite");
+  ok(await call("POST", "/me/household-invites/redeem", { token: invite.token }), 200, "the key redeems its own invite");
+  ok(await call("POST", "/me/household-invites/redeem", { token: invite.token }, "cookie"), 200, "and so does the owner");
+  const ownerProfile = (await admin.query(`SELECT is_admin, role, linked_family_member_id FROM "${schema}".user_profiles WHERE clerk_id = 'user_owner'`)).rows[0];
+  assert.deepEqual(ownerProfile, { is_admin: true, role: "family", linked_family_member_id: 1 }, "still the admin, still linked");
   resetAgentLimits();
   // The key is ignored for nobody: a wrong key with a good cookie is still refused.
   const both = await fetch(`${base}/workouts`, { headers: { authorization: "Bearer wrong", cookie: `homehub_session=${cookieToken}` } });

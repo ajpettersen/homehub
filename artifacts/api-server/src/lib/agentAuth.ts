@@ -182,7 +182,7 @@ export function agentRequestAllowed(now = Date.now()): boolean {
 }
 
 // Paid AI calls with the key (every POST under /ai: chat, planners, photo
-// reads, read-aloud) get their own budget on top of the above, so a runaway
+// reads, read-aloud; plus the workout coach) get their own budget on top of the above, so a runaway
 // assistant can't run up the OpenAI bill: most /ai routes have no daily cap
 // of their own (only photo reads do, PHOTO_AI_LIMITS in routes/ai.ts, and those
 // still apply). Only the key's requests count; people in the app are unchanged.
@@ -190,9 +190,12 @@ export const AGENT_AI_LIMITS = { perMinute: 6, perDay: 60 };
 let aiMinuteUses: number[] = [];
 let aiDayUses: number[] = [];
 
-/** True for a request that calls a paid model: any POST under /ai. `clean` is normalized. */
+/** Paid model calls outside /ai, with no daily cap of their own. */
+const PAID_OUTSIDE_AI = new Set(["/workout-coach/conversations"]);
+
+/** True for a request that calls a paid model: any POST under /ai, or one in PAID_OUTSIDE_AI. `clean` is normalized. */
 export function isPaidAiRequest(verb: string, clean: string): boolean {
-  return verb === "POST" && (clean === "/ai" || clean.startsWith("/ai/"));
+  return verb === "POST" && (clean === "/ai" || clean.startsWith("/ai/") || PAID_OUTSIDE_AI.has(clean));
 }
 
 /** Counts one paid AI call with the key; false when over its budget. */

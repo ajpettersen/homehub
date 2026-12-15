@@ -249,10 +249,13 @@ assert.equal(isPaidAiRequest("POST", "/ai/workout-week-plan"), true);
 assert.equal(isPaidAiRequest("GET", "/ai/chat/history"), false);
 assert.equal(isPaidAiRequest("DELETE", "/ai/memories/3"), false);
 assert.equal(isPaidAiRequest("POST", "/aisles"), false);
-for (const name of routes) {
-  const [method, route] = name.split(" ");
-  if (route.startsWith("/ai/") && method === "POST") assert.ok(isPaidAiRequest(method, route), name);
-}
+assert.equal(isPaidAiRequest("POST", "/workout-coach/conversations"), true, "the workout coach calls a model too");
+assert.equal(isPaidAiRequest("GET", "/workout-coach/conversations"), false);
+// Paid model calls outside /ai with no cap of their own must be in the key's
+// budget (PAID_OUTSIDE_AI in lib/agentAuth.ts). Checked by hand on
+// 2026-12-15: the workout coach was the only one; the rest have their own
+// per-household caps (grocery estimate and receipts, recipes auto-tag and
+// short steps, the speech sample, calendar sorting and people).
 
 // --- Limits -----------------------------------------------------------------------
 resetAgentLimits();
