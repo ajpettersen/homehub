@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, ChevronRight, Phone, ShieldAlert, X } from "lucide-react";
+import { BookOpen, ChevronRight, Moon, Phone, ShieldAlert, X } from "lucide-react";
+import { KIOSK_TEXT } from "./kioskSizes";
 
 // The wall screen's Babysitter tab: phone numbers (tap to call) and the
 // instructions parents wrote. It talks only to /api/kiosk/babysitter, which
 // answers with nothing unless a parent has switched the tab on in the app, so
 // the tab appears and disappears on its own. Nothing here edits anything.
+// Tonight's check-in notes (asked when a parent turns sitter mode on) sit in a
+// "Tonight" card above the rest; the server sends them only while it's on.
 
 export interface KioskBabysitterContact { key: string; name: string; label: string; phone: string; tel: string; kind: "emergency" | "poison" | "person" }
 export interface KioskBabysitter {
@@ -12,9 +15,18 @@ export interface KioskBabysitter {
   until: string | null;
   sections: Array<{ key: string; title: string; text: string }>;
   contacts: KioskBabysitterContact[];
+  tonight?: KioskTonight | null;
+}
+export interface KioskTonight {
+  bedtimes: Array<{ name: string; time: string }>;
+  screens: string | null;
+  food: string | null;
+  where: string | null;
+  homeAt: string | null;
+  notes: string | null;
 }
 
-const OFF: KioskBabysitter = { on: false, until: null, sections: [], contacts: [] };
+const OFF: KioskBabysitter = { on: false, until: null, sections: [], contacts: [], tonight: null };
 const ACTIVE_POLL_MS = 30_000;
 const IDLE_POLL_MS = 60_000;
 /** Until the first answer (the screen may still be pairing), try again soon. */
@@ -165,6 +177,107 @@ function SectionReader({ section, onClose }: { section: KioskBabysitter["section
   );
 }
 
+/** Whether a box's content runs past its bottom (it then shows "Tap to read all"). */
+function useOverflowing<T extends HTMLElement>(content: unknown): [React.RefObject<T | null>, boolean] {
+  const ref = useRef<T | null>(null);
+  const [over, setOver] = useState(false);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const check = () => setOver(element.scrollHeight > element.clientHeight + 1);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [content]);
+  return [ref, over];
+}
+
+interface TonightTileData { key: string; title: string; text: string; lead?: string | null; rows?: Array<{ name: string; time: string }> }
+
+/**
+ * One fact about tonight in a fixed-size tile: its title, then as much text as
+ * fits. When it doesn't all fit, the tile says so and a tap opens the whole
+ * thing full screen (never a scroll, and no "…").
+ */
+function TonightTile({ tile, onOpen }: { tile: TonightTileData; onOpen: () => void }) {
+  const [ref, over] = useOverflowing<HTMLDivElement>(tile);
+  const body = (
+    <>
+      <span className={`${KIOSK_TEXT.label} block shrink-0 text-muted-foreground`}>{tile.title}</span>
+      <div ref={ref} className="relative mt-1.5 min-h-0 flex-1 overflow-hidden">
+        {tile.rows ? (
+          <ul className="space-y-1">
+            {tile.rows.map(row => (
+              <li key={row.name} className="flex min-w-0 items-baseline gap-3">
+                <span className={`${KIOSK_TEXT.body} min-w-0 flex-1 truncate`}>{row.name}</span>
+                <span className="shrink-0 text-xl font-medium tabular-nums">{row.time}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <>
+            {tile.lead && <p className="text-2xl font-medium leading-tight tabular-nums">{tile.lead}</p>}
+            {tile.text && <p className={`${KIOSK_TEXT.body} whitespace-pre-line break-words leading-snug ${tile.lead ? "mt-1" : ""}`}>{tile.text}</p>}
+          </>
+        )}
+        {over && <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-white/90 to-transparent dark:from-neutral-900/90" />}
+      </div>
+      {over && <span className={`${KIOSK_TEXT.button} mt-1 flex shrink-0 items-center gap-1 text-primary`}>Tap to read all <ChevronRight className="h-4 w-4" /></span>}
+    </>
+  );
+  const tileClass = "flex min-h-0 min-w-0 flex-col rounded-2xl bg-white/55 px-4 py-3 text-left dark:bg-white/5";
+  return over
+    ? <button type="button" onClick={onOpen} className={`${tileClass} active:bg-primary/10`} aria-label={`${tile.title}: read all`}>{body}</button>
+    : <div className={tileClass}>{body}</div>;
+}
+
+function tonightTiles(tonight: KioskTonight): TonightTileData[] {
+  const tiles: TonightTileData[] = [];
+  if (tonight.bedtimes.length) {
+    tiles.push({
+      key: "bedtimes", title: "Bedtime tonight", rows: tonight.bedtimes,
+      text: tonight.bedtimes.map(row => `${row.name}: ${row.time}`).join("\n"),
+    });
+  }
+  if (tonight.homeAt || tonight.where) {
+    tiles.push({
+      key: "where", title: tonight.where ? "Where we'll be" : "Home by",
+      lead: tonight.homeAt ? (tonight.where ? `Home by ${tonight.homeAt}` : tonight.homeAt) : null,
+      text: tonight.where ?? "",
+    });
+  }
+  if (tonight.screens) tiles.push({ key: "screens", title: "Screen time", text: tonight.screens });
+  if (tonight.food) tiles.push({ key: "food", title: "Snacks & dinner", text: tonight.food });
+  if (tonight.notes) tiles.push({ key: "notes", title: "Also tonight", text: tonight.notes });
+  return tiles;
+}
+
+/** The "Tonight" card: up to five tiles in one row when wide, two or three to a row when narrow. */
+function TonightCard({ tonight, until, GLASS, wide, style, onRead }: {
+  tonight: KioskTonight;
+  until: string | null;
+  GLASS: string;
+  wide: boolean;
+  style: React.CSSProperties;
+  onRead: (tile: TonightTileData) => void;
+}) {
+  const tiles = tonightTiles(tonight);
+  const columns = wide ? tiles.length : Math.min(tiles.length, tiles.length > 4 ? 3 : 2);
+  return (
+    <section style={style} className={`flex min-h-0 shrink-0 flex-col rounded-[1.75rem] px-4 pb-4 pt-4 ${GLASS}`} aria-label="Tonight">
+      <h2 className="mb-2 flex min-h-7 shrink-0 items-center gap-2">
+        <Moon className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+        <span className={`${KIOSK_TEXT.label} truncate text-muted-foreground`}>Tonight</span>
+        {until && <span className="ml-auto shrink-0 text-base font-medium text-foreground/80">{until}</span>}
+      </h2>
+      <div className="grid min-h-0 flex-1 gap-2" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: "minmax(0, 1fr)" }}>
+        {tiles.map(tile => <TonightTile key={tile.key} tile={tile} onOpen={() => onRead(tile)} />)}
+      </div>
+    </section>
+  );
+}
+
 /** Rows are 64–84 px (a two-line row is 53 px plus its 8 px gap), stretched to fill the card. */
 const ROW_MIN = 64;
 const ROW_MAX = 84;
@@ -228,12 +341,21 @@ function FittedList({ count, pager, PagedList, build }: {
   );
 }
 
+/** The Tonight card's share of the tab: enough for two rows of tiles, leaving the phone numbers most of it. */
+function tonightCardHeight(outer: number, wide: boolean, rest: boolean): number {
+  if (outer <= 0) return 260;
+  if (!rest) return Math.min(outer, wide ? 380 : 460);
+  return Math.max(200, Math.min(wide ? 340 : 400, Math.round(outer * (wide ? 0.4 : 0.34))));
+}
+
 export function BabysitterTab({ babysitter, kit }: { babysitter: KioskBabysitter; kit: KioskBabysitterKit }) {
   const { GLASS, PagedList } = kit;
   const [open, setOpen] = useState<string | null>(null);
+  const [tonightOpen, setTonightOpen] = useState<{ key: string; title: string; text: string } | null>(null);
   const tight = useMedia("(max-height: 760px)");
   const wide = useMedia("(min-aspect-ratio: 23/20)");
   const { contacts, sections } = babysitter;
+  const tonight = babysitter.tonight ?? null;
   const buildContacts = useCallback((rowHeight: number): PagedRow[] => contacts.map(contact => ({
     key: contact.key, height: rowHeight, node: <ContactRow contact={contact} height={rowHeight} />,
   })), [contacts]);
@@ -250,6 +372,14 @@ export function BabysitterTab({ babysitter, kit }: { babysitter: KioskBabysitter
       {extra && <span className="ml-auto shrink-0 text-base font-medium text-foreground/80">{extra}</span>}
     </h2>
   );
+
+  // Tonight's card (when there are notes) takes a fixed slice at the top;
+  // phone numbers and instructions share what's left, as before.
+  const rest = contacts.length > 0 || sections.length > 0;
+  const [outerRef, outerHeight] = useBoxHeight();
+  const tonightStyle: React.CSSProperties = { height: tonightCardHeight(outerHeight, wide, rest) };
+  // "Until…" shows once, at the top.
+  const restUntil = tonight ? null : until;
 
   // A card never grows past what its rows need at full height, so a short
   // list leaves the photo showing instead of a tall empty pane.
@@ -272,25 +402,31 @@ export function BabysitterTab({ babysitter, kit }: { babysitter: KioskBabysitter
   }
   const card = `flex min-h-0 flex-col rounded-[1.75rem] px-4 pb-3 pt-4 ${GLASS}`;
   return (
-    <div ref={boxRef} className={`h-full min-h-0 gap-3 ${wide && both ? "grid grid-cols-2 grid-rows-1 items-start" : "flex flex-col"}`}>
-      {contacts.length > 0 && (
-        <section style={contactsStyle} className={`${card} ${wide && both ? "h-full" : both ? "" : "flex-1"}`} aria-label="Phone numbers">
-          {heading("Phone numbers", until)}
-          <FittedList count={contacts.length} pager={pager} PagedList={PagedList} build={buildContacts} />
-        </section>
+    <div ref={outerRef} className="flex h-full min-h-0 flex-col gap-3">
+      {tonight && <TonightCard tonight={tonight} until={until} GLASS={GLASS} wide={wide} style={tonightStyle} onRead={tile => setTonightOpen({ key: tile.key, title: tile.title, text: tile.text })} />}
+      {rest && (
+        <div ref={boxRef} className={`min-h-0 flex-1 gap-3 ${wide && both ? "grid grid-cols-2 grid-rows-1 items-start" : "flex flex-col"}`}>
+          {contacts.length > 0 && (
+            <section style={contactsStyle} className={`${card} ${wide && both ? "h-full" : both ? "" : "flex-1"}`} aria-label="Phone numbers">
+              {heading("Phone numbers", restUntil)}
+              <FittedList count={contacts.length} pager={pager} PagedList={PagedList} build={buildContacts} />
+            </section>
+          )}
+          {sections.length > 0 && (
+            <section style={sectionsStyle} className={`${card} ${wide && both ? "h-full" : both ? "" : "flex-1"}`} aria-label="Instructions">
+              {heading("Instructions", contacts.length === 0 ? restUntil ?? "Tap to read" : "Tap to read")}
+              <FittedList count={sections.length} pager={pager} PagedList={PagedList} build={buildSections} />
+            </section>
+          )}
+        </div>
       )}
-      {sections.length > 0 && (
-        <section style={sectionsStyle} className={`${card} ${wide && both ? "h-full" : both ? "" : "flex-1"}`} aria-label="Instructions">
-          {heading("Instructions", contacts.length === 0 ? until : "Tap to read")}
-          <FittedList count={sections.length} pager={pager} PagedList={PagedList} build={buildSections} />
-        </section>
-      )}
-      {contacts.length === 0 && sections.length === 0 && (
+      {!rest && !tonight && (
         <section className={`self-start rounded-[1.75rem] px-6 py-5 text-lg text-muted-foreground ${GLASS}`}>
           Nothing here yet. A parent can add instructions and phone numbers in HomeHub → People → Babysitter info.
         </section>
       )}
       {reading && <SectionReader section={reading} onClose={() => setOpen(null)} />}
+      {tonightOpen && <SectionReader section={tonightOpen} onClose={() => setTonightOpen(null)} />}
     </div>
   );
 }

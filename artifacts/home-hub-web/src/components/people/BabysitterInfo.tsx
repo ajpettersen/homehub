@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getGetPeopleQueryKey, useCreatePerson, type Person } from "@workspace/api-client-react";
-import { Baby, Check, Monitor, Phone, Plus, ShieldAlert } from "lucide-react";
+import { Baby, Check, Monitor, Moon, Phone, Plus, ShieldAlert } from "lucide-react";
 import { CATEGORY_LABELS, type PersonCategory } from "./categories";
+import { tonightSummary, useSitterCheckIn } from "./SitterCheckIn";
 
 // Babysitter info: what a sitter needs (instructions + phone numbers), written
 // here and shown on the wall screen's Babysitter tab only while a parent has
@@ -21,7 +22,27 @@ export interface BabysitterInfoData {
   limits: { sectionChars: number; contacts: number; labelChars: number };
   sectionDefs: Array<{ key: string; title: string }>;
   poisonControlPhone: string;
+  /** Tonight's check-in notes: null when there are none or sitter mode is off. */
+  tonight: SitterTonight | null;
+  /** The last notes used, only to prefill the next check-in (parents only). */
+  tonightDefaults: SitterTonight | null;
+  /** False until migration 0125: sitter mode then turns on without asking. */
+  tonightReady: boolean;
+  /** The household's kids, oldest first. */
+  kids: Array<{ id: string; name: string }>;
+  tonightLimits: { textChars: number };
+  screenChoices: Array<{ key: string; label: string }>;
 }
+export interface SitterTonight {
+  bedtimes: Array<{ memberId: string; time: string | null; flexible: boolean }>;
+  screenChoice: string | null;
+  screenNote: string;
+  food: string;
+  where: string;
+  homeAt: string | null;
+  notes: string;
+}
+export type ShownRequest = { mode: "on" } | { mode: "until"; until: Date };
 
 const PLACEHOLDERS: Record<string, string> = {
   bedtime: "e.g. Emma 7:30 (2 books, nightlight on). Liam 8:30, lights out by 9.",
@@ -68,7 +89,19 @@ export function useBabysitterInfo() {
     setData(next);
     return next;
   }, []);
-  return { data, loadError, reload, save, setShown };
+  /** Tonight's notes; with `shown`, sitter mode is turned on in the same call. */
+  const saveTonight = useCallback(async (tonight: SitterTonight, shown?: ShownRequest) => {
+    const next = await readJson<BabysitterInfoData>(await fetch("/api/babysitter/tonight", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...tonight,
+        shown: shown ? { mode: shown.mode, until: shown.mode === "until" ? shown.until.toISOString() : undefined } : undefined,
+      }),
+    }));
+    setData(next);
+    return next;
+  }, []);
+  return { data, loadError, reload, save, setShown, saveTonight };
 }
 
 /** 8 AM tomorrow, or 8 AM today if it's still the middle of the night. */
@@ -89,21 +122,32 @@ export function formatUntil(iso: string): string {
   return `${date.toLocaleDateString([], { weekday: "long" })} ${time}`;
 }
 
-/** Off / on until tomorrow morning / on until turned off. Saves right away. */
-export function BabysitterShowSwitch({ data, setShown }: {
+/**
+ * Off / on until tomorrow morning / on until turned off. Turning it on from
+ * off asks the sitter check-in first (SitterCheckIn.tsx); switching between
+ * the two "on" choices or off saves right away. While it's on, tonight's
+ * notes can be changed here too.
+ */
+export function BabysitterShowSwitch({ data, setShown, saveTonight }: {
   data: BabysitterInfoData;
   setShown: (mode: ShownMode, until?: Date) => Promise<unknown>;
+  saveTonight: (tonight: SitterTonight, shown?: ShownRequest) => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const checkIn = useSitterCheckIn({ data, setShown, saveTonight });
   const morning = nextMorning();
   const morningLabel = morning.toDateString() === new Date().toDateString() ? "On until 8 AM" : "On until 8 AM tomorrow";
   const current: "off" | "morning" | "on" | "until" = !data.shownNow ? "off" : data.shownMode === "on" ? "on" : "until";
   const pick = async (mode: ShownMode, until?: Date) => {
     setBusy(true);
     setError(null);
-    try { await setShown(mode, until); } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
+    try {
+      if (mode !== "off" && !data.shownNow) await checkIn.turnOn(mode, until);
+      else await setShown(mode, until);
+    } catch (err) { setError((err as Error).message); } finally { setBusy(false); }
   };
+  const summary = tonightSummary(data.tonight);
   const options: Array<{ id: string; label: string; active: boolean; onClick: () => void }> = [
     { id: "off", label: "Off", active: current === "off", onClick: () => void pick("off") },
     { id: "morning", label: morningLabel, active: current === "until", onClick: () => void pick("until", morning) },
@@ -144,7 +188,20 @@ export function BabysitterShowSwitch({ data, setShown }: {
       ) : (
         <p className="mt-3 text-sm text-muted-foreground">Only a parent can turn it on or off.</p>
       )}
+      {data.canEdit && data.shownNow && data.tonightReady && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-muted/60 px-3 py-2.5 text-sm">
+          <Moon className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+          <span className="min-w-0 flex-1 text-foreground">
+            <span className="font-semibold">Tonight: </span>
+            <span className="text-muted-foreground">{summary ?? "no notes for the sitter"}</span>
+          </span>
+          <button type="button" onClick={checkIn.editTonight} data-testid="button-sitter-edit-tonight" className="min-h-9 font-bold text-primary hover:underline">
+            {summary ? "Edit" : "Add notes"}
+          </button>
+        </div>
+      )}
       {error && <p role="alert" className="mt-2 text-sm font-medium text-destructive">{error}</p>}
+      {checkIn.dialog}
     </div>
   );
 }
@@ -152,7 +209,7 @@ export function BabysitterShowSwitch({ data, setShown }: {
 const DEFAULT_LABEL: Record<PersonCategory, string> = { family: "", neighbor: "Neighbor", babysitter: "Sitter", other: "" };
 
 export function BabysitterInfoEditor({ people }: { people: Person[] }) {
-  const { data, loadError, reload, save, setShown } = useBabysitterInfo();
+  const { data, loadError, reload, save, setShown, saveTonight } = useBabysitterInfo();
   const queryClient = useQueryClient();
   const createPerson = useCreatePerson();
   const [sections, setSections] = useState<Record<string, string>>({});
@@ -238,7 +295,7 @@ export function BabysitterInfoEditor({ people }: { people: Person[] }) {
   const input = "w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm outline-none focus:border-primary disabled:opacity-70";
   return (
     <div className="space-y-6">
-      <BabysitterShowSwitch data={data} setShown={setShown} />
+      <BabysitterShowSwitch data={data} setShown={setShown} saveTonight={saveTonight} />
 
       <form onSubmit={submit} className="space-y-6">
         <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">

@@ -104,6 +104,7 @@ for (const [method, url] of [
   ["POST", "/ring/view"], ["POST", "/ring/still"], ["PUT", "/ring/cameras/abc"], ["GET", "/ring/events"],
   ["POST", "/ring/connection"], ["GET", "/thermostats"], ["POST", "/ai/chat"], ["GET", "/ai/memories"],
   ["POST", "/ai/workout-week-plan"], ["DELETE", "/properties/2"], ["GET", "/babysitter"], ["PUT", "/babysitter"],
+  ["PUT", "/babysitter/tonight"], ["PUT", "/babysitter/shown"],
   ["PUT", "/admin/users/user_1"], ["GET", "/admin/users"], ["PUT", "/admin/join-requests/4"],
   ["POST", "/admin/users/user_1/new-parent"], ["POST", "/admin/family-members/merge-adults"],
   ["POST", "/me/household-invites"], ["POST", "/me/join-request"], ["PATCH", "/me/family-profile"],
@@ -167,6 +168,7 @@ const ALLOWED_SENSITIVE: Record<string, string> = {
   "PUT /household/kiosk-calendar-series/:key": "wall screen settings",
   "PUT /household/kiosk-calendar-sorting/events/:key": "wall screen settings",
   "POST /maintenance-supplies/:id/shopping-list": "maintenance supplies",
+  "PUT /babysitter/tonight": "tonight's sitter check-in notes, as a parent sets them in the app (AJ, 2026-12-15); the wall screen only reads them",
 };
 // Opened 2026-12-15: everything that was on the deny list before and isn't kept.
 const OPENED = [
@@ -214,7 +216,7 @@ if (process.env.AGENT_AUTH_LIST === "1") {
   for (const name of Object.keys(classified).sort()) console.log(`${classified[name] === "denied" ? "DENIED " : "allowed"}  ${name}  (${classified[name]})`);
 }
 // Allowed on the owner's word even where the pattern above doesn't flag them.
-for (const name of ["GET /household/anniversary", "PUT /household/anniversary"]) {
+for (const name of ["GET /household/anniversary", "PUT /household/anniversary", "PUT /babysitter/tonight"]) {
   assert.ok(routes.has(name), `${name} not found`);
   assert.ok(ALLOWED_SENSITIVE[name] && !denied(name.split(" ")[0], name.split(" ")[1]), `${name} should be open to the key`);
 }

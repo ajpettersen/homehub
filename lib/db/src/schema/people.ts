@@ -56,3 +56,15 @@ export const babysitterInfoTable = pgTable("babysitter_info", {
   shownUntil: timestamp("shown_until", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * Sitter mode check-in (migration 0125): tonight's notes, shown on the wall
+ * screen only while sitter mode is on and cleared when it goes off, plus the
+ * last values used as the next check-in's defaults (never shown on the wall).
+ */
+export const babysitterTonightTable = pgTable("babysitter_tonight", {
+  householdId: integer("household_id").primaryKey().references(() => householdsTable.id, { onDelete: "cascade" }),
+  tonight: jsonb("tonight"),
+  defaults: jsonb("defaults"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
