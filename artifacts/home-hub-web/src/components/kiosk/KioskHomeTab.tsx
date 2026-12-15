@@ -111,7 +111,6 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   const rowHeight = HOME_ROW[compact ? "compact" : "normal"];
   const chrome = HOME_CARD_CHROME[compact ? "compact" : "normal"];
   const tilesHeight = HOME_TILES[compact ? "compact" : "normal"];
-  const rowTileHeight = HOME_ROW_TILE[compact ? "compact" : "normal"];
   // Before the bus the card lists the morning routines (side by side on one row) and "Chores after the bus":
   // two rows, never just its title.
   const choreCount = waitingForBus ? 2 : summary.chores.length;
@@ -239,6 +238,13 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
       ? Math.max(HEADER.min, Math.min(HEADER.max, Math.round(belowStrip * HEADER.share)))
       : Math.max(HEADER.min, Math.min(HEADER.portraitMax, Math.round(belowStrip * HEADER.portraitShare)));
   const timerLayout = fitTimers(timers.length, width, Math.max(TIMER_CARD.small.height, belowStrip - headerHeight - HOME_GAP * 2 - comingUpMin), HOME_GAP);
+  /** Under the top bar (and the timers): the room the cards share. */
+  const columnsWithoutRow = belowStrip - headerHeight - HOME_GAP - (timerLayout ? timerLayout.height + HOME_GAP : 0);
+  // The tile row gives way before the Today card does: on a short window (a laptop with a reminder banner and a
+  // pop-up up) it drops to its compact height when the full one would leave the Today card under two chores, and
+  // only disappears when even that won't fit (PM, 2026-12-15).
+  const rowTight = compact || columnsWithoutRow < HOME_ROW_TILE.normal + HOME_GAP + Math.max(comingUpMin, todayFor(2));
+  const rowTileHeight = HOME_ROW_TILE[rowTight ? "compact" : "normal"];
   // The time-aware tile: Today in the morning, Tonight after the bus, Tomorrow from 3 PM, nothing at night.
   // During the School morning window it's the School morning tile instead (schoolMorningTile).
   const todayDow = new Date(`${today}T12:00:00`).getDay();
@@ -252,19 +258,19 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     dinner: summary.meals.find(meal => meal.dayOfWeek === todayDow && meal.mealType === "dinner")?.meal ?? null,
     tomorrowInfo: summary.tomorrow,
     occasions: summary.occasions,
-    maxLines: timeTileLines("row", compact),
+    maxLines: timeTileLines("row", rowTight),
   });
   const timeTileItem: HomeTileItem | null = timeTileData && timeTileData.phase !== "school" ? {
     key: "time",
-    node: size => <TimeTileView size={size} glass={GLASS} tone={TONES.primary} tile={timeTileData} compact={compact} />,
+    node: size => <TimeTileView size={size} glass={GLASS} tone={TONES.primary} tile={timeTileData} compact={rowTight} />,
   } : null;
   // The family message board (Settings → Wall screen → Notes): the newest note, a tap opens the board.
   const notesTileItem: HomeTileItem | null = summary.notes?.enabled ? {
     key: "notes",
-    node: size => <NotesTile size={size} glass={GLASS} tone={TONES.amber} board={summary.notes!} now={now} onOpen={() => setSheet("notes")} compact={compact} />,
+    node: size => <NotesTile size={size} glass={GLASS} tone={TONES.amber} board={summary.notes!} now={now} onOpen={() => setSheet("notes")} compact={rowTight} />,
   } : null;
   const tileItems = homeTileItems({
-    summary, compact, onOpen, music, readings: thermostats, cameras, pending, remembered,
+    summary, compact: rowTight, onOpen, music, readings: thermostats, cameras, pending, remembered,
     onThermostats: () => setSheet("thermostats"),
     staticTiles: [timeTileItem, notesTileItem],
     onSchoolMorning: schoolMorningTile,
@@ -273,8 +279,6 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
   // screen); slots without a tile are photo.
   const rowSlots = width >= HOME_FIVE_TILES_MIN_WIDTH && tileItems.length >= 5 ? 5 : 4;
   const rowTiles = shape.wide ? tileItems.slice(0, rowSlots) : [];
-  /** Under the top bar (and the timers): the room the cards share. */
-  const columnsWithoutRow = belowStrip - headerHeight - HOME_GAP - (timerLayout ? timerLayout.height + HOME_GAP : 0);
   // On a school morning the School today card comes before the tiles: a short window drops the row rather than the card.
   const schoolNeeds = wide && morning ? lunchHeight + HOME_GAP + comingUpMin : 0;
   const rowCrowdsSchool = schoolNeeds > 0 && columnsWithoutRow >= schoolNeeds && columnsWithoutRow - rowTileHeight - HOME_GAP < schoolNeeds;
