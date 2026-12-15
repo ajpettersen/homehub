@@ -30,9 +30,13 @@ import { CalendarTab } from "@/components/kiosk/KioskCalendar";
 import { canPlayInThisBrowser, useWebPlayback } from "@/components/music/useWebPlayback";
 import { SchoolMorningView } from "@/components/kiosk/KioskSchoolMorningView";
 import { allMorningRoutinesDone, inMorningWindow, morningKids, schoolMorningShowing, schoolMorningWindow, verseHours, verseShowing } from "@/components/kiosk/schoolMorningView";
-import { KioskPopups } from "@/components/kiosk/KioskPopups";
+import { KioskPopups, useOpenPopups } from "@/components/kiosk/KioskPopups";
+import { RELOADED_AT_KEY, runningBuild, shouldReloadForBuild } from "@/lib/kioskVersionReload";
+import { swallowGhostTaps } from "@/lib/kioskGhostTap";
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
-import { leavePopups, rainPopups, routinePopups, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
+import { doorbellPopups, leavePopups, rainPopups, routinePopups, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
+import { useKioskDoorbell } from "@/components/kiosk/useKioskDoorbell";
+import { openKioskCamera } from "@/components/kiosk/KioskCameraView";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
 import { tickerItems } from "@/components/kiosk/KioskTicker";
 import { KioskFrame, useFrameSleep } from "@/components/kiosk/KioskFrame";
@@ -533,19 +537,24 @@ export default function Kiosk() {
   const dueReminders = useMemo(() => activeReminders(reminders, now), [reminders, now]);
   useReminderAnnouncements(dueReminders, now, state.kind === "ready" ? state.summary.today : "");
   const dueReminderIds = useMemo(() => new Set(dueReminders.map(reminder => reminder.id)), [dueReminders]);
-  // Pop-ups (components/kiosk/KioskPopups.tsx): a thermostat alert, a routine starting, "leave by", rain on the way.
+  // Pop-ups (components/kiosk/KioskPopups.tsx): someone at the door, a thermostat alert, a routine starting, "leave by", rain on the way.
+  // Someone at the door goes first: it's the one that can't wait (the parents' doorbell watch saw it).
+  const doorbell = useKioskDoorbell(!!readySummary);
   const popupItems = useMemo<PopupItem[]>(() => readySummary ? [
+    ...doorbellPopups(doorbell),
     ...thermostatPopups(homeThermostats),
     ...leavePopups(readySummary.calendar.events, now),
     ...routinePopups(readySummary.routines, now, readySummary.today),
     ...rainPopups(readySummary.weather, now),
-  ] : [], [readySummary, homeThermostats, now]);
+  ] : [], [readySummary, homeThermostats, now, doorbell]);
   // A tapped thermostat pop-up opens the thermostats on Home.
   /** A thermostat pop-up was tapped: Home opens its thermostats view, then says so (so drawing Home again never reopens it). */
   const [thermostatsWanted, setThermostatsWanted] = useState(false);
   const openPopup = (item: PopupItem) => {
     if (item.kind === "thermostat") { setTab("home"); setThermostatsWanted(true); }
     else if (item.kind === "routine") openTarget("kids/routines");
+    // Only a doorbell a parent allowed on the wall screen has a key; the view route checks it again.
+    else if (item.kind === "doorbell" && item.cameraKey) openKioskCamera(item.cameraKey);
   };
   // The household's colour theme (Settings → Look & feel), same as the app.
   const themeId = state.kind === "ready" ? state.summary.theme : undefined;
@@ -569,11 +578,28 @@ export default function Kiosk() {
     setTab("home");
     setKidsSection("chores");
   }, [frameAsleep]);
+  // A new deploy (summary.buildId changed): reload to pick it up, but only when nobody is using the screen
+  // (lib/kioskVersionReload.ts): no ringing timer, Talk, camera, PIN pad, cooking or pop-up, and 2 minutes untouched.
+  const runningBuildId = useRef<string | null>(null);
+  runningBuildId.current = runningBuild(runningBuildId.current, readySummary?.buildId);
+  const popupsUp = useOpenPopups(popupItems, now).length > 0;
+  useEffect(() => {
+    let lastReloadAt: number | null = null;
+    try { const saved = Number(localStorage.getItem(RELOADED_AT_KEY)); lastReloadAt = Number.isFinite(saved) && saved > 0 ? saved : null; } catch { /* blocked */ }
+    const reload = shouldReloadForBuild({
+      running: runningBuildId.current, latest: readySummary?.buildId,
+      busy: { timerRinging: ringing, talking: voice.phase.kind !== "idle", cameraOpen: kioskCameraOpen(), pinPadOpen, cooking: !!cooking, popupUp: popupsUp || dueReminders.length > 0 },
+      lastTouch: lastTouch.current, now: now.getTime(), lastReloadAt,
+    });
+    if (!reload) return;
+    try { localStorage.setItem(RELOADED_AT_KEY, String(Date.now())); } catch { /* blocked: the cooldown is then per page */ }
+    window.location.reload();
+  }, [readySummary?.buildId, now, ringing, voice.phase.kind, pinPadOpen, cooking, popupsUp, dueReminders.length]);
   // Homie's cheers for a chore checked off or a routine finished here (lib/kioskCheers.ts).
   useKioskCheers(state.kind === "ready", state.kind === "ready" ? state.summary.today : "", voice.phase.kind !== "idle");
 
   if (state.kind === "loading") return <BrandedSplash wall label="Getting the house ready…" />;
-  if (state.kind === "needsPairing") return <PairingScreen initialMessage={state.message} onPaired={() => void load()} linkKey={linkKey} />;
+  if (state.kind === "needsPairing") return <PairingScreen initialMessage={state.message} onPaired={() => { swallowGhostTaps(document); void load(); }} linkKey={linkKey} />;
   if (state.kind === "notConfigured") {
     return (
       <Notice title="This screen isn't set up yet">

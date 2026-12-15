@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { AlertTriangle, Bus, Car, CloudRain, ListChecks, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, BellRing, Bus, Car, CloudRain, ListChecks, Thermometer, WifiOff, X, type LucideIcon } from "lucide-react";
 import { announce, playChime } from "@/lib/kioskAudio";
 import { POPUP_SHOW_MS, isQuietHour, popupMemoryAfter, type HomePill, type PopupItem, type PopupMemoryMap as Memory, type PopupTone } from "@/lib/kioskPopups";
 import { KioskRadarButton } from "./KioskRadar";
@@ -89,6 +89,7 @@ function iconFor(item: PopupItem): LucideIcon {
   if (item.kind === "thermostat") return item.key === "thermostat:sign-in" || item.title.includes("isn't reporting") ? WifiOff : AlertTriangle;
   if (item.kind === "routine") return ListChecks;
   if (item.kind === "leave") return Car;
+  if (item.kind === "doorbell") return BellRing;
   return CloudRain;
 }
 
@@ -124,7 +125,7 @@ export function KioskPopups({ items, now, short = false, glass, onOpen }: {
         const Icon = iconFor(item);
         return (
           <li key={item.key} className={`flex h-16 min-w-0 items-center gap-4 rounded-[1.5rem] pl-3 pr-2 motion-safe:animate-in motion-safe:slide-in-from-top-4 ${glass}`}>
-            <button type="button" onClick={() => { closePopup(item.key); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 text-left" disabled={item.kind === "rain" || item.kind === "leave"}>
+            <button type="button" onClick={() => { closePopup(item.key); onOpen(item); }} className="flex min-w-0 flex-1 items-center gap-4 text-left" disabled={item.kind === "rain" || item.kind === "leave" || (item.kind === "doorbell" && !item.cameraKey)}>
               <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${TONE[item.tone]}`}><Icon className="h-6 w-6" aria-hidden /></span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xl font-semibold leading-tight">{item.title}</span>
