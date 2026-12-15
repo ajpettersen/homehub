@@ -813,16 +813,18 @@ router.post("/kiosk/give-stars", requireKioskPairing, async (req, res) => {
   try {
     const scope = getKioskScope(res);
     const result = await giveStars(scope.householdId, {
-      memberId: req.body?.memberId, stars: req.body?.stars, reason: req.body?.reason, pin: req.body?.pin,
+      memberId: req.body?.memberId, memberIds: req.body?.memberIds, stars: req.body?.stars, reason: req.body?.reason, pin: req.body?.pin,
     });
     if (!result.ok) {
       res.status(result.status).json({ error: result.error });
       return;
     }
-    await recordActivity({
-      householdId: scope.householdId, kind: "points.given", actor: WALL_SCREEN,
-      subjectMemberId: result.memberId, count: result.stars, target: result.reason,
-    });
+    for (const memberId of result.memberIds) {
+      await recordActivity({
+        householdId: scope.householdId, kind: "points.given", actor: WALL_SCREEN,
+        subjectMemberId: memberId, count: result.stars, target: result.reason,
+      });
+    }
     res.status(201).json({ ok: true, stars: result.stars, leftToday: result.leftToday });
   } catch (err) {
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to give stars from the wall screen");

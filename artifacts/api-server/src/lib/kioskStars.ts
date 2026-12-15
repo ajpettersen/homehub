@@ -5,7 +5,8 @@
  * The screen has no sign-in, so every give carries the PIN and is checked in
  * the same request (lib/kioskExitPin.ts, sharing its miss counter and 15
  * minute lock with Exit). Nothing reusable is handed out. Beyond the PIN:
- * - give only, 1 to STARS_MAX at once, to a child of the screen's household;
+ * - give only, 1 to STARS_MAX at once, to one or more (up to STARS_KIDS_MAX)
+ *   children of the screen's household, the same number each, all or none;
  * - a reason from a fixed list, or none (no free text on the wall screen);
  * - at most STARS_PER_DAY from the screen per household in any 24 hours,
  *   counted from the ledger under a per-household lock, so a restart or
@@ -24,6 +25,8 @@ import { SlidingWindowLimiter, takeVoiceSlot, type LimitRule } from "./voiceLimi
 
 export const STARS_MAX = 20;
 export const STARS_PER_DAY = 50;
+/** Kids one PIN can give stars to at once (the survey's "everyone helped"). */
+export const STARS_KIDS_MAX = 8;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** What a reason chip says; also what the history and Activity show. */
@@ -41,21 +44,26 @@ export const GIVE_STARS_LIMITS: LimitRule[] = [
   { limiter: new SlidingWindowLimiter(400, DAY_MS), perHousehold: false },
 ];
 
-export type GiveStarsInput = { memberId: unknown; stars: unknown; reason: unknown; pin: unknown };
+/** `memberIds` (several kids, one PIN) or the older single `memberId`. */
+export type GiveStarsInput = { memberId?: unknown; memberIds?: unknown; stars: unknown; reason: unknown; pin: unknown };
 export type GiveStarsResult =
-  | { ok: true; memberId: number; stars: number; reason: StarReason | null; leftToday: number }
+  | { ok: true; memberIds: number[]; stars: number; reason: StarReason | null; leftToday: number }
   | { ok: false; status: number; error: string };
 
 export function parseGiveStars(input: GiveStarsInput):
-  { ok: true; memberId: number; stars: number; reason: StarReason | null } | { ok: false; error: string } {
-  const memberId = Number(input.memberId);
+  { ok: true; memberIds: number[]; stars: number; reason: StarReason | null } | { ok: false; error: string } {
+  const asked = input.memberIds !== undefined ? input.memberIds : [input.memberId];
+  if (!Array.isArray(asked) || asked.length === 0) return { ok: false, error: "Pick a kid." };
+  if (asked.length > STARS_KIDS_MAX) return { ok: false, error: `Pick at most ${STARS_KIDS_MAX} kids.` };
+  const memberIds = asked.map(Number);
   const stars = Number(input.stars);
-  if (!Number.isInteger(memberId) || memberId <= 0) return { ok: false, error: "Pick a kid." };
+  if (memberIds.some(id => !Number.isInteger(id) || id <= 0)) return { ok: false, error: "Pick a kid." };
+  if (new Set(memberIds).size !== memberIds.length) return { ok: false, error: "Pick each kid once." };
   if (!Number.isInteger(stars) || stars < 1 || stars > STARS_MAX) return { ok: false, error: `Give 1 to ${STARS_MAX} stars at a time.` };
   if (input.reason !== null && input.reason !== undefined && !STAR_REASONS.includes(input.reason as StarReason)) {
     return { ok: false, error: "Pick a reason from the list." };
   }
-  return { ok: true, memberId, stars, reason: (input.reason ?? null) as StarReason | null };
+  return { ok: true, memberIds, stars, reason: (input.reason ?? null) as StarReason | null };
 }
 
 /** Stars the screen gave this household in the last 24 hours. */
@@ -94,7 +102,8 @@ export async function giveStars(
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('kiosk-give-stars'), ${householdId})`);
     const given = await givenToday(tx, householdId, now);
     const left = STARS_PER_DAY - given;
-    if (parsed.stars > left) {
+    const total = parsed.stars * parsed.memberIds.length;
+    if (total > left) {
       return {
         ok: false as const, status: 409,
         error: left > 0
@@ -102,11 +111,22 @@ export async function giveStars(
           : "That's all the stars the wall screen can give today. Give more in the HomeHub app.",
       };
     }
-    const result = await adjustPoints(tx, {
-      householdId, memberId: parsed.memberId, points: parsed.stars,
-      note: starsDescription(parsed.reason), createdBy: WALL_SCREEN_BY,
-    });
-    if (result.kind === "missing") return { ok: false as const, status: 404, error: "That kid isn't in this household." };
-    return { ok: true as const, memberId: parsed.memberId, stars: parsed.stars, reason: parsed.reason, leftToday: left - parsed.stars };
+    // All the kids or none: one that isn't in the household undoes the rest.
+    const missing = Symbol("missing");
+    try {
+      await tx.transaction(async inner => {
+        for (const memberId of parsed.memberIds) {
+          const result = await adjustPoints(inner, {
+            householdId, memberId, points: parsed.stars,
+            note: starsDescription(parsed.reason), createdBy: WALL_SCREEN_BY,
+          });
+          if (result.kind === "missing") throw missing;
+        }
+      });
+    } catch (err) {
+      if (err === missing) return { ok: false as const, status: 404, error: "That kid isn't in this household." };
+      throw err;
+    }
+    return { ok: true as const, memberIds: parsed.memberIds, stars: parsed.stars, reason: parsed.reason, leftToday: left - total };
   });
 }
