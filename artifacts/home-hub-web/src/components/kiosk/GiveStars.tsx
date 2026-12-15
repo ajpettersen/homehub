@@ -19,16 +19,22 @@ const QUICK = [1, 2, 5, 10];
 /** Must match STAR_REASONS in api-server/src/lib/kioskStars.ts. */
 const REASONS = ["Helping out", "Good listening", "Extra chore", "Being kind", "Great effort"];
 
-interface Picks { kidId: string | null; count: number; reason: string | null }
+interface Picks { kidIds: string[]; count: number; reason: string | null }
 
 type Step =
   | { kind: "nopin" }
   | { kind: "pin"; message: string | null }
   | { kind: "give"; pin: string }
-  | { kind: "done"; pin: string; kid: KioskPointsKid; stars: number };
+  | { kind: "done"; pin: string; kids: KioskPointsKid[]; stars: number };
 
 function stars(n: number) {
   return `${n} ${n === 1 ? "star" : "stars"}`;
+}
+
+/** "Holden", "Holden & Brody", "Holden, Brody & Daphne" (first names). */
+function namesText(kids: KioskPointsKid[]): string {
+  const names = kids.map(kid => kid.name.split(/\s+/)[0]);
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} & ${names[names.length - 1]}`;
 }
 
 /** The small button by the points line. Opens the sheet over the whole screen. */
@@ -62,7 +68,7 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
   const [step, setStep] = useState<Step>(pinSet ? { kind: "pin", message: null } : { kind: "nopin" });
   const [touched, setTouched] = useState(0);
   // What's picked survives going back to the PIN (it changed) and "Give more".
-  const [picks, setPicks] = useState<Picks>({ kidId: kids.length === 1 ? kids[0].memberId : null, count: 1, reason: null });
+  const [picks, setPicks] = useState<Picks>({ kidIds: kids.length === 1 ? [kids[0].memberId] : [], count: 1, reason: null });
   const poke = () => setTouched(n => n + 1);
 
   // Untouched for a minute: close, which forgets the PIN.
@@ -96,16 +102,16 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
         {step.kind === "give" && (
           <GiveStep kids={kids} pin={step.pin} compact={compact} picks={picks} setPicks={setPicks}
             onWrongPin={message => setStep({ kind: "pin", message })}
-            onGiven={(kid, n) => {
-              setStep({ kind: "done", pin: step.pin, kid, stars: n }); onGiven();
-              // Waits until this sheet closes (it marks itself as an overlay), then flies to the kid's chip.
-              celebrateStars({ kidId: kid.memberId, stars: n, from: { x: window.innerWidth / 2, y: window.innerHeight / 2 } });
+            onGiven={(given, n) => {
+              setStep({ kind: "done", pin: step.pin, kids: given, stars: n }); onGiven();
+              // Waits until this sheet closes (it marks itself as an overlay), then flies to each kid's chip.
+              for (const kid of given) celebrateStars({ kidId: kid.memberId, stars: n, from: { x: window.innerWidth / 2, y: window.innerHeight / 2 } });
             }} />
         )}
         {step.kind === "done" && (
           <div className="flex w-[30rem] max-w-full flex-col items-center gap-4 text-center">
             <span className="flex h-24 w-24 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-500/20"><Star className="h-14 w-14 fill-amber-400 text-amber-500" /></span>
-            <p className="max-w-full truncate text-2xl font-semibold">+{stars(step.stars)} for {step.kid.name}</p>
+            <p className="max-w-full truncate text-2xl font-semibold">+{stars(step.stars)} for {namesText(step.kids)}</p>
             <div className="mt-2 flex gap-3">
               <button type="button" onClick={() => setStep({ kind: "give", pin: step.pin })} className="min-h-14 rounded-full bg-muted px-8 text-lg font-semibold active:bg-muted/70">Give more</button>
               <button type="button" onClick={onClose} className="min-h-14 rounded-full bg-primary px-10 text-lg font-semibold text-primary-foreground">Done</button>
@@ -182,28 +188,29 @@ function KidChoice({ kid, picked, onPick }: { kid: KioskPointsKid; picked: boole
 
 function GiveStep({ kids, pin, compact, picks, setPicks, onWrongPin, onGiven }: {
   kids: KioskPointsKid[]; pin: string; compact: boolean; picks: Picks; setPicks: (update: (current: Picks) => Picks) => void;
-  onWrongPin: (message: string) => void; onGiven: (kid: KioskPointsKid, stars: number) => void;
+  onWrongPin: (message: string) => void; onGiven: (kids: KioskPointsKid[], stars: number) => void;
 }) {
-  const { kidId, count, reason } = picks;
-  const setKidId = (id: string) => setPicks(current => ({ ...current, kidId: id }));
+  const { kidIds, count, reason } = picks;
+  // Several kids at once: one PIN, one request (the same stars each; the day's allowance counts every kid's).
+  const toggleKid = (id: string) => setPicks(current => ({ ...current, kidIds: current.kidIds.includes(id) ? current.kidIds.filter(found => found !== id) : [...current.kidIds, id] }));
   const setCount = (next: number | ((n: number) => number)) => setPicks(current => ({ ...current, count: typeof next === "function" ? next(current.count) : next }));
   const setReason = (next: (r: string | null) => string | null) => setPicks(current => ({ ...current, reason: next(current.reason) }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const kid = kids.find(entry => entry.memberId === kidId) ?? null;
+  const picked = kids.filter(entry => kidIds.includes(entry.memberId));
   const shownKids = kids.slice(0, 8);
 
   const give = async () => {
-    if (!kid || busy) return;
+    if (picked.length === 0 || busy) return;
     setBusy(true);
     setError(null);
     try {
       const response = await fetch("/api/kiosk/give-stars", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberId: kid.memberId, stars: count, reason, pin }),
+        body: JSON.stringify({ memberIds: picked.map(entry => entry.memberId), stars: count, reason, pin }),
       });
       const body = await response.json().catch(() => null) as { error?: string } | null;
-      if (response.ok) { onGiven(kid, count); return; }
+      if (response.ok) { onGiven(picked, count); return; }
       // The PIN was changed (or locked) since it was typed: ask again.
       if (response.status === 401 || (response.status === 429 && /PIN/.test(body?.error ?? ""))) { onWrongPin(body?.error ?? "Type the PIN again."); return; }
       setError(body?.error ?? "That didn't work. Try again.");
@@ -220,9 +227,9 @@ function GiveStep({ kids, pin, compact, picks, setPicks, onWrongPin, onGiven }: 
   return (
     <div className="flex min-h-0 flex-col">
       <div className={section}>
-        <p className={label}>Who</p>
+        <p className={label}>Who (pick one or more)</p>
         <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(11rem, 1fr))" }}>
-          {shownKids.map(entry => <KidChoice key={entry.memberId} kid={entry} picked={entry.memberId === kidId} onPick={() => { setKidId(entry.memberId); setError(null); }} />)}
+          {shownKids.map(entry => <KidChoice key={entry.memberId} kid={entry} picked={kidIds.includes(entry.memberId)} onPick={() => { toggleKid(entry.memberId); setError(null); }} />)}
         </div>
       </div>
       <div className={section}>
@@ -245,10 +252,10 @@ function GiveStep({ kids, pin, compact, picks, setPicks, onWrongPin, onGiven }: 
       </div>
       <p role="alert" className="mb-2 line-clamp-2 h-12 shrink-0 text-base font-medium leading-6 text-destructive">{error}</p>
       <div className="flex shrink-0 justify-end">
-        <button type="button" onClick={() => void give()} disabled={!kid || busy}
+        <button type="button" onClick={() => void give()} disabled={picked.length === 0 || busy}
           className="flex min-h-16 min-w-0 max-w-full shrink items-center gap-2 rounded-full bg-primary px-8 text-xl font-semibold text-primary-foreground active:bg-primary/90 disabled:opacity-40">
           {busy ? <Loader2 className="h-6 w-6 animate-spin" /> : <Star className="h-6 w-6 fill-amber-300 text-amber-300" />}
-          <span className="truncate">{kid ? `Give ${stars(count)} to ${kid.name.split(/\s+/)[0]}` : "Pick who"}</span>
+          <span className="truncate">{picked.length ? `Give ${stars(count)} to ${picked.length > 2 ? `${picked.length} kids` : namesText(picked)}` : "Pick who"}</span>
         </button>
       </div>
     </div>
