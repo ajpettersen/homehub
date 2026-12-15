@@ -1,8 +1,9 @@
 /**
  * "What to wear" and "is the radar worth a look", from the forecast the wall
  * screen already has (Open-Meteo, lib/kioskFeeds.ts). Plain rules with fixed
- * thresholds, never AI, so the same forecast always gives the same answer on
- * the screen and by voice. Tested in test/weather-wear.test.ts.
+ * thresholds, never AI, so the same forecast always gives the same answer.
+ * What to wear is spoken only (Homie, the AI's household data); the radar is
+ * the wall screen's. Tested in test/weather-wear.test.ts.
  */
 import type { KioskWeather, KioskWeatherHour } from "./kioskFeeds";
 
@@ -142,11 +143,10 @@ export function radarSuggested(weather: Pick<KioskWeather, "code" | "hourly">, n
     || ahead.slice(0, RADAR_STORM_HOURS + 1).some(hour => isStorm(hour.code));
 }
 
-/** The wall screen's weather plus what to wear and whether to offer the radar. */
-export function withWearAndRadar<T extends KioskWeather>(weather: T, now = Date.now()): T & { wear: WearAdvice | null; radar: boolean } {
+/** The wall screen's weather plus whether to offer the radar. (What to wear is voice only since 2026-12-15: the screen doesn't show it.) */
+export function withRadar<T extends KioskWeather>(weather: T, now = Date.now()): T & { radar: boolean } {
   const nowLocal = localNow(weather, now);
-  if (!nowLocal) return { ...weather, wear: null, radar: false };
-  return { ...weather, wear: wearAdvice(weather.hourly ?? [], nowLocal), radar: radarSuggested(weather, nowLocal) };
+  return { ...weather, radar: nowLocal ? radarSuggested(weather, nowLocal) : false };
 }
 
 /** By voice: "what should I wear (tomorrow)?" */

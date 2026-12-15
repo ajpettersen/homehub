@@ -23,8 +23,6 @@ export interface KioskWeather {
   forecast: Array<{ date: string; highF: number; lowF: number; code: number; rainChancePct: number }>;
   /** Today's and tomorrow's hours, the forecast place's clock. Missing from older servers. */
   hourly?: KioskWeatherHour[];
-  /** What to wear for 7 am–4 pm (the server's rules, lib/weatherWear.ts). Not shown on the wall screen since 2026-12-15 (Homie says it). */
-  wear?: { line: string; day: "today" | "tomorrow" } | null;
   /** Rain, snow or storms near: show <KioskRadarButton> (KioskRadar.tsx). */
   radar?: boolean;
 }

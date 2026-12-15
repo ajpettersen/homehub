@@ -64,7 +64,6 @@ import { setWallNightClock, setWallNightSetting } from "@/lib/wallAppNight";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
 import { ColoringSection } from "@/components/kiosk/KioskColoring";
 import { DotLabels, dotLabels, useDotLabel } from "@/components/kiosk/personDots";
-import type { KioskNotesBoard } from "@/components/kiosk/KioskNotes";
 import { HomeNowStrip } from "@/components/kiosk/KioskHomeNow";
 import { WeatherAlertBanner, WEATHER_ALERT_HEIGHT } from "@/components/kiosk/KioskWeatherAlert";
 import { activeWeatherAlerts, type KioskWeatherAlert } from "@/components/kiosk/weatherAlerts";
@@ -128,8 +127,8 @@ interface KioskSummary {
   kids?: KioskKid[];
   /** Kids' grocery requests waiting for a parent. */
   groceryRequests?: KioskGroceryRequest[];
-  /** The family message board (missing from a server that predates it). */
-  notes?: KioskNotesBoard;
+  /** The household's parents and kids, name and initials only, so dot letters stay distinct. Missing from older servers. */
+  people?: Array<{ name: string; initials: string | null }>;
   /** Bonus chores a kid can take (migration 0077). */
   upForGrabs?: KioskPosting[];
   /** Kids' routines today, progress only (pop-ups and Home's pill; lib/kioskPopups.ts). */
@@ -2559,7 +2558,7 @@ export default function Kiosk() {
     : undefined;
   // Everyone the screen knows, so two people never share a dot's letters.
   const dotPeople = dotLabels([
-    ...(summary.notes?.people ?? []),
+    ...(summary.people ?? []),
     ...(summary.kids ?? []),
     ...(summary.points?.kids ?? []),
     ...summary.chores.flatMap(chore => (chore.assigneeName ? [{ name: chore.assigneeName, initials: chore.assigneeInitials }] : [])),
