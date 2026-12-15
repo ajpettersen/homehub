@@ -2,6 +2,7 @@ import { forgetPlayerCache, getMusicState, runMusicCommand, type MusicCommand, t
 import { lastSonosPlace, rememberSonosPlace } from "./lastSonosPlace";
 import { forgetSonosStateCache, getSonosState, runSonosCommand, type SonosCommand, type SonosGroupState, type SonosState } from "./kioskSonos";
 import { SonosError, type PlayModes, type SonosAppConfig, type SonosRoom, type SonosTokenStore } from "./sonosClient";
+import { relayGroups } from "./sonosRelayNowPlaying";
 import { SpotifyError, type SpotifyAppConfig, type SpotifyTokenStore } from "./spotifyClient";
 
 // Pause, play (resume), next, previous and volume go to whatever is really
@@ -109,7 +110,11 @@ export interface ControlDeps {
 }
 
 /** What a control did, for the one log line per control (codes only). */
-export interface ControlTrace { via?: "sonos" | "spotify"; why?: PickReason | "fallback"; outcome?: "ok" | "already_paused" }
+export interface ControlTrace {
+  via?: "sonos" | "spotify"; why?: PickReason | "fallback"; outcome?: "ok" | "already_paused";
+  /** The group had a fresh report from the wall screen app's relay (most likely music the relay started). */
+  relay?: boolean;
+}
 
 const RECHECK_GAP_MS = 2_000;
 /** When a "paused already" Pause last re-read the speakers, per household (one number each). */
@@ -151,6 +156,7 @@ export async function controlPlayback(householdId: number, control: PlaybackCont
   }
   if (source.via === "sonos" && deps.sonos) {
     const group = sonos?.groups.find(item => item.id === source.groupId);
+    trace.relay = relayGroups(householdId).has(source.roomId);
     const playModes = modesAfter(control, group?.playModes ?? NO_MODES);
     await runSonosCommand(householdId, sonosCommand(control, source.roomId, playModes), deps.sonos.config, deps.sonos.store);
     if (group) rememberSonosPlace(householdId, group.roomIds);

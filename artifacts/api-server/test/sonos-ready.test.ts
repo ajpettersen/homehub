@@ -214,7 +214,11 @@ try {
   sportGroup.playback = "PLAYBACK_STATE_PLAYING";
   forgetSonosCache(H);
   assert.equal(await keepRoomsReady(H, sonosConfig, sonosStore, spotify), "in_use");
+  // …nor a room paused on music (someone pressed Pause): a transfer would put Spotify on it in place of what
+  // was paused, and a Sonos speaker may start playing on a transfer (AJ, 2026-12-15).
   sportGroup.playback = "PLAYBACK_STATE_PAUSED";
+  forgetSonosCache(H);
+  assert.equal(await keepRoomsReady(H, sonosConfig, sonosStore, spotify), "in_use");
   assert.deepEqual(spot.transfers, []);
 
   // Asked to play while the phone plays: the play itself moves Spotify (one stream per account, as in the

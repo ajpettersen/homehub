@@ -137,6 +137,15 @@ export function noteRelayPlayModes(householdId: number, coordinatorId: string, p
   if (stored) stored.playModes = playModes;
 }
 
+/**
+ * A Pause or Play through the Sonos cloud just worked on this group: the relay's last report (from before it)
+ * says otherwise, so it's corrected until the relay next looks. Only a group with music on it.
+ */
+export function noteRelayPlayback(householdId: number, coordinatorId: string, playback: "playing" | "paused"): void {
+  const stored = reports.get(householdId)?.get(coordinatorId);
+  if (stored && stored.playback !== "idle") stored.playback = playback;
+}
+
 export function forgetRelayGroups(householdId?: number): void {
   if (householdId === undefined) { reports.clear(); tracks.clear(); lookups.clear(); }
   else reports.delete(householdId);

@@ -21,6 +21,7 @@ import {
   type SonosAppConfig,
   type SonosGroup,
   type SonosNowPlaying,
+  type SonosPlayback,
   type SonosRoom,
   type SonosSession,
   type SonosTokenStore,
@@ -29,7 +30,8 @@ import { SpotifyError, parseSpeakers, spotifySession, type SpotifyAppConfig, typ
 import { spotifySpeakerForRoom } from "./musicPlaces";
 import { forgetSpotifySpeakers, rememberSpotifySpeakers, rememberedSpeakerFor } from "./spotifySpeakerMemory";
 import { noteVoiceNames } from "./voiceVocabulary";
-import { mergeRelayGroups, noteRelayPlayModes, relayGroups } from "./sonosRelayNowPlaying";
+import { mergeRelayGroups, noteRelayPlayModes, noteRelayPlayback, relayGroups } from "./sonosRelayNowPlaying";
+import { heldSonosGroups, holdSonosPlayback } from "./playbackHold";
 import { forgetSonosPlace, rememberSonosPlace } from "./lastSonosPlace";
 import { forgetSonosRooms, rememberSonosRooms } from "./voiceSonosRooms";
 import { forgetHouseholdPick, pickHouseholdWithRooms } from "./sonosHouseholdPick";
@@ -228,7 +230,9 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
     noteVoiceNames(householdId, "rooms", state.rooms.map(room => room.name));
     rememberSonosRooms(householdId, state.rooms.map(room => room.name));
     // What the wall screen app's relay sees on the speakers: music it started over the home network included.
-    const groups = mergeRelayGroups(state.groups, relayGroups(householdId));
+    // Then a Pause or Play that just worked keeps its state for a few seconds, whatever a late report says
+    // (lib/playbackHold.ts): the relay's last look can be from before it.
+    const groups = heldSonosGroups(householdId, mergeRelayGroups(state.groups, relayGroups(householdId)), cloudPlayback(state.groups));
     // The group playing now is where Play goes back to after a Pause (lib/lastSonosPlace.ts).
     const playing = groups.filter(group => group.playback === "playing");
     if (playing.length === 1) rememberSonosPlace(householdId, playing[0].roomIds);
@@ -242,8 +246,13 @@ export async function getSonosState(householdId: number, config: SonosAppConfig,
     const fallback = !keep && passing ? relayRoomsAsState(householdId) : null;
     noteStateFailure(householdId, error.problem, keep ? "last" : fallback?.rooms.length ? "relay" : "none");
     const base = keep ?? fallback ?? { rooms: [], groups: [] };
-    return { rooms: base.rooms, groups: mergeRelayGroups(base.groups, relayGroups(householdId)), error };
+    return { rooms: base.rooms, groups: heldSonosGroups(householdId, mergeRelayGroups(base.groups, relayGroups(householdId)), null), error };
   }
+}
+
+/** What the Sonos cloud itself said each group was doing, for the hold's log line. */
+function cloudPlayback(groups: SonosGroupState[]): Map<string, SonosPlayback> {
+  return new Map(groups.map(group => [group.coordinatorId, group.playback]));
 }
 
 /** The relay's rooms as Sonos rooms, each on its own and idle (all that is known); shared with voice. */
@@ -339,7 +348,15 @@ async function runOnce(householdId: number, command: SonosCommand, session: Sono
     case "previous": {
       known(command.roomId);
       const action = command.kind === "next" ? "skipToNextTrack" : command.kind === "previous" ? "skipToPreviousTrack" : command.kind;
-      await session.request("POST", at(groupOf(groups, command.roomId), `playback/${action}`));
+      const group = groupOf(groups, command.roomId);
+      await session.request("POST", at(group, `playback/${action}`));
+      if (command.kind === "play" || command.kind === "pause") {
+        // It worked: that's what this group is doing now, until the speakers say otherwise a few seconds on
+        // (lib/playbackHold.ts). The relay's last report is corrected too, since it didn't see this.
+        const playback = command.kind === "play" ? "playing" : "paused";
+        holdSonosPlayback(householdId, group.roomIds.length ? group.roomIds : [group.coordinatorId], command.kind === "play");
+        noteRelayPlayback(householdId, group.coordinatorId, playback);
+      }
       return;
     }
     case "volume":
@@ -846,7 +863,9 @@ export async function keepRoomsReady(householdId: number, config: SonosAppConfig
     else if (spotifySpeakerForRoom(room.name, speakers)) outcome = "listed";
     // Something is the current Spotify speaker (even paused), or the room is playing something else: leave it all alone.
     else if (player?.device || player?.is_playing) outcome = "busy";
-    else if (group?.playback === "playing") outcome = "in_use";
+    // Playing, or paused on something (someone pressed Pause): a transfer would put Spotify in its place, and a
+    // Sonos speaker may start playing on a transfer even when asked not to. Only an idle room is kept ready.
+    else if (group && group.playback !== "idle") outcome = "in_use";
     else {
       const known = await rememberedSpeakerFor(householdId, room.name);
       if (!known) outcome = "unknown_id";

@@ -70,6 +70,7 @@ import { getAllowExplicit } from "../lib/kioskMusicSettings";
 import { cleanSearchQuery, pickBestResult, searchMusic } from "../lib/musicSearch";
 import { getMusicState, parseMusicCommand, parsePlaceRooms, runMusicCommand } from "../lib/kioskMusic";
 import { lastSonosPlace, rememberSonosPlace } from "../lib/lastSonosPlace";
+import { reportStaleReadsTo } from "../lib/playbackHold";
 import { controlFailedMessage, controlPlayback, controlProblem, type ControlTrace, type PlaybackControl } from "../lib/musicControl";
 import { SonosError, sonosConfig, sonosProblemMessage } from "../lib/sonosClient";
 import { sonosTokenStore } from "../lib/sonosConnection";
@@ -88,6 +89,9 @@ import { buildTicker } from "../lib/kioskTickerFeed";
 
 // Enough to tell from Railway's logs why a room couldn't play Spotify.
 reportSpeakerEventsTo(info => logger.info(info, "Sonos speakers for Spotify"));
+// A Pause or Play kept its state over a late report that said otherwise (lib/playbackHold.ts). Codes only:
+// source sonos_cloud / relay / spotify, and the state held. On real speakers this says which report was stale.
+reportStaleReadsTo(info => logger.info({ event: "playback_hold", ...info }, "Music control"));
 // Remembered Spotify speaker ids survive a deploy (migration 0061; memory alone until it's applied).
 storeSpotifySpeakersIn(spotifySpeakerStore);
 
@@ -928,7 +932,7 @@ router.post("/kiosk/music/:action", requireKioskPairing, async (req, res) => {
       }, trace);
       if (control.kind === "volume") forgetDuck(scope.householdId);
       // One line per control, codes only (no titles, rooms or names): where it went, why, and how it ended.
-      req.log.info({ event: "music_control", action: control.kind, via: trace.via ?? source.via, why: trace.why ?? null, outcome: trace.outcome ?? "ok" }, "Music control");
+      req.log.info({ event: "music_control", action: control.kind, via: trace.via ?? source.via, why: trace.why ?? null, outcome: trace.outcome ?? "ok", relay: trace.relay ?? false }, "Music control");
       res.json({ ok: true, via: source.via, ...(source.playModes ? { playModes: source.playModes } : {}) });
     } catch (err) {
       req.log.warn({ event: "music_control", action: control.kind, via: trace.via ?? null, why: trace.why ?? null, outcome: controlProblem(err) }, "Music control");

@@ -3,6 +3,7 @@ import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-
 import { kioskAudioLocked, kioskKeptSpeechPlays, kioskMakingSound, playChime, playHeardCue, speak, stopSpeaking } from "@/lib/kioskAudio";
 import { isQuietHour } from "@/lib/kioskPopups";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
+import { pausedHereSince } from "@/components/kiosk/musicHold";
 import { earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
 import { noteMusicPlaying } from "@/lib/kioskMusicState";
@@ -258,6 +259,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
   const fromWake = useRef(false);
   /** How the music was quieted for this conversation (it spans follow-ups). */
   const musicLowered = useRef<Promise<"ducked" | "paused" | null> | null>(null);
+  /** When the music was lowered or paused for this conversation (Date.now()). */
+  const musicLoweredAt = useRef(0);
   /** Everything done in this conversation, so a paused song isn't restarted over a new one. */
   const conversationActions = useRef<VoiceAction[]>([]);
   const followUps = useRef(0);
@@ -327,7 +330,8 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       action.type === "music.playlist" || action.type === "music.more"
       || (action.type === "music.control" && (action.command === "pause" || action.command === "play"))
       || (action.type === "timer.cancel" && action.pausedMusic === true)));
-    if (!handledMusic) await postMusic("play");
+    // Someone pressed Pause on the screen meanwhile: they want it off, so it isn't put back (./musicHold.ts).
+    if (!handledMusic && !pausedHereSince(musicLoweredAt.current)) await postMusic("play");
   }, []);
 
   const finish = useCallback((next: Phase, actions: VoiceAction[]) => {
@@ -630,6 +634,7 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
     // each follow-up keeps it down a little longer.
     if (!musicLowered.current) {
       musicLowered.current = lowerMusic();
+      musicLoweredAt.current = Date.now();
       // Something was lowered or paused: music was playing in the house.
       void musicLowered.current.then(how => { if (how) noteMusicPlaying(true); });
     }
