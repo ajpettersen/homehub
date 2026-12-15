@@ -3,7 +3,8 @@
  * website: `Authorization: Bearer <key>`, where the key is the Railway
  * variable HOMEHUB_AGENT_API_KEY. A request with the right key acts as the
  * account named by HOMEHUB_AGENT_ACCOUNT_EMAIL, exactly like that account's
- * own cookie session, except for the routes in AGENT_DENY_LIST.
+ * own cookie session (the owner's choice, 2026-12-15), except for the few
+ * routes in AGENT_DENY_LIST.
  *
  * Off unless both variables are set, the key is at least 32 characters (12
  * or more different ones, so a typed or repeated string isn't accepted), and
@@ -75,56 +76,50 @@ export function bearerToken(header: string | undefined): string | null | undefin
 }
 
 // ---------------------------------------------------------------------------
-// What the key may never do. Checked before any route runs, on the path as
+// What the key may never do. The owner gave the key his own access
+// (2026-12-15: "Harper should have access to the backend of the app in the
+// same way I do"), so this list keeps only what isn't using the app but would
+// let a leaked key take over or lock out the family: signing in or out,
+// sessions and passwords, and the wall screen's pairing and exit PIN (the key
+// is a person, not a screen), plus changing a thermostat, which the owner
+// kept from Harper. Checked before any route runs, on the path as
 // Express would route it (any case, trailing slash, percent-encoding).
 // `test/agent-auth.test.ts` walks every route in src/routes and fails if a
 // route about sign-in or access isn't covered here or explicitly allowed.
 
-export interface DenyRule { path: string; prefix?: boolean; methods?: string[]; why: string }
+export interface DenyRule {
+  path: string;
+  prefix?: boolean;
+  /** With prefix: only paths under `path` that end with this ("/admin/users/:id/password-link"). */
+  suffix?: string;
+  methods?: string[];
+  why: string;
+}
 
 const WRITES = ["POST", "PUT", "PATCH", "DELETE"];
 
 export const AGENT_DENY_LIST: DenyRule[] = [
-  { path: "/auth", prefix: true, why: "sign-in, passwords and password-setup links" },
-  { path: "/admin", prefix: true, why: "accounts, roles, admin status, join approvals, password links, deleting accounts" },
-  { path: "/me", prefix: true, why: "invites, join requests and linking an account (GET /me itself is allowed)" },
-  { path: "/onboarding", why: "making or joining a household" },
-  { path: "/kiosk", prefix: true, why: "the wall screen has its own pairing" },
+  { path: "/auth", prefix: true, why: "signing in or out, sessions, sign-up, changing a password and password-setup links" },
+  { path: "/admin/users", prefix: true, suffix: "/password-link", why: "a password-setup link sets someone's password, the owner's included" },
+  { path: "/kiosk", prefix: true, why: "the wall screen's own routes, signed in by its pairing cookie, never a person" },
   { path: "/household/kiosk-pair", why: "pairing a wall screen" },
-  { path: "/household/kiosk-exit-pin", why: "the wall screen's exit PIN" },
-  { path: "/household/kiosk-screens", prefix: true, why: "pairing and removing screens" },
-  { path: "/household/wake-voices", prefix: true, why: "kids' voice samples for the wall screen's wake name" },
-  { path: "/household/members/merge", why: "merging members moves sign-ins" },
-  { path: "/family-members", prefix: true, methods: WRITES, why: "family roles decide who is a parent" },
-  { path: "/relay", prefix: true, why: "the Sonos relay device's own token" },
-  { path: "/sonos-relay", prefix: true, methods: WRITES, why: "pairing codes for a relay device" },
-  { path: "/spotify/player/token", why: "a live Spotify token" },
-  { path: "/push-tokens", prefix: true, methods: WRITES, why: "where notifications are sent" },
-  { path: "/web-push", prefix: true, methods: WRITES, why: "where notifications are sent" },
-  // Stored third-party logins: connecting, reconnecting or removing one.
-  { path: "/spotify/connection", prefix: true, methods: WRITES, why: "a stored third-party login" },
-  { path: "/sonos/connection", prefix: true, methods: WRITES, why: "a stored third-party login" },
-  { path: "/ecobee/connection", prefix: true, methods: WRITES, why: "a stored third-party login" },
-  { path: "/honeywell/connection", prefix: true, methods: WRITES, why: "a stored third-party login" },
-  { path: "/simplisafe/connection", prefix: true, methods: WRITES, why: "a stored third-party login" },
-  { path: "/ring/connection", prefix: true, methods: WRITES, why: "a stored third-party login" },
-  { path: "/hatch/connection", prefix: true, methods: WRITES, why: "a stored third-party login" },
-  { path: "/fantasy/account", prefix: true, methods: WRITES, why: "a stored third-party login" },
-  // Beyond sign-in, things CLAUDE.md already says need the owner's yes for a
-  // new channel, cost money per call, or quietly change someone's access.
-  { path: "/ring", prefix: true, why: "cameras: live view, stills and which ones the wall screen shows" },
-  { path: "/thermostats/change", why: "changing a thermostat needs the owner's yes for any new channel" },
-  { path: "/ai", prefix: true, why: "paid AI calls, and the owner's private AI memories and chats" },
-  { path: "/properties", prefix: true, methods: ["DELETE"], why: "deleting a home removes a cleaner's access to it" },
-  { path: "/babysitter", prefix: true, why: "door and alarm codes" },
-  { path: "/workout-health", why: "a person's own workout health stays with their own sign-in" },
-  { path: "/workout-reminder", why: "a person's own reminder: where and when their phone is notified" },
-  { path: "/workout-reminders", prefix: true, why: "answering a person's own workout reminder" },
-  { path: "/parent-alerts", why: "a parent's own phone alerts: what reaches their phone and when" },
+  { path: "/household/kiosk-screens", prefix: true, methods: WRITES, why: "changing or un-pairing a paired screen" },
+  { path: "/household/kiosk-exit-pin", why: "the wall screen's exit PIN, which also gates giving stars there" },
+  // The owner's own exception to his access (2026-12-15). This is the only route
+  // that changes a thermostat (setpoints and "back to the schedule", resume: true).
+  { path: "/thermostats/change", why: "owner: Harper must not change thermostats (2026-12-15)" },
 ];
 
-/** Exceptions to a deny rule above (exact path and method). */
-const AGENT_DENY_EXCEPTIONS = new Set(["GET /me"]);
+/** True when this rule covers the (normalized) path and method. */
+export function denyRuleMatches(rule: DenyRule, verb: string, clean: string): boolean {
+  let hit: boolean;
+  if (rule.suffix !== undefined) {
+    hit = clean.startsWith(`${rule.path}/`) && clean.endsWith(rule.suffix) && clean.length > rule.path.length + rule.suffix.length + 1;
+  } else {
+    hit = clean === rule.path || (rule.prefix === true && clean.startsWith(`${rule.path}/`));
+  }
+  return hit && (!rule.methods || rule.methods.includes(verb));
+}
 
 /**
  * The path Express would route: decoded, lower case, no trailing slash, no
@@ -147,12 +142,7 @@ export function agentDenyRule(method: string, path: string): DenyRule | "undecod
   const clean = normalizeAgentPath(path);
   if (clean === null) return "undecodable";
   const verb = method.toUpperCase() === "HEAD" ? "GET" : method.toUpperCase();
-  if (AGENT_DENY_EXCEPTIONS.has(`${verb} ${clean}`)) return null;
-  for (const rule of AGENT_DENY_LIST) {
-    const hit = clean === rule.path || (rule.prefix === true && clean.startsWith(`${rule.path}/`));
-    if (hit && (!rule.methods || rule.methods.includes(verb))) return rule;
-  }
-  return null;
+  return AGENT_DENY_LIST.find(rule => denyRuleMatches(rule, verb, clean)) ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -191,11 +181,40 @@ export function agentRequestAllowed(now = Date.now()): boolean {
   return true;
 }
 
+// Paid AI calls with the key (every POST under /ai: chat, planners, photo
+// reads, read-aloud; plus the workout coach) get their own budget on top of the above, so a runaway
+// assistant can't run up the OpenAI bill: most /ai routes have no daily cap
+// of their own (only photo reads do, PHOTO_AI_LIMITS in routes/ai.ts, and those
+// still apply). Only the key's requests count; people in the app are unchanged.
+export const AGENT_AI_LIMITS = { perMinute: 6, perDay: 60 };
+let aiMinuteUses: number[] = [];
+let aiDayUses: number[] = [];
+
+/** Paid model calls outside /ai, with no daily cap of their own. */
+const PAID_OUTSIDE_AI = new Set(["/workout-coach/conversations"]);
+
+/** True for a request that calls a paid model: any POST under /ai, or one in PAID_OUTSIDE_AI. `clean` is normalized. */
+export function isPaidAiRequest(verb: string, clean: string): boolean {
+  return verb === "POST" && (clean === "/ai" || clean.startsWith("/ai/") || PAID_OUTSIDE_AI.has(clean));
+}
+
+/** Counts one paid AI call with the key; false when over its budget. */
+export function agentAiAllowed(now = Date.now()): boolean {
+  aiMinuteUses = aiMinuteUses.filter(at => now - at < MINUTE_MS);
+  aiDayUses = aiDayUses.filter(at => now - at < DAY_MS);
+  if (aiMinuteUses.length >= AGENT_AI_LIMITS.perMinute || aiDayUses.length >= AGENT_AI_LIMITS.perDay) return false;
+  aiMinuteUses.push(now);
+  aiDayUses.push(now);
+  return true;
+}
+
 /** Test hook. */
 export function resetAgentLimits(): void {
   failures = [];
   minuteUses = [];
   dayUses = [];
+  aiMinuteUses = [];
+  aiDayUses = [];
   accountCache = null;
 }
 
@@ -307,6 +326,11 @@ export function createAgentKeyAuth(options: {
 
     const denied = agentDenyRule(req.method, req.path);
     if (denied) return refuse(res, 403, "The API key can't do that. Use the HomeHub app.");
+    const clean = normalizeAgentPath(req.path);
+    if (clean !== null && isPaidAiRequest(req.method.toUpperCase(), clean) && !agentAiAllowed()) {
+      res.setHeader("Retry-After", "60");
+      return refuse(res, 429, "That's a lot of AI requests with the API key today. Try again later.");
+    }
 
     req.homehubUserId = clerkId;
     req.homehubAgent = true;

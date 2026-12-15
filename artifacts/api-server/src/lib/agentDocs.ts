@@ -83,8 +83,9 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
     "Bodies are JSON ('Content-Type: application/json'). Ids are strings in responses; send them back as strings or numbers.",
     "Dates are YYYY-MM-DD. Times are ISO 8601 with a zone.",
     "Errors are { \"error\": \"...\" } with 400 (bad input), 401 (key missing or wrong, or the feature is off), 403 (not allowed with the key), 404, 409 (conflict, such as a duplicate or a taken externalId), 429 (too many requests; see Retry-After) or 503 (the server's database update isn't applied yet).",
-    "Limits: 120 requests a minute and 5,000 a day. 20 wrong keys in 15 minutes stops all key requests for the rest of those 15 minutes.",
-    "Not possible with the key: sign-in, passwords, accounts, roles, invites and approvals, the wall screen (/api/kiosk and pairing), family member changes, third-party logins and tokens. Use the app for those.",
+    "Limits: 120 requests a minute and 5,000 a day. 20 wrong keys in 15 minutes stops all key requests for the rest of those 15 minutes. Paid AI calls (any POST under /api/ai) also have their own budget with the key: 6 a minute and 60 a day (429 past it), on top of the app's own caps (photo reads: 40 a day per household).",
+    "Since 2026-12-15 the key can use the app's API the way the owner can in the app: settings, accounts and approvals, family members, cameras, thermostat readings, the AI routes, babysitter info and the rest. Each route still checks what the owner's own account may do.",
+    "Not possible with the key: signing in or out, sessions, changing a password or making a password link (/api/auth/*, /api/admin/users/{id}/password-link), and the wall screen itself (/api/kiosk/*, pairing a screen, changing or removing a paired screen, the exit PIN). Changing a thermostat (POST /api/thermostats/change, setpoints or back to the schedule) is also refused: the owner's choice. Use the app for those.",
     "Every change made with the key shows in the app's Activity as the owner's, 'via Harper'.",
   ],
   areas: [
@@ -119,7 +120,7 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
       area: "People and homes",
       notes: ["Workouts are for the household's adults: use the parent ids (the owner and Emily) from /api/family-members."],
       endpoints: [
-        { method: "GET", path: "/api/family-members", summary: "Everyone in the family, with ids, names and roles (parent or child). Read only with the key.", response: [{ id: "1", name: "AJ", role: "parent", color: "blue" }, { id: "2", name: "Emily", role: "parent", color: "pink" }] },
+        { method: "GET", path: "/api/family-members", summary: "Everyone in the family, with ids, names and roles (parent or child).", response: [{ id: "1", name: "AJ", role: "parent", color: "blue" }, { id: "2", name: "Emily", role: "parent", color: "pink" }] },
         { method: "GET", path: "/api/properties", summary: "The homes (Main House, Cabin), with ids for maintenance tasks.", response: [{ id: "1", name: "Main House" }, { id: "2", name: "Cabin" }] },
       ],
     },
@@ -216,6 +217,22 @@ export const AGENT_DOCS: { title: string; basics: string[]; areas: AgentArea[] }
         { method: "POST", path: "/api/todo-lists/:id/items/bulk", summary: "Add up to 50 items at once.", body: { defaultDueDate: "2026-12-18", items: [{ content: "Buy salt" }, { content: "Return library books", dueDate: "2026-12-20" }] } },
         { method: "PUT", path: "/api/todo-items/:id", summary: "Complete, reopen, reschedule, reword or reassign an item.", body: { completed: true, dueDate: "2026-12-19" }, response: { ...ITEM, completed: true, dueDate: "2026-12-19" } },
         { method: "DELETE", path: "/api/todo-items/:id", summary: "Delete an item. 204." },
+      ],
+    },
+    {
+      area: "More of the app (opened 2026-12-15)",
+      notes: [
+        "These are the app's own routes, as the owner uses them in the app; bodies and answers are the app's. Only a few are listed here: anything else the app does is there too, except what the basics say isn't.",
+        "Ask before anything you can't take back or that others will notice: looking at a camera (it shows in Activity), approving someone, changing someone's role, merging or deleting family members, deleting a home.",
+      ],
+      endpoints: [
+        { method: "GET", path: "/api/thermostats", summary: "Every connected thermostat with temperature, setpoints, mode and alerts. Read only with the key." },
+        { method: "GET", path: "/api/security", summary: "The cabin's SimpliSafe status: armed or not, and sensors with something wrong. Read only (nothing in HomeHub arms or disarms)." },
+        { method: "GET", path: "/api/ring/events", summary: "Recent doorbell rings and motion, plus cameras offline or low on battery." },
+        { method: "GET", path: "/api/babysitter", summary: "The babysitter instructions and contacts." },
+        { method: "GET", path: "/api/workout-health", summary: "The owner's own workout health: done, skipped and moved this week and month, minutes, streaks." },
+        { method: "POST", path: "/api/ai/workout-week-plan", summary: "HomeHub's AI drafts a week of workouts (not saved; save it with /api/workout-week-plan/save). Counts against the key's AI budget." },
+        { method: "GET", path: "/api/admin/users", summary: "The household's accounts, roles and who's linked to whom." },
       ],
     },
   ],

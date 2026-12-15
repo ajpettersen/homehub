@@ -902,6 +902,12 @@ router.post("/me/household-invites/redeem", async (req, res): Promise<void> => {
         .where(eq(userProfilesTable.clerkId, clerkId)).for("update").limit(1);
       if (!profile) return { status: "invalid" } as const;
       if (profile.householdId && profile.householdId !== invite.householdId) return { status: "cross-household" } as const;
+      // Already a family account here: nothing to join. Redeeming must never
+      // touch an existing account's admin status or link (it used to set
+      // isAdmin false, which could leave a household with no admin).
+      if (profile.householdId === invite.householdId && profile.role === "family") {
+        return { status: "ok", householdId: invite.householdId } as const;
+      }
       if (invite.redeemedAt && invite.redeemedByClerkId !== clerkId) return { status: "used" } as const;
 
       const [member] = profile.linkedFamilyMemberId
@@ -1143,6 +1149,13 @@ router.put("/admin/users/:targetClerkId", async (req, res) => {
     if (!admin) return;
     if (typeof isAdmin !== "undefined" && typeof isAdmin !== "boolean") {
       res.status(400).json({ error: "Invalid administrator status" });
+      return;
+    }
+    // The assistant's key may change roles and links like the owner, but never
+    // who is an admin: an admin can make password links for anyone, so that
+    // would let a leaked key hand the household to another account.
+    if (req.homehubAgent && typeof isAdmin !== "undefined") {
+      res.status(403).json({ error: "The API key can't change who is an administrator. Use the HomeHub app." });
       return;
     }
     if (targetClerkId === admin.clerkId && ((role !== undefined && role !== "family") || isAdmin === false)) {
