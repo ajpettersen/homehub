@@ -108,6 +108,8 @@ for (const [method, url] of [
 const SENSITIVE = /auth|admin|invite|join|password|credential|session|pin|pair|token|role|relay|merge|approv|onboard|account|sign|login|connection|^\/kiosk|kiosk-(pair|exit|screen)|member|setup|push|^\/me(\/|$)/i;
 const ALLOWED_SENSITIVE: Record<string, string> = {
   "GET /me": "who the key is (read only)",
+  "GET /household/anniversary": "owner: Harper has owner access",
+  "PUT /household/anniversary": "owner: Harper has owner access",
   "GET /family-members": "member ids for workouts (read only)",
   "GET /household/members/duplicates": "read only",
   "GET /household/members/merge-preview": "read only; merging itself is denied",
@@ -172,6 +174,11 @@ for (const name of routes) {
     `${name} looks like sign-in, access, the wall screen or a token. Add it to AGENT_DENY_LIST in lib/agentAuth.ts, or to ALLOWED_SENSITIVE here with why the key may use it.`);
 }
 assert.ok(sensitiveSeen > 60, `only ${sensitiveSeen} sensitive routes`);
+// Allowed on the owner's word even where the pattern above doesn't flag them.
+for (const name of ["GET /household/anniversary", "PUT /household/anniversary"]) {
+  assert.ok(routes.has(name), `${name} not found`);
+  assert.ok(ALLOWED_SENSITIVE[name] && !denied(name.split(" ")[0], name.split(" ")[1]), `${name} should be open to the key`);
+}
 // Every wall-screen route is refused, by name.
 for (const name of routes) {
   const [method, route] = name.split(" ");
