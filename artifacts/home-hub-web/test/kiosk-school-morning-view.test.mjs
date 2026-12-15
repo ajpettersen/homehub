@@ -5,8 +5,9 @@
 import assert from "node:assert/strict";
 import {
   allMorningRoutinesDone, choresWaitUntil, inMorningWindow, kidColumnState, kidDeparture, lastMorningDeparture, morningCountdownText,
-  morningKids, morningRoutines, nextMorningDeparture, routineDone, schoolDayLine, schoolMorningShowing, schoolMorningWindow, verseShowing,
+  morningKids, morningRoutines, nextMorningDeparture, routineDone, schoolDayLine, schoolMorningShowing, schoolMorningWindow, verseHours, verseShowing,
 } from "../src/components/kiosk/schoolMorningView.ts";
+import { NIGHT_CLOCK, inNightClockHours } from "../src/lib/kioskFrame.ts";
 
 const at = (hhmm, s = 0) => { const d = new Date(2026, 11, 14); const [h, m] = hhmm.split(":").map(Number); d.setHours(h, m, s, 0); return d; };
 const bus = { id: "1", name: "Bus", time: "07:55" };
@@ -87,16 +88,41 @@ assert.equal(morningCountdownText(65 * 60_000), "1 h 05 min");
 // Morning routines: those that start before noon, earliest first.
 assert.deepEqual(morningRoutines([{ id: "b", startsAt: "19:00" }, { id: "m2", startsAt: "07:00" }, { id: "m1", startsAt: "06:30" }]).map(r => r.id), ["m1", "m2"]);
 
-// ── The verse of the day: 4:00 until the last morning departure, else noon ──
 assert.equal(lastMorningDeparture([bus, carpool, soccer]), "08:20");
 assert.equal(lastMorningDeparture([soccer]), null);
-assert.equal(verseShowing(at("03:59"), [bus]), false);
-assert.equal(verseShowing(at("04:00"), [bus]), true);
-assert.equal(verseShowing(at("07:54", 59), [bus]), true);
-assert.equal(verseShowing(at("07:55"), [bus]), false);
-assert.equal(verseShowing(at("08:10"), [bus, carpool]), true); // the second bus hasn't gone
-assert.equal(verseShowing(at("11:59"), [soccer]), true); // no morning departure: until noon
-assert.equal(verseShowing(at("12:00"), []), false);
+
+// ── The verse of the day: from the night clock's end for N hours (owner, 2026-12-15) ──
+// The night clock is 10 PM to 6 AM, read from one constant the verse shares.
+assert.deepEqual(NIGHT_CLOCK, { startHour: 22, endHour: 6 });
+assert.equal(inNightClockHours(5), true);
+assert.equal(inNightClockHours(6), false);
+assert.equal(inNightClockHours(21), false);
+assert.equal(inNightClockHours(22), true);
+// Default 3 hours: 6:00 to 9:00, every day alike.
+assert.equal(verseShowing(at("05:59", 59)), false); // still the night clock
+assert.equal(verseShowing(at("06:00")), true); // the moment the night clock ends
+assert.equal(verseShowing(at("08:59", 59)), true);
+assert.equal(verseShowing(at("09:00")), false);
+assert.equal(verseShowing(at("23:00")), false);
+// The household's hours.
+assert.equal(verseShowing(at("06:59"), 1), true);
+assert.equal(verseShowing(at("07:00"), 1), false);
+assert.equal(verseShowing(at("17:59"), 12), true);
+assert.equal(verseShowing(at("18:00"), 12), false);
+// It follows the night clock's end, wherever that is.
+assert.equal(verseShowing(at("06:30"), 3, { endHour: 7 }), false);
+assert.equal(verseShowing(at("07:00"), 3, { endHour: 7 }), true);
+assert.equal(verseShowing(at("09:59"), 3, { endHour: 7 }), true);
+assert.equal(verseShowing(at("10:00"), 3, { endHour: 7 }), false);
+// The summary's hours: a whole number 1–12, else 3 (before the migration, or anything odd).
+assert.equal(verseHours({ verseHours: 5 }), 5);
+assert.equal(verseHours({ verseHours: 12 }), 12);
+assert.equal(verseHours({}), 3);
+assert.equal(verseHours(null), 3);
+assert.equal(verseHours({ verseHours: 0 }), 3);
+assert.equal(verseHours({ verseHours: 13 }), 3);
+assert.equal(verseHours({ verseHours: 2.5 }), 3);
+assert.equal(verseHours({ verseHours: "4" }), 3);
 
 // ── Chores wait for the bus on a school day ──
 assert.equal(choresWaitUntil([bus, carpool], true, at("07:00")), "08:20");

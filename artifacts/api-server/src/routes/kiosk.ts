@@ -229,7 +229,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load wall screen school info"); return null; });
     // The news ticker's lines (lib/kioskTickerFeed.ts): null when it's switched off or not ready in time,
     // so Home can size its top band before it draws. Never takes the screen down.
-    const ticker = withinTime(buildTicker(scope, timeZone).then(answer => answer.items.length ? { items: answer.items } : null), SLOW_SOURCE_WAIT_MS, null)
+    const ticker = withinTime(buildTicker(scope, timeZone).then(answer => answer.items.length ? { items: answer.items, verseHours: answer.verseHours } : null), SLOW_SOURCE_WAIT_MS, null)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the wall screen ticker"); return null; });
     // The School morning view (lib/schoolMorningSettings.ts): whether it's on, the parent's start (minutes
     // before the bus, or the older clock time), today's earliest kids' Hatch wake-up ("HH:MM" only, never a device name) and the school

@@ -18,6 +18,9 @@ export const kioskTickerSettingsTable = pgTable("kiosk_ticker_settings", {
   /** "none", "weekly" or "biweekly". */
   recycling: text("recycling").notNull().default("none"),
   recyclingStart: date("recycling_start", { mode: "string" }),
+  // verse_hours (migration 0119: how many hours the verse shows after the night clock, 1–12, null = 3) is
+  // read and written with plain SQL in api-server lib/kioskTickerSettings.ts, not listed here: Drizzle names
+  // every listed column in an insert, so listing it would break every save before 0119 is applied.
   /** Set by the server the first day of a snow season the forecast had snow. */
   firstSnowOn: date("first_snow_on", { mode: "string" }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

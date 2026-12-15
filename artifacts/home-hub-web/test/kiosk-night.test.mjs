@@ -1,17 +1,12 @@
 // The night clock's hours and what the page tells the wall app about dimming (src/lib/kioskNight.ts).
 import assert from "node:assert/strict";
-const { NIGHT_CLOCK_FROM_HOUR, NIGHT_CLOCK_UNTIL_HOUR, NIGHT_REPEAT_MS, isNightClockHour, nightDimFrom, nightMessage, shouldSendNight } = await import("../src/lib/kioskNight.ts");
+const { NIGHT_REPEAT_MS, nightDimFrom, nightMessage, shouldSendNight } = await import("../src/lib/kioskNight.ts");
+const { NIGHT_CLOCK, inNightClockHours } = await import("../src/lib/kioskFrame.ts");
 
-assert.equal(NIGHT_CLOCK_FROM_HOUR, 22);
-assert.equal(NIGHT_CLOCK_UNTIL_HOUR, 6);
-const at = (hour, minute = 0) => new Date(2026, 11, 15, hour, minute);
-assert.equal(isNightClockHour(at(21, 59)), false);
-assert.equal(isNightClockHour(at(22, 0)), true);
-assert.equal(isNightClockHour(at(0, 0)), true);
-assert.equal(isNightClockHour(at(5, 59)), true);
-assert.equal(isNightClockHour(at(6, 0)), false);
-// Same hours as the app's fallback (NightDim.isNight): hour >= 22 || hour < 6.
-for (let hour = 0; hour < 24; hour++) assert.equal(isNightClockHour(at(hour, 30)), hour >= 22 || hour < 6, `hour ${hour}`);
+// The one night-clock constant (lib/kioskFrame.ts) must match the app's fallback, NightDim.isNight:
+// hour >= 22 || hour < 6. Change both together.
+assert.deepEqual(NIGHT_CLOCK, { startHour: 22, endHour: 6 });
+for (let hour = 0; hour < 24; hour++) assert.equal(inNightClockHours(hour), hour >= 22 || hour < 6, `hour ${hour}`);
 
 // The summary's setting: an older server (nothing) means on at 8%.
 assert.deepEqual(nightDimFrom(undefined), { enabled: true, level: 8 });

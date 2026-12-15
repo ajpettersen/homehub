@@ -51,15 +51,15 @@ import { forecastNotable } from "@/components/kiosk/forecastPlan";
 import { schoolMorning } from "@/components/kiosk/schoolMorning";
 import { SchoolMorningCard, schoolMorningHeight } from "@/components/kiosk/KioskSchoolMorning";
 import { SchoolMorningView } from "@/components/kiosk/KioskSchoolMorningView";
-import { choresWaitUntil, inMorningWindow, nextMorningDeparture, schoolMorningShowing, schoolMorningWindow, verseShowing, type MorningWindow, type SchoolMorningConfig } from "@/components/kiosk/schoolMorningView";
+import { choresWaitUntil, inMorningWindow, nextMorningDeparture, schoolMorningShowing, schoolMorningWindow, verseHours, verseShowing, type MorningWindow, type SchoolMorningConfig } from "@/components/kiosk/schoolMorningView";
 import { HomePillButton, usePopupsShowing, KioskPopups } from "@/components/kiosk/KioskPopups";
 import { idleBackToHome, tapTab } from "@/components/kiosk/kioskTabReset";
 import { leavePill, leavePopups, rainPopups, routinePill, routinePopups, thermostatPill, thermostatPopups, type PopupItem } from "@/lib/kioskPopups";
 import { KioskTabBoundary } from "@/components/kiosk/KioskTabBoundary";
 import { KioskTicker, TICKER_HEIGHT, tickerItems } from "@/components/kiosk/KioskTicker";
 import { KioskFrame, useFrameSleep } from "@/components/kiosk/KioskFrame";
-import { frameScheduledNow, type KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
-import { isNightClockHour, nightDimFrom } from "@/lib/kioskNight";
+import { frameScheduledNow, inNightClockHours, type KioskFrame as KioskFrameSettings } from "@/lib/kioskFrame";
+import { nightDimFrom } from "@/lib/kioskNight";
 import { setWallNightClock, setWallNightSetting } from "@/lib/wallAppNight";
 import { KidsSectionSwitch, type KidsSection } from "@/components/kiosk/KioskKids";
 import { ColoringSection } from "@/components/kiosk/KioskColoring";
@@ -1282,8 +1282,8 @@ function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape, timer
   const nowItems = homeNowItems({ summary: summary as unknown as Record<string, unknown> & { today: string }, now, openTab: onOpenTarget }, nowMax);
   // The news ticker (components/kiosk/KioskTicker.tsx; its lines come with the summary) takes the alert's place in
   // the band while no alert is up, and steps aside (`hidden`) while one is: the band holds one of them, never both.
-  // The verse of the day, mornings only: until the last morning departure leaves, else noon.
-  const tickerLines = verseShowing(now, summary.departures ?? []) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : [];
+  // The verse of the day: from the end of the night clock for the household's hours (Settings, default 3).
+  const tickerLines = verseShowing(now, verseHours((summary as unknown as { ticker?: { verseHours?: unknown } | null }).ticker)) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : [];
   const tickerHeight = !weatherAlertShowing && tickerLines.length ? TICKER_HEIGHT[compact ? "compact" : "normal"] : 0;
   const bandTop = alertHeight || tickerHeight;
   const stripHeight = bandTop > 0
@@ -2513,7 +2513,7 @@ export default function Kiosk() {
   // A frame photo that won't load: the dashboard (and at night the night clock) instead of an empty mat.
   const [brokenFrame, setBrokenFrame] = useState<string | null>(null);
   const frameUsable = frame && brokenFrame !== frame.photoVersion ? frame : null;
-  const nightHours = isNightClockHour(now);
+  const nightHours = inNightClockHours(now.getHours());
   const frameBlocked = dueReminders.length > 0 || timers.length > 0 || voice.phase.kind !== "idle" || !!cooking || pinPadOpen || !!openTimer;
   const { asleep: frameAsleep, wake: wakeFrame } = useFrameSleep({ frame: frameUsable, blocked: frameBlocked, lastTouch: lastTap, night: nightHours });
   // Waking shows Home, not whatever tab was left open.
@@ -2536,7 +2536,7 @@ export default function Kiosk() {
   if (state.kind === "error") return <Notice title="Can't reach HomeHub"><p>{state.message}. Trying again in a minute.</p></Notice>;
 
   // The School morning view can start before 6 (an early Hatch wake): it wins over the night clock.
-  const isNight = isNightClockHour(now) && !morningShowing;
+  const isNight = inNightClockHours(now.getHours()) && !morningShowing;
   // A reminder or timer wakes the screen up, even at night.
   // So does talking to it: the clock never takes over mid-sentence.
   // A camera view (opened by voice or the Cameras tile) keeps it away too, so the video isn't dimmed.
@@ -2606,7 +2606,7 @@ export default function Kiosk() {
             lunches={summary.school?.lunches ?? []} kids={summary.kids ?? []} kidRecesses={summary.school?.kidRecesses} routines={routines}
             reminders={reminders} onReminderDone={completeReminder} schoolDays={summary.school?.days}
             popupsBlocked={ringing || pinPadOpen || kioskCameraOpen()}
-            verse={verseShowing(now, summary.departures ?? []) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : []}
+            verse={verseShowing(now, verseHours((summary as unknown as { ticker?: { verseHours?: unknown } | null }).ticker)) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : []}
             glass={GLASS} wide={shape.wide} compact={shape.compact} onHome={() => selectTab("home")} wrapClock={clock => <HoldToExit>{clock}</HoldToExit>} />
         )}
         {tab === "home" && !morningShowing && <HomeTab schoolMorningTile={morningOn && morningWindow ? { open: openMorning, line: morningTileLine(morningWindow, now) } : null} summary={summary} now={now} onOpen={setTab} onOpenTarget={target => openTarget(target)} shape={shape} timers={timers} onRemoveTimer={removeTimer} onOpenTimer={setOpenTimer} onRefresh={() => void load()} music={homeMusic} thermostats={homeThermostats} cameras={homeCameras} pending={homePending} answered={homeMusic.loaded && homeThermostats !== firstThermostats.current && !camerasLoading} dueReminderIds={dueReminderIds} thermostatsWanted={thermostatsWanted} onThermostatsShown={() => setThermostatsWanted(false)} />}

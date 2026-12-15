@@ -39,7 +39,7 @@ tickerSettingsRouter.put("/household/kiosk-ticker", async (req, res) => {
     if (!scope) return;
     const settings = parseTickerSettings(req.body);
     if (!settings) {
-      res.status(400).json({ error: "Something in that isn't one of the choices. Check the garbage day and teams and try again." });
+      res.status(400).json({ error: "Something in that isn't one of the choices. Check the hours, garbage day and teams and try again." });
       return;
     }
     await saveTickerSettings(scope.householdId, settings);
@@ -47,7 +47,7 @@ tickerSettingsRouter.put("/household/kiosk-ticker", async (req, res) => {
     res.json({ ok: true, ...settings });
   } catch (err) {
     if (err instanceof TickerNeedsMigration) {
-      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0110)." });
+      res.status(503).json({ error: `This needs a database update before it can be saved (migration ${err.message}).` });
       return;
     }
     req.log.error({ err: { name: (err as Error)?.name } }, "Failed to save wall screen ticker settings");

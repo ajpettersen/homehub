@@ -1,18 +1,8 @@
-// The wall screen's night: the night clock's hours, and what the page tells
-// the wall screen app about dimming the tablet's backlight (Settings → Wall
-// screen → Dim at night; app 11 and later, NightDim.java). Pure, so
-// test:kiosk-night runs it in Node.
-
-/** The night clock's hours, on the screen's own clock: from 10 pm until 6 am. Anything that starts or stops
- *  with the night clock uses these (the app's fallback has the same hours in NightDim.isNight). */
-export const NIGHT_CLOCK_FROM_HOUR = 22;
-export const NIGHT_CLOCK_UNTIL_HOUR = 6;
-
-/** Whether `now` is in the night clock's hours. */
-export function isNightClockHour(now: Date): boolean {
-  const hour = now.getHours();
-  return hour >= NIGHT_CLOCK_FROM_HOUR || hour < NIGHT_CLOCK_UNTIL_HOUR;
-}
+// What the page tells the wall screen app about dimming the tablet's backlight
+// while the night clock is up (Settings → Wall screen → Dim at night; app 11
+// and later, NightDim.java). The night clock's hours live in one place,
+// `NIGHT_CLOCK` in lib/kioskFrame.ts (the verse and the picture frame use
+// them too). Pure, so test:kiosk-night runs it in Node.
 
 export interface NightDim {
   enabled: boolean;

@@ -26,7 +26,7 @@ final class NightDim {
     /** No dimming: Android's own brightness. */
     static final int NONE = 0;
 
-    /** The night clock's hours (home-hub-web lib/kioskNight.ts): 10 pm to 6 am. */
+    /** The night clock's hours (home-hub-web lib/kioskFrame.ts NIGHT_CLOCK, the one place the page keeps them): 10 pm to 6 am. */
     static boolean isNight(int hour) {
         return hour >= 22 || hour < 6;
     }
