@@ -1,3 +1,4 @@
+import { routineIcon } from "./routineIcons";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { AlertCircle, BellPlus, Check, ChevronLeft, Ellipsis, Hand, Loader2, Mic, ShoppingCart, Square, X } from "lucide-react";
@@ -446,6 +447,20 @@ function whenLabel(offset: number, time: string): string {
   return `${day} at ${timeLabel(time)}`;
 }
 
+/**
+ * Picture presets for "My reminder" (family survey, 2026-12-15: under-8s can't type a reminder or a time). A tap
+ * fills the words and a sensible time; a morning one already past today moves to tomorrow. The words are plain,
+ * so they pass the same checks as typed ones.
+ */
+export const REMINDER_PRESETS: Array<{ text: string; icon: string; time: string }> = [
+  { text: "Library book", icon: "book", time: "07:30" },
+  { text: "Gym shoes", icon: "shoes", time: "07:30" },
+  { text: "Water bottle", icon: "water", time: "07:30" },
+  { text: "Show and tell", icon: "star", time: "07:30" },
+  { text: "Homework", icon: "homework", time: "16:00" },
+  { text: "Practice", icon: "practice", time: "16:30" },
+];
+
 function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
   mode: Mode; kid: KioskKid; waiting: KioskGroceryRequest[]; onSaved: (text: string, when: string | null) => void; onDone: () => void;
   /** Shows why the server said no in the sheet's title row (KidRequestSheet). */
@@ -510,6 +525,30 @@ function WriteStep({ mode, kid, waiting, onSaved, onDone, setRefused }: {
         </button>
       </div>
       {speak.state === "recording" && <p className="text-xl text-muted-foreground">Listening… tap the square when you're done.</p>}
+
+      {mode === "reminder" && (
+        <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${REMINDER_PRESETS.length},minmax(0,1fr))` }} role="group" aria-label="Pick a reminder">
+          {REMINDER_PRESETS.map(preset => {
+            const PresetIcon = routineIcon(preset.icon);
+            const picked = trimmed === preset.text;
+            return (
+              <button key={preset.text} type="button" aria-pressed={picked} aria-label={preset.text}
+                onClick={() => {
+                  setText(preset.text);
+                  setRefused(null);
+                  setTime(preset.time);
+                  const now = new Date();
+                  const [hour, minute] = preset.time.split(":").map(Number);
+                  if (day === 0 && hour * 60 + minute <= now.getHours() * 60 + now.getMinutes()) setDay(1);
+                }}
+                className={`flex h-20 min-w-0 flex-col items-center justify-center gap-1 rounded-2xl border-2 px-1 active:scale-95 ${picked ? "border-primary bg-primary/10" : "border-border bg-background"}`}>
+                <PresetIcon className="h-8 w-8 shrink-0 text-primary" aria-hidden="true" />
+                <span className="w-full truncate text-center text-sm font-semibold leading-tight">{preset.text}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {mode === "reminder" && (
         // Today, tomorrow and the five days after: one row of seven. Each
