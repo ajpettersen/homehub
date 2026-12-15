@@ -20,12 +20,13 @@ import { usePreferences } from "@/context/PreferencesContext";
 import { useHouseholdTheme } from "@/hooks/useHouseholdTheme";
 import { appBackgroundById } from "@/lib/appBackgrounds";
 import { hslTriple } from "@/lib/themes";
+import { useHasOwnWorkouts } from "@/lib/workoutStatus";
 
 interface NavItem {
   /** Shown when the household has any of these tabs turned on (empty: always). */
   tabs: HomeHubWebTab[];
   /** Extra condition: family accounts only, or linked adults only. */
-  needs?: "family" | "music";
+  needs?: "family" | "music" | "workouts";
   href: string;
   label: string;
   icon: LucideIcon;
@@ -51,7 +52,7 @@ const TODOS: NavItem = { tabs: ["tasks"], href: "/tasks?view=todos", label: "Tas
 const MAINTENANCE: NavItem = { tabs: ["properties"], href: "/tasks?view=maintenance", label: "Maintenance", icon: Wrench, isActive: (path, view) => path === "/tasks" && view === "maintenance" };
 // The phone has no room for both, so one entry opens whichever Tasks views are turned on.
 const TASKS_COMBINED: NavItem = { tabs: ["tasks", "properties"], href: "/tasks", label: "Tasks", icon: CheckSquare, isActive: path => path === "/tasks" };
-const WORKOUTS: NavItem = { tabs: ["workouts"], href: "/workouts", label: "Workouts", icon: Dumbbell, isActive: path => path === "/workouts" };
+const WORKOUTS: NavItem = { tabs: ["workouts"], needs: "workouts", href: "/workouts", label: "Workouts", icon: Dumbbell, isActive: path => path === "/workouts" };
 // People: the family, contacts and babysitter info (its own tab since Settings holds only setup).
 const PEOPLE: NavItem = { tabs: ["people"], href: "/people", label: "People", icon: Contact, isActive: path => path === "/people" };
 const SETTINGS: NavItem = { tabs: ["settings"], href: "/settings", label: "Settings", icon: Settings, isActive: path => path === "/settings" || path.startsWith("/settings/") };
@@ -96,6 +97,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const problemCount = connectionProblems.length;
   const isFamily = me?.role === "family";
   const musicEnabled = isFamily && !!me?.linkedFamilyMemberId;
+  // Workouts shows only once this person has one (or while it's unknown).
+  const hasOwnWorkouts = useHasOwnWorkouts(isFamily);
+  const workoutsShown = isFamily && hasOwnWorkouts !== false;
 
   useEffect(() => { setMoreOpen(false); }, [location, view]);
 
@@ -115,6 +119,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const isVisible = (item: NavItem) => {
     if (item.needs === "family" && !isFamily) return false;
     if (item.needs === "music" && !musicEnabled) return false;
+    if (item.needs === "workouts" && !workoutsShown && !item.isActive(location, view)) return false;
     return item.tabs.length === 0 || !visibleTabs || item.tabs.some(tab => visibleTabs.has(tab));
   };
   const sharedNavItems = SHARED.filter(isVisible);

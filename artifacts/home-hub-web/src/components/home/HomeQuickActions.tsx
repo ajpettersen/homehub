@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { CheckSquare, ListPlus, ShoppingCart, X } from "lucide-react";
+import { SitterButton, SitterStatus, useSitterSwitch } from "@/components/home/HomeSitterSwitch";
 import {
   getGetGroceryItemsQueryKey, getGetGroceryListsQueryKey, getGetTodoItemsQueryKey, getGetTodoListsQueryKey,
   useAddGroceryItem, useAddTodoItem, useCreateTodoList, useGetGroceryLists, useGetTodoLists,
@@ -14,7 +15,8 @@ interface Done { text: string; href: string }
  * Home's quick actions (owner, 2026-12-14: Home is for making lists and
  * notifications): add to the grocery list, add a to-do, start a new to-do
  * list, without leaving Home. Each opens one small form in place; the full
- * lists stay on Kitchen and Tasks.
+ * lists stay on Kitchen and Tasks. Parents also get the one-tap babysitter
+ * switch (HomeSitterSwitch.tsx).
  */
 export function HomeQuickActions({ grocery, todos, className = "" }: { grocery: boolean; todos: boolean; className?: string }) {
   const [open, setOpen] = useState<Action | null>(null);
@@ -25,7 +27,8 @@ export function HomeQuickActions({ grocery, todos, className = "" }: { grocery: 
     { id: "list", label: "New list", Icon: ListPlus, on: todos },
   ];
   const shown = actions.filter(action => action.on);
-  if (shown.length === 0) return null;
+  const sitter = useSitterSwitch();
+  if (shown.length === 0 && !sitter.available) return null;
   const close = () => setOpen(null);
   return (
     <section className={`space-y-2 ${className}`} aria-label="Quick actions">
@@ -43,7 +46,9 @@ export function HomeQuickActions({ grocery, todos, className = "" }: { grocery: 
             <Icon className="h-4 w-4" aria-hidden /> {label}
           </button>
         ))}
+        {sitter.available && <SitterButton sitter={sitter} />}
       </div>
+      {sitter.available && <SitterStatus sitter={sitter} />}
       {open === "grocery" && <GroceryForm onClose={close} onDone={setDone} />}
       {open === "todo" && <TodoForm onClose={close} onDone={setDone} />}
       {open === "list" && <NewListForm onClose={close} onDone={result => { close(); setDone(result); }} />}

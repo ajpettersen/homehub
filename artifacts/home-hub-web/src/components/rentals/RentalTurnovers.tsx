@@ -47,7 +47,7 @@ export function RentalTurnovers({ property }: { property: { id: string; name: st
   const [showStays, setShowStays] = useState(false);
   useEffect(() => { setShowAll(false); setShowDone(false); setShowStays(false); }, [property.id]);
 
-  // Before the migration, for a cleaner, or when it simply failed: say nothing here.
+  // Before the migration, for a kid's account without access, or when it simply failed: say nothing here.
   if (error?.notReady || error?.status === 403) return null;
   if (!data) {
     if (error) {
@@ -233,7 +233,7 @@ function CleaningRow({ cleaning, data, onChanged, showChecklist }: { cleaning: R
             </p>
           )}
         </div>
-        {data.canManage && !marking && (
+        {(data.canClean ?? data.canManage) && !marking && (
           done ? (
             <button type="button" disabled={busy} onClick={() => void act(() => rentalApi(`/cleanings/${cleaning.stayId}/done`, { method: "DELETE" }))}
               className="inline-flex min-h-11 shrink-0 items-center gap-1.5 self-start rounded-xl px-3 text-sm font-semibold text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
@@ -254,7 +254,7 @@ function CleaningRow({ cleaning, data, onChanged, showChecklist }: { cleaning: R
             const on = checked.includes(item);
             return (
               <li key={item}>
-                <button type="button" role="checkbox" aria-checked={on} disabled={!data.canManage}
+                <button type="button" role="checkbox" aria-checked={on} disabled={!(data.canClean ?? data.canManage)}
                   onClick={() => void toggleItem(item)}
                   className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors disabled:cursor-default ${on ? "border-primary/40 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-foreground/40"}`}>
                   <span className={`flex h-3.5 w-3.5 items-center justify-center rounded-sm border ${on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50"}`}>

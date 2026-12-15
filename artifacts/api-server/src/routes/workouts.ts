@@ -308,6 +308,31 @@ router.get("/workouts", async (req, res) => {
   }
 });
 
+// Whether the signed-in person takes part in any workout: the app hides
+// Workouts from its nav until they do. Yes/no only, about the caller.
+router.get("/workout-status", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || scope.linkedFamilyMemberId === null) {
+      res.json({ mine: false });
+      return;
+    }
+    const [row] = await db.select({ id: workoutParticipantsTable.workoutId })
+      .from(workoutParticipantsTable)
+      .innerJoin(familyMembersTable, eq(workoutParticipantsTable.memberId, familyMembersTable.id))
+      .where(and(
+        eq(workoutParticipantsTable.memberId, scope.linkedFamilyMemberId),
+        eq(familyMembersTable.householdId, scope.householdId),
+      ))
+      .limit(1);
+    res.set("Cache-Control", "no-store");
+    res.json({ mine: Boolean(row) });
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name }, "Failed to read workout status");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 router.post("/workouts", async (req, res) => {
   const parsed = CreateWorkoutBody.safeParse(req.body);
   if (!parsed.success) return badRequest(res, "Invalid workout", parsed.error.flatten());

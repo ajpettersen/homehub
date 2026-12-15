@@ -123,6 +123,7 @@ const allowedTests = new Set([
     "house-projects.integration.ts",
     "maintenance-supplies.integration.ts",
     "todo-cleaners.integration.ts",
+    "rental-cleaners.integration.ts",
     "agent-auth.test.ts",
     "agent-api.integration.ts",
 ]);

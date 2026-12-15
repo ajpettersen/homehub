@@ -247,7 +247,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
     keywords: ["notes", "messages", "board"], icon: StickyNote, show: familyAdmin,
     render: () => <AccordionSection icon={<StickyNote className="w-4 h-4" />} title="Message board"><WallScreenNotesSection /></AccordionSection> },
   { id: "babysitter", group: "wall-screen", subgroup: "What it shows", title: "Babysitter tab", description: "Turn on the sitter's tab with your instructions and numbers",
-    keywords: ["sitter", "babysitter", "emergency"], icon: Baby, show: familyAdmin,
+    keywords: ["sitter", "babysitter", "emergency", "sitter's here", "sitter's gone", "nanny", "on until 8"], icon: Baby, show: parentOrAdmin,
+    items: [{ label: "Sitter's here: turn the Sitter tab on until 8 AM", keywords: ["sitter", "babysitter", "on", "off", "home"], find: "On until 8 AM" }],
     render: () => <AccordionSection icon={<Baby className="w-4 h-4" />} title="Babysitter tab"><WallScreenBabysitterSection /></AccordionSection> },
   { id: "coloring", group: "wall-screen", subgroup: "What it shows", title: "Coloring pages", description: "Kids make a coloring page at the wall screen and print it",
     keywords: ["coloring", "colouring", "draw", "print", "printer", "picture", "kids", "ai"], icon: Palette, show: familyAdmin,
@@ -387,12 +388,13 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
       { label: "Notifications on this phone", keywords: ["push", "alerts", "turn on"], find: "This phone" },
       { label: "Household reminder schedule", keywords: ["schedule", "times", "quiet"] },
       { label: "Remind me to mark my workouts", keywords: ["workout", "exercise", "skipped", "pushed", "check off"], find: "Remind me to mark my workouts" },
+      { label: "Open Workouts", keywords: ["workouts", "exercise", "gym", "plan", "menu"], find: "open Workouts" },
     ],
     render: ctx => <NotificationsPanel canManageNotificationSchedule={ctx.canManageNotificationSchedule} /> },
 
   // ── Advanced
   { id: "merge", group: "advanced", title: "Merge duplicates", description: "When the same person is listed twice",
-    keywords: ["duplicate", "same person", "combine", "twice"], icon: GitMerge,
+    keywords: ["duplicate", "same person", "combine", "twice"], icon: GitMerge, show: familyAdmin,
     render: ctx => <MergeDuplicatesSection members={ctx.familyMembers ?? []} /> },
   { id: "ai", group: "advanced", title: "AI memory", description: "What the assistant has learned about your family",
     keywords: ["assistant", "memory", "ai", "forget"], icon: Brain, legacy: ["ai"],
@@ -402,6 +404,8 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
         <AiMemorySection />
       </AccordionSection>
     ) },
+  { id: "start-here", group: "advanced", title: "Start here", description: "Your home, the kids' ages, calendars and the wall screen, one step at a time",
+    keywords: ["setup", "set up", "getting started", "onboarding", "first steps", "kids", "ages", "birthday", "calendar", "pair", "tablet"], icon: Sparkle, show: family, href: "/start" },
   { id: "setup", group: "advanced", title: "Guided setup", description: "Add missing starter lists, chores and tasks",
     keywords: ["starter", "onboarding"], icon: Sparkle, show: familyAdmin, href: "/setup", legacy: ["setup"] },
 ];

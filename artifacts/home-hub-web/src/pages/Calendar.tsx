@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import { Bone, PageSkeleton } from "@/components/brand/PageSkeleton";
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, Loader2, Settings as SettingsIcon } from "lucide-react";
 import { useGetMe, getGetMeQueryKey } from "@workspace/api-client-react";
 import { calendarColors, type CalendarColor } from "@/components/kiosk/KioskCalendar";
 import { addDays, layoutWeek, mondayOf, rangeLabel } from "@/components/calendar/week";
 import { DayList, WeekGrid, WeekLegend, useAppCalendar, useNow } from "@/components/calendar/AppWeek";
+import { MonthGrid } from "@/components/calendar/AppMonth";
+import { addMonths, monthLabel, monthOf } from "@/components/calendar/month";
 import { getLocalDateOnly } from "@/lib/dateOnly";
 import { settingsLink } from "@/lib/settingsLinks";
 import { TabSection } from "@/components/settings/TabSection";
@@ -14,16 +16,29 @@ import { TabSection } from "@/components/settings/TabSection";
 // screen's Calendar tab (same server code via /api/app/calendar, same people
 // and Family colours, this week and next). Unlike the wall screen, it may
 // scroll. Phones get one card per day (components/calendar/AppWeek.tsx).
+// Month (?view=month) is a plain grid of this month and the next two
+// (components/calendar/AppMonth.tsx); the server reads that longer window
+// apart from the wall screen's and never asks the AI about it.
+
+/** How far ahead Month goes: this month and the next two, as far as the server reads. */
+const MONTHS_AHEAD = 2;
 
 const SETTINGS_HREF = settingsLink("calendar", "calendars");
 
 export default function CalendarPage() {
   const { data: me } = useGetMe({ query: { queryKey: getGetMeQueryKey() } });
   const canSetUp = me?.role === "family" && !!me.isAdmin;
-  const { calendar, failed, retry } = useAppCalendar();
+  const search = useSearch();
+  const [, navigate] = useLocation();
+  const view: "week" | "month" = new URLSearchParams(search).get("view") === "month" ? "month" : "week";
+  const { calendar, failed, retry } = useAppCalendar(true, view === "month" ? "months" : "week");
   const now = useNow(60_000);
   const today = getLocalDateOnly(now);
   const [offset, setOffset] = useState(0);
+  const [monthOffset, setMonthOffset] = useState(0);
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const month = addMonths(monthOf(today), monthOffset);
+  const setView = (next: "week" | "month") => navigate(next === "month" ? "/calendar?view=month" : "/calendar", { replace: true });
 
   const colors = useMemo(() => (calendar ? calendarColors(calendar) : new Map<string, CalendarColor>()), [calendar]);
   const monday = addDays(mondayOf(today), offset * 7);
@@ -47,7 +62,7 @@ export default function CalendarPage() {
           <h1 className="flex items-center gap-3 font-serif text-3xl font-bold text-foreground sm:text-4xl">
             <CalendarDays className="h-8 w-8 text-primary" /> Calendar
           </h1>
-          <p className="mt-2 text-lg text-muted-foreground">The family's calendars, this week and next.</p>
+          <p className="mt-2 text-lg text-muted-foreground">{view === "month" ? "The family's calendars, by month." : "The family's calendars, this week and next."}</p>
         </div>
         {calendar?.configured && settingsLink}
       </div>
@@ -77,6 +92,49 @@ export default function CalendarPage() {
       )}
 
       {calendar?.configured && (
+        <div role="tablist" aria-label="Calendar view" className="inline-grid grid-cols-2 gap-1 rounded-2xl bg-muted/60 p-1">
+          {(["week", "month"] as const).map(option => (
+            <button key={option} type="button" role="tab" aria-selected={view === option} onClick={() => setView(option)}
+              className={`min-h-10 rounded-xl px-4 text-sm font-bold transition-colors ${view === option ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+              {option === "week" ? "Week" : "Month"}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {calendar?.configured && view === "month" && (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-xl font-bold text-foreground">{monthLabel(month)}</h2>
+            <div className="ml-auto flex gap-2">
+              <button type="button" disabled={monthOffset === 0} onClick={() => { setMonthOffset(value => value - 1); setPickedDay(null); }}
+                className="flex min-h-10 items-center gap-1 rounded-xl border border-border bg-card px-3 text-sm font-bold text-foreground shadow-sm hover:bg-muted disabled:opacity-40">
+                <ChevronLeft className="h-4 w-4" /> {monthLabel(addMonths(month, -1)).split(" ")[0]}
+              </button>
+              <button type="button" disabled={monthOffset === MONTHS_AHEAD} onClick={() => { setMonthOffset(value => value + 1); setPickedDay(null); }}
+                className="flex min-h-10 items-center gap-1 rounded-xl bg-primary px-3 text-sm font-bold text-primary-foreground shadow-sm hover:bg-primary/90 disabled:opacity-40">
+                {monthLabel(addMonths(month, 1)).split(" ")[0]} <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+          {calendar.failedCalendars.length > 0 && (
+            <p className="flex items-center gap-2 rounded-xl bg-amber-100 px-4 py-2 text-sm font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+              <AlertTriangle className="h-4 w-4 shrink-0" /> Couldn't load: {calendar.failedCalendars.join(", ")}
+            </p>
+          )}
+          {nothingYet ? (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground" role="status">Getting {pending.join(" and ")}. This takes a few seconds after HomeHub updates.</p>
+              <CalendarBones />
+            </div>
+          ) : (
+            <MonthGrid month={month} events={calendar.events} colors={colors} now={now} today={today}
+              selected={pickedDay ?? (monthOffset === 0 ? today : null)} onSelect={setPickedDay} />
+          )}
+        </>
+      )}
+
+      {calendar?.configured && view === "week" && (
         <>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
             <h2 className="flex items-baseline gap-2">

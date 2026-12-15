@@ -331,13 +331,14 @@ export function createPeopleAssigner(options: PeopleAssignerOptions) {
      * hasn't read are sent to it (only those for which `ask` is true), and
      * this waits up to `waitMs`; anything not back falls back to names.
      */
-    async assign<E extends PeopleEvent>(householdId: number, people: Person[], events: E[], waitMs: number, ask: (event: E) => boolean = () => true): Promise<Assignment[]> {
+    // `askAi` false: only stored answers and the name rules, never a new AI call (the app's month view).
+    async assign<E extends PeopleEvent>(householdId: number, people: Person[], events: E[], waitMs: number, ask: (event: E) => boolean = () => true, askAi = true): Promise<Assignment[]> {
       if (events.length === 0) return [];
       const valid = new Set(people.map(person => person.id));
       const signature = people.map(person => `${person.id}:${person.name.trim().toLowerCase()}:${person.role}`).sort().join("|");
       const rows = await rowsFor(householdId);
       const first = events.map(event => decide(event, rows, people, signature, valid));
-      if (people.length === 0) return first;
+      if (people.length === 0 || !askAi) return first;
 
       const todo = new Map<string, E>();
       const waits: Array<Promise<void>> = [];

@@ -22,6 +22,7 @@ import AccountSetup from '@/pages/AccountSetup';
 import PersonalSetup from '@/pages/PersonalSetup';
 import KitchenSetup from '@/pages/KitchenSetup';
 import HomeSetup from '@/pages/HomeSetup';
+import StartHere from '@/pages/StartHere';
 import { KitchenSetupPrompt } from '@/components/kitchen-setup/KitchenSetupPrompt';
 import { Redirect, Route, Switch, useLocation, useSearch } from 'wouter';
 
@@ -160,6 +161,7 @@ function AuthenticatedApp() {
           <Route path="/setup" component={SetupRerun} />
           <Route path="/kitchen-setup" component={KitchenSetup} />
           <Route path="/home-setup" component={HomeSetup} />
+          <Route path="/start" component={StartHere} />
           <Route path="/people" component={People} />
           <Route component={NotFound} />
         </Switch>
@@ -191,6 +193,7 @@ function AuthenticatedApp() {
           <Route path="/setup" component={SetupRerun} />
           <Route path="/kitchen-setup" component={KitchenSetup} />
           <Route path="/home-setup" component={HomeSetup} />
+          <Route path="/start" component={StartHere} />
           <Route path="/people" component={People} />
           <Route component={NotFound} />
         </Switch>

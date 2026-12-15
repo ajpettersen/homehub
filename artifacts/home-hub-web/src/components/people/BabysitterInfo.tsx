@@ -79,7 +79,7 @@ export function nextMorning(now = new Date()): Date {
   return morning;
 }
 
-function formatUntil(iso: string): string {
+export function formatUntil(iso: string): string {
   const date = new Date(iso);
   const today = new Date();
   const tomorrow = new Date(); tomorrow.setDate(today.getDate() + 1);

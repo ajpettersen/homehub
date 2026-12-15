@@ -23,18 +23,11 @@ import {
 //
 // Family accounts see stays and cleanings. Parents (household admins and
 // adults linked to a parent record) connect calendars, change the settings
-// and mark cleanings done. Cleaner accounts get nothing.
+// and mark cleanings done. A cleaner account sees only its assigned
+// property's cleanings (dates, same-day, next arrival, the checklist) and
+// marks them done: never the calendars, the stay list or anything else.
 
 const router = Router();
-
-function familyScope(res: Response): PropertyAuthorizationScope | null {
-  const scope = getApprovedHouseholdScope(res);
-  if (scope.role !== "family") {
-    res.status(403).json({ error: "Only family accounts can see rental stays." });
-    return null;
-  }
-  return scope;
-}
 
 function isParent(scope: PropertyAuthorizationScope): boolean {
   return scope.role === "family" && (scope.isAdmin || isApprovedLinkedAdultScope(scope));
@@ -44,6 +37,16 @@ function parentScope(res: Response): PropertyAuthorizationScope | null {
   const scope = getApprovedHouseholdScope(res);
   if (!isParent(scope)) {
     res.status(403).json({ error: "Only a parent can change rental calendars and cleanings." });
+    return null;
+  }
+  return scope;
+}
+
+/** Who may mark a cleaning done and tick its checklist: parents, and the cleaner. */
+function cleaningScope(res: Response): PropertyAuthorizationScope | null {
+  const scope = getApprovedHouseholdScope(res);
+  if (!isParent(scope) && scope.role !== "cleaner") {
+    res.status(403).json({ error: "Only a parent or the cleaner can mark cleanings." });
     return null;
   }
   return scope;
@@ -94,15 +97,20 @@ function allowAdd(householdId: number, now = Date.now()): boolean {
 
 router.get("/rentals/properties/:propertyId", async (req, res) => {
   try {
-    const scope = familyScope(res);
-    if (!scope) return;
+    // A cleaner's scope holds only their assigned property.
+    const scope = getApprovedHouseholdScope(res);
     const propertyId = propertyIdIn(scope, req.params.propertyId);
     if (!propertyId) {
       res.status(404).json({ error: "Property not found" });
       return;
     }
     const turnovers = await propertyTurnovers(propertyId, timeZoneOf(req.query.timezone));
-    res.json({ ...turnovers, canManage: isParent(scope) });
+    if (scope.role === "cleaner") {
+      // Cleanings only: no calendar names, sources or problems, no stay list.
+      res.json({ ...turnovers, calendars: [], stays: [], canManage: false, canClean: true });
+      return;
+    }
+    res.json({ ...turnovers, canManage: isParent(scope), canClean: isParent(scope) });
   } catch (err) {
     fail(res, err, "Failed to read rental turnovers", req.log.error.bind(req.log));
   }
@@ -111,11 +119,8 @@ router.get("/rentals/properties/:propertyId", async (req, res) => {
 /** Home's line: each property's next cleaning within a week. */
 router.get("/rentals/upcoming", async (req, res) => {
   try {
+    // A cleaner's scope holds only their assigned property.
     const scope = getApprovedHouseholdScope(res);
-    if (scope.role !== "family") {
-      res.json({ cleanings: [] });
-      return;
-    }
     res.json({ cleanings: await upcomingCleanings(scope.householdId, scope.propertyIds, timeZoneOf(req.query.timezone)) });
   } catch (err) {
     if (notReady(err)) {
@@ -332,7 +337,7 @@ async function ownStay(scope: PropertyAuthorizationScope, value: unknown) {
 
 router.post("/rentals/cleanings/:stayId/done", async (req, res) => {
   try {
-    const scope = parentScope(res);
+    const scope = cleaningScope(res);
     if (!scope) return;
     const stay = await ownStay(scope, req.params.stayId);
     if (!stay) {
@@ -351,7 +356,7 @@ router.post("/rentals/cleanings/:stayId/done", async (req, res) => {
 /** Undo a mistaken "done". */
 router.delete("/rentals/cleanings/:stayId/done", async (req, res) => {
   try {
-    const scope = parentScope(res);
+    const scope = cleaningScope(res);
     if (!scope) return;
     const stay = await ownStay(scope, req.params.stayId);
     if (!stay) {
@@ -368,7 +373,7 @@ router.delete("/rentals/cleanings/:stayId/done", async (req, res) => {
 
 router.put("/rentals/cleanings/:stayId/checklist", async (req, res) => {
   try {
-    const scope = parentScope(res);
+    const scope = cleaningScope(res);
     if (!scope) return;
     const stay = await ownStay(scope, req.params.stayId);
     if (!stay) {

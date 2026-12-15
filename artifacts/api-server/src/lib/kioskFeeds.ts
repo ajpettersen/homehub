@@ -292,8 +292,16 @@ function localDateOnly(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-export async function fetchCalendarEvents(label: string, url: string, from: Date, to: Date): Promise<KioskCalendarEvent[]> {
-  const cached = calendarCache.get(url);
+export async function fetchCalendarEvents(
+  label: string,
+  url: string,
+  from: Date,
+  to: Date,
+  // "months" is the app's month view: a longer window, cached apart so the wall screen's copy never changes.
+  window: "screen" | "months" = "screen",
+): Promise<KioskCalendarEvent[]> {
+  const cacheKey = window === "screen" ? url : `${url}#months`;
+  const cached = calendarCache.get(cacheKey);
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.events;
   const usable = cached && Date.now() - cached.at < STALE_OK_MS ? cached.events : null;
   const failure = calendarFailures.get(url);
@@ -303,9 +311,9 @@ export async function fetchCalendarEvents(label: string, url: string, from: Date
     throw failure.error;
   }
   // Join a fetch of the same link that's already running instead of starting another.
-  let running = calendarFetches.get(url);
+  let running = calendarFetches.get(cacheKey);
   if (!running) {
-    running = readCalendarEvents(label, url, from, to)
+    running = readCalendarEvents(label, url, from, to, cacheKey)
       .then(events => { calendarFailures.delete(url); return events; }, err => {
         const now = Date.now();
         const since = calendarFailures.get(url)?.since ?? now;
@@ -314,8 +322,8 @@ export async function fetchCalendarEvents(label: string, url: string, from: Date
         calendarFailures.set(url, { at: now, since, error: err });
         throw err;
       })
-      .finally(() => calendarFetches.delete(url));
-    calendarFetches.set(url, running);
+      .finally(() => calendarFetches.delete(cacheKey));
+    calendarFetches.set(cacheKey, running);
   }
   // An older copy answers now and the fresh one lands in the cache for the next
   // poll. (Big calendars take 10+ seconds; the screen shouldn't sit on Loading.)
@@ -326,14 +334,13 @@ export async function fetchCalendarEvents(label: string, url: string, from: Date
   return running;
 }
 
-async function readCalendarEvents(label: string, url: string, from: Date, to: Date): Promise<KioskCalendarEvent[]> {
-
+async function readCalendarEvents(label: string, url: string, from: Date, to: Date, cacheKey = url): Promise<KioskCalendarEvent[]> {
   if (!normalizeCalendarUrl(url)) throw new CalendarFetchError("blocked", `Calendar "${label}" has a link HomeHub won't fetch`);
   const text = await fetchCalendarText(url);
   if (!text.slice(0, 2048).includes("BEGIN:VCALENDAR")) throw new CalendarFetchError("not_ical", `Calendar "${label}" isn't an iCal calendar`);
   const events = parseCalendarEvents(label, url, text, from, to);
   if (calendarCache.size >= 50) calendarCache.delete(calendarCache.keys().next().value!);
-  calendarCache.set(url, { at: Date.now(), events });
+  calendarCache.set(cacheKey, { at: Date.now(), events });
   return events;
 }
 
@@ -384,22 +391,33 @@ export function parseCalendarEvents(label: string, url: string, text: string, fr
   return events;
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/** The app's month view: this month and the next two, with a week either side for the grid's edges. */
+export function appMonthsWindow(now = new Date()): { from: Date; to: Date } {
+  const firstOfMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+  const afterThird = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 3, 1);
+  return { from: new Date(firstOfMonth - 8 * DAY_MS), to: new Date(afterThird + 8 * DAY_MS) };
+}
+
 export async function getKioskCalendar(
   sources: Array<{ label: string; url: string }>,
   days = 14,
   waitMs = CALENDAR_WAIT_MS,
+  window: "screen" | "months" = "screen",
 ): Promise<{ events: KioskCalendarEvent[]; errors: string[]; pending: string[] }> {
   // Back to this week's Monday (up to 6 days, plus a day for time zones), so
   // the wall screen's week view shows the days already gone. Everything that
   // only cares about what's ahead (voice, Settings) filters by date itself.
-  const from = new Date(Date.now() - PAST_DAYS * 24 * 60 * 60_000);
-  const to = new Date(Date.now() + days * 24 * 60 * 60_000);
+  const months = window === "months" ? appMonthsWindow() : null;
+  const from = months?.from ?? new Date(Date.now() - PAST_DAYS * 24 * 60 * 60_000);
+  const to = months?.to ?? new Date(Date.now() + days * 24 * 60 * 60_000);
   const results: Array<PromiseSettledResult<KioskCalendarEvent[]> | undefined> = new Array(sources.length);
   // One calendar at a time, so a few big calendars never sit in memory together.
   // It keeps going after the wait below runs out, filling the cache for next time.
   const all = (async () => {
     for (const [index, source] of sources.entries()) {
-      results[index] = await fetchCalendarEvents(source.label, source.url, from, to)
+      results[index] = await fetchCalendarEvents(source.label, source.url, from, to, window)
         .then(value => ({ status: "fulfilled" as const, value }), reason => ({ status: "rejected" as const, reason }));
     }
   })();

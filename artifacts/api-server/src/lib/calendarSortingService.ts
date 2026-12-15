@@ -217,10 +217,14 @@ export async function getWallScreenCalendar(
   sources: CalendarSource[],
   days?: number,
   waitMs = CALENDAR_WAIT_MS,
+  // "months": the app's month view (appMonthsWindow), sorted and assigned from what's already
+  // known only, so the longer window never spends the household's daily AI calls.
+  window: "screen" | "months" = "screen",
 ): Promise<{ events: ScreenCalendarEvent[]; errors: string[]; pending: string[] }> {
   const started = Date.now();
+  const askAi = window === "screen";
   const [calendar, familyOnly, people, familyColor, seriesSettings] = await Promise.all([
-    getKioskCalendar(sources, days, waitMs),
+    getKioskCalendar(sources, days, waitMs, window),
     getFamilyOnly(householdId),
     householdPeople(householdId).catch(() => [] as HouseholdPerson[]),
     getFamilyColor(householdId).catch(() => THEME_FAMILY_COLORS[DEFAULT_THEME_ID]),
@@ -230,14 +234,14 @@ export async function getWallScreenCalendar(
   const remaining = () => waitMs - (Date.now() - started);
   // Stay inside the screen's overall wait where possible (PR #19: never sit on Loading).
   const sortWait = Math.max(250, Math.min(SCREEN_SORT_WAIT_MS, remaining()));
-  const sorted = await calendarSorter.sort(householdId, sources, calendar.events, sortWait)
+  const sorted = await calendarSorter.sort(householdId, sources, calendar.events, sortWait, askAi)
     .catch(() => calendar.events.map(event => ({ event, kind: "family" as EventKind, by: "unsorted" as SortedBy })));
   const shown = sorted.filter(result => !familyOnly || result.kind === "family");
 
   // Who each is for. Work events aren't sent to the AI (they fall back to names).
   const peopleWait = Math.max(250, Math.min(SCREEN_SORT_WAIT_MS, remaining()));
   const kindOf = new Map(shown.map(result => [result.event, result.kind]));
-  const assigned = await peopleAssigner.assign(householdId, people, shown.map(result => result.event), peopleWait, event => kindOf.get(event) === "family")
+  const assigned = await peopleAssigner.assign(householdId, people, shown.map(result => result.event), peopleWait, event => kindOf.get(event) === "family", askAi)
     .catch(() => shown.map(() => ({ memberIds: [] as number[], by: "none" as AssignedBy })));
 
   // "AJ" and "AJ Pettersen" show as one person until a parent merges them.

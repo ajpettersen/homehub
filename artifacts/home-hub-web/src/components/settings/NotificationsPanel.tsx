@@ -1,4 +1,5 @@
 import { Bell } from "lucide-react";
+import { Link } from "wouter";
 import { NotificationScheduleSection, WebNotificationsSection } from "@/components/settings/NotificationsSettings";
 import { AccordionSection } from "@/components/settings/SettingsShared";
 import { useQuery } from "@tanstack/react-query";
@@ -35,7 +36,7 @@ export function NotificationsPanel({ canManageNotificationSchedule }: { canManag
         </div>
         {workoutReminder.isSuccess && <div className="border-t border-border pt-5" data-testid="settings-workout-reminder">
           <h2 className="text-sm font-bold text-foreground">Your workouts</h2>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Just for you, off until you turn it on.</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Just for you, off until you turn it on. Workouts shows in the menu once you have one: <Link href="/workouts" className="font-bold text-primary hover:underline" data-testid="link-open-workouts">open Workouts</Link>.</p>
           <div className="mt-3">
             <WorkoutReminderSetting />
           </div>

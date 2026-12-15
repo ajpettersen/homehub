@@ -246,7 +246,7 @@ function StaySettings({ property, onChanged }: { property: RentalPropertySetting
       </div>
       <div>
         <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Every cleaning's checklist</p>
-        <p className="mb-2 text-xs text-muted-foreground">Things to check each time: restock coffee, swap linens, take out trash…</p>
+        <p className="mb-2 text-xs text-muted-foreground">Things to check each time: restock coffee, swap linens, take out trash… Your cleaner sees this list, so leave codes out of it.</p>
         {checklist.length > 0 && (
           <ul className="mb-2 flex flex-wrap gap-1.5">
             {checklist.map(item => (
