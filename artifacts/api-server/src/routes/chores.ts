@@ -18,6 +18,7 @@ import {
 import { KIDS_BY_AGE, awardChorePoints, occurrenceKeyFor, parseChorePoints } from "../lib/chorePoints";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { choresToReopen } from "../lib/choreRecurrence";
+import { choreNotStartedYet } from "../lib/kioskChores";
 
 const router = Router();
 
@@ -42,6 +43,7 @@ function formatChore(
 ) {
   const isOverdue =
     !chore.completedAt &&
+    !choreNotStartedYet(chore, today) &&
     chore.dueDate != null &&
     chore.dueDate < today;
 
@@ -55,6 +57,9 @@ function formatChore(
     propertyName,
     frequency: chore.frequency,
     dueDate: chore.dueDate ?? null,
+    startDate: chore.startDate ?? null,
+    /** Start date still to come: the list shows "Coming up · Starts Fri". */
+    notStarted: choreNotStartedYet(chore, today),
     completedAt: chore.completedAt?.toISOString() ?? null,
     completedBy: chore.completedBy ?? null,
     completionNote: chore.completionNote ?? null,
@@ -108,6 +113,21 @@ function parseDueDate(value: unknown): { ok: true; value: string | null | undefi
   const date = new Date(`${value}T12:00:00Z`);
   if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return { ok: false };
   return { ok: true, value };
+}
+
+/**
+ * A start date (migration 0126) with the due date it implies. A repeating
+ * chore's first occurrence is its start date, so a due date before it moves
+ * up to it (and no due date becomes it). A one-off's due date is a deadline,
+ * which can't be before it starts.
+ */
+function withStartDate(frequency: string, startDate: string | null, dueDate: string | null):
+  { ok: true; dueDate: string | null } | { ok: false; error: string } {
+  if (!startDate) return { ok: true, dueDate };
+  if (frequency === "once") {
+    return dueDate && dueDate < startDate ? { ok: false, error: "The deadline can't be before the start date" } : { ok: true, dueDate };
+  }
+  return { ok: true, dueDate: !dueDate || dueDate < startDate ? startDate : dueDate };
 }
 
 /** The household's kids, oldest first, for "everyone has to do it". */
@@ -277,7 +297,7 @@ router.post("/chores", async (req, res) => {
   try {
     const choreToday = requestToday(req.query.timezone) ?? dateInMaintenanceTimeZone("UTC");
     const scope = getApprovedHouseholdScope(res);
-    const { title, assigneeId, propertyId, frequency, dueDate, points, rewardCents, bundleItems, assignToAllKids, upForGrabs, grabLimit } = req.body;
+    const { title, assigneeId, propertyId, frequency, dueDate, startDate, points, rewardCents, bundleItems, assignToAllKids, upForGrabs, grabLimit } = req.body;
 
     // "Up for grabs": a bonus chore any kid can take at the wall screen. A
     // parent's call, like points: it has no one assigned until a kid takes it.
@@ -307,6 +327,21 @@ router.post("/chores", async (req, res) => {
     const parsedDue = parseDueDate(dueDate);
     if (!parsedDue.ok) {
       res.status(400).json({ error: "dueDate must be a date (YYYY-MM-DD)" });
+      return;
+    }
+    // A start date is a parent's call, like points: it decides when a chore can earn.
+    const parsedStart = parseDueDate(startDate);
+    if (!parsedStart.ok) {
+      res.status(400).json({ error: "startDate must be a date (YYYY-MM-DD)" });
+      return;
+    }
+    if (parsedStart.value && !isApprovedLinkedAdultScope(scope)) {
+      res.status(403).json({ error: "Only a parent can set when a chore starts" });
+      return;
+    }
+    const started = withStartDate(frequency, parsedStart.value ?? null, parsedDue.value ?? null);
+    if (!started.ok) {
+      res.status(400).json({ error: started.error });
       return;
     }
     const everyKid = assignToAllKids === true ? await householdChildIds(scope.householdId) : null;
@@ -368,7 +403,8 @@ router.post("/chores", async (req, res) => {
         assigneeId: kidId,
         propertyId: propertyIdNum,
         frequency,
-        dueDate: parsedDue.value ?? null,
+        dueDate: started.dueDate,
+        startDate: parsedStart.value ?? null,
         // Points are a parent's call: anyone else's new chore is worth 0
         // until a parent sets it, so nobody can mint their own points.
         points: isApprovedLinkedAdultScope(scope) ? parsedPoints.value ?? 10 : 0,
@@ -415,7 +451,7 @@ router.put("/chores/:id", async (req, res) => {
       res.status(404).json({ error: "Not found" });
       return;
     }
-    const { title, assigneeId, propertyId, frequency, dueDate, points, rewardCents, bundleItems, assignToAllKids, upForGrabs, grabLimit } = req.body;
+    const { title, assigneeId, propertyId, frequency, dueDate, startDate, points, rewardCents, bundleItems, assignToAllKids, upForGrabs, grabLimit } = req.body;
     const grab = upForGrabs === undefined ? null : parseGrabFields(upForGrabs, grabLimit);
     if (grab && !grab.ok) {
       res.status(400).json({ error: grab.error });
@@ -432,6 +468,11 @@ router.put("/chores/:id", async (req, res) => {
     }
     if (typeof title === "string" && !title.trim()) {
       res.status(400).json({ error: "title must not be empty" });
+      return;
+    }
+    const parsedStart = parseDueDate(startDate);
+    if (!parsedStart.ok) {
+      res.status(400).json({ error: "startDate must be a date (YYYY-MM-DD)" });
       return;
     }
 
@@ -453,6 +494,15 @@ router.put("/chores/:id", async (req, res) => {
       return;
     }
     const posting = grab?.ok ? grab.value.upForGrabs : existing.upForGrabs;
+    const resultingStart = parsedStart.value !== undefined ? parsedStart.value : existing.startDate;
+    const startedEdit = withStartDate(
+      frequency ?? existing.frequency, resultingStart,
+      parsedDue.value !== undefined ? parsedDue.value : existing.dueDate,
+    );
+    if (!startedEdit.ok) {
+      res.status(400).json({ error: startedEdit.error });
+      return;
+    }
     // Only a parent changes what a chore is worth, how often it comes back,
     // who earns it, or whether it's up for grabs (lib/choreEditRules.ts).
     if (!isApprovedLinkedAdultScope(scope)) {
@@ -545,7 +595,8 @@ router.put("/chores/:id", async (req, res) => {
         ...(grab?.ok && { upForGrabs: grab.value.upForGrabs, grabLimit: grab.value.grabLimit }),
         ...(propertyIdNum !== undefined && { propertyId: propertyIdNum }),
         ...(frequency !== undefined && { frequency }),
-        ...(parsedDue.value !== undefined && { dueDate: parsedDue.value }),
+        ...((parsedDue.value !== undefined || startedEdit.dueDate !== existing.dueDate) && { dueDate: startedEdit.dueDate }),
+        ...(parsedStart.value !== undefined && { startDate: parsedStart.value }),
         ...(parsedPoints.value !== undefined && { points: parsedPoints.value }),
         ...(paidFields.reward !== undefined && { rewardCents: paidFields.reward }),
         ...(paidFields.bundleItems !== undefined && { bundleItems: paidFields.bundleItems }),
@@ -575,6 +626,7 @@ router.put("/chores/:id", async (req, res) => {
             propertyId: saved.propertyId,
             frequency: saved.frequency,
             dueDate: saved.dueDate,
+            startDate: saved.startDate,
             points: saved.points,
             rewardCents: saved.rewardCents,
             bundleItems: saved.bundleItems,
@@ -747,8 +799,10 @@ export async function markChoreComplete(
   completedBy: string,
   note: string | null,
   actor: ActivityActor | "assignee" = "assignee",
+  /** The caller's local day, for a chore's start date. Unknown: the latest day anywhere (UTC+14), so it never refuses a chore that has started. */
+  today: string = dateInMaintenanceTimeZone("Pacific/Kiritimati"),
 ) {
-  const result = await completeChoreTx(id, scope, completedBy, note);
+  const result = await completeChoreTx(id, scope, completedBy, note, today);
   if (result.kind === "ok") {
     await recordActivity({
       householdId: scope.householdId,
@@ -764,13 +818,16 @@ export async function markChoreComplete(
   return result;
 }
 
-async function completeChoreTx(
+/** Exported for test:chore-points, which runs it inside a rolled-back transaction. */
+export async function completeChoreTx(
   id: number,
   scope: { householdId: number; propertyIds: number[] },
   completedBy: string,
   note: string | null,
+  today: string,
+  ex: Pick<typeof db, "transaction"> = db,
 ) {
-  return db.transaction(async tx => {
+  return ex.transaction(async tx => {
     const [existing] = await tx.select().from(choresTable).where(and(
       eq(choresTable.id, id),
       inArray(choresTable.propertyId, scope.propertyIds),
@@ -780,6 +837,10 @@ async function completeChoreTx(
     // first and checks off their own copy (lib/choreGrabs.ts).
     if (existing.upForGrabs) {
       return { kind: "conflict", error: "That one's up for grabs: take it on the wall screen first" } as const;
+    }
+    // A chore with a start date still to come isn't anyone's job yet (migration 0126).
+    if (choreNotStartedYet(existing, today)) {
+      return { kind: "conflict", error: "That chore hasn't started yet" } as const;
     }
     if (existing.rewardCents > 0 && existing.status === "approved") {
       return { kind: "conflict", error: "Paid chore reward has already been approved" } as const;
@@ -825,7 +886,7 @@ router.post("/chores/:id/complete", async (req, res) => {
     }
     const { completedBy, note } = req.body;
 
-    const result = await markChoreComplete(id, scope, completedBy ?? "Family", note ?? null, await actorForAccount(scope.householdId, scope.clerkId));
+    const result = await markChoreComplete(id, scope, completedBy ?? "Family", note ?? null, await actorForAccount(scope.householdId, scope.clerkId), choreToday);
     if (result.kind === "missing") {
       res.status(404).json({ error: "Not found" });
       return;

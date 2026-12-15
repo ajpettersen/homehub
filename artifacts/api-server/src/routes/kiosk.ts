@@ -270,7 +270,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       })))
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load kids' routines"); return []; });
     // Bonus chores a kid can take (lib/choreGrabs.ts).
-    const upForGrabs = openPostings(scope.propertyIds)
+    const upForGrabs = openPostings(scope.propertyIds, today)
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load up-for-grabs chores"); return []; });
     // Chores' and rewards' pictures (lib/kidPictures.ts): a parent's pick, else guessed from the title.
     const pictures = loadPictureChoices(db, scope.householdId)
@@ -528,7 +528,10 @@ router.post("/kiosk/chores/:id/complete", requireKioskPairing, async (req, res) 
       res.status(404).json({ error: "That chore is already done or gone." });
       return;
     }
-    const result = await markChoreComplete(id, scope, chore.assigneeName ?? "Wall screen", null);
+    // The screen's own day, for a chore's start date (else the latest day anywhere).
+    const choreZone = resolveMaintenanceTimeZone(req.query.timezone);
+    const result = await markChoreComplete(id, scope, chore.assigneeName ?? "Wall screen", null, "assignee",
+      choreZone ? dateInMaintenanceTimeZone(choreZone) : undefined);
     if (result.kind === "missing") {
       res.status(404).json({ error: "That chore is already done or gone." });
       return;

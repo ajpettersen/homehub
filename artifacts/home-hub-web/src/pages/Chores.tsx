@@ -27,7 +27,7 @@ import { TabSection } from "@/components/settings/TabSection";
 import { Link, useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
 import { KidsPoints } from "@/components/kids/KidsPoints";
-import { addDays, isToday, parseISO } from "date-fns";
+import { addDays, differenceInCalendarDays, isToday, parseISO } from "date-fns";
 import { formatDateOnly, getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { PersonAvatar } from "@/components/PersonAvatar";
 
@@ -48,6 +48,17 @@ const FREQUENCIES: { value: Frequency; label: string }[] = [
 // tomorrow during US evenings; compare against the viewer's local day instead.
 function isChoreOverdue(chore: { completedAt?: string | null; dueDate?: string | null }): boolean {
   return !chore.completedAt && !!chore.dueDate && chore.dueDate < getLocalDateOnly();
+}
+
+/** A start date still to come, by the viewer's own day (migration 0126). */
+function choreNotStarted(chore: { startDate?: string | null }): boolean {
+  return !!chore.startDate && chore.startDate > getLocalDateOnly();
+}
+
+/** "Starts Fri" within the week, else "Starts Jan 9". */
+function startsLabel(startDate: string): string {
+  const days = differenceInCalendarDays(parseISO(startDate), new Date());
+  return `Starts ${formatDateOnly(startDate, days < 7 ? "EEE" : "MMM d")}`;
 }
 
 function formatMoney(cents: number) {
@@ -88,7 +99,8 @@ function ChoreCard({
   const [pickedDate, setPickedDate] = useState(chore.dueDate ?? getLocalDateOnly());
   const isDone = chore.status === "approved";
   const isPending = chore.status === "pending";
-  const overdue = chore.status === "open" && isChoreOverdue(chore);
+  const notStarted = chore.status === "open" && !chore.completedAt && choreNotStarted(chore);
+  const overdue = chore.status === "open" && !notStarted && isChoreOverdue(chore);
   const dueToday = chore.status === "open" && chore.dueDate && isToday(parseISO(chore.dueDate));
   const hasReward = chore.rewardCents > 0;
   const [editingPoints, setEditingPoints] = useState(false);
@@ -139,7 +151,13 @@ function ChoreCard({
               <Gift className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
             </div>
           )}
-          {!chore.upForGrabs && !isDone && !isPending && (
+          {notStarted && !chore.upForGrabs && (
+            // Not anyone's job yet: nothing to check off until it starts.
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 border-dashed border-muted-foreground/30 flex items-center justify-center text-muted-foreground" title="Coming up">
+              <CalendarClock className="w-4 h-4" aria-hidden="true" />
+            </div>
+          )}
+          {!chore.upForGrabs && !notStarted && !isDone && !isPending && (
             <button
               onClick={onComplete}
               disabled={updating}
@@ -206,7 +224,13 @@ function ChoreCard({
 
           <div className="flex flex-wrap items-center gap-3 mt-1.5 text-sm text-muted-foreground font-medium">
             <span className="bg-muted px-2 py-0.5 rounded-md text-xs">{FREQUENCIES.find(f => f.value === chore.frequency)?.label ?? chore.frequency}</span>
-            {chore.dueDate && (
+            {notStarted && chore.startDate && (
+              <span className="flex items-center gap-1.5">
+                <CalendarClock className="w-3.5 h-3.5" />
+                Coming up · {startsLabel(chore.startDate)}
+              </span>
+            )}
+            {chore.dueDate && !(notStarted && chore.frequency !== "once") && (
               <span className={`flex items-center gap-1.5 ${overdue ? "text-destructive font-bold" : dueToday ? "text-accent-foreground font-bold" : ""}`}>
                 <CalendarClock className="w-3.5 h-3.5" />
                 {overdue
@@ -403,6 +427,7 @@ function ChoreForm({
   const [assigneeId, setAssigneeId] = useState(initial?.upForGrabs ? UP_FOR_GRABS : initial?.assigneeId ?? presetAssigneeId ?? "");
   const [grabLimit, setGrabLimit] = useState(initial?.grabLimit ?? 1);
   const [dueDate, setDueDate] = useState(initial?.dueDate ?? "");
+  const [startDate, setStartDate] = useState(initial?.startDate ?? "");
   const [rewardAmount, setRewardAmount] = useState(initial && initial.rewardCents > 0 ? (initial.rewardCents / 100).toFixed(2) : "");
   const [pointsAmount, setPointsAmount] = useState(String(initial?.points ?? 10));
   const [bundleItems, setBundleItems] = useState<string[]>(initial?.bundleItems ?? []);
@@ -453,6 +478,10 @@ function ChoreForm({
       setFormError("Pick the day it's due.");
       return;
     }
+    if (frequency === "once" && startDate && dueDate && dueDate < startDate) {
+      setFormError("The due day can't be before it starts.");
+      return;
+    }
 
     onSubmit({
       title: title.trim(),
@@ -464,6 +493,8 @@ function ChoreForm({
           ? { assignToAllKids: true }
           : { assigneeId: assigneeId || null, ...(initial?.upForGrabs ? { upForGrabs: false } : {}) }),
       dueDate: dueDate || null,
+      // When it starts is a parent's call (the server checks too).
+      ...(isParent ? { startDate: startDate || null } : {}),
       // Only a parent sets what a chore is worth; others leave it as it was.
       ...(isParent || !editing ? { points: Math.min(1000, Math.max(0, Math.round(Number(pointsAmount) || 0))) } : {}),
       rewardCents,
@@ -652,6 +683,35 @@ function ChoreForm({
                 : "Without a date it's on the list every day until it's checked off."}
             </p>
           </div>
+
+          {/* Start date: parents only; a chore stays off the wall screen until then */}
+          {isParent ? (
+            <div>
+              <label htmlFor="chore-starts" className={fieldLabel}>Starts (optional)</label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="chore-starts"
+                  type="date"
+                  value={startDate}
+                  min={editing ? undefined : getLocalDateOnly()}
+                  onChange={e => setStartDate(e.target.value)}
+                  className={`${fieldInput} sm:max-w-[14rem]`}
+                />
+                {startDate && (
+                  <button type="button" onClick={() => setStartDate("")} className="min-h-11 px-3 rounded-xl text-sm font-bold text-muted-foreground hover:bg-muted">
+                    Clear
+                  </button>
+                )}
+              </div>
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                {startDate
+                  ? "Not on the wall screen and can't be checked off until then."
+                  : "Leave empty to start now."}
+              </p>
+            </div>
+          ) : initial?.startDate && choreNotStarted(initial) ? (
+            <p className="text-sm text-muted-foreground">{startsLabel(initial.startDate)}. Only a parent changes when it starts.</p>
+          ) : null}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
           {/* Points */}

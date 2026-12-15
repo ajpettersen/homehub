@@ -411,7 +411,7 @@ export default function Kiosk() {
   const completeChore = useCallback(async (chore: KioskChore): Promise<string | null> => {
     const index = state.kind === "ready" ? Math.max(0, state.summary.chores.findIndex(item => item.id === chore.id)) : 0;
     try {
-      const response = await fetch(`/api/kiosk/chores/${encodeURIComponent(chore.id)}/complete`, { method: "POST" });
+      const response = await fetch(`/api/kiosk/chores/${encodeURIComponent(chore.id)}/complete?timezone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}`, { method: "POST" });
       const body = await response.json().catch(() => null) as { error?: string; undoMs?: number } | null;
       if (!response.ok) {
         await load();

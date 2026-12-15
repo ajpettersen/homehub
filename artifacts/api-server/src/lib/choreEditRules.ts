@@ -17,9 +17,11 @@ export interface ChoreForEditCheck {
   assigneeId: number | null;
   upForGrabs: boolean;
   grabLimit: number | null;
+  /** Migration 0126; absent in older callers means none. */
+  startDate?: string | null;
 }
 
-export type ParentOnlyField = "frequency" | "points" | "reward" | "assignee" | "upForGrabs";
+export type ParentOnlyField = "frequency" | "points" | "reward" | "assignee" | "upForGrabs" | "startDate";
 
 export function parentOnlyChange(existing: ChoreForEditCheck, body: Record<string, unknown>): ParentOnlyField | null {
   if (body.frequency !== undefined && body.frequency !== existing.frequency) return "frequency";
@@ -34,6 +36,8 @@ export function parentOnlyChange(existing: ChoreForEditCheck, body: Record<strin
   if (body.assigneeId !== undefined && !(body.upForGrabs === true && existing.upForGrabs)
     && String(body.assigneeId ?? "") !== String(existing.assigneeId ?? "")) return "assignee";
   if (body.upForGrabs !== undefined && body.upForGrabs !== existing.upForGrabs) return "upForGrabs";
+  // When a chore starts decides when it can earn (and a due date before it moves up to it).
+  if (body.startDate !== undefined && (body.startDate || null) !== (existing.startDate ?? null)) return "startDate";
   if (body.grabLimit !== undefined && body.grabLimit !== null && body.grabLimit !== ""
     && Number(body.grabLimit) !== (existing.grabLimit ?? 1)) return "upForGrabs";
   return null;
@@ -45,4 +49,5 @@ export const PARENT_ONLY_MESSAGE: Record<ParentOnlyField, string> = {
   reward: "Only a parent can change a chore's reward",
   assignee: "Only a parent can change who a chore is for",
   upForGrabs: "Only a parent can change a chore's up-for-grabs settings",
+  startDate: "Only a parent can change when a chore starts",
 };

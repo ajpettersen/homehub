@@ -577,7 +577,7 @@ async function completeChore(action: Extract<VoiceAction, { type: "chore.complet
   if (chore.status === "pending") {
     return { ok: false as const, reply: `${chore.title} is already waiting for a parent to approve it.` };
   }
-  const result = await markChoreComplete(chore.id, scope, chore.assigneeName ?? "Wall screen", null);
+  const result = await markChoreComplete(chore.id, scope, chore.assigneeName ?? "Wall screen", null, "assignee", today);
   if (result.kind === "missing") return { ok: false as const, reply: `${chore.title} is already done.` };
   if (result.kind === "conflict") {
     return {

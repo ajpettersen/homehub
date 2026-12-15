@@ -11,6 +11,7 @@
  */
 import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import { choresTable, db, familyMembersTable } from "@workspace/db";
+import { choreNotStartedYet, choreStartedBy } from "./kioskChores";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -48,8 +49,8 @@ export async function grabsFor(ex: Executor, postingIds: number[]): Promise<Map<
 
 export interface ScreenPosting { id: string; title: string; points: number; paid: boolean; spotsLeft: number; takenBy: string[] }
 
-/** Postings with a spot left, for the wall screen. Newest last. */
-export async function openPostings(propertyIds: number[], ex: Executor = db): Promise<ScreenPosting[]> {
+/** Postings with a spot left, for the wall screen. Newest last. A posting with a start date still to come isn't listed. */
+export async function openPostings(propertyIds: number[], today: string, ex: Executor = db): Promise<ScreenPosting[]> {
   if (!propertyIds.length) return [];
   // Full postings are left out in SQL, before the limit, so old full ones
   // can never crowd new ones off the screen. Every copy counts, the same as
@@ -62,6 +63,7 @@ export async function openPostings(propertyIds: number[], ex: Executor = db): Pr
     inArray(choresTable.propertyId, propertyIds),
     eq(choresTable.upForGrabs, true),
     isNull(choresTable.completedAt),
+    choreStartedBy(today),
     sql`${copies} < coalesce(${choresTable.grabLimit}, 1)`,
   )).orderBy(choresTable.createdAt, choresTable.id).limit(30);
   const taken = await grabsFor(ex, postings.map(posting => posting.id));
@@ -95,7 +97,8 @@ export async function grabChore(args: {
       eq(choresTable.upForGrabs, true),
       isNull(choresTable.completedAt),
     )).limit(1).for("update");
-    if (!posting) return { kind: "missing" } as const;
+    // Not open yet: as if it weren't there (the screen doesn't list it).
+    if (!posting || choreNotStartedYet(posting, args.today)) return { kind: "missing" } as const;
     const [kid] = await tx.select({ id: familyMembersTable.id }).from(familyMembersTable).where(and(
       eq(familyMembersTable.id, args.memberId),
       eq(familyMembersTable.householdId, args.householdId),

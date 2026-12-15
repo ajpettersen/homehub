@@ -4310,6 +4310,14 @@ components:
           type: string
           format: date
           nullable: true
+        startDate:
+          type: string
+          format: date
+          nullable: true
+          description: Not on the wall screen, read out or checked off before this day (migration 0126).
+        notStarted:
+          type: boolean
+          description: The start date is still to come.
         completedAt:
           type: string
           format: date-time
@@ -4377,6 +4385,11 @@ components:
           type: string
           format: date
           nullable: true
+        startDate:
+          type: string
+          format: date
+          nullable: true
+          description: Parent only. Not on the wall screen, read out or checked off before this day; a repeating chore's first occurrence is this day.
         points:
           type: integer
         rewardCents:
@@ -4421,6 +4434,11 @@ components:
           type: string
           format: date
           nullable: true
+        startDate:
+          type: string
+          format: date
+          nullable: true
+          description: Parent only. Not on the wall screen, read out or checked off before this day; a repeating chore's first occurrence is this day.
         points:
           type: integer
         rewardCents:
