@@ -59,7 +59,11 @@
     "test:calendar-month": "node ./test/calendar-month.test.mjs",
     "test:start-here": "node ./test/start-here.test.mjs",
     "test:today-line": "node ./test/today-line.test.mjs",
-    "test:family-dates": "node ./test/family-dates.test.mjs"
+    "test:family-dates": "node ./test/family-dates.test.mjs",
+    "test:shopping-lists": "node ./test/shopping-lists.test.mjs",
+    "test:point-history-view": "node ./test/point-history-view.test.mjs",
+    "test:main-home": "node ./test/main-home.test.mjs",
+    "test:calendar-event-details": "node ./test/calendar-event-details.test.mjs"
   },
   "devDependencies": {
     "@hookform/resolvers": "^3.10.0",

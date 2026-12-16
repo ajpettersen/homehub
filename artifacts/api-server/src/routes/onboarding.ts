@@ -16,7 +16,7 @@ const router = Router();
 
 const VALID_MEMBER_ROLES = ["child", "pet"];
 const VALID_CHORE_FREQUENCIES = ["daily", "weekly", "biweekly", "monthly", "custom"];
-const VALID_MAINTENANCE_CATEGORIES = ["filter", "water", "seasonal", "appliance", "yard", "other", "cleaning"];
+const VALID_MAINTENANCE_CATEGORIES = ["filter", "water", "seasonal", "appliance", "yard", "other", "cleaning", "vehicle"];
 const VALID_PROPERTY_TYPES = ["house", "cabin"];
 const MAX_ITEMS = 25;
 

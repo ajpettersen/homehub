@@ -21,6 +21,8 @@ import { GroceryRequests } from "@/components/kitchen/GroceryRequests";
 import { ANY_STORE, StoreTabs, type StoreTab, type StoreTabInfo } from "@/components/grocery/StoreTabs";
 import { GroceryEstimateCard } from "@/components/grocery/GroceryEstimateCard";
 import { scrollToTabSection } from "@/components/settings/TabSection";
+import { useSearch } from "wouter";
+import { mainShoppingList, openCount, otherListsWithItems, shoppingListLabel } from "@/lib/shoppingLists";
 
 // The Kitchen page's Shopping List tab (moved out of pages/Kitchen.tsx unchanged).
 
@@ -74,7 +76,11 @@ export function GrocerySection({ propertyId, meals, recipes, inventory }: { prop
   const hasAttemptedCreate = useRef(false);
 
   const propertyLists = lists?.filter(list => String(list.propertyId) === String(propertyId)) ?? [];
-  const mainList = propertyLists[0];
+  // An Activity link names the list its items went to (`?list=`); otherwise
+  // the main home's list. Every list stays one tap away below.
+  const wantedFromLink = new URLSearchParams(useSearch()).get("list");
+  const [picked, setPicked] = useState<string | null>(null);
+  const mainList = mainShoppingList(lists, propertyId, picked ?? wantedFromLink);
 
   // Auto-create a "Weekly Shopping" list if none exist
   React.useEffect(() => {
@@ -103,10 +109,43 @@ export function GrocerySection({ propertyId, meals, recipes, inventory }: { prop
     );
   }
 
+  const allLists = lists ?? [];
+  const elsewhere = otherListsWithItems(allLists, mainList.id);
   return (
     <>
       <GroceryRequests listId={String(mainList.id)} listName={mainList.name} />
-      <GroceryListDetail list={mainList} meals={meals} recipes={recipes} inventory={inventory} />
+      {allLists.length > 1 && (
+        <div className="mb-4" role="group" aria-label="Shopping lists">
+          <div className="flex flex-wrap gap-1.5">
+            {allLists.map(list => {
+              const selected = list.id === mainList.id;
+              const open = openCount(list);
+              return (
+                <button
+                  key={list.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setPicked(list.id)}
+                  data-testid={`shopping-list-${list.id}`}
+                  className={`inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border px-3.5 text-sm font-semibold transition-colors ${selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-foreground hover:bg-muted"}`}
+                >
+                  <span className="truncate">{shoppingListLabel(list, allLists)}</span>
+                  <span className={`rounded-md px-1.5 text-xs tabular-nums ${selected ? "bg-primary-foreground/20" : "bg-muted text-muted-foreground"}`} aria-label={`${open} to buy`}>{open}</span>
+                </button>
+              );
+            })}
+          </div>
+          {openCount(mainList) === 0 && elsewhere.length > 0 && (
+            <p className="mt-2 text-sm text-muted-foreground" role="status">
+              Nothing to buy on {mainList.name}.{" "}
+              <button type="button" onClick={() => setPicked(elsewhere[0].id)} className="min-h-9 font-semibold text-primary hover:underline">
+                {openCount(elsewhere[0])} {openCount(elsewhere[0]) === 1 ? "item is" : "items are"} on {shoppingListLabel(elsewhere[0], allLists)}
+              </button>
+            </p>
+          )}
+        </div>
+      )}
+      <GroceryListDetail key={mainList.id} list={mainList} meals={meals} recipes={recipes} inventory={inventory} />
     </>
   );
 }

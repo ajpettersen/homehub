@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { splitPointHistory } from "@/lib/pointHistoryView";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetPoints, getGetPointsQueryKey,
@@ -240,48 +241,70 @@ function PointValue({ centsPerPoint, onSaved }: { centsPerPoint: number | null; 
 function History({ memberId, isParent, onTakeBack }: { memberId: string; isParent: boolean; onTakeBack: (id: string, description: string, points: number) => void }) {
   const { data, isLoading, isError } = useGetPointHistory(memberId, { query: { queryKey: getGetPointHistoryQueryKey(memberId) } });
   const [showAll, setShowAll] = useState(false);
+  const [showTesting, setShowTesting] = useState(false);
   if (isLoading) return <div className="mt-4 h-16 rounded-xl hh-bone" />;
   if (isError) return <p className="mt-4 border-t border-border pt-3 text-sm text-destructive">Couldn't load history.</p>;
   if (!data?.length) return <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">No stars yet. Checking off chores earns them.</p>;
-  const rows = showAll ? data : data.slice(0, 5);
-  const anyTakeBack = isParent && rows.some(row => row.canTakeBack);
+  // Testing ("Test", then "Back to normal") is folded away, never deleted.
+  const { shown, testing, testingNet } = splitPointHistory(data);
+  const rows = showAll ? shown : shown.slice(0, 5);
+  const anyTakeBack = isParent && [...rows, ...(showTesting ? testing : [])].some(row => row.canTakeBack);
+  const renderRow = (row: typeof data[number], test = false) => (
+    <li key={row.id} className={`flex items-center justify-between gap-3 py-2.5 ${test ? "opacity-70" : ""}`}>
+      <div className="min-w-0">
+        <p className={`text-sm font-semibold truncate ${row.type === "chore_undo" || test ? "text-muted-foreground" : "text-foreground"}`}>
+          {row.type === "reward" ? `Reward: ${row.description}` : row.type === "chore_undo" ? `Taken back: ${row.description}` : row.description}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {new Date(row.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+          {row.type === "adjustment" ? " · by a parent" : row.type === "wallet" ? " · to wallet" : ""}
+          {test ? " · testing" : ""}
+        </p>
+      </div>
+      <div className="flex items-center gap-1 shrink-0">
+        <span className={`text-sm font-bold tabular-nums ${row.points < 0 ? "text-destructive" : "text-green-600 dark:text-green-500"}`}>
+          {row.points > 0 ? "+" : "−"}{Math.abs(row.points).toLocaleString()}
+        </span>
+        {isParent && row.canTakeBack && (
+          <button
+            onClick={() => onTakeBack(row.id, row.description, row.points)}
+            className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            aria-label={`Take back stars for ${row.description}`}
+            title="Take back"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+        )}
+        {anyTakeBack && !row.canTakeBack && <span className="w-11 shrink-0" aria-hidden="true" />}
+      </div>
+    </li>
+  );
   return (
     <>
-      <ul className="mt-4 divide-y divide-border border-t border-border">
-        {rows.map(row => (
-          <li key={row.id} className="flex items-center justify-between gap-3 py-2.5">
-            <div className="min-w-0">
-              <p className={`text-sm font-semibold truncate ${row.type === "chore_undo" ? "text-muted-foreground" : "text-foreground"}`}>
-                {row.type === "reward" ? `Reward: ${row.description}` : row.type === "chore_undo" ? `Taken back: ${row.description}` : row.description}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {new Date(row.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                {row.type === "adjustment" ? " · by a parent" : row.type === "wallet" ? " · to wallet" : ""}
-              </p>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <span className={`text-sm font-bold tabular-nums ${row.points < 0 ? "text-destructive" : "text-green-600 dark:text-green-500"}`}>
-                {row.points > 0 ? "+" : "−"}{Math.abs(row.points).toLocaleString()}
-              </span>
-              {isParent && row.canTakeBack && (
-                <button
-                  onClick={() => onTakeBack(row.id, row.description, row.points)}
-                  className="w-11 h-11 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                  aria-label={`Take back stars for ${row.description}`}
-                  title="Take back"
-                >
-                  <Undo2 className="w-4 h-4" />
-                </button>
-              )}
-              {anyTakeBack && !row.canTakeBack && <span className="w-11 shrink-0" aria-hidden="true" />}
-            </div>
-          </li>
-        ))}
-      </ul>
-      {data.length > 5 && (
+      {shown.length === 0 ? (
+        <p className="mt-4 border-t border-border pt-3 text-sm text-muted-foreground">No stars yet. Checking off chores earns them.</p>
+      ) : (
+        <ul className="mt-4 divide-y divide-border border-t border-border">
+          {rows.map(item => renderRow(item))}
+        </ul>
+      )}
+      {shown.length > 5 && (
         <button onClick={() => setShowAll(v => !v)} className="mt-1 min-h-11 text-sm font-bold text-primary hover:underline">
-          {showAll ? "Show less" : `Show all ${data.length}`}
+          {showAll ? "Show less" : `Show all ${shown.length}`}
         </button>
+      )}
+      {testing.length > 0 && (
+        <div className="mt-1">
+          <button
+            onClick={() => setShowTesting(v => !v)}
+            aria-expanded={showTesting}
+            className="min-h-11 text-left text-xs font-semibold text-muted-foreground hover:text-foreground hover:underline"
+          >
+            {showTesting ? "Hide testing" : `${testing.length} testing ${testing.length === 1 ? "entry" : "entries"} hidden`}
+            {testingNet !== 0 ? ` (${testingNet > 0 ? "+" : "−"}${Math.abs(testingNet).toLocaleString()} in the total)` : ""}
+          </button>
+          {showTesting && <ul className="divide-y divide-border border-t border-border">{testing.map(item => renderRow(item, true))}</ul>}
+        </div>
       )}
     </>
   );

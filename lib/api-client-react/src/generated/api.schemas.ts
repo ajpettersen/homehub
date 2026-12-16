@@ -35,6 +35,7 @@ export const MaintenanceRecommendationCategory = {
   yard: 'yard',
   other: 'other',
   cleaning: 'cleaning',
+  vehicle: 'vehicle',
 } as const;
 
 export interface MaintenanceRecommendation {
@@ -739,6 +740,7 @@ export const MaintenanceTaskCategory = {
   yard: 'yard',
   other: 'other',
   cleaning: 'cleaning',
+  vehicle: 'vehicle',
 } as const;
 
 export type MaintenanceTaskScheduleType = typeof MaintenanceTaskScheduleType[keyof typeof MaintenanceTaskScheduleType];
@@ -1114,6 +1116,7 @@ export const OnboardingMaintenanceInputCategory = {
   yard: 'yard',
   other: 'other',
   cleaning: 'cleaning',
+  vehicle: 'vehicle',
 } as const;
 
 export interface OnboardingMaintenanceInput {
@@ -2094,6 +2097,7 @@ export const CreateMaintenanceTaskInputCategory = {
   yard: 'yard',
   other: 'other',
   cleaning: 'cleaning',
+  vehicle: 'vehicle',
 } as const;
 
 export type CreateMaintenanceTaskInputScheduleType = typeof CreateMaintenanceTaskInputScheduleType[keyof typeof CreateMaintenanceTaskInputScheduleType];
@@ -2131,6 +2135,7 @@ export const UpdateMaintenanceTaskInputCategory = {
   yard: 'yard',
   other: 'other',
   cleaning: 'cleaning',
+  vehicle: 'vehicle',
 } as const;
 
 export type UpdateMaintenanceTaskInputScheduleType = typeof UpdateMaintenanceTaskInputScheduleType[keyof typeof UpdateMaintenanceTaskInputScheduleType];

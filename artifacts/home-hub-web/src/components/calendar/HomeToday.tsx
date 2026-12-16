@@ -7,6 +7,7 @@ import { getLocalDateOnly, getResolvedTimeZone } from "@/lib/dateOnly";
 import { todayLineParts, type TodayLineData } from "@/lib/todayLine";
 import { barsOn, layoutWeek, mondayOf, weekdayLong } from "./week";
 import { BarPill, EventRow, useAppCalendar, useNow } from "./AppWeek";
+import { EventDetailsProvider } from "./EventDetails";
 
 /**
  * Home's "Today": the family calendar's events for today only (owner,
@@ -26,6 +27,7 @@ export function HomeToday({ className = "" }: { className?: string }) {
   const bars = index < 0 ? [] : barsOn(week, index);
   const events = index < 0 ? [] : week.timed[index];
   return (
+    <EventDetailsProvider>
     <section className={`space-y-2 ${className}`} aria-labelledby="home-today-heading">
       <div className="flex items-center gap-2">
         <h2 id="home-today-heading" className="flex items-baseline gap-2 text-lg font-semibold text-foreground">
@@ -51,6 +53,7 @@ export function HomeToday({ className = "" }: { className?: string }) {
         {bars.length === 0 && events.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">Nothing on the calendar today.</p>}
       </div>
     </section>
+    </EventDetailsProvider>
   );
 }
 

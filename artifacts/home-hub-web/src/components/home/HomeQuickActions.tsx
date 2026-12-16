@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { mainHome } from "@/lib/mainHome";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { CheckSquare, ListPlus, ShoppingCart, X } from "lucide-react";
@@ -6,7 +7,9 @@ import { SitterButton, SitterError, useSitterSwitch } from "@/components/home/Ho
 import {
   getGetGroceryItemsQueryKey, getGetGroceryListsQueryKey, getGetTodoItemsQueryKey, getGetTodoListsQueryKey,
   useAddGroceryItem, useAddTodoItem, useCreateTodoList, useGetGroceryLists, useGetTodoLists,
+  useGetProperties, getGetPropertiesQueryKey,
 } from "@workspace/api-client-react";
+import { mainShoppingList, shoppingListLabel } from "@/lib/shoppingLists";
 
 type Action = "grocery" | "todo" | "list";
 interface Done { text: string; href: string }
@@ -143,6 +146,7 @@ function QuickForm({ label, placeholder, busy, error, lists, listId, setListId, 
 function GroceryForm({ onClose, onDone }: FormProps) {
   const queryClient = useQueryClient();
   const { data: lists, isLoading } = useGetGroceryLists({ query: { queryKey: getGetGroceryListsQueryKey() } });
+  const { data: properties } = useGetProperties({ query: { queryKey: getGetPropertiesQueryKey() } });
   const add = useAddGroceryItem();
   const [picked, setPicked] = useState("");
   const [error, setError] = useState("");
@@ -154,14 +158,17 @@ function GroceryForm({ onClose, onDone }: FormProps) {
       </EmptyLine>
     );
   }
-  const list = lists.find(item => item.id === picked) ?? lists[0];
+  // The same list Kitchen → Shopping opens on, so a quick add is found there.
+  const home = mainHome(properties);
+  const list = mainShoppingList(lists, home?.id, picked) ?? lists[0];
+  const named = lists.map(item => ({ id: item.id, name: shoppingListLabel(item, lists) }));
   return (
     <QuickForm
       label="Grocery item"
       placeholder="Milk, eggs, bananas…"
       busy={add.isPending}
       error={error}
-      lists={lists}
+      lists={named}
       listId={list.id}
       setListId={setPicked}
       onClose={onClose}
@@ -172,7 +179,7 @@ function GroceryForm({ onClose, onDone }: FormProps) {
           await add.mutateAsync({ id: list.id, data: { name } });
           void queryClient.invalidateQueries({ queryKey: getGetGroceryItemsQueryKey(list.id) });
           void queryClient.invalidateQueries({ queryKey: getGetGroceryListsQueryKey() });
-          onDone({ text: `Added “${name}” to ${list.name}.`, href: "/meals?view=shopping" });
+          onDone({ text: `Added “${name}” to ${list.name}.`, href: `/meals?view=shopping&list=${encodeURIComponent(list.id)}` });
           return true;
         } catch {
           setError("Couldn’t add that. Try again.");

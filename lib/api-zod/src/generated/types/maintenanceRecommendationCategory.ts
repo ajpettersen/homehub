@@ -17,4 +17,5 @@ export const MaintenanceRecommendationCategory = {
   yard: 'yard',
   other: 'other',
   cleaning: 'cleaning',
+  vehicle: 'vehicle',
 } as const;

@@ -11,6 +11,8 @@ import {
   contentKey,
   createPeopleAssigner,
   mergeDuplicates,
+  looseTitle,
+  sameEventTitle,
   peopleByName,
   seriesKey,
   type EventDetails,
@@ -246,6 +248,22 @@ const limitsOf = (perDay: number) => [{ limiter: new SlidingWindowLimiter(perDay
     { ...base, id: "c", title: "Show", calendar: "Three", kind: "family" as const, people: [5], peopleBy: "name" as const },
   ]);
   assert.deepEqual(chosen[0].people, []);
+  // The same breakfast typed a little differently on two calendars is one event.
+  assert.equal(looseTitle("PTO Breakfast! 🥞"), "pto breakfast");
+  assert.equal(looseTitle("Café night"), "cafe night");
+  assert.equal(sameEventTitle("PTO Breakfast", "pto breakfast 🥞"), true);
+  assert.equal(sameEventTitle("PTO Breakfast", "PTO Breakfast - Oak Ridge"), true, "one is the other plus more");
+  assert.equal(sameEventTitle("Swim", "Swim lessons"), false, "a short one-word title doesn't swallow others");
+  assert.equal(sameEventTitle("PTO Breakfast", "PTO Breakfast Club meeting planning"), true);
+  assert.equal(sameEventTitle("Hockey", "Hockeyfest"), false, "whole words only");
+  const pto = mergeDuplicates([
+    { ...base, id: "a", title: "PTO Breakfast", calendar: "School", kind: "family" as const, people: [] },
+    { ...base, id: "b", title: "PTO breakfast 🥞", calendar: "Emily", kind: "family" as const, people: [2] },
+    { ...base, id: "c", title: "PTO Breakfast", start: "2026-12-15T23:00:00.000Z", calendar: "Emily", kind: "family" as const, people: [] },
+  ]);
+  assert.deepEqual(pto.map(item => item.id), ["a", "c"], "same start merges; another time doesn't");
+  assert.deepEqual(pto[0].calendars, ["School", "Emily"]);
+  assert.equal(pto[0].title, "PTO Breakfast", "the first copy's title");
 }
 
 // The whole family, and calendars named after people.

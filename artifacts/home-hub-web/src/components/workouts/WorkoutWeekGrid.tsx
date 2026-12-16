@@ -110,7 +110,10 @@ export function WorkoutWeekGrid({
   busyId,
   onSelect,
   onToggleDone,
+  status = "ready",
 }: {
+  /** Until the week's sessions are in, no day says "Rest". */
+  status?: "ready" | "loading" | "error";
   weekStart: string;
   today: string | null;
   sessions: Workout[];
@@ -140,7 +143,7 @@ export function WorkoutWeekGrid({
           )}
         </div>
       )}
-      <div className="grid grid-cols-1 gap-2 lg:grid-cols-7" role="list" aria-label="This week's workouts">
+      <div className="grid grid-cols-1 gap-2 lg:grid-cols-7" role="list" aria-label="This week's workouts" aria-busy={status === "loading"}>
         {days.map(date => {
           const daySessions = sessions.filter(session => (session.scheduledDate || session.workoutDate) === date);
           const isToday = date === today;
@@ -160,7 +163,9 @@ export function WorkoutWeekGrid({
                 {isToday && <span className="hidden text-[10px] font-bold uppercase text-primary lg:inline">Today</span>}
               </div>
               <div className="min-w-0 flex-1 space-y-1.5">
-                {daySessions.length ? daySessions.map(session => (
+                {status === "loading" ? (
+                  <span className="block h-9 rounded-xl hh-bone" aria-hidden="true" />
+                ) : status === "error" ? null : daySessions.length ? daySessions.map(session => (
                   <SessionCard
                     key={session.id}
                     session={session}

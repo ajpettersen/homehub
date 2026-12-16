@@ -458,23 +458,44 @@ export interface MergeableEvent {
   peopleBy?: AssignedBy;
 }
 
-function sameEventKey(event: MergeableEvent): string {
-  return `${event.allDay ? "d" : "t"}|${event.start}|${event.title.trim().replace(/\s+/g, " ").toLowerCase()}`;
+/** A title as a person reads it: case, punctuation, emoji and accents don't count. */
+export function looseTitle(title: string): string {
+  return title.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 /**
- * One entry per title and start time: its people are everyone's (first one's
- * order first), unless a parent chose for some copy: then only the parents'
- * choices count. `calendars` lists every calendar it came from, and it counts
- * as family if any copy does. Order is kept (the first copy's place).
+ * Same event on two calendars: the same start (and all-day or not), and the
+ * same title as a person reads it ("PTO Breakfast!" and "pto breakfast 🥞"),
+ * or one title is the other plus more ("PTO Breakfast" and "PTO Breakfast -
+ * Oak Ridge"), when the shorter is at least two words or 8 letters.
+ */
+export function sameEventTitle(a: string, b: string): boolean {
+  const x = looseTitle(a);
+  const y = looseTitle(b);
+  if (x === y) return true;
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (!short || (short.length < 8 && !short.includes(" "))) return false;
+  return long.startsWith(`${short} `);
+}
+
+/**
+ * One entry per event: its people are everyone's (first one's order first),
+ * unless a parent chose for some copy: then only the parents' choices count.
+ * `calendars` lists every calendar it came from, and it counts as family if
+ * any copy does. Order is kept (the first copy's place and title).
  */
 export function mergeDuplicates<E extends MergeableEvent>(events: E[]): Array<E & { calendars: string[] }> {
-  const merged = new Map<string, E & { calendars: string[] }>();
+  const out: Array<E & { calendars: string[] }> = [];
+  const byStart = new Map<string, Array<E & { calendars: string[] }>>();
   for (const event of events) {
-    const key = sameEventKey(event);
-    const existing = merged.get(key);
+    const slot = `${event.allDay ? "d" : "t"}|${event.start}`;
+    const bucket = byStart.get(slot) ?? [];
+    const existing = bucket.find(candidate => sameEventTitle(candidate.title, event.title));
     if (!existing) {
-      merged.set(key, { ...event, people: [...event.people], calendars: [event.calendar] });
+      const copy = { ...event, people: [...event.people], calendars: [event.calendar] };
+      bucket.push(copy);
+      byStart.set(slot, bucket);
+      out.push(copy);
       continue;
     }
     if (event.peopleBy === "parent" && existing.peopleBy !== "parent") {
@@ -487,5 +508,5 @@ export function mergeDuplicates<E extends MergeableEvent>(events: E[]): Array<E 
     if (event.kind === "family") existing.kind = "family";
     if (event.end && (!existing.end || event.end > existing.end)) existing.end = event.end;
   }
-  return [...merged.values()];
+  return out;
 }

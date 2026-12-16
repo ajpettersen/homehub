@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { colorOf, type CalendarColor } from "@/components/kiosk/KioskCalendar";
 import { EventRow } from "./AppWeek";
+import { TAPPABLE, eventTapProps, useOpenEvent } from "./EventDetails";
 import { eventsByDay, monthOf, monthWeeks } from "./month";
 import { dayNumber, timeLabel, weekdayLong, weekdayShort, type CalendarEvent } from "./week";
 
@@ -24,6 +25,7 @@ export function MonthGrid({ month, events, colors, now, today, selected, onSelec
   const byDay = useMemo(() => eventsByDay(events, weeks.flat()), [events, weeks]);
   const picked = selected && byDay.has(selected) ? selected : null;
   const pickedEvents = picked ? byDay.get(picked) ?? [] : [];
+  const openEvent = useOpenEvent();
 
   return (
     <div className="space-y-4">
@@ -93,7 +95,7 @@ export function MonthGrid({ month, events, colors, now, today, selected, onSelec
           ) : (
             <ul className="space-y-0.5">
               {pickedEvents.map(event => event.allDay ? (
-                <li key={event.id} style={colorOf(colors, event).vars} className="flex min-h-11 items-center gap-3 rounded-lg px-2 py-1.5">
+                <li key={event.id} style={colorOf(colors, event).vars} {...eventTapProps(openEvent, event)} className={`flex min-h-11 items-center gap-3 rounded-lg px-2 py-1.5 ${openEvent ? TAPPABLE : ""}`}>
                   <span className={`h-6 w-1.5 shrink-0 rounded-full ${colorOf(colors, event).dot}`} aria-hidden="true" />
                   <span className={`w-[4.75rem] shrink-0 text-sm ${colorOf(colors, event).text}`}>All day</span>
                   <span className="min-w-0 flex-1 text-sm leading-snug text-foreground">{event.title}</span>

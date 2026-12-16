@@ -263,7 +263,7 @@ async function existingRoutines(householdId: number, ex: Pick<typeof db, "select
 // ── Adding ───────────────────────────────────────────────────────────────
 
 export const ADD_LIMITS = { maintenance: 150, chores: 200, routines: 20 } as const;
-const MAINTENANCE_CATEGORIES = new Set(["filter", "water", "seasonal", "appliance", "yard", "other", "cleaning"]);
+const MAINTENANCE_CATEGORIES = new Set(["filter", "water", "seasonal", "appliance", "yard", "other", "cleaning", "vehicle"]);
 const CHORE_FREQUENCIES = new Set(["daily", "weekly", "biweekly", "monthly"]);
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
 

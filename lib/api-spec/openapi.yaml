@@ -3174,7 +3174,7 @@ components:
           maxLength: 500
         category:
           type: string
-          enum: [filter, water, seasonal, appliance, yard, other, cleaning]
+          enum: [filter, water, seasonal, appliance, yard, other, cleaning, vehicle]
         reason:
           type: string
           minLength: 1
@@ -4221,7 +4221,7 @@ components:
           type: string
         category:
           type: string
-          enum: [filter, water, seasonal, appliance, yard, other, cleaning]
+          enum: [filter, water, seasonal, appliance, yard, other, cleaning, vehicle]
         frequencyDays:
           type: integer
           minimum: 1
@@ -5638,7 +5638,7 @@ components:
           type: string
         category:
           type: string
-          enum: [filter, water, seasonal, appliance, yard, other, cleaning]
+          enum: [filter, water, seasonal, appliance, yard, other, cleaning, vehicle]
         assigneeId:
           type: string
           nullable: true
@@ -5705,7 +5705,7 @@ components:
           type: string
         category:
           type: string
-          enum: [filter, water, seasonal, appliance, yard, other, cleaning]
+          enum: [filter, water, seasonal, appliance, yard, other, cleaning, vehicle]
         assigneeId:
           type: string
           nullable: true
@@ -5746,7 +5746,7 @@ components:
           nullable: true
         category:
           type: string
-          enum: [filter, water, seasonal, appliance, yard, other, cleaning]
+          enum: [filter, water, seasonal, appliance, yard, other, cleaning, vehicle]
         assigneeId:
           type: string
           nullable: true

@@ -22,7 +22,8 @@ import { usePreferences } from "@/context/PreferencesContext";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { QuickSetupButton, QuickSetupCard, SHORT_LIST } from "@/components/home-setup/QuickSetupLinks";
-import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users, Gift, ArrowRight, ListOrdered } from "lucide-react";
+import { CheckCircle2, Plus, Trash2, X, Check, Home, CalendarClock, CreditCard, ChevronRight, AlertCircle, Clock, CheckCircle, AlertTriangle, Smile, ListChecks, Wallet, AlarmClock, Star, Pencil, Users, Gift, ArrowRight, ListOrdered, MoreHorizontal } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TabSection } from "@/components/settings/TabSection";
 import { Link, useLocation, useSearch } from "wouter";
 import { KidsAlarms } from "@/components/kids/KidsAlarms";
@@ -98,6 +99,7 @@ function ChoreCard({
   isParent: boolean;
 }) {
   const [pickedDate, setPickedDate] = useState(chore.dueDate ?? getLocalDateOnly());
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const isDone = chore.status === "approved";
   const isPending = chore.status === "pending";
   const notStarted = chore.status === "open" && !chore.completedAt && choreNotStarted(chore);
@@ -202,24 +204,34 @@ function ChoreCard({
               {assignee && showAssignee && (
                 <PersonAvatar memberId={assignee.id} name={assignee.name} color={assignee.color} label={assignee.name.charAt(0)} className="w-8 h-8 font-bold text-sm shadow-sm" title={assignee.name} />
               )}
-              {chore.status === "open" && (
-                <button
-                  onClick={onEdit}
-                  disabled={updating}
-                  className="w-8 h-8 flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted rounded-xl transition-all opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus:opacity-100 disabled:opacity-50 min-h-11 min-w-11 pointer-fine:min-h-0 pointer-fine:min-w-0"
-                  aria-label={`Edit ${chore.title}`}
-                >
-                  <Pencil className="w-4 h-4" />
-                </button>
-              )}
-              <button
-                onClick={onDelete}
-                disabled={updating}
-                className="w-8 h-8 flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-xl transition-all opacity-100 pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100 focus:opacity-100 disabled:opacity-50 min-h-11 min-w-11 pointer-fine:min-h-0 pointer-fine:min-w-0"
-                aria-label="Delete chore"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+              {/* Edit, snooze and delete live behind one "⋯" so the card stays calm. */}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={updating}
+                    className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    aria-label={`More for ${chore.title}`}
+                    data-testid={`chore-menu-${chore.id}`}
+                  >
+                    <MoreHorizontal className="h-5 w-5" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-[200px]">
+                  {chore.status === "open" && (
+                    <>
+                      <DropdownMenuItem onSelect={onEdit}><Pencil className="mr-2 h-4 w-4" /> Edit</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuLabel className="text-xs text-muted-foreground">Snooze</DropdownMenuLabel>
+                      <DropdownMenuItem onSelect={() => snoozeByDays(1)}><AlarmClock className="mr-2 h-4 w-4" /> Until tomorrow</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => snoozeByDays(7)}><AlarmClock className="mr-2 h-4 w-4" /> Until next week</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setDatePickerOpen(true)}><CalendarClock className="mr-2 h-4 w-4" /> Pick a due date…</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive"><Trash2 className="mr-2 h-4 w-4" /> Delete</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
 
@@ -347,45 +359,33 @@ function ChoreCard({
         </div>
       </div>
 
-      {/* Snooze Bar */}
-      {chore.status === "open" && (
+      {/* Due date picker: opened from the "⋯" menu, gone again once set. */}
+      {chore.status === "open" && datePickerOpen && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border/40 px-4 py-3 sm:px-5 bg-muted/10">
-          <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider mr-2 hidden sm:inline">Snooze</span>
+          <label className="text-xs font-bold text-muted-foreground" htmlFor={`chore-due-date-${chore.id}`}>Due date</label>
+          <input
+            id={`chore-due-date-${chore.id}`}
+            type="date"
+            autoFocus
+            value={pickedDate}
+            onChange={event => setPickedDate(event.target.value)}
+            className="rounded-lg border-2 min-h-11 border-border bg-background px-2.5 py-1.5 text-xs font-medium focus:border-primary focus:outline-none w-[140px] sm:w-auto"
+          />
           <button
             type="button"
-            onClick={() => snoozeByDays(1)}
-            disabled={updating}
-            className="rounded-lg border-2 border-transparent min-h-11 bg-muted px-3 py-1.5 text-xs font-bold text-foreground hover:bg-background hover:border-border transition-all disabled:opacity-50"
+            onClick={() => { if (pickedDate) { onUpdateDueDate(pickedDate); setDatePickerOpen(false); } }}
+            disabled={!pickedDate || updating || pickedDate === chore.dueDate}
+            className="rounded-lg bg-foreground min-h-11 min-w-11 px-3 py-1.5 text-xs font-bold text-background disabled:opacity-50 transition-colors hover:bg-foreground/90 shrink-0"
           >
-            Tomorrow
+            Set
           </button>
           <button
             type="button"
-            onClick={() => snoozeByDays(7)}
-            disabled={updating}
-            className="rounded-lg border-2 border-transparent min-h-11 bg-muted px-3 py-1.5 text-xs font-bold text-foreground hover:bg-background hover:border-border transition-all disabled:opacity-50"
+            onClick={() => { setDatePickerOpen(false); setPickedDate(chore.dueDate ?? getLocalDateOnly()); }}
+            className="min-h-11 rounded-lg px-3 text-xs font-bold text-muted-foreground hover:bg-muted"
           >
-            Next week
+            Cancel
           </button>
-          <div className="flex-1 min-w-[10px]" />
-          <div className="flex items-center gap-2">
-            <label className="sr-only" htmlFor={`chore-due-date-${chore.id}`}>Due date</label>
-            <input
-              id={`chore-due-date-${chore.id}`}
-              type="date"
-              value={pickedDate}
-              onChange={event => setPickedDate(event.target.value)}
-              className="rounded-lg border-2 min-h-11 border-border bg-background px-2.5 py-1.5 text-xs font-medium focus:border-primary focus:outline-none w-[130px] sm:w-auto"
-            />
-            <button
-              type="button"
-              onClick={() => pickedDate && onUpdateDueDate(pickedDate)}
-              disabled={!pickedDate || updating || pickedDate === chore.dueDate}
-              className="rounded-lg bg-foreground min-h-11 min-w-11 px-3 py-1.5 text-xs font-bold text-background disabled:opacity-50 transition-colors hover:bg-foreground/90 shrink-0"
-            >
-              Set
-            </button>
-          </div>
         </div>
       )}
     </div>

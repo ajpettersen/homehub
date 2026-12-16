@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { PeopleDots, colorOf, type CalendarColor, type EventPerson, type KioskCalendar } from "@/components/kiosk/KioskCalendar";
 import { personColor } from "@/lib/personColors";
+import { TAPPABLE, eventTapProps, useOpenEvent } from "./EventDetails";
 import { barsOn, dayNumber, statusOf, timeLabel, weekdayLong, weekdayShort, type Bar, type CalendarEvent, type Week } from "./week";
 
 // The signed-in app's week (the Calendar page and Home): the household's
@@ -57,8 +58,9 @@ function whoFor(event: CalendarEvent): string {
 export function BarPill({ bar, colors, className = "" }: { bar: Pick<Bar, "event" | "openStart" | "openEnd">; colors: Map<string, CalendarColor>; className?: string }) {
   const color = colorOf(colors, bar.event);
   const rounding = `${bar.openStart ? "rounded-l-sm" : "rounded-l-lg"} ${bar.openEnd ? "rounded-r-sm" : "rounded-r-lg"}`;
+  const open = useOpenEvent();
   return (
-    <span style={color.vars} title={`${bar.event.title} (${whoFor(bar.event)})`} className={`flex min-w-0 items-center gap-1 px-2 text-xs font-medium ${color.bar} ${rounding} ${className}`}>
+    <span style={color.vars} title={`${bar.event.title} (${whoFor(bar.event)})`} {...eventTapProps(open, bar.event)} className={`flex min-w-0 items-center gap-1 px-2 text-xs font-medium ${color.bar} ${rounding} ${open ? TAPPABLE : ""} ${className}`}>
       {bar.openStart && <ChevronLeft className="-ml-1 h-3.5 w-3.5 shrink-0 opacity-80" />}
       <span className="min-w-0 flex-1 truncate">{bar.event.title}</span>
       <PeopleDots event={bar.event} className="h-2 w-2" />
@@ -71,11 +73,13 @@ function EventCard({ event, colors, now, dayPast }: { event: CalendarEvent; colo
   const color = colorOf(colors, event);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
+  const open = useOpenEvent();
   return (
     <li
       style={color.vars}
       title={`${timeLabel(event.start)} · ${event.title} (${whoFor(event)})`}
-      className={`rounded-lg border-l-4 py-1.5 pl-2 pr-1.5 ${color.edge} ${color.soft} ${status === "past" && !dayPast ? "opacity-50" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
+      {...eventTapProps(open, event)}
+      className={`rounded-lg border-l-4 py-1.5 pl-2 pr-1.5 ${open ? TAPPABLE : ""} ${color.edge} ${color.soft} ${status === "past" && !dayPast ? "opacity-50" : ""} ${highlight ? `ring-2 ${color.ring}` : ""}`}
     >
       <p className="flex items-center gap-1.5">
         <span className={`min-w-0 flex-1 truncate text-xs font-normal tabular-nums ${color.text}`}>
@@ -92,8 +96,9 @@ export function EventRow({ event, colors, now, dayPast }: { event: CalendarEvent
   const color = colorOf(colors, event);
   const status = statusOf(event, now);
   const highlight = status === "now" || status === "soon";
+  const open = useOpenEvent();
   return (
-    <li style={color.vars} className={`flex min-h-11 items-center gap-3 rounded-lg px-2 py-1.5 ${status === "past" && !dayPast ? "opacity-50" : ""} ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
+    <li style={color.vars} {...eventTapProps(open, event)} className={`flex min-h-11 items-center gap-3 rounded-lg px-2 py-1.5 ${open ? TAPPABLE : ""} ${status === "past" && !dayPast ? "opacity-50" : ""} ${highlight ? `${color.soft} ring-2 ${color.ring}` : ""}`}>
       <span className={`h-6 w-1.5 shrink-0 rounded-full ${color.dot}`} aria-hidden="true" />
       <span className={`w-[4.75rem] shrink-0 text-sm font-normal tabular-nums ${color.text}`}>{status === "now" ? "Now" : timeLabel(event.start)}</span>
       <span className="min-w-0 flex-1 text-sm leading-snug text-foreground">{event.title}</span>

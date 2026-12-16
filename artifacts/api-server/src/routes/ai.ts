@@ -430,7 +430,7 @@ const VALID_CATEGORIES = [
 ];
 
 const VALID_MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
-const VALID_MAINTENANCE_CATEGORIES = ["filter", "water", "seasonal", "appliance", "yard", "other", "cleaning"] as const;
+const VALID_MAINTENANCE_CATEGORIES = ["filter", "water", "seasonal", "appliance", "yard", "other", "cleaning", "vehicle"] as const;
 const router = Router();
 
 /** Detect MIME type from a base64 string (with or without data-URI prefix). */
