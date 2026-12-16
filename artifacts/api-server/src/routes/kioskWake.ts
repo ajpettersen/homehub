@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { getWakeSettings } from "../lib/kioskWakeSettings";
-import { wakeKeywordLine, wakeTuning } from "../lib/wakeWord";
+import { stopKeywordLines, wakeKeywordLine, wakeTuning } from "../lib/wakeWord";
 import { wakeVoicesForScreen } from "../lib/wakeVoices";
 
 // What the wall screen listens for. The listening itself happens only on the
@@ -23,6 +23,8 @@ router.get("/kiosk/voice/wake", requireKioskPairing, async (req, res) => {
       enabled: keywords !== null,
       name: keywords ? settings.wakeName : null,
       keywords,
+      // Heard only while a timer rings ("stop", "turn it off"): fixed words, the same for every household.
+      stopKeywords: keywords ? stopKeywordLines() : null,
       // How the tablet listens (only the "Eager" sensitivity changes these): fixed numbers, no household data.
       lift: keywords ? lift : 1,
       paths: keywords ? paths : 8,

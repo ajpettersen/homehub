@@ -3,6 +3,7 @@ import { AlertCircle, Loader2, Mic, MicOff, RotateCcw, Square, X } from "lucide-
 import { kioskAudioLocked, kioskKeptSpeechPlays, kioskMakingSound, playChime, playHeardCue, speak, stopSpeaking } from "@/lib/kioskAudio";
 import { isQuietHour } from "@/lib/kioskPopups";
 import type { KioskTimer } from "@/components/kiosk/KioskTimers";
+import { findTimers, spokenTimerName } from "@/lib/kioskTimerMath";
 import { pausedHereSince } from "@/components/kiosk/musicHold";
 import { earlyTryDue, speechGate, turnEnd } from "@/lib/kioskTurn";
 import { musicAfter, voiceTab, type VoiceTab } from "@/lib/kioskVoiceTab";
@@ -76,7 +77,7 @@ const ERROR_CLOSE_MS = 7_000;
 /** A microphone problem says what to change, so it stays up long enough to do it. */
 const FIX_CLOSE_MS = 30_000;
 /** Action types that do something (as opposed to answering), so the sheet just goes away after them. */
-const DOING = /^(timer\.(start|cancel)|reminder\.add|chore\.complete|music\.(control|volume|playlist|shuffle|more|sleep)|rooms\.|done$)/;
+const DOING = /^(timer\.(start|cancel|add)|reminder\.add|chore\.complete|music\.(control|volume|playlist|shuffle|more|sleep)|rooms\.|done$)/;
 // End of turn. After a short pause the clip so far goes to transcription
 // early (lib/kioskTurn.ts reads it): finished words end the turn as soon as
 // they're back, and that transcription is used, so the answer starts about
@@ -127,13 +128,15 @@ type Phase =
 /** What the server needs to know about this screen's timers. */
 function describeTimers(running: KioskTimer[]) {
   const now = Date.now();
-  return running.map(timer => ({ id: timer.id, label: timer.label, secondsLeft: Math.max(0, Math.round((timer.endsAt - now) / 1000)) }));
+  return running.map(timer => ({ id: timer.id, label: timer.label, ...(timer.number ? { number: timer.number } : {}), secondsLeft: Math.max(0, Math.round((timer.endsAt - now) / 1000)) }));
 }
 
 export interface VoiceTimerControls {
   timers: KioskTimer[];
   start: (minutes: number, label: string) => void;
   remove: (id: string) => void;
+  /** Adds time (adjustTimer: a ringing timer starts again for that long). */
+  adjust: (id: string, deltaMs: number) => void;
   max: number;
 }
 
@@ -173,15 +176,6 @@ function spokenDuration(ms: number): string {
   return parts.join(" and ");
 }
 
-function timerName(timer: KioskTimer): string {
-  return timer.label === "Timer" ? "Your timer" : `The ${timer.label.toLowerCase()} timer`;
-}
-
-function findTimers(timers: KioskTimer[], label: string | null): KioskTimer[] {
-  if (!label) return timers;
-  const wanted = label.toLowerCase();
-  return timers.filter(timer => timer.label.toLowerCase().includes(wanted) || wanted.includes(timer.label.toLowerCase()));
-}
 
 async function postMusic(action: "pause" | "play"): Promise<boolean> {
   try {
@@ -388,22 +382,39 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
   /** Timers live on this screen, so the screen carries them out and words the reply. */
   const runTimerAction = useCallback(async (response: CommandResponse): Promise<{ reply: string; action: VoiceAction }> => {
     const { action } = response;
-    const { timers: running, start, remove, max } = timers.current;
+    const { timers: running, start, remove, adjust, max } = timers.current;
     const label = typeof action.label === "string" ? action.label : null;
+    const number = typeof action.number === "number" ? action.number : undefined;
+    const now = Date.now();
+    const ringing = running.filter(timer => timer.endsAt <= now);
+    const asked = label ? `${label}${number ? ` ${number}` : ""}` : number ? `timer ${number}` : "";
+    if (action.type === "timer.which") return { reply: response.reply, action };
     if (action.type === "timer.start") {
       if (running.length >= max) return { reply: "That's the most timers this screen can run at once. Cancel one first.", action: { ...action, done: false } };
       start(Number(action.seconds) / 60, label ? capitalize(label) : "Timer");
       return { reply: response.reply, action };
     }
     if (action.type === "timer.check") {
-      const now = Date.now();
-      const matches = findTimers(running, label).filter(timer => timer.endsAt > now);
-      if (matches.length === 0) return { reply: label ? `There's no ${label} timer running.` : "There's no timer running.", action };
+      const matches = findTimers(running, label, number).filter(timer => timer.endsAt > now);
+      if (matches.length === 0) return { reply: asked ? `There's no ${asked} timer running.` : "There's no timer running.", action };
       return {
         reply: matches.sort((a, b) => a.endsAt - b.endsAt)
-          .map(timer => `${timerName(timer)} has ${spokenDuration(timer.endsAt - now)} left.`).join(" "),
+          .map(timer => `${spokenTimerName(timer)} has ${spokenDuration(timer.endsAt - now)} left.`).join(" "),
         action,
       };
+    }
+    if (action.type === "timer.add") {
+      const seconds = Number(action.seconds);
+      // The AI's exact timer, else by name, else the ringing one, else the only one.
+      const matches = typeof action.timerId === "string" ? running.filter(timer => timer.id === action.timerId)
+        : label || number ? findTimers(running, label, number)
+        : ringing.length ? ringing : running;
+      if (matches.length === 0) return { reply: asked ? `There's no ${asked} timer.` : "There's no timer running.", action: { ...action, done: false } };
+      if (matches.length > 1) return { reply: "Which timer? Say its name, like \"add 2 minutes to the pasta timer\".", action: { ...action, done: false } };
+      const [timer] = matches;
+      adjust(timer.id, seconds * 1000);
+      const left = timer.endsAt <= now ? seconds * 1000 : timer.endsAt - now + seconds * 1000;
+      return { reply: `${spokenTimerName(timer)} has ${spokenDuration(left)} left.`, action: { ...action, done: true } };
     }
     // timer.cancel
     if (typeof action.timerId === "string") {
@@ -411,27 +422,30 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       const timer = running.find(item => item.id === action.timerId);
       if (!timer) return { reply: "That timer had already finished.", action: { ...action, done: false } };
       remove(timer.id);
-      return { reply: `${timerName(timer)} is cancelled.`, action };
+      return { reply: `${spokenTimerName(timer)} is cancelled.`, action };
     }
     if (action.all === true) {
       running.forEach(timer => remove(timer.id));
       return { reply: running.length ? "All timers cancelled." : "There's no timer running.", action };
     }
-    if (running.length === 0 && !label) {
+    // "Turn it off" while the alarm rang: only the ringing ones (none left: it was stopped already).
+    if (action.ringing === true || (!label && !number && ringing.length > 0)) {
+      ringing.forEach(timer => remove(timer.id));
+      return { reply: "Stopped.", action };
+    }
+    if (running.length === 0 && !label && !number) {
       // A bare "stop" with no timer: stop the music instead.
       if (await postMusic("pause")) return { reply: "Paused.", action: { ...action, pausedMusic: true } };
       return { reply: "There's no timer running.", action };
     }
-    const ringing = running.filter(timer => timer.endsAt <= Date.now());
-    const matches = label ? findTimers(running, label) : ringing.length ? ringing : running;
-    if (matches.length === 0) return { reply: `There's no ${label} timer.`, action };
-    if (matches.length > 1 && !label && ringing.length === 0) {
-      const named = matches.find(timer => timer.label !== "Timer");
-      const example = named ? `"cancel the ${named.label.toLowerCase()} timer", ` : "";
-      return { reply: `There are ${matches.length} timers running. Say ${example}"cancel all timers", or tap the X on the one you want to stop.`, action };
+    const matches = label || number ? findTimers(running, label, number) : running;
+    if (matches.length === 0) return { reply: `There's no ${asked} timer.`, action };
+    if (matches.length > 1 && !label && !number) {
+      // The server asks "Which timer?" for this; an older server doesn't.
+      return { reply: "Which timer? Say its name, or \"cancel all timers\".", action };
     }
     matches.forEach(timer => remove(timer.id));
-    return { reply: matches.length === 1 ? `${timerName(matches[0])} is cancelled.` : "Timers cancelled.", action };
+    return { reply: matches.length === 1 ? `${spokenTimerName(matches[0])} is cancelled.` : "Timers cancelled.", action };
   }, []);
 
   const handleClip = useCallback(async (blob: Blob, early?: { result: Promise<Transcribed>; controller: AbortController }) => {
@@ -482,9 +496,12 @@ export function useKioskVoice({ timeZone, timerControls, onChanged, onShowTab }:
       // "Thanks", "got it", "good night": the conversation is over. Nothing to send.
       // ("Pause the music, thanks" is a command; after a question a bare "okay" is an answer.)
       if (closesConversation(text, inFollowUp && lastAsked.current)) {
+        // "Got it" / "okay" to a ringing timer (its name said over the alarm) ends the ringing.
+        const ringingNow = timers.current.timers.filter(timer => timer.endsAt <= Date.now());
+        ringingNow.forEach(timer => timers.current.remove(timer.id));
         // Only a goodbye right after the name: no request. Counts as a false
         // wake, since transcription makes "Thank you." of a TV or noise.
-        wakeTurn("false");
+        wakeTurn(ringingNow.length ? "real" : "false");
         closeRef.current();
         void playChime("bye");
         return;

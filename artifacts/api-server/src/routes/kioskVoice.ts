@@ -59,6 +59,10 @@ import {
   remindersReply,
   departuresReply,
   timerReply,
+  answerToWhichTimer,
+  needsWhichTimer,
+  whichTimerReply,
+  type ContextTimer,
   todayReply,
   pointsReply,
   weatherReply,
@@ -922,8 +926,10 @@ function parseScreenTimers(value: unknown): ScreenTimer[] {
     const id = typeof item?.id === "string" && /^[\w-]{1,64}$/.test(item.id) ? item.id : null;
     const label = typeof item?.label === "string" ? item.label.slice(0, 40) : null;
     const secondsLeft = Number(item?.secondsLeft);
+    // "Pasta 2": set by the screen when a second timer with that name started.
+    const number = Number.isInteger(item?.number) && item.number >= 2 && item.number <= 9 ? item.number as number : undefined;
     if (!id || !label || !Number.isFinite(secondsLeft)) return [];
-    return [{ id, label, secondsLeft: Math.max(0, Math.min(MAX_TIMER_SECONDS, Math.round(secondsLeft))) }];
+    return [{ id, label, secondsLeft: Math.max(0, Math.min(MAX_TIMER_SECONDS, Math.round(secondsLeft))), ...(number ? { number } : {}) }];
   });
 }
 
@@ -1142,15 +1148,44 @@ function remember(householdId: number, turn: VoiceTurn, now = Date.now()) {
 
 type Done = { action: Record<string, unknown>; reply: string; ok: boolean };
 
+/** How long a timer waits for its name to be checked before starting without it. */
+const TIMER_LABEL_WAIT_MS = 1_500;
+
+/**
+ * A spoken timer name, if it may go on the screen: plain words that pass
+ * moderation. Otherwise (flagged, or moderation down or slow) the timer still
+ * starts, just unnamed: a kitchen timer must never fail to start.
+ */
+async function checkTimerLabel(label: string, householdId: number): Promise<string | null> {
+  const plain = cleanScreenText(label, 40);
+  if (!plain || plain !== label) return null;
+  let wait: ReturnType<typeof setTimeout> | undefined;
+  const flagged = await Promise.race([
+    isFlagged(voiceAiClient, [label]).catch(() => null),
+    new Promise<null>(resolve => { wait = setTimeout(() => resolve(null), TIMER_LABEL_WAIT_MS); wait.unref?.(); }),
+  ]);
+  clearTimeout(wait);
+  if (flagged !== false) logger.info({ householdId, outcome: flagged === null ? "unchecked" : "flagged" }, "Wall screen timer started without its name");
+  return flagged === false ? label : null;
+}
+
 /** Carries out one allowed action, with all its usual checks. */
 async function runOne(action: VoiceAction, scope: KioskScope, today: string, timeZone: string, nowTime: string, heard: string, lastPlace: string | null = null, fromAi = false): Promise<Done> {
   switch (action.type) {
-    case "timer.start":
+    case "timer.start": {
+      // A timer's name goes on the screen for everyone, so it gets a kid's typed words' checks.
+      const label = action.label ? await checkTimerLabel(action.label, scope.householdId) : null;
+      const started = { ...action, label };
+      return { action: started, reply: timerReply(started), ok: true };
+    }
     case "timer.cancel":
     case "timer.check":
+    case "timer.add":
       // Timers live only on the screen, which runs them. For a check, the
       // screen knows how much time is left, so it writes the reply itself.
       return { action, reply: timerReply(action), ok: true };
+    case "timer.which":
+      return { action, reply: action.reply, ok: true };
     case "reminder.add": {
       // fromAi: the AI step already moderated its title (lib/voiceAi.ts) before asking for this.
       const result = await addReminder(action, scope, today, fromAi);
@@ -1437,10 +1472,17 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     const cameras: VoiceCamera[] = await wallScreenCameras(scope.householdId).then(list => list.map(camera => ({
       key: camera.key, name: cameraLabel(camera), otherNames: camera.spokenName ? [camera.name] : [], kind: camera.kind,
     }))).catch(() => []);
-    let matched = parseVoiceCommand(plain, {
+    // The screen's timers: a ringing one is what "turn it off" means, and a name without "timer" counts only if one has it.
+    const contextTimers: ContextTimer[] = timers.map(timer => ({ label: timer.label, number: timer.number, ringing: timer.secondsLeft <= 0 }));
+    const commandContext = {
       localTime: nowTime, weekday, roomNames: sonos?.state.rooms.map(room => room.name),
-      cameras, lastCameraKey: lastCameraShown(scope.householdId),
-    });
+      cameras, lastCameraKey: lastCameraShown(scope.householdId), timers: contextTimers,
+    };
+    // "Which timer?" answered in the follow-up ("the pasta"): the earlier cancel or add, with that timer.
+    const whichAnswer = followUp ? answerToWhichTimer(lastTurn, plain, commandContext) : null;
+    let matched = whichAnswer ?? parseVoiceCommand(plain, commandContext);
+    // Several timers and no name: ask which (free, pattern only).
+    if (needsWhichTimer(matched, contextTimers)) matched = { type: "timer.which", reply: whichTimerReply(contextTimers) };
     // The short "didn't catch that", with one example only for a question.
     if (matched.type === "not_understood" && matched.reply === NOT_UNDERSTOOD_REPLY) matched = { ...matched, reply: notUnderstoodReply(plain) };
 
@@ -1582,7 +1624,7 @@ router.post("/kiosk/voice/command", requireKioskPairing, async (req, res) => {
     // a timer start is said as written here.
     const own = isOwnLine(outcome.reply);
     if (own) noteIssuedLine(scope.householdId, outcome.reply);
-    if (speakAhead && matched.type !== "timer.check" && matched.type !== "timer.cancel") void prepareSpeech(scope.householdId, outcome.reply, own);
+    if (speakAhead && matched.type !== "timer.check" && matched.type !== "timer.cancel" && matched.type !== "timer.add") void prepareSpeech(scope.householdId, outcome.reply, own);
     // Not understood on a fresh turn: the reply asks them to try again, so listen for it.
     res.json({ heard, action: outcome.action, reply: outcome.reply, expectsReply: expectsReply(outcome.reply, heard) || matched.type === "not_understood" });
   } catch (err) {

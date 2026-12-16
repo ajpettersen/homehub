@@ -257,6 +257,9 @@ export function openMicrophone(): Promise<MediaStream> {
     const out = context.createMediaStreamDestination();
     tone.connect(level).connect(out);
     tone.start();
+    // Tests can "talk" by raising it for a moment (window.__devMicLevels: every tone opened).
+    const levels = ((window as unknown as { __devMicLevels?: GainNode[] }).__devMicLevels ??= []);
+    levels.push(level);
     return Promise.resolve(out.stream);
   }
   // Noise suppression off: it learns the room's noise and squashes the first

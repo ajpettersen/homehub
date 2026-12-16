@@ -32,10 +32,17 @@ export type VoiceAction =
   // Sonos rooms: where the music plays (lib/voiceSonos.ts), only when the household connected Sonos.
   | RoomVoiceAction
   // Timers live only on the screen, so these are handed back for it to run.
+  // number: "pasta 2", "timer 2" (the second timer with that name), when said.
   | { type: "timer.start"; seconds: number; label: string | null }
   // timerId: one exact timer, when the AI picked it from the screen's list.
-  | { type: "timer.cancel"; label: string | null; all: boolean; timerId?: string }
-  | { type: "timer.check"; label: string | null }
+  // ringing: only a timer that's ringing ("turn it off" while the alarm sounds).
+  | { type: "timer.cancel"; label: string | null; all: boolean; timerId?: string; number?: number; ringing?: boolean }
+  | { type: "timer.check"; label: string | null; number?: number }
+  // "Add 2 minutes to the pasta timer": time on a running (or ringing) timer.
+  | { type: "timer.add"; seconds: number; label: string | null; timerId?: string; number?: number }
+  // Several timers and no name ("cancel the timer"): the reply asks "Which timer?",
+  // and the answer in the follow-up ("the pasta") finishes it (answerToWhichTimer).
+  | { type: "timer.which"; reply: string }
   // These happen on the server.
   // day: how many days from today (0 today, 1 tomorrow … REMINDER_DAYS_AHEAD).
   | { type: "reminder.add"; title: string; day: number; time: string }
@@ -83,7 +90,15 @@ export interface VoiceContext {
   cameras?: VoiceCamera[];
   /** The camera this screen showed in the last few minutes (its key), for "show it again". */
   lastCameraKey?: string | null;
+  /**
+   * The screen's timers, as it sent them: "turn it off" stops one that's
+   * ringing, and "cancel the cookies" (no word "timer") counts only when it
+   * names one that's running.
+   */
+  timers?: ContextTimer[];
 }
+
+export interface ContextTimer { label: string; number?: number; ringing: boolean }
 
 export const NOT_ALLOWED_REPLY = "Sorry, I can't do that from the wall screen. You can do it in the HomeHub app.";
 // Short on purpose (the family's survey, 2026-12-15: "fussier than Alexa"). One example at most,
@@ -421,34 +436,104 @@ function refusalFor(text: string): string | null {
 
 const TIMER_WORD = /\b(timers?|countdown)\b/;
 
-function cleanLabel(words: string): string | null {
-  const label = words
-    .replace(/\b(the|my|a|an|all|of|called|named|labeled|labelled|for|one|timers?|countdown|please)\b/g, " ")
+/**
+ * A timer's name from what was said ("the pasta", "my cookies one"), and its
+ * number when one was said ("pasta 2", "timer 2"). Names are short words only:
+ * no digits other than that trailing number.
+ */
+function timerName(words: string): { label: string | null; number?: number } {
+  let text = words
+    // "the eggs one" (digits by now): a trailing 1 is the word "one", not a number.
+    .replace(/\s1$/, " ")
+    .replace(/\b(the|my|a|an|all|of|called|named|labeled|labelled|for|one|ones|timers?|countdown|please|on|thing)\b/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!label || label.length > 40 || /\d/.test(label)) return null;
-  return label;
+  let number: number | undefined;
+  const numbered = /^(.*?)\s*(?:number |#)?([2-9])$/.exec(text);
+  if (numbered) { number = Number(numbered[2]); text = numbered[1].trim(); }
+  const label = text && text.length <= 40 && !/\d/.test(text) ? text : null;
+  if (text && !label) return { label: null };
+  return number ? { label, number } : { label };
 }
 
-function parseTimer(text: string): VoiceAction | null {
+function cleanLabel(words: string): string | null {
+  const { label, number } = timerName(words);
+  return number ? null : label;
+}
+
+const SECONDS_WORD = String.raw`(?:\d+(?:\.\d+)?|a|an|a couple of|a couple|a few|half an?|half a)\s*(?:hours?|hrs?|minutes?|mins?|seconds?|secs?)(?:\s*and a half)?`;
+
+/** True when `name` is a running timer's name ("cookie" for "Cookies", "pasta 2"). */
+function namesTimer(name: { label: string | null; number?: number }, timers: ContextTimer[]): boolean {
+  if (!name.label) return false;
+  const wanted = name.label.toLowerCase().replace(/s$/, "");
+  return timers.some(timer => {
+    const label = timer.label.toLowerCase().replace(/s$/, "");
+    return (label === wanted || label.includes(wanted) || wanted.includes(label)) && (!name.number || (timer.number ?? 1) === name.number);
+  });
+}
+
+// Said while a timer rings: it stops the ringing (only then: otherwise "turn it off" is the music's).
+const STOP_RINGING = /^(?:(?:ok|okay|alright|all right|yes|yeah|hey)\s+)*(?:stop|silence|quiet|shush|hush|shut up|enough|that's enough|thats enough|dismiss|off|i'm coming|im coming|i'm here|im here|i got it|we got it|got it|turn (?:it|that|this|the alarm|the timer|the timers|the beeping|the noise) off|turn off(?: the)? (?:alarm|timers?|beeping|noise|ringing)|shut (?:it|that|this) off|switch (?:it|that) off|cancel(?: it| that)?)(?:\s+(?:it|that|now|please|already|the alarm|the timer|the timers|the beeping|the noise|the ringing))*$/;
+
+function parseTimer(text: string, context: VoiceContext): VoiceAction | null {
   const mentionsTimer = TIMER_WORD.test(text);
+  const timers = context.timers ?? [];
+  const ringing = timers.some(timer => timer.ringing);
+
+  // While one rings: "stop", "turn it off", "okay, I'm coming" stop the ringing (nothing else).
+  if (ringing && STOP_RINGING.test(text)) return { type: "timer.cancel", label: null, all: false, ringing: true };
 
   // Cancel: "cancel the pasta timer", "stop all timers", "stop" (while one rings).
   if (/^(stop|silence|quiet|shut up|enough|dismiss)( (it|that|the alarm|the timer|the beeping|the noise))?$/.test(text)) {
     return { type: "timer.cancel", label: null, all: false };
   }
-  const cancel = /^(?:cancel|stop|clear|delete|remove|turn off|end|dismiss|kill|reset)\s+(.*?)\b(timers?|countdown)\b(.*)$/.exec(text);
-  if (cancel) {
-    const all = /\ball\b|\btimers\b|\bevery\b/.test(cancel[1] + cancel[2]);
-    return { type: "timer.cancel", label: all ? null : cleanLabel(`${cancel[1]} ${cancel[3]}`), all };
+
+  // Add time: "add 2 minutes to the pasta timer", "give the cookies 5 more minutes", "add a minute".
+  // "5 more minutes" reads as "5 minutes more".
+  const addText = text.replace(/\b(\d+(?:\.\d+)?|a|an|a few|a couple(?: of)?) more (hours?|hrs?|minutes?|mins?|seconds?|secs?)\b/, "$1 $2 more");
+  const addMatch = new RegExp(String.raw`^(?:add|put|add on|put on)\s+(?:another\s+)?(${SECONDS_WORD})(?:\s+more)?(?:\s+(?:to|on|onto)\s+(.+?))?$`).exec(addText);
+  const giveMatch = new RegExp(String.raw`^give\s+(.+?)\s+(?:another\s+)?(${SECONDS_WORD})(?:\s+more)?$`).exec(addText);
+  const addTo = addMatch ? [addMatch[1], addMatch[2]] : giveMatch ? [giveMatch[2], giveMatch[1]] : null;
+  if (addTo) {
+    const duration = parseDuration(addTo[0]);
+    const target = addTo[1] ?? "";
+    const name = timerName(target);
+    // Only about a timer: the word "timer", a running timer's name, or nothing more ("add 2 minutes").
+    if (duration && (!target.trim() || /\b(it|that|this)\b/.test(target) || TIMER_WORD.test(target) || namesTimer(name, timers))) {
+      if (duration.seconds > MAX_TIMER_SECONDS) return { type: "not_understood", reply: "Timers can be up to 24 hours long." };
+      return { type: "timer.add", seconds: duration.seconds, label: /^\s*(?:it|that|this)\s*$/.test(target) ? null : name.label, ...(name.number ? { number: name.number } : {}) };
+    }
   }
 
-  // Check: "how much time is left", "how long on the pasta timer", "check the timer".
-  if (/^(how (much|long)|what's left|what is left|time left|check|is the .*timer)\b/.test(text)
-    && (mentionsTimer || /\b(time|left|remaining)\b/.test(text))
-    && !/\b(today|tomorrow|calendar|chores?|dinner|weather)\b/.test(text)) {
-    const labelMatch = /\b(?:on|for) (?:the |my )?(.+?) (?:timer|countdown)\b/.exec(text) ?? /\b(?:the|my) (.+?) (?:timer|countdown)\b/.exec(text);
-    return { type: "timer.check", label: labelMatch ? cleanLabel(labelMatch[1]) : null };
+  const cancel = /^(?:cancel|stop|clear|delete|remove|turn off|end|dismiss|kill|reset)\s+(.*?)\b(timers?|countdown)\b(.*)$/.exec(text);
+  if (cancel) {
+    const all = /\ball\b|\btimers\b|\bevery\b|\bboth\b/.test(cancel[1] + cancel[2]);
+    if (all) return { type: "timer.cancel", label: null, all: true };
+    const name = timerName(`${cancel[1]} ${cancel[3]}`);
+    return { type: "timer.cancel", label: name.label, all: false, ...(name.number ? { number: name.number } : {}) };
+  }
+  // "Cancel the cookies", "stop the pasta": only when it names a running timer.
+  const cancelNamed = /^(?:cancel|stop|clear|delete|remove|turn off|end|dismiss|kill)\s+(.+)$/.exec(text);
+  if (cancelNamed && timers.length) {
+    const name = timerName(cancelNamed[1]);
+    if (namesTimer(name, timers)) return { type: "timer.cancel", label: name.label, all: false, ...(name.number ? { number: name.number } : {}) };
+  }
+
+  // Check: "how much time is left", "how long on the pasta timer", "how much longer on the cookies".
+  if (/^(how (much|long)|what's left|whats left|what is left|time left|check|is the .*timer)\b/.test(text)
+    && (mentionsTimer || /\b(time|left|remaining|longer)\b/.test(text))
+    && !/\b(today|tomorrow|calendar|chores?|dinner|weather|school|bus|game)\b/.test(text)) {
+    const labelMatch = /\b(?:on|for|in) (?:the |my )?(.+?) (?:timer|countdown)\b/.exec(text) ?? /\b(?:the|my) (.+?) (?:timer|countdown)\b/.exec(text);
+    if (labelMatch) {
+      const name = timerName(labelMatch[1]);
+      return { type: "timer.check", label: name.label, ...(name.number ? { number: name.number } : {}) };
+    }
+    // No word "timer": "on the pasta" counts when it names a running timer, else it reads them all.
+    const loose = /\b(?:on|for|in) (?:the |my )?(.+?)$/.exec(text);
+    const name = loose ? timerName(loose[1]) : { label: null };
+    if (loose && namesTimer(name, timers)) return { type: "timer.check", label: name.label, ...(name.number ? { number: name.number } : {}) };
+    if (mentionsTimer || timers.length > 0 || /^how (much|long)\b.*\b(left|remaining)\b/.test(text)) return { type: "timer.check", label: null };
   }
 
   // Start: "set a timer for 10 minutes", "10 minute pasta timer", "timer 5 minutes for eggs".
@@ -951,7 +1036,7 @@ export function parseVoiceCommand(raw: string, context: VoiceContext = {}): Voic
   // Before timers: "sleep timer for 30 minutes" turns the music off, it doesn't ring.
   const sleep = parseSleep(text);
   if (sleep) return sleep;
-  const timer = parseTimer(text);
+  const timer = parseTimer(text, context);
   if (timer) return timer;
 
   // Before the account-change refusal and the other music patterns: "remove the
@@ -1127,7 +1212,57 @@ export function timerReply(action: Extract<VoiceAction, { type: `timer.${string}
     if (action.all) return "Cancelling all timers.";
     return action.label ? `Cancelling the ${action.label} timer.` : "Stopping the timer.";
   }
-  return ""; // The screen knows how much time is left, so it fills this in.
+  // The screen knows how much time is left (and which timer that is), so it words checks and added time itself.
+  return "";
+}
+
+/** The start of the reply that asks which timer (answerToWhichTimer looks for it). */
+export const WHICH_TIMER = "Which timer?";
+
+/**
+ * True when a cancel or add names no timer and the screen has several, none
+ * ringing (a ringing one is what "stop" means): then the reply asks which.
+ */
+export function needsWhichTimer(action: VoiceAction, timers: ContextTimer[]): boolean {
+  if (timers.length < 2 || timers.some(timer => timer.ringing)) return false;
+  if (action.type === "timer.cancel") return !action.all && !action.label && !action.number && !action.timerId && !action.ringing;
+  if (action.type === "timer.add") return !action.label && !action.number && !action.timerId;
+  return false;
+}
+
+/**
+ * The answer to "Which timer?" in the follow-up listen ("the pasta", "pasta
+ * 2", "all of them"): the earlier cancel or add again, now with that timer.
+ * Null when it isn't an answer (then it's heard like anything else).
+ */
+export function answerToWhichTimer(last: { heard: string; reply: string } | undefined, said: string, context: VoiceContext): VoiceAction | null {
+  if (!last || !last.reply.startsWith(WHICH_TIMER)) return null;
+  const earlier = parseVoiceCommand(last.heard, { ...context, timers: (context.timers ?? []).map(timer => ({ ...timer, ringing: false })) });
+  if (earlier.type !== "timer.cancel" && earlier.type !== "timer.add") return null;
+  const answer = normalizeTranscript(said)
+    .replace(/^(?:it's|its|it is|that's|thats|the one for|cancel|stop|add (?:it )?to|for)\s+/, "")
+    .replace(/\s+(?:one|timer|please)$/, "")
+    .trim();
+  if (/^(?:all|both|all of them|both of them|all timers|every one|everything|all the timers)$/.test(answer)) {
+    return earlier.type === "timer.cancel" ? { type: "timer.cancel", label: null, all: true } : null;
+  }
+  const name = timerName(answer);
+  // "timer 2" names an unnamed timer: its label is "Timer".
+  const asked = !name.label && name.number ? { label: "timer", number: name.number } : name;
+  if (!namesTimer(asked, context.timers ?? [])) return null;
+  const which = { label: asked.label, ...(asked.number ? { number: asked.number } : {}) };
+  return earlier.type === "timer.cancel" ? { type: "timer.cancel", all: false, ...which } : { type: "timer.add", seconds: earlier.seconds, ...which };
+}
+
+/** "Which timer? The pasta, the eggs or timer 2?": names are what the screen sent (household text, moderated when spoken). */
+export function whichTimerReply(timers: ContextTimer[]): string {
+  const names = timers.slice(0, 4).map(timer => {
+    const title = timer.number ? `${timer.label} ${timer.number}` : timer.label;
+    return timer.label.toLowerCase() === "timer" ? title.toLowerCase() : `the ${title.toLowerCase()}`;
+  });
+  if (names.length < 2) return `${WHICH_TIMER} Or say "all of them".`;
+  const list = names.length === 2 ? `${names[0]} or ${names[1]}` : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+  return `${WHICH_TIMER} ${capitalize(list)}?`;
 }
 
 /** onDate "YYYY-MM-DD" names the day for reminders further than tomorrow ("on Friday"). */

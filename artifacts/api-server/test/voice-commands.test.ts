@@ -20,6 +20,9 @@ import {
   reminderReply,
   speakTime,
   timerReply,
+  answerToWhichTimer,
+  needsWhichTimer,
+  whichTimerReply,
   todayReply,
   weatherReply,
   type VoiceAction,
@@ -106,6 +109,62 @@ expectAction("How much time is left?", { type: "timer.check", label: null });
 expectAction("How long is left on the pasta timer?", { type: "timer.check", label: "pasta" });
 expectAction("how much time is left on the timer", { type: "timer.check", label: null });
 expectAction("check the timer", { type: "timer.check" });
+
+// --- Kitchen timers (2026-12-15): names, add time, which timer, stopping a ringing one ---
+const pastaAndEggs: VoiceContext = { ...afternoon, timers: [{ label: "Pasta", ringing: false }, { label: "Eggs", ringing: false }, { label: "Pasta", number: 2, ringing: false }] };
+const pastaRinging: VoiceContext = { ...afternoon, timers: [{ label: "Pasta", ringing: true }, { label: "Eggs", ringing: false }] };
+expectAction("set a pasta timer for 10 minutes", { type: "timer.start", seconds: 600, label: "pasta" });
+expectAction("timer for the cookies, 12 minutes", { type: "timer.start", seconds: 720, label: "cookies" });
+expectAction("set a 5 minute timer called eggs", { type: "timer.start", seconds: 300, label: "eggs" });
+expectAction("10 minute timer for the cookies", { type: "timer.start", seconds: 600, label: "cookies" });
+// Adding time never starts a new timer ("To pasta" was the bug).
+expectAction("add 2 minutes to the pasta timer", { type: "timer.add", seconds: 120, label: "pasta" });
+expectAction("add 2 minutes to the timer", { type: "timer.add", seconds: 120, label: null });
+expectAction("add a minute", { type: "timer.add", seconds: 60, label: null });
+expectAction("add 5 more minutes to the pasta", { type: "timer.add", seconds: 300, label: "pasta" }, pastaAndEggs);
+expectAction("give the eggs 2 more minutes", { type: "timer.add", seconds: 120, label: "eggs" }, pastaAndEggs);
+expectAction("add 2 minutes to pasta 2", { type: "timer.add", seconds: 120, label: "pasta", number: 2 }, pastaAndEggs);
+// "add 2 minutes to the shopping list" isn't a timer.
+check("adding time only to a timer", () => assert.notEqual(parse("add 2 minutes to the soup", pastaAndEggs).type, "timer.add"));
+// Asking without the word "timer": only a running timer's name counts.
+expectAction("how much time is left on the pasta", { type: "timer.check", label: "pasta" }, pastaAndEggs);
+expectAction("how much longer on the eggs", { type: "timer.check", label: "eggs" }, pastaAndEggs);
+expectAction("how long on my timers", { type: "timer.check", label: null }, pastaAndEggs);
+expectAction("how much time is left on pasta 2", { type: "timer.check", label: "pasta", number: 2 }, pastaAndEggs);
+// Cancelling by name, with or without "timer"; numbered.
+expectAction("cancel the pasta timer", { type: "timer.cancel", label: "pasta", all: false });
+expectAction("stop the cookie timer", { type: "timer.cancel", label: "cookie", all: false });
+expectAction("cancel the eggs", { type: "timer.cancel", label: "eggs", all: false }, pastaAndEggs);
+expectAction("cancel timer 2", { type: "timer.cancel", label: null, number: 2, all: false });
+expectAction("cancel both timers", { type: "timer.cancel", all: true });
+check("'cancel the dishes' with no such timer isn't a timer", () => assert.notEqual(parse("cancel the dishes", pastaAndEggs).type, "timer.cancel"));
+// While one rings: "turn it off", "stop", "okay I'm coming" stop only the ringing one.
+for (const said of ["stop", "turn it off", "turn off the alarm", "okay stop", "that's enough", "shut it off", "okay i'm coming", "stop it"]) {
+  expectAction(said, { type: "timer.cancel", ringing: true }, pastaRinging);
+}
+// Not ringing: "turn it off" is still the music's.
+check("'turn it off' without a ringing timer pauses music", () => assert.equal(parse("turn it off", pastaAndEggs).type, "music.control"));
+check("which timer", () => {
+  const timers = pastaAndEggs.timers!;
+  assert.equal(needsWhichTimer(parse("cancel the timer", pastaAndEggs), timers), true);
+  assert.equal(needsWhichTimer(parse("add 2 minutes", pastaAndEggs), timers), true);
+  assert.equal(needsWhichTimer(parse("cancel the pasta timer", pastaAndEggs), timers), false);
+  assert.equal(needsWhichTimer(parse("cancel all timers", pastaAndEggs), timers), false);
+  // A ringing timer is what "stop" means: no question.
+  assert.equal(needsWhichTimer(parse("stop", pastaRinging), pastaRinging.timers!), false);
+  assert.equal(needsWhichTimer(parse("cancel the timer", { ...afternoon, timers: [timers[0]] }), [timers[0]]), false);
+  assert.equal(whichTimerReply(timers), "Which timer? The pasta, the eggs or the pasta 2?");
+  assert.equal(whichTimerReply([{ label: "Timer", ringing: false }, { label: "Timer", number: 2, ringing: false }]), "Which timer? Timer or timer 2?");
+  const last = { heard: "cancel the timer", reply: whichTimerReply(timers) };
+  assert.deepEqual(answerToWhichTimer(last, "the pasta", pastaAndEggs), { type: "timer.cancel", all: false, label: "pasta" });
+  assert.deepEqual(answerToWhichTimer(last, "Eggs.", pastaAndEggs), { type: "timer.cancel", all: false, label: "eggs" });
+  assert.deepEqual(answerToWhichTimer(last, "pasta two", pastaAndEggs), { type: "timer.cancel", all: false, label: "pasta", number: 2 });
+  assert.deepEqual(answerToWhichTimer(last, "all of them", pastaAndEggs), { type: "timer.cancel", label: null, all: true });
+  assert.equal(answerToWhichTimer(last, "what's for dinner", pastaAndEggs), null);
+  assert.equal(answerToWhichTimer({ heard: "cancel the timer", reply: "Okay." }, "the pasta", pastaAndEggs), null);
+  const add = { heard: "add 2 minutes", reply: whichTimerReply(timers) };
+  assert.deepEqual(answerToWhichTimer(add, "the eggs one", pastaAndEggs), { type: "timer.add", seconds: 120, label: "eggs" });
+});
 
 // --- Reminders ---------------------------------------------------------------
 expectAction("Remind me to take out the trash at 7 pm", { type: "reminder.add", title: "Take out the trash", day: 0, time: "19:00" });

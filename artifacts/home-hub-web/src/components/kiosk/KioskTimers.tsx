@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { BellOff, Minus, Plus, Timer, Trash2, Volume2, X } from "lucide-react";
 import { kioskAudioLocked, speak, startAlarm, stopAlarm, stopSpeaking } from "@/lib/kioskAudio";
 import { TIMER_ALARM_DEFAULTS, type KioskTimerAlarm } from "@/lib/kioskTimerAlarm";
-import { adjustTimer, canTakeOff, nextTimerNumber, timerAriaName, timerTitle } from "@/lib/kioskTimerMath";
+import { adjustTimer, canTakeOff, doneLine, nextTimerNumber, ringingTitle, timerAriaName, timerTitle } from "@/lib/kioskTimerMath";
 
 // Timers live only on this screen (in localStorage, so a reload keeps them).
 // Nothing about them goes to the server.
@@ -66,11 +66,6 @@ function countdown(ms: number): string {
 function minutesLabel(ms: number): string {
   const minutes = Math.round(ms / 60_000);
   return minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? "" : "s"}` : `${minutes} minute${minutes === 1 ? "" : "s"}`;
-}
-
-function timerName(timer: KioskTimer): string {
-  if (timer.label === "Timer") return timer.number ? timerTitle(timer) : "Your timer";
-  return `The ${timerTitle(timer).toLowerCase()} timer`;
 }
 
 /** Fixed heights and the narrowest a card may get, for fitting timers on Home. */
@@ -202,8 +197,15 @@ export function TimerStrip({ timers, onRemove, onOpen, glass }: {
  * someone taps Stop (or five minutes pass), over a full-screen overlay that
  * shows on any tab.
  */
-export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm = TIMER_ALARM_DEFAULTS }: {
+export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm = TIMER_ALARM_DEFAULTS, hushed = false, voiceStop = false }: {
   timers: KioskTimer[]; onRemove: (id: string) => void;
+  /**
+   * Its name was said while it rang: quiet, and out of the way of Talk, until
+   * that conversation ends ("stop" there ends it; anything else and it rings on).
+   */
+  hushed?: boolean;
+  /** The wake listener is on, so saying "stop" works: the overlay says so. */
+  voiceStop?: boolean;
   /** Sound, volume, how long it rings and whether it says so first (Settings → Wall screen → Timer alarm). */
   alarm?: KioskTimerAlarm;
   /** Starts a finished timer again for `ms` (adjustTimer). */
@@ -237,18 +239,21 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm 
     fresh.forEach(timer => announced.current.add(timer.id));
     if (alarmOn) return; // Already sounding: the overlay shows the new one.
     if (!alarmRef.current.sayDone) { setAlarmOn(true); return; }
-    const text = fresh.length === 1 ? `${timerName(fresh[0])} is done.` : `${fresh.length} timers are done.`;
+    // Every timer that's ringing, by name ("Pasta and eggs are done.").
+    const text = doneLine(timers.filter(timer => ringingKey.split(",").includes(timer.id)));
     void Promise.race([speak(text, "timer-alarm"), new Promise(resolve => window.setTimeout(resolve, SPEECH_FIRST_MS))])
       .then(() => { if (stillRinging.current) setAlarmOn(true); });
   }, [ringingKey]);
 
+  // The give-up time counts from when each timer ran out, hushed or not; starting again only re-sounds it.
+  const firstDone = ringing.reduce((first, timer) => Math.min(first, timer.endsAt), Number.POSITIVE_INFINITY);
   useEffect(() => {
-    if (!alarmOn) return;
-    startAlarm(ringForMs, alarmRef.current);
+    if (!alarmOn || hushed) return;
+    startAlarm(Math.max(1_000, firstDone + ringForMs - Date.now()), alarmRef.current);
     return () => stopAlarm();
-  }, [alarmOn]);
+  }, [alarmOn, hushed]);
 
-  if (ringing.length === 0) return null;
+  if (ringing.length === 0 || hushed) return null;
   const stop = () => {
     stopSpeaking("timer-alarm");
     setAlarmOn(false);
@@ -272,10 +277,13 @@ export function TimerAlarm({ timers, onRemove, onSnooze, compact = false, alarm 
       <Timer className={`relative motion-safe:animate-bounce ${compact ? "h-12 w-12" : "h-20 w-20"}`} />
       <div className="relative">
         <p className={`font-semibold uppercase tracking-[0.2em] opacity-85 ${compact ? "text-base" : "text-xl"}`}>Timer done</p>
-        <p className={`font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>
-          {ringing.length === 1 ? timerTitle(ringing[0]) : `${ringing.length} timers`}
+        <p className={`mx-auto line-clamp-2 max-w-[min(90vw,64rem)] break-words font-serif font-semibold leading-tight ${compact ? "text-4xl" : "text-6xl"}`}>
+          {ringingTitle(ringing)}
         </p>
         <p className={`font-medium opacity-80 ${compact ? "mt-1 text-lg" : "mt-3 text-2xl"}`}>{ringing.map(timer => minutesLabel(timer.durationMs)).join(" · ")}</p>
+        {voiceStop && !kioskAudioLocked() && (
+          <p className={`font-medium opacity-80 ${compact ? "mt-1 text-base" : "mt-2 text-xl"}`}>Or just say “stop”</p>
+        )}
         {kioskAudioLocked() && (
           <p className={`mt-3 flex items-center justify-center gap-2 font-medium ${compact ? "text-base" : "text-lg"}`}><Volume2 className="h-5 w-5" /> Tap the screen to hear the alarm</p>
         )}

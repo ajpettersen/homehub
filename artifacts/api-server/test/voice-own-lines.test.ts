@@ -4,7 +4,7 @@ import { dateReply, describeDuration, timeReply, timerReply } from "../src/lib/v
 
 // The server's own fixed confirmations skip moderation (lib/voiceOwnLines.ts).
 for (const line of [
-  "Paused.", "Playing.", "Skipping.", "Going back.", "Muted.", "Done.", "Volume 4.", "Volume 10.",
+  "Paused.", "Stopped.", "Playing.", "Skipping.", "Going back.", "Muted.", "Done.", "Volume 4.", "Volume 10.",
   "Stopping the timer.", "Cancelling all timers.", "Nothing is playing right now.",
   timerReply({ type: "timer.start", seconds: 600, label: null }),
   timerReply({ type: "timer.start", seconds: 3_725, label: null }),

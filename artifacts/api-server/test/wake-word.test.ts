@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeClock, normalizeWakeName, wakeKeywordLine, wakeNameAdvice, wakePieces, wakeSpellings, wakeTuning, WAKE_SENSITIVITY_EAGER } from "../src/lib/wakeWord";
+import { normalizeClock, stopKeywordLines, STOP_THRESHOLD, normalizeWakeName, wakeKeywordLine, wakeNameAdvice, wakePieces, wakeSpellings, wakeTuning, WAKE_SENSITIVITY_EAGER } from "../src/lib/wakeWord";
 
 test("splits words the way the model's own tokenizer does", () => {
   // Reference splits shipped with the gigaspeech keyword model (keywords.txt, test_keywords.txt).
@@ -74,4 +74,13 @@ test("clock times", () => {
   assert.equal(normalizeClock("22:30"), "22:30");
   assert.equal(normalizeClock("7:30"), null);
   assert.equal(normalizeClock("24:00"), null);
+});
+
+test("the ringing-timer stop lines carry only the STOP label and the fixed threshold", () => {
+  const lines = stopKeywordLines().split("\n");
+  assert.ok(lines.length >= 2);
+  for (const line of lines) assert.match(line, new RegExp(` :1 #${STOP_THRESHOLD} @STOP_1$`));
+  assert.ok(lines.some(line => line.startsWith("▁ST O P ")));
+  // A wake name's own lines never use the STOP label, so a stop is never a wake.
+  assert.ok(!(wakeKeywordLine("Stop", 5) ?? "").includes("@STOP_1"));
 });

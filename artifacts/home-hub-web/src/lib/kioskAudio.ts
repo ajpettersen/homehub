@@ -63,7 +63,16 @@ export function kioskMakingSound(): boolean {
  * can be interrupted. Echo cancellation keeps the speech out of the mic.
  */
 export function kioskRingingOrChiming(): boolean {
-  return alarmTimer !== null || (current === null && !("speechSynthesis" in window && window.speechSynthesis.speaking) && Date.now() < soundUntil);
+  return alarmTimer !== null || kioskChiming();
+}
+
+/**
+ * Only a chime (not the timer alarm, not speech). While a timer rings the
+ * wake listener keeps hearing through the alarm, so "stop" and the name work
+ * (echo cancellation takes most of the alarm out of the microphone).
+ */
+export function kioskChiming(): boolean {
+  return current === null && !("speechSynthesis" in window && window.speechSynthesis.speaking) && Date.now() < soundUntil;
 }
 
 /** What the screen is saying right now, if anything (so a line with the wake name in it can't wake it). */

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { adjustTimer, canTakeOff, nextTimerNumber, timerAriaName, timerTitle } from "../src/lib/kioskTimerMath.ts";
+import { adjustTimer, canTakeOff, doneLine, findTimers, nextTimerNumber, ringingTitle, spokenTimerName, timerAriaName, timerTitle } from "../src/lib/kioskTimerMath.ts";
 
 const now = 1_000_000;
 const timer = { id: "a", label: "Pasta", durationMs: 10 * 60_000, endsAt: now + 4 * 60_000 };
@@ -38,3 +38,33 @@ assert.equal(timerAriaName(timer), "Pasta timer");
 assert.equal(timerAriaName({ ...timer, number: 2 }), "Pasta 2 timer");
 
 console.log("kiosk timer math tests passed");
+
+// Named timers: finding one by name and number, saying it, and the alarm's words.
+{
+  const pasta = { id: "p1", label: "Pasta", durationMs: 1, endsAt: now };
+  const pasta2 = { id: "p2", label: "Pasta", number: 2, durationMs: 1, endsAt: now };
+  const eggs = { id: "e", label: "Eggs", durationMs: 1, endsAt: now };
+  const plainTimer = { id: "t", label: "Timer", durationMs: 1, endsAt: now };
+  const timer2 = { id: "t2", label: "Timer", number: 2, durationMs: 1, endsAt: now };
+  const all = [pasta, pasta2, eggs, plainTimer, timer2];
+  assert.deepEqual(findTimers(all, "pasta").map(t => t.id), ["p1", "p2"]);
+  assert.deepEqual(findTimers(all, "pasta", 2).map(t => t.id), ["p2"]);
+  assert.deepEqual(findTimers(all, "egg").map(t => t.id), ["e"]);
+  assert.deepEqual(findTimers(all, null, 2).map(t => t.id), ["t2"]);
+  assert.equal(findTimers(all, null).length, all.length);
+  assert.deepEqual(findTimers(all, "cookies"), []);
+  assert.equal(spokenTimerName(pasta), "The pasta timer");
+  assert.equal(spokenTimerName(pasta2), "Pasta 2");
+  assert.equal(spokenTimerName(plainTimer), "Your timer");
+  assert.equal(spokenTimerName(timer2), "Timer 2");
+  assert.equal(doneLine([pasta]), "Pasta is done.");
+  assert.equal(doneLine([plainTimer]), "Your timer is done.");
+  assert.equal(doneLine([pasta, eggs]), "Pasta and eggs are done.");
+  assert.equal(doneLine([pasta, pasta2, eggs]), "Pasta, pasta 2 and eggs are done.");
+  assert.equal(doneLine(all.slice(0, 4)), "4 timers are done.");
+  assert.equal(doneLine([]), "");
+  assert.equal(ringingTitle([pasta]), "Pasta");
+  assert.equal(ringingTitle([pasta, eggs]), "Pasta & Eggs");
+  assert.equal(ringingTitle([pasta, pasta2, eggs]), "Pasta, Pasta 2 & Eggs");
+  assert.equal(ringingTitle(all.slice(0, 4)), "4 timers");
+}
