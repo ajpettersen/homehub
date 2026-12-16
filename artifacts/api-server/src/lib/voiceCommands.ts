@@ -45,7 +45,9 @@ export type VoiceAction =
   | { type: "timer.which"; reply: string }
   // These happen on the server.
   // day: how many days from today (0 today, 1 tomorrow … REMINDER_DAYS_AHEAD).
-  | { type: "reminder.add"; title: string; day: number; time: string }
+  // who: who it's for, as said (lib/voiceReminderWho.ts turns it into family members);
+  // missing or empty means nobody was named, and the screen asks "Who's the reminder for?".
+  | { type: "reminder.add"; title: string; day: number; time: string; who?: ReminderWho; toDo?: boolean }
   | { type: "chore.complete"; choreName: string; person: string | null }
   // "Add Takis to the grocery list for Holden": an ask that waits for a parent
   // in the app, exactly like a kid's typed Grocery ask. Never touches a list.
@@ -731,28 +733,79 @@ function saidDay(rest: string, weekday: number | null | undefined): { days: numb
   return null;
 }
 
+/**
+ * Who a reminder is for, as said: first names ("Holden", "Daphne"), "me" or
+ * "us" (self: the screen can't tell who's talking, so it asks), "everyone" /
+ * "the family" (family), "the kids" (kids). Names are matched against the
+ * household later (lib/voiceReminderWho.ts); nothing here is trusted.
+ */
+export interface ReminderWho { names: string[]; self: boolean; family: boolean; kids: boolean }
+
+export const NOBODY_NAMED: ReminderWho = { names: [], self: false, family: false, kids: false };
+/** Nobody named, or only "me"/"us": the screen asks who it's for. */
+export function whoUnknown(who: ReminderWho | undefined): boolean {
+  return !who || (who.names.length === 0 && !who.family && !who.kids);
+}
+
+const FAMILY_WORDS = /^(?:everyone|everybody|all of us|all|the family|the whole family|our family|family|the house|the whole house)$/;
+const KIDS_WORDS = /^(?:the kids|kids|all the kids|the children|all three kids|both kids|the boys and daphne)$/;
+const SELF_REMINDER_WORDS = /^(?:me|us|myself|ourselves|i|we|both of us|the two of us)$/;
+// Day and time words are never names ("remind tomorrow at 8 to…").
+const NOT_A_NAME = /^(?:to|about|that|at|in|on|next|this|tomorrow|today|tonight|the day|every|each|later|again|for|a|an|the)$/;
+
+/**
+ * "Holden and Brody", "me and Daphne", "the kids", "everyone": who a
+ * reminder (or an answer to "Who's the reminder for?") names. Null when a
+ * part isn't one of those shapes (then it's not a list of people).
+ */
+export function parseReminderPeople(said: string): ReminderWho | null {
+  const parts = said.toLowerCase().replace(/[.!?]+$/, "").split(/\s*(?:,|&|\band\b|\bplus\b)\s*/).map(part => part.trim()).filter(Boolean);
+  if (parts.length === 0 || parts.length > 6) return null;
+  const who: ReminderWho = { names: [], self: false, family: false, kids: false };
+  for (const part of parts) {
+    if (SELF_REMINDER_WORDS.test(part)) who.self = true;
+    else if (FAMILY_WORDS.test(part)) who.family = true;
+    else if (KIDS_WORDS.test(part)) who.kids = true;
+    else if (/^[a-z][a-z'-]{0,29}$/.test(part) && !NOT_A_NAME.test(part)) {
+      const name = part.replace(/'s$/, "");
+      if (!who.names.includes(name)) who.names.push(name);
+    } else return null;
+  }
+  return who;
+}
+
 function parseReminder(text: string, context: VoiceContext): VoiceAction | null {
   const start = /^(?:remind|set (?:a |an |up a )?reminder|add (?:a |an )?reminder|create (?:a |an )?reminder|make (?:a |an )?reminder|new reminder|reminder)\b\s*(.*)$/.exec(text);
   if (!start) return null;
   let rest = ` ${start[1]} `;
 
-  // Who it's for: "remind ella to …" becomes "Ella, …".
-  let person: string | null = null;
-  const who = /^ (me|us|everyone|everybody|the kids|the family|[a-z']+) (?=to |about |that |at |in |on |next |tomorrow|today|tonight|this |the day |(sun|mon|tues|wednes|thurs|fri|satur)day)/.exec(rest);
-  if (who) {
-    if (!["me", "us", "everyone", "everybody", "the kids", "the family"].includes(who[1]) && text.startsWith("remind ")) person = who[1];
-    rest = rest.slice(who[0].length - 1);
+  // Who it's for: "remind holden and daphne to …", "remind me …", "remind the kids …".
+  let who: ReminderWho | undefined;
+  const PEOPLE = "(?:the |all the |all of |both )?[a-z']+(?:(?:,| and|,? &| plus)(?: the| all the)? [a-z']+){0,5}";
+  // Transcription often drops the commas: "holden brody and daphne".
+  const LOOSE = "[a-z']+(?: [a-z']+){1,4} and [a-z']+";
+  const AFTER = "(?=to |about |that |at |in |on |next |tomorrow|today|tonight|this |the day |(sun|mon|tues|wednes|thurs|fri|satur)day)";
+  for (const shape of text.startsWith("remind ") ? [PEOPLE, LOOSE] : []) {
+    const named = new RegExp(`^ (${shape}) ${AFTER}`).exec(rest);
+    const said = shape === LOOSE && named ? named[1].replace(/\b(?<!\b(?:the|all|both|of|and)) (?!and\b)/g, ", ") : named?.[1];
+    const people = said ? parseReminderPeople(said) : null;
+    if (named && people) {
+      who = people;
+      rest = rest.slice(named[0].length - 1);
+      break;
+    }
   }
 
   if (OTHER_DAY.test(rest)) return { type: "refused", reply: FAR_REPLY };
-  const named = saidDay(rest, context.weekday);
-  if (named === "far") return { type: "refused", reply: FAR_REPLY };
-  let day = named?.days ?? 0;
-  if (named?.matched) rest = rest.replace(named.matched, " ");
+  const namedDay = saidDay(rest, context.weekday);
+  if (namedDay === "far") return { type: "refused", reply: FAR_REPLY };
+  let day = namedDay?.days ?? 0;
+  if (namedDay?.matched) rest = rest.replace(namedDay.matched, " ");
+  const daySaid = namedDay !== null || /\b(tomorrow|today|tonight|this (morning|afternoon|evening))\b/.test(rest);
   const saidTonight = /\b(tonight|this evening)\b/.test(rest);
   // "Friday morning at 8": a part of the day said next to the time, not part of what to remind.
   const PART = /\b(?:in the )?(morning|afternoon|evening|night)\b(?=\s+(?:at|to|about|that|\d)|\s*$)/;
-  const part = named ? PART.exec(rest) : null;
+  const part = namedDay ? PART.exec(rest) : null;
   const saidMorning = /\b(in the morning|this morning|tomorrow morning)\b/.test(rest) || part?.[1] === "morning";
   const saidAfternoon = /\b(this afternoon|tomorrow afternoon|in the afternoon|this evening|tomorrow evening|tomorrow night)\b/.test(rest) || (!!part && part[1] !== "morning");
   if (part) rest = rest.replace(part[0], " ");
@@ -790,25 +843,29 @@ function parseReminder(text: string, context: VoiceContext): VoiceAction | null 
 
   // What to be reminded of: after "to", "about" or "that".
   rest = rest.replace(/\s+/g, " ").trim();
+  let toDo = /^(?:and\s+)?to\s/.test(rest);
   let title = rest.replace(/^(?:and\s+)?(?:to|about|that|of|for)\s+/, "").replace(/\s+(?:at|on|in|by)$/, "").trim();
+  if (/^(?:me|us|i|we) (?:to |need to |have to |should )/.test(title)) toDo = true;
   title = title.replace(/^(?:me|us|i|we) (?:to |need to |have to |should )/, "");
   title = title.replace(/^(?:to|about|that)\s+/, "").trim();
 
   if (!title) {
     return { type: "not_understood", reply: "What should I remind you about? Say something like \"remind me at 4 PM to start dinner\"." };
   }
-  if (!time) {
-    return { type: "not_understood", reply: "What time? Say something like \"remind me at 4 PM to start dinner\"." };
-  }
+  // No time: ask (answerToReminderTime in lib/voiceReminderWho.ts finishes it from the answer).
+  if (!time) return { type: "not_understood", reply: REMINDER_TIME_REPLY };
   if (day === 0 && nowMinutes !== null && toMinutes(time)! <= nowMinutes) {
-    return { type: "not_understood", reply: `It's already past ${speakTime(time)}. Say "tomorrow" if you mean tomorrow.` };
+    // No day said and the time has passed: the next one, tomorrow, like a kid's preset.
+    if (!daySaid) day = 1;
+    else return { type: "not_understood", reply: `It's already past ${speakTime(time)}. Say "tomorrow" if you mean tomorrow.` };
   }
-  // A reminder is only ever spoken back, so any wording is safe to store.
-  let finalTitle = title.charAt(0).toUpperCase() + title.slice(1);
-  if (person) finalTitle = `${person.charAt(0).toUpperCase()}${person.slice(1)}, ${title}`;
-  finalTitle = finalTitle.slice(0, REMINDER_TITLE_MAX);
-  return { type: "reminder.add", title: finalTitle, day, time };
+  const finalTitle = (title.charAt(0).toUpperCase() + title.slice(1)).slice(0, REMINDER_TITLE_MAX);
+  // toDo: said as "to …", so the confirmation can say "remind Holden to take his library book".
+  return { type: "reminder.add", title: finalTitle, day, time, who: who ?? NOBODY_NAMED, ...(toDo ? { toDo: true } : {}) };
 }
+
+/** Asked when a reminder has no time; the follow-up answer ("at 5") completes it. */
+export const REMINDER_TIME_REPLY = "What time?";
 
 // ---------------------------------------------------------------------------
 // Checking off a chore ("I finished the dishes", "mark take out the trash as done")
@@ -1102,6 +1159,8 @@ const TOMORROW_WORDS = new Set(["tomorrow", "tomorrow's", "tomorrows"]);
  * music, reminders, chores and refusals are always kept as matched.
  */
 export function voiceNeedsAi(action: VoiceAction, raw: string): boolean {
+  // A reminder with no time: ask "What time?" for free, unless it's tied to an event ("30 minutes before practice").
+  if (action.type === "not_understood" && action.reply === REMINDER_TIME_REPLY) return /\b(before|after|when|during|until|ahead of)\b/.test(normalizeTranscript(raw));
   if (action.type === "not_understood") return true;
   // "Pause the music and set a timer": the AI can do a few allowed things in one go.
   if (action.type === "refused") return action.reply === ONE_AT_A_TIME_REPLY;
@@ -1279,12 +1338,38 @@ export function whichTimerReply(timers: ContextTimer[]): string {
   return `${WHICH_TIMER} ${capitalize(list)}?`;
 }
 
-/** onDate "YYYY-MM-DD" names the day for reminders further than tomorrow ("on Friday"). */
-export function reminderReply(title: string, day: number, time: string, onDate?: string): string {
-  let when = "";
-  if (day === 1) when = "tomorrow ";
-  else if (day > 1 && onDate) when = `on ${capitalize(WEEKDAY_NAMES[new Date(`${onDate}T12:00:00Z`).getUTCDay()])} `;
-  return `Okay, I'll remind you ${when}at ${speakTime(time)}: ${title}.`;
+/** "tomorrow ", "on Friday ", or "" for today. onDate "YYYY-MM-DD" names the day for reminders further than tomorrow. */
+function reminderWhen(day: number, onDate?: string): string {
+  if (day === 1) return "tomorrow ";
+  if (day > 1 && onDate) return `on ${capitalize(WEEKDAY_NAMES[new Date(`${onDate}T12:00:00Z`).getUTCDay()])} `;
+  return "";
+}
+
+/** "Holden", "Holden and Daphne", "Holden, Brody and Daphne". */
+export function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * The confirmation. `whom`: first names, or null for the whole family.
+ * `toDo`: the words were said as "to …" ("to take his library book"), so
+ * they read on after "remind Holden"; anything else follows a colon.
+ * Names and titles are household text: this is moderated before it's said
+ * (never an isOwnLine shape).
+ */
+export function reminderReply(title: string, day: number, time: string, onDate?: string, whom: string[] | null = null, toDo = false): string {
+  const who = whom && whom.length > 0 ? joinNames(whom) : "everyone";
+  const what = toDo ? ` to ${title.charAt(0).toLowerCase()}${title.slice(1)}.` : `: ${title}.`;
+  return `Okay, I'll remind ${who} ${reminderWhen(day, onDate)}at ${speakTime(time)}${what}`;
+}
+
+/** Asked after a reminder with nobody named was saved for the family (lib/voiceReminderWho.ts). */
+export const REMINDER_WHO_QUESTION = "Who's the reminder for?";
+
+/** Saved for the family for now; the answer to the question moves it to that person. */
+export function reminderSavedAskWho(title: string, day: number, time: string, onDate?: string): string {
+  return `Okay, ${reminderWhen(day, onDate)}at ${speakTime(time)}: ${title}. ${REMINDER_WHO_QUESTION}`;
 }
 
 function capitalize(text: string): string {

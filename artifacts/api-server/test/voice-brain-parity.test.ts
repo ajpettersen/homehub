@@ -140,6 +140,18 @@ const cases: Case[] = [
     expect: { actions: [], type: "refused" },
   },
   {
+    name: "a reminder for a named person carries the name, never a guess",
+    heard: "remind Emmy to take her library book tomorrow at 7:30",
+    rounds: [{ calls: [call("add_reminder", { title: "take her library book", days_ahead: 1, time: "07:30", for: ["Emmy"] }), say("Okay, I'll remind Emmy tomorrow at 7:30.", "done")] }],
+    expect: { actions: ["reminder.add"], type: "done", reminderWho: [{ names: ["emmy"], self: false, family: false, kids: false }] },
+  },
+  {
+    name: "a reminder with nobody named leaves who to the screen's question",
+    heard: "remind me at 6 to call grandma",
+    rounds: [{ calls: [call("add_reminder", { title: "call grandma", days_ahead: 0, time: "18:00", for: null }), say("Okay. Who's the reminder for?", "done", true)] }],
+    expect: { actions: ["reminder.add"], asks: true, reminderWho: [{ names: [], self: false, family: false, kids: false }] },
+  },
+  {
     name: "at most three actions in one request",
     heard: "set timers for 1 minute, 2 minutes, 3 minutes and 4 minutes",
     rounds: [{ calls: [1, 2, 3, 4].map(n => call("start_timer", { seconds: n * 60, label: null })) }, { calls: [say("Three timers set; that's the most at once.", "done")] }],
@@ -413,6 +425,8 @@ interface Summary {
   lookups: unknown[];
   /** Everything sent to moderation. */
   moderated: string[][];
+  /** Who each reminder is for, as the action carries it. */
+  reminderWho: unknown[];
 }
 
 async function run(test: Case, make: typeof openAiFake, delayMs = 0): Promise<{ summary: Summary; seen: Seen }> {
@@ -444,10 +458,11 @@ async function run(test: Case, make: typeof openAiFake, delayMs = 0): Promise<{ 
       summary: {
         thrown: false, type: result.type, reply: result.reply, asks: result.asks, general: result.general,
         actions: okActions, reads: result.reads, web: result.web, rounds: result.rounds, lookups, moderated: seen.moderation,
+        reminderWho: result.actions.flatMap(action => (action.type === "reminder.add" ? [action.who ?? null] : [])),
       },
     };
   } catch {
-    return { seen, summary: { thrown: true, type: "", reply: "", asks: false, general: false, actions: ran.map(a => a.type), reads: 0, web: false, rounds: 0, lookups, moderated: seen.moderation } };
+    return { seen, summary: { thrown: true, type: "", reply: "", asks: false, general: false, actions: ran.map(a => a.type), reads: 0, web: false, rounds: 0, lookups, moderated: seen.moderation, reminderWho: [] } };
   }
 }
 

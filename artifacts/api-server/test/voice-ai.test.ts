@@ -269,7 +269,14 @@ check("each action tool becomes the matching ordinary action", () => {
   // No cue word, no action: a calendar title can't add time.
   assert.equal(aiCallToAction({ name: "add_timer_time", args: { timer: 1, seconds: 120 } }, said("what's for dinner")).type, "not_understood");
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "leave for soccer", days_ahead: 0, time: "17:00" } }, said("remind us 30 minutes before practice")),
-    { type: "reminder.add", title: "Leave for soccer", day: 0, time: "17:00" });
+    { type: "reminder.add", title: "Leave for soccer", day: 0, time: "17:00", who: { names: [], self: false, family: false, kids: false } });
+  // Who it's for: names as said (checked against the family on the server); a full name counts by its first word.
+  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "take his library book", days_ahead: 1, time: "07:30", for: ["Holden"] } }, said("remind Holden to take his library book tomorrow at 7:30")),
+    { type: "reminder.add", title: "Take his library book", day: 1, time: "07:30", who: { names: ["holden"], self: false, family: false, kids: false } });
+  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "pack", days_ahead: 1, time: "07:30", for: ["AJ Pettersen", "the kids"] } }, said("remind AJ and the kids to pack")),
+    { type: "reminder.add", title: "Pack", day: 1, time: "07:30", who: { names: ["aj"], self: false, family: false, kids: true } });
+  assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "pack", days_ahead: 1, time: "07:30", for: ["<b>x</b>"] } }, said("remind someone to pack")),
+    { type: "reminder.add", title: "Pack", day: 1, time: "07:30", who: { names: [], self: false, family: false, kids: false } }, "anything not a name means nobody named: the screen asks");
   assert.deepEqual(aiCallToAction({ name: "complete_chore", args: { chore: "Empty the dishwasher", person: "Emmy" } }, said("Emmy finished the dishwasher")),
     { type: "chore.complete", choreName: "empty the dishwasher", person: "emmy" });
   assert.deepEqual(aiCallToAction({ name: "music_volume", args: { change: "set", percent: 140, speaker: null } }, said("volume all the way up")),
@@ -353,7 +360,7 @@ check("anything outside the tools or their limits is not done", () => {
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 7, time: "18:00" } }, said("remind me")), nope, "same limit as the kids' reminders");
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 1.5, time: "18:00" } }, said("remind me")), nope);
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "call the dentist", days_ahead: 5, time: "09:00" } }, said("remind me monday to call the dentist")),
-    { type: "reminder.add", title: "Call the dentist", day: 5, time: "09:00" });
+    { type: "reminder.add", title: "Call the dentist", day: 5, time: "09:00", who: { names: [], self: false, family: false, kids: false } });
   assert.deepEqual(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 0, time: "6pm" } }, said("remind me")), nope);
   assert.equal(aiCallToAction({ name: "add_reminder", args: { title: "x", days_ahead: 0, time: "09:00" } }, said("remind me")).type, "not_understood", "already past");
   assert.deepEqual(aiCallToAction({ name: "music_control", args: { command: "follow", speaker: null } }, said("play")), nope);
@@ -455,7 +462,7 @@ check("a reminder worked out from the calendar has its title checked first", asy
   });
   const r = runner();
   await runVoiceAi(client, "remind us 30 minutes before practice", context, [], r.run);
-  assert.deepEqual(r.ran, [{ type: "reminder.add", title: "Leave for soccer practice", day: 0, time: "17:00" }]);
+  assert.deepEqual(r.ran, [{ type: "reminder.add", title: "Leave for soccer practice", day: 0, time: "17:00", who: { names: [], self: false, family: false, kids: false } }]);
   assert.deepEqual(seen.moderation[0], ["Leave for soccer practice"]);
 });
 
