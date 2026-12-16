@@ -924,7 +924,8 @@ function parseScreenTimers(value: unknown): ScreenTimer[] {
   if (!Array.isArray(value)) return [];
   return value.slice(0, MAX_SCREEN_TIMERS).flatMap((item): ScreenTimer[] => {
     const id = typeof item?.id === "string" && /^[\w-]{1,64}$/.test(item.id) ? item.id : null;
-    const label = typeof item?.label === "string" ? item.label.slice(0, 40) : null;
+    // Labels go into replies and the AI's history: same plain-words rule as a checked name.
+    const label = typeof item?.label === "string" ? cleanScreenText(item.label.slice(0, 40), 40) ?? "Timer" : null;
     const secondsLeft = Number(item?.secondsLeft);
     // "Pasta 2": set by the screen when a second timer with that name started.
     const number = Number.isInteger(item?.number) && item.number >= 2 && item.number <= 9 ? item.number as number : undefined;

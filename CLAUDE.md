@@ -504,9 +504,28 @@ Reminders and timers (`kiosk_reminders`, `routes/reminders.ts`,
   They're started by voice only (there's no Timer button), show as big
   countdowns with a cancel button on Home (a slim strip on other tabs), and
   when one runs out the screen says so once, then `startAlarm` in
-  `lib/kioskAudio.ts` beeps loudly every 1.4 s over a full-screen "Timer
-  done" overlay on whatever tab is open, until someone taps Stop or 5
-  minutes pass.
+  `lib/kioskAudio.ts` rings over a full-screen "Timer done" overlay on
+  whatever tab is open, until someone taps Stop, says "stop", or the ring
+  length passes.
+- **Kitchen timers** (AJ, 2026-12-15; `parseTimer` in `lib/voiceCommands.ts`,
+  `runTimerAction` in `KioskVoice.tsx`, `lib/kioskTimerMath.ts`): up to 6
+  at once, each named ("set a pasta timer for 10 minutes", "10 minute timer
+  for the cookies", "a 5 minute timer called eggs"); unnamed is "Timer", and
+  a second of the same name is "Pasta 2". All free patterns: "how much time
+  is left on the pasta", "how long on my timers", "add 2 minutes to the
+  pasta timer" / "give the eggs 2 more minutes" (`timer.add`; the AI's
+  `add_timer_time` with the "timer" cue), "cancel the pasta timer", "cancel
+  the eggs" (without "timer" only when it names a running one), "cancel all
+  timers". With two or more running and none named, cancel and add ask
+  "Which timer? The pasta or the eggs?" (`timer.which`); the follow-up
+  answer ("the eggs", "pasta 2", "all of them") is matched against the last
+  turn by `answerToWhichTimer`, pattern only. A name is household text: it
+  must be plain words (`cleanScreenText`, 40) and pass moderation within
+  1.5 s (`checkTimerLabel` in `routes/kioskVoice.ts`), else the timer starts
+  unnamed; never log it. Timer starts keep speak-ahead; checks, adds and
+  cancels are reworded on the screen. The overlay names what's ringing
+  ("Pasta & Cookies", "N timers" over 3) and says "Pasta and cookies are
+  done."
 - That alarm's sound, volume, length and the "is done" line are fixed since
   2026-12-15 to what production had chosen: bells, loud, 30 seconds, says
   "is done" (`FIXED_TIMER_ALARM`; `lib/kioskTimerAlarm.ts` on both sides).
@@ -1077,10 +1096,26 @@ Off by default. Target tablet: Lenovo Idea Tab Pro in Fully Kiosk.
   silence makes the model worse (the script adds room hum), and turning the
   sound up in the worker hurt clean speech, so the worker leaves the level
   to the browser's own gain control.
-- Audio isn't handed to the spotter while Talk, the PIN pad, a ringing timer
-  or the screen's own sound is going (`kioskMakingSound`, which includes 0.7 s
-  of echo after speech). It keeps listening during music, since "stop the
-  music" is the point; a false wake costs one short Talk clip.
+- Audio isn't handed to the spotter while Talk, the PIN pad or the screen's
+  own sound is going (`kioskMakingSound`, which includes 0.7 s of echo after
+  speech). It keeps listening during music, since "stop the music" is the
+  point; a false wake costs one short Talk clip.
+- **"Stop" while a timer rings** (no name needed; `stopKeywordLines` in
+  `lib/wakeWord.ts`, label `STOP_1`, which no wake name's label can be). The
+  spotter keeps listening through the alarm (echo cancellation takes out
+  most of the bells; only chimes pause it) and also listens for "stop" and
+  "turn it off"; the page acts on those only while a timer is ringing, ends
+  the ringing timers and says nothing. The wake name during the alarm
+  silences it and opens Talk, where "stop", "turn it off", "okay I'm
+  coming" end it ("Stopped."); anything else puts the alarm back. The alarm
+  never waits on the listener. Threshold 0.4, measured with
+  `dev/timer-stop-eval.mjs` (12 `say` voices over the bells): "stop" heard
+  80/96 clean, 74/96 with the bells 10 dB under the voice, 70/96 as loud,
+  11/96 from across the room; TV talk without "stop" stopped a ringing timer
+  18 times an hour (0.2 heard 92/96 but 97 an hour). A TV saying "stop" or
+  "turn it off" stops it whatever the threshold: accepted (the owner's
+  call), since a tap or "Homie, …" still works and a false stop only ends a
+  timer that was already done.
 - **Reacting fast.** The chime plays the moment the name is spotted, before
   anything else. The microphone hands the spotter 20 ms pieces, and the same
   sound is kept for 2 s in `lib/kioskMic.ts`: Talk records from it (Ogg Opus, else 16 kHz WAV)
