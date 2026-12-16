@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, Delete, Loader2, Lock, X } from "lucide-react";
 import { kioskDegrees, reloadKioskThermostats } from "./KioskThermostats";
 import type { SetpointKind } from "./kioskThermostatControl";
+import { useKioskPinPad } from "./useKioskPinPad";
 
 export type ThermostatAsk =
   | { key: string; where: string; kind: SetpointKind; value: number; unit: "F" | "C"; resume?: undefined; /** Auto: say which setpoint. */ both?: boolean }
@@ -29,6 +30,8 @@ export function ThermostatPinSheet({ ask, onClose, onDone, onProblem }: {
   /** Anything but a wrong PIN: the sheet closes and the panel says why. */
   onProblem: (text: string) => void;
 }) {
+  // The wake listener hears nothing while this is open (lib/kioskPinPads.ts).
+  useKioskPinPad();
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);

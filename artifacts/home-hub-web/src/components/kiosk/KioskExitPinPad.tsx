@@ -4,11 +4,14 @@ import { useEffect, useState } from "react";
 import { Check, Delete, X, Loader2 } from "lucide-react";
 import { isWallScreenApp, signOut } from "@/lib/wallScreen";
 import { GLASS } from "./kioskLayout";
+import { useKioskPinPad } from "./useKioskPinPad";
 
 const PIN_IDLE_MS = 30_000;
 
 /** `compact`: a short window, so the title and dots sit beside a slimmer keypad instead of above it. */
 export function ExitPinPad({ onClose, compact = false }: { onClose: () => void; compact?: boolean }) {
+  // The wake listener hears nothing while this is open (lib/kioskPinPads.ts).
+  useKioskPinPad();
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);

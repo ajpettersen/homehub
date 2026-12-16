@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { Check, Delete, Loader2, Lock, Minus, Plus, Star, X } from "lucide-react";
 import { KioskAvatar } from "./KioskAvatar";
 import type { KioskPointsKid } from "./KioskPoints";
+import { useKioskPinPad } from "./useKioskPinPad";
 
 // "Give stars": a parent gives a kid a few points at the wall screen, behind
 // the screen's exit PIN. The PIN is checked when it's typed (for a quick
@@ -125,6 +126,8 @@ function GiveStarsSheet({ kids, pinSet, compact, onGiven, onClose }: {
 
 /** The exit PIN's keypad (same look as Exit's), checked by /api/kiosk/exit-pin. */
 function PinStep({ compact, message: initial, onUnlocked }: { compact: boolean; message: string | null; onUnlocked: (pin: string) => void }) {
+  // The wake listener hears nothing while the keypad is up (lib/kioskPinPads.ts); the rest of the sheet doesn't pause it.
+  useKioskPinPad();
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(initial);

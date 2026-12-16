@@ -11,6 +11,7 @@ import { kioskIsDark } from "@/lib/kioskTheme";
 import { timerAlarmFrom } from "@/lib/kioskTimerAlarm";
 import { BrandedSplash } from "@/components/brand/BrandedSplash";
 import { KioskModeBar } from "@/components/kiosk/KioskModeBar";
+import { useAnyKioskPinPad } from "@/components/kiosk/useKioskPinPad";
 import { KIOSK_NAV } from "@/components/kiosk/kioskSizes";
 import { useKioskFullscreen } from "@/components/kiosk/useKioskFullscreen";
 import { useTabletBatteryReport } from "@/components/kiosk/useTabletBatteryReport";
@@ -334,6 +335,9 @@ export default function Kiosk() {
     if (openTimer && !timers.some(timer => timer.id === openTimer)) setOpenTimer(null);
   }, [openTimer, timers]);
   const [pinPadOpen, setPinPadOpen] = useState(false);
+  // Any PIN pad on the screen (exit, Give stars, a thermostat change): the exit one is known here a render early.
+  const anyPinPad = useAnyKioskPinPad();
+  const pinUp = pinPadOpen || anyPinPad;
   const closePinPad = useCallback(() => setPinPadOpen(false), []);
   // Reminders tapped Done here, hidden right away before the next refresh confirms it.
   const [doneHere, setDoneHere] = useState<Set<string>>(() => new Set());
@@ -528,7 +532,7 @@ export default function Kiosk() {
     // A section this screen doesn't have (fantasy off): stay put rather than land somewhere else.
     onShowTab: next => openTarget(next, true),
   });
-  // Hearing its name opens Talk, like tapping it. Not while Talk or the PIN pad is up.
+  // Hearing its name opens Talk, like tapping it. Not while Talk or any PIN pad is up.
   const ringing = timers.some(timer => timer.endsAt <= now.getTime());
   // While an answer is up (or being said) the name still works: it interrupts and starts over.
   const voiceBusy = voice.phase.kind === "starting" || voice.phase.kind === "listening" || voice.phase.kind === "thinking";
@@ -544,7 +548,7 @@ export default function Kiosk() {
     timers.filter(timer => timer.endsAt <= at).forEach(timer => removeTimer(timer.id));
   }, [timers, removeTimer]);
   const wake = withFakeWake(useWakeWord({
-    busy: voiceBusy || pinPadOpen,
+    busy: voiceBusy || pinUp,
     paired: state.kind === "ready",
     ringing,
     // "Stop" (or "turn it off") while it rings: the ringing timers end, nothing is sent anywhere.
@@ -599,7 +603,7 @@ export default function Kiosk() {
   const [brokenFrame, setBrokenFrame] = useState<string | null>(null);
   const frameUsable = frame && brokenFrame !== frame.photoVersion ? frame : null;
   const nightHours = inNightClockHours(now.getHours());
-  const frameBlocked = dueReminders.length > 0 || timers.length > 0 || voice.phase.kind !== "idle" || !!cooking || pinPadOpen || !!openTimer;
+  const frameBlocked = dueReminders.length > 0 || timers.length > 0 || voice.phase.kind !== "idle" || !!cooking || pinUp || !!openTimer;
   const { asleep: frameAsleep, wake: wakeFrame } = useFrameSleep({ frame: frameUsable, blocked: frameBlocked, lastTouch: lastTap, night: nightHours });
   // Waking shows Home, not whatever tab was left open.
   useEffect(() => {
@@ -637,13 +641,13 @@ export default function Kiosk() {
     try { const saved = Number(localStorage.getItem(RELOADED_AT_KEY)); lastReloadAt = Number.isFinite(saved) && saved > 0 ? saved : null; } catch { /* blocked */ }
     const reload = shouldReloadForBuild({
       running: runningBuildId.current, latest: readySummary?.buildId,
-      busy: { timerRinging: ringing, talking: voice.phase.kind !== "idle", cameraOpen: kioskCameraOpen(), pinPadOpen, cooking: !!cooking, popupUp: popupsUp || dueReminders.length > 0 },
+      busy: { timerRinging: ringing, talking: voice.phase.kind !== "idle", cameraOpen: kioskCameraOpen(), pinPadOpen: pinUp, cooking: !!cooking, popupUp: popupsUp || dueReminders.length > 0 },
       lastTouch: lastTouch.current, now: now.getTime(), lastReloadAt,
     });
     if (!reload) return;
     try { localStorage.setItem(RELOADED_AT_KEY, String(Date.now())); } catch { /* blocked: the cooldown is then per page */ }
     window.location.reload();
-  }, [readySummary?.buildId, now, ringing, voice.phase.kind, pinPadOpen, cooking, popupsUp, dueReminders.length]);
+  }, [readySummary?.buildId, now, ringing, voice.phase.kind, pinUp, cooking, popupsUp, dueReminders.length]);
   // Homie's cheers for a chore checked off or a routine finished here (lib/kioskCheers.ts).
   useKioskCheers(state.kind === "ready", state.kind === "ready" ? state.summary.today : "", voice.phase.kind !== "idle");
 
@@ -737,7 +741,7 @@ export default function Kiosk() {
           <SchoolMorningView morning={morningWindow} config={summary.schoolMorning!} now={now} today={summary.today} weather={summary.weather}
             rotationDay={summary.school?.rotationDay ?? null} kids={summary.kids ?? []} kidRecesses={summary.school?.kidRecesses} routines={routines}
             reminders={reminders} onReminderDone={completeReminder} schoolDays={summary.school?.days}
-            popupsBlocked={ringing || pinPadOpen || kioskCameraOpen()}
+            popupsBlocked={ringing || pinUp || kioskCameraOpen()}
             verse={verseShowing(now, verseHours((summary as unknown as { ticker?: { verseHours?: unknown } | null }).ticker)) ? tickerItems(summary as unknown as { ticker?: { items?: unknown } | null }) : []}
             glass={GLASS} wide={shape.wide} compact={shape.compact} onHome={() => selectTab("home")} wrapClock={clock => <HoldToExit>{clock}</HoldToExit>} />
         )}
