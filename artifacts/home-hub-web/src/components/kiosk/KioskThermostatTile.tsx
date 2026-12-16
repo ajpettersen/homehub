@@ -64,7 +64,7 @@ export function TemperatureTile({ size, data, onOpen }: {
     return (
       <button type="button" onClick={onOpen} aria-label={aria} className={`${shell} @container items-center gap-3 px-4`} data-testid="kiosk-thermostat-tile">
         <span className="hidden min-w-0 flex-1 basis-0 truncate text-xs font-semibold uppercase tracking-[0.14em] text-white/65 @[30rem]:block">{label}</span>
-        <span className={`shrink-0 text-4xl @[34rem]:text-5xl ${tempClass}`}>{temp}</span>
+        <span className={`shrink-0 text-4xl @[22rem]:text-5xl ${tempClass}`}>{temp}</span>
         <HumidityLine t={main} className="text-xl" />
         <StatusLine t={main} className="min-w-0 flex-1 basis-0 justify-end text-sm @[30rem]:justify-end" />
       </button>
@@ -72,15 +72,20 @@ export function TemperatureTile({ size, data, onOpen }: {
   }
 
   // Row: everything centred, top to bottom: the name, the temperature, humidity, what it's doing.
-  // A short tile (the compact row) drops the name; the view names every thermostat.
+  // A short tile (the compact row, under 120px) drops the name and puts humidity and what it's
+  // doing beside the temperature, so neither shrinks below a readable size; the view names every thermostat.
   return (
     <button type="button" onClick={onOpen} aria-label={aria} className={`${shell} flex-col items-center justify-center px-4 py-2`} style={{ containerType: "size" }} data-testid="kiosk-thermostat-tile">
-      <span className="w-full truncate text-center font-semibold uppercase tracking-[0.14em] text-white/65 [@container(max-height:120px)]:hidden" style={{ fontSize: "min(9cqh, 0.8rem)" }}>{label}</span>
-      <span className={tempClass} style={{ fontSize: "min(50cqh, 24cqw, 5rem)" }}>{temp}</span>
-      <span className="mt-[2cqh] flex max-w-full min-w-0 items-center justify-center gap-3" style={{ fontSize: "min(17cqh, 1.625rem)" }}>
-        <HumidityLine t={main} />
+      <span className={`w-full shrink-0 truncate text-center font-semibold uppercase leading-tight tracking-[0.14em] text-white/65 [@container(max-height:120px)]:hidden`} style={{ fontSize: "min(9cqh, 0.8rem)" }}>{label}</span>
+      <span className={`flex min-w-0 max-w-full shrink-0 flex-col items-center [@container(max-height:120px)]:flex-row [@container(max-height:120px)]:gap-4`}>
+        <span className={`shrink-0 [--tile-temp:min(44cqh,24cqw,5rem)] [@container(max-height:120px)]:[--tile-temp:min(68cqh,22cqw,5rem)] ${tempClass}`} style={{ fontSize: "var(--tile-temp)" }}>{temp}</span>
+        <span className={`flex min-w-0 max-w-full flex-col items-center [@container(max-height:120px)]:items-start`}>
+          <span className={`mt-[2cqh] flex max-w-full min-w-0 shrink-0 items-center justify-center gap-3 leading-none [@container(max-height:120px)]:mt-0`} style={{ fontSize: "clamp(1.125rem, 17cqh, 1.625rem)" }}>
+            <HumidityLine t={main} />
+          </span>
+          <span className={`mt-[1cqh] flex w-full min-w-0 shrink-0 justify-center leading-tight [@container(max-height:120px)]:mt-1 [@container(max-height:120px)]:justify-start`} style={{ fontSize: "clamp(0.875rem, 12cqh, 1rem)" }}><StatusLine t={main} className={`[@container(max-height:120px)]:justify-start`} /></span>
+        </span>
       </span>
-      <span className="mt-[1cqh] flex w-full min-w-0 justify-center" style={{ fontSize: "min(12cqh, 1rem)" }}><StatusLine t={main} /></span>
     </button>
   );
 }

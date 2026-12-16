@@ -23,16 +23,17 @@ export interface ClockFont {
   /**
    * How wide its digits run against the old serif clock's (1 = the same).
    * Clocks sized to fit their box divide by this, so a wide face shrinks to
-   * fit and a narrow one can grow.
+   * fit and a narrow one can grow. Measured against the old serif's
+   * estimates, worst case over "00:00" and "Done" (the timers' word).
    */
   width: number;
 }
 
 export const CLOCK_FONTS: readonly ClockFont[] = [
-  { id: "block", label: "Block", note: "Heavy and wide, easiest to read across the room", family: "HomeHub Clock Block", url: archivoBlack, width: 1.25 },
-  { id: "tall", label: "Tall block", note: "Narrow and tall, so the numbers can be bigger", family: "HomeHub Clock Tall", url: bebasNeue, width: 0.72 },
-  { id: "clear", label: "Clear", note: "Made for low vision: a slashed zero, open 3s", family: "HomeHub Clock Clear", url: atkinsonBold, width: 1.05 },
-  { id: "rounded", label: "Rounded", note: "Soft and friendly", family: "HomeHub Clock Rounded", url: nunitoBold, width: 1.02 },
+  { id: "block", label: "Block", note: "Heavy and wide, easiest to read across the room", family: "HomeHub Clock Block", url: archivoBlack, width: 1.27 },
+  { id: "tall", label: "Tall block", note: "Narrow and tall, so the numbers can be bigger", family: "HomeHub Clock Tall", url: bebasNeue, width: 0.74 },
+  { id: "clear", label: "Clear", note: "Made for low vision: a slashed zero, open 3s", family: "HomeHub Clock Clear", url: atkinsonBold, width: 1.1 },
+  { id: "rounded", label: "Rounded", note: "Soft and friendly", family: "HomeHub Clock Rounded", url: nunitoBold, width: 1.12 },
 ];
 
 /** No setting (or an older server): Block, the most legible block face. */

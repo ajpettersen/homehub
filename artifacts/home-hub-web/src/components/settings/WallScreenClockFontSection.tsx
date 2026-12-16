@@ -8,6 +8,14 @@ import { CLOCK_FONTS, DEFAULT_CLOCK_FONT, clockFont, declareClockFonts, type Clo
  * the bus countdown and timers). Each choice previews "3:38" in its own face,
  * light and dark. Household-wide; saves straight away.
  */
+/**
+ * The preview's size: 3rem in a wide card (wide faces a little smaller), and never
+ * wider than its half of a narrow card ("3:38" runs about 1.95em per width unit).
+ */
+function preview(width: number): string {
+  return `min(${3 / Math.max(width, 0.85)}rem, calc(20cqw / ${width}))`;
+}
+
 export function WallScreenClockFontSection() {
   const [font, setFont] = useState<ClockFontId | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,10 +78,10 @@ export function WallScreenClockFontSection() {
               onClick={() => void pick(face.id)}
               className={`flex min-w-0 flex-col gap-2 rounded-2xl border-2 p-3 text-left transition-colors disabled:opacity-60 ${chosen ? "border-primary bg-primary/5" : "border-border hover:border-primary/40"}`}
             >
-              <span className="grid grid-cols-2 overflow-hidden rounded-xl" aria-hidden="true">
+              <span className="grid grid-cols-2 overflow-hidden rounded-xl" style={{ containerType: "inline-size" }} aria-hidden="true">
                 {/* Light and dark, like the wall screen by day and by night. */}
-                <span className="flex h-20 items-center justify-center bg-white text-neutral-900" style={{ fontFamily: `"${face.family}"`, fontSize: `${3 / Math.max(face.width, 0.85)}rem`, fontVariantNumeric: "tabular-nums", fontSynthesis: "none" }}>3:38</span>
-                <span className="flex h-20 items-center justify-center bg-neutral-900 text-white" style={{ fontFamily: `"${face.family}"`, fontSize: `${3 / Math.max(face.width, 0.85)}rem`, fontVariantNumeric: "tabular-nums", fontSynthesis: "none" }}>3:38</span>
+                <span className="flex h-20 items-center justify-center bg-white text-neutral-900" style={{ fontFamily: `"${face.family}"`, fontSize: preview(face.width), fontVariantNumeric: "tabular-nums", fontSynthesis: "none" }}>3:38</span>
+                <span className="flex h-20 items-center justify-center bg-neutral-900 text-white" style={{ fontFamily: `"${face.family}"`, fontSize: preview(face.width), fontVariantNumeric: "tabular-nums", fontSynthesis: "none" }}>3:38</span>
               </span>
               <span className="flex items-center gap-2">
                 <span className="text-sm font-semibold">{face.label}{face.id === DEFAULT_CLOCK_FONT ? " (default)" : ""}</span>
