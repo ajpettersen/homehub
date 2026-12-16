@@ -106,6 +106,8 @@ const TYPE = [
   // whole width, so every step shows before any goes behind "+N more" (2026-12-16).
   { step: "text-base leading-5", info: "text-sm leading-5", stepRow: 40, infoRow: 30 },
 ] as const;
+/** The tier with the smallest type; tiers after it only shorten the rows. */
+const SMALLEST_TYPE = 2;
 /** At most two lines a row, then (smallest type, room to spare) up to five. Whole class names, for Tailwind. */
 const LINE_CLAMP = ["line-clamp-2", "line-clamp-3", "line-clamp-4", "line-clamp-5"] as const;
 /** Steps always shown while a routine is going, before the reminders give way (plus "+N more"). */
@@ -206,7 +208,11 @@ export function SchoolMorningView(props: SchoolMorningViewProps) {
     const element = dateRef.current;
     if (!element) return;
     const tier = dateFit.key === dateKey ? dateFit.tier : 0;
-    if (element.scrollWidth > element.clientWidth + 1 && dateTier < DATE_TYPE.length - 1) setDateFit({ key: dateKey, tier: dateTier + 1 });
+    // The text's own width, not scrollWidth: that rounds, and a date a fraction of a pixel too wide already shows "…".
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const tooWide = range.getBoundingClientRect().width > element.getBoundingClientRect().width + 0.5;
+    if (tooWide && dateTier < DATE_TYPE.length - 1) setDateFit({ key: dateKey, tier: dateTier + 1 });
     else if (dateFit.key !== dateKey) setDateFit({ key: dateKey, tier });
   });
   const header = (
@@ -384,9 +390,10 @@ function KidColumn({ name, color, routine, info, state, sharedTier, onTier, room
     const element = body.current?.parentElement;
     if (!element || !boxWidth || !room) return;
     const smaller = tier < TYPE.length - 1;
-    // A line that wanted a third line: smaller type, if there's a smaller one.
+    // A line that wanted a third line: smaller type, if there's a smaller one. The last tier only shortens the rows
+    // (same type), so it can't help a long line and is left to a column that's too tall.
     const clamped = [...element.querySelectorAll<HTMLElement>("[data-fit-line]")].some(line => line.scrollHeight > line.clientHeight + 1);
-    if (clamped && smaller) { setSqueeze({ ...fit, tier: tier + 1 }); return; }
+    if (clamped && tier < SMALLEST_TYPE) { setSqueeze({ ...fit, tier: tier + 1 }); return; }
     const overflowing = element.scrollHeight > element.clientHeight + 1;
     // Smallest type and still cut off, with room below the column in its row for one more line on every cut-off
     // row: one more line. Never at the cost of another row.
@@ -420,7 +427,8 @@ function KidColumn({ name, color, routine, info, state, sharedTier, onTier, room
           )}
         </span>
         {departure && <span className={`flex shrink-0 items-center gap-1 text-muted-foreground ${KIOSK_TEXT.meta}`}><Bus className="h-4 w-4" aria-hidden />{clockText(departure.time)}</span>}
-        {routine && !departure && <span className={`shrink-0 text-muted-foreground ${KIOSK_TEXT.meta}`}>{doneCount}/{steps.length}</span>}
+        {/* A narrow column (four kids in portrait) leaves the count to the bar, so the name isn't cut to a letter. */}
+        {routine && !departure && icons && <span className={`shrink-0 text-muted-foreground ${KIOSK_TEXT.meta}`}>{doneCount}/{steps.length}</span>}
         {routine && state === "going" && <StarBadge stars={routine.points} size="sm" />}
       </div>
       {/* The body takes its natural height; when the column is capped by its row, the overflow is what the step-down measures. */}
