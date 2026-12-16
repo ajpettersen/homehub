@@ -1,11 +1,10 @@
-// Home's thermostat tile: the main thermostat as a small dark display (a big
-// thin temperature in the middle, the setpoint and what it's doing beside it,
-// humidity small). A tap opens every thermostat (KioskThermostatsView), where
+// Home's thermostat tile: the main thermostat only, as a small dark display
+// (a big thin temperature, humidity clearly under it, what it's doing small). A tap opens every thermostat (KioskThermostatsView), where
 // a parent can change one with the PIN. Nothing on the tile changes anything.
 
 import { Droplets, Flame, Snowflake } from "lucide-react";
 import type { TileSize } from "./KioskHomeTiles";
-import { formatMainTemp, kioskDegrees, mainThermostat, type KioskThermostat, type KioskThermostatsData } from "./KioskThermostats";
+import { formatMainTemp, mainThermostat, type KioskThermostat, type KioskThermostatsData } from "./KioskThermostats";
 import { THERMOSTAT_PANEL, panelRing } from "./KioskThermostatPanel";
 import { modeWord, runningWord, setpointLabel, setpointsFor } from "./kioskThermostatControl";
 
@@ -17,43 +16,35 @@ export function tileSetpoints(t: KioskThermostat): string {
   return kinds.map(kind => setpointLabel(kind, kind === "heat" ? t.heatSetpoint : t.coolSetpoint, t.unit)).join(" · ");
 }
 
-/** The setpoint line, led by a flame or snowflake while it's heating or cooling ("Heating" for screen readers). */
-function SetpointLine({ t, start = false }: { t: KioskThermostat; start?: boolean }) {
+/** What it's doing, in a few words: "Heating · Heat to 68", "Hold · Cool to 74", "Off", "Not reporting". */
+function StatusLine({ t, className = "" }: { t: KioskThermostat; className?: string }) {
   const running = t.online ? runningWord(t.running) : null;
   const heating = t.running === "heating";
+  const held = t.online && t.control?.held === true;
   return (
-    <span className={`flex max-w-full min-w-0 items-center ${start ? "justify-start" : "justify-end"} gap-1 ${running ? (heating ? "text-orange-300" : "text-sky-300") : "text-white/90"}`}>
+    <span className={`flex min-w-0 max-w-full items-center justify-center gap-1 ${running ? (heating ? "text-orange-300" : "text-sky-300") : "text-white/75"} ${className}`}>
       {running && (heating ? <Flame className="h-4 w-4 shrink-0" aria-hidden /> : <Snowflake className="h-4 w-4 shrink-0" aria-hidden />)}
-      {running && <span className="sr-only">{running}, </span>}
-      <span className="truncate">{tileSetpoints(t)}</span>
+      <span className="truncate">{[running, held ? "Hold" : null, tileSetpoints(t)].filter(Boolean).join(" · ")}</span>
+    </span>
+  );
+}
+
+/** Humidity, clearly, the way a thermostat shows it under the temperature. */
+function HumidityLine({ t, className = "" }: { t: KioskThermostat; className?: string }) {
+  if (t.humidity === null || !t.online) return null;
+  return (
+    <span className={`flex shrink-0 items-center justify-center gap-1.5 tabular-nums text-sky-200 ${className}`}>
+      <Droplets className="h-[0.95em] w-[0.95em] shrink-0" aria-hidden /><span>{t.humidity}%</span><span className="sr-only"> humidity</span>
     </span>
   );
 }
 
 /**
- * "Upstairs 67° · Cabin 55°" for the other thermostats, so the cabin is still a glance away (red
- * while one has an alert). A long name is cut, never its temperature.
+ * Home's thermostat tile: only the main thermostat (Settings → Thermostats'
+ * pick, else the first at Home), like the thermostat on the wall: a big
+ * temperature, humidity under it, and what it's doing in small type. Every
+ * other thermostat, named, is a tap away (the owner's ask, 2026-12-16).
  */
-function OthersLine({ main, others, className = "" }: { main: KioskThermostat; others: KioskThermostat[]; className?: string }) {
-  return (
-    <span className={`flex min-w-0 items-baseline gap-1 text-white/65 ${className}`}>
-      {others.map((t, index) => (
-        <span key={`${t.place}-${t.name}-${index}`} className={`flex min-w-0 items-baseline gap-1 ${t.alert ? "text-red-400" : ""}`}>
-          {index > 0 && <span className="shrink-0 text-white/65" aria-hidden>·</span>}
-          <span className="min-w-0 truncate">{t.place === main.place ? t.name : t.place}</span>
-          <span className="shrink-0 tabular-nums">{t.online ? kioskDegrees(t.temperature, t.unit) : "offline"}</span>
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** The others a narrow tile has room for: those at another place (the cabin) when there are any. */
-function awayFirst(main: KioskThermostat, others: KioskThermostat[]): KioskThermostat[] {
-  const away = others.filter(t => t.place !== main.place);
-  return away.length ? away : others;
-}
-
 export function TemperatureTile({ size, data, onOpen }: {
   size: TileSize; glass?: string; tone?: string; data: KioskThermostatsData; onOpen: () => void;
 }) {
@@ -61,54 +52,35 @@ export function TemperatureTile({ size, data, onOpen }: {
   if (!main) return null;
   const { temp, status } = formatMainTemp(main);
   const label = main.name === main.place || !main.name ? main.place : main.name;
-  const others = data.thermostats.filter(t => t !== main);
   const alert = main.alert !== null;
+  const count = data.thermostats.length;
   const shell = `${THERMOSTAT_PANEL} ${panelRing(alert)} flex h-full w-full min-w-0 overflow-hidden text-left active:opacity-85`;
-  const aria = `${label} ${temp}, ${status}. All thermostats`;
+  const humidity = main.humidity !== null && main.online ? `, humidity ${main.humidity}%` : "";
+  const aria = `${label} ${temp}${humidity}, ${status}. ${count > 1 ? `All ${count} thermostats` : "Thermostat"}`;
+  const tempClass = `font-extralight leading-none tabular-nums tracking-tight ${alert ? "text-red-400" : "text-white"}`;
 
   if (size === "slim") {
-    // Narrow (two slim tiles across): the temperature first. Wide (a slim tile alone across a portrait
-    // screen): the temperature centred between the name and the cabin, like the row tile.
+    // One line: the name, the temperature with humidity beside it, then what it's doing.
     return (
       <button type="button" onClick={onOpen} aria-label={aria} className={`${shell} @container items-center gap-3 px-4`} data-testid="kiosk-thermostat-tile">
-        <span className={`shrink-0 text-4xl font-extralight leading-none tabular-nums @[34rem]:order-2 @[34rem]:text-5xl ${alert ? "text-red-400" : ""}`}>{temp}</span>
-        <span className="flex min-w-0 flex-1 flex-col @[34rem]:order-1 @[34rem]:basis-0">
-          <span className="truncate text-xs font-semibold uppercase tracking-[0.14em] text-white/65">{label}</span>
-          <span className="text-base"><SetpointLine t={main} start /></span>
-        </span>
-        {/* The cabin and humidity on the right; a narrow tile keeps them to under half its width. */}
-        <span className="flex min-w-0 max-w-[45%] shrink flex-col items-end text-right text-base text-white/65 @[34rem]:order-3 @[34rem]:max-w-none @[34rem]:flex-1 @[34rem]:basis-0">
-          {others.length > 0 && <>
-            <OthersLine main={main} others={awayFirst(main, others)} className="max-w-full justify-end @[34rem]:hidden" />
-            <OthersLine main={main} others={others} className="hidden max-w-full justify-end @[34rem]:flex" />
-          </>}
-          {main.humidity !== null && main.online && (
-            <span className="flex shrink-0 items-center gap-1 tabular-nums"><Droplets className="h-4 w-4" aria-hidden />{main.humidity}%</span>
-          )}
-        </span>
+        <span className="hidden min-w-0 flex-1 basis-0 truncate text-xs font-semibold uppercase tracking-[0.14em] text-white/65 @[30rem]:block">{label}</span>
+        <span className={`shrink-0 text-4xl @[34rem]:text-5xl ${tempClass}`}>{temp}</span>
+        <HumidityLine t={main} className="text-xl" />
+        <StatusLine t={main} className="min-w-0 flex-1 basis-0 justify-end text-sm @[30rem]:justify-end" />
       </button>
     );
   }
 
-  // Row: three columns around a centred temperature, sized from the tile's own height.
+  // Row: everything centred, top to bottom: the name, the temperature, humidity, what it's doing.
+  // A short tile (the compact row) drops the name; the view names every thermostat.
   return (
-    <button type="button" onClick={onOpen} aria-label={aria} className={`${shell} items-stretch gap-3 px-5 py-3`} style={{ containerType: "size" }} data-testid="kiosk-thermostat-tile">
-      <span className="flex min-w-0 flex-1 basis-0 flex-col justify-between gap-1 text-base">
-        <span className="truncate text-xs font-semibold uppercase tracking-[0.14em] text-white/65">{label}</span>
-        {others.length
-          ? <OthersLine main={main} others={others} />
-          : <span className="truncate text-white/65">{main.online ? modeWord(main.mode) : ""}</span>}
+    <button type="button" onClick={onOpen} aria-label={aria} className={`${shell} flex-col items-center justify-center px-4 py-2`} style={{ containerType: "size" }} data-testid="kiosk-thermostat-tile">
+      <span className="w-full truncate text-center font-semibold uppercase tracking-[0.14em] text-white/65 [@container(max-height:120px)]:hidden" style={{ fontSize: "min(9cqh, 0.8rem)" }}>{label}</span>
+      <span className={tempClass} style={{ fontSize: "min(50cqh, 24cqw, 5rem)" }}>{temp}</span>
+      <span className="mt-[2cqh] flex max-w-full min-w-0 items-center justify-center gap-3" style={{ fontSize: "min(17cqh, 1.625rem)" }}>
+        <HumidityLine t={main} />
       </span>
-      <span className={`flex shrink-0 items-center justify-center font-extralight leading-none tabular-nums tracking-tight ${alert ? "text-red-400" : "text-white"}`}
-        style={{ fontSize: "min(78cqh, 22cqw, 5.5rem)" }}>
-        {temp}
-      </span>
-      <span className="flex min-w-0 flex-1 basis-0 flex-col items-end justify-between gap-1 text-right text-base">
-        <span className="flex h-6 items-center gap-1 tabular-nums text-white/65">
-          {main.humidity !== null && main.online && <><Droplets className="h-4 w-4" aria-hidden />{main.humidity}%</>}
-        </span>
-        <SetpointLine t={main} />
-      </span>
+      <span className="mt-[1cqh] flex w-full min-w-0 justify-center" style={{ fontSize: "min(12cqh, 1rem)" }}><StatusLine t={main} /></span>
     </button>
   );
 }

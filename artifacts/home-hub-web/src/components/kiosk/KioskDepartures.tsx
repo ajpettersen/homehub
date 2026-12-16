@@ -165,7 +165,7 @@ function TakeoverView({ active, compact, onClose: close }: { active: ActiveDepar
         {active.departure.name}
       </p>
       {/* Huge, but always inside the screen: sized from both the width and the height. */}
-      <p className="font-serif text-[min(30vw,36vh)] font-medium leading-none tabular-nums">
+      <p className="kiosk-clock leading-none" style={{ fontSize: "min(calc(30vw / var(--kiosk-clock-width, 1)), 36vh)" }}>
         {active.state === "now" ? "Now!" : countdownClock(active.msLeft)}
       </p>
       <p className={`${compact ? "text-xl" : "text-3xl"} ${urgent ? "" : "text-muted-foreground"}`}>

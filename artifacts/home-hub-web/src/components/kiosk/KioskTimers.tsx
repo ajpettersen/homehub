@@ -132,8 +132,8 @@ export function TimerGrid({ timers, onRemove, onOpen, cols, size, shown, glass }
               </p>
               {/* As big as the card's width allows beside the cancel button, so "1:05:00" fits too. */}
               <p
-                className={`whitespace-nowrap font-serif font-medium leading-none tabular-nums ${big ? "mt-1" : "mt-0.5"} ${done ? "text-primary" : ""}`}
-                style={{ fontSize: `min(${big ? "3rem" : "2rem"}, calc((100cqw - ${big ? 6.5 : 5.5}rem) / ${((done ? 4 : countdown(left).length) * 0.6).toFixed(1)}))` }}
+                className={`kiosk-clock whitespace-nowrap leading-none ${big ? "mt-1" : "mt-0.5"} ${done ? "text-primary" : ""}`}
+                style={{ fontSize: `min(${big ? "3rem" : "2rem"}, calc((100cqw - ${big ? 6.5 : 5.5}rem) / (${((done ? 4 : countdown(left).length) * 0.6).toFixed(1)} * var(--kiosk-clock-width, 1))))` }}
               >
                 {done ? "Done" : countdown(left)}
               </p>
@@ -187,7 +187,7 @@ export function TimerStrip({ timers, onRemove, onOpen, glass }: {
           <div className={`flex h-14 items-center gap-2 rounded-full pl-4 pr-1 @max-[11rem]:justify-center @max-[11rem]:px-3 ${glass}`}>
             <Timer className="h-5 w-5 shrink-0 text-primary" />
             <span className="min-w-0 flex-1 truncate text-base @max-[14rem]:hidden">{timerTitle(timer)}</span>
-            <span className="shrink-0 font-serif text-xl font-medium tabular-nums @max-[14rem]:flex-1 @max-[11rem]:flex-none">{timer.endsAt <= now ? "Done" : countdown(timer.endsAt - now)}</span>
+            <span className="kiosk-clock shrink-0 text-xl @max-[14rem]:flex-1 @max-[11rem]:flex-none">{timer.endsAt <= now ? "Done" : countdown(timer.endsAt - now)}</span>
             <button type="button" onClick={event => { event.stopPropagation(); onRemove(timer.id); }} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted-foreground active:bg-muted @max-[11rem]:hidden" aria-label={`Cancel ${timerAriaName(timer)}`}>
               <X className="h-6 w-6" />
             </button>
@@ -393,7 +393,7 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
               >
                 {/* A chip too narrow for a readable name (six timers on a portrait screen) shows just the time. */}
                 <span className="min-w-0 flex-1 truncate text-left @max-[8rem]:hidden">{timerTitle(item)}</span>
-                <span className="shrink-0 font-serif text-xl font-medium tabular-nums @max-[8rem]:text-lg">{item.endsAt <= now ? "Done" : countdown(item.endsAt - now)}</span>
+                <span className="kiosk-clock shrink-0 text-xl @max-[8rem]:text-lg">{item.endsAt <= now ? "Done" : countdown(item.endsAt - now)}</span>
               </button>
             </li>
           ))}
@@ -402,8 +402,8 @@ export function TimerFocus({ timers, id, onSelect, onAdjust, onRemove, onClose, 
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 overflow-hidden" style={{ containerType: "size" }}>
         {/* As big as the space allows: the height left, or the width for "1:05:00". */}
         <p
-          className={`whitespace-nowrap font-serif font-medium leading-none tabular-nums ${done ? "text-primary" : ""}`}
-          style={{ fontSize: `min(80cqh, calc(94cqw / ${countdownEms(text).toFixed(2)}))` }}
+          className={`kiosk-clock whitespace-nowrap leading-none ${done ? "text-primary" : ""}`}
+          style={{ fontSize: `min(80cqh, calc(94cqw / (${countdownEms(text).toFixed(2)} * var(--kiosk-clock-width, 1))))` }}
           role="timer"
           aria-live="off"
         >

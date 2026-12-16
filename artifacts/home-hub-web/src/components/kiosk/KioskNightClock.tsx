@@ -19,7 +19,7 @@ export function NightClock({ now, onWake }: { now: Date; onWake: () => void }) {
       aria-label="Wake the screen"
     >
       <Moon className="mb-6 h-10 w-10" />
-      <span className="font-serif text-8xl font-medium tabular-nums">
+      <span className="kiosk-clock text-8xl">
         {now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
       </span>
       <span className="mt-4 text-2xl">Tap to wake</span>
