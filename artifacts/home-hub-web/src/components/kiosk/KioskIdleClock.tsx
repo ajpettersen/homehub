@@ -79,7 +79,7 @@ export function KioskIdleClock({ asleep, now, weather, onWake }: {
       aria-hidden={!asleep}
       tabIndex={asleep ? 0 : -1}
       onClick={() => { setGuard(true); onWake(); }}
-      className="fixed inset-0 z-[60] flex w-full cursor-none select-none flex-col items-center justify-center gap-[3vmin] bg-background/55 text-foreground backdrop-blur-2xl"
+      className="fixed inset-0 z-[60] flex w-full cursor-none select-none flex-col items-center justify-center gap-[3vmin] bg-background/70 text-foreground backdrop-blur-2xl"
       style={{
         opacity: asleep ? 1 : 0,
         visibility: asleep || guard ? "visible" : "hidden",

@@ -7,7 +7,7 @@
 //
 // How it shares the screen:
 //   - 10 PM–6 AM the night clock (NIGHT_CLOCK) is the resting screen: the night clock is the idle clock at night.
-//   - The School morning view never rests: kids are ticking routines.
+//   - The school-morning window never rests (even after the view was left for the day): kids are getting ready.
 //   - A picture frame with idle timing (Settings → Wall screen → Picture frame) stays the resting screen, as a
 //     parent chose it; with schedule-only frames, the clock rests outside those hours.
 // Pure, for test/kiosk-idle-clock.test.mjs.
@@ -31,7 +31,7 @@ export interface IdleClockInput {
   awakeMinutes: number;
   /** The night clock's hours: it has the screen. */
   night: boolean;
-  /** The School morning view is up. */
+  /** Inside the school-morning window (the view up or left for the day). */
   morning: boolean;
   /** A picture frame with idle timing is set up: it's the resting screen instead. */
   frameIdle: boolean;

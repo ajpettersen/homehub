@@ -621,7 +621,8 @@ export default function Kiosk() {
     lastTouch: lastTap,
     awakeMinutes: awakeMinutesOf(readySummary?.idleClock?.awakeMinutes),
     night: nightHours,
-    morning: morningShowing,
+    // The whole school-morning window, also after the view was left for the day: kids are still getting ready.
+    morning: morningOn,
     frameIdle: !!frameUsable && frameUsable.idleMinutes > 0,
   });
   // Like the frame: waking shows Home, at its top view.
