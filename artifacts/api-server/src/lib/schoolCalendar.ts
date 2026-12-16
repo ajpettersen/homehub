@@ -2,7 +2,7 @@
 // which days there's no school, a late start or an early release. Pure (no
 // database, no network), so it can be unit tested; lib/schoolCalendars.ts
 // fetches and stores. Event titles are only read here, never kept: what
-// leaves this file is dates and kinds.
+// leaves this file is dates and kinds (and a rotation day's number, 1–6).
 
 import ical, { type VEvent } from "node-ical";
 import { addMaintenanceDays, dateInMaintenanceTimeZone } from "./maintenanceDates";
@@ -18,7 +18,7 @@ export type SchoolDayKind = "off" | "late" | "early";
  * between them is off).
  */
 export interface SchoolMark {
-  kind: SchoolDayKind | "first" | "last";
+  kind: SchoolDayKind | "first" | "last" | "rotation";
   allDay: boolean;
   /** YYYY-MM-DD for all-day events, else an ISO timestamp. */
   start: string;
@@ -28,6 +28,8 @@ export interface SchoolMark {
   time: string | null;
   /** "2 hour late start" → 120. */
   delayMinutes: number | null;
+  /** A "rotation" mark's day, 1–6 ("Day 3"). Absent on every other kind. */
+  rotationDay?: number;
 }
 
 /** What the wall screen gets: a weekday with no school, a late start or an early release. Nothing else. */
@@ -55,6 +57,7 @@ const MAX_SUMMER_DAYS = 120;
 const PARTIAL = /\b(kindergarten|kinder|preschool|pre-?k|ecfe|ece|early childhood|seniors?|grades? ?\d|\d(st|nd|rd|th) grade|middle school only|high school only|elementary only)\b/i;
 const ALL_GRADES = /\bk ?[-–] ?12\b|\ball (grades|students|schools)\b/i;
 /** Days that look like days off but are school days. */
+// (Rotation days are read by rotationDayInTitle below, never by these.)
 const NOT_OFF = /\bmake[- ]?up\b|\b(school|classes) (is |are )?in session\b/i;
 
 const OFF = new RegExp([
@@ -100,6 +103,44 @@ export function delayInTitle(title: string): number | null {
   const amount = NUMBER_WORDS[found[1].toLowerCase()] ?? Number(found[1]);
   const minutes = Math.round(/^h/i.test(found[2]) ? amount * 60 : amount);
   return minutes > 0 && minutes <= 240 ? minutes : null;
+}
+
+// ---------------------------------------------------------------------------
+// The rotation day (Minnetonka's elementary "Day 1" to "Day 6"; owner, 2026-12-16)
+
+/** The longest rotation a title may name. */
+export const ROTATION_DAYS = 6;
+/** Words allowed around "Day N" in a rotation title. Anything else ("Field Day 3", "Day 3 of camp") isn't one. */
+const ROTATION_WORDS = new Set([
+  "elementary", "elem", "es", "k", "5", "k5", "rotation", "rotating", "specials", "special", "specialist", "specialists",
+  "schedule", "cycle", "school", "all", "schools", "letter",
+]);
+/** Rotation marks are kept only this far back and ahead, so they never crowd days off out of MAX_SCHOOL_MARKS. */
+export const ROTATION_PAST_DAYS = 21;
+export const ROTATION_AHEAD_DAYS = 35;
+const MAX_ROTATION_MARKS = 80;
+
+/**
+ * "Day 3", "Elementary Day 3", "Day 3 (Rotation)", "Specials: Day 3" → 3. A narrow, fixed reading: the title
+ * must be "Day" and one number 1–6 plus only words from ROTATION_WORDS. The title itself is never kept.
+ */
+export function rotationDayInTitle(raw: string): number | null {
+  const words = raw.toLowerCase().replace(/[()[\]\-–—:|·,./]+/g, " ").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  if (words.length === 0 || words.length > 6) return null;
+  let found: number | null = null;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    const joined = /^day([1-9]\d*)$/.exec(word);
+    if (joined || (word === "day" && /^[1-9]\d*$/.test(words[i + 1] ?? ""))) {
+      if (found !== null) return null;
+      const day = Number(joined ? joined[1] : words[++i]);
+      if (day < 1 || day > ROTATION_DAYS) return null;
+      found = day;
+      continue;
+    }
+    if (!ROTATION_WORDS.has(word)) return null;
+  }
+  return found;
 }
 
 /** What a school calendar event's title says about the day (none, one or two of these). */
@@ -156,6 +197,9 @@ export function parseSchoolCalendar(text: string, now = new Date()): SchoolMark[
   const to = new Date(now.getTime() + MARKS_AHEAD_DAYS * 86_400_000);
   const parsed = ical.parseICS(text);
   const marks: SchoolMark[] = [];
+  const rotations: SchoolMark[] = [];
+  const rotationFrom = new Date(now.getTime() - ROTATION_PAST_DAYS * 86_400_000);
+  const rotationTo = new Date(now.getTime() + ROTATION_AHEAD_DAYS * 86_400_000);
   let scanned = 0;
   let expanded = 0;
   for (const item of Object.values(parsed)) {
@@ -165,7 +209,17 @@ export function parseSchoolCalendar(text: string, now = new Date()): SchoolMark[
     if (tooFrequent(event) || tooManyExdates(event)) continue;
     // Cancelled events and free-busy blocks say nothing about school.
     if (String((event as { status?: unknown }).status ?? "").toUpperCase() === "CANCELLED") continue;
-    const kinds = classifySchoolTitle(textOf(event.summary));
+    const title = textOf(event.summary);
+    const rotation = rotationDayInTitle(title);
+    const kinds = rotation !== null ? [] : classifySchoolTitle(title);
+    if (rotation !== null) {
+      if (rotations.length >= MAX_ROTATION_MARKS || event.rrule) continue;
+      const start = event.start as Date | undefined;
+      if (!(start instanceof Date) || Number.isNaN(start.getTime()) || start < rotationFrom || start > rotationTo) continue;
+      const allDay = event.datetype === "date";
+      rotations.push({ kind: "rotation", allDay, start: allDay ? localDateOnly(start) : start.toISOString(), end: null, time: null, delayMinutes: null, rotationDay: rotation });
+      continue;
+    }
     if (kinds.length === 0) continue;
     if (event.rrule && ++expanded > MAX_REPEATS_EXPANDED) continue;
     const instances = event.rrule
@@ -191,14 +245,16 @@ export function parseSchoolCalendar(text: string, now = new Date()): SchoolMark[
       }
     }
   }
-  return marks;
+  return [...marks, ...rotations];
 }
 
 /** A mark as read back from storage, or null if it isn't one. */
 export function cleanMark(value: unknown): SchoolMark | null {
   const mark = value as Partial<SchoolMark> | null;
   if (!mark || typeof mark !== "object") return null;
-  if (!["off", "late", "early", "first", "last"].includes(mark.kind as string)) return null;
+  if (!["off", "late", "early", "first", "last", "rotation"].includes(mark.kind as string)) return null;
+  const rotationDay = mark.kind === "rotation" ? mark.rotationDay : undefined;
+  if (mark.kind === "rotation" && !(Number.isInteger(rotationDay) && rotationDay! >= 1 && rotationDay! <= ROTATION_DAYS)) return null;
   if (typeof mark.start !== "string" || (mark.end !== null && typeof mark.end !== "string")) return null;
   return {
     kind: mark.kind as SchoolMark["kind"],
@@ -207,6 +263,7 @@ export function cleanMark(value: unknown): SchoolMark | null {
     end: mark.end ? mark.end.slice(0, 40) : null,
     time: typeof mark.time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(mark.time) ? mark.time : null,
     delayMinutes: Number.isInteger(mark.delayMinutes) && mark.delayMinutes! > 0 && mark.delayMinutes! <= 240 ? mark.delayMinutes! : null,
+    ...(rotationDay !== undefined ? { rotationDay } : {}),
   };
 }
 
@@ -264,6 +321,7 @@ export function schoolDaysFrom(marks: SchoolMark[], timeZone: string, from: stri
     if (!dates) continue;
     if (mark.kind === "first") { firsts.push(dates.first); continue; }
     if (mark.kind === "last") { lasts.push(dates.last); continue; }
+    if (mark.kind === "rotation") continue;
     // A long timed "Late start" block shouldn't take a week; cap any span at 6 weeks.
     const last = dates.last > addMaintenanceDays(dates.first, 42) ? addMaintenanceDays(dates.first, 42) : dates.last;
     const time = mark.time ?? (!mark.allDay && mark.kind !== "off" ? timeIn(timeZone, mark.start) : null);
@@ -376,4 +434,35 @@ export function schoolDayReply(days: SchoolDay[] | null, date: string, day: "tod
   }
   if (info?.kind === "early") return `Yes, school ${when}, with early release${info.time ? ` at ${spokenTime(info.time)}` : ""}.`;
   return `Yes, there's school ${when}.`;
+}
+
+// ---------------------------------------------------------------------------
+// Rotation days
+
+export interface RotationDay { date: string; day: number }
+
+/** The household-local dates from `from` to `to` that a calendar names a rotation day for. */
+export function rotationDaysFrom(marks: SchoolMark[], timeZone: string, from: string, to: string): RotationDay[] {
+  const byDate = new Map<string, number | null>();
+  for (const mark of marks) {
+    if (mark.kind !== "rotation" || !mark.rotationDay) continue;
+    const dates = markDates({ ...mark, end: null }, timeZone);
+    if (!dates || dates.first < from || dates.first > to || !isWeekday(dates.first)) continue;
+    const had = byDate.get(dates.first);
+    // Two different days on one date: the calendar can't be trusted for it.
+    byDate.set(dates.first, had === undefined || had === mark.rotationDay ? mark.rotationDay : null);
+  }
+  return [...byDate].filter((entry): entry is [string, number] => entry[1] !== null)
+    .map(([date, day]) => ({ date, day })).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** Several calendars' rotation days as one list: a date where they disagree is left out. */
+export function combineRotationDays(calendars: RotationDay[][]): RotationDay[] {
+  const byDate = new Map<string, number | null>();
+  for (const day of calendars.flat()) {
+    const had = byDate.get(day.date);
+    byDate.set(day.date, had === undefined || had === day.day ? day.day : null);
+  }
+  return [...byDate].filter((entry): entry is [string, number] => entry[1] !== null)
+    .map(([date, day]) => ({ date, day })).sort((a, b) => a.date.localeCompare(b.date));
 }

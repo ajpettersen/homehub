@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { KioskWeather, KioskWeatherHour } from "../src/lib/kioskFeeds";
-import { clockWords, localNow, radarSuggested, wearAdvice, wearReply, withRadar } from "../src/lib/weatherWear";
+import { COLD_STEP_BELOW_F, clockWords, localNow, radarSuggested, snowOrColdDay, wearAdvice, wearReply, withRadar } from "../src/lib/weatherWear";
 import { parseVoiceCommand } from "../src/lib/voiceCommands";
 
 const TODAY = "2026-12-14";
@@ -109,3 +109,21 @@ for (const phrase of ["what's the weather", "is it going to rain", "how cold is 
 }
 
 console.log("weather-wear tests passed");
+
+// --- Routine steps "only on snowy or cold days" (2026-12-16): fixed rules, never AI ---
+{
+  const daily = (lowF: number, code = 1, rainChancePct = 0) => [{ date: TODAY, highF: lowF + 15, lowF, code, rainChancePct }];
+  const mild = day(TODAY, { tempF: 45, feelsLikeF: 45 });
+  assert.equal(COLD_STEP_BELOW_F, 32);
+  assert.equal(snowOrColdDay({ forecast: daily(36), hourly: mild }, TODAY), false, "a mild, dry day");
+  assert.equal(snowOrColdDay({ forecast: daily(31), hourly: mild }, TODAY), true, "a low under 32");
+  assert.equal(snowOrColdDay({ forecast: daily(32), hourly: mild }, TODAY), false, "32 itself isn't under 32");
+  assert.equal(snowOrColdDay({ forecast: daily(36, 73, 70), hourly: mild }, TODAY), true, "snow likely today");
+  assert.equal(snowOrColdDay({ forecast: daily(36, 73, 20), hourly: mild }, TODAY), false, "a snow code with a low chance");
+  assert.equal(snowOrColdDay({ forecast: daily(36), hourly: day(TODAY, { tempF: 40, feelsLikeF: 40 }, { 13: { code: 73, precipChancePct: 60 } }) }, TODAY), true, "snow during school hours");
+  assert.equal(snowOrColdDay({ forecast: daily(36), hourly: day(TODAY, { tempF: 40, feelsLikeF: 40, snowDepthIn: 3 }) }, TODAY), true, "snow on the ground");
+  assert.equal(snowOrColdDay({ forecast: daily(36), hourly: day(TODAY, { tempF: 40, feelsLikeF: 40 }, { 22: { code: 73, precipChancePct: 90 } }) }, TODAY), false, "snow after the kids' hours");
+  assert.equal(snowOrColdDay({ forecast: [], hourly: day(TODAY, { tempF: 28, feelsLikeF: 20 }) }, TODAY), true, "hourly only: below 32 during the day");
+  assert.equal(snowOrColdDay({ forecast: daily(20), hourly: [] }, TOMORROW), null, "a day the forecast doesn't cover");
+  assert.equal(snowOrColdDay(null, TODAY), null);
+}

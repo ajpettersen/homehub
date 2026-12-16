@@ -30,6 +30,7 @@ import { getTabletHeat } from "./tabletHeatStore";
 import { formatTabletHeat } from "./tabletHeat";
 import { kioskThermostats } from "./thermostatAlerts";
 import { formatThermostats } from "./voiceThermostats";
+import { snowOrColdToday } from "./routineWeather";
 import {
   CABIN_DAYS_AHEAD,
   COOKBOOK_TITLES_MAX,
@@ -220,7 +221,7 @@ export async function readHouseholdTopic(scope: KioskScope, topic: VoiceReadTopi
     // The wall screen's own glance, from the cache: never a provider call, never a change.
     case "thermostats": return formatThermostats(await kioskThermostats(scope.householdId));
     case "routines": {
-      const routines = await kioskRoutines(db, scope.householdId, today);
+      const routines = await kioskRoutines(db, scope.householdId, today, await snowOrColdToday(scope.householdId, today));
       return formatRoutines(routines.map(routine => ({
         name: routine.name, kidName: routine.kidName, startsAt: routine.startsAt, endsAt: routine.endsAt, finished: routine.finished,
         steps: routine.steps.map(step => ({ text: step.text, done: step.done })),

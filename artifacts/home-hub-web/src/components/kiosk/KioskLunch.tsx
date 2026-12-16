@@ -17,6 +17,8 @@ export interface KioskSchool {
   days?: KioskSchoolDay[];
   /** This week's school lunch and breakfast by day, Monday to Friday (the Meals tab; food names only). Missing from older servers. */
   menuWeek?: KioskMenuWeek[];
+  /** Today's school rotation day ("Day 3", 1–6): the school calendar's, else counted from a parent's "today is Day N". Missing from older servers. */
+  rotationDay?: number | null;
 }
 /** One school menu's week: lunch entrees, or breakfast items. */
 export interface KioskMenuWeek { label: string; kind: "lunch" | "breakfast"; days: Array<{ date: string; items: string[] }> }

@@ -1,6 +1,6 @@
 import { Link } from "wouter";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Flame, ListOrdered, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Flame, ListOrdered, Loader2, Pencil, Plus, Snowflake, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ROUTINE_ICON_KEYS, ROUTINE_ICON_SET, routineIcon } from "@/components/kiosk/routineIcons";
@@ -17,8 +17,10 @@ interface Routine {
   startsAt: string;
   endsAt: string;
   points: number;
-  steps: { id: string; text: string; icon: string }[];
+  steps: { id: string; text: string; icon: string; onlyWhen?: OnlyWhen | null }[];
 }
+/** "snow_or_cold": the wall screen shows the step only on a snowy or cold day (snow, snow on the ground, or a low under 32°F). */
+type OnlyWhen = "snow_or_cold";
 interface Member { id: string | number; name: string; color?: string | null; role?: string | null }
 
 const STEPS_MAX = 12;
@@ -33,7 +35,7 @@ const PRESETS: Array<{ label: string; days: number }> = [
 ];
 const STARTERS: Array<{ name: string; startsAt: string; endsAt: string; days: number; steps: Array<{ text: string; icon: string }> }> = [
   { name: "Morning", startsAt: "06:45", endsAt: "07:45", days: 0b0111110, steps: [
-    { text: "Get dressed", icon: "shirt" }, { text: "Eat breakfast", icon: "breakfast" }, { text: "Brush teeth", icon: "toothbrush" },
+    { text: "Eat breakfast", icon: "breakfast" }, { text: "Get dressed", icon: "shirt" }, { text: "Brush teeth", icon: "toothbrush" },
     { text: "Brush hair", icon: "hair" }, { text: "Shoes on", icon: "shoes" }, { text: "Grab your backpack", icon: "backpack" },
   ] },
   { name: "After school", startsAt: "15:30", endsAt: "17:00", days: 0b0111110, steps: [
@@ -44,7 +46,8 @@ const STARTERS: Array<{ name: string; startsAt: string; endsAt: string; days: nu
   ] },
 ];
 
-type Draft = { memberId: string; name: string; days: number; startsAt: string; endsAt: string; points: string; steps: Array<{ text: string; icon: string }> };
+type DraftStep = { text: string; icon: string; onlyWhen?: OnlyWhen | null };
+type Draft = { memberId: string; name: string; days: number; startsAt: string; endsAt: string; points: string; steps: DraftStep[] };
 
 function timeLabel(time: string): string {
   const [hour, minute] = time.split(":").map(Number);
@@ -109,17 +112,17 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
   const edit = (routine: Routine) => {
     setEditingId(routine.id);
     setIconFor(null);
-    setDraft({ memberId: routine.memberId, name: routine.name, days: routine.days, startsAt: routine.startsAt, endsAt: routine.endsAt, points: String(routine.points), steps: routine.steps.map(step => ({ text: step.text, icon: step.icon })) });
+    setDraft({ memberId: routine.memberId, name: routine.name, days: routine.days, startsAt: routine.startsAt, endsAt: routine.endsAt, points: String(routine.points), steps: routine.steps.map(step => ({ text: step.text, icon: step.icon, onlyWhen: step.onlyWhen ?? null })) });
   };
   const save = async () => {
     if (!draft) return;
-    const body = { ...draft, points: Number(draft.points || 0), steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon })) };
+    const body = { ...draft, points: Number(draft.points || 0), steps: draft.steps.map(step => ({ text: step.text.trim(), icon: step.icon, onlyWhen: step.onlyWhen ?? null })) };
     const ok = editingId
       ? await send(`/api/routines/${encodeURIComponent(editingId)}`, "PUT", body)
       : await send("/api/routines", "POST", body);
     if (ok) { setDraft(null); setEditingId(null); }
   };
-  const setStep = (index: number, change: Partial<{ text: string; icon: string }>) => draft && setDraft({ ...draft, steps: draft.steps.map((step, i) => i === index ? { ...step, ...change } : step) });
+  const setStep = (index: number, change: Partial<DraftStep>) => draft && setDraft({ ...draft, steps: draft.steps.map((step, i) => i === index ? { ...step, ...change } : step) });
   const moveStep = (index: number, by: number) => {
     if (!draft) return;
     const steps = [...draft.steps];
@@ -251,6 +254,13 @@ export function KidRoutinesSection({ members, canEdit }: { members: Member[]; ca
                       <button type="button" disabled={index === draft.steps.length - 1} onClick={() => moveStep(index, 1)} aria-label="Move down" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
                       <button type="button" disabled={draft.steps.length === 1} onClick={() => { setDraft({ ...draft, steps: draft.steps.filter((_, i) => i !== index) }); setIconFor(null); }} aria-label="Remove step" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive disabled:opacity-30"><X className="h-4 w-4" /></button>
                     </div>
+                    <label className="flex min-h-9 cursor-pointer items-center gap-2 pl-1 text-sm text-muted-foreground">
+                      <input type="checkbox" className="h-4 w-4 accent-primary" checked={step.onlyWhen === "snow_or_cold"}
+                        onChange={event => setStep(index, { onlyWhen: event.target.checked ? "snow_or_cold" : null })} />
+                      <Snowflake className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      Only on snowy or cold days
+                      <span className="hidden text-xs sm:inline">(snow, snow on the ground, or a low under 32°F)</span>
+                    </label>
                     {iconFor === index && (
                       <div className="grid grid-cols-7 gap-1 sm:grid-cols-10" role="group" aria-label="Pictures">
                         {ROUTINE_ICON_KEYS.map(key => {

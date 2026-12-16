@@ -1,13 +1,14 @@
 import { Router, type Response } from "express";
-import { db, kioskDeparturesTable } from "@workspace/db";
+import { db, kioskDeparturesTable, kioskSchoolRotationTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { getApprovedHouseholdScope } from "../middlewares/requireApprovedHousehold";
 import { normalizeCalendarUrl } from "../lib/kioskFeeds";
 import { addMaintenanceDays, dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
 import { followsSchool } from "../lib/departures";
-import { schoolDayRanges, schoolDaysFrom, type SchoolMark } from "../lib/schoolCalendar";
+import { ROTATION_DAYS, schoolDayRanges, schoolDaysFrom, type SchoolMark } from "../lib/schoolCalendar";
+import { getRotationAnchor, hasSchool, offDaysOf, rotationFor, saveRotationAnchor } from "../lib/schoolRotation";
 import {
-  MAX_SCHOOL_CALENDARS, fetchSchoolMarks, getSchoolCalendarSettings, newCalendarId, problemOf, saveDepartureRule,
+  MAX_SCHOOL_CALENDARS, fetchSchoolMarks, loadSchoolCalendar, getSchoolCalendarSettings, newCalendarId, problemOf, saveDepartureRule,
   saveSchoolCalendars, schoolCalendarFailure, storedMarks, type SchoolCalendarProblem,
 } from "../lib/schoolCalendars";
 
@@ -79,6 +80,8 @@ router.get("/household/school-calendars", async (req, res) => {
           readAt: copy?.at ?? null,
           problem: failure ? PROBLEM_MESSAGES[failure.problem] : null,
           days: copy ? preview(copy.marks, timeZone) : null,
+          // How many rotation days ("Day 3") it names in the next few weeks: Settings says the calendar carries them.
+          rotationDays: copy ? copy.marks.filter(mark => mark.kind === "rotation").length : 0,
         };
       }),
       departures: departures.map(departure => ({
@@ -140,7 +143,7 @@ router.post("/household/school-calendars", async (req, res) => {
     const timeZone = resolveMaintenanceTimeZone(req.body?.timezone) ?? "UTC";
     const days = preview(marks, timeZone);
     req.log.info({ marks: marks.length, ranges: days.length }, "School calendar added");
-    res.status(201).json({ ok: true, days });
+    res.status(201).json({ ok: true, days, rotationDays: marks.filter(mark => mark.kind === "rotation").length });
   } catch (err) {
     req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to add a school calendar");
     res.status(500).json({ error: "Internal server error" });
@@ -186,6 +189,71 @@ router.put("/household/school-calendars/departures/:id", async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to save a school departure rule");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/**
+ * GET /api/household/school-rotation?timezone= — today's rotation day (1–6) and where it comes from, and the
+ * parent's "today is Day N" anchor if one is set (lib/schoolRotation.ts).
+ */
+router.get("/household/school-rotation", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const timeZone = resolveMaintenanceTimeZone(req.query.timezone) ?? "UTC";
+    const today = dateInMaintenanceTimeZone(timeZone);
+    let ready = true;
+    const anchor = await getRotationAnchor(scope.householdId);
+    // getRotationAnchor reads a missing table as "none": check the table exists for Settings' Save button.
+    await db.select({ day: kioskSchoolRotationTable.anchorDay }).from(kioskSchoolRotationTable).limit(0).catch(() => { ready = false; });
+    const from = anchor && anchor.date < today ? anchor.date : today;
+    const calendar = await loadSchoolCalendar(scope.householdId, timeZone, from, today, 0);
+    const found = rotationFor(today, { calendar: calendar.rotation, anchor, offDays: offDaysOf(calendar.days) });
+    res.set("Cache-Control", "no-store");
+    res.json({ ready, cycle: ROTATION_DAYS, today: found, anchor });
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name }, "Failed to load the rotation day");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/school-rotation {day: 1–6 | null, timezone} — "today is Day N" (null clears it). */
+router.put("/household/school-rotation", async (req, res) => {
+  try {
+    const scope = requireWallScreenAdmin(res);
+    if (!scope) return;
+    const timeZone = resolveMaintenanceTimeZone(req.body?.timezone);
+    if (!timeZone) {
+      res.status(400).json({ error: "Invalid timezone" });
+      return;
+    }
+    const day = req.body?.day;
+    if (day !== null && !(Number.isInteger(day) && day >= 1 && day <= ROTATION_DAYS)) {
+      res.status(400).json({ error: `Pick a day from 1 to ${ROTATION_DAYS}.` });
+      return;
+    }
+    const today = dateInMaintenanceTimeZone(timeZone);
+    if (day !== null) {
+      const calendar = await loadSchoolCalendar(scope.householdId, timeZone, today, today, 0);
+      if (!hasSchool(today, offDaysOf(calendar.days))) {
+        res.status(400).json({ error: "Set it on a school day: HomeHub counts on from today." });
+        return;
+      }
+    }
+    try {
+      await saveRotationAnchor(scope.householdId, day === null ? null : { date: today, day });
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? (err as { cause?: { code?: string } })?.cause?.code;
+      if (code === "42P01") {
+        res.status(503).json({ error: "The rotation day isn't switched on yet (the database needs an update)." });
+        return;
+      }
+      throw err;
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name, code: (err as { code?: string })?.code }, "Failed to save the rotation day");
     res.status(500).json({ error: "Internal server error" });
   }
 });
