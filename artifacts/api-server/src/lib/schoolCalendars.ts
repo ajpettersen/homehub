@@ -4,8 +4,8 @@ import { eq, sql } from "drizzle-orm";
 import { SCHOOL_CALENDARS_PURPOSE, decryptSecret, encryptSecret } from "./hatchCrypto";
 import { CalendarFetchError, fetchPublicText, normalizeCalendarUrl, type CalendarProblem } from "./kioskFeeds";
 import {
-  cleanMark, combineSchoolDays, looksLikeIcal, looksLikeWebPage, parseSchoolCalendar, schoolDaysFrom,
-  type SchoolDay, type SchoolMark,
+  cleanMark, combineRotationDays, combineSchoolDays, looksLikeIcal, looksLikeWebPage, parseSchoolCalendar, rotationDaysFrom, schoolDaysFrom,
+  type RotationDay, type SchoolDay, type SchoolMark,
 } from "./schoolCalendar";
 
 /**
@@ -218,12 +218,21 @@ async function marksFor(householdId: number, source: SchoolCalendarSource, copy:
 export async function loadSchoolCalendar(householdId: number, timeZone: string, from: string, to: string, waitMs = SCHOOL_WAIT_MS): Promise<{
   days: SchoolDay[] | null;
   departureRules: Record<string, boolean>;
+  /** The rotation days ("Day 3") the calendars name from `from` to `to`; empty when none does. */
+  rotation: RotationDay[];
 }> {
   const settings = await getSchoolCalendarSettings(householdId);
-  if (settings.calendars.length === 0) return { days: null, departureRules: settings.departureRules };
+  if (settings.calendars.length === 0) return { days: null, departureRules: settings.departureRules, rotation: [] };
   const perCalendar = await Promise.all(settings.calendars.map(source => marksFor(householdId, source, settings.copies[source.id], waitMs)));
   const read = perCalendar.filter((marks): marks is SchoolMark[] => marks !== null);
-  return { days: combineSchoolDays(read.map(marks => schoolDaysFrom(marks, timeZone, from, to))), departureRules: settings.departureRules };
+  // A calendar of rotation days only (Minnetonka's "Day 1-6" calendar) says nothing about days off: it doesn't
+  // vote, or its silence would cancel the district calendar's days off (a day is off only when every calendar agrees).
+  const voting = read.filter(marks => marks.some(mark => mark.kind !== "rotation"));
+  return {
+    days: combineSchoolDays((voting.length ? voting : read).map(marks => schoolDaysFrom(marks, timeZone, from, to))),
+    departureRules: settings.departureRules,
+    rotation: combineRotationDays(read.map(marks => rotationDaysFrom(marks, timeZone, from, to))),
+  };
 }
 
 /** For Settings: each calendar's marks as last read (memory or the stored copy), without fetching. */

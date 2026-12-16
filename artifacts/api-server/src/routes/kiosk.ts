@@ -63,6 +63,9 @@ import { loadAnniversary } from "../lib/anniversary";
 import { upcomingOccasions } from "../lib/occasions";
 import { loadSchoolCalendar } from "../lib/schoolCalendars";
 import { schoolDayOn } from "../lib/schoolCalendar";
+import { screenRotationDay } from "../lib/schoolRotation";
+import { snowOrColdToday } from "../lib/routineWeather";
+import { IDLE_CLOCK_DEFAULT_MINUTES, getIdleClockSettings } from "../lib/kioskIdleClock";
 import { resolveKioskBackground } from "../lib/kioskBackgrounds";
 import { getDisplaySettings } from "../lib/kioskDisplaySettings";
 import { TIMER_ALARM_DEFAULTS, getTimerAlarmSettings } from "../lib/kioskTimerAlarmSettings";
@@ -229,7 +232,11 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     // school, late start, early release), yesterday to two weeks ahead; never
     // titles or the link. It decides school days; nothing of it is shown.
     const schoolCalendar = loadSchoolCalendar(scope.householdId, timeZone, addMaintenanceDays(today, -1), addMaintenanceDays(today, 14))
-      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the school calendar"); return { days: null, departureRules: {} }; });
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the school calendar"); return { days: null, departureRules: {}, rotation: [] }; });
+    // Today's school rotation day ("Day 3", 1–6): the school calendar's, else counted from a parent's anchor
+    // (lib/schoolRotation.ts). A number only; null when there's nothing to go on.
+    const rotationDay = schoolCalendar.then(found => screenRotationDay(scope.householdId, timeZone, today, found.rotation))
+      .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't work out the rotation day"); return null; });
     const school = getSchoolSettings(scope.householdId)
       .then(async settings => ({
         recess: settings.recess,
@@ -258,6 +265,8 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
     const weatherEffects = getWeatherEffectsEnabled(scope.householdId).catch(() => true);
     // Dimming the tablet's screen under the night clock (Settings → Wall screen → Dim at night; app 11 and later).
     const nightDim = getNightDim(scope.householdId).catch(() => ({ ...NIGHT_DIM_DEFAULTS }));
+    // The resting clock (Settings → Wall screen → Resting clock): minutes awake after the last touch. A number only.
+    const idleClock = getIdleClockSettings(scope.householdId).catch(() => ({ awakeMinutes: IDLE_CLOCK_DEFAULT_MINUTES }));
     const schoolMorningInfo = getSchoolMorningSettings(scope.householdId)
       .then(async settings => {
         if (!settings.enabled) return { enabled: false, startTime: settings.startTime, startLeadMin: settings.startLeadMin, hatchWake: null, breakfasts: [] };
@@ -275,7 +284,7 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       .catch(err => { req.log.warn({ err: { name: (err as Error)?.name } }, "Couldn't load the message board"); return { enabled: false, notes: [] }; });
     // Kids' routines today, for Home's "now" strip (lib/kioskNowRoutines.ts on the
     // screen): progress only; Kids → Routines loads the steps itself.
-    const routines = kioskRoutines(db, scope.householdId, today)
+    const routines = snowOrColdToday(scope.householdId, today).then(snowOrCold => kioskRoutines(db, scope.householdId, today, snowOrCold))
       .then(list => list.map(routine => ({
         id: routine.id, name: routine.name, kidName: routine.kidName,
         startsAt: routine.startsAt, endsAt: routine.endsAt, finished: routine.finished,
@@ -421,18 +430,19 @@ router.get("/kiosk/summary", requireKioskPairing, async (req, res) => {
       // Active weather alerts, most serious first ("breaking news" on Home); null = none set up or couldn't read.
       weatherAlerts: await weatherAlerts,
       // Each kid's recess times go out as first name, colour and "HH:MM" only, for kids that have one.
-      school: await school.then(found => {
+      school: await school.then(async found => {
         if (!found) return null;
         const { settings, ...rest } = found;
         const kidRecesses = members.filter(member => member.role === "child").flatMap(member => {
           const { times } = recessTimesFor(settings, member.id);
           return times.length ? [{ name: member.name, color: member.color, times }] : [];
         });
-        return { ...rest, kidRecesses };
+        return { ...rest, kidRecesses, rotationDay: await rotationDay };
       }),
       schoolMorning: await schoolMorningInfo,
       weatherEffects: await weatherEffects,
       nightDim: await nightDim,
+      idleClock: await idleClock,
       // Whether leaving the wall screen asks for a PIN (never the PIN itself).
       exitPinSet: await exitPinSet,
       // When the screen is light or dark; it works out sunset itself.

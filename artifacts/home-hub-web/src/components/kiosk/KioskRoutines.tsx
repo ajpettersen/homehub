@@ -17,7 +17,8 @@ import { PersonAvatar } from "@/components/PersonAvatar";
 // "Morning · 2 left" pill while it's open (lib/kioskPopups.ts).
 // Nothing scrolls: cards have a fixed height and page with Back/Next.
 
-export interface KioskRoutineStep { id: string; text: string; icon: string; done: boolean }
+/** `onlyWhen`: a step shown only on snowy or cold days (the server leaves it out on other days). */
+export interface KioskRoutineStep { id: string; text: string; icon: string; done: boolean; onlyWhen?: "snow_or_cold" }
 export interface KioskRoutine {
   id: string;
   name: string;

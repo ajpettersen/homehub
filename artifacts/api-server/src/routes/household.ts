@@ -1,4 +1,5 @@
 import { Router, type Response } from "express";
+import { IDLE_CLOCK_MAX_MINUTES, IDLE_CLOCK_MIN_MINUTES, IdleClockNeedsMigration, getIdleClockSettings, parseAwakeMinutes, saveIdleClockSettings } from "../lib/kioskIdleClock";
 import {
   db,
   HOMEHUB_WEB_TABS,
@@ -1490,6 +1491,46 @@ router.put("/household/kiosk-school-morning", async (req, res) => {
       return;
     }
     req.log.error({ err }, "Failed to save school morning settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** GET /api/household/kiosk-idle-clock — minutes the wall screen stays awake after a touch before the resting clock. Admin only. */
+router.get("/household/kiosk-idle-clock", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    res.json(await getIdleClockSettings(scope.householdId));
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name }, "Failed to load resting clock settings");
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+/** PUT /api/household/kiosk-idle-clock {awakeMinutes: 1–120} — admin only. */
+router.put("/household/kiosk-idle-clock", async (req, res) => {
+  try {
+    const scope = getApprovedHouseholdScope(res);
+    if (scope.role !== "family" || !scope.isAdmin) {
+      res.status(403).json({ error: "Household administrator access required" });
+      return;
+    }
+    const awakeMinutes = parseAwakeMinutes(req.body?.awakeMinutes);
+    if (awakeMinutes === null) {
+      res.status(400).json({ error: `Pick ${IDLE_CLOCK_MIN_MINUTES} to ${IDLE_CLOCK_MAX_MINUTES} minutes.` });
+      return;
+    }
+    await saveIdleClockSettings(scope.householdId, awakeMinutes);
+    res.json({ ok: true, awakeMinutes });
+  } catch (err) {
+    if (err instanceof IdleClockNeedsMigration) {
+      res.status(503).json({ error: "This needs a database update before it can be saved (migration 0129)." });
+      return;
+    }
+    req.log.error({ errName: (err as Error)?.name }, "Failed to save resting clock settings");
     res.status(500).json({ error: "Internal server error" });
   }
 });

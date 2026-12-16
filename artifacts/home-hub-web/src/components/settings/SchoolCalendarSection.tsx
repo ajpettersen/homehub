@@ -6,7 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { getResolvedTimeZone } from "@/lib/dateOnly";
 
 interface DayRange { kind: "off" | "late" | "early"; from: string; to: string; time: string | null; delayMinutes: number | null }
-interface SchoolCalendar { id: string; label: string; host: string; readAt: string | null; problem: string | null; days: DayRange[] | null }
+interface SchoolCalendar { id: string; label: string; host: string; readAt: string | null; problem: string | null; days: DayRange[] | null; rotationDays?: number }
 interface Departure { id: number; name: string; follows: boolean; byName: boolean }
 interface SchoolCalendars { ready: boolean; maxCalendars: number; calendars: SchoolCalendar[]; departures: Departure[] }
 
@@ -97,11 +97,11 @@ export function SchoolCalendarSection() {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ label, url, timezone: getResolvedTimeZone() }),
   }), "Couldn't add that calendar.", async response => {
-    const body = await response.json().catch(() => null) as { days?: DayRange[] } | null;
+    const body = await response.json().catch(() => null) as { days?: DayRange[]; rotationDays?: number } | null;
     setLabel("");
     setUrl("");
     const off = (body?.days ?? []).filter(range => range.kind === "off").length;
-    setSaved(off > 0 ? "Added. Check the days below: if one's missing, it won't be skipped." : "Added, but it has no days off in the coming year. Check it's the school's own calendar.");
+    setSaved(off === 0 && (body?.rotationDays ?? 0) > 0 ? "Added. It has rotation days (\"Day 1\" to \"Day 6\"), which the wall screen will show." : off > 0 ? "Added. Check the days below: if one's missing, it won't be skipped." : "Added, but it has no days off in the coming year. Check it's the school's own calendar.");
   });
 
   const remove = (calendar: SchoolCalendar) => {
@@ -125,7 +125,7 @@ export function SchoolCalendarSection() {
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
         Add the school's calendar so HomeHub knows the days with no school, late starts and early releases. The school
-        lunch, recess weather, what to wear and the bus countdown then skip days off. It's never shown on the wall screen.
+        lunch, recess weather, what to wear and the bus countdown then skip days off. Only a rotation day ("Day 3") from it is shown on the wall screen.
       </p>
       <details className="rounded-xl bg-muted/40 px-4 py-3 text-sm">
         <summary className="cursor-pointer font-semibold">Where to find the link</summary>
@@ -159,6 +159,7 @@ export function SchoolCalendarSection() {
                 </p>
               )}
               {calendar.days ? <DaysPreview days={calendar.days} /> : !calendar.problem && <p className="text-sm text-muted-foreground">Not read yet.</p>}
+              {(calendar.rotationDays ?? 0) > 0 && <p className="text-sm text-muted-foreground">Has rotation days ("Day 1" to "Day 6"): the wall screen uses them.</p>}
             </li>
           ))}
         </ul>

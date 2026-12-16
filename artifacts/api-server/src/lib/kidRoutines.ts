@@ -52,7 +52,16 @@ export interface RoutineInput {
   startsAt: string;
   endsAt: string;
   points: number;
-  steps: { text: string; icon: RoutineIcon }[];
+  steps: { text: string; icon: RoutineIcon; onlyWhen: StepCondition | null }[];
+}
+
+/** A step shown only on some days: "snow_or_cold" = only when lib/weatherWear.ts snowOrColdDay says so. */
+export const STEP_CONDITIONS = ["snow_or_cold"] as const;
+export type StepCondition = typeof STEP_CONDITIONS[number];
+
+/** Whether a step shows today: always, unless it's a snowy-or-cold-only step on a day known not to be one. */
+export function stepShowsToday(onlyWhen: string | null | undefined, snowOrCold: boolean | null): boolean {
+  return onlyWhen !== "snow_or_cold" || snowOrCold !== false;
 }
 
 const TIME = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
@@ -81,7 +90,10 @@ export function parseRoutineInput(body: unknown): { ok: true; value: RoutineInpu
     if (!text || text.length > STEP_TEXT_MAX) return { ok: false, error: `Each step needs words (up to ${STEP_TEXT_MAX} characters)` };
     const icon = typeof step.icon === "string" && (ROUTINE_ICONS as readonly string[]).includes(step.icon) ? step.icon as RoutineIcon : null;
     if (!icon) return { ok: false, error: "Pick a picture for each step" };
-    steps.push({ text, icon });
+    const onlyWhen = step.onlyWhen === undefined || step.onlyWhen === null || step.onlyWhen === "" ? null
+      : (STEP_CONDITIONS as readonly string[]).includes(step.onlyWhen as string) ? step.onlyWhen as StepCondition : undefined;
+    if (onlyWhen === undefined) return { ok: false, error: "That step option isn't one HomeHub knows" };
+    steps.push({ text, icon, onlyWhen });
   }
   return { ok: true, value: { memberId, name, days, startsAt, endsAt, points, steps } };
 }
@@ -116,21 +128,23 @@ async function childOf(ex: Executor, householdId: number, memberId: number) {
   return child ?? null;
 }
 
+interface StepRow { id: number; text: string; icon: string; onlyWhen: string | null }
+
 async function stepsFor(ex: Executor, routineIds: number[]) {
-  if (!routineIds.length) return new Map<number, { id: number; text: string; icon: string }[]>();
+  if (!routineIds.length) return new Map<number, StepRow[]>();
   const rows = await ex.select().from(kidRoutineStepsTable)
     .where(inArray(kidRoutineStepsTable.routineId, routineIds))
     .orderBy(asc(kidRoutineStepsTable.routineId), asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id));
-  const by = new Map<number, { id: number; text: string; icon: string }[]>();
+  const by = new Map<number, StepRow[]>();
   for (const row of rows) {
     const list = by.get(row.routineId) ?? [];
-    list.push({ id: row.id, text: row.text, icon: row.icon });
+    list.push({ id: row.id, text: row.text, icon: row.icon, onlyWhen: row.onlyWhen ?? null });
     by.set(row.routineId, list);
   }
   return by;
 }
 
-function routineJson(routine: KidRoutine, steps: { id: number; text: string; icon: string }[]) {
+function routineJson(routine: KidRoutine, steps: StepRow[]) {
   return {
     id: String(routine.id),
     memberId: String(routine.memberId),
@@ -139,7 +153,7 @@ function routineJson(routine: KidRoutine, steps: { id: number; text: string; ico
     startsAt: routine.startsAt,
     endsAt: routine.endsAt,
     points: routine.points,
-    steps: steps.map(step => ({ id: String(step.id), text: step.text, icon: step.icon })),
+    steps: steps.map(step => ({ id: String(step.id), text: step.text, icon: step.icon, onlyWhen: step.onlyWhen })),
   };
 }
 
@@ -181,17 +195,27 @@ export async function saveRoutine(
         .where(and(eq(kidRoutinesTable.id, args.id), eq(kidRoutinesTable.householdId, args.householdId)))
         .returning();
       if (!routine) return { kind: "missing" };
-      const old = await tx.select({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon })
+      const old = await tx.select({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen })
         .from(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id))
         .orderBy(asc(kidRoutineStepsTable.position), asc(kidRoutineStepsTable.id));
       // Same steps (only the name, days, window or points changed): keep them, and today's ticks.
       const same = old.length === args.input.steps.length && old.every((step, i) => step.text === args.input.steps[i].text && step.icon === args.input.steps[i].icon);
+      if (same) {
+        // Only a step's "snowy or cold days" option changed: update it in place, keeping today's ticks.
+        for (const [i, step] of old.entries()) {
+          const onlyWhen = args.input.steps[i].onlyWhen;
+          if ((step.onlyWhen ?? null) !== onlyWhen) {
+            await tx.update(kidRoutineStepsTable).set({ onlyWhen }).where(eq(kidRoutineStepsTable.id, step.id));
+            step.onlyWhen = onlyWhen;
+          }
+        }
+      }
       if (same) return { kind: "ok", routine: routineJson(routine, old) };
       await tx.delete(kidRoutineStepsTable).where(eq(kidRoutineStepsTable.routineId, routine.id));
     }
     const steps = await tx.insert(kidRoutineStepsTable).values(args.input.steps.map((step, position) => ({
-      routineId: routine!.id, position, text: step.text, icon: step.icon,
-    }))).returning({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon });
+      routineId: routine!.id, position, text: step.text, icon: step.icon, onlyWhen: step.onlyWhen,
+    }))).returning({ id: kidRoutineStepsTable.id, text: kidRoutineStepsTable.text, icon: kidRoutineStepsTable.icon, onlyWhen: kidRoutineStepsTable.onlyWhen });
     return { kind: "ok", routine: routineJson(routine, steps) };
   });
 }
@@ -213,7 +237,8 @@ export interface KioskRoutine {
   points: number;
   streak: number;
   finished: boolean;
-  steps: { id: string; text: string; icon: string; done: boolean }[];
+  /** Today's steps only: a snowy-or-cold-days step is left out on a day that isn't one. */
+  steps: { id: string; text: string; icon: string; done: boolean; onlyWhen?: StepCondition }[];
 }
 
 /**
@@ -221,7 +246,7 @@ export interface KioskRoutine {
  * run today, with each step's done state, whether it's finished, and the
  * streak. The screen decides which windows are open by its own clock.
  */
-export async function kioskRoutines(ex: Executor, householdId: number, today: string): Promise<KioskRoutine[]> {
+export async function kioskRoutines(ex: Executor, householdId: number, today: string, snowOrCold: boolean | null = null): Promise<KioskRoutine[]> {
   const rows = await ex.select({
     routine: kidRoutinesTable,
     kidName: familyMembersTable.name,
@@ -261,8 +286,9 @@ export async function kioskRoutines(ex: Executor, householdId: number, today: st
       points: routine.points,
       streak: streakOf(routine.days, finished, today),
       finished: finished.has(today),
-      steps: (steps.get(routine.id) ?? []).map(step => ({
+      steps: (steps.get(routine.id) ?? []).filter(step => stepShowsToday(step.onlyWhen, snowOrCold)).map(step => ({
         id: String(step.id), text: step.text, icon: step.icon, done: doneSteps.has(`${routine.id}:${step.id}`),
+        ...(step.onlyWhen === "snow_or_cold" ? { onlyWhen: "snow_or_cold" as const } : {}),
       })),
     };
   });
@@ -284,7 +310,7 @@ export type MarkResult =
  */
 export async function markRoutineStep(
   ex: Executor,
-  args: { householdId: number; routineId: number; stepId: number; day: string; done: boolean },
+  args: { householdId: number; routineId: number; stepId: number; day: string; done: boolean; snowOrCold?: boolean | null },
 ): Promise<MarkResult> {
   return ex.transaction(async tx => {
     const [routine] = await tx.select().from(kidRoutinesTable).where(and(
@@ -293,8 +319,9 @@ export async function markRoutineStep(
     )).for("update").limit(1);
     if (!routine) return { kind: "missing" };
     if (!runsOn(routine.days, args.day)) return { kind: "notToday" };
-    const steps = await tx.select({ id: kidRoutineStepsTable.id }).from(kidRoutineStepsTable)
-      .where(eq(kidRoutineStepsTable.routineId, routine.id));
+    // Today's steps: a snowy-or-cold-days step doesn't count (or take a tick) on a day that isn't one.
+    const steps = (await tx.select({ id: kidRoutineStepsTable.id, onlyWhen: kidRoutineStepsTable.onlyWhen }).from(kidRoutineStepsTable)
+      .where(eq(kidRoutineStepsTable.routineId, routine.id))).filter(step => stepShowsToday(step.onlyWhen, args.snowOrCold ?? null));
     if (!steps.some(step => step.id === args.stepId)) return { kind: "missing" };
     const [already] = await tx.select({ day: kidRoutineDaysTable.day }).from(kidRoutineDaysTable)
       .where(and(eq(kidRoutineDaysTable.routineId, routine.id), eq(kidRoutineDaysTable.day, args.day))).limit(1);

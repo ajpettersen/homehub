@@ -3,6 +3,7 @@ import { db } from "@workspace/db";
 import { getKioskScope, requireKioskPairing } from "../lib/kioskAccess";
 import { allowStepMark, kioskRoutines, markRoutineStep } from "../lib/kidRoutines";
 import { dateInMaintenanceTimeZone, resolveMaintenanceTimeZone } from "../lib/maintenanceDates";
+import { snowOrColdToday } from "../lib/routineWeather";
 
 // The wall screen's routines: read today's, and tick a step done or not done.
 // That's the whole power: routines are set up only in the signed-in app.
@@ -26,7 +27,7 @@ router.get("/kiosk/routines", requireKioskPairing, async (req, res) => {
       return;
     }
     res.setHeader("Cache-Control", "no-store");
-    res.json({ today, routines: await kioskRoutines(db, scope.householdId, today) });
+    res.json({ today, routines: await kioskRoutines(db, scope.householdId, today, await snowOrColdToday(scope.householdId, today)) });
   } catch (err) {
     req.log.warn({ err: { name: (err as Error)?.name } }, "Kiosk routines failed");
     res.status(500).json({ error: "Internal server error" });
@@ -55,7 +56,7 @@ router.post("/kiosk/routines/:id/steps/:stepId", requireKioskPairing, async (req
       res.status(429).json({ error: "That's a lot of taps. Try again in a bit." });
       return;
     }
-    const result = await markRoutineStep(db, { householdId: scope.householdId, routineId, stepId, day, done: req.body.done });
+    const result = await markRoutineStep(db, { householdId: scope.householdId, routineId, stepId, day, done: req.body.done, snowOrCold: await snowOrColdToday(scope.householdId, day) });
     if (result.kind === "missing") {
       res.status(404).json({ error: "That step is gone." });
       return;

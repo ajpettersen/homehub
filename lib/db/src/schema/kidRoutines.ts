@@ -50,6 +50,8 @@ export const kidRoutineStepsTable = pgTable(
     position: integer("position").notNull(),
     text: text("text").notNull(),
     icon: text("icon").notNull(),
+    /** "snow_or_cold": shown only on snowy or cold days (migration 0129); null = every day. */
+    onlyWhen: text("only_when"),
   },
   table => [
     check("kid_routine_steps_text_length", sql`char_length(${table.text}) BETWEEN 1 AND 60`),

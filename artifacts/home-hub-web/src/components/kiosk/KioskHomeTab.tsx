@@ -416,7 +416,7 @@ export function HomeTab({ summary: fullSummary, now, onOpen, onOpenTarget, shape
     </div>
   );
   const forecast = showForecast && <TodayWeather parts={parts} glass={GLASS} height={forecastHeight} />;
-  const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} menus={schoolMenusOn(summary.school, today)} />;
+  const lunchCard = showLunch && morning && <SchoolMorningCard morning={morning} glass={GLASS} compact={compact} height={lunchHeight} menus={schoolMenusOn(summary.school, today)} rotationDay={summary.school?.rotationDay} />;
   // Across the whole width, like the tile row under it (in one-column landscape a half-width card left a hole beside it).
   const todayCard = showToday && <HomeToday summary={summary} compact={compact} height={todayHeight} onOpen={onOpen} onOpenKid={onOpenKid} choresAfter={choresWait} waiting={waitingChores} />;
 

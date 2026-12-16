@@ -26,6 +26,13 @@ assert.equal(parseRoutineInput({ ...good, steps: [] }).ok, false);
 assert.equal(parseRoutineInput({ ...good, steps: Array.from({ length: 13 }, () => ({ text: "x", icon: "star" })) }).ok, false);
 assert.equal(parseRoutineInput({ ...good, steps: [{ text: "Photo", icon: "https://example.com/x.png" }] }).ok, false, "icons from the fixed set only");
 assert.equal(parseRoutineInput({ ...good, startsAt: "6:45" }).ok, false);
+// A step "only on snowy or cold days" (owner, 2026-12-16): one known option, nothing else.
+{
+  const snowy = parseRoutineInput({ ...good, steps: [{ text: "Pack snow bag", icon: "backpack", onlyWhen: "snow_or_cold" }, { text: "Teeth", icon: "toothbrush" }] });
+  assert.ok(snowy.ok && snowy.value.steps[0].onlyWhen === "snow_or_cold" && snowy.value.steps[1].onlyWhen === null);
+  assert.equal(parseRoutineInput({ ...good, steps: [{ text: "x", icon: "star", onlyWhen: "rainy" }] }).ok, false, "unknown option");
+  assert.ok(parseRoutineInput({ ...good, steps: [{ text: "x", icon: "star", onlyWhen: null }] }).ok);
+}
 
 // The web's icon list matches the server's.
 const webIcons = readFileSync(path.resolve("../home-hub-web/src/components/kiosk/routineIcons.ts"), "utf8");
@@ -53,7 +60,7 @@ assert.ok(allowStepMark(99, 1_000_000 + 60 * 60 * 1000 + 1), "an hour later");
 
 // ── the database ──────────────────────────────────────────────────────────
 const migrationsDir = path.resolve(process.cwd(), "../../lib/db/migrations");
-const [m0058, m0064, m0093] = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0093_kid_routines.sql"]
+const [m0058, m0064, m0093, m0129] = await Promise.all(["0058_chore_points.sql", "0064_kids_requests_and_points_cash.sql", "0093_kid_routines.sql", "0129_wall_morning_rotation_idle.sql"]
   .map(name => readFileAsync(path.join(migrationsDir, name), "utf8")));
 const schemaName = `routines_test_${crypto.randomUUID().replaceAll("-", "")}`;
 
@@ -82,6 +89,8 @@ try {
     await tx.execute(sql.raw(m0064));
     await tx.execute(sql.raw(m0093));
     await tx.execute(sql.raw(m0093)); // safe to run twice
+    await tx.execute(sql.raw(m0129));
+    await tx.execute(sql.raw(m0129)); // safe to run twice
 
     const H = 1;
     const input = (over: Partial<typeof good> = {}) => {
@@ -164,6 +173,29 @@ try {
     const free = await saveRoutine(tx, { householdId: H, input: input({ name: "Bedtime", points: 0, steps: [{ text: "Pajamas", icon: "moon" }] }), by: "p" });
     assert.ok(free.kind === "ok");
     assert.equal((await markRoutineStep(tx, { householdId: H, routineId: Number(free.routine.id), stepId: Number(free.routine.steps[0].id), day: MON, done: true }) as { pointsEarned: number }).pointsEarned, 0);
+
+    // Snowy-or-cold-days steps: left out on a day that isn't one (and don't hold up finishing); shown when it is,
+    // or when there's no forecast. Changing only the option keeps today's ticks.
+    {
+      const THU = "2026-12-17";
+      const snowRoutine = await saveRoutine(tx, { householdId: H, input: input({ name: "School", points: 0, steps: [{ text: "Breakfast", icon: "breakfast" }, { text: "Snow bag", icon: "backpack" }] }), by: "p" });
+      assert.ok(snowRoutine.kind === "ok");
+      const snowId = Number(snowRoutine.routine.id);
+      const [breakfastId, bagId] = snowRoutine.routine.steps.map(step => Number(step.id));
+      await markRoutineStep(tx, { householdId: H, routineId: snowId, stepId: breakfastId, day: THU, done: true });
+      const optioned = await saveRoutine(tx, { householdId: H, id: snowId, input: input({ name: "School", points: 0, steps: [{ text: "Breakfast", icon: "breakfast" }, { text: "Snow bag", icon: "backpack", onlyWhen: "snow_or_cold" } as never] }), by: "p" });
+      assert.ok(optioned.kind === "ok" && optioned.routine.steps[1].onlyWhen === "snow_or_cold" && optioned.routine.steps[1].id === String(bagId), "same step, option set in place");
+      const find = (list: Awaited<ReturnType<typeof kioskRoutines>>) => list.find(routine => routine.id === String(snowId))!;
+      assert.deepEqual(find(await kioskRoutines(tx, H, THU, false)).steps.map(step => [step.text, step.done]), [["Breakfast", true]], "a mild day: no snow bag, ticks kept");
+      assert.deepEqual(find(await kioskRoutines(tx, H, THU, true)).steps.map(step => [step.text, step.onlyWhen ?? null]), [["Breakfast", null], ["Snow bag", "snow_or_cold"]]);
+      assert.equal(find(await kioskRoutines(tx, H, THU, null)).steps.length, 2, "no forecast: shown");
+      // A cold day: breakfast alone doesn't finish it; on a mild day, it already counts as every step.
+      const FRI = "2026-12-18";
+      assert.deepEqual(await markRoutineStep(tx, { householdId: H, routineId: snowId, stepId: breakfastId, day: FRI, done: true, snowOrCold: true }), { kind: "ok", finished: false, justFinished: false, pointsEarned: 0 });
+      await markRoutineStep(tx, { householdId: H, routineId: snowId, stepId: breakfastId, day: FRI, done: false, snowOrCold: true });
+      assert.deepEqual(await markRoutineStep(tx, { householdId: H, routineId: snowId, stepId: breakfastId, day: FRI, done: true, snowOrCold: false }), { kind: "ok", finished: true, justFinished: true, pointsEarned: 0 });
+      assert.equal((await markRoutineStep(tx, { householdId: H, routineId: snowId, stepId: bagId, day: "2026-12-21", done: true, snowOrCold: false })).kind, "missing", "a hidden step can't be ticked");
+    }
 
     // Deleting: only within the household; the ledger row keeps its history.
     assert.equal(await deleteRoutine(tx, 2, routineId), false);

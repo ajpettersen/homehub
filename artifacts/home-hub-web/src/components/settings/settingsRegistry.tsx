@@ -32,6 +32,7 @@ import { AppearanceAndTabsSection } from "@/components/settings/AppearanceSectio
 import { NotificationsPanel } from "@/components/settings/NotificationsPanel";
 import { OpenWallScreenCard } from "@/components/settings/OpenWallScreenCard";
 import { WallScreenSchoolMorningSection } from "@/components/settings/WallScreenSchoolMorningSection";
+import { WallScreenIdleClockSection } from "@/components/settings/WallScreenIdleClockSection";
 import { WallScreenScreensSection } from "@/components/settings/WallScreenScreensSection";
 import { SchoolSettings } from "@/components/settings/SchoolSettings";
 import { SetupFlows } from "@/components/settings/SetupFlows";
@@ -166,6 +167,10 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "background", group: "wall-screen", subgroup: "How it looks", title: "Background", description: "The photo or colour behind everything",
     keywords: ["photo", "picture", "wallpaper", "seasonal"], icon: Image, show: familyAdmin,
     render: () => <AccordionSection icon={<Image className="w-4 h-4" />} title="Background"><WallScreenPhotoSection /></AccordionSection> },
+  { id: "idle-clock", group: "wall-screen", subgroup: "How it looks", title: "Resting clock", description: "A big clock when no one's using the screen, and how long a touch keeps it awake",
+    keywords: ["clock", "idle", "rest", "resting", "sleep", "awake", "screensaver", "screen saver", "minutes", "time"], icon: Clock3, show: familyAdmin,
+    items: [{ label: "Back to the clock after", keywords: ["idle", "minutes", "awake", "timeout"], find: "Back to the clock after no one has touched it for" }],
+    render: () => <AccordionSection icon={<Clock3 className="w-4 h-4" />} title="Resting clock"><WallScreenIdleClockSection /></AccordionSection> },
   { id: "frame", group: "wall-screen", subgroup: "How it looks", title: "Picture frame", description: "A photo in a mat when no one's using it, or on a schedule",
     keywords: ["frame", "photo", "picture", "art", "idle", "screensaver", "screen saver", "schedule", "mat", "frame tv"], icon: Frame, show: familyAdmin,
     items: [

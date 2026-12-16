@@ -146,3 +146,8 @@ export function recessText(recess: RecessWeather[]): string {
     `${index === 0 ? "Recess " : ""}${recessClockText(entry.time)} · ${entry.tempF}°${index === 0 && entry.feelsLikeF !== null ? `, feels like ${entry.feelsLikeF}°` : ""}`,
   ).join(" · ");
 }
+
+/** "Day 3" for a school rotation day 1–6 (the summary's `school.rotationDay`), else null. */
+export function rotationDayText(day: number | null | undefined): string | null {
+  return typeof day === "number" && Number.isInteger(day) && day >= 1 && day <= 6 ? `Day ${day}` : null;
+}

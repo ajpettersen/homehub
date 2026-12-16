@@ -53,6 +53,8 @@ export interface KioskSummary {
   weatherEffects?: boolean;
   /** Settings → Wall screen → Dim at night: the wall app turns the backlight down while the night clock is up. */
   nightDim?: { enabled: boolean; level: number };
+  /** The resting clock: minutes awake after the last touch (Settings → Wall screen → Resting clock). Missing from older servers. */
+  idleClock?: { awakeMinutes: number };
   /** How the timer-done alarm sounds; missing from an older server, so defaults then. */
   timerAlarm?: Partial<KioskTimerAlarm> | null;
   /** Kids → Coloring is on (Settings → Wall screen → Coloring pages). */

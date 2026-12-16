@@ -160,3 +160,28 @@ export function wearReply(weather: KioskWeather | null, day: "today" | "tomorrow
   const extra = when === "windy" ? " It'll be windy." : when === "icy" ? " It could be icy." : when ? ` Expect ${when}.` : "";
   return `${lead}: ${clothes.charAt(0).toLowerCase()}${clothes.slice(1)}.${extra}`.replace(": shorts weather.", ": it's shorts weather.");
 }
+
+// ---------------------------------------------------------------------------
+// Routine steps "only on snowy or cold days" (Kids → Routines; owner, 2026-12-16: "Pack snow bag")
+
+/** A day counts as cold when its low is under this. */
+export const COLD_STEP_BELOW_F = 32;
+/** Snow on the ground (Open-Meteo's depth) at least this deep during the kids' hours counts as snowy. */
+export const SNOW_GROUND_IN = 1;
+
+/**
+ * Whether `date` (the forecast place's "YYYY-MM-DD") is a snowy or cold day: snow likely during the kids' hours
+ * (7 am–4 pm, the same rule as what to wear), snow on the ground then, a snow code for the day, or a low under
+ * COLD_STEP_BELOW_F. Null when the forecast doesn't cover the day. Fixed rules, never AI.
+ */
+export function snowOrColdDay(weather: Pick<KioskWeather, "forecast" | "hourly"> | null | undefined, date: string): boolean | null {
+  if (!weather) return null;
+  const daily = weather.forecast?.find(day => day.date === date) ?? null;
+  const hours = (weather.hourly ?? []).filter(hour => hour.time.slice(0, 10) === date && hourOf(hour.time) >= WEAR_FROM_HOUR && hourOf(hour.time) <= WEAR_TO_HOUR);
+  if (!daily && hours.length === 0) return null;
+  if (daily && daily.lowF < COLD_STEP_BELOW_F) return true;
+  if (daily && isSnow(daily.code) && daily.rainChancePct >= WET_CHANCE_PCT) return true;
+  if (hours.some(hour => snowHour(hour) || hour.snowDepthIn >= SNOW_GROUND_IN)) return true;
+  if (hours.length && Math.min(...hours.map(hour => hour.tempF)) < COLD_STEP_BELOW_F) return true;
+  return false;
+}

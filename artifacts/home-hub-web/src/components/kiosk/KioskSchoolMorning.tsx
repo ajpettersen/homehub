@@ -3,7 +3,7 @@ import { Backpack, ChevronRight, Sandwich } from "lucide-react";
 import { personStyle } from "@/lib/personColors";
 import { KIOSK_TEXT } from "./kioskSizes";
 import { SchoolMenuSheet, type FullMenu } from "./KioskMenuSheet";
-import { recessText, type RecessWeather, type SchoolMorning } from "./schoolMorning";
+import { recessText, rotationDayText, type RecessWeather, type SchoolMorning } from "./schoolMorning";
 
 // Home's school morning card (schoolMorning.ts decides what's on it): lunch
 // and each kid's recess weather, while the kids get dressed.
@@ -24,7 +24,12 @@ const or = (names: string[]) => names.length <= 1 ? names[0] ?? "" : `${names.sl
  * `menus` is today's whole lunch (main dishes and sides): with it the card is one button that shows all of it,
  * since a row this long often cuts the menu off.
  */
-export function SchoolMorningCard({ morning, glass, compact, height, menus = [] }: { morning: SchoolMorning; glass: string; compact: boolean; height: number; menus?: FullMenu[] }) {
+export function SchoolMorningCard({ morning, glass, compact, height, menus = [], rotationDay }: {
+  morning: SchoolMorning; glass: string; compact: boolean; height: number; menus?: FullMenu[];
+  /** Today's school rotation day (1–6): "Day 3" beside the card's title. */
+  rotationDay?: number | null;
+}) {
+  const rotation = rotationDayText(rotationDay);
   const size = compact ? "compact" : "normal";
   const text = compact ? KIOSK_TEXT.rowCompact : KIOSK_TEXT.row;
   const [open, setOpen] = useState(false);
@@ -41,6 +46,7 @@ export function SchoolMorningCard({ morning, glass, compact, height, menus = [] 
       <h2 className="flex h-10 shrink-0 items-center gap-3 text-muted-foreground">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-orange-500/15 text-orange-700 dark:text-orange-300"><Backpack className="h-[1.1rem] w-[1.1rem]" /></span>
         <span className={`shrink-0 ${KIOSK_TEXT.label}`}>School today</span>
+        {rotation && <span className={`shrink-0 rounded-lg bg-primary/12 px-2 font-semibold text-primary ${KIOSK_TEXT.label}`}>{rotation}</span>}
         {hasMenu && (
           <span className={`flex shrink-0 items-center gap-0.5 text-primary ml-auto ${KIOSK_TEXT.button}`}>Menu <ChevronRight className="h-5 w-5" aria-hidden /></span>
         )}

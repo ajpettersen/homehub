@@ -1,7 +1,7 @@
 // Home's school morning card (src/components/kiosk/schoolMorning.ts): lunch and
 // each kid's recess weather, from an hour before the bus until it leaves.
 import assert from "node:assert/strict";
-import { inSchoolMorningWindow, kidsOnMenu, morningDepartureFor, recessText, schoolMorning, weatherAt } from "../src/components/kiosk/schoolMorning.ts";
+import { inSchoolMorningWindow, kidsOnMenu, morningDepartureFor, recessText, rotationDayText, schoolMorning, weatherAt } from "../src/components/kiosk/schoolMorning.ts";
 
 const today = "2026-12-14";
 const at = (hhmm) => { const d = new Date(2026, 11, 14); const [h, m] = hhmm.split(":").map(Number); d.setHours(h, m, 0, 0); return d; };
@@ -65,4 +65,8 @@ assert.deepEqual(daphne.rows.map(r => r.kind === "lunch" ? "lunch" : r.name), ["
 // A kid whose own bus already left drops out; the others stay.
 const split = schoolMorning({ ...base, now: at("08:00"), departures: [bus, { time: "07:55", people: [{ name: "Holden" }] }] });
 assert.deepEqual(split.rows.map(r => r.kind === "lunch" ? "lunch" : r.name), ["lunch", "Brody"]);
+// The school rotation day ("Day 3"), on this card and the School morning view.
+assert.equal(rotationDayText(3), "Day 3");
+assert.equal(rotationDayText(6), "Day 6");
+for (const bad of [0, 7, 2.5, null, undefined, "3"]) assert.equal(rotationDayText(bad), null, String(bad));
 console.log("kiosk school morning tests passed");
