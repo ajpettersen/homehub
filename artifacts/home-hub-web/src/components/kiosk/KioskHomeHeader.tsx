@@ -37,6 +37,8 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
   const [time, meridiem] = now.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).split(" ");
   const date = now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
   const greeting = homeGreeting(now.getHours(), summary.familyName);
+  // Any part labelled with a day: every label then keeps two lines' room, so the pictures and temperatures line up.
+  const twoLines = parts.some(part => part.label.includes(" "));
   // The clock is the biggest thing on Home: most of the bar's height, capped by its width on a narrow screen.
   const clock = compact ? "min(64cqh, 12cqw)" : stacked ? "min(48cqh, 15cqw, 12rem)" : "min(64cqh, 15cqw, 12rem)";
   return (
@@ -84,23 +86,36 @@ export function HomeHeader({ summary, now, height, parts, glass, pills, compact,
           </div>
           {/* The coming parts of the day, as many as the bar has width for (AJ, 2026-12-15: the evening left the right
               side empty): each is as wide as its label, and the ones that don't fit wrap onto a hidden line, so the
-              row only ever ends with whole parts. */}
-          <ul className="flex min-w-0 flex-1 flex-wrap justify-evenly overflow-hidden" style={{ height: "100%" }} aria-label="Today's forecast">
-            {parts.map(part => (
-              <li key={part.key} className="flex h-full min-w-[6.5rem] flex-none flex-col items-center justify-center px-1.5 text-center">
-                <p className="whitespace-nowrap font-medium leading-tight text-muted-foreground" style={{ fontSize: "max(0.95rem, min(8cqh, 1.125rem))" }}>{part.label}</p>
+              row only ever ends with whole parts. A label with a day ("Tomorrow morning") takes two lines when the
+              bar is tall enough, so a part is about as narrow as "Tomorrow" and one more fits beside a pill. The empty
+              first item holds the visible line, so even the first part wraps away when the bar is narrower than it
+              (portrait, beside a pill) instead of showing cut in half. */}
+          <ul className="flex min-w-0 flex-1 flex-wrap overflow-hidden" style={{ height: "100%" }} aria-label="Today's forecast">
+            <li aria-hidden="true" className="h-full w-0" />
+            {parts.map(part => {
+              const split = part.label.lastIndexOf(" ");
+              const day = split > 0 ? part.label.slice(0, split) : "";
+              const name = split > 0 ? part.label.slice(split + 1) : part.label;
+              return (
+              <li key={part.key} className="flex h-full mx-auto min-w-[4.5rem] flex-none flex-col items-center justify-center px-1.5 text-center">
+                <p className={`flex flex-col justify-end whitespace-nowrap font-medium leading-tight text-muted-foreground [@container(max-height:150px)]:min-h-0 [@container(max-height:150px)]:flex-row [@container(max-height:150px)]:gap-[0.25em] ${twoLines ? "min-h-[2.5em]" : ""}`} style={{ fontSize: "max(0.95rem, min(8cqh, 1.125rem))" }}>
+                  {day && <span>{day}</span>}
+                  <span>{name}</span>
+                </p>
                 <WeatherPicture code={part.code} isDay={part.isDay} className="my-[4cqh] h-[min(30cqh,3.5rem)] w-[min(30cqh,3.5rem)]" />
                 <p className="font-serif font-medium leading-none tabular-nums text-foreground" style={{ fontSize: "max(1.5rem, min(18cqh, 2.25rem))" }}>{part.tempF}°</p>
               </li>
-            ))}
+              );
+            })}
           </ul>
         </>
       )}
       {!weather && <div className="min-w-0 flex-1" />}
 
       {/* The pills and the fading "Kiosk mode" label, in a column at the right end. With no pills the label floats in
-          the corner instead, so an empty column doesn't take the forecast's room. */}
-      {pills ? (
+          the corner instead, so an empty column doesn't take the forecast's room; not in a short bar, where the
+          corner is where the forecast's labels are. */}
+      {pills || compact ? (
         <div className={`z-20 flex shrink-0 flex-col items-end justify-center gap-2 ${stacked ? "max-w-[13rem]" : "max-w-[16rem]"}`}>
           {pills}
           <KioskModeBar exitHint={canExit} inHero="inline" />
